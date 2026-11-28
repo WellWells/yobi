@@ -19,6 +19,7 @@ import { rehypeTightTableColumns } from './markdownTableColumns';
 import { rehypeCitationChips } from './citationChips';
 import { remarkHtmlTags } from './markdownHtmlTags';
 import { remarkAlerts } from './markdownAlerts';
+import { scrollBehavior } from './motion';
 import { fillTemplate } from '../../../shared/fillTemplate';
 
 type RemarkRehypeOptions = NonNullable<Options['remarkRehypeOptions']>;
@@ -143,10 +144,6 @@ export const ScrollableTable: React.FC<React.ComponentPropsWithoutRef<'table'> &
   </Box>
 );
 
-function prefersReducedMotion(): boolean {
-  return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
-}
-
 /** A link to a spot in the same answer (a footnote and its way back). It scrolls; it never opens a window. */
 const InPageLink: React.FC<React.ComponentPropsWithoutRef<'a'> & { href: string }> = ({ href, onClick, ...props }) => {
   const handleClick: React.MouseEventHandler<HTMLAnchorElement> = (event) => {
@@ -154,7 +151,7 @@ const InPageLink: React.FC<React.ComponentPropsWithoutRef<'a'> & { href: string 
     if (event.defaultPrevented) return;
     event.preventDefault();
     const target = document.getElementById(decodeURIComponent(href.slice(1)));
-    target?.scrollIntoView({ block: 'center', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+    target?.scrollIntoView({ block: 'center', behavior: scrollBehavior() });
   };
   return <a {...props} href={href} onClick={handleClick} />;
 };

@@ -39,14 +39,19 @@ import { sharedGroupChatLog } from './groupChatArchive';
 import { createBotRequestPace } from '../botRequestPace';
 import type { ResolvedBuiltinCommand, ResolvedProviderCommand } from '../providerCommands';
 import type { BotBuiltinCommandKey, BotRunKind } from '../../shared/types';
+import type { MemoryNote } from '../../shared/userMemory';
 import type { BotCommandAccessMode } from '../../shared/botCommandAccess';
 import type { AgentAskShown, BotBuiltinRunResult, BotMessageSent } from '../botBuiltinCommands';
 import { t } from '../i18n';
 import { getErrorMessage } from './errors';
 import * as messaging from './messaging';
+import { editProactiveVideo } from './editVideo';
 import type { BotSendExtras, TelegramSendAs } from '../flow/types';
+import type { TelegramStickerApi } from '../stickerStore/telegramSet';
+import { stickerApiOf, telegramOwnerId } from './stickerSets';
 import { clearFlowButtons } from './flowButtons';
 import { clearAskButtons, clearRetiredButtons, retireAskButtons } from './askButtons';
+import { clearMemoryUndoButtons } from './memoryUndo';
 import { TelegramCallbackRouter } from './callbackRouter';
 import { offerGroupApproval } from './groupAdmin';
 import type { GroupAdminDeps, GroupAdminSource } from './groupAdmin';
@@ -55,8 +60,11 @@ import type { InviteDeps } from './inviteAdmin';
 import { InviteIssuers, tellInviteIssuer } from './inviteIssuers';
 import type { TelegramMessagingContext } from './messaging';
 import { telegramFetchCompat } from './fetchCompat';
-import { sendAnswerToTelegram } from '../chat/answerPictures';
-import { queuedMessageProgress } from './progressMessage';
+import { sendAnswerToTelegram, sendLeadPhotos } from '../chat/answerPictures';
+import { createTelegramRunStatus, type TelegramRunStatus } from './runStatus';
+import { beginBotRun, botRunKey } from '../botChat/activeRuns';
+import { BotRetry, connectWithin } from '../botChat/botRetry';
+import type { AgentRunWatch } from '../chat/agentCommand';
 import type { StepProgress } from '../../shared/stepProgress';
 
 export interface TelegramRuntimeDeps {
@@ -115,13 +123,14 @@ export interface TelegramRuntimeDeps {
     chatId: number,
     userId: number,
     onProgressText: (text: string) => void,
-    chat?: Pick<TelegramBuiltinRequest, 'replyTo' | 'recentChat' | 'chatRecap' | 'modelNamed' | 'attachments'>,
+    chat?: Pick<TelegramBuiltinRequest, 'replyTo' | 'recentChat' | 'chatRecap' | 'modelNamed' | 'attachments'> & { watch?: AgentRunWatch },
   ) => Promise<BotBuiltinRunResult>;
   onAgentAnswer: (
     answer: string,
     chatId: number,
     userId: number,
     onProgressText: (text: string) => void,
+    watch?: AgentRunWatch,
   ) => Promise<BotBuiltinRunResult | null>;
   hasPendingAgentAsk: (chatId: number, userId: number, sent?: BotMessageSent) => boolean;
   pendingAgentAskRunId: (chatId: number, userId: number) => string | null;
@@ -146,11 +155,20 @@ export interface TelegramRuntimeDeps {
     onProgress?: (progress: StepProgress) => void,
     messageId?: number,
     messageIsInput?: boolean,
+    premium?: boolean,
+    pressedVideo?: boolean,
   ) => Promise<{ taskId: string; result: Promise<FlowExecutionResult> }>;
   getEffectiveTargetUrl: () => string;
   getUploadFallbackUrl?: () => string;
   getByokContextBudgetChars: () => number;
 }
+
+/** What Telegram answers when no retry helps: a token it does not know, or a second poller. */
+const REFUSED_KEYS: Readonly<Record<number, string>> = {
+  401: 'telegram.runtime.tokenRejected',
+  404: 'telegram.runtime.tokenRejected',
+  409: 'telegram.runtime.conflict',
+};
 
 export class TelegramRuntime {
   private bot: Bot<TelegramContext> | null = null;
@@ -170,6 +188,12 @@ export class TelegramRuntime {
   private currentToken = '';
   private currentAllowGroupCommands = false;
   private pollerActive = false;
+  /** The failure last logged: the same one is not logged again on every retry. */
+  private loggedFailure = '';
+  private readonly retry = new BotRetry({
+    connect: () => this.sync(true).catch(() => undefined),
+    isUp: () => Boolean(this.bot) && this.pollerActive,
+  });
   private readonly lock = new Mutex();
   private mediaIntake: MediaIntake | null = null;
   private readonly msgCtx: TelegramMessagingContext;
@@ -253,6 +277,7 @@ export class TelegramRuntime {
   }
 
   async sendProactive(chatId: number, text: string, extras?: BotSendExtras): Promise<void> {
+    await this.retry.ready();
     await this.tracked(chatId, () => messaging.sendProactive(this.msgCtx, chatId, text, extras));
   }
 
@@ -264,12 +289,20 @@ export class TelegramRuntime {
     authorizedPaths?: string[],
     extras?: BotSendExtras,
   ): Promise<void> {
+    await this.retry.ready();
     await this.tracked(chatId, () => messaging.sendProactiveFile(
       this.msgCtx, chatId, filePath, sendAs, caption, authorizedPaths, extras,
     ));
   }
 
+  /** The bot's own video message `messageId` takes this MP4, caption and buttons (`editVideo.ts`). */
+  async editProactiveVideo(chatId: number, messageId: number, filePath: string, caption?: string, authorizedPaths?: string[], extras?: BotSendExtras): Promise<void> {
+    await this.retry.ready();
+    await this.tracked(chatId, () => editProactiveVideo(this.msgCtx, chatId, messageId, filePath, caption, authorizedPaths, extras));
+  }
+
   async sendProactiveAlbum(chatId: number, filePaths: string[], caption?: string, authorizedPaths?: string[], replyTo?: number): Promise<void> {
+    await this.retry.ready();
     await this.tracked(chatId, () => messaging.sendProactiveAlbum(this.msgCtx, chatId, filePaths, caption, authorizedPaths, replyTo));
   }
 
@@ -278,6 +311,11 @@ export class TelegramRuntime {
    * private chat, or in a group where it may delete messages; anything else is refused, as is a
    * message over 48 hours old.
    */
+  /** The running bot as what making a sticker set needs, read now: a restarted bot is the new one. */
+  stickerApi(): TelegramStickerApi {
+    return stickerApiOf(this.bot?.api ?? null, this.botUsername, telegramOwnerId);
+  }
+
   async deleteMessage(chatId: number, messageId: number): Promise<boolean> {
     const api = this.bot?.api;
     if (!api) return false;
@@ -302,13 +340,27 @@ export class TelegramRuntime {
   }
 
   async syncWithConfig(): Promise<void> {
-    await this.lock.runExclusive(async () => {
+    await this.sync(false);
+  }
+
+  /** Connects again now with the same settings (the settings page's button). */
+  async reconnect(): Promise<void> {
+    this.currentToken = '';
+    this.retry.stop();
+    await this.sync(false);
+  }
+
+  /** `automatic` = a retry on its own: the status stays "reconnecting" until it changes. */
+  private sync(automatic: boolean): Promise<void> {
+    return this.retry.track(this.lock.runExclusive(async () => {
       const enabled = this.deps.getEnabled();
       const token = this.deps.getToken().trim();
       const allowGroupCommands = this.deps.getAllowGroupCommands();
       const s = this.deps.getStrings();
       if (!enabled || !token) {
         if (enabled) this.deps.onLog('[telegram] not started: switched on but no bot token is saved (or it could not be read)');
+        this.retry.stop();
+        this.loggedFailure = '';
         await this.stopInternal();
         this.errorMessage = enabled && !token
           ? t(s, 'telegram.runtime.tokenRequired')
@@ -332,14 +384,17 @@ export class TelegramRuntime {
             this.deps.onLog(`[telegram] failed to refresh localized commands: ${getErrorMessage(err)}`);
           }
         }
+        // A replacement that could not connect is no longer wanted: the running bot is the right one.
+        if (this.status !== 'running') this.markRunning();
         return;
       }
-      await this.startOrReplaceBot(token);
-    });
+      await this.startOrReplaceBot(token, automatic);
+    }));
   }
 
   async shutdown(): Promise<void> {
     await this.lock.runExclusive(async () => {
+      this.retry.stop();
       await this.stopInternal();
       this.updateStatus('idle');
     });
@@ -380,8 +435,8 @@ export class TelegramRuntime {
     });
   }
 
-  async sendTaskSuccess(target: TelegramReplyTarget, response: string): Promise<void> {
-    await this.tracked(target.chatId, () => messaging.sendTaskSuccess(this.msgCtx, target, response));
+  async sendTaskSuccess(target: TelegramReplyTarget, response: string, memoryNotes?: readonly MemoryNote[]): Promise<void> {
+    await this.tracked(target.chatId, () => messaging.sendTaskSuccess(this.msgCtx, target, response, memoryNotes));
   }
 
   async sendTaskError(
@@ -391,19 +446,36 @@ export class TelegramRuntime {
     await this.tracked(target.chatId, () => messaging.sendTaskError(this.msgCtx, target, payload));
   }
 
+  /**
+   * The run's status message and its entry among the runs going (`botChat/activeRuns.ts`), so a
+   * message the same person sends meanwhile is told it is still working. `end` drops the entry.
+   */
+  private startRunStatus(target: TelegramReplyTarget, input: string): { status: TelegramRunStatus; end: () => void } {
+    const status = createTelegramRunStatus(this.msgCtx, target);
+    const end = beginBotRun(botRunKey('telegram', String(target.chatId), String(target.userId)), {
+      input,
+      startedAt: Date.now(),
+      board: status.board,
+      privateChat: target.chatId === target.userId,
+    });
+    return { status, end };
+  }
+
   private async deliverBuiltinResult(target: TelegramReplyTarget, result: BotBuiltinRunResult): Promise<void> {
+    // A picture reply sends no text: the buttons of the question the request dropped come off here.
+    await messaging.clearStaleAskButtons(this.msgCtx, target);
+    const answered = result.ok && !result.question && !result.verbatim;
+    // A Maps place's photos go first, in a message of their own; the answer follows.
+    const replyTarget = await sendLeadPhotos(this, target, answered ? result.leadPhotos ?? [] : []);
     const sendText = async (): Promise<void> => {
-      const shown = await messaging.sendBuiltinReply(this.msgCtx, target, result);
+      const shown = await messaging.sendBuiltinReply(this.msgCtx, replyTarget, result);
       // A question the user never saw whole cannot be answered: no "1" may approve it.
       if (!shown) this.dropAgentAsk(target.chatId, target.userId);
     };
-    // A picture reply sends no text: the buttons of the question the request dropped come off here.
-    await messaging.clearStaleAskButtons(this.msgCtx, target);
     // A drawn picture or a made file is the reply itself, its words the caption (`sendAnswerToTelegram`).
-    const answered = result.ok && !result.question && !result.verbatim;
     const files = answered ? result.files ?? [] : [];
     const documents = answered ? result.documents ?? [] : [];
-    await sendAnswerToTelegram(this, target, result.text, files, this.deps.getStrings(), sendText, documents);
+    await sendAnswerToTelegram(this, replyTarget, result.text, files, this.deps.getStrings(), sendText, documents);
   }
 
   /** The question stops waiting, and its buttons come off with it (best effort, not awaited). */
@@ -412,22 +484,20 @@ export class TelegramRuntime {
     void clearRetiredButtons(this.bot?.api, retireAskButtons(chatId, userId), this.deps.getStrings());
   }
 
-  private async startOrReplaceBot(token: string): Promise<void> {
-    this.errorMessage = '';
-    this.updateStatus('starting');
+  private async startOrReplaceBot(token: string, automatic: boolean): Promise<void> {
+    if (!automatic) {
+      this.errorMessage = '';
+      this.updateStatus('starting');
+    }
 
     const { bot: candidate, intake } = this.createBot(token);
     let me: Awaited<ReturnType<typeof candidate.api.getMe>>;
     const s = this.deps.getStrings();
     try {
-      me = await candidate.api.getMe();
+      me = await connectWithin(candidate.api.getMe());
     } catch (err: unknown) {
-      this.errorMessage = t(s, 'telegram.runtime.tokenValidationFailed', {
-        error: getErrorMessage(err),
-      });
-      this.updateStatus('error');
       // The boot call does not wait for this: without the line the log never says the bot is down.
-      this.deps.onLog(`[telegram] could not start: ${getErrorMessage(err)}`);
+      this.wentDown(err, 'could not start');
       throw err;
     }
 
@@ -461,16 +531,39 @@ export class TelegramRuntime {
         return;
       }
       this.pollerActive = false;
-      this.errorMessage = t(s, 'telegram.runtime.pollingStopped', {
-        error: getErrorMessage(err),
-      });
-      this.updateStatus('error');
-      this.deps.onLog(`[telegram] bot.start failed: ${getErrorMessage(err)}`);
+      this.wentDown(err, 'bot.start failed');
     });
 
-    this.updateStatus('running');
+    this.markRunning();
     this.deps.onLog(`[telegram] bot running as @${this.botUsername || 'unknown'}`);
     void this.backfillDirectory(candidate, me.id);
+  }
+
+  private markRunning(): void {
+    this.errorMessage = '';
+    this.loggedFailure = '';
+    this.retry.connected();
+    this.updateStatus('running');
+  }
+
+  /**
+   * The bot could not connect, or its polling ended. Telegram refusing the token, or another
+   * program polling the same bot, stops it until the settings change or the user reconnects;
+   * anything else (no network, Telegram down) is tried again on its own.
+   */
+  private wentDown(err: unknown, what: string): void {
+    const s = this.deps.getStrings();
+    const refusedKey = REFUSED_KEYS[Number((err as { error_code?: unknown } | null)?.error_code)];
+    const detail = `[telegram] ${what}: ${getErrorMessage(err)}`;
+    if (this.loggedFailure !== detail) this.deps.onLog(refusedKey ? detail : `${detail} — trying again`);
+    this.loggedFailure = detail;
+    if (refusedKey) this.retry.stop();
+    else this.retry.failed();
+    const message = refusedKey ? t(s, refusedKey) : t(s, 'bot.runtime.unreachable', { platform: 'Telegram' });
+    const status = refusedKey ? 'error' : 'reconnecting';
+    if (this.status === status && this.errorMessage === message) return;
+    this.errorMessage = message;
+    this.updateStatus(status);
   }
 
   /**
@@ -639,7 +732,7 @@ export class TelegramRuntime {
       getProviderCommands: this.deps.getProviderCommands,
       getBuiltinCommands: this.deps.getBuiltinCommands,
       onBuiltinCommand: async (request) => {
-        const progress = queuedMessageProgress(this.msgCtx, request.replyTarget);
+        const { status, end } = this.startRunStatus(request.replyTarget, request.input);
         let result: BotBuiltinRunResult;
         try {
           result = await this.deps.onBuiltinCommand(
@@ -648,19 +741,21 @@ export class TelegramRuntime {
             request.targetUrl,
             request.replyTarget.chatId,
             request.replyTarget.userId,
-            progress.push,
+            status.text,
             {
               ...(request.replyTo ? { replyTo: request.replyTo } : {}),
               ...(request.recentChat?.length ? { recentChat: request.recentChat } : {}),
               ...(request.chatRecap ? { chatRecap: request.chatRecap } : {}),
               ...(request.modelNamed ? { modelNamed: request.modelNamed } : {}),
               ...(request.attachments?.length ? { attachments: request.attachments } : {}),
+              watch: status.watch,
             },
           );
         } finally {
           // Not awaited: the answer deletes the acknowledgement, so an edit still in flight
           // can only fail quietly, and a hung edit must not hold the answer back.
-          void progress.close();
+          void status.close();
+          end();
         }
         await this.deliverBuiltinResult(request.replyTarget, result);
       },
@@ -670,17 +765,19 @@ export class TelegramRuntime {
       onDropAgentAsk: (chatId, userId) => this.dropAgentAsk(chatId, userId),
       onNewConversation: (chatId, userId) => this.deps.onNewConversation(chatId, userId),
       onAgentAnswer: async (request) => {
-        const progress = queuedMessageProgress(this.msgCtx, request.replyTarget);
+        const { status, end } = this.startRunStatus(request.replyTarget, request.answer);
         let result: BotBuiltinRunResult | null;
         try {
           result = await this.deps.onAgentAnswer(
             request.answer,
             request.replyTarget.chatId,
             request.replyTarget.userId,
-            progress.push,
+            status.text,
+            status.watch,
           );
         } finally {
-          void progress.close();
+          void status.close();
+          end();
         }
         if (!result) {
           await messaging.sendTaskError(this.msgCtx, request.replyTarget, {
@@ -711,6 +808,7 @@ export class TelegramRuntime {
     // A menu sent under the old token must not start a run on a bot that has been stopped or swapped.
     clearFlowButtons();
     clearAskButtons();
+    clearMemoryUndoButtons();
     if (!this.bot) {
       this.pollerActive = false;
       this.currentToken = '';

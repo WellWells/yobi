@@ -1,5 +1,5 @@
 import type { BrowserWindow } from 'electron';
-import { ANY_PAGE_CONNECTOR_IDS, readsAnyPage } from '../../shared/builtinConnectors';
+import { ANY_PAGE_CONNECTOR_IDS, BUILTIN_LYRICS_SERVER_ID, BUILTIN_TRANSLATE_SERVER_ID, readsAnyPage } from '../../shared/builtinConnectors';
 import type { LinkSiteFilter } from '../../shared/linkRecognition';
 import { BUILTIN_AGENT_COMMAND, IPC } from '../../shared/types';
 import type {
@@ -20,6 +20,8 @@ import { compactPreview } from '../../shared/textBudget';
 import { listOutputFiles } from '../files';
 import { deliverCommandResultToTempChat, saveCommandOutput } from './commandOutput';
 import { keptAttachmentPaths } from './turnAttachments';
+import { lyricsTranslationIntent } from '../../shared/lyricsTranslation';
+import { lyricsCommandInput, naturalLyricsInput } from '../../shared/lyricsInput';
 import { runUrlShortcut } from './urlShortcut';
 import { resolveAnalysisTarget } from '../linkAnalysis';
 import { currentLinkSiteFilter } from '../linkRecognition';
@@ -59,10 +61,10 @@ import type { AgentBuiltinTool, FlowSaveRequest } from '../flow/agent/agentBuilt
 import type { AgentToolScope } from '../flow/agent/agentTools';
 import type { AgentRunFailure, AgentScopeFailure } from '../flow/agent/agentTools';
 import { buildAgentConfirm, connectorApprovalText, shellApprovalText } from './agentConfirm';
-import { trustedShellCommands } from './trustedCommands';
+import { addTrustedShellCommands, trustedShellCommands } from './trustedCommands';
 import { flowApprovalText } from './flowApprovalText';
 import { botRunRecipients } from '../flow/botRecipientDirectory';
-import { numberedQuestion } from '../flow/agent/shellApproval';
+import { choiceAsStored, numberedQuestion } from '../flow/agent/shellApproval';
 import { measureTokens } from '../tokenMeter';
 import type { TokenUsage } from '../../shared/tokenEstimate';
 import type { AgentProgress, McpConfirmRequest, ShellConfirmRequest } from '../flow/agent/agentEngine';
@@ -115,6 +117,12 @@ export interface AgentRunDeps {
   getMainWin: () => BrowserWindow | null;
 }
 
+/** What a caller sees of a run as it goes: the app's trace events, and the progress line with what it names. */
+export interface AgentRunWatch {
+  trace: (event: AgentTraceEvent) => void;
+  progress: (progress: AgentProgress, text: string) => void;
+}
+
 export interface AgentRunRequest {
   state: AgentRunState;
   resumeFrom?: AgentTurnRecord[];
@@ -124,6 +132,8 @@ export interface AgentRunRequest {
   /** A bot's model command: the message asks for that model, so no page goes out without it. */
   modelNamed?: boolean;
   onProgressText?: (text: string) => void;
+  /** Every trace event and progress line of the run, for a bot's step-by-step status (`botChat/runProgress.ts`). */
+  watch?: AgentRunWatch;
   /** Narrower than this origin's default. Widening it here is not possible — `withWebCapability`
    * still applies on top, so the composer's switch cannot be talked around by a caller. */
   toolScope?: AgentToolScope;
@@ -142,6 +152,12 @@ export interface AgentRunRequest {
    */
   shellInChat?: boolean;
   /**
+   * With `shellInChat`, the owner's own chat: commands on the desktop "always allow" list run
+   * without the question, and a question about a command the check can vouch for offers "always
+   * allow" too, adding to that same list.
+   */
+  shellTrustInChat?: boolean;
+  /**
    * The owner in their own private bot chat: a connector change is put to them as a question in the
    * chat and made when the answer approves it. Without this a bot run's changes are refused. A list
    * puts only those connectors' changes to them (the Yobi connector, for anyone else with `manage`).
@@ -158,6 +174,7 @@ export interface AgentRunRequest {
 }
 
 export interface AgentRunOutcome extends AgentCommandResult {
+  inlineLyrics?: true;
   answer?: string;
   title?: string;
   /** What the answer changed in the user's memory; a bot appends these to its message. */
@@ -170,6 +187,8 @@ export interface AgentRunOutcome extends AgentCommandResult {
   documents?: string[];
   /** The answer is a page forwarded as it stands: where it came from, and the site's own media for it. */
   pageForward?: BotPageForward;
+  /** A Maps place's photos, in the chat media folder; a bot sends them as an album before the answer. */
+  leadPhotos?: string[];
 }
 
 function summarizeGoal(goal: string): string {
@@ -262,6 +281,8 @@ function priorEvidenceOf(prior: PriorRuns, state: AgentRunState, resuming: boole
 }
 
 interface DeliverArgs {
+  displayText?: string;
+  providerName?: string;
   prompt: string;
   title: string;
   answer: string;
@@ -288,6 +309,8 @@ interface DeliverArgs {
   pictures?: string[];
   /** Files made for the answer (the turn's `fl`) and returned for a bot to send. */
   documents?: string[];
+  /** A Maps place's photos: shown with the answer (the turn's `mv`) and returned for a bot to send first. */
+  leadPhotos?: string[];
 }
 
 /**
@@ -301,15 +324,20 @@ async function deliverResult(args: DeliverArgs): Promise<AgentRunOutcome> {
   const {
     prompt, title, answer, resolvedTarget, strings, origin, command,
     conversationPath, usage, attachments, runId, stepTitle, choices, memoryNotes, recap, fileLabel, startedAt, pictures, documents,
+    leadPhotos, displayText,
   } = args;
   const conversationTitle = pickConversationTitle({ resolved: title, prompt });
+  const shown = [...(leadPhotos ?? []), ...(pictures ?? [])];
   const drawn = {
-    ...(pictures?.length ? { chatMedia: pictures } : {}),
+    ...(displayText ? { displayText } : {}),
+    ...(shown.length > 0 ? { chatMedia: shown } : {}),
     ...(documents?.length ? { files: documents } : {}),
   };
   const sent = {
+    ...(displayText && !pictures?.length && !documents?.length && !leadPhotos?.length && !memoryNotes?.length ? { inlineLyrics: true as const } : {}),
     ...(pictures?.length ? { files: pictures } : {}),
     ...(documents?.length ? { documents } : {}),
+    ...(leadPhotos?.length ? { leadPhotos } : {}),
   };
   const attached = attachmentMetaNames(attachments ?? []);
   const attachmentFiles = await keptAttachmentPaths(attachments ?? [], isEphemeralDelivery(origin));
@@ -319,12 +347,12 @@ async function deliverResult(args: DeliverArgs): Promise<AgentRunOutcome> {
       c: command,
       ...(attached.length > 0 ? { a: attached } : {}),
       ...(runId ? { r: runId } : {}),
-      ...(choices?.length ? { ch: choices.map((choice) => choice.replace(/-->/g, '--')) } : {}),
+      ...(choices?.length ? { ch: choices.map(choiceAsStored) } : {}),
       ...(memoryNotes?.length ? { mem: memoryNotes } : {}),
     },
     response: answer,
     title: conversationTitle,
-    provider: getProviderLabel(resolvedTarget),
+    provider: args.providerName ?? getProviderLabel(resolvedTarget),
     providerLabel: strings['md.provider'] ?? 'Provider',
     promptLabel: strings['md.prompt'] ?? 'Prompt',
     responseLabel: strings['md.response'] ?? 'Response',
@@ -348,7 +376,7 @@ async function deliverResult(args: DeliverArgs): Promise<AgentRunOutcome> {
       ...(startedAt !== undefined ? { startedAt } : {}),
       ...drawn,
     });
-    return { success: true, answer, title: conversationTitle, ...(memoryNotes?.length ? { memoryNotes } : {}), ...sent };
+    return { success: true, answer: displayText ?? answer, title: conversationTitle, ...(memoryNotes?.length ? { memoryNotes } : {}), ...sent };
   }
 
   const filePath = await saveCommandOutput({
@@ -370,7 +398,7 @@ async function deliverResult(args: DeliverArgs): Promise<AgentRunOutcome> {
     usage,
   });
   sendToRenderer(IPC.FILE_LIST, await listOutputFiles());
-  return { success: true, filePath, answer, title: conversationTitle, ...(memoryNotes?.length ? { memoryNotes } : {}), ...sent };
+  return { success: true, filePath, answer: displayText ?? answer, title: conversationTitle, ...(memoryNotes?.length ? { memoryNotes } : {}), ...sent };
 }
 
 export function executeAgentRun(deps: AgentRunDeps, request: AgentRunRequest): Promise<AgentRunOutcome> {
@@ -395,6 +423,7 @@ export function executeAgentRun(deps: AgentRunDeps, request: AgentRunRequest): P
       void saveRunState(state);
     }
     sendToRenderer(IPC.AGENT_TRACE, { runId, event } satisfies AgentTracePayload);
+    request.watch?.trace(event);
   };
 
   const controller = registerRun(runId);
@@ -430,8 +459,9 @@ export function executeAgentRun(deps: AgentRunDeps, request: AgentRunRequest): P
         const text = progressText(progress, strings);
         if (taskId) flowManager.setQueueTaskProgress(taskId, text);
         request.onProgressText?.(text);
+        request.watch?.progress(progress, text);
       };
-      const onProgress = taskId || request.onProgressText ? report : undefined;
+      const onProgress = taskId || request.onProgressText || request.watch ? report : undefined;
       const onTurn = (turn: AgentTurnRecord): void => {
         state.turns.push(turn);
         state.updatedAt = new Date().toISOString();
@@ -445,6 +475,45 @@ export function executeAgentRun(deps: AgentRunDeps, request: AgentRunRequest): P
         state.attachments = state.attachments.map((file, index) => kept[index] || file);
       }
       const turnAttachments = resumeFrom?.length ? undefined : state.attachments;
+      const lyricsReplies = new Set(state.pendingLyrics ?? []);
+      const lyricsOnly = connectors.length === 1 && connectors[0] === BUILTIN_LYRICS_SERVER_ID;
+      const allowsConnector = (id: string): boolean => !state.knowledgeOnly && state.connectors !== 'none'
+        && (!request.allowedMcpServerIds || request.allowedMcpServerIds.includes(id)) && !request.deniedMcpServerIds?.includes(id);
+      const lyricsAccess = config.lyricsConnectorEnabled && allowsConnector(BUILTIN_LYRICS_SERVER_ID);
+      const canFindLyrics = connectors.includes(BUILTIN_LYRICS_SERVER_ID) && lyricsAccess;
+      const translation = !resumeFrom?.length && !turnAttachments?.length ? lyricsTranslationIntent(goal, config.locale) : null;
+      if (translation) {
+        const { lyricsTranslationReply, previousLyrics } = await import('../lyrics/lyricsTranslation');
+        const doc = translation.lookup ? null : isEphemeralDelivery(origin) ? await getTempChatConversation()
+          : state.conversationPath ? (await loadConversation(state.conversationPath))?.doc : null;
+        const translated = await lyricsTranslationReply(translation, previousLyrics(doc, state.replyTo, translation), lyricsAccess,
+          config.translateConnectorEnabled !== false && allowsConnector(BUILTIN_TRANSLATE_SERVER_ID), controller.signal);
+        if (translated) {
+          const title = translated.answer;
+          emit({ kind: 'done', title });
+          return deliver({ prompt: translation.message, title, ...translated, resolvedTarget: providerUrl,
+            providerName: t(strings, 'lyrics.translator'), command, origin, strings,
+            conversationPath: state.conversationPath, recap: recapFor(null) });
+        }
+      }
+      const lyricInput = canFindLyrics && !request.modelNamed && !resumeFrom?.length && !turnAttachments?.length && !state.replyTo
+        ? (lyricsOnly ? lyricsCommandInput(goal) : naturalLyricsInput(goal)) : null;
+      if (lyricInput) {
+        const { findLyrics } = await import('../lyrics/lyricsConnection');
+        const { lyricsReply, lyricsLookupMessage } = await import('../lyrics/lyricsOutput');
+        const result = await findLyrics(lyricInput, controller.signal);
+        // Free-form names that missed can still be corrected or separated by the agent.
+        if (result.document || result.instrumental || result.found?.matches.length || !naturalLyricsInput(goal) || lyricInput.youtubeUrl) {
+          const title = result.document?.title || result.query.title || t(strings, 'settings.mcp.lyrics.title');
+          const answer = result.document ? title : lyricsLookupMessage(result);
+          emit({ kind: 'done', title });
+          const delivered = await deliver({ prompt: deliveredPrompt, title, answer, resolvedTarget: providerUrl,
+            command, origin, strings, conversationPath: state.conversationPath, recap: recapFor(null),
+            ...(result.document ? { displayText: lyricsReply(result.document) } : {}) });
+          return { ...delivered, usedWeb: true };
+        }
+      }
+
       // The "AI responses" settings, for the URL shortcut's single send and for the agent's answer.
       const answerPrefs = agentPromptPrefs(await agentRunIsOwner(origin, request.memory));
 
@@ -521,6 +590,7 @@ export function executeAgentRun(deps: AgentRunDeps, request: AgentRunRequest): P
             usage: shortcutUsage,
             // The shortcut writes no recap line; `recapFor` decides what the turn keeps.
             recap: recapFor(null),
+            ...(shortcut.leadPhotos?.length ? { leadPhotos: shortcut.leadPhotos } : {}),
           });
           return { ...delivered, usedWeb: true };
         }
@@ -555,7 +625,7 @@ export function executeAgentRun(deps: AgentRunDeps, request: AgentRunRequest): P
         ? agentRecapBlock(await conversationRecap(state, origin).catch(() => undefined))
         : '';
 
-      // The Office connector edits in the output folder only: the attachments get working copies there, once.
+      // The Office connector edits in the workspace only: the attachments get working copies there, once.
       if (state.workingCopies === undefined && config.officeConnectorEnabled && state.attachments?.some(isOfficeAttachment)) {
         state.workingCopies = await officeWorkingCopies(state.attachments);
         void saveRunState(state);
@@ -607,15 +677,22 @@ export function executeAgentRun(deps: AgentRunDeps, request: AgentRunRequest): P
           ...(state.recentChat?.length ? { recentChat: state.recentChat } : {}),
           ...(state.chatRecap ? { chatRecap: true as const } : {}),
           ...(state.linkedPage ? { linkedPage: state.linkedPage } : {}),
+          ...(state.withheldConnectors?.length ? { withheldConnectors: state.withheldConnectors } : {}),
           signal: controller.signal,
           // Sizes a BYOK run from the window its provider reports (5 s lookup, cached); a browser
           // target never asks, and a failed lookup keeps today's sizes.
           getContextTokens: getByokContextTokensForUrl,
-          onConfirm: buildAgentConfirm(deps.getMainWin, strings, origin),
-          // The always-allow list is the desktop user's; a bot run asks in its chat every time.
-          ...(origin === 'app' ? { trustedShell: trustedShellCommands } : {}),
+          onConfirm: buildAgentConfirm(deps.getMainWin, strings, origin, runId),
+          // The always-allow list is the user's own: the desktop, and the owner's bot chat, which may
+          // add to it. Anyone else's bot run asks in its chat every time.
+          ...(origin === 'app' || (origin === 'bot' && request.shellInChat && request.shellTrustInChat)
+            ? { trustedShell: trustedShellCommands }
+            : {}),
           ...(origin === 'bot' && request.shellInChat
-            ? { shellApproval: (req: ShellConfirmRequest) => shellApprovalText(req, strings) }
+            ? {
+              shellApproval: (req: ShellConfirmRequest) => shellApprovalText(req, strings),
+              ...(request.shellTrustInChat ? { onShellAlwaysAllow: addTrustedShellCommands } : {}),
+            }
             : {}),
           ...(origin === 'bot' && request.connectorChangesInChat
             ? {
@@ -676,9 +753,13 @@ export function executeAgentRun(deps: AgentRunDeps, request: AgentRunRequest): P
           ...(origin === 'bot' ? { phoneChat: true } : {}),
           drawImage: agentPictureDrawer(state),
           keepPictures: agentPictureKeeper(state),
-          keepDocuments: agentDocumentKeeper(state),
+          // A bot run's files follow the downloads' keep time; nobody at the computer asked to keep them.
+          keepDisplayText: (text) => { lyricsReplies.add(text); },
+          keepDocuments: agentDocumentKeeper(state, { transient: origin === 'bot' }),
+          // Without the local grant, what a connector may still read: what was sent and what was made.
+          ownFiles: () => [...(state.attachments ?? []), ...(state.documents ?? [])],
           // A PDF of a local file is a read of it: only a run that may `file_read` names one.
-          exportFile: agentFileExporter(state, { readsFiles: baseScope.skills.includes('file_read') }),
+          exportFile: agentFileExporter(state, { readsFiles: baseScope.skills.includes('file_read') }, { transient: origin === 'bot' }),
           onSaveFlow: async (flow) => recordFlow(await flowManager.saveGeneratedFlow(flow)),
           // The desktop dialog's approval of a one-time flow switches it on (`build_flow`).
           ...(origin === 'app' ? { onEnableFlow: (flowId: string) => flowManager.enableFlowFromAgent(flowId) } : {}),
@@ -708,6 +789,7 @@ export function executeAgentRun(deps: AgentRunDeps, request: AgentRunRequest): P
       const usedWeb = state.turns.some((turn) => isWebTool(turn.tool));
 
       if (outcome.kind === 'question') {
+        if (lyricsReplies.size) state.pendingLyrics = [...lyricsReplies];
         const choices = outcome.choices ?? [];
         const questionText = numberedQuestion(outcome.question, choices);
         const delivered = await deliver({
@@ -782,6 +864,7 @@ export function executeAgentRun(deps: AgentRunDeps, request: AgentRunRequest): P
 
       const ephemeral = isEphemeralDelivery(origin);
       state.status = 'done';
+      delete state.pendingLyrics;
       state.result = { title: outcome.title, content: finalAnswer, completion: outcome.completion };
       state.updatedAt = new Date().toISOString();
       emit({ kind: 'done', title: outcome.title });
@@ -806,6 +889,7 @@ export function executeAgentRun(deps: AgentRunDeps, request: AgentRunRequest): P
         recap: recapFor(recapLine),
         pictures: runPictures(state),
         documents: runDocuments(state),
+        ...(lyricsReplies.size ? { displayText: [...(lyricsOnly ? [] : [finalAnswer]), ...lyricsReplies].join('\n\n') } : {}),
       });
       return usedWeb ? { ...delivered, usedWeb } : delivered;
     } catch (err: unknown) {

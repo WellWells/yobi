@@ -14,6 +14,7 @@ import { useAppStore } from '../../store/appStore';
 import { threadOf, useDocAssistantStore, type AssistantEditCard, type AssistantMessage } from '../../store/docAssistantStore';
 import { useI18nStore } from '../../store/i18nStore';
 import { locateNotionSelection } from '../../utils/notionEditorBlocks';
+import { scrollBehavior } from '../../utils/motion';
 import { displayLabels, findPassage, setHighlight, shownChars } from './documentMarks';
 
 /** The first reply and two more when it breaks the format or names places that are not in the document. */
@@ -280,7 +281,7 @@ export function revealEdit(container: HTMLElement | null, edit: AssistantEditCar
   // A removal once applied has no text left on the page to show.
   const range = findPassage(container, passageOf(edit));
   if (!range) return false;
-  range.startContainer.parentElement?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  range.startContainer.parentElement?.scrollIntoView({ block: 'center', behavior: scrollBehavior() });
   setHighlight(HIGHLIGHT_TARGET, range);
   window.clearTimeout(highlightTimer);
   highlightTimer = window.setTimeout(() => setHighlight(HIGHLIGHT_TARGET, null), 2_400);

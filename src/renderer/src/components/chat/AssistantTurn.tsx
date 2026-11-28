@@ -13,7 +13,8 @@ import type { CaptureFormat, CaptureTurn } from '../../../../shared/types';
 import type { TokenUsage } from '../../../../shared/tokenEstimate';
 import { useAppStore } from '../../store/appStore';
 import { useAgentRunStore, type AgentChoicePick } from '../../store/useAgentRunStore';
-import { clipboardApi, fileApi } from '../../api/electronApi';
+import { fileApi } from '../../api/electronApi';
+import { useCopyFeedback } from '../../hooks/useCopyFeedback';
 import { positiveCount } from '../../utils/conversationInfo';
 import { isMac } from '../../utils/keyLabels';
 import { AppButton } from '../AppButton';
@@ -69,6 +70,8 @@ export const AssistantTurn = React.memo<AssistantTurnProps>(({
   editPath, editLocked = false, turnCount = 0, editedLabel = null, editUnsent = false, translatePath,
   onTurnButton, onAnalyzeXPost,
 }) => {
+  const lyrics = typeof meta.lyrics === 'string' ? meta.lyrics : '';
+  const visibleResponse = lyrics || response;
   const turnButtons = onTurnButton ? readTurnButtons(meta) : [];
   // A menu's items with their pictures (a person's stories) are drawn as those pictures.
   const pictureButtons = turnButtons.filter((button) => button.p);
@@ -83,9 +86,9 @@ export const AssistantTurn = React.memo<AssistantTurnProps>(({
   // What the chat only shows (a post's media, a video's cover) above what was saved for good.
   const shownMedia = [...readTurnMedia(meta), ...savedFiles];
   const translationPath = translatePath ?? editPath ?? '';
-  const translation = useTurnTranslation(translationPath, turnIndex ?? -1, meta, response);
+  const translation = useTurnTranslation(translationPath, turnIndex ?? -1, meta, visibleResponse);
   const [translateMenuOpen, setTranslateMenuOpen] = useState(false);
-  const editKey = editPath && turnIndex !== undefined ? draftKey(editPath, turnIndex) : null;
+  const editKey = !lyrics && editPath && turnIndex !== undefined ? draftKey(editPath, turnIndex) : null;
   const editable = editKey !== null;
   const editing = useAnswerEditStore((s) => editKey !== null && Boolean(s.drafts[editKey]));
   // Undo stays on offer until the conversation moves on: the next turn has already sent the edit.
@@ -96,7 +99,7 @@ export const AssistantTurn = React.memo<AssistantTurnProps>(({
   });
   const startEdit = useAnswerEditStore((s) => s.start);
   const dismissSaved = useAnswerEditStore((s) => s.setSaved);
-  const [copied, setCopied] = useState(false);
+  const { copied, copy } = useCopyFeedback();
   const [capturing, setCapturing] = useState<CaptureFormat | null>(null);
   const [captured, setCaptured] = useState<CaptureFormat | null>(null);
   const showTokenUsage = useAppStore((state) => state.showTokenUsage);
@@ -124,18 +127,15 @@ export const AssistantTurn = React.memo<AssistantTurnProps>(({
     : null;
 
   const handleCopy = useCallback((): void => {
-    void clipboardApi.copyText(response).then(() => {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1_600);
-    });
-  }, [response]);
+    void copy(visibleResponse);
+  }, [copy, visibleResponse]);
 
   const handleCaptureAs = useCallback((format: CaptureFormat): void => {
     if (!onCaptureAs || capturing) return;
     setCapturing(format);
     void onCaptureAs(format, {
       prompt: '',
-      response,
+      response: visibleResponse,
       provider: meta.p ?? '',
       timestamp: formattedTime ?? '',
     }).then((ok) => {
@@ -144,10 +144,10 @@ export const AssistantTurn = React.memo<AssistantTurnProps>(({
       setCaptured(format);
       window.setTimeout(() => setCaptured(null), 1_600);
     });
-  }, [onCaptureAs, capturing, response, meta.p, formattedTime]);
+  }, [onCaptureAs, capturing, visibleResponse, meta.p, formattedTime]);
 
   return (
-    <Box className={styles.turn} data-turn-index={turnIndex}>
+    <Box className={styles.turn} data-turn-index={turnIndex} data-lyrics={lyrics ? true : undefined}>
       <Group gap={8} mb={6} align="center">
         {meta.p && (
           <Text fz="var(--font-size-sm)" fw={600} c="var(--text-secondary)">
@@ -237,7 +237,7 @@ export const AssistantTurn = React.memo<AssistantTurnProps>(({
           data-post-card={postCard ? '' : undefined}
           style={{ ...READING_TEXT_STYLE, lineHeight: 1.75, color: 'var(--text-primary)' }}
         >
-          <MessageMarkdown citationChips>{response}</MessageMarkdown>
+          {lyrics ? <Box style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{lyrics}</Box> : <MessageMarkdown citationChips>{response}</MessageMarkdown>}
         </Box>
         </>
       )}
@@ -247,7 +247,8 @@ export const AssistantTurn = React.memo<AssistantTurnProps>(({
         <TranslationBlock
           path={translationPath}
           turnIndex={turnIndex}
-          response={response}
+          response={visibleResponse}
+          lyrics={Boolean(lyrics)}
           translation={translation.translation}
           outdated={translation.outdated}
           job={translation.job}
@@ -379,11 +380,12 @@ export const AssistantTurn = React.memo<AssistantTurnProps>(({
             </ActionIcon>
           </Tooltip>
         )}
-        {turnIndex !== undefined && response.trim() && (
+        {turnIndex !== undefined && visibleResponse.trim() && (
           <TurnTranslateControls
             path={translationPath}
             turnIndex={turnIndex}
-            response={response}
+            response={visibleResponse}
+            lyrics={Boolean(lyrics)}
             command={meta.c}
             translated={translation.translation !== null && !translation.outdated}
             busy={translation.busy}

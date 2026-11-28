@@ -17,6 +17,8 @@ import { shapeReadMessages, shapeUnreadChats } from './lineOutput';
 import { callLineReadTool, LINE_READ_TOOL_DEFS } from './lineReadTools';
 import { checkMaxThreads, readHistory, readUnreadChats, type OnlineDeps } from './lineReadTool';
 import { parseLineRange } from './lineTimeRange';
+import { LINE_TIMELINE_DOWNLOAD_TOOLS, LINE_TIMELINE_GET_TOOLS, LINE_TIMELINE_WRITE_TOOLS } from './lineTimelineToolDefs';
+import { callLineTimelineTool } from './lineTimelineTools';
 
 export const SERVER_NAME = 'LINE';
 
@@ -28,7 +30,9 @@ const IDS_READ = {
   description: 'Give every message its id and sender_id (by default ids only where another message replies to it, sender_id only where two senders share a name); needed for line_read_around, line_download or reply_to',
 };
 
-export const LINE_TOOLS: Tool[] = [
+// The tools that only describe the data directory, listed last: a connector's summary names the
+// nouns of its first tools only, and these would spend that on "paths" and "storage".
+const STORAGE_TOOLS: Tool[] = [
   {
     name: 'line_locate_paths',
     description:
@@ -43,7 +47,15 @@ export const LINE_TOOLS: Tool[] = [
     annotations: { readOnlyHint: true },
     inputSchema: { type: 'object', properties: {} },
   },
-  ...LINE_READ_TOOL_DEFS,
+];
+
+// Notes and albums come right after the stats, so "notes" and "albums" are among those nouns.
+const STATS_AT = LINE_READ_TOOL_DEFS.findIndex((tool) => tool.name === 'line_get_stats') + 1;
+
+export const LINE_TOOLS: Tool[] = [
+  ...LINE_READ_TOOL_DEFS.slice(0, STATS_AT),
+  ...LINE_TIMELINE_GET_TOOLS,
+  ...LINE_READ_TOOL_DEFS.slice(STATS_AT),
   {
     name: 'line_get_history',
     description:
@@ -105,7 +117,7 @@ export const LINE_TOOLS: Tool[] = [
         file: {
           type: 'array',
           items: { type: 'string' },
-          description: 'Optional: paths of files on this computer to send, in order (up to 50; in the output folder, Documents, Downloads or Desktop)',
+          description: 'Optional: paths of files on this computer to send, in order (up to 50; in the workspace folder (Downloads/Yobi), Documents, Downloads, Desktop or chat-media)',
         },
         as_file: { type: 'boolean', description: 'Send photos and videos in file as files (default false)' },
         reply_to: {
@@ -165,7 +177,10 @@ export const LINE_TOOLS: Tool[] = [
       required: ['to', 'id'],
     },
   },
+  ...LINE_TIMELINE_WRITE_TOOLS,
   ...LINE_MEDIA_TOOLS,
+  ...LINE_TIMELINE_DOWNLOAD_TOOLS,
+  ...STORAGE_TOOLS,
 ];
 
 /**
@@ -295,6 +310,11 @@ async function dispatch(service: LineServiceLike, name: string, args: Record<str
   const read = callLineReadTool(service, name, args);
   if (read) {
     const answer = await read;
+    return withNotes(answer.value, answer.notes);
+  }
+  const timeline = callLineTimelineTool(service, name, args, signal);
+  if (timeline) {
+    const answer = await timeline;
     return withNotes(answer.value, answer.notes);
   }
   switch (name) {

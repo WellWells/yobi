@@ -39,6 +39,7 @@ OUTPUT RULES (critical):
 - Keep it easy to skim — short lines under bold mini-headings, no emoji.
 - Base everything only on the text below and the pictures attached to this message, if any. When there are no replies, or too few to judge, say so instead of guessing.
 - Attached pictures are the post's own photos: read what they show (words, charts, screenshots) as part of the post. When none are attached, do not guess what the post's pictures show.
+- A MEDIA line lists the post's videos and GIFs, which are not attached: say the post has them, and do not guess what they show.
 
 ${localeInstruction(locale)}
 

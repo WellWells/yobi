@@ -7,6 +7,7 @@ import { RenameInput } from '../RenameInput';
 import { RowMoreButton } from '../RowMoreButton';
 import type { MenuAnchor } from '../RowMoreButton';
 import { folderRowKey } from '../../utils/sidebarOrder';
+import { SIDEBAR_ICON } from '../PanelToolbar';
 import styles from '../Sidebar.module.css';
 
 interface FolderRowProps<F extends { name: string }> {
@@ -64,8 +65,8 @@ function FolderRowView<F extends { name: string } = ConversationFolder>({
     >
       <Group gap={8} wrap="nowrap">
         {expanded
-          ? <FolderOpen size={15} color="var(--text-muted)" style={{ flexShrink: 0 }} />
-          : <Folder size={15} color="var(--text-muted)" style={{ flexShrink: 0 }} />}
+          ? <FolderOpen size={SIDEBAR_ICON} color="var(--text-muted)" style={{ flexShrink: 0 }} />
+          : <Folder size={SIDEBAR_ICON} color="var(--text-muted)" style={{ flexShrink: 0 }} />}
         {isRenaming ? (
           <RenameInput
             autoFocus

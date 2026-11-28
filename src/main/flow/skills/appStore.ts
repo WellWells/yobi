@@ -15,7 +15,7 @@ import type { PlayApp, PlayLabels, PlaySearchHit } from './playPosts';
 import { readPlayApp } from './playReader';
 import { envelope } from './skillFetch';
 import { NAVIGATION_HEADERS, stayOnHosts } from './siteFetch';
-import { currentStorefront, playLabels, playLanguageFor, storefrontOf } from './storeRegion';
+import { currentStorefront, notSoldError, playLabels, playLanguageFor, storefrontOf } from './storeRegion';
 import type { XRead } from './xReader';
 
 export { defaultStorefrontFor, storefrontOf } from './storeRegion';
@@ -122,10 +122,7 @@ function noMatch(query: string, store: string, region: string): FlowUserError {
 }
 
 function unreadable(store: string, region: string, status: number, url: string): FlowUserError {
-  if (status === 404) {
-    const where = `${store} ${region.toUpperCase()}`;
-    return new FlowUserError('flow.error.appStoreNotSold', { store: where, url }, `${store}: the app is not offered in ${region.toUpperCase()}: ${url}`);
-  }
+  if (status === 404) return notSoldError(store, region, url);
   return new FlowUserError('flow.error.xPageUnreadable', { url }, `${store}: the page held no app (HTTP ${status}): ${url}`);
 }
 

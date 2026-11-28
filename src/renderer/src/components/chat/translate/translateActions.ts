@@ -1,4 +1,5 @@
 import type { TurnTranslation } from '../../../../../shared/conversationDoc';
+import { MICROSOFT_TRANSLATOR } from '../../../../../shared/lyricsTranslation';
 import { fnv1a } from '../../../../../shared/fnv1a';
 import type { TranslateResult } from '../../../../../shared/translate';
 import { pushRecentLanguage, type TranslateLanguage } from '../../../../../shared/translateLanguages';
@@ -138,6 +139,7 @@ export async function translateTurn(args: {
   turnIndex: number;
   response: string;
   to: TranslateLanguage;
+  lyrics?: boolean;
   /** The provider's name as the UI shows it, for "translated by". */
   providerLabel: (url: string) => string;
 }): Promise<void> {
@@ -145,10 +147,10 @@ export async function translateTurn(args: {
   cancelTurnTranslation(args.path, args.turnIndex);
   rememberLanguage(args.to);
   const id = nextId('a');
-  const job: TurnTranslateJob = { id, to: args.to, by: 'ai', source: args.response, status: 'queued', error: '' };
+  const job: TurnTranslateJob = { id, to: args.to, by: args.lyrics ? 'microsoft' : 'ai', source: args.response, status: 'queued', error: '' };
   useTranslateStore.getState().setJob(key, job);
 
-  const providerUrl = await ensureWritingModel();
+  const providerUrl = args.lyrics ? MICROSOFT_TRANSLATOR : await ensureWritingModel();
   if (useTranslateStore.getState().jobs[key]?.id !== id) return;
   const queued = queueTranslation(args.response, args.to, providerUrl, (phase) => {
     useTranslateStore.getState().patchJob(id, { status: phase });
@@ -161,7 +163,7 @@ export async function translateTurn(args: {
     else store.patchJob(id, { status: 'error', error: failureText(result) });
     return;
   }
-  const tr = translationOf(args.response, args.to, result.text, 'ai', {
+  const tr = translationOf(args.response, args.to, result.text, job.by, {
     p: args.providerLabel(result.providerUrl),
     ...(result.unmatched ? { unmatched: true as const } : {}),
   });
@@ -198,7 +200,7 @@ export function cancelTurnTranslation(path: string, turnIndex: number): void {
   const key = turnKey(path, turnIndex);
   const job = useTranslateStore.getState().jobs[key];
   if (!job) return;
-  if (translateBusy(job) && job.by === 'ai') cancelTranslation(job.id);
+  if (translateBusy(job) && job.by !== 'opencc') cancelTranslation(job.id);
   useTranslateStore.getState().setJob(key, null);
 }
 

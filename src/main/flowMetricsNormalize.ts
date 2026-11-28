@@ -2,6 +2,7 @@ import type { MetricCounts, MetricOutcome, SkillType } from '../shared/types';
 import type {
   FlowErrorReason,
   FlowErrorSample,
+  FlowFailHours,
   FlowLastRun,
   FlowMetricsSnapshot,
   FlowRunMetrics,
@@ -47,10 +48,27 @@ function normalizeSamples(raw: unknown): FlowErrorSample[] {
   return samples;
 }
 
+const HOUR_KEY = /^(?:1?\d|2[0-3])$/;
+
+function normalizeHours(raw: unknown): FlowFailHours | undefined {
+  const hours: FlowFailHours = {};
+  for (const [reason, entry] of Object.entries(asObject(raw))) {
+    if (!REASON_SET.has(reason)) continue;
+    const byHour: Record<string, number> = {};
+    for (const [hour, value] of Object.entries(asObject(entry))) {
+      const count = toCount(value);
+      if (HOUR_KEY.test(hour) && count > 0) byHour[hour] = count;
+    }
+    if (Object.keys(byHour).length > 0) hours[reason as FlowErrorReason] = byHour;
+  }
+  return Object.keys(hours).length > 0 ? hours : undefined;
+}
+
 function normalizeStep(raw: unknown): FlowStepMetrics | null {
   const obj = asObject(raw);
   const type = typeof obj.type === 'string' ? obj.type as SkillType : null;
   if (!type) return null;
+  const hours = normalizeHours(obj.hours);
   return {
     type,
     ok: toCount(obj.ok),
@@ -60,6 +78,8 @@ function normalizeStep(raw: unknown): FlowStepMetrics | null {
     durationMsTotal: toCount(obj.durationMsTotal),
     durationRuns: toCount(obj.durationRuns),
     samples: normalizeSamples(obj.samples),
+    ...(typeof obj.lastOkAt === 'string' && obj.lastOkAt ? { lastOkAt: obj.lastOkAt } : {}),
+    ...(hours ? { hours } : {}),
   };
 }
 

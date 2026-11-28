@@ -2,6 +2,7 @@ import type { Session } from 'electron';
 import { SITE_PARTITIONS } from './siteAccounts';
 import { READER_PARTITIONS } from './sitePage';
 import { YOUTUBE_CLEARANCE_PARTITION } from './youtubeClearance';
+import { LYRICS_VIEWER_PARTITION } from './lyrics/lyricsLinks';
 
 /**
  * Every session whose windows load someone else's page: the page readers, the agent's browser,
@@ -14,6 +15,7 @@ export const PAGE_READER_PARTITIONS: readonly string[] = [...new Set([
   'persist:youtube',
   YOUTUBE_CLEARANCE_PARTITION,
   'persist:gmaps',
+  LYRICS_VIEWER_PARTITION,
   ...SITE_PARTITIONS,
   ...READER_PARTITIONS,
 ])];

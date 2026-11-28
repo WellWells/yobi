@@ -3,7 +3,9 @@
  * backed by `mailService.ts`, which it takes as a parameter.
  */
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
-import { createToolServer, type ToolServer } from '../mcp/inProcessServer';
+import * as path from 'node:path';
+import { RelayedToolResult, createToolServer, type ToolServer } from '../mcp/inProcessServer';
+import { agentReadPathFor } from '../flow/agent/agentSandbox';
 import { SEARCH_LIMIT_DEFAULT, SEARCH_LIMIT_MAX, type ComposeArgs, type MailService } from './mailService';
 
 export const MAIL_SERVER_NAME = 'mail';
@@ -21,7 +23,7 @@ const COMPOSE_PROPERTIES = {
   subject: { type: 'string', description: 'For a reply, leave out for "Re: <original subject>"' },
   body: { type: 'string', description: 'The message in Markdown, in the language the user writes to this person in' },
   reply_to: { type: 'string', description: 'Id of the message this answers; threads it under that conversation' },
-  attachments: { type: 'array', items: { type: 'string' }, description: 'Paths of local files to attach' },
+  attachments: { type: 'array', items: { type: 'string' }, description: 'Paths of local files to attach (in the workspace folder (Downloads/Yobi), Documents, Downloads, Desktop or chat-media)' },
   from: { type: 'string', description: "Which of the user's mail accounts sends it, by address; leave out for the account that received the mail it answers, else the default" },
 } as const;
 
@@ -58,7 +60,7 @@ export const MAIL_TOOLS: Tool[] = [
   },
   {
     name: 'mail_save_attachment',
-    description: "Save one attachment of a message to the user's Downloads/Yobi folder and return its path. Programs, scripts and archives are refused.",
+    description: "Save one attachment of a message to the workspace folder (Downloads/Yobi) and return its path; it goes out with your answer. Programs, scripts and archives are refused.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -193,7 +195,7 @@ async function dispatch(service: MailService, name: string, args: Record<string,
     case 'mail_folders': return service.folders(optionalString(args, 'account'));
     case 'mail_save_attachment': {
       const which = args.attachment;
-      return service.saveAttachment(requiredString(args, 'id'), typeof which === 'number' ? which : optionalString(args, 'attachment'));
+      return savedAttachment(await service.saveAttachment(requiredString(args, 'id'), typeof which === 'number' ? which : optionalString(args, 'attachment')));
     }
     case 'mail_draft': return service.draft(composeArgs(args));
     case 'mail_send': return service.send({ ...composeArgs(args), draft_id: optionalString(args, 'draft_id') });
@@ -210,6 +212,17 @@ async function dispatch(service: MailService, name: string, args: Record<string,
     case 'mail_trash': return service.trash(stringList(args, 'ids') ?? []);
     default: throw new MailArgumentError(`Unknown tool: ${name}`);
   }
+}
+
+/**
+ * A saved attachment as the model reads it: named by the path the file tools resolve, never the
+ * absolute one (it carries the account name to a web model), and the file itself rides `_meta` so
+ * it goes out with the answer and the next turn lists it.
+ */
+export async function savedAttachment(saved: { saved_to: string; name: string; size: number }): Promise<RelayedToolResult> {
+  const shown = (await agentReadPathFor(saved.saved_to)) ?? path.basename(saved.saved_to);
+  const body = { ...saved, saved_to: shown };
+  return new RelayedToolResult({ content: [{ type: 'text', text: JSON.stringify(body) }] }, [saved.saved_to]);
 }
 
 export function createMailMcpServer(service: MailService): ToolServer {

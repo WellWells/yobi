@@ -14,7 +14,8 @@ import type { ChatgptAuthSignals, ChatgptPageSignals } from './chatgptLoginSigna
 import { uploadFilesToChatgpt } from './chatgptUpload';
 import { syncChatgptModel } from './chatgptModelSync';
 import { CHATGPT_SIGN_IN_START_URL, startChatgptSignIn } from './chatgptSignIn';
-import { decodePageImages } from './generatedImages';
+import { decodeSandboxPictures, withoutSandboxLinks } from './chatgptSandboxFiles';
+import { decodePageImages, MAX_GENERATED_IMAGES } from './generatedImages';
 import type { ProviderRunResult } from './generatedImages';
 
 const CHATGPT_HOME = PROVIDER_URLS.chatgpt;
@@ -129,24 +130,29 @@ export async function runChatgptAutomation(
   const placeholder = continuingThread ? '' : await readDocumentTitle(wc);
 
   const autoScript = buildChatgptAutomationScript(prompt, timeoutMs);
-  const result = await executeAutomationWithTimeout<{ response: string; title: string; pendingTitle?: string; images?: unknown }>(
+  const result = await executeAutomationWithTimeout<{ response: string; title: string; pendingTitle?: string; images?: unknown; sandboxPictures?: unknown; cut?: boolean }>(
     wc,
     autoScript,
     timeoutMs,
     'ChatGPT',
   );
 
-  const images = decodePageImages(result?.images);
-  if (images.length > 0) sendLog(`🖼️ ChatGPT drew ${images.length} picture(s) for this answer`);
+  const drawn = decodePageImages(result?.images);
+  if (drawn.length > 0) sendLog(`🖼️ ChatGPT drew ${drawn.length} picture(s) for this answer`);
+  const made = decodeSandboxPictures(result?.sandboxPictures);
+  if (made.images.length > 0) sendLog(`🖼️ ChatGPT made ${made.images.length} picture file(s) with its code runner (${made.images.map((image) => image.ext).join(', ')})`);
+  const images = [...drawn, ...made.images].slice(0, MAX_GENERATED_IMAGES);
   // A picture with no words is an answer; nothing at all is not.
   if (!result || ((!result.response || result.response.trim() === '') && images.length === 0)) {
     throw new Error('ChatGPT returned empty response');
   }
 
   return {
-    response: (result.response || '').trim(),
+    // The link to a file that came back is dead outside the page; the picture shows instead.
+    response: withoutSandboxLinks(result.response || '', made).trim(),
     title: cleanChatgptTitle(result.title || '', continuingThread ? [] : [placeholder, result.pendingTitle || '']),
     ...(images.length > 0 ? { images } : {}),
+    ...(result.cut === true ? { cut: true as const } : {}),
   };
 }
 

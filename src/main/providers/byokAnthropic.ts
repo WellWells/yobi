@@ -1,10 +1,13 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import type {
-  BetaContentBlock, BetaMessageContentParam, BetaMessageParam, BetaUsage, MessageCreateParamsBase,
+  BetaContentBlock, BetaContentBlockParam, BetaMessageContentParam, BetaMessageParam, BetaTool, BetaToolUseBlock,
+  BetaUsage, MessageCreateParamsBase,
 } from '@anthropic-ai/sdk/resources/beta/messages/messages';
 import { sendLog } from '../helpers';
-import { BYOK_REQUEST_FAILED_PREFIX, ByokFailure, ByokRefusal, byokMessages } from './byokCore';
-import type { ByokPrompt, ByokStreamResult, ByokUsage } from './byokCore';
+import { BYOK_REQUEST_FAILED_PREFIX, ByokFailure, ByokRefusal, byokMessages, cutReply } from './byokCore';
+import type {
+  ByokChatMessage, ByokPrompt, ByokStreamResult, ByokToolCall, ByokToolSpec, ByokUsage,
+} from './byokCore';
 
 /**
  * An Anthropic key on `api.anthropic.com` goes to the native Messages API through the official
@@ -50,20 +53,75 @@ export function isAnthropicApiUrl(url: string): boolean {
 type StreamParams = MessageCreateParamsBase & { betas?: string[] };
 
 /**
+ * The request's `tools`, in the order given. With `cachePrefix` the last one carries its own cache
+ * breakpoint: tools head the prefix (tools, system, messages), so the definitions stay cached even
+ * when a rebuild replaces the first message.
+ */
+function anthropicTools(tools: readonly ByokToolSpec[], cachePrefix: boolean): BetaTool[] {
+  return tools.map((tool, index) => ({
+    name: tool.name,
+    description: tool.description,
+    input_schema: tool.parameters as BetaTool.InputSchema,
+    ...(cachePrefix && index === tools.length - 1 ? { cache_control: { type: 'ephemeral' as const } } : {}),
+  }));
+}
+
+/**
+ * A user turn that answers calls: one `tool_result` per call id first (the API requires them
+ * before anything else in the message), then its text when it has any.
+ */
+function toolResultContent(message: ByokChatMessage): BetaContentBlockParam[] {
+  const results: BetaContentBlockParam[] = (message.toolResults ?? []).map((result) => ({
+    type: 'tool_result' as const,
+    tool_use_id: result.id,
+    content: result.content,
+    ...(result.isError ? { is_error: true } : {}),
+  }));
+  return message.content.trim() ? [...results, { type: 'text', text: message.content }] : results;
+}
+
+/**
+ * Where the first message's shared head ends (`ByokCallOptions.cacheHead`), when both sides of it
+ * hold words: an empty or blank text block is a 400.
+ */
+function sharedHead(content: string, head: number | undefined): number | undefined {
+  if (!head || head >= content.length) return undefined;
+  return content.slice(0, head).trim() && content.slice(head).trim() ? head : undefined;
+}
+
+/**
  * The request. `cachePrefix` turns on automatic prompt caching (one top-level `cache_control`):
  * the breakpoint lands on the last block, and the next request of the same conversation reads
  * everything up to it back at a fraction of the price. Only a conversation asks for it — a
- * one-off prompt would pay the cache write and never read it.
+ * one-off prompt would pay the cache write and never read it. `cacheHead` is how much of the
+ * first message other conversations open with too (`/agent`'s rules and catalog): it goes as its
+ * own block with its own breakpoint, since a prefix is matched only at a marked block boundary and
+ * without it the next run, whose GOAL differs, reads back only the tools. The messages are already
+ * fitted to this key (`historyFor`): a turn with calls goes back as its content blocks exactly as
+ * received, thinking and signatures included.
  */
-export function anthropicRequestBody(model: string, prompt: ByokPrompt, cachePrefix: boolean): StreamParams {
-  const messages: BetaMessageParam[] = byokMessages(prompt).map(({ role, content, images }) => {
-    if (!images?.length) return { role, content };
-    const parts: Exclude<BetaMessageContentParam, string> = images.map((image) => ({
+export function anthropicRequestBody(
+  model: string, prompt: ByokPrompt, cachePrefix: boolean, tools?: readonly ByokToolSpec[], cacheHead?: number,
+): StreamParams {
+  const messages: BetaMessageParam[] = byokMessages(prompt).map((message, index) => {
+    const { role, content, images } = message;
+    if (role === 'assistant' && message.toolCalls?.length && message.native) {
+      return { role, content: message.native.message as BetaContentBlockParam[] };
+    }
+    if (message.toolResults?.length) return { role, content: toolResultContent(message) };
+    const head = cachePrefix && index === 0 && role === 'user' ? sharedHead(content, cacheHead) : undefined;
+    if (!images?.length && head === undefined) return { role, content };
+    const parts: Exclude<BetaMessageContentParam, string> = (images ?? []).map((image) => ({
       type: 'image' as const,
       source: { type: 'base64' as const, media_type: image.mimeType as 'image/png', data: image.data },
     }));
-    // An empty text block is a 400; a picture sent with no words goes alone.
-    if (content.trim()) parts.push({ type: 'text', text: content });
+    if (head !== undefined) {
+      parts.push(
+        { type: 'text', text: content.slice(0, head), cache_control: { type: 'ephemeral' } },
+        { type: 'text', text: content.slice(head) },
+      );
+      // An empty text block is a 400; a picture sent with no words goes alone.
+    } else if (content.trim()) parts.push({ type: 'text', text: content });
     return { role, content: parts };
   });
   const fallback = takesServerFallback(model);
@@ -71,6 +129,7 @@ export function anthropicRequestBody(model: string, prompt: ByokPrompt, cachePre
     model,
     max_tokens: ANTHROPIC_MAX_TOKENS,
     messages,
+    ...(tools?.length ? { tools: anthropicTools(tools, cachePrefix) } : {}),
     ...(cachePrefix ? { cache_control: { type: 'ephemeral' as const } } : {}),
     ...(fallback ? { fallbacks: 'default' as const, betas: [SERVER_FALLBACK_BETA] } : {}),
   };
@@ -144,16 +203,38 @@ export function anthropicReplyText(content: readonly BetaContentBlock[]): string
 }
 
 /**
+ * Blocks from before a reply's final `fallback` block that the next request must leave out (the
+ * refusals-and-fallback guide, "continuing the conversation"; `BetaFallbackBlockParam`): the
+ * declining model's thinking and its client-side calls — which also get no `tool_result`.
+ */
+const DROPPED_BEFORE_FALLBACK = new Set(['thinking', 'redacted_thinking', 'connector_text', 'tool_use']);
+
+/**
+ * The content blocks as the next request sends them back: everything after the final `fallback`
+ * block, and before it only what the guide keeps (text, and the `fallback` blocks in place).
+ */
+export function blocksToEcho(blocks: readonly BetaContentBlock[]): BetaContentBlock[] {
+  const lastFallback = blocks.map((block) => block.type as string).lastIndexOf('fallback');
+  return blocks.filter((block, index) => index > lastFallback || !DROPPED_BEFORE_FALLBACK.has(block.type));
+}
+
+/**
  * A finished message as Yobi's result. A refusal (the whole fallback chain declined) throws, and
  * so does a stream that closed with no stop reason: the SDK hands back what it had, and a
- * fragment of a JSON action must not pass for the answer. `max_tokens` is still an answer.
+ * fragment of a JSON action must not pass for the answer. `max_tokens` is still an answer when it
+ * is text. The calls are the `tool_use` blocks of the model that answered (after a mid-reply
+ * fallback, the declining model's calls are neither run nor sent back). Calls in a message that
+ * did not stop to call them (`max_tokens`, `model_context_window_exceeded`, any reason but
+ * `tool_use`) may have input cut yet still parsing: they are dropped, and the reply comes back
+ * marked `cutToolCall`. The calls come with the content blocks to echo (`native`, labelled with
+ * the key's `model`, not the one a fallback answered with).
  */
 export function settleAnthropicReply(message: {
   content: readonly BetaContentBlock[];
   stop_reason: string | null;
   stop_details?: { category?: string | null } | null;
   usage: unknown;
-}): ByokStreamResult {
+}, model = ''): ByokStreamResult {
   if (message.stop_reason === 'refusal') {
     const category = message.stop_details?.category;
     throw new ByokRefusal(category ? `refusal (${category})` : 'refusal');
@@ -163,7 +244,19 @@ export function settleAnthropicReply(message: {
     sendLog(`⚠️ BYOK stream stopped mid-reply after ${content.length} characters; tail: ${content.slice(-200).replace(/\s+/g, ' ')}`);
     throw new ByokFailure(`${BYOK_REQUEST_FAILED_PREFIX}the reply stopped before it finished`);
   }
-  return { content, usage: parseAnthropicUsage(message.usage) };
+  const usage = parseAnthropicUsage(message.usage);
+  // Plain data, as it went over the wire: the SDK's blocks carry a lazy `input` getter.
+  const blocks = blocksToEcho(JSON.parse(JSON.stringify(message.content)) as BetaContentBlock[]);
+  const calls = blocks.filter((block): block is BetaToolUseBlock => block.type === 'tool_use');
+  if (calls.length === 0) return { content, usage };
+  if (message.stop_reason !== 'tool_use') return cutReply(content, usage, calls);
+  const toolCalls: ByokToolCall[] = calls.map((block) => ({ id: block.id, name: block.name, ...inputOf(block.input) }));
+  return { content, usage, toolCalls, native: { dialect: 'anthropic', model, message: blocks } };
+}
+
+function inputOf(input: unknown): Pick<ByokToolCall, 'input' | 'invalidArguments'> {
+  if (input && typeof input === 'object' && !Array.isArray(input)) return { input: input as Record<string, unknown> };
+  return { input: {}, invalidArguments: JSON.stringify(input ?? null) };
 }
 
 type Sdk = typeof import('@anthropic-ai/sdk');
@@ -249,6 +342,10 @@ export interface AnthropicChatRequest {
   model: string;
   prompt: ByokPrompt;
   cachePrefix: boolean;
+  /** With `cachePrefix`: the first message's shared head (`ByokCallOptions.cacheHead`). */
+  cacheHead?: number;
+  /** Functions the model may call natively (`ByokCallOptions.tools`). */
+  tools?: readonly ByokToolSpec[];
   /** No bytes from the network for this long ends the request; three times it is the hard cap. */
   idleTimeoutMs: number;
   totalTimeoutMs: number;
@@ -297,22 +394,25 @@ export async function streamAnthropicChat(request: AnthropicChatRequest): Promis
   const client = anthropicClient(sdk, request.apiKey, request.baseUrl, totalTimeoutMs, watchedFetch);
 
   let text = '';
+  let callStarted = false;
   try {
     resetIdle();
     const stream = client.beta.messages.stream(
-      anthropicRequestBody(request.model, request.prompt, request.cachePrefix),
+      anthropicRequestBody(request.model, request.prompt, request.cachePrefix, request.tools, request.cacheHead),
       { signal: controller.signal },
     );
     for await (const event of stream) {
       if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') text += event.delta.text;
+      if (event.type === 'content_block_start' && event.content_block.type === 'tool_use') callStarted = true;
     }
-    return settleAnthropicReply(await stream.finalMessage());
+    return settleAnthropicReply(await stream.finalMessage(), request.model);
   } catch (err: unknown) {
     if (err instanceof ByokRefusal) throw err;
     if (signal?.aborted) throw new Error(`${BYOK_REQUEST_FAILED_PREFIX}aborted`);
     if (abortedByIdle || abortedByDeadline) {
-      // What arrived before the cut is handed on, as on every BYOK endpoint.
-      if (text.trim()) return { content: text.trim(), usage: null };
+      // What arrived before the cut is handed on, as on every BYOK endpoint — unless a call had
+      // begun: a call is never handed on in part, and its preamble is not an answer.
+      if (text.trim() && !callStarted) return { content: text.trim(), usage: null, truncated: true };
       throw new Error(abortedByDeadline
         ? `${BYOK_REQUEST_FAILED_PREFIX}still streaming after ${Math.ceil(totalTimeoutMs / 1_000)} seconds — gave up`
         : `${BYOK_REQUEST_FAILED_PREFIX}timed out after ${Math.ceil(idleTimeoutMs / 1_000)} seconds with no output`);

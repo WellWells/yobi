@@ -64,9 +64,13 @@ export function initFlowManager(deps: {
       await telegramRuntime.sendProactive(chatId, text, extras);
     },
     deleteTelegramMessage: (chatId, messageId) => telegramRuntime.deleteMessage(chatId, messageId),
+    telegramStickers: () => telegramRuntime.stickerApi(),
     sendTelegramFile: async (chatId, filePath, sendAs, caption, authorizedPaths, extras) => {
       await telegramRuntime.sendProactiveFile(chatId, filePath, sendAs, caption, authorizedPaths, extras);
     },
+    editTelegramVideo: (chatId, messageId, filePath, caption, authorizedPaths, extras) => (
+      telegramRuntime.editProactiveVideo(chatId, messageId, filePath, caption, authorizedPaths, extras)
+    ),
     sendTelegramAlbum: async (chatId, filePaths, caption, authorizedPaths, replyTo) => {
       await telegramRuntime.sendProactiveAlbum(chatId, filePaths, caption, authorizedPaths, replyTo);
     },
@@ -86,7 +90,7 @@ export function initFlowManager(deps: {
       await lineRuntime.sendProactiveMenu(userId, menu);
     },
     getLinePairedUsers: () => config.line.pairing.pairedUsers,
-    sendSocketBot: (platform, chatId, message) => socketBots[platform].sendToChat(chatId, message),
+    sendSocketBot: (platform, chatId, message) => socketBots[platform].sendWhenReady(chatId, message),
     getSocketBotPairedUsers: (platform) => config[platform].pairing.pairedUsers,
     captureMarkdown: async (payload, format, background, options) => {
       const requestedFileName = (options?.fileName ?? '').trim();

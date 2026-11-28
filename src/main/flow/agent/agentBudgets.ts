@@ -1,4 +1,5 @@
 import { BYOK_REBUILD_BUDGET, SCRATCH_TOTAL_BUDGET, SYNTH_SCRATCH_BUDGET_LEAN } from './agentPrompts';
+import { isContextOverflowError } from '../../providers/byokCore';
 
 /**
  * The most of one tool result a BYOK run keeps (in its steps and in its delta): an API key has no
@@ -79,37 +80,14 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
-/**
- * How endpoints say a request outgrew the model's window (OpenAI / OpenRouter "maximum context
- * length", `context_length_exceeded`; Anthropic "prompt is too long"; Gemini API "input token count
- * … exceeds the maximum"; a 413 "request too large"). Matched lower-cased, on a 400 or 413 only.
- */
-const CONTEXT_OVERFLOW_PHRASES = [
-  'context length',
-  'context_length_exceeded',
-  'context window',
-  'prompt is too long',
-  'too long',
-  'too many tokens',
-  'token limit',
-  'exceeds the maximum',
-  'input token count',
-  'request too large',
-  'too large',
-] as const;
+// Lives with the BYOK errors: the wire layer reads it too (a size refusal that names "functions"
+// is not an endpoint refusing tools, `byokToolHistory.ts`).
+export { isContextOverflowError } from '../../providers/byokCore';
 
 function failureStatus(err: unknown): number | undefined {
   // Read by shape (a `ByokFailure` carries it), so the check holds whichever module built the error.
   const status = (err as { status?: unknown } | null)?.status;
   return typeof status === 'number' ? status : undefined;
-}
-
-/** A BYOK request refused because it did not fit the model's window. */
-export function isContextOverflowError(err: unknown): boolean {
-  const status = failureStatus(err);
-  if (status !== 400 && status !== 413) return false;
-  const message = (err instanceof Error ? err.message : String(err)).toLowerCase();
-  return CONTEXT_OVERFLOW_PHRASES.some((phrase) => message.includes(phrase));
 }
 
 /**

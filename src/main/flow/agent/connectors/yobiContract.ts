@@ -11,6 +11,18 @@ import type { ConfirmPolicy, ToolContract, ToolRisk } from '../toolContracts';
  * deletes nothing, so it stays a "modify" for the run's declared intent while still always asked.
  */
 
+// What the confirmation and the result lines call each change. Spelled out, never built from the
+// tool name: `npm run i18n:check` keeps only the keys it can see named, and drops the rest.
+const CHANGE_TITLES: Readonly<Record<string, string>> = {
+  yobi_set_flows_enabled: 'agent.tool.yobi.yobi_set_flows_enabled',
+  yobi_set_model: 'agent.tool.yobi.yobi_set_model',
+  yobi_set_settings: 'agent.tool.yobi.yobi_set_settings',
+  yobi_delete_conversations: 'agent.tool.yobi.yobi_delete_conversations',
+  yobi_reset_statistics: 'agent.tool.yobi.yobi_reset_statistics',
+  yobi_install_update: 'agent.tool.yobi.yobi_install_update',
+  yobi_restart: 'agent.tool.yobi.yobi_restart',
+};
+
 function contract(tool: string, risk: ToolRisk, confirm: ConfirmPolicy): ToolContract {
   return {
     risk: () => risk,
@@ -18,7 +30,7 @@ function contract(tool: string, risk: ToolRisk, confirm: ConfirmPolicy): ToolCon
     confirm: () => confirm,
     interpret: (text, isError) => interpretGeneric(text, isError, tool),
     // Result lines name changes only; a read is named by `settings.mcp.tool.*` like every built-in.
-    ...(risk === 'read' ? {} : { titleKey: `agent.tool.yobi.${tool}` }),
+    ...(risk === 'read' ? {} : { titleKey: CHANGE_TITLES[tool] }),
   };
 }
 

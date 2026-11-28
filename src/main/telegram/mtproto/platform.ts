@@ -4,7 +4,7 @@ import { stat } from 'node:fs/promises';
 import * as os from 'node:os';
 import { basename } from 'node:path';
 import { format } from 'node:util';
-import { deflateSync, gunzipSync } from 'node:zlib';
+import { deflateSync, gunzipSync, inflateSync } from 'node:zlib';
 import { connectTcp, nodeReadableToFuman } from '@fuman/node';
 import { IntermediatePacketCodec } from '@mtcute/core';
 import type { ICorePlatform, TelegramTransport } from '@mtcute/core';
@@ -66,6 +66,12 @@ export class YobiCryptoProvider extends BaseCryptoProvider implements ICryptoPro
 
   gunzip(data: Uint8Array): Uint8Array {
     return gunzipSync(data);
+  }
+
+  // Raw zlib inflate, capped (mtcute 0.32.8 uses it for widget payloads). Over the cap zlib
+  // throws ERR_BUFFER_TOO_LARGE, as @mtcute/node's provider does.
+  inflate(data: Uint8Array, maxSize: number): Uint8Array {
+    return inflateSync(data, { maxOutputLength: maxSize });
   }
 
   randomFill(buf: Uint8Array): void {

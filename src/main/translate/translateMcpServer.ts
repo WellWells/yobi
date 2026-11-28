@@ -9,7 +9,7 @@
  */
 import * as path from 'node:path';
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
-import { ToolError, createToolServer, type ToolServer } from '../mcp/inProcessServer';
+import { RelayedToolResult, ToolError, createToolServer, type ToolServer } from '../mcp/inProcessServer';
 import { ALSO_NAMED } from '../mcp/schemaAliases';
 import { engineLanguage, type EngineLanguage } from './engineLanguages';
 import { SUBTITLE_EXTENSIONS, decodeSubtitle, parseSubtitle, renderSubtitle, subtitleKind } from './subtitleDocument';
@@ -17,12 +17,20 @@ import { TranslateFailure, type TranslateInput, type TranslateOutput, type Trans
 
 export const TRANSLATE_SERVER_NAME = 'Free Translate';
 
+export interface SavedSubtitle {
+  name: string;
+  file: string;
+}
+
 export interface TranslateMcpDeps {
   translate: Translator;
   fileSize: (file: string) => Promise<number>;
   readFile: (file: string) => Promise<Uint8Array>;
-  /** Stores a new file and returns the name the agent can read it back by. */
-  saveOutput: (fileName: string, content: string) => Promise<string>;
+  /**
+   * Stores a new file: `file` is where it is, `name` the path the agent reads it back by (never
+   * the absolute path, which carries the account name).
+   */
+  saveOutput: (fileName: string, content: string) => Promise<SavedSubtitle>;
 }
 
 /**
@@ -41,7 +49,7 @@ export const MT_NOTE = 'Machine translation, line by line with no context: names
 
 /*
  * Both are reads to the action gate, translate_subtitle included: it only adds a new file under a
- * fresh name in the output folder, as file_write may without asking, and this connector is on by
+ * fresh name in the workspace folder (Downloads/Yobi), as file_write may without asking, and this connector is on by
  * default, so a change tool here would make every run on every computer carry the change rules.
  */
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, openWorldHint: true } as const;
@@ -66,11 +74,11 @@ export const TRANSLATE_TOOLS: Tool[] = [
   },
   {
     name: 'translate_subtitle',
-    description: `Translate a subtitle file by path with free Microsoft machine translation (text leaves this PC); never paste its lines. Takes ${SUBTITLE_EXTENSIONS.join(' ')}; keeps every time code, saves a new file in the output folder and returns its name for you to tell the user.`,
+    description: `Translate a subtitle file by path with free Microsoft machine translation (text leaves this PC); never paste its lines. Takes ${SUBTITLE_EXTENSIONS.join(' ')}; keeps every time code, saves a new file in the workspace folder (Downloads/Yobi) and returns its path for you to tell the user.`,
     inputSchema: {
       type: 'object',
       properties: {
-        path: { type: 'string', description: 'The file, in the output folder, Documents, Downloads or Desktop', [ALSO_NAMED]: ['file', 'file_path', 'filename', 'subtitle'] },
+        path: { type: 'string', description: 'The file, in the workspace folder (Downloads/Yobi), Documents, Downloads, Desktop or chat-media', [ALSO_NAMED]: ['file', 'file_path', 'filename', 'subtitle'] },
         to: TO,
         from: FROM,
         bilingual: { type: 'boolean', description: 'true = keep the original under each translation' },
@@ -131,7 +139,7 @@ async function subtitleBytes(deps: TranslateMcpDeps, file: string): Promise<Uint
   }
 }
 
-async function translateSubtitle(deps: TranslateMcpDeps, args: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
+async function translateSubtitle(deps: TranslateMcpDeps, args: Record<string, unknown>, signal: AbortSignal): Promise<RelayedToolResult> {
   const file = requireString(args.path, 'path').trim();
   const kind = subtitleKind(file);
   if (!kind) throw new ToolError('unsupported_file', `Not a subtitle file. These work: ${SUBTITLE_EXTENSIONS.join(', ')}.`);
@@ -146,17 +154,20 @@ async function translateSubtitle(deps: TranslateMcpDeps, args: Record<string, un
   if (result.changed === 0) throw new ToolError('nothing_translated', `Every line came back unchanged, so the file is probably already in ${input.to.tag}. Nothing was saved.`);
   const { name, ext } = path.parse(file);
   // Players on Windows need the BOM to read CJK as UTF-8; a WebVTT file has to start with its header.
-  const body = renderSubtitle(doc, result.lines, args.bilingual === true);
-  const saved = await deps.saveOutput(`${name}.${input.to.tag}${ext}`, ext.toLowerCase() === '.vtt' ? body : `${BOM}${body}`);
-  return {
-    saved_as: saved,
-    folder: 'output folder',
+  const rendered = renderSubtitle(doc, result.lines, args.bilingual === true);
+  const saved = await deps.saveOutput(`${name}.${input.to.tag}${ext}`, ext.toLowerCase() === '.vtt' ? rendered : `${BOM}${rendered}`);
+  const body = {
+    saved_as: saved.name,
+    folder: 'workspace folder (Downloads/Yobi)',
     lines: doc.spans.length,
     translated: result.changed,
     unchanged: doc.spans.length - result.changed,
     to: input.to.tag,
     note: MT_NOTE,
   };
+  // The saved file travels with the result, so the run lists it with the answer (a bot sends it)
+  // and the next turn sees it under the files that answer showed.
+  return new RelayedToolResult({ content: [{ type: 'text', text: JSON.stringify(body) }] }, [saved.file]);
 }
 
 export function createTranslateMcpServer(deps: TranslateMcpDeps): ToolServer {

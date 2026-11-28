@@ -28,4 +28,4 @@ export {
 } from './linkSites/registry';
 export type { BuiltinBuildContext } from './linkSites/registry';
 export { pushesAnalyzePrompt, xAnalyzePrompt, youtubeSummaryPrompt, ytCommandPrompt } from './builtin/prompts';
-export { BOT_MODEL_VARIABLE, CHAT_MODEL_VARIABLE, TRIGGER_IS_INPUT_VARIABLE } from './builtin/steps';
+export { BOT_MODEL_VARIABLE, CHAT_MODEL_VARIABLE, TRIGGER_IS_INPUT_VARIABLE, TRIGGER_IS_VIDEO_VARIABLE } from './builtin/steps';

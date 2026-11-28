@@ -1,6 +1,6 @@
 import { IPC, parseBotPlatform } from '../../shared/types';
 import type { FlowExecutionResult } from '../../shared/types';
-import { BOT_MODEL_VARIABLE, TRIGGER_IS_INPUT_VARIABLE } from '../../shared/builtinFlows';
+import { BOT_MODEL_VARIABLE, TRIGGER_IS_INPUT_VARIABLE, TRIGGER_IS_VIDEO_VARIABLE } from '../../shared/builtinFlows';
 import {
   botAnalyzeAllowed,
   botBuiltinAllowed,
@@ -238,13 +238,13 @@ export function createTelegramRuntime(deps: {
         ...chat,
       },
     ),
-    onAgentAnswer: async (answer, chatId, userId, onProgressText) => {
+    onAgentAnswer: async (answer, chatId, userId, onProgressText, watch) => {
       const chatKey = botChatKey('telegram', String(chatId), String(userId));
       const pending = takePendingAgentAnswer(chatKey);
       if (!pending) return null;
       return resumeBotAgentAsk(
         { getFlowManager, getStrings: getLangCache },
-        { runId: pending.runId, answer, chatKey, numbered: pending.numbered, onProgressText },
+        { runId: pending.runId, answer, chatKey, numbered: pending.numbered, onProgressText, ...(watch ? { watch } : {}) },
       );
     },
     hasPendingAgentAsk: (chatId, userId, sent) => hasPendingAgentAsk(
@@ -265,7 +265,7 @@ export function createTelegramRuntime(deps: {
       botChatKey('telegram', String(chatId), String(userId)),
     ),
     getFlowCommands: () => getFlowManager()?.getBotCommands() ?? [],
-    onFlowCommand: async (flowId, inputVariable, input, userId, chatId, onProgress, messageId, messageIsInput) => {
+    onFlowCommand: async (flowId, inputVariable, input, userId, chatId, onProgress, messageId, messageIsInput, premium, pressedVideo) => {
       const extraContext: Record<string, string> = {
         [inputVariable]: input,
         'bot.triggerChatId': String(chatId),
@@ -274,6 +274,10 @@ export function createTelegramRuntime(deps: {
         ...(messageId && messageIsInput && config.telegram.replaceLinkMessage ? { [TRIGGER_IS_INPUT_VARIABLE]: '1' } : {}),
         'bot.triggerUserId': String(userId),
         'bot.triggerPlatform': 'telegram',
+        // A LINE emoji pack's menu offers a custom emoji set only to someone with Premium.
+        ...(premium ? { 'bot.triggerPremium': '1' } : {}),
+        // A quality picked on a preview: the downloaded video takes the preview's place.
+        ...(messageId && pressedVideo ? { [TRIGGER_IS_VIDEO_VARIABLE]: '1' } : {}),
         [BOT_MODEL_VARIABLE]: resolveLlmDirectTarget(config.telegram.llmDirect, getHiddenSources()).targetUrl,
       };
       const flowManager = getFlowManager();

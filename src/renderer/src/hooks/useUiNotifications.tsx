@@ -4,9 +4,8 @@ import { notifications } from '@mantine/notifications';
 import { fileApi, ipcEvents, systemApi } from '../api/electronApi';
 import { useAppStore } from '../store/appStore';
 import { useI18nStore } from '../store/i18nStore';
-import { useSecretHealthStore } from '../store/secretHealthStore';
+import { secretFailureCategory } from '../store/secretHealthStore';
 import { announce } from '../store/announcerStore';
-import { SECRET_SCOPE_META } from '../../../shared/types';
 import type { UiNotificationPayload } from '../../../shared/types';
 
 /**
@@ -66,8 +65,7 @@ function runPayloadAction(action: NonNullable<UiNotificationPayload['action']>):
   }
   // The payload names the action, not which secret failed — the store knows that, and it is
   // the reason the notice exists at all.
-  const [failure] = useSecretHealthStore.getState().failures;
-  useAppStore.getState().openSettingsCategory(failure ? SECRET_SCOPE_META[failure.scope].category : 'accounts');
+  useAppStore.getState().openSettingsCategory(secretFailureCategory());
 }
 
 function noticeBody(detail: string | undefined, notice: AppNotice, getId: () => string): React.ReactNode {
@@ -138,6 +136,8 @@ function noticeBody(detail: string | undefined, notice: AppNotice, getId: () => 
 export function showAppNotice(notice: AppNotice): string {
   const level = notice.level ?? 'success';
   const hasActions = Boolean(notice.filePath || notice.action);
+  // Buttons of the notice's own; an error's "view logs" is a way to look, not an action of it.
+  const hasButtons = hasActions || Boolean(notice.undo);
   // A single-line notice reads better as the bold heading than as grey body text under an
   // empty one, so a message with no title of its own becomes the heading.
   const heading = notice.title ?? notice.message;
@@ -149,8 +149,12 @@ export function showAppNotice(notice: AppNotice): string {
   // Screen readers (WCAG 4.1.3): an error is an alert, said at once. Anything else goes through the
   // window's polite live region, which is already in the DOM — a status region inserted together
   // with its text is often missed — so the card itself is a plain group, not a second announcement.
+  // A notice with buttons says so at the end, or a reader has no reason to go looking for them.
   const isError = level === 'error';
-  if (!isError) announce([heading, detail].filter(Boolean).join(' '));
+  if (!isError) {
+    const actions = hasButtons ? useI18nStore.getState().t('notify.actionsAvailable') : undefined;
+    announce([heading, detail, actions].filter(Boolean).join(' '));
+  }
   id = notifications.show({
     role: isError ? 'alert' : 'group',
     title: heading,

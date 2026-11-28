@@ -3,6 +3,7 @@ import { pickCaptionTrack, readYoutubeCaptions } from '../../youtubeCaptions';
 import { fetchYoutubeLinkCard, fetchYoutubeVideoInfo } from '../../youtubeVideoInfo';
 import type { YoutubeCaptionTrack, YoutubeLinkCard, YoutubeVideoInfo } from '../../youtubeVideoInfo';
 import { youtubeCoverForChat } from '../../chatMedia';
+import { clearLastFailure } from '../../downloader/downloadVideo';
 import type { SiteDownloadHooks, VideoDownloadOptions } from '../../downloader/downloadVideo';
 import { streamFailure } from '../../downloader/streamFailure';
 import { StreamTooLargeError, streamAbortError } from '../../downloader/streamTypes';
@@ -11,6 +12,9 @@ import { withDownloadSlot } from '../../downloader/ytdlpInvoke';
 import { downloadVideo } from '../../youtubeDownload';
 import type { YtdlDownloadResult } from '../../youtubeDownload';
 import { youtubeSiteArgs } from '../../youtubeDownload/ytdlArgs';
+import { YtdlError } from '../../youtubeDownload/ytdlErrors';
+import { refreshYoutubeSession } from '../../youtubeDownload/pageSession';
+import { youtubeOwnDownload } from './youtubeOwnDownload';
 import { errorText } from '../../../shared/errorText';
 import { buildYtdlChoices } from '../../../shared/ytdl';
 import type { YtdlDestination, YtdlPick } from '../../../shared/ytdl';
@@ -22,6 +26,7 @@ import { YOUTUBE_CLEARANCE_COOKIES, YOUTUBE_CLEARANCE_PARTITION, isGoogleSorryRe
 import { youtubeWatchUrl } from '../../../shared/youtubeUrl';
 import { bilibiliVideo } from './bilibiliVideo';
 import { m3u8Video } from './m3u8Video';
+import { netflixVideo } from './netflixVideo';
 import { soundcloudTrack } from './soundcloudTrack';
 import { cuesFromJson3 } from './srt';
 import { vimeoVideo } from './vimeoVideo';
@@ -120,14 +125,15 @@ async function botCheckedInfo(ref: VideoRef, signal?: AbortSignal): Promise<Vide
 async function youtubeInfo(ref: VideoRef, signal?: AbortSignal, access?: VideoReadAccess): Promise<VideoInfo> {
   const info = await readYoutubeInfo(ref.id, signal, access?.interactive === true);
   if (info.playability === 'botCheck') return botCheckedInfo(ref, signal);
-  const track = pickCaptionTrack(info.captionTracks, info.defaultCaptionTrack);
+  const track = pickCaptionTrack(info.captionTracks, info.defaultCaptionTrack, info.spokenLanguage);
   return {
     ref,
     title: info.title,
     channel: info.channel,
     durationS: info.durationSec,
     cover: info.image,
-    summary: true,
+    // The built-in summary reads the captions (`requireTranscript`): a video with none has nothing to sum up.
+    summary: track !== null,
     ...(track ? { subtitles: (signal?: AbortSignal) => youtubeSubtitles(ref, track, signal) } : {}),
     choices: (destination, includeSmall = false, limitBytes) => buildYtdlChoices(info.formats, destination, includeSmall, info.durationSec, limitBytes),
   };
@@ -166,12 +172,17 @@ export const VIDEO_SITES: Record<VideoSiteId, VideoSite> = {
     downloadArgs: (ref, quality, destination, lowAudio) => youtubeSiteArgs(ref.url, quality, destination, lowAudio),
     // Google's pass alone, when a person answered its check; nothing at all otherwise.
     cookies: YOUTUBE_CLEARANCE_COOKIES,
+    // Refused (bot check, 429): once more with the session of Yobi's own read of the page, then
+    // Yobi's own download (`youtubeDownload/pageSession.ts`).
+    refreshBlocked: (ref, signal) => refreshYoutubeSession(ref.id, signal),
+    fallbackDownload: youtubeOwnDownload,
     transcript: youtubeTranscript,
     chatCover: (info) => youtubeCoverForChat(info.ref.id, info.cover),
   },
   bilibili: bilibiliVideo,
   soundcloud: soundcloudTrack,
   vimeo: vimeoVideo,
+  netflix: netflixVideo,
   m3u8: m3u8Video,
 };
 
@@ -294,16 +305,65 @@ export async function downloadSiteVideo(
   // The yt-dlp path never sees the read.
   const { info: _info, fetchLimit: _fetchLimit, lowAudio, ...run } = options;
   const refresh = site.refreshBlocked;
-  return downloadVideo(ref.site, {
-    ...run,
-    url: ref.url,
-    ...(quality === 'mp3' ? { audioOnly: true } : {}),
-    siteArgs: () => (lowAudio ? site.downloadArgs(ref, quality, destination, true) : site.downloadArgs(ref, quality, destination)),
-    ...(site.cookies ? { cookies: site.cookies } : {}),
-    ...(site.classify ? { classify: site.classify } : {}),
-    ...(site.mask ? { mask: site.mask } : {}),
-    // The hook reloads the page of the video being downloaded, so it is handed that video.
-    ...(refresh ? { refreshBlocked: (signal?: AbortSignal) => refresh.call(site, ref, signal) } : {}),
-    ...(site.directDownload ? { pausable: false } : {}),
+  try {
+    return await downloadVideo(ref.site, {
+      ...run,
+      url: ref.url,
+      ...(quality === 'mp3' ? { audioOnly: true } : {}),
+      siteArgs: () => (lowAudio ? site.downloadArgs(ref, quality, destination, true) : site.downloadArgs(ref, quality, destination)),
+      ...(site.cookies ? { cookies: site.cookies } : {}),
+      ...(site.classify ? { classify: site.classify } : {}),
+      ...(site.mask ? { mask: site.mask } : {}),
+      // The hook reloads the page of the video being downloaded, so it is handed that video.
+      ...(refresh ? { refreshBlocked: (signal?: AbortSignal) => refresh.call(site, ref, signal) } : {}),
+      ...(site.directDownload ? { pausable: false } : {}),
+    });
+  } catch (err) {
+    const fallback = site.fallbackDownload;
+    if (!fallback || !(err instanceof YtdlError) || err.category !== 'blocked' || options.signal?.aborted) throw err;
+    return ownAfterRefusal(fallback, site, ref, quality, destination, options, err);
+  }
+}
+
+/**
+ * A yt-dlp site's own download after yt-dlp was refused for good (`fallbackDownload`), holding its
+ * site's download slot as yt-dlp does. Any failure but a Stop ends it with yt-dlp's refusal, which
+ * is what the person is told; its own reason is logged. Done = the refusal is no longer "the most
+ * recent failure" in Settings.
+ */
+async function ownAfterRefusal(
+  fallback: NonNullable<YtdlpVideoSite['fallbackDownload']>,
+  site: YtdlpVideoSite,
+  ref: VideoRef,
+  pick: YtdlPick,
+  destination: YtdlDestination,
+  run: SiteVideoDownload,
+  refusal: YtdlError,
+): Promise<YtdlDownloadResult> {
+  const label = siteLabel(ref.site);
+  const { signal } = run;
+  run.onLog?.(`[Ytdl] ${label}: yt-dlp was refused — Yobi downloads it itself`);
+  return withDownloadSlot(label, signal, async () => {
+    try {
+      const info = run.info ?? await site.info(ref, signal, { signIn: 'none' });
+      const result = await fallback.call(site, {
+        info,
+        pick,
+        destination,
+        jobDir: run.jobDir,
+        ...(signal ? { signal } : {}),
+        ...(run.lowAudio ? { lowAudio: true } : {}),
+        ...(run.fetchLimit ? { fetchLimit: run.fetchLimit } : {}),
+        ...(run.onProgress ? { onProgress: run.onProgress } : {}),
+        ...(run.onPostprocess ? { onPostprocess: run.onPostprocess } : {}),
+        ...(run.onLog ? { onLog: run.onLog } : {}),
+      });
+      await clearLastFailure();
+      return result;
+    } catch (err) {
+      if (signal?.aborted) throw streamAbortError(label);
+      run.onLog?.(`[Ytdl] ${label}: Yobi's own download failed too (${errorText(err)})`);
+      throw refusal;
+    }
   });
 }

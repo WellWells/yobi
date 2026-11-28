@@ -9,7 +9,9 @@ import type { SiteConnectorSite } from '../shared/siteConnectors';
 import { BILIBILI_NOTES } from './flow/agent/connectors/bilibiliContract';
 import { FACEBOOK_NOTES } from './flow/agent/connectors/facebookContract';
 import { INSTAGRAM_NOTES } from './flow/agent/connectors/instagramContract';
+import { NETFLIX_NOTES } from './flow/agent/connectors/netflixContract';
 import { THREADS_NOTES } from './flow/agent/connectors/threadsContract';
+import { ZHIHU_NOTES } from './flow/agent/connectors/zhihuContract';
 import type { InProcessConnection } from './mcp/inProcessServer';
 
 export interface SiteConnectorRuntime {
@@ -35,6 +37,14 @@ export const BUILTIN_SITE_CONNECTORS: Readonly<Record<SiteConnectorSite, SiteCon
   threads: {
     connect: async (name, version) => (await import('./threads/threadsConnection')).connectThreadsMcp(name, version),
     notes: THREADS_NOTES,
+  },
+  netflix: {
+    connect: async (name, version) => (await import('./netflix/netflixConnection')).connectNetflixMcp(name, version),
+    notes: NETFLIX_NOTES,
+  },
+  zhihu: {
+    connect: async (name, version) => (await import('./zhihu/zhihuConnection')).connectZhihuMcp(name, version),
+    notes: ZHIHU_NOTES,
   },
 };
 

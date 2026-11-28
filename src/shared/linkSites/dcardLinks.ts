@@ -1,6 +1,6 @@
 /*
  * Dcard post links: a forum's post (`/f/<forum>/p/<id>`, a floor of it `…/p/<id>/b/<floor>`) and a
- * persona's (`/@<persona>/post/<id>`), on `www.dcard.tw`, the bare `dcard.tw` (which answers with a
+ * persona's (`/@<persona>/post/<id>`, its floors `…/b/<floor>` too), on `www.dcard.tw`, the bare `dcard.tw` (which answers with a
  * 301 to `www.`) or `m.dcard.tw`. The app's share button copies such a link with query parameters
  * (`utm_*`, `ref`…), which are dropped: the link is rebuilt from the forum or persona and the id.
  * `www.dcard.tw/p/<id>` is a 404, so it is not taken; nor are forums,
@@ -15,7 +15,7 @@ const NAME = '[A-Za-z0-9_.-]{1,40}';
 const ID = '\\d{5,12}';
 
 const FORUM_PATH = new RegExp(`^/f/(${NAME})/p/(${ID})(?:/b/\\d{1,6})?/?$`);
-const PERSONA_PATH = new RegExp(`^/@(${NAME})/post/(${ID})/?$`);
+const PERSONA_PATH = new RegExp(`^/@(${NAME})/post/(${ID})(?:/b/\\d{1,6})?/?$`);
 
 export interface DcardLink {
   kind: 'post';

@@ -49,7 +49,7 @@ export interface DcardPageRead {
   api?: string;
   /** The page's `__NEXT_DATA__` text, when it holds the post: then the API was not asked. */
   next?: string;
-  /** The same on Dcard's newer pages: the line of the `self.__next_f` stream that holds the post. */
+  /** The same on Dcard's newer pages: the whole `self.__next_f` stream, when it holds the post. */
   flight?: string;
   ld?: string[];
   meta?: DcardPageMeta;
@@ -98,8 +98,9 @@ export function pageProbe(id: string): string {
       }
     })();
     if (rendered) return answer(200, '', nextData);
-    // The same post on the pages Next.js streams. A line holds it whole; a chunk may not. Read off
-    // the scripts themselves: once the page has started, chunks no longer stay in \`self.__next_f\`.
+    // The same post on the pages Next.js streams, handed back whole: its row points at other rows
+    // (a long body is a text row of its own) and only the stream's own framing tells rows apart.
+    // Read off the scripts themselves: once the page has started, chunks no longer stay in \`self.__next_f\`.
     const stream = Array.from(document.scripts).map((script) => {
       const text = script.textContent || '';
       if (!text.startsWith('self.__next_f.push([1,')) return '';
@@ -110,8 +111,7 @@ export function pageProbe(id: string): string {
       }
     }).join('');
     const flightKey = ${JSON.stringify(flightPostKey(id))};
-    const flight = stream.split('\\n').find((line) => line.includes(flightKey));
-    if (flight) return answer(200, '', '', flight);
+    if (stream.includes(flightKey)) return answer(200, '', '', stream);
     const state = window.__yobiDcard;
     if (state === undefined) {
       window.__yobiDcard = null;

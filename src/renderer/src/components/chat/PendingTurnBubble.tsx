@@ -86,6 +86,7 @@ function PendingTurnBubbleInner({ turn, t }: PendingTurnBubbleProps) {
   const { shell, sendId } = turn;
   const stopShell = useCallback((): void => { void shellApi.stop(sendId); }, [sendId]);
   if (shell) {
+    // The output grows in place: ShellBubble marks it busy while it runs (not its Stop button).
     return (
       <Stack gap={20}>
         <ShellBubble
@@ -115,7 +116,8 @@ function PendingTurnBubbleInner({ turn, t }: PendingTurnBubbleProps) {
   return (
     <Stack gap={20}>
       <UserBubble prompt={turn.prompt} t={t} attachments={turn.attachments} attachmentFiles={turn.attachmentFiles} />
-      <Stack gap={6}>
+      {/* The reply being made, busy until the finished turn replaces this bubble; the prompt above is final. */}
+      <Stack gap={6} aria-busy="true">
         {liveView ? (
           <TraceHeader
             title={header}

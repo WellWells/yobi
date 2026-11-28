@@ -1,4 +1,5 @@
 import type { SocketBotAccountInfo } from '../../shared/types';
+import { BotConnectError, connectWithin } from '../botChat/botRetry';
 import { readUploadFiles } from '../botChat/files';
 import { t } from '../i18n';
 import { botChatKey, withAnswerFiles } from '../botBuiltinCommands';
@@ -37,7 +38,7 @@ export function discordInviteUrl(applicationId: string): string {
 }
 
 export interface DiscordRuntimeDeps extends SocketBotRuntimeDeps<DiscordTextEvent> {
-  /** Tests hand in a fake gateway socket and a fake `fetch`. */
+  /** Replacements for the gateway socket and the REST client; the real ones when absent. */
   socketFactory?: GatewaySocketFactory;
   createRest?: (token: string) => DiscordRest;
 }
@@ -92,15 +93,15 @@ export class DiscordRuntime extends SocketBotRuntime<DiscordTextEvent> {
     const rest = (this.discordDeps.createRest ?? createDiscordRest)(token);
     let me;
     try {
-      me = await rest.getMe();
+      me = await connectWithin(rest.getMe());
     } catch (err: unknown) {
-      if (err instanceof DiscordApiError && err.status === 401) throw new Error(t(this.deps.getStrings(), 'bot.discord.tokenInvalid'));
+      if (err instanceof DiscordApiError && err.status === 401) throw new BotConnectError(t(this.deps.getStrings(), 'bot.discord.tokenInvalid'), { fatal: true });
       throw err;
     }
     this.rest = rest;
     this.botId = me.id;
     await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(t(this.deps.getStrings(), 'bot.socket.connectTimeout'))), READY_TIMEOUT_MS);
+      const timer = setTimeout(() => reject(new BotConnectError(t(this.deps.getStrings(), 'bot.socket.connectTimeout'))), READY_TIMEOUT_MS);
       const gateway = new DiscordGateway({
         token,
         onLog: this.deps.onLog,
@@ -113,7 +114,7 @@ export class DiscordRuntime extends SocketBotRuntime<DiscordTextEvent> {
           clearTimeout(timer);
           const message = t(this.deps.getStrings(), code === 4004 ? 'bot.discord.tokenInvalid' : 'bot.discord.gatewayRefused', { code: String(code) });
           if (this.gateway === gateway) this.fail(message);
-          reject(new Error(message));
+          reject(new BotConnectError(message, { fatal: true }));
         },
         onDispatch: (type, data) => this.onDispatch(type, data),
       });

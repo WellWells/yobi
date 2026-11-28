@@ -1,5 +1,6 @@
 import React from 'react';
 import { Box, Group, Menu } from '@mantine/core';
+import { ToggleSwitch } from '../ToggleSwitch';
 
 /** The indicator column is Mantine's own check; these rows draw their icon there and the check on the right. */
 const HIDE_INDICATOR = { itemIndicator: { display: 'none' } } as const;
@@ -15,6 +16,9 @@ interface MenuChoiceItemProps {
   rightSection?: React.ReactNode;
   style?: React.CSSProperties;
   closeMenuOnClick?: boolean;
+  /** Pointer or keyboard arriving on the row, for a choice that previews itself (a theme). */
+  onMouseEnter?: () => void;
+  onFocus?: () => void;
   ref?: React.Ref<HTMLButtonElement>;
   children: React.ReactNode;
 }
@@ -26,7 +30,7 @@ interface MenuChoiceItemProps {
  * check on the right. Clicking always calls `onClick`, even on the row already chosen.
  */
 export function MenuChoiceItem({
-  kind, checked, onClick, icon, iconTop = false, rightSection, style, closeMenuOnClick, ref, children,
+  kind, checked, onClick, icon, iconTop = false, rightSection, style, closeMenuOnClick, onMouseEnter, onFocus, ref, children,
 }: MenuChoiceItemProps): React.ReactElement {
   const content = (
     <Group gap="var(--mantine-spacing-xs)" wrap="nowrap" align={iconTop ? 'flex-start' : 'center'}>
@@ -38,6 +42,8 @@ export function MenuChoiceItem({
     ref,
     checked,
     onClick,
+    onMouseEnter,
+    onFocus,
     rightSection,
     style,
     styles: HIDE_INDICATOR,
@@ -46,4 +52,36 @@ export function MenuChoiceItem({
   return kind === 'radio'
     ? <Menu.RadioItem {...shared} value="">{content}</Menu.RadioItem>
     : <Menu.CheckboxItem {...shared}>{content}</Menu.CheckboxItem>;
+}
+
+interface MenuSwitchItemProps {
+  checked: boolean;
+  onClick: () => void;
+  icon: React.ReactNode;
+  label: string;
+}
+
+/**
+ * An on/off setting in a menu (full width, group by date): a `menuitemcheckbox` with
+ * `aria-checked`, drawn with the settings page's switch so an on/off setting looks the same
+ * everywhere. The row carries the state; the switch is only its picture, hidden from screen
+ * readers and out of the tab order. The menu stays open, so the change can be seen.
+ */
+export function MenuSwitchItem({ checked, onClick, icon, label }: MenuSwitchItemProps): React.ReactElement {
+  return (
+    <MenuChoiceItem
+      kind="checkbox"
+      checked={checked}
+      onClick={onClick}
+      icon={icon}
+      closeMenuOnClick={false}
+      rightSection={(
+        <Box aria-hidden="true" display="flex" style={{ pointerEvents: 'none' }}>
+          <ToggleSwitch size="sm" checked={checked} onChange={() => {}} tabIndex={-1} aria-label={label} />
+        </Box>
+      )}
+    >
+      {label}
+    </MenuChoiceItem>
+  );
 }

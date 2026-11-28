@@ -93,6 +93,8 @@ export interface BuiltinDeps extends AiUsageContext {
   exportFile?: ExportFile;
   /** Files made so far; `export_file` counts them. */
   exportCalls?: number;
+  /** The Office connector's handle in this run; `export_file` points Word/Excel/PowerPoint at it. */
+  officeServer?: string;
   /** The run's installed skills and which it has loaded. Absent = no skills are installed. */
   skills?: SkillRunState;
   /** The knowledge bases this run may search (`kb_search`). Absent = none. */
@@ -181,7 +183,7 @@ export function builtinRequiredFields(tool: AgentBuiltinTool): string[] {
 export function builtinConfigKeys(tool: AgentBuiltinTool): string[] {
   if (tool === 'draw_image') return ['prompt', 'provider'];
   if (tool === 'agoda_reviews') return ['url', 'question'];
-  if (tool === 'export_file') return ['format', 'content', 'title', 'file', 'crop', 'width', 'track'];
+  if (tool === 'export_file') return ['format', 'content', 'title', 'file', 'crop', 'width', 'track', 'burn'];
   if (tool === 'use_skill') return ['skill', 'file', 'page', 'run', 'args', 'stdin'];
   if (tool === 'run_flow') return ['flow'];
   if (tool === 'movie_info') return ['title', 'year', 'id'];
@@ -204,8 +206,9 @@ const TRIGGER_TEXT: Record<TriggerType, string> = {
   bot: 'It runs when the user sends the bot a /command.',
   chat: 'It runs when the user types a /command in this chat.',
   manual: 'It runs when the user presses Run.',
-  system: 'It runs when the computer starts Yobi, wakes from sleep, or locks or unlocks the screen.',
+  system: 'It runs when the user signs in to the computer or unlocks it, Yobi starts, the computer wakes, or the screen locks.',
   file: 'It runs once for each new file that appears in a folder on this computer.',
+  message: 'It runs when someone writes in a LINE chat on this computer, or a Telegram group the bot is in, that it listens to.',
 };
 
 /**

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { telegramApi, clipboardApi } from '../../../api/electronApi';
+import { copyToClipboard } from '../../../hooks/useCopyFeedback';
 
 import type { BotLlmDirectConfig, TelegramSettingsSnapshot } from '../../../../../shared/types';
 
@@ -108,7 +109,7 @@ export function useTelegramSettings() {
   }, [runBusy, loadTelegramSettings]);
 
   const handleCopyPairingCode = useCallback(async (code: string) => {
-    await clipboardApi.copyText(code);
+    await copyToClipboard(code);
   }, []);
 
   const buildTelegramStartUrl = useCallback((code: string): string | null => {
@@ -121,7 +122,7 @@ export function useTelegramSettings() {
   const handleCopyTelegramStartUrl = useCallback(async (code: string) => {
     const url = buildTelegramStartUrl(code);
     if (!url) return;
-    await clipboardApi.copyText(url);
+    await copyToClipboard(url);
   }, [buildTelegramStartUrl]);
 
   const handleOpenTelegramStart = useCallback(async (code: string) => {

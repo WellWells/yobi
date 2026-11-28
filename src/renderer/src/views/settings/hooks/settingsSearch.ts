@@ -1,5 +1,5 @@
 export type Category =
-  | 'accounts' | 'ai' | 'memory' | 'connectors' | 'skills' | 'bots' | 'general' | 'appearance'
+  | 'accounts' | 'ai' | 'memory' | 'connectors' | 'skills' | 'permissions' | 'bots' | 'general' | 'appearance'
   | 'notifications' | 'links' | 'export' | 'shortcuts' | 'stats' | 'system';
 
 const BOT_ACCOUNT_KEYS = [
@@ -18,6 +18,7 @@ export const TAG_SETS = {
   notify: ['settings.notifications', 'settings.search.alias.notify'],
   tray: ['settings.tray', 'settings.search.alias.tray'],
   editor: ['settings.editor', 'settings.search.alias.editor'],
+  maps: ['settings.mapsLink', 'settings.search.alias.maps'],
   links: ['settings.linkRecognition', 'settings.search.alias.links'],
   ytdl: ['settings.ytdl', 'ytdl.tools', 'settings.bot.perm.who.downloader', 'settings.search.alias.ytdl'],
   theme: ['settings.theme', 'settings.search.alias.theme'],
@@ -30,7 +31,7 @@ export const TAG_SETS = {
   shareLink: ['settings.share', 'settings.search.alias.shareLink'],
   timeout: ['settings.responseTimeout', 'settings.search.alias.timeout'],
   prompt: ['settings.prompt', 'settings.search.alias.prompt'],
-  youtube: ['settings.youtube.prompt', 'settings.search.alias.youtube'],
+  youtube: ['settings.youtube.prompt', 'settings.storyStyle', 'settings.search.alias.youtube'],
   mapsPrompt: ['settings.mapsPrompt', 'settings.search.alias.mapsPrompt'],
   modelDefaults: ['settings.modelDefaults', 'settings.search.alias.modelDefaults'],
   memory: ['settings.memory', 'settings.search.alias.memory'],
@@ -39,6 +40,9 @@ export const TAG_SETS = {
   // Calendars are entered on the Calendar connector's card, so their words find this card.
   mcp: ['settings.mcp', 'settings.calendars', 'settings.search.alias.mcp', 'settings.search.alias.calendars'],
   skills: ['settings.skills', 'settings.search.alias.skills'],
+  trustedCommands: ['settings.trustedCommands', 'settings.search.alias.trustedCommands'],
+  trustedConnectors: ['settings.trustedConnectors', 'settings.search.alias.trustedConnectors'],
+  agentRules: ['settings.agentRules', 'settings.search.alias.agentRules'],
   knowledge: ['settings.knowledge', 'settings.search.alias.knowledge'],
   // The shared commands card, and each platform card on its own: one platform's name must not
   // pull in the other platform's card. The per-account permission editor renders inside each
@@ -63,11 +67,12 @@ export const CATEGORY_TAG_MAP: Record<Category, (keyof typeof TAG_SETS)[]> = {
   memory: ['memory'],
   connectors: ['knowledge', 'mcp'],
   skills: ['skills'],
+  permissions: ['trustedCommands', 'trustedConnectors', 'agentRules'],
   bots: ['telegram', 'line', 'lineSelf', 'discord', 'slack', 'bots'],
   general: ['language', 'tray', 'editor'],
   appearance: ['theme', 'reading'],
   notifications: ['notify'],
-  links: ['links', 'ytdl'],
+  links: ['maps', 'links', 'ytdl'],
   export: ['quickExport', 'cardStyle', 'shareLink'],
   shortcuts: ['shortcuts', 'hotkey'],
   stats: ['stats'],
@@ -85,13 +90,21 @@ export function ownsKey(prefixes: readonly string[], key: string): boolean {
 
 type Dict = Record<string, string>;
 
+/**
+ * Strings a search never reads. The downloader's description names LINE STORE and Telegram, and
+ * every platform's card carries it (the per-account editor): read, a search for one platform would
+ * unfold them all. It shows only in the add-permission menu and the chip's tooltip, not on the
+ * page; the grant's label stays searchable.
+ */
+const UNSEARCHED_KEYS: ReadonlySet<string> = new Set(['settings.bot.perm.grant.download.desc']);
+
 export function buildHaystacks(dicts: Dict[], groupLabel: (category: Category) => string): Map<readonly string[], string> {
   const parts = new Map<readonly string[], string[]>();
   for (const tags of Object.values(TAG_SETS)) parts.set(tags, []);
 
   for (const dict of dicts) {
     for (const [key, value] of Object.entries(dict)) {
-      if (typeof value !== 'string') continue;
+      if (typeof value !== 'string' || UNSEARCHED_KEYS.has(key)) continue;
       for (const [tags, values] of parts) {
         if (ownsKey(tags, key)) values.push(value);
       }

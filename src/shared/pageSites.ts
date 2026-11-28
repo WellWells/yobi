@@ -53,7 +53,7 @@ export const PAGE_SITES: readonly PageSite[] = [
   { hosts: ['inside.com.tw'], name: 'INSIDE' },
   { hosts: ['cw.com.tw'], name: '天下雜誌', body: ['#article-preview'] },
   { hosts: ['commonhealth.com.tw'], name: '康健雜誌', body: ['div.wrap-content'] },
-  { hosts: ['businessweekly.com.tw'], name: '商業周刊', body: ['div.article-body'], paywall: '.paywall' },
+  { hosts: ['businessweekly.com.tw'], name: '商業周刊', body: ['div.Single-article.WebContent', '#ArticleIndexFontChangeArea'], paywall: '.paywall' },
   { hosts: ['businesstoday.com.tw'], name: '今周刊', body: ['div[id^="article__page__"]'] },
   { hosts: ['gvm.com.tw'], name: '遠見雜誌', body: ['div.article-content'], drop: '.article-head_marketing, .newsletter' },
   { hosts: ['managertoday.com.tw'], name: '經理人', body: ['main.htmlview'] },
@@ -69,6 +69,12 @@ export const PAGE_SITES: readonly PageSite[] = [
   { hosts: ['news.pchome.com.tw'], name: 'PChome 新聞' },
   { hosts: ['msn.com'], name: 'MSN' },
   { hosts: ['medium.com'], name: 'Medium', body: ['article'] },
+  {
+    hosts: ['news.mail.ru'],
+    name: 'Новости Mail',
+    body: ['[itemprop="articleBody"]'],
+    drop: '[article-item-type]:not([article-item-type="html"]):not([article-item-type="keyphrase"])',
+  },
   { hosts: ['mp.weixin.qq.com'], name: '微信公众号', body: ['#js_content'] },
   {
     hosts: ['stackoverflow.com', 'stackexchange.com', 'superuser.com', 'serverfault.com', 'askubuntu.com', 'mathoverflow.net'],

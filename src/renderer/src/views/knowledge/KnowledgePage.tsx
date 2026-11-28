@@ -25,6 +25,7 @@ import { clickSelect, contextSelect, EMPTY_SELECTION, listMoveOf, moveSelect, se
 import type { KbSelection, SelectMods } from './knowledgeSelection';
 import { matchesShortcut } from '../../store/shortcutStore';
 import { isMac } from '../../utils/keyLabels';
+import { isComposingKey } from '../../utils/imeKeys';
 import { importPathsIntoKnowledgeBase } from './knowledgeImport';
 import { useKnowledgeFiles } from './useKnowledgeFiles';
 
@@ -165,7 +166,7 @@ export const KnowledgePage: React.FC<KnowledgePageProps> = ({ kbId }) => {
   detailRef.current = detailPath;
 
   const listKey = useCallback((rel: string, event: React.KeyboardEvent, page: number) => {
-    if (event.nativeEvent.isComposing) return;
+    if (isComposingKey(event.nativeEvent)) return;
     const mods = { toggle: isMac ? event.metaKey : event.ctrlKey, range: event.shiftKey };
     const state = selectionRef.current;
     const { selected: now } = state;

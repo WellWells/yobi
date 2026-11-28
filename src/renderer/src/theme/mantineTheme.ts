@@ -53,6 +53,8 @@ const baseTheme: MantineThemeOverride = {
   luminanceThreshold: LUMINANCE_THRESHOLD,
   fontFamily: 'var(--font-sans)',
   fontFamilyMonospace: 'var(--font-mono)',
+  // A Title that wraps comes out as lines of near-equal length, not a long line and one word.
+  headings: { textWrap: 'balance' },
   // Mantine and application text share one rem scale. The document's default stays at 1rem.
   fontSizes: {
     xs: 'var(--font-size-sm)',
@@ -65,6 +67,17 @@ const baseTheme: MantineThemeOverride = {
   cursorType: 'pointer',
   respectReducedMotion: true,
   components: {
+    // Switching a tab and opening a section happen at once: no sliding indicator, no growing panel.
+    SegmentedControl: {
+      defaultProps: {
+        transitionDuration: 0,
+      },
+    },
+    Collapse: {
+      defaultProps: {
+        transitionDuration: 0,
+      },
+    },
     // A multiline tooltip is as wide as its text, up to a cap. With Mantine's auto width it is
     // squeezed into whatever room is left right of where it opens: near a window edge, a label
     // that grows after opening (a loader, then the text) opens narrow and tall, then creeps to its
@@ -154,8 +167,8 @@ export function brandPalette(def: ThemeDef): MantineColorsTuple {
 
 /**
  * One Yobi theme as a self-contained Mantine theme, every colour resolved to a hex: the reference
- * the live theme (`liveTheme.ts`) is projected from and checked against, and the theme tests
- * render with. The window itself never swaps it in: see `APP_MANTINE_THEME`.
+ * the live theme (`liveTheme.ts`) is projected from and checked against. The window itself never
+ * swaps it in: see `APP_MANTINE_THEME`.
  */
 export function getMantineTheme(yobiTheme: Theme): YobiMantineTheme {
   const def = themeDef(yobiTheme);

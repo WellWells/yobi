@@ -3,7 +3,7 @@ import { Copy, Languages, Library, Pencil, Quote, SearchCheck, Sparkles } from '
 import type { ConversationDoc } from '../../../../shared/conversationDoc';
 import type { WritingAction } from '../../../../shared/writingTools';
 import { parseCitationSources, resolveSelectionCitations } from '../../../../shared/citations';
-import { clipboardApi } from '../../api/electronApi';
+import { copyToClipboard } from '../../hooks/useCopyFeedback';
 import { useChatSelection, type ChatSelectionState } from '../../hooks/useChatSelection';
 import { usePressOutside } from '../../hooks/usePressOutside';
 import { useAnswerEditStore } from '../../store/answerEditStore';
@@ -242,7 +242,7 @@ export const SelectionTools: React.FC<SelectionToolsProps> = ({
       Icon: Copy,
       run: () => {
         // The whole selection: the bar's copy of it is cut short for the quote and the lookup.
-        void clipboardApi.copyText(window.getSelection()?.toString() || text);
+        void copyToClipboard(window.getSelection()?.toString() || text);
         clearSelection();
       },
     });
@@ -260,7 +260,8 @@ export const SelectionTools: React.FC<SelectionToolsProps> = ({
     list.push(translate);
     if (sources.length > 0) {
       list.push({ id: 'sources', label: t('chat.selection.sources'), Icon: Library, run: () => setSourcesOpen((open) => !open) });
-    } else if (onVerify) {
+    } else if (onVerify && inAnswer) {
+      // Only an answer makes claims to check: a question selected here is the user's own words.
       list.push({
         id: 'verify',
         label: t('chat.selection.verify'),

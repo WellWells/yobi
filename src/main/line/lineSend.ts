@@ -3,9 +3,8 @@
  * returns SEND_FAILED or SEND_UNCERTAIN, so a caller that retries on a DB error never sends twice.
  * sent:true (even with verified:false) is a successful send — never resend it.
  *
- * The network, token source, clock and store dir are injected, so the orchestration (duplicate
- * guard, token iteration, reply classification, verification) is testable; the live POST to LINE
- * is exercised on the device.
+ * The network, token source, clock and store dir are injected into the orchestration (duplicate
+ * guard, token iteration, reply classification, verification).
  */
 import { LineError } from './errors';
 import { checkReplyId } from './lineSendReply';
@@ -16,6 +15,7 @@ import { normalizeSendText, prepareSend, type NativeKeyPicker, type PreparedSend
 import { appendSendLog, duplicateMessage, duplicateNote, recentDuplicate, RESULT_PENDING, type SendLogEntry } from './lineSendLog';
 import type { LineReader } from './reader';
 import { tsToIso } from './schema';
+import { rememberSentId } from './sentMessages';
 
 
 export interface SendDeps {
@@ -129,13 +129,16 @@ export const VERIFY_STEP_MS = 500;
 
 // Polls fresh reads (each sees the WAL as of open) until the sent row shows up as one that was not
 // there before, or the wait runs out. Uses the wall clock, not deps.now, and returns at once when
-// there is no verify reader (so unit tests neither wait nor loop).
+// there is no verify reader.
 export async function verifySent(deps: SendDeps, m: SentMatch, before: Set<string>): Promise<boolean> {
   if (!deps.verifyReader) return false;
   const deadline = Date.now() + VERIFY_WAIT_MS;
   for (;;) {
     for (const id of findSent(freshReader(deps), m)) {
-      if (!before.has(id)) return true;
+      if (before.has(id)) continue;
+      // The row that is ours, even when the send returned no server id for it.
+      rememberSentId(id);
+      return true;
     }
     if (Date.now() + VERIFY_STEP_MS > deadline) return false;
     await new Promise((resolve) => setTimeout(resolve, VERIFY_STEP_MS));
@@ -269,6 +272,7 @@ export async function sendText(reader: LineReader, to: string, rawText: string, 
   };
   await claimSend(deps, entry, opts.allowDuplicate === true);
   const res = await sendViaNative(deps, prepared, nativeInput, entry, notify);
+  rememberSentId(prepared.clientId);
 
   plan.dry_run = false;
   plan.sent = true;

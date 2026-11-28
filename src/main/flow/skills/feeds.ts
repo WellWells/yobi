@@ -2,10 +2,14 @@ import { load } from 'cheerio';
 import { fetchAndParse, fetchRawText, parseRssFeed, type RssFeedItem } from '../../urlParser';
 import { feedItemKey } from '../../feedParse';
 import { feedItemTitle, readFeed, RSS_BURST_CAP } from './rssRead';
+import { judgeFeedItems, parseSkipRules, type SkipJudge } from './feedSkip';
+import { recordSkipped } from './feedSkipLog';
+import type { SkippedArticle } from '../../../shared/feedSkip';
 import { pageFetchLane, Semaphore } from '../lanes';
 import { extractYoutubeVideoId, youtubeThumbnailUrl } from '../../youtubeTranscript';
 import { sendLog } from '../../helpers';
 import { FlowUserError } from '../userError';
+import { BROWSER_STEP_TIMEOUT_MS, withStepTimeout } from '../runtime';
 import { makeCheckpointStore } from '../checkpoint';
 import { cacheWindowMs, openSeenCache, readSeenEntries, type SeenCheckpoint } from '../seenCache';
 import { YOUTUBE_SUBS_MAX_PER_RUN } from '../../../shared/flowFeedCaps';
@@ -39,10 +43,14 @@ function pushResolved(
   }
 }
 
-/** The step's read of its feed; an error status reaches the run panel in the user's language. */
-async function readStepFeed(url: string): ReturnType<typeof readFeed> {
+/**
+ * The step's read of its feed, bounded by the step's timeout and stopped with the run; an error
+ * status reaches the run panel in the user's language.
+ */
+async function readStepFeed(url: string, timeoutMs: number, signal?: AbortSignal): ReturnType<typeof readFeed> {
+  const read = new AbortController();
   try {
-    return await readFeed(url);
+    return await withStepTimeout(readFeed(url, read.signal), timeoutMs, 'rss', () => read.abort(), signal);
   } catch (err) {
     const status = /^HTTP (\d{3})$/.exec(err instanceof Error ? err.message : '')?.[1];
     if (status) throw new FlowUserError('flow.error.rssHttp', { status }, `HTTP ${status}`);
@@ -50,9 +58,52 @@ async function readStepFeed(url: string): ReturnType<typeof readFeed> {
   }
 }
 
+/**
+ * The keys the skip rules let through, in order. No rules, nothing new, or no model to ask: all of
+ * them. Each skipped article is logged with the rule it matched; a failed judgement keeps its items.
+ */
+async function keptBySkipRules(
+  keys: string[],
+  byKey: Map<string, RssFeedItem>,
+  rules: string[],
+  judge: SkipJudge | undefined,
+  stepId: string,
+): Promise<string[]> {
+  if (rules.length === 0 || keys.length === 0 || !judge) return keys;
+  const items = keys.map((key) => byKey.get(key) ?? { link: key });
+  const { verdicts, failedBatches, firstError } = await judgeFeedItems(items, rules, judge.ask, judge.locale);
+  if (failedBatches > 0) sendLog(`⚠️ [Flow] RSS: could not judge ${failedBatches} batch(es) against the skip rules — handing those items on (${firstError})`);
+  const at = new Date().toISOString();
+  const skipped: SkippedArticle[] = [];
+  const kept = keys.filter((_, i) => {
+    const verdict = verdicts[i];
+    if (!verdict?.skip || verdict.rule === undefined) return true;
+    const entry: SkippedArticle = {
+      title: feedItemTitle(items[i]),
+      link: items[i].link.trim(),
+      rule: verdict.rule,
+      ruleText: rules[verdict.rule - 1],
+      ...(verdict.reason ? { reason: verdict.reason } : {}),
+      at,
+    };
+    skipped.push(entry);
+    sendLog(`⏭️ [Flow] RSS: skipped "${entry.title}" — rule ${entry.rule}: ${entry.ruleText}${entry.reason ? ` (${entry.reason})` : ''} ${entry.link}`);
+    return false;
+  });
+  sendLog(`📡 [Flow] RSS: skip rules kept ${kept.length} of ${keys.length}`);
+  // The record is for looking back; failing to write it must not cost the run its articles.
+  await recordSkipped(stepId, skipped).catch((err: unknown) => {
+    sendLog(`⚠️ [Flow] RSS: could not record the skipped articles (${err instanceof Error ? err.message : String(err)})`);
+  });
+  return kept;
+}
+
 export async function execRss(
   config: Record<string, string>,
   stepId: string,
+  judge?: SkipJudge,
+  timeoutMs = BROWSER_STEP_TIMEOUT_MS,
+  signal?: AbortSignal,
 ): Promise<string> {
   const url = (config.url ?? '').trim();
   if (!url) throw new FlowUserError('flow.error.requiredRssUrl', {}, 'The RSS step has no feed URL');
@@ -70,7 +121,7 @@ export async function execRss(
 
   sendLog(`📡 [Flow] RSS step — fetching feed: ${url}`);
 
-  const { items: allItems } = await readStepFeed(url);
+  const { items: allItems } = await readStepFeed(url, timeoutMs, signal);
 
   if (allItems.length === 0) {
     sendLog('📡 [Flow] RSS: feed returned 0 items');
@@ -123,6 +174,8 @@ export async function execRss(
       sendLog(`📡 [Flow] RSS: found ${newKeys.length} new items since checkpoint`);
     }
   }
+  // Skipped ones stay observed but are not handed on: seen, as if a run had gone through them.
+  newKeys = await keptBySkipRules(newKeys, byKey, parseSkipRules(config.skip), judge, stepId);
   const linkOf = new Map(newKeys.map((key) => [key, byKey.get(key)?.link ?? key]));
   await cache.commit({ observed: [feedKey, ...keys], handed: newKeys, deferred, linkOf });
 

@@ -94,15 +94,4 @@ export function registerSocketBotHandlers(ctx: IpcContext): void {
     unpairSocketBotAccount(platform, String(userId ?? ''));
     return { ok: true as const, snapshot: buildSocketBotSettingsSnapshot(platform) };
   });
-
-  ipcMain.handle(IPC.SOCKET_BOT_RECONNECT, async (_event, raw: unknown) => {
-    const platform = platformOf(raw);
-    if (!platform) return refused();
-    try {
-      await ctx.socketBots[platform].reconnect();
-      return { ok: true as const, snapshot: buildSocketBotSettingsSnapshot(platform) };
-    } catch (err: unknown) {
-      return { ok: false as const, message: err instanceof Error ? err.message : String(err), snapshot: buildSocketBotSettingsSnapshot(platform) };
-    }
-  });
 }

@@ -21,7 +21,9 @@ export const LINE_MENU_TEXT_MAX = 2_000;
 const ROW_MAX_BUTTONS = 3;
 const ALT_TEXT_MAX = 400;
 
-const LINE_IMAGE_PATH_RE = /\.(?:jpe?g|png)$/i;
+/** A file's extension, or the format an image server's path ends with (Bluesky's `@jpeg`). */
+const LINE_IMAGE_PATH_RE = /[.@](?:jpe?g|png)$/i;
+const LINE_VIDEO_PATH_RE = /\.mp4$/i;
 
 /** Whether the address is https and its path, not its query, ends the way `pattern` says. */
 export function isHttpsPath(attachment: string, pattern: RegExp): boolean {
@@ -36,6 +38,11 @@ export function isHttpsPath(attachment: string, pattern: RegExp): boolean {
 /** LINE sends a picture only from a public https jpeg or png. */
 export function isLineSendableImage(attachment: string): boolean {
   return isHttpsPath(attachment, LINE_IMAGE_PATH_RE);
+}
+
+/** LINE plays an https mp4 it fetches itself, but only with an https jpeg/png to show first. */
+export function isLineSendableVideo(attachment: string, preview: string): boolean {
+  return isHttpsPath(attachment, LINE_VIDEO_PATH_RE) && isLineSendableImage(preview);
 }
 
 export interface LineMenuButton {

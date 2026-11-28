@@ -141,6 +141,15 @@ export function formatRunTime(t: TranslateFn, date: Date): string {
   });
 }
 
+/** Date and time without the weekday, for a line with little room (a sidebar row). */
+export function formatRunTimeShort(t: TranslateFn, date: Date): string {
+  return fillTemplate(t('flow.trigger.schedule.runTimeShort'), {
+    month: date.getMonth() + 1,
+    day: date.getDate(),
+    time: formatTimeOfDay(date.getHours(), date.getMinutes()),
+  });
+}
+
 export function formatRelativeTime(t: TranslateFn, date: Date, now: Date = new Date()): string {
   const delta = date.getTime() - now.getTime();
   if (delta < MINUTE_MS) return t('flow.trigger.schedule.relative.now');

@@ -23,7 +23,7 @@ const SEPARATOR: MenuItemConstructorOptions = { type: 'separator' };
  * Edit roles must stay: they make copy and paste work in every text field. Every label comes from
  * the language pack except the dev-build-only developer items. No item may take a key the shortcut
  * registry owns: an unhandled key falls through to the menu and would bypass the registry's guards,
- * so Settings… carries no ⌘, (that key stays `nav.openShortcuts`). The Conversation menu acts on
+ * so Settings… carries no ⌘, (the registry's `nav.openSettings` owns that key). The Conversation menu acts on
  * the conversation open in the main window (`conversationMenu.ts`).
  */
 export function buildMacMenuTemplate(

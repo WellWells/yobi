@@ -51,9 +51,11 @@ export async function settleMemoryReply(reply: string, ctx: SettleMemoryContext)
   const ops = withTidyReview(parsed.ops, ctx.userText);
   if (ops.length === 0) return { text: parsed.cleaned, notes: [] };
   const prefix = ctx.logPrefix ?? '[Memory]';
-  const admitted = admitMemoryOps(ops, { tainted: ctx.tainted, userText: ctx.userText });
+  const reasons: string[] = [];
+  const admitted = admitMemoryOps(ops, { tainted: ctx.tainted, userText: ctx.userText, onDrop: (reason) => reasons.push(reason) });
   if (admitted.blocked > 0) {
-    sendLog(`${prefix} 🧠 ${admitted.blocked} memory change(s) dropped — this turn read outside content and the user did not ask to remember or forget`);
+    const why = reasons.length > 0 ? ` (${reasons.join('; ')})` : '';
+    sendLog(`${prefix} 🧠 ${admitted.blocked} memory change(s) dropped — this turn read outside content and the user did not ask for that kind of memory change${why}`);
   }
   if (admitted.ops.length === 0) return { text: parsed.cleaned, notes: [] };
 

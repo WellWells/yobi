@@ -1,6 +1,7 @@
 import { FLOW_VAR_PREFIX } from '../../../../../shared/flowVariables';
 import { isFileOutputStep } from '../../../../../shared/fileOutputStep';
 import { FILE_TRIGGER_NAME_VAR, hasFileTrigger } from '../../../../../shared/flowFileTrigger';
+import { MESSAGE_TRIGGER_VAR, MESSAGE_TRIGGER_VARS, hasMessageTrigger } from '../../../../../shared/flowMessageTrigger';
 import type { SkillInstance, TriggerConfig } from '../../../../../shared/types';
 import { list, stepDisplayName, t } from './core';
 import type { StepSummaryContext } from './types';
@@ -126,6 +127,9 @@ export function describeRef(ref: string, ctx: StepSummaryContext): DescribedRef 
   }
   const at = scope.outputs.get(root);
   if (at !== undefined) return { text: stepRef(ctx, at), resolved: true, kind: 'step', stepIndex: at };
+  if (root === MESSAGE_TRIGGER_VAR) {
+    return MESSAGE_TRIGGER_VARS.includes(name) && (!triggers || hasMessageTrigger([...triggers])) ? builtin('message') : notHere;
+  }
   if (triggers ? inputVariables(triggers).includes(name) : name === 'input') return builtin('input');
   if (ctx.steps.some((step) => step.outputKey === root)) return notHere;
   return { text: raw, resolved: false, kind: 'missing' };

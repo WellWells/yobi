@@ -1,4 +1,4 @@
-import { Box, Loader, Progress, Stack, Text } from '@mantine/core';
+import { Box, Loader, Progress, Stack, Text, rem } from '@mantine/core';
 import { Check, Circle, X } from 'lucide-react';
 import { researchFailed, researchFraction, researchPhase } from '../../../shared/researchProgress';
 import type { ResearchPhase, ResearchProgress } from '../../../shared/researchProgress';
@@ -87,8 +87,8 @@ export function ResearchChecklist({ progress, ended, t }: { progress: ResearchPr
   return (
     <Stack gap={1} style={{ minWidth: 0 }}>
       {progress.phases.map((phase) => (
-        <Box key={phase.id} style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-          <Box component="span" style={{ flexShrink: 0, display: 'inline-flex', width: 11, justifyContent: 'center' }}>
+        <Box key={phase.id} style={{ display: 'flex', alignItems: 'center', gap: rem(6), minWidth: 0 }}>
+          <Box component="span" style={{ flexShrink: 0, display: 'inline-flex', width: rem(11), justifyContent: 'center' }}>
             <PhaseIcon status={phase.status} />
           </Box>
           <Text component="span" style={LINE_STYLE}>{phaseText(phase, t)}</Text>

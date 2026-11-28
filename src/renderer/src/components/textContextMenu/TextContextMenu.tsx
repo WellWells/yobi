@@ -3,7 +3,7 @@ import { Menu } from '@mantine/core';
 import { ClipboardPaste, Copy, Scissors, TextSelect } from 'lucide-react';
 import { ContextMenuPortal } from '../ContextMenuPortal';
 import { ShortcutHint } from '../ShortcutHint';
-import { clipboardApi } from '../../api/electronApi';
+import { copyToClipboard } from '../../hooks/useCopyFeedback';
 import { useI18nStore } from '../../store/i18nStore';
 import { isMac } from '../../utils/keyLabels';
 import { deleteFromField, insertIntoField, keepsSelectionOnPress, pasteIntoField, resolveTextMenuTarget, restoreField, type FieldTarget, type TextMenuTarget } from './textMenuTarget';
@@ -111,7 +111,7 @@ export const TextContextMenu: React.FC = () => {
   if (target.kind === 'selection') {
     return (
       <ContextMenuPortal position={menu} onClose={close} trapFocus={menu.fromKeyboard} dropdownRef={dropdownRef}>
-        <Menu.Item leftSection={<Copy size={13} />} rightSection={<ShortcutHint combo="CommandOrControl+C" />} onClick={run(() => { void clipboardApi.copyText(target.text); })}>
+        <Menu.Item leftSection={<Copy size={13} />} rightSection={<ShortcutHint combo="CommandOrControl+C" />} onClick={run(() => { void copyToClipboard(target.text); })}>
           {t('textMenu.copy')}
         </Menu.Item>
       </ContextMenuPortal>
@@ -120,12 +120,12 @@ export const TextContextMenu: React.FC = () => {
 
   const cut = async () => {
     const text = selectedSlice(target);
-    if (!(await clipboardApi.copyText(text))) return;
+    if (!(await copyToClipboard(text))) return;
     deleteFromField(target);
   };
   const copy = async () => {
     restoreField(target);
-    await clipboardApi.copyText(selectedSlice(target));
+    await copyToClipboard(selectedSlice(target));
   };
   const paste = async () => {
     const text = await navigator.clipboard.readText().catch(() => '');

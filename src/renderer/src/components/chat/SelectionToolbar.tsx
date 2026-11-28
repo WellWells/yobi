@@ -161,7 +161,7 @@ export const SelectionToolbar = React.forwardRef<HTMLDivElement, SelectionToolba
       top={placement.top}
       left={placement.left}
       maw={maxWidth}
-      bg="var(--bg-tertiary)"
+      bg="var(--bg-popup)"
       data-placement={placement.side}
       style={{
         zIndex: 130,
@@ -171,7 +171,7 @@ export const SelectionToolbar = React.forwardRef<HTMLDivElement, SelectionToolba
         transform: placement.side === 'above' ? 'translateY(-100%)' : undefined,
         border: '1px solid var(--border)',
         borderRadius: 'var(--radius-lg)',
-        boxShadow: 'var(--shadow-md)',
+        boxShadow: 'var(--shadow-popup)',
         overflow: 'hidden',
       }}
     >

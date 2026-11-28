@@ -2,6 +2,7 @@ import React from 'react';
 import { Box, Group, Stack, Text } from '@mantine/core';
 import { FileDown } from 'lucide-react';
 import type { PanelHeight } from '../../../../shared/types';
+import { isComposingKey } from '../../utils/imeKeys';
 
 const SETTLE_MS = 130;
 const OVERLAY_WATCH_ROUNDS = 6;
@@ -134,7 +135,9 @@ export const PromptShell: React.FC<Props> = ({ title, onHeight, onEscape, onEnte
         outline: 'none',
       }}
       onKeyDown={(event) => {
-        if (event.defaultPrevented) return;
+        // Enter confirms and Escape cancels an input method's candidate (the file name field
+        // bubbles up here); neither may export or close the panel.
+        if (event.defaultPrevented || isComposingKey(event.nativeEvent)) return;
         if (event.key === 'Escape') { event.preventDefault(); onEscape(); }
         if (event.key === 'Enter' && onEnter) {
           if ((event.target as HTMLElement | null)?.closest('button')) return;

@@ -15,12 +15,14 @@ import { readPlanFields, readStepBudget } from './agentPrompts';
 import { readIntent } from './actionGate';
 import type { GoalIntent } from './actionGate';
 import type { Validation } from './structuredLlm';
+import { isImplicitFinish } from './proseFinish';
 
 export const AGENT_ALLOWED_SKILLS: readonly SkillType[] = [
   'browser',
   'search',
   'research',
   'youtube',
+  'youtube_download',
   'gmap_reviews',
   'llm',
   'file_read',
@@ -73,9 +75,10 @@ export interface AgentToolScope {
    */
   hotelReviews?: boolean;
   /**
-   * Offer `export_file`, with or without `builtins`. Never set by a scope constant: the caller sets
-   * it for a bot run whose platform can send a file (`withDocumentCapability`); the desktop has its
-   * own export.
+   * Offer `export_file`, with or without `builtins`. Never set by a scope constant: the caller sets it
+   * (`withDocumentCapability`) wherever a file reaches the user, meaning the desktop chat
+   * (`agentCommand.ts`, origin !== 'bot') and a bot whose platform can send a file
+   * (`botBuiltinCommands.ts`, `SENDS_FILES`).
    */
   documents?: boolean;
   /**
@@ -133,7 +136,14 @@ export function withHotelReviewCapability(scope: AgentToolScope, enabled: boolea
  * Skills a delegated helper never gets. A helper reads for the main agent; every change, and every
  * question to the user, stays with the run the user is watching.
  */
-export const HELPER_EXCLUDED_SKILLS: ReadonlySet<SkillType> = new Set<SkillType>(['shell', 'file_write', 'notify', 'clipboard']);
+export const HELPER_EXCLUDED_SKILLS: ReadonlySet<SkillType> = new Set<SkillType>(['shell', 'file_write', 'youtube_download', 'notify', 'clipboard']);
+
+/**
+ * Tools confirmed on every call. Only `shell`: the workspace sandbox does not bound it, whereas
+ * `file_write` is confined by `denyReasonForFileTool`. The one exception is a desktop run's command
+ * whose every program and action the user marked "always allow" (shellTrust.ts).
+ */
+export const CONFIRM_REQUIRED_TOOLS: ReadonlySet<string> = new Set<SkillType>(['shell']);
 
 export function readOnlyScope(scope: AgentToolScope): AgentToolScope {
   return {
@@ -164,7 +174,9 @@ export const FULL_TOOL_SCOPE: AgentToolScope = {
  * than offered and refused; `withShellCapability` re-adds `shell` for a shell grant, confirmed in chat.
  */
 export const BOT_TOOL_SCOPE: AgentToolScope = {
-  skills: AGENT_ALLOWED_SKILLS.filter((skill) => skill !== 'shell' && skill !== 'file_write'),
+  // youtube_download is the desktop's: a bot's downloads go through the downloader flows, whose
+  // size caps and path rules read who asked (`ytdlAccessFor`), which an agent call does not carry.
+  skills: AGENT_ALLOWED_SKILLS.filter((skill) => skill !== 'shell' && skill !== 'file_write' && skill !== 'youtube_download'),
   builtins: true,
   flows: false,
 };
@@ -290,7 +302,7 @@ export function isHelpTool(name: string): name is AgentHelpTool {
 // prompt past its cap, cutting off the closing fence and the action instruction. `search` paid for
 // `agoda_reviews`: its one option is a result count, and research is what answers.
 export const AGENT_BRIEF_ONLY_TOOLS: readonly SkillType[] = [
-  'sysinfo', 'air_quality', 'almanac', 'tw_invoice', 'app_store', 'gmap_reviews', 'youtube', 'llm', 'forex', 'random', 'stock', 'weather',
+  'sysinfo', 'air_quality', 'almanac', 'tw_invoice', 'app_store', 'gmap_reviews', 'youtube', 'youtube_download', 'llm', 'forex', 'random', 'stock', 'weather',
   'file_read', 'file_list', 'file_write', 'shell', 'clipboard', 'notify', 'search',
 ];
 
@@ -300,8 +312,8 @@ const BRIEF_ONLY_SET = new Set<SkillType>(AGENT_BRIEF_ONLY_TOOLS);
 // that guesses a path has to be refused rather than corrected, and only the brief tells it so.
 const AGENT_TOOL_BRIEFS: Partial<Record<SkillType, string>> = {
   search: 'Web search: a ranked JSON list of {title, link, snippet}, no page content. Use it for a link to open or pass on; for an answer, research.',
-  file_read: 'Read a local text or PDF file in your workspace only (app output folder, Documents, Downloads, Desktop); a guessed path is refused, so call file_list first.',
-  file_list: 'List the files in a local folder (non-recursive), in your workspace only (app output folder, Documents, Downloads, Desktop). Use it to learn a file name before reading it.',
+  file_read: 'Read a text or PDF file in the workspace folder (Downloads/Yobi), Documents, Downloads or Desktop only; a guessed path is refused, so call file_list first.',
+  file_list: "List a folder's files (non-recursive) in the workspace folder (Downloads/Yobi), Documents, Downloads or Desktop only, to learn a file's name.",
   // Every optional field of these three opens something a user asks for, so each is named in the
   // spelling the config takes. Terse on purpose: together they cost what the three briefs did
   // before history and the hourly forecast existed (Gemini's MCP room has no slack); the rest is
@@ -314,7 +326,12 @@ const AGENT_TOOL_BRIEFS: Partial<Record<SkillType, string>> = {
   sysinfo: "This computer's OS, CPU, memory, GPU, local IP. Only when named in fields: publicIp, disks, displays, printers, bios, macAddress, dns and other hardware/network details.",
   // Overrides the flow brief, which mentions the `{{file}}` flow variable; `sanitizeFieldDesc`
   // cleans field descriptions only.
-  file_write: 'Save text to a local file and get back the path. Only the app output folder is allowed; anywhere else is refused, not corrected. Leave "folder" blank to use it.',
+  file_write: 'Save text as a file in the workspace folder (Downloads/Yobi), "folder" blank; elsewhere is refused. "filename" needs its extension (.md, .srt).',
+  // The transcript has no time codes, so a subtitle file comes from youtube_download "srt".
+  // It reads other video sites too, so it says "video link".
+  youtube: "A video link's words as plain text (no time codes) + its title.",
+  // A post link runs the post-media saver (agentDownload.ts): the one tool saves what a link holds.
+  youtube_download: 'Save a video or social post link (X, Instagram, Bluesky…) to the workspace folder (Downloads/Yobi): "quality" "720"/"best", "mp3" sound, "srt" timed subtitles.',
   // Every optional field opens something a user asks for, so each is named in the spelling the config takes.
   almanac: '農民曆 of ANY "date", month or year ("lunar"/"leap": lunar → Gregorian): 宜忌, clash, lucky hours. "time" HH:MM: 時辰 + 八字 (birth time → their 八字). Good days for an "activity" over "days" (a year, ONE call), no "zodiac" clash, "weekends":"true" Sat/Sun. Never guess.',
   // Both optional fields open something a user asks for (checking a receipt, an older period).
@@ -324,7 +341,17 @@ const AGENT_TOOL_BRIEFS: Partial<Record<SkillType, string>> = {
   app_store: 'App price + in-app purchases by name or link; store "googleplay" = Android. Show its link.',
   // Every other llm field is hidden from the agent, so tier 1 drops only wording; the misuse warning stays.
   llm: 'Ask a language model a sub-question about text you put in the prompt (summarize, extract). Do NOT use it for reasoning you can do yourself: it costs a whole step.',
-  shell: "Run ONE system command; returns its output. The user approves each one; a refusal is final. Never as admin; credential stores and system folders are refused. For what no other tool reads: ports, processes, services.",
+  shell: "Run ONE system command. The user approves each one; a refusal is final. Never as admin; credential stores and system folders are refused. For what no other tool reads: ports, processes, services.",
+};
+
+/**
+ * Keys one tool hides from the agent. youtube_download's destination is the bot's, and its folder
+ * stays the workspace: what the agent downloads is where its other files are.
+ */
+const AGENT_TOOL_HIDDEN_FIELDS: Partial<Record<SkillType, ReadonlySet<string>>> = {
+  youtube_download: new Set(['destination', 'folder']),
+  // A Gemini key the user picks in a flow's editor; the agent cannot fill it.
+  youtube: new Set(['fallbackProvider']),
 };
 
 const AGENT_HIDDEN_FIELDS = new Set<string>([
@@ -343,8 +370,10 @@ export const AGENT_FIELD_DEFAULTS: Partial<Record<SkillType, Record<string, stri
 
 const AGENT_TOOL_DOCS: Partial<Record<SkillType, { summary: string; output?: string; fields?: Record<string, string> }>> = {
   browser: {
-    summary: 'Read web pages as visible text (renders JavaScript). Accepts a URL, JSON URL array or comma/newline list. JSON APIs: use http. NOT for running a web search: use search/research.',
-    output: "the page's visible text (multiple URLs are joined with a '---' separator).",
+    summary: 'Read web pages as visible text (renders JavaScript): a URL, or a JSON array or comma/newline list of them. NOT for running a web search: use search/research.',
+    output: "the page's visible text (several pages joined by '---').",
+    // Shorter than the flow's wording; paid for the post links youtube_download took.
+    fields: { requireAll: '"true" fails unless every page reads; default keeps the readable ones' },
   },
   search: {
     summary: 'Search the web and return a ranked list of results — titles, links and snippets only, NO page content. Use this only when you want the raw links yourself (e.g. to pick one specific page for browser). If you want an ANSWER from the web, use research instead.',
@@ -354,12 +383,18 @@ const AGENT_TOOL_DOCS: Partial<Record<SkillType, { summary: string; output?: str
     summary: 'Research a focused QUESTION and return a cited answer in ONE step. Prefer this for evidence. Repeat only for a distinct missing fact; after weak results change keywords or read a specific source with browser/urls, rather than rephrasing the same request.',
     output: 'a written answer with [n] source numbers and a SOURCES line naming their pages.',
     fields: {
+      urls: 'read exactly these pages instead of searching (links the user pasted or an earlier step found): a JSON array or comma/newline list',
       depth: '"quick" (default: 3 pages + result summaries, fast) or "standard" (several query angles, up to 12 pages, slow) — standard only when the user asks for depth, detail, a comparison or a check, or quick came back thin',
     },
   },
   youtube: {
-    summary: "Fetch a YouTube video's transcript and title from its URL.",
-    output: 'the transcript (empty if the video has no captions or the URL is invalid); also provides the video title.',
+    summary: "Fetch the transcript of a video link (YouTube, and other video sites such as bilibili or Vimeo when they can be read signed out).",
+    output: 'the transcript as plain text with no time codes (empty if the video has no captions or the URL is invalid); also provides the title (YouTube only). For a subtitle file with timings use youtube_download "srt".',
+  },
+  youtube_download: {
+    summary: 'Download one video link (YouTube and the other video sites) into the workspace folder (Downloads/Yobi), or save the photos and videos of one social post link (X, Instagram, Bluesky, PTT and other post sites; pass only the link). Downloads there are deleted after the time set in Settings.',
+    output: "the saved files' paths, which the file tools and export_file take (the files also go out with your answer).",
+    fields: { quality: '"720", "1080" or another height, "best", "mp3" (the sound alone) or "srt" (the subtitles with their time codes, no download tools needed); a missing quality fails and lists the available ones. A post link takes "best" (every photo and video) or "mp3"' },
   },
   gmap_reviews: {
     summary: "Fetch Google Maps reviews for one place, plus the place-level aggregate. Accepts share links and full place URLs. sort 'mixed' (default) samples newest/lowest/highest so both good and bad reviews appear.",
@@ -370,11 +405,11 @@ const AGENT_TOOL_DOCS: Partial<Record<SkillType, { summary: string; output?: str
     output: "the model's answer text.",
   },
   file_read: {
-    summary: "Read a local text or PDF file. Only files inside your workspace are allowed — the app output folder and your Documents, Downloads, and Desktop folders; any other path (home dotfiles like ~/.ssh, system folders) is refused. Use / as the separator (e.g. Documents/notes.txt). If unsure of the name, call file_list first — a guessed path is refused, not corrected.",
+    summary: "Read a local text or PDF file. Only files inside your workspace are allowed — the workspace folder (Downloads/Yobi) and your Documents, Downloads, and Desktop folders; any other path (home dotfiles like ~/.ssh, system folders) is refused. Use / as the separator (e.g. Documents/notes.txt). If unsure of the name, call file_list first — a guessed path is refused, not corrected.",
     output: "the file's text (empty if the path is blank); each PDF page follows a '--- page N ---' line.",
   },
   file_list: {
-    summary: "List the files in a local directory (non-recursive, files only). Only directories inside your workspace are allowed — the app output folder and your Documents, Downloads, and Desktop folders; any other path is refused. Use / as the separator (e.g. Documents).",
+    summary: "List the files in a local directory (non-recursive, files only). Only directories inside your workspace are allowed — the workspace folder (Downloads/Yobi) and your Documents, Downloads, and Desktop folders; any other path is refused. Use / as the separator (e.g. Documents).",
     output: 'a JSON array of {title, link} where title = file name and link = full path.',
   },
   clipboard: {
@@ -417,14 +452,14 @@ const AGENT_TOOL_DOCS: Partial<Record<SkillType, { summary: string; output?: str
     summary: 'Show a desktop notification (system toast).',
   },
   shell: {
-    summary: "Run ONE system command on the user's computer (Windows \"cmd\" or \"powershell\"; macOS/Linux the login shell) and return its combined output. The user is asked to approve every command before it runs and a refusal is FINAL — never rephrase a refused command and send it again. It runs with your workspace folder as the working directory, so a relative path or a redirect lands there. It never runs as administrator, and a command that names a credential store (.ssh, .aws, .claude, a credentials file, the Credential Manager, a registry hive) or a system directory (Windows, Program Files, System32) is refused before the user is even asked. Use it for this computer's state that no other tool reads (listening ports, running processes, services, installed programs): pick the command yourself, then answer from its output — never hand the user a command to run instead. NOT for fetching web pages (use browser or research), and NOT for reading a file that file_read can read.",
+    summary: "Run ONE system command on the user's computer (Windows \"cmd\" or \"powershell\"; macOS/Linux the login shell) and return its combined output. The user is asked to approve every command before it runs and a refusal is FINAL — never rephrase a refused command and send it again. It runs with the workspace folder (Downloads/Yobi) as the working directory, so a relative path or a redirect lands there. It never runs as administrator, and a command that names a credential store (.ssh, .aws, .claude, a credentials file, the Credential Manager, a registry hive) or a system directory (Windows, Program Files, System32) is refused before the user is even asked. Use it for this computer's state that no other tool reads (listening ports, running processes, services, installed programs): pick the command yourself, then answer from its output — never hand the user a command to run instead. NOT for fetching web pages (use browser or research), and NOT for reading a file that file_read can read.",
     output: "the command's stdout, trimmed — or its stderr when stdout is empty. A non-zero exit comes back as an ERROR observation carrying the message.",
   },
   file_write: {
     // No `output` clause: file_write is in SKILLS_WITHOUT_OUTPUT_KEY, so `renderAgentToolLine`
     // suppresses the "returns:" tail. The return contract is folded into the summary instead —
     // removing it from that list would change the flow-side `{{file}}` contract.
-    summary: 'Write text to a local file and return the full path it wrote. Only the app output folder is allowed — Documents, Downloads and Desktop can be read but not written, and any other destination is refused, not corrected. Leave "folder" blank to write to the app output folder; parent folders are created for you. Use it to save something the user asked to keep — not to stash notes for yourself between steps.',
+    summary: 'Write text to a local file and return its path, which the other file tools take. Only the workspace folder (Downloads/Yobi) is allowed — Documents, Downloads and Desktop can be read but not written, and any other destination is refused, not corrected. Leave "folder" blank to write there; parent folders are created for you. Give "filename" the extension its content needs (.md, .csv, .json, .srt for subtitles; none = .txt). Use it to save something the user asked to keep — not to stash notes for yourself between steps.',
   },
 };
 
@@ -451,7 +486,8 @@ const AGENT_EXTRA_FIELDS: Partial<Record<SkillType, SkillSpec['fields']>> = {
 };
 
 export function visibleFieldsOf(spec: SkillSpec) {
-  return [...spec.fields.filter((f) => !AGENT_HIDDEN_FIELDS.has(f.key)), ...(AGENT_EXTRA_FIELDS[spec.type] ?? [])];
+  const hidden = AGENT_TOOL_HIDDEN_FIELDS[spec.type];
+  return [...spec.fields.filter((f) => !AGENT_HIDDEN_FIELDS.has(f.key) && !hidden?.has(f.key)), ...(AGENT_EXTRA_FIELDS[spec.type] ?? [])];
 }
 
 /**
@@ -652,6 +688,29 @@ export interface AgentAction {
   done?: boolean;
   /** `finish` only, with `done: false`: what is still left, in the answer language. */
   missing?: string;
+  /** `finish` only: written as prose, not as the finish JSON (`proseFinish.ts`). Never held. */
+  implicit?: boolean;
+  /**
+   * `call_tool` only: memory lines for a call whose answer goes to the user as is (research with
+   * `answer: "true"`), which leaves no "content" to end with them (`readMemoryLines`).
+   */
+  memory?: string;
+}
+
+/** Most of the "memory" field read: a few short lines, not a place for prose. */
+const MEMORY_FIELD_MAX = 1_200;
+const MEMORY_FIELD_LINE = /^memory\\?_(?:add|update|forget)\s*[:：]/i;
+
+/**
+ * The memory lines a call carries, or nothing. Like `doing`, a bad one is a missing one: only lines
+ * in the memory syntax are kept, and the same settling and gates as a finish's lines apply to them.
+ */
+export function readMemoryLines(obj: Record<string, unknown>): { memory?: string } {
+  const raw = Array.isArray(obj.memory)
+    ? obj.memory.filter((line): line is string => typeof line === 'string').join('\n')
+    : typeof obj.memory === 'string' ? obj.memory : '';
+  const lines = raw.slice(0, MEMORY_FIELD_MAX).split(/\r?\n/).map((line) => line.trim()).filter((line) => MEMORY_FIELD_LINE.test(line));
+  return lines.length > 0 ? { memory: lines.join('\n') } : {};
 }
 
 const MAX_CHOICES = 4;
@@ -713,7 +772,8 @@ export function validateFinalAnswer(json: unknown): Validation<FinalAnswer> {
   const obj = json as Record<string, unknown>;
   const title = typeof obj.title === 'string' ? obj.title.trim() : '';
   const content = typeof obj.content === 'string' ? obj.content.trim() : '';
-  if (!title) return { ok: false, error: 'The answer needs a non-empty "title" string.' };
+  // A prose answer has no title to give; only a finish built from one may go without.
+  if (!title && !isImplicitFinish(obj)) return { ok: false, error: 'The answer needs a non-empty "title" string.' };
   if (!content) return { ok: false, error: 'The answer needs a non-empty "content" string.' };
   if (looksLikeRawData(content)) {
     return {
@@ -822,6 +882,7 @@ export function validateAgentAction(
       value: {
         thought, action: 'finish', title: answer.value.title, content: answer.value.content,
         ...readCompletion(obj), ...readPlanFields(obj), ...readStepBudget(obj), ...readIntent(obj),
+        ...(isImplicitFinish(obj) ? { implicit: true } : {}),
       },
     };
   }
@@ -872,6 +933,6 @@ export function validateAgentAction(
 
   return {
     ok: true,
-    value: { thought, action: 'call_tool', tool, config, ...readPlanFields(obj), ...readStepBudget(obj), ...readIntent(obj), ...readDoing(obj, tool) },
+    value: { thought, action: 'call_tool', tool, config, ...readPlanFields(obj), ...readStepBudget(obj), ...readIntent(obj), ...readDoing(obj, tool), ...readMemoryLines(obj) },
   };
 }

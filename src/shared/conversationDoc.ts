@@ -98,6 +98,8 @@ export function readMapPlaceRef(thread: ThreadMeta): MapPlaceRef | undefined {
 }
 
 export interface TurnMeta {
+  /** Literal lyrics or subtitles displayed in place of the replayable answer. */
+  lyrics?: string;
   p?: string;
   t?: string;
   /** How long the reply took, in ms, from when the send started running to the saved answer. */
@@ -319,7 +321,7 @@ export interface TurnTranslation {
   /** `fnv1a` of the answer's trimmed text when it was translated: a different hash means it is out of date. */
   h: string;
   /** An AI model translated it, or OpenCC converted it on this computer. */
-  by: 'ai' | 'opencc';
+  by: 'ai' | 'opencc' | 'microsoft';
   /** The model's provider label, for `ai`. */
   p?: string;
   at: string;

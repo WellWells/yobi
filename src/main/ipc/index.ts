@@ -149,6 +149,7 @@ export function setupIpcHandlers(deps: IpcContext): void {
       sendId: conversation?.sendId,
       ...(resolved.prompt !== text ? { external: true } : {}),
       ...(resolved.map ? { mapPlace: resolved.map } : {}),
+      ...(resolved.placePhotos?.length ? { placePhotos: resolved.placePhotos } : {}),
       ...(pinsProvider(resolved) ? { providerPinned: true as const } : {}),
     });
     sendLog(`[${id}] 🎯 UI prompt queued for ${getProviderLabel(finalTargetUrl)}`);

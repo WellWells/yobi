@@ -11,6 +11,7 @@ import { deleteStepWithUndo } from '../deleteStep';
 import { useFlowOutlineStore } from '../../../store/useFlowOutlineStore';
 import { useFlowStore } from '../../../store/useFlowStore';
 import { isComposingKey } from '../../../utils/imeKeys';
+import { scrollBehavior } from '../../../utils/motion';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
 import type { FlowDefinition, SkillInstance } from '../../../../../shared/types';
 import { ATOMIC_STEPS } from '../StepCard';
@@ -35,7 +36,7 @@ export function noteEditorFocus(el: HTMLElement | null): void {
 }
 
 function scrollToSection(id: string): void {
-  document.getElementById(id)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  document.getElementById(id)?.scrollIntoView({ block: 'start', behavior: scrollBehavior() });
 }
 
 export interface FlowOutlineProps {

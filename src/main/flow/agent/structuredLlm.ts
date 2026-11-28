@@ -3,7 +3,9 @@ import { extractJsonFromLlmResponse } from '../../../shared/llmJsonExtract';
 import { wholeCharsWithin } from '../../../shared/textBudget';
 import { preparePromptForProvider, runAutomation } from '../../providers';
 import { isByokRetryable, runByokCompletion } from '../../providers/byokClient';
-import type { ByokImage, ByokPrompt } from '../../providers/byokClient';
+import type {
+  ByokImage, ByokNativeReply, ByokPrompt, ByokToolCall, ByokToolResult, ByokToolSpec,
+} from '../../providers/byokClient';
 import { withByokImages } from '../../providers/byokImages';
 import { llmLane } from '../lanes';
 import { FlowAbortError } from '../runtime';
@@ -11,9 +13,13 @@ import type { FlowExecutorDeps } from '../types';
 import { sendLog } from '../../helpers';
 import { maskSecrets } from './secretMask';
 import { acceptReply, createByokTranscript, dropPending, openTurn, rejectReply } from './byokTranscript';
-import type { ByokTranscript } from './byokTranscript';
+import type { ByokTranscript, NativeReply } from './byokTranscript';
+import { envelopeFromCalls } from './nativeEnvelope';
+import { toolCallCutReason } from '../../providers/byokCore';
 import { workerWindowUnavailable } from '../../workerWindowError';
 import { clickStopGeneration } from '../../providers/stopGeneration';
+import { readProseAsFinish } from './proseFinish';
+import type { ReplyMeta } from './proseFinish';
 
 export interface ProviderSession {
   threadUrl: string | null;
@@ -42,6 +48,20 @@ export function createProviderSession(
   };
 }
 
+/**
+ * A model's reply: its text, and whether the transport cut it short (`ReplyMeta`). A BYOK request
+ * that offered tools may also come back with native calls (`toolCalls`, with the provider's own
+ * form of the reply in `native`); `text` is then what the model wrote beside them.
+ */
+export interface ProviderReply extends ReplyMeta {
+  text: string;
+  toolCalls?: readonly ByokToolCall[];
+  /** The reply as received, for the echo: with `toolCalls`, or alone for reasoning to send back. */
+  native?: ByokNativeReply;
+  /** Cut at an output limit inside this call: its calls were dropped, never run. */
+  cutToolCall?: string;
+}
+
 export async function runProviderText(
   providerUrl: string,
   prompt: ByokPrompt,
@@ -50,6 +70,18 @@ export async function runProviderText(
   signal?: AbortSignal,
   session?: ProviderSession,
 ): Promise<string> {
+  return (await providerReply(providerUrl, prompt, deps, timeoutMs, signal, session)).text;
+}
+
+async function providerReply(
+  providerUrl: string,
+  prompt: ByokPrompt,
+  deps: FlowExecutorDeps,
+  timeoutMs: number,
+  signal?: AbortSignal,
+  session?: ProviderSession,
+  tools?: readonly ByokToolSpec[],
+): Promise<ProviderReply> {
   if (isByokTargetUrl(providerUrl)) {
     const byokAbort = new AbortController();
     const onExternalAbort = (): void => byokAbort.abort();
@@ -58,15 +90,29 @@ export async function runProviderText(
       signal.addEventListener('abort', onExternalAbort, { once: true });
     }
     try {
-      const { response } = await runByokCompletion(
+      const { response, truncated, toolCalls, native, cutToolCall } = await runByokCompletion(
         providerUrl,
         withByokImages(prompt, session?.images),
         timeoutMs,
         byokAbort.signal,
-        // A run with a conversation resends this prompt as the head of its next request.
-        session?.transcript ? { cachePrefix: true, conversationId: session.transcript.id } : {},
+        // A run with a conversation resends this prompt as the head of its next request; only a
+        // conversation offers native tools.
+        session?.transcript
+          ? {
+            cachePrefix: true,
+            conversationId: session.transcript.id,
+            ...(session.transcript.head ? { cacheHead: session.transcript.head } : {}),
+            ...(tools?.length ? { tools } : {}),
+          }
+          : {},
       );
-      return response;
+      return {
+        text: response,
+        ...(truncated === true ? { truncated: true } : {}),
+        ...(toolCalls?.length ? { toolCalls } : {}),
+        ...(native ? { native } : {}),
+        ...(cutToolCall ? { cutToolCall } : {}),
+      };
     } finally {
       signal?.removeEventListener('abort', onExternalAbort);
     }
@@ -106,7 +152,8 @@ export async function runProviderText(
       session.lost = false;
     }
   }
-  return result.response;
+  // Read while the page still generated (its reader gave up on a stall): part of an answer.
+  return { text: result.response, ...(result.cut === true ? { truncated: true } : {}) };
 }
 
 const MAX_TRANSPORT_RETRIES = 2;
@@ -163,13 +210,14 @@ async function callWithTransportRetry(
   timeoutMs: number,
   signal?: AbortSignal,
   session?: ProviderSession,
-): Promise<string> {
+  tools?: readonly ByokToolSpec[],
+): Promise<ProviderReply> {
   let lastError: unknown;
   const deadline = Date.now() + timeoutMs;
   for (let attempt = 0; attempt <= MAX_TRANSPORT_RETRIES; attempt++) {
     if (signal?.aborted) throw new FlowAbortError();
     try {
-      return await runProviderText(providerUrl, prompt, deps, timeoutMs, signal, session);
+      return await providerReply(providerUrl, prompt, deps, timeoutMs, signal, session, tools);
     } catch (err) {
       lastError = err;
       // Browser failures can happen after submission. Replaying the prompt is not idempotent.
@@ -197,6 +245,17 @@ export async function runSessionText(
   session: ProviderSession,
   signal?: AbortSignal,
 ): Promise<string> {
+  return (await sessionReply(providerUrl, turn, deps, timeoutMs, session, signal)).text;
+}
+
+async function sessionReply(
+  providerUrl: string,
+  turn: SessionTurn,
+  deps: FlowExecutorDeps,
+  timeoutMs: number,
+  session: ProviderSession,
+  signal?: AbortSignal,
+): Promise<ProviderReply> {
   if (isByokTargetUrl(providerUrl)) {
     // On BYOK the session carries only the run's pictures; there is no thread to resume.
     return callWithTransportRetry(providerUrl, turn.full, deps, timeoutMs, signal, session);
@@ -204,8 +263,8 @@ export async function runSessionText(
   if (!session.threadUrl) {
     return callWithTransportRetry(providerUrl, turn.full, deps, timeoutMs, signal, session);
   }
-  const response = await callWithTransportRetry(providerUrl, turn.delta, deps, timeoutMs, signal, session);
-  if (!session.lost) return response;
+  const reply = await callWithTransportRetry(providerUrl, turn.delta, deps, timeoutMs, signal, session);
+  if (!session.lost) return reply;
   session.lost = false;
   return callWithTransportRetry(providerUrl, turn.full, deps, timeoutMs, signal, session);
 }
@@ -239,6 +298,12 @@ export function rejectedReplyPreview(raw: string): string {
 
 export interface AskJsonOptions<T> {
   basePrompt: string;
+  /**
+   * A BYOK conversation only: how many leading characters of `basePrompt` other runs share
+   * (`turnPromptHeadLength`), kept with the conversation while it opens with this prompt
+   * (`ByokTranscript.head`).
+   */
+  basePromptHead?: number;
   providerUrl: string;
   deps: FlowExecutorDeps;
   timeoutMs: number;
@@ -248,6 +313,11 @@ export interface AskJsonOptions<T> {
    * keeps the generic one. Lets a caller name what the model did instead of answering in JSON.
    */
   noJsonError?: (raw: string) => string | undefined;
+  /**
+   * `/agent`'s turn loop only: a written answer not wrapped in the finish JSON is taken as a finish
+   * (`proseFinish.ts`). Every other caller keeps asking again for its JSON.
+   */
+  implicitFinish?: boolean;
   buildRepair: (prevRaw: string, error: string) => string;
   /**
    * The repair message for a BYOK conversation, where the rejected reply is already in the
@@ -263,6 +333,17 @@ export interface AskJsonOptions<T> {
   signal?: AbortSignal;
   session?: ProviderSession;
   sessionPrompt?: string;
+  /**
+   * A BYOK run's conversation only (every other request ignores it): the functions the model may
+   * call natively, the same list every turn. A reply's calls are read as the JSON action they
+   * stand for (`nativeEnvelope.ts`). A key that refuses them throws `ByokToolsUnsupported`.
+   */
+  tools?: readonly ByokToolSpec[];
+  /**
+   * With `sessionPrompt`: the results for the last reply's calls (`awaitingCalls`), one per id,
+   * opening this turn's message. Ignored when the conversation starts over from `basePrompt`.
+   */
+  toolResults?: readonly ByokToolResult[];
 }
 
 export interface AskJsonResult<T> {
@@ -283,8 +364,8 @@ export interface AskJsonResult<T> {
  * a skill draft runs its scripts' tests there), and a rejection is repaired like a bad JSON reply,
  * from the same repair budget.
  */
-export interface AskStructuredOptions<T> extends Omit<AskJsonOptions<T>, 'validate'> {
-  read: (raw: string) => Validation<T> | Promise<Validation<T>>;
+export interface AskStructuredOptions<T> extends Omit<AskJsonOptions<T>, 'validate' | 'implicitFinish'> {
+  read: (raw: string, meta?: ReplyMeta) => Validation<T> | Promise<Validation<T>>;
 }
 
 const NO_JSON_ERROR = 'No JSON object was found in the response';
@@ -292,15 +373,19 @@ const NO_JSON_ERROR = 'No JSON object was found in the response';
 function jsonReader<T>(
   validate: (json: unknown) => Validation<T>,
   noJsonError?: (raw: string) => string | undefined,
-): (raw: string) => Validation<T> {
-  return (raw) => {
+  implicitFinish = false,
+): (raw: string, meta?: ReplyMeta) => Validation<T> {
+  return (raw, meta) => {
     const json = extractJsonFromLlmResponse(raw);
-    if (json === null) return { ok: false, error: noJsonError?.(raw) ?? NO_JSON_ERROR };
-    const checked = validate(json);
-    // Prose holding a bracket ("[image](…)", "[1]") reads as a JSON array: still no object, so
-    // the reply gets the same specific reason as prose with nothing in it.
-    if (checked.ok || (typeof json === 'object' && json !== null && !Array.isArray(json))) return checked;
-    return { ok: false, error: noJsonError?.(raw) ?? checked.error };
+    const usual = (): Validation<T> => {
+      if (json === null) return { ok: false, error: noJsonError?.(raw) ?? NO_JSON_ERROR };
+      const checked = validate(json);
+      // Prose holding a bracket ("[image](…)", "[1]") reads as a JSON array: still no object, so
+      // the reply gets the same specific reason as prose with nothing in it.
+      if (checked.ok || (typeof json === 'object' && json !== null && !Array.isArray(json))) return checked;
+      return { ok: false, error: noJsonError?.(raw) ?? checked.error };
+    };
+    return implicitFinish ? readProseAsFinish(raw, json, meta, { validate, noJsonError, usual }) : usual();
   };
 }
 
@@ -313,32 +398,53 @@ async function askInTranscript<T>(opts: AskStructuredOptions<T>, transcript: Byo
   const maxRepairs = opts.maxRepairs ?? 2;
   // No delta means there is nothing to append to: the full prompt starts the conversation over.
   const delta = transcript.messages.length > 0 ? opts.sessionPrompt : undefined;
-  if (delta === undefined) transcript.messages = [];
-  let messages = openTurn(transcript, delta ?? opts.basePrompt);
+  if (delta === undefined) {
+    transcript.messages = [];
+    if (opts.basePromptHead) transcript.head = opts.basePromptHead;
+    else delete transcript.head;
+  }
+  let messages = openTurn(transcript, delta ?? opts.basePrompt, delta === undefined ? undefined : opts.toolResults);
+  const tools = opts.tools?.length ? opts.tools : undefined;
   let lastRaw = '';
   let lastError = 'No response from the model';
 
   for (let attempt = 0; attempt <= maxRepairs; attempt++) {
-    let raw: string;
+    let reply: ProviderReply;
     // A one-message conversation goes out as the plain prompt it is — the same request as before
     // a conversation existed.
-    const payload: ByokPrompt = messages.length === 1 ? messages[0].content : messages;
+    const payload: ByokPrompt = messages.length === 1 && !messages[0].toolResults ? messages[0].content : messages;
     opts.onAttempt?.(attempt);
     try {
-      raw = await callWithTransportRetry(opts.providerUrl, payload, opts.deps, opts.timeoutMs, opts.signal, opts.session);
+      reply = await callWithTransportRetry(opts.providerUrl, payload, opts.deps, opts.timeoutMs, opts.signal, opts.session, tools);
     } catch (err) {
       dropPending(transcript);
       throw err;
     }
+    const calls = reply.toolCalls ?? [];
+    // Kept for the echo: the calls, or a text reply's reasoning the endpoint wants back.
+    const native: NativeReply | undefined = calls.length > 0 || reply.native
+      ? { toolCalls: calls, ...(reply.native ? { native: reply.native } : {}) }
+      : undefined;
+    // Native calls are read as the JSON action they stand for; a reply without any is read as text.
+    const envelope = calls.length > 0 ? envelopeFromCalls(calls, reply.text) : null;
+    const cut = reply.cutToolCall;
+    // A reply cut inside a call ran nothing: rejected, so the repair asks for a shorter one. Its
+    // turn needs some text (an empty assistant message is a 400), so a note stands in when the
+    // model wrote none beside the call.
+    const raw = envelope ? envelope.raw : cut && !reply.text.trim() ? `(cut off at the output limit inside a "${cut}" call)` : reply.text;
     lastRaw = raw;
 
-    const verdict = await opts.read(raw);
+    const verdict: Validation<T> = cut
+      ? { ok: false, error: toolCallCutReason(cut) }
+      : envelope && !envelope.ok
+        ? { ok: false, error: envelope.error }
+        : await opts.read(raw, reply);
     if (verdict.ok) {
-      acceptReply(transcript, raw);
+      acceptReply(transcript, raw, native);
       return { ok: true, value: verdict.value, raw };
     }
     if (attempt === maxRepairs && verdict.otherwise !== undefined) {
-      acceptReply(transcript, raw);
+      acceptReply(transcript, raw, native);
       return { ok: true, value: verdict.otherwise, raw };
     }
     lastError = verdict.error;
@@ -346,7 +452,7 @@ async function askInTranscript<T>(opts: AskStructuredOptions<T>, transcript: Byo
     if (attempt < maxRepairs) {
       opts.onReject?.(lastError, attempt + 1, rejectedReplyPreview(raw));
       const repair = opts.transcriptRepair ? opts.transcriptRepair(lastError) : opts.buildRepair(raw, lastError);
-      messages = rejectReply(transcript, raw, repair);
+      messages = rejectReply(transcript, raw, repair, native);
     }
   }
 
@@ -365,8 +471,8 @@ export async function askStructured<T>(opts: AskStructuredOptions<T>): Promise<A
   for (let attempt = 0; attempt <= maxRepairs; attempt++) {
     const session = opts.session;
     opts.onAttempt?.(attempt);
-    const raw = session
-      ? await runSessionText(
+    const reply = session
+      ? await sessionReply(
         opts.providerUrl,
         { delta: prompt, full: attempt === 0 ? opts.basePrompt : prompt },
         opts.deps,
@@ -375,9 +481,10 @@ export async function askStructured<T>(opts: AskStructuredOptions<T>): Promise<A
         opts.signal,
       )
       : await callWithTransportRetry(opts.providerUrl, prompt, opts.deps, opts.timeoutMs, opts.signal);
+    const raw = reply.text;
     lastRaw = raw;
 
-    const verdict = await opts.read(raw);
+    const verdict = await opts.read(raw, reply);
     if (verdict.ok) return { ok: true, value: verdict.value, raw };
     if (attempt === maxRepairs && verdict.otherwise !== undefined) return { ok: true, value: verdict.otherwise, raw };
     lastError = verdict.error;
@@ -392,6 +499,6 @@ export async function askStructured<T>(opts: AskStructuredOptions<T>): Promise<A
 }
 
 export function askJson<T>(opts: AskJsonOptions<T>): Promise<AskJsonResult<T>> {
-  const { validate, noJsonError, ...rest } = opts;
-  return askStructured({ ...rest, read: jsonReader(validate, noJsonError) });
+  const { validate, noJsonError, implicitFinish, ...rest } = opts;
+  return askStructured({ ...rest, read: jsonReader(validate, noJsonError, implicitFinish === true) });
 }

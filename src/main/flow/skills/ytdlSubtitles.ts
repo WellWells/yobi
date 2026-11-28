@@ -27,15 +27,25 @@ export interface SubtitlesTarget {
 }
 
 /** The video's subtitles, or the `FlowUserError` saying why there are none. */
-export async function readVideoSubtitles(info: VideoInfo, signal?: AbortSignal): Promise<TimedSubtitles> {
+export async function readVideoSubtitles(info: VideoInfo, signal?: AbortSignal, language = ''): Promise<TimedSubtitles> {
   const site = siteLabel(info.ref.site);
   if (!info.subtitles) {
     if (info.summaryNeedsSignIn) {
       throw new FlowUserError('flow.error.videoSubtitlesNeedSignIn', { site }, `${site} gives subtitles only to a signed-in account`);
     }
+    if (info.subtitlesUnread) {
+      throw new FlowUserError('flow.error.subtitlesUnreadable', { site }, `${site} could not tell this time whether the video has subtitles`);
+    }
     throw new FlowUserError('flow.error.videoNoSubtitles', {}, `This ${site} video has no subtitles`);
   }
-  return info.subtitles(signal);
+  return info.subtitles(signal, language);
+}
+
+/** `Title.srt`, or `Title.ko.srt` when the person chose the language: two languages of one title never share a name. */
+function subtitlesFileName(title: string, language: string, chosen: boolean): string {
+  const tag = chosen ? language.replace(/[^a-z\d-]/gi, '') : '';
+  const name = safeVideoFileName(title, 'srt');
+  return tag ? `${name.slice(0, -'.srt'.length)}.${tag}.srt` : name;
 }
 
 /**
@@ -47,7 +57,7 @@ export async function saveSubtitles(info: VideoInfo, subtitles: TimedSubtitles, 
   const label = siteLabel(info.ref.site);
   const text = buildSrt(subtitles.cues);
   if (!text) throw new FlowUserError('flow.error.videoNoSubtitles', {}, `The ${label} subtitles (${subtitles.language}) have no words`);
-  const fileName = safeVideoFileName(info.title, 'srt');
+  const fileName = subtitlesFileName(info.title, subtitles.language, info.subtitleLanguages !== undefined);
   const jobDir = await createYtdlJobDir();
   let finalPath: string;
   try {

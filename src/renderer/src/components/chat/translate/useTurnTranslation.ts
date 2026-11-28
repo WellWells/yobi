@@ -1,3 +1,5 @@
+import { MICROSOFT_TRANSLATOR } from '../../../../../shared/lyricsTranslation';
+import { useI18nStore } from '../../../store/i18nStore';
 import { useMemo } from 'react';
 import type { TurnMeta, TurnTranslation } from '../../../../../shared/conversationDoc';
 import { fnv1a } from '../../../../../shared/fnv1a';
@@ -45,5 +47,6 @@ export function replacedBy(translation: TurnTranslation | null, response: string
 /** The provider's name as menus show it, for "translated by". */
 export function useProviderLabel(): (url: string) => string {
   const { extraModels } = useProviderModels('');
-  return useMemo(() => (url: string) => findModelOption(url, extraModels).label, [extraModels]);
+  const t = useI18nStore((s) => s.t);
+  return useMemo(() => (url: string) => url === MICROSOFT_TRANSLATOR ? t('lyrics.translator') : findModelOption(url, extraModels).label, [extraModels, t]);
 }

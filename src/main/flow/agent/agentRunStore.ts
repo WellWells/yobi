@@ -91,8 +91,11 @@ function expandChoice(turn: AgentTurnRecord, answer: string, shown: AskShown): s
   const choices = readAskChoices(turn);
   if (choices.includes(answer.trim())) return answer;
   if (!shown.numbered) return choices.length > 0 ? `${answer.trim()} ${UNNUMBERED_PICK_NOTE}` : answer;
-  const choice = choices[Number(picked[1]) - 1];
-  return choice === undefined ? answer : `${picked[1]}. ${choice}`;
+  const number = Number(picked[1]);
+  const choice = choices[number - 1];
+  // Spelled out as the choice's own number ("01" → "1."), the form every reader of a pick compares
+  // against.
+  return choice === undefined ? answer : `${number}. ${choice}`;
 }
 
 /** `shown` omitted = the text form, whose choices are numbered. */

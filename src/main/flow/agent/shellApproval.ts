@@ -122,12 +122,17 @@ export function chatQuestionRefusal(command: string, text: ShellApprovalText): s
 /** The keys the pending question keeps the command under, next to `question` and `choices`. */
 export const SHELL_APPROVAL_COMMAND_KEY = 'shellCommand';
 export const SHELL_APPROVAL_SHELL_KEY = 'shellName';
+/** Marks a shell question whose second choice is "always allow" (the owner's, for a trustable command). */
+export const SHELL_APPROVAL_ALWAYS_KEY = 'shellAlways';
 
-/** Words of the question and its two choices, written by the caller in the user's language. */
+/** Words of the question and its choices, written by the caller in the user's language. */
 export interface ShellApprovalText {
   question: string;
-  /** [run, cancel] — the first one, or its number, is the only approval. */
-  choices: [string, string];
+  /**
+   * [run, cancel] — the first one, or its number, is the only approval. A shell question may be
+   * [run, always allow, cancel]: the second also approves, and adds the command to the list.
+   */
+  choices: [string, string] | [string, string, string];
 }
 
 interface AskRecord {
@@ -157,6 +162,7 @@ export function shellApprovalConfig(text: ShellApprovalText, pending: PendingShe
     choices: JSON.stringify(text.choices),
     [SHELL_APPROVAL_COMMAND_KEY]: pending.command,
     ...(pending.shell ? { [SHELL_APPROVAL_SHELL_KEY]: pending.shell } : {}),
+    ...(text.choices.length === 3 ? { [SHELL_APPROVAL_ALWAYS_KEY]: '1' } : {}),
   };
 }
 
@@ -184,6 +190,45 @@ export function isShellApproved(entry: AskRecord): boolean {
   return answer === run || answer === `1. ${run}`;
 }
 
+/**
+ * Whether the answer picked "always allow" on a shell question that offered it: the second of
+ * three choices, pressed, typed out, or "2" where the choices were numbered — the same strictness
+ * as `isShellApproved`, so a bare "2" under buttons is not it.
+ */
+export function isShellAlwaysApproved(entry: AskRecord): boolean {
+  if (entry.config[SHELL_APPROVAL_ALWAYS_KEY] !== '1') return false;
+  const choices = readChoices(entry.config);
+  const answer = entry.observation.trim();
+  if (choices.length !== 3 || !answer) return false;
+  return answer === choices[1] || answer === `2. ${choices[1]}`;
+}
+
+/**
+ * The answer is one of the question's own choices — pressed, typed out, or picked by number
+ * (`applyAnswer` spells "2" out as "2. <choice>"). The model wrote that text, not the user, so it
+ * never counts as the user's own words.
+ */
+/**
+ * A choice as the conversation file keeps it, and so as its chip sends it back: `-->` would close
+ * the HTML comment the turn meta lives in.
+ */
+export function choiceAsStored(choice: string): string {
+  return choice.replace(/-->/g, '--');
+}
+
+/**
+ * Whether the answer is one of the choices the model wrote, as typed, picked by number or tapped
+ * as a chip — the chip sends the stored form, so "Yes --> remember…" comes back as "Yes -- remember…"
+ * and still counts as the model's words.
+ */
+export function isChoicePick(entry: AskRecord): boolean {
+  // A stored pick may also read "01. <choice>".
+  const answer = entry.observation.trim().replace(/^0+(?=\d+\.\s)/, '');
+  if (!answer) return false;
+  return readChoices(entry.config).some((choice, index) =>
+    [choice, choiceAsStored(choice)].some((form) => answer === form.trim() || answer === `${index + 1}. ${form}`.trim()));
+}
+
 /** What the model reads in place of an answer that did not approve the command. */
 export function declinedShellObservation(answer: string): string {
   const said = answer.trim() ? ` Their reply: "${answer.trim()}".` : '';
@@ -196,8 +241,8 @@ export const SHELL_NO_LONGER_ALLOWED = 'The command did not run: running command
 /*
  * A connector change asked about in the chat, the same way and for the same reason as a shell
  * command: the run pauses, and the call stored on the question — server, tool and arguments as
- * the user read them — is the one that runs when the answer approves it. Only the owner's own
- * private chat is asked (`computeBotConnectorChanges`); anyone else's change is refused.
+ * the user read them — is the one that runs when the answer approves it. Only the owner is asked,
+ * in whatever chat they ask from (`computeBotConnectorChanges`); anyone else's change is refused.
  */
 export const CONNECTOR_APPROVAL_SERVER_KEY = 'mcpServerId';
 export const CONNECTOR_APPROVAL_TOOL_KEY = 'mcpTool';

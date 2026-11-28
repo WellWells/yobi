@@ -1,7 +1,9 @@
+import { splitChatMessage } from '../botChat/chatMarkdown';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { InputFile, InputMediaBuilder, type Bot } from 'grammy';
 import type { TelegramReplyTarget } from '../../shared/types';
+import type { MemoryNote } from '../../shared/userMemory';
 import { resolveSafeLocalAttachment } from '../attachmentGuard';
 import { getLangCache, t } from '../i18n';
 import { getErrorMessage } from './errors';
@@ -31,6 +33,7 @@ import type { AgentAskShown, BotBuiltinRunResult } from '../botBuiltinCommands';
 import { numberedQuestion } from '../flow/agent/shellApproval';
 import { fetchOptimizedImage } from './remoteImage';
 import { flowButtonKeyboard } from './flowButtons';
+import { memoryUndoKeyboard } from './memoryUndo';
 import { askKeyboard, clearRetiredButtons, noteAskMessage, retireAskButtons } from './askButtons';
 import type { BotSendExtras, TelegramSendAs } from '../flow/types';
 import { probeMedia } from '../youtubeDownload';
@@ -98,7 +101,7 @@ export async function safeSendMessage(
 }
 
 /** `reply_markup` for a flow step's buttons, minted for this chat. */
-function replyMarkupFor(chatId: number, extras?: BotSendExtras): { reply_markup?: ReturnType<typeof flowButtonKeyboard> } {
+export function replyMarkupFor(chatId: number, extras?: BotSendExtras): { reply_markup?: ReturnType<typeof flowButtonKeyboard> } {
   const buttons = extras?.buttons;
   if (!buttons || buttons.items.length === 0) return {};
   return { reply_markup: flowButtonKeyboard(buttons.items, { flowId: buttons.flowId, chatId, userId: buttons.userId }) };
@@ -149,6 +152,24 @@ export async function sendProactive(
   } catch (err: unknown) {
     mctx.onLog(`[telegram] sendProactive failed for chat ${chatId}: ${String(err)}`);
     throw err;
+  }
+}
+
+/**
+ * A GIF by its bytes. Telegram turns a GIF sent as a photo into a still of its first frame, and an
+ * album takes no animation at all, so a GIF always goes on its own as an animation.
+ */
+async function fileIsGif(resolvedPath: string): Promise<boolean> {
+  let handle: fs.FileHandle | undefined;
+  try {
+    handle = await fs.open(resolvedPath, 'r');
+    const buf = Buffer.alloc(4);
+    const { bytesRead } = await handle.read(buf, 0, 4, 0);
+    return bytesRead === 4 && buf.toString('ascii') === 'GIF8';
+  } catch {
+    return false;
+  } finally {
+    await handle?.close().catch(() => {});
   }
 }
 
@@ -209,7 +230,7 @@ interface VideoMeta {
   duration?: number;
 }
 
-function videoMeta(probe: MediaProbe | null): VideoMeta {
+export function videoMeta(probe: MediaProbe | null): VideoMeta {
   return {
     ...(probe?.width ? { width: probe.width } : {}),
     ...(probe?.height ? { height: probe.height } : {}),
@@ -223,7 +244,7 @@ function videoMeta(probe: MediaProbe | null): VideoMeta {
  * uploads are not set up; a failed upload is logged as it came and thrown in words
  * `localizeUserFacingError` knows.
  */
-async function largeFileId(mctx: TelegramMessagingContext, chatId: number, file: LargeUploadFile): Promise<string> {
+export async function largeFileId(mctx: TelegramMessagingContext, chatId: number, file: LargeUploadFile): Promise<string> {
   if (!largeUploadReady()) throw new Error(TELEGRAM_LARGE_UPLOAD_NOT_READY);
   try {
     return await uploadLargeFile(chatId, file);
@@ -236,7 +257,7 @@ async function largeFileId(mctx: TelegramMessagingContext, chatId: number, file:
 }
 
 /** Over what one Bot API upload takes (the request, not just the file). */
-function overUploadLimit(sizeBytes: number): boolean {
+export function overUploadLimit(sizeBytes: number): boolean {
   return sizeBytes > TELEGRAM_UPLOAD_LIMIT_BYTES;
 }
 
@@ -296,7 +317,7 @@ async function sendLargeFile(
  * A flow's caption as Telegram HTML: whole when it fits the caption limit, otherwise cut at a
  * paragraph, line or word (`fitTelegramCaption`) and the cut written to the log.
  */
-function flowCaptionHtml(mctx: TelegramMessagingContext, caption: string | undefined): string {
+export function flowCaptionHtml(mctx: TelegramMessagingContext, caption: string | undefined): string {
   const source = caption ? extractResponseSection(caption, mctx.getStrings()).trim() : '';
   if (!source) return '';
   const fitted = fitTelegramCaption(source);
@@ -376,6 +397,18 @@ export async function sendProactiveFile(
     let mode: 'photo' | 'document' = sendAs === 'auto' ? 'photo' : sendAs === 'video' || sendAs === 'audio' ? 'document' : sendAs;
     if (sendAs === 'auto' && !isRemote) {
       mode = (await fileLooksLikeImage(resolvedLocal)) ? 'photo' : 'document';
+    }
+
+    if (!isRemote && mode === 'photo' && await fileIsGif(resolvedLocal)) {
+      try {
+        await bot.api.sendAnimation(chatId, media(), captionOpts);
+      } catch (sendErr: unknown) {
+        if (sendAs !== 'auto') throw sendErr;
+        // As a document Telegram still plays a GIF.
+        mctx.onLog(`[telegram] animation send failed, retrying as document: ${String(sendErr)}`);
+        await bot.api.sendDocument(chatId, media(), captionOpts);
+      }
+      return;
     }
 
     if (isRemote && mode === 'photo') {
@@ -690,6 +723,11 @@ export async function sendProactiveAlbum(
   const captionOpts: CaptionOpts = captionHtml ? { caption: captionHtml, parse_mode: 'HTML' } : {};
   const quote = quoteOf(replyTo);
   const paths = await Promise.all(filePaths.map((p) => resolveSafeLocalAttachment(p, authorizedPaths)));
+  const gifAt = await Promise.all(paths.map((file) => fileIsGif(file)));
+  if (gifAt.some(Boolean)) {
+    await sendAlbumWithGifs(mctx, chatId, filePaths, gifAt, caption, authorizedPaths, replyTo);
+    return;
+  }
   const asMedia = paths.every((file) => ALBUM_VIDEO_RE.test(file) || ALBUM_PHOTO_RE.test(file));
   const asAudio = paths.every((file) => AUDIO_FILE_RE.test(file));
   const files: AlbumFile[] = await Promise.all(paths.map(async (file, index): Promise<AlbumFile> => {
@@ -748,18 +786,47 @@ export async function sendProactiveAlbum(
   }
 }
 
+/**
+ * An album that holds GIFs: the other files as the album (or the one file) with the caption and the
+ * quote, then each GIF as its own animation; with nothing else, the first GIF carries them.
+ */
+async function sendAlbumWithGifs(
+  mctx: TelegramMessagingContext,
+  chatId: number,
+  filePaths: readonly string[],
+  gifAt: readonly boolean[],
+  caption: string | undefined,
+  authorizedPaths: string[] | undefined,
+  replyTo: number | undefined,
+): Promise<void> {
+  const rest = filePaths.filter((_file, index) => !gifAt[index]);
+  const gifs = filePaths.filter((_file, index) => gifAt[index]);
+  if (rest.length > 1) await sendProactiveAlbum(mctx, chatId, rest, caption, authorizedPaths, replyTo);
+  else if (rest.length === 1) await sendProactiveFile(mctx, chatId, rest[0], 'auto', caption, authorizedPaths, replyTo ? { replyTo } : undefined);
+  for (const [index, gif] of gifs.entries()) {
+    const leads = rest.length === 0 && index === 0;
+    await sendProactiveFile(mctx, chatId, gif, 'auto', leads ? caption : undefined, authorizedPaths, leads && replyTo ? { replyTo } : undefined);
+  }
+}
+
 function commandLabel(s: Record<string, string>, command: string): string {
   return command === 'direct' ? t(s, 'telegram.msg.directLabel') : command;
 }
 
-/** A finished answer: the answer itself, cut into at most three messages (`sendCompactReply`). */
+/**
+ * A finished answer: the answer itself, cut into at most three messages (`sendCompactReply`). The
+ * memory changes it made (`memoryNotes`, already written at its end) get their undo buttons under
+ * the last message (`memoryUndo.ts`).
+ */
 export async function sendTaskSuccess(
   mctx: TelegramMessagingContext,
   target: TelegramReplyTarget,
   response: string,
+  memoryNotes?: readonly MemoryNote[],
 ): Promise<void> {
   if (!mctx.getBot() || !mctx.isPollerActive()) return;
-  await sendCompactReply(mctx, target, extractResponseSection(response, mctx.getStrings()));
+  const undo = memoryUndoKeyboard(target, memoryNotes, mctx.getStrings());
+  await sendCompactReply(mctx, target, extractResponseSection(response, mctx.getStrings()), undo);
   await deleteQueuedMessage(mctx, target);
 }
 
@@ -780,17 +847,33 @@ export async function sendPictureReply(
   const captionOpts = replyCaption(mctx, caption);
   if (!captionOpts) return false;
   const reply = replyQuote(target);
+  let animations: string[] = [];
   try {
     const paths = await Promise.all(files.map((file) => resolveSafeLocalAttachment(file, [...files])));
-    if (paths.length === 1) {
-      await bot.api.sendPhoto(target.chatId, new InputFile(paths[0]), { ...captionOpts, ...reply });
+    const gifAt = await Promise.all(paths.map((file) => fileIsGif(file)));
+    // A GIF as a photo is its first frame, and an album takes no animation: GIFs go as animations.
+    const stills = paths.filter((_file, index) => !gifAt[index]);
+    animations = paths.filter((_file, index) => gifAt[index]);
+    if (stills.length === 0) {
+      await bot.api.sendAnimation(target.chatId, new InputFile(animations[0]), { ...captionOpts, ...reply });
+      animations = animations.slice(1);
+    } else if (stills.length === 1) {
+      await bot.api.sendPhoto(target.chatId, new InputFile(stills[0]), { ...captionOpts, ...reply });
     } else {
-      const media = paths.map((file, index) => InputMediaBuilder.photo(new InputFile(file), index === 0 ? captionOpts : {}));
+      const media = stills.map((file, index) => InputMediaBuilder.photo(new InputFile(file), index === 0 ? captionOpts : {}));
       await bot.api.sendMediaGroup(target.chatId, media, reply);
     }
   } catch (err: unknown) {
     mctx.onLog(`[telegram] pictures not sent as the reply: ${getErrorMessage(err)}`);
     return false;
+  }
+  // The reply stands once its first message went: a GIF after it that fails is only logged.
+  for (const file of animations) {
+    try {
+      await bot.api.sendAnimation(target.chatId, new InputFile(file));
+    } catch (err: unknown) {
+      mctx.onLog(`[telegram] a GIF of the reply was not sent: ${getErrorMessage(err)}`);
+    }
   }
   await deleteQueuedMessage(mctx, target);
   return true;
@@ -868,6 +951,16 @@ export async function sendBuiltinReply(
   // Whatever ran (a new request, an answer, a newer question), the question this person had waiting
   // no longer is: its buttons come off rather than stay looking answerable.
   await clearRetiredButtons(mctx.getBot()?.api, retireAskButtons(target.chatId, target.userId), mctx.getStrings());
+  if (result.inlineLyrics) {
+    const bot = mctx.getBot();
+    if (!bot) return false;
+    const parts = splitChatMessage(result.text, TELEGRAM_MSG_LIMIT, 'plain');
+    for (const [index, part] of parts.entries()) {
+      await bot.api.sendMessage(target.chatId, part, index === 0 ? replyQuote(target) : undefined);
+    }
+    await deleteQueuedMessage(mctx, target);
+    return true;
+  }
   if (result.pageForward) {
     await sendPageForward(mctx, target, result.pageForward);
     return true;
@@ -875,7 +968,7 @@ export async function sendBuiltinReply(
   if (result.question) return sendQuestionReply(mctx, target, result, result.question);
   if (result.verbatim) return sendVerbatimReply(mctx, target, result);
   if (result.awaitingAnswer) return sendPlainQuestion(mctx, target, result.text);
-  await sendTaskSuccess(mctx, target, result.text);
+  await sendTaskSuccess(mctx, target, result.text, result.memoryNotes);
   return true;
 }
 
@@ -1048,21 +1141,24 @@ async function sendVerbatimReply(
   return true;
 }
 
+/** `lastMarkup`: buttons under the last message only (memory undo), where the answer ends. */
 async function sendCompactReply(
   mctx: TelegramMessagingContext,
   target: TelegramReplyTarget,
   response: string,
+  lastMarkup?: TelegramInlineKeyboard,
 ): Promise<void> {
   const s = mctx.getStrings();
   const emptyBody = `<i>${escapeTelegramHtml(t(s, 'telegram.msg.emptyResponse'))}</i>`;
   const chunks = telegramCompactChunks(response, COMPACT_CHUNK_CHARS, COMPACT_MAX_MESSAGES);
   if (chunks.length === 0) {
-    await safeSendMessage(mctx, target.chatId, emptyBody, target.requestMessageId);
+    await safeSendMessage(mctx, target.chatId, emptyBody, target.requestMessageId, lastMarkup);
     return;
   }
   for (const [index, chunk] of chunks.entries()) {
     const body = renderCompactChunk(chunk) || emptyBody;
-    await safeSendMessage(mctx, target.chatId, body, index === 0 ? target.requestMessageId : undefined);
+    const last = index === chunks.length - 1;
+    await safeSendMessage(mctx, target.chatId, body, index === 0 ? target.requestMessageId : undefined, last ? lastMarkup : undefined);
   }
 }
 

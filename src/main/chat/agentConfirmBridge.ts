@@ -31,11 +31,12 @@ export function cancelAllAgentConfirms(reason: string): void {
 export function askRenderer(
   win: BrowserWindow | null,
   request: AgentConfirmRequestData,
+  runId?: string,
 ): Promise<AgentConfirmChoice> {
   if (!win || win.isDestroyed()) return Promise.resolve('deny');
 
   const id = createEntityId();
-  const payload = { ...request, id } as AgentConfirmPayload;
+  const payload = { ...request, id, ...(runId ? { runId } : {}) } as AgentConfirmPayload;
 
   return new Promise<AgentConfirmChoice>((resolve) => {
     const onClosed = (): void => settle('deny');

@@ -5,6 +5,8 @@ export interface LineBotInfo {
   basicId: string;
   displayName: string;
   chatMode: 'chat' | 'bot';
+  /** The bot's own user id: what LINE clients store as the sender of what it posts. */
+  userId?: string;
 }
 
 export interface LineClient {
@@ -59,7 +61,7 @@ export function createLineClient(channelAccessToken: string): LineClient {
     },
     getBotInfo: async () => {
       const info = await client.getBotInfo();
-      return { basicId: info.basicId, displayName: info.displayName, chatMode: info.chatMode };
+      return { basicId: info.basicId, displayName: info.displayName, chatMode: info.chatMode, userId: info.userId };
     },
     getWebhookActive: async () => {
       try {

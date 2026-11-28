@@ -1,8 +1,8 @@
 import React from 'react';
-import { ActionIcon, Box, Group, Stack, Tooltip } from '@mantine/core';
-import { AppWindow, FolderOpen } from 'lucide-react';
+import { Anchor, Box, Stack } from '@mantine/core';
+import { AppWindow } from 'lucide-react';
 import {
-  SectionCard, SettingRow, SelectDropdown, ToggleSwitch,
+  SectionCard, SettingRow, FitSelectDropdown, ToggleSwitch,
   SectionTitle,
 } from '../components';
 import { TAG_SETS } from '../hooks/useSettingsNav';
@@ -58,27 +58,25 @@ export const GeneralSection: React.FC<Props> = ({
           <>
             {t('settings.language.customHint')}{' '}
             <ExternalLink url={LANGUAGE_PACK_GUIDE_URL} label={t('settings.language.guide')} />
+            {/* In the hint, not beside the select: a button there would push the select past the right edge the page's other controls share. */}
+            <Anchor
+              component="button"
+              type="button"
+              fz="var(--font-size-sm)"
+              ml="sm"
+              onClick={() => { void onOpenLanguagesFolder(); }}
+            >
+              {t('settings.language.openFolder')}
+            </Anchor>
           </>
         )}
         control={(
-          <Group gap={6} wrap="nowrap">
-            <SelectDropdown
-              aria-label={t('settings.language')}
-              value={locale}
-              options={availableLocales.map((l) => ({ value: l, label: getLocaleLabel(l) }))}
-              onChange={(nextLocale) => { void onSetLocale(nextLocale); }}
-            />
-            <Tooltip label={t('settings.language.openFolder')} position="top">
-              <ActionIcon
-                variant="default"
-                size={32}
-                aria-label={t('settings.language.openFolder')}
-                onClick={() => { void onOpenLanguagesFolder(); }}
-              >
-                <FolderOpen size={14} />
-              </ActionIcon>
-            </Tooltip>
-          </Group>
+          <FitSelectDropdown
+            aria-label={t('settings.language')}
+            value={locale}
+            options={availableLocales.map((l) => ({ value: l, label: getLocaleLabel(l) }))}
+            onChange={(nextLocale) => { void onSetLocale(nextLocale); }}
+          />
         )}
       />
     </SectionCard>

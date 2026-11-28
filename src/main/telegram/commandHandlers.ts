@@ -20,8 +20,10 @@ import { createBotChatAccess, type BotChatAccess } from '../botChat/access';
 import { builtinFlowRight } from '../../shared/builtinFlowRight';
 import type { BuiltinFlowRight } from '../../shared/builtinFlowRight';
 import { PAGE_ANALYZE_FLOW_ID, pageAnalyzeLink } from '../../shared/pageAnalyzeLine';
+import { splitChatMessage } from '../botChat/chatMarkdown';
 import { botFlowEndText } from '../botChat/texts';
 import { linkRequestText } from '../botChat/wakeWord';
+import { looksLikePath } from '../botChat/commands';
 import { t } from '../i18n';
 import { claimFlowButton, releaseFlowButton } from './flowButtons';
 import type { FlowButtonRecord } from './flowButtons';
@@ -29,7 +31,9 @@ import type { GroupAdminDeps } from './groupAdmin';
 import type { AccountAdminDeps } from './accountAdmin';
 import type { InviteDeps } from './inviteAdmin';
 import { createProgressMessage } from './progressMessage';
-import { readReplyContext, repliedLinkOf } from './replyContext';
+import { STATUS_EDIT_MS, startTelegramRunClock, type TelegramChatKind } from './runStatus';
+import { lineUnderClock } from '../botChat/runProgress';
+import { forwardedFromOf, readReplyContext, repliedLinkOf } from './replyContext';
 import { asksAboutTheChat, type GroupChatLog } from './groupChatLog';
 import { stepProgressMessage } from '../../shared/stepProgress';
 import type { StepProgress } from '../../shared/stepProgress';
@@ -147,7 +151,7 @@ export interface TelegramCommandOptions {
   /** The run whose question this person still has to answer here, without taking it (a question's buttons check it). */
   pendingAgentAskRunId?: (chatId: number, userId: number) => string | null;
   onAgentAnswer?: (request: TelegramAgentAnswerRequest) => Promise<void>;
-  /** Every inline button's press goes through it; absent = buttons are not handled (tests). */
+  /** Every inline button's press goes through it; absent = buttons are not handled. */
   callbacks?: TelegramCallbackRouter;
   onDropAgentAsk?: (chatId: number, userId: number) => void;
   onNewConversation?: (chatId: number, userId: number) => Promise<boolean>;
@@ -171,6 +175,10 @@ export interface TelegramCommandOptions {
     messageId?: number,
     /** That message says nothing but the input (a link pasted alone): an answer may take its place. */
     messageIsInput?: boolean,
+    /** Whoever sent it has Telegram Premium (a custom emoji set is offered only to them). */
+    premium?: boolean,
+    /** A button pressed on the bot's own video message (a preview): a video answer may take that video's place. */
+    pressedVideo?: boolean,
   ) => Promise<{ taskId: string; result: Promise<FlowExecutionResult> }>;
   getBotToken?: () => string;
   getEffectiveTargetUrl?: () => string;
@@ -179,7 +187,7 @@ export interface TelegramCommandOptions {
   getByokContextBudgetChars?: () => number;
   /** What was said lately in each group: every message is recorded, a request is read against it. */
   groupChat?: GroupChatLog;
-  /** How often one person may start work (`botRequestPace.ts`); absent = no limit (tests). */
+  /** How often one person may start work (`botRequestPace.ts`); absent = no limit. */
   pace?: BotRequestPace;
 }
 
@@ -260,9 +268,9 @@ export async function handleBuiltinCommand(
 
 /**
  * The shared fail-closed checks (`botChat/access.ts`) over this bot's options, which take numeric
- * ids user first. Built per call: tests swap an option's function between calls.
+ * ids user first. Built per call: an option's function may change between calls.
  */
-function accessOf(options: TelegramCommandOptions): BotChatAccess {
+export function accessOf(options: TelegramCommandOptions): BotChatAccess {
   const { canChat, canUseBuiltin, canUseDownloader, canAnalyze, isFlowAdmin } = options;
   const paired = (userId: string): boolean => options.isPairedUser(Number(userId));
   return createBotChatAccess({
@@ -386,6 +394,8 @@ interface BuiltinRun {
   command: string;
   /** The input is the link the message replied to: the reply says nothing more. */
   linkFromReply?: boolean;
+  /** What the request is about, when it is not the message replied to (messages forwarded with it). */
+  replyTo?: AgentReplyContext;
 }
 
 async function dispatchBuiltin(
@@ -409,7 +419,8 @@ async function runBuiltin(ctx: TelegramContext, options: TelegramCommandOptions,
   // was saying around it, or "this" is whatever the bot conversation was last about. A typed
   // `/search` searches its own words only.
   const message = run.key === 'agent' ? ctx.message : undefined;
-  const replyTo = message && !run.linkFromReply ? readReplyContext(message, options.getBotUsername?.() ?? '') : null;
+  const replyTo = run.replyTo
+    ?? (message && !run.linkFromReply ? readReplyContext(message, options.getBotUsername?.() ?? '') : null);
   const inGroup = ctx.chat?.type === 'group' || ctx.chat?.type === 'supergroup';
   // Said even when nothing was kept: the model then says so instead of answering from its own answers.
   const chatRecap = Boolean(inGroup && options.groupChat && asksAboutTheChat(run.input));
@@ -471,11 +482,91 @@ async function handleTypedAnswer(ctx: TelegramContext, options: TelegramCommandO
   await handleAgentAnswer(ctx, options, answer);
 }
 
-export async function handleDirectMessage(ctx: TelegramContext, options: TelegramCommandOptions): Promise<void> {
+/** A typed line that starts work, as read; lines sent together become one request (`startRequestLines`). */
+export interface TelegramRequestLine {
+  ctx: TelegramContext;
+  /** What the person said: the bot's mention taken off; the replied-to link for a bare tag under one. */
+  said: string;
+  /** `said` is the link of the message replied to, not words of this message. */
+  linkFromReply?: boolean;
+  /** Forwarded from someone else: who wrote it ('' when the chat does not say). */
+  forwardedFrom?: string;
+}
+
+/** Holds a request line a moment for the lines sent with it (`botChat/messageBurst.ts`). */
+export type HoldRequestLine = (line: TelegramRequestLine) => void;
+
+/** The burst a line belongs to: one sender in one chat. */
+export function requestLineKey(line: TelegramRequestLine): string {
+  return `${line.ctx.chat?.id ?? 0}:${line.ctx.from?.id ?? 0}`;
+}
+
+/** One line on its own: a link's own flow when it is only a link, else an agent run. */
+async function startRequest(options: TelegramCommandOptions, line: TelegramRequestLine): Promise<void> {
+  const { ctx } = line;
+  const ticket = await admitPaced(ctx, options);
+  if (!ticket) return;
+  if (await runLinkFlow(ctx, options, line.said, ticket, !line.linkFromReply)) return;
+  const run = {
+    key: 'agent' as const,
+    input: line.said,
+    targetUrl: options.getLlmDirect().targetUrl,
+    command: 'direct',
+    ...(line.linkFromReply ? { linkFromReply: true } : {}),
+  };
+  await dispatchBuiltin(ctx, options, run, ticket);
+}
+
+/** Messages forwarded with a comment, as what the comment is about. */
+function forwardedContext(lines: readonly TelegramRequestLine[]): AgentReplyContext {
+  const names = [...new Set(lines.map((line) => line.forwardedFrom ?? '').filter(Boolean))];
+  return { from: names.join(', '), text: lines.map((line) => line.said).join('\n\n') };
+}
+
+/**
+ * Lines one person sent together, as one request: a line alone goes as it always did; only links
+ * (two videos pasted one after the other) each run their own flow; anything else is one agent run
+ * on the first line's message — the person's own words as the request, and what they forwarded
+ * with them as the message it is about (the comment is the request: "remind me of this").
+ */
+export async function startRequestLines(options: TelegramCommandOptions, lines: readonly TelegramRequestLine[]): Promise<void> {
+  const [first] = lines;
+  if (!first) return;
+  const sites = options.linkSites?.();
+  if (lines.length === 1 || lines.every((line) => linkCommandFor(linkRequestText(line.said), sites))) {
+    for (const line of lines) await startRequest(options, line);
+    return;
+  }
+  const own = lines.filter((line) => line.forwardedFrom === undefined);
+  const forwarded = lines.filter((line) => line.forwardedFrom !== undefined);
+  const asked = own.length > 0 && forwarded.length > 0;
+  options.onLog(`[telegram] ${lines.length} lines from ${first.ctx.from?.id ?? '?'} taken as one request${asked ? ` (${forwarded.length} forwarded)` : ''}`);
+  const ticket = await admitPaced(first.ctx, options);
+  if (!ticket) return;
+  // The person's own lines read as one message; posts forwarded without a word stay apart.
+  const onlyForwarded = own.length === 0;
+  const run = {
+    key: 'agent' as const,
+    input: (asked ? own : lines).map((line) => line.said).join(onlyForwarded ? '\n\n' : '\n'),
+    targetUrl: options.getLlmDirect().targetUrl,
+    command: 'direct',
+    ...(asked ? { replyTo: forwardedContext(forwarded) } : {}),
+  };
+  await dispatchBuiltin(first.ctx, options, run, ticket);
+}
+
+/**
+ * A typed message in a private chat or addressed to the bot in a group. One that starts work is
+ * handed to `hold` (lines sent together are one request), or started now without one.
+ */
+export async function handleDirectMessage(ctx: TelegramContext, options: TelegramCommandOptions, hold?: HoldRequestLine): Promise<void> {
   const rawText = ctx.message?.text ?? '';
   const text = rawText.trim();
   if (!text || !ctx.from || !ctx.chat) return;
-  const direct = options.getLlmDirect();
+  const request = async (line: TelegramRequestLine): Promise<void> => {
+    if (hold) hold(line);
+    else await startRequestLines(options, [line]);
+  };
 
   // Only a message sent after the question answers it. An earlier one is a request.
   const answersAgent = options.hasPendingAgentAsk?.(ctx.chat.id, ctx.from.id, telegramSent(ctx.message)) ?? false;
@@ -492,11 +583,12 @@ export async function handleDirectMessage(ctx: TelegramContext, options: Telegra
     }
     // "@bot <link>" in a private chat is the link alone too.
     const mention = extractBotMention(rawText, ctx.message?.entities, options.getBotUsername?.() ?? '');
-    const ticket = await admitPaced(ctx, options);
-    if (!ticket) return;
-    const said = mention.mentioned ? mention.prompt : text;
-    if (await runLinkFlow(ctx, options, said, ticket)) return;
-    await dispatchBuiltin(ctx, options, { key: 'agent', input: said || text, targetUrl: direct.targetUrl, command: 'direct' }, ticket);
+    const forwardedFrom = forwardedFromOf(ctx.message, ctx.from.id);
+    await request({
+      ctx,
+      said: (mention.mentioned ? mention.prompt : text) || text,
+      ...(forwardedFrom !== undefined ? { forwardedFrom } : {}),
+    });
     return;
   }
 
@@ -515,7 +607,8 @@ export async function handleDirectMessage(ctx: TelegramContext, options: Telegra
   // A bare tag under a message that is one link: that link, as if pasted here.
   const repliedLink = match.prompt ? null : repliedLinkOf(ctx.message);
   const prompt = repliedLink ?? match.prompt;
-  if (!prompt || prompt.startsWith('/')) {
+  // A command attempt gets "how to ask"; a path ("@Bot /etc/hosts how do I edit") is a question.
+  if (!prompt || (prompt.startsWith('/') && !looksLikePath(prompt))) {
     await ctx.reply(t(options.getStrings(), 'telegram.direct.mentionUsage'));
     return;
   }
@@ -523,11 +616,7 @@ export async function handleDirectMessage(ctx: TelegramContext, options: Telegra
     await handleTypedAnswer(ctx, options, prompt);
     return;
   }
-  const ticket = await admitPaced(ctx, options);
-  if (!ticket) return;
-  if (await runLinkFlow(ctx, options, prompt, ticket, !repliedLink)) return;
-  const run = { key: 'agent' as const, input: prompt, targetUrl: direct.targetUrl, command: 'direct', ...(repliedLink ? { linkFromReply: true } : {}) };
-  await dispatchBuiltin(ctx, options, run, ticket);
+  await request({ ctx, said: prompt, ...(repliedLink ? { linkFromReply: true } : {}) });
 }
 
 /**
@@ -851,11 +940,22 @@ async function queueFlowCommand(
   const messageIsInput = !ctx.callbackQuery && (run.messageIsInput ?? (ctx.message?.text ?? '').trim() === input.trim());
 
   let statusMsgId: number | undefined;
+  const kind: TelegramChatKind = chatId === run.userId ? 'private' : 'group';
   const status = createProgressMessage(async (text) => {
     if (statusMsgId === undefined) statusMsgId = (await ctx.api.sendMessage(chatId, text, quote)).message_id;
     else await ctx.api.editMessageText(chatId, statusMsgId, text);
-  });
+  }, STATUS_EDIT_MS[kind], Date.now, { onLog: options.onLog });
+  // The step's own line (a stage, a percentage) under a clock that keeps moving, once a step
+  // reported one; "typing…" stays on the whole run either way.
+  const startedAt = Date.now();
+  let line: string | undefined;
+  const render = (): void => {
+    if (line === undefined) return;
+    status.push(lineUnderClock(line, { elapsedMs: Date.now() - startedAt }, options.getStrings()));
+  };
+  const stopClock = startTelegramRunClock(() => ctx.api, chatId, kind, render);
   const tell = async (text: string): Promise<void> => {
+    stopClock();
     await status.close();
     try {
       if (statusMsgId !== undefined) {
@@ -867,7 +967,6 @@ async function queueFlowCommand(
     await ctx.reply(text, quote);
   };
 
-  void ctx.api.sendChatAction(chatId, 'typing').catch(() => {});
   try {
     const { result } = await options.onFlowCommand!(
       match.flowId,
@@ -875,13 +974,26 @@ async function queueFlowCommand(
       input,
       run.userId,
       chatId,
-      (progress) => status.push(stepProgressMessage(progress, (key) => t(s, key))),
+      (progress) => {
+        line = stepProgressMessage(progress, (key) => t(s, key));
+        render();
+      },
       messageId,
       messageIsInput,
+      ctx.from?.is_premium === true,
+      // Only for a press on a video: a run started any other way is called as it always was.
+      ...(ctx.callbackQuery?.message?.video ? [true] as const : []),
     );
     const settled = result.then(async (flowResult) => {
+      stopClock();
       if (!flowResult.success) {
         await tell(botFlowEndText(s, flowResult));
+        return;
+      }
+      if (flowResult.displayText) {
+        const [first, ...rest] = splitChatMessage(flowResult.displayText, 4_096, 'plain');
+        if (first) await tell(first);
+        for (const part of rest) await ctx.reply(part, quote);
         return;
       }
       await status.close();
@@ -903,13 +1015,13 @@ async function queueFlowCommand(
 }
 
 export function extractCommandPrompt(text: string): string {
-  return text.replace(/^\/\w+(@\w+)?\s*/i, '').trim();
+  return text.replace(/^[/／]\w+(@\w+)?\s*/i, '').trim();
 }
 
 export function ensurePrivateChat(ctx: Context): ctx is Context & { chat: NonNullable<Context['chat']> & { type: 'private' } } {
   return ctx.chat?.type === 'private';
 }
 
-function isProviderChatAllowed(ctx: Context, options: TelegramCommandOptions): boolean {
+export function isProviderChatAllowed(ctx: Context, options: TelegramCommandOptions): boolean {
   return ensurePrivateChat(ctx) || options.allowGroupCommands();
 }

@@ -11,6 +11,7 @@ import { GEMINI_SIGNED_OUT_PROMPT_CAP } from './providers/geminiSignInState';
 import { WORKER_WINDOW_UNAVAILABLE } from './workerWindowError';
 import { ATTACHMENT_HAS_NUL, ATTACHMENT_NETWORK_PATH, ATTACHMENT_OUTSIDE_OUTPUT } from './attachmentGuard';
 import { NATIVE_CORE_UNAVAILABLE_TEXT } from './line/nativeContract';
+import { LINE_ALBUMS_TOKEN_TEXT, LINE_NOTES_TOKEN_TEXT } from './line/errors';
 import { LINE_CHAT_KEY_MISSING_TEXT, LINE_GROUP_KEY_MISSING_TEXT, LINE_SEALING_OFF_TEXT } from './line/sendKeyErrors';
 import { QUEUE_CANCELLED } from './flow/flowQueue';
 import { parseFlowRequestTooLong, parseFlowTooLongToRevise } from './flow/flowBuildTooLong';
@@ -208,6 +209,8 @@ function localizeKnownError(raw: string, strings: Record<string, string>): strin
     'Telegram bot is not running': t(strings, 'main.error.botNotRunning', { bot: 'Telegram' }),
     'LINE bot is not running': t(strings, 'main.error.botNotRunning', { bot: 'LINE' }),
     'LINE PC bot is not running': t(strings, 'main.error.botNotRunning', { bot: 'LINE PC' }),
+    'Discord bot is not running': t(strings, 'main.error.botNotRunning', { bot: 'Discord' }),
+    'Slack bot is not running': t(strings, 'main.error.botNotRunning', { bot: 'Slack' }),
     [QUEUE_CANCELLED]: t(strings, 'main.error.cancelledInQueue'),
     [ATTACHMENT_OUTSIDE_OUTPUT]: t(strings, 'main.error.attachmentOutsideOutput'),
     [ATTACHMENT_NETWORK_PATH]: t(strings, 'main.error.attachmentNetworkPath'),
@@ -227,6 +230,9 @@ function localizeKnownError(raw: string, strings: Record<string, string>): strin
   // A LINE send refused for its keys (E2EE_KEY_MISSING / E2EE_DISABLED), on any send path.
   if (raw.includes(LINE_GROUP_KEY_MISSING_TEXT) || raw.includes(LINE_CHAT_KEY_MISSING_TEXT)) return t(strings, 'main.error.lineKeyMissing');
   if (raw.includes(LINE_SEALING_OFF_TEXT)) return t(strings, 'main.error.lineSealingOff');
+  // A group's notes or albums with no usable token on LINE PC yet (CHANNEL_TOKEN_MISSING).
+  if (raw.includes(LINE_NOTES_TOKEN_TEXT)) return t(strings, 'main.error.lineNotesTokenMissing');
+  if (raw.includes(LINE_ALBUMS_TOKEN_TEXT)) return t(strings, 'main.error.lineAlbumsTokenMissing');
   const overChars = parseFlowRequestTooLong(raw);
   if (overChars !== null) return t(strings, 'main.error.flowRequestTooLong', { chars: overChars.toLocaleString('en-US') });
   const flowOverChars = parseFlowTooLongToRevise(raw);

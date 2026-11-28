@@ -1,4 +1,4 @@
-import type { PostSiteId, VideoSiteId } from './types';
+import type { PostSiteId, StickerSiteId, VideoSiteId } from './types';
 
 /**
  * A post site's built-ins: the bot chat's forward, "analyze" and MP3, and the desktop chat's twins
@@ -60,6 +60,21 @@ export function videoIds(site: VideoSiteId): VideoIds {
     desktopMenu: `builtin-${site}-menu-chat`,
     cmdMenu: `${site}-menu`,
     ...VIDEO_OVERRIDES[site],
+  };
+}
+
+/** A sticker shop's built-ins: the bot chat's two-choice menu, its desktop twin, and the menu's command. */
+export interface StickerIds {
+  menu: string;
+  desktopMenu: string;
+  cmdMenu: string;
+}
+
+export function stickerIds(site: StickerSiteId): StickerIds {
+  return {
+    menu: `builtin-${site}-menu`,
+    desktopMenu: `builtin-${site}-menu-chat`,
+    cmdMenu: `${site}-menu`,
   };
 }
 

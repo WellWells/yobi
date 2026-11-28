@@ -22,6 +22,19 @@ export interface YoutubeVideoInfo {
   captionTracks: YoutubeCaptionTrack[];
   /** The track YouTube itself picks for the video's default audio (an index into `captionTracks`); -1 when none. */
   defaultCaptionTrack: number;
+  /**
+   * The language spoken in the video: the prefix of its default audio track's id (`zh-TW.4`, the
+   * original sound of a dubbed video); "" when the player names none.
+   */
+  spokenLanguage: string;
+  /**
+   * The visitor session YouTube gave this read (`VISITOR_DATA` of the page's config, already
+   * URL-encoded as the page writes it); absent when the page named none. A yt-dlp that was refused
+   * retries with it (`youtubePageSession.ts`).
+   */
+  visitorData?: string;
+  /** The page's player script as yt-dlp names it, `signature_timestamp@hash` (`20774@6b3d0364`). */
+  playerJsVersion?: string;
 }
 
 export interface YoutubeCaptionTrack {
@@ -46,7 +59,7 @@ interface PlayerResponse {
   captions?: {
     playerCaptionsTracklistRenderer?: {
       captionTracks?: Array<{ languageCode?: string; kind?: string }>;
-      audioTracks?: Array<{ defaultCaptionTrackIndex?: number }>;
+      audioTracks?: Array<{ defaultCaptionTrackIndex?: number; audioTrackId?: string }>;
       defaultAudioTrackIndex?: number;
     };
   };
@@ -54,16 +67,18 @@ interface PlayerResponse {
 
 /**
  * The caption tracks and YouTube's own pick among them: the default audio track's
- * `defaultCaptionTrackIndex`, the spoken language's track.
+ * `defaultCaptionTrackIndex` (which follows the viewer's language when a track is in it), and the
+ * spoken language that audio track's id names.
  */
-function captionsOf(pr: PlayerResponse): Pick<YoutubeVideoInfo, 'captionTracks' | 'defaultCaptionTrack'> {
+function captionsOf(pr: PlayerResponse): Pick<YoutubeVideoInfo, 'captionTracks' | 'defaultCaptionTrack' | 'spokenLanguage'> {
   const list = pr.captions?.playerCaptionsTracklistRenderer;
   const captionTracks = (list?.captionTracks ?? [])
     .map((track) => ({ languageCode: typeof track.languageCode === 'string' ? track.languageCode : '', asr: track.kind === 'asr' }));
   const audio = list?.audioTracks?.[list.defaultAudioTrackIndex ?? 0];
   const index = audio?.defaultCaptionTrackIndex;
   const defaultCaptionTrack = typeof index === 'number' && index >= 0 && index < captionTracks.length ? index : -1;
-  return { captionTracks, defaultCaptionTrack };
+  const spokenLanguage = typeof audio?.audioTrackId === 'string' ? audio.audioTrackId.split('.')[0] : '';
+  return { captionTracks, defaultCaptionTrack, spokenLanguage };
 }
 
 const MARKER = 'ytInitialPlayerResponse';
@@ -200,7 +215,25 @@ async function readWatchPage(videoId: string, signal: AbortSignal | undefined): 
   if (status >= 400) throw new Error(`YouTube answered HTTP ${status}`);
   const pr = extractPlayerResponse(text);
   if (!pr) throw new Error('No player response on the YouTube page');
-  return videoInfoFromPlayerResponse(pr, videoId);
+  return { ...videoInfoFromPlayerResponse(pr, videoId), ...pageSessionOf(text) };
+}
+
+/** A visitor session as the page writes it: base64url with its `=` padding URL-encoded. */
+const VISITOR_DATA = /^[\w%-]{16,1024}$/;
+
+/**
+ * The page's own visitor session and player script version, read from its config by their JSON
+ * keys (`VISITOR_DATA`, `STS`, `jsUrl`); each left out when the page has none or it has an
+ * unexpected shape, since both go to yt-dlp as arguments.
+ */
+export function pageSessionOf(html: string): Pick<YoutubeVideoInfo, 'visitorData' | 'playerJsVersion'> {
+  const visitorData = /"VISITOR_DATA":"([^"]+)"/.exec(html)?.[1] ?? '';
+  const sts = /"STS":(\d{4,7})[,}]/.exec(html)?.[1];
+  const hash = /"jsUrl":"\/s\/player\/([0-9a-f]{8})\//.exec(html)?.[1];
+  return {
+    ...(VISITOR_DATA.test(visitorData) ? { visitorData } : {}),
+    ...(sts && hash ? { playerJsVersion: `${sts}@${hash}` } : {}),
+  };
 }
 
 /**

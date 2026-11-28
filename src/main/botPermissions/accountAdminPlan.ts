@@ -16,8 +16,9 @@ import {
 import type { BotApprovePairingResult, BotGrant } from '../../shared/botPermissions';
 import {
   BUILTIN_CALENDAR_SERVER_ID, BUILTIN_CONNECTORS, BUILTIN_OFFICE_SERVER_ID, BUILTIN_PAGE_SERVER_ID, BUILTIN_PTT_SERVER_ID, BUILTIN_TRANSLATE_SERVER_ID,
-  BUILTIN_TWLAW_SERVER_ID, BUILTIN_YOBI_SERVER_ID,
+  BUILTIN_TWLAW_SERVER_ID, BUILTIN_YAHOO_REALTIME_SERVER_ID, BUILTIN_LYRICS_SERVER_ID, BUILTIN_YOBI_SERVER_ID,
 } from '../../shared/builtinConnectors';
+import { siteConnectorServerId } from '../../shared/siteConnectors';
 import { clipLine } from '../../shared/textBudget';
 
 /** Built-in connectors added later than the rest, in the order they came. */
@@ -25,6 +26,9 @@ const LATER_CONNECTORS: readonly string[] = [BUILTIN_PTT_SERVER_ID, BUILTIN_CALE
 
 /** Built-in connectors added after `manage`, in the order they came. */
 const CONNECTORS_AFTER_MANAGE: readonly string[] = [BUILTIN_TWLAW_SERVER_ID];
+
+/** Built-in connectors added after `analyze`, in the order they came. */
+const CONNECTORS_AFTER_ANALYZE: readonly string[] = [siteConnectorServerId('netflix'), siteConnectorServerId('zhihu'), BUILTIN_YAHOO_REALTIME_SERVER_ID, BUILTIN_LYRICS_SERVER_ID];
 
 /** Built-in connectors no account is granted as a connector: the Yobi connector comes with `manage`. */
 const NOT_CONNECTOR_GRANTS: readonly string[] = [BUILTIN_YOBI_SERVER_ID];
@@ -39,7 +43,7 @@ const NOT_CONNECTOR_GRANTS: readonly string[] = [BUILTIN_YOBI_SERVER_ID];
 export const ACCOUNT_GRANT_CANDIDATES: readonly BotGrant[] = ([
   'agent', 'web', 'download', 'local', ALL_CONNECTORS_GRANT,
   ...BUILTIN_CONNECTORS
-    .filter((connector) => ![...LATER_CONNECTORS, ...CONNECTORS_AFTER_MANAGE, ...NOT_CONNECTOR_GRANTS].includes(connector.id))
+    .filter((connector) => ![...LATER_CONNECTORS, ...CONNECTORS_AFTER_MANAGE, ...CONNECTORS_AFTER_ANALYZE, ...NOT_CONNECTOR_GRANTS].includes(connector.id))
     .map((connector) => connectorGrant(connector.id)),
   'preview',
   ...LATER_CONNECTORS.map(connectorGrant),
@@ -48,6 +52,7 @@ export const ACCOUNT_GRANT_CANDIDATES: readonly BotGrant[] = ([
   ...CONNECTORS_AFTER_MANAGE.map(connectorGrant),
   // The analysis buttons: last, as every later grant.
   'analyze',
+  ...CONNECTORS_AFTER_ANALYZE.map(connectorGrant),
 ] as BotGrant[]).filter((grant) => !isExplicitGrant(grant));
 
 /** Where each candidate shows on a card: the display order of every grant list. */

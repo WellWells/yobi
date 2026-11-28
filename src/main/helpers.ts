@@ -72,10 +72,11 @@ export function relaunchApp(reason = 'restart requested'): void {
 export function sendLog(msg: string): void {
   const now = new Date();
   const time = now.toLocaleTimeString('en-GB', { hour12: false });
-  const line = `[${time}] ${msg}`;
-  console.log(line);
+  console.log(`[${time}] ${msg}`);
+  // The Logs page gets the line as it is filed, so the two can be put one after the other.
+  const line = `[${fileStamp(now)}] ${msg}`;
   sendToRenderer(IPC.LOG, line);
-  appendLogLine(`[${fileStamp(now)}] ${msg}`);
+  appendLogLine(line);
 }
 
 export function sendToRenderer(channel: string, ...args: unknown[]): void {

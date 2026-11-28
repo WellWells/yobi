@@ -25,9 +25,12 @@ export function diskFullError(site: string, detail: string): FlowUserError {
   return new FlowUserError(FAILURE_KEYS.disk, { site }, `Stopped before filling the disk: ${detail}`);
 }
 
-/** A file over the chat's limit: the same plain error a single file's download throws. */
-function overLimitError(limitBytes: number): Error {
-  return new Error(`over ${formatMegabytes(limitBytes)}`);
+/** A file over the limit its download was given, a single file's and a stream's alike. */
+export class PostOverLimitError extends Error {
+  constructor(limitBytes: number) {
+    super(`over ${formatMegabytes(limitBytes)}`);
+    this.name = 'PostOverLimitError';
+  }
 }
 
 /** A stream failure in the words a video's download uses, naming the site. */
@@ -35,7 +38,7 @@ function postStreamError(err: unknown, site: string, limitBytes: number | null):
   const failure = streamFailure(err, site);
   if (failure instanceof StreamTooLargeError) {
     if (failure.disk || limitBytes === null) return diskFullError(site, failure.message);
-    return overLimitError(limitBytes);
+    return new PostOverLimitError(limitBytes);
   }
   if (!(failure instanceof YtdlError)) return failure;
   return new FlowUserError(FAILURE_KEYS[failure.category], { site }, failure.message);
@@ -67,7 +70,7 @@ export async function fetchPostStream(stream: PostStream, file: string, limitByt
     } catch (err) {
       throw postStreamError(err, stream.site, limitBytes);
     }
-    if (limitBytes !== null && made.sizeBytes > limitBytes) throw overLimitError(limitBytes);
+    if (limitBytes !== null && made.sizeBytes > limitBytes) throw new PostOverLimitError(limitBytes);
     await fs.rename(made.filePath, file);
     return made.sizeBytes;
   } finally {

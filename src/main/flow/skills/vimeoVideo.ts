@@ -24,7 +24,7 @@ import { cuesFromVtt } from './srt';
 import type { SelfDownloadRequest, SelfDownloadVideoSite, TimedSubtitles, VideoInfo } from './videoSiteTypes';
 import { isEmbedOnlyOembed, pageFailure, pickTextTrack, playerConfigJson, readPlayerConfig, vimeoOembedUrl } from './vimeoParse';
 import type { VimeoConfig, VimeoPageFailure, VimeoTextTrack } from './vimeoParse';
-import { SignedLinks, isVimeoMediaHost, readVimeoRenditions, soundPlan, videoPlans } from './vimeoStreams';
+import { SignedLinks, hasSound, isVimeoMediaHost, readVimeoRenditions, soundPlan, videoPlans } from './vimeoStreams';
 import type { VimeoRendition } from './vimeoStreams';
 
 /*
@@ -229,6 +229,8 @@ async function vimeoInfo(ref: VideoRef, signal?: AbortSignal): Promise<VideoInfo
     durationS,
     cover: config.cover,
     summary: false,
+    // Known silent already: the menu offers no MP3 the download would turn away.
+    ...(renditions.some(hasSound) ? {} : { noSound: true as const }),
     ...(track ? { subtitles: (subtitlesSignal?: AbortSignal) => readSubtitles(track, subtitlesSignal) } : {}),
     // Each variant's bandwidth covers its sound, so nothing is added for the separate track.
     choices: (_destination, includeSmall = false) => renditionChoices(renditions, 0, durationS, { includeSmall, aac: true }),

@@ -1,4 +1,11 @@
-import type { FlowErrorSample, FlowLastRun, FlowMetricsSnapshot, FlowRunMetrics } from '../shared/flowMetrics';
+import type {
+  FlowErrorReason,
+  FlowErrorSample,
+  FlowLastRun,
+  FlowMetricsSnapshot,
+  FlowRunMetrics,
+  FlowStepMetrics,
+} from '../shared/flowMetrics';
 import {
   MAX_ERROR_SAMPLES,
   MAX_SAMPLE_CHARS,
@@ -65,14 +72,28 @@ export function applyStepEvent(
     // Counted for every outcome: a step creeping towards its timeout is the warning sign.
     step.durationMsTotal += Math.max(0, Math.trunc(event.durationMs));
     step.durationRuns += 1;
-    if (!reason) continue;
+    if (!reason) {
+      if (index === DAILY_ENTRY) step.lastOkAt = at;
+      continue;
+    }
     step.reasons[reason] = (step.reasons[reason] ?? 0) + 1;
     // Message text lives only in the daily entry (index 0), so it expires with the retention
     // window. On the lifetime total it would be error text nothing ever deletes.
     if (index === DAILY_ENTRY) {
+      countHour(step, reason, at);
       pushSample(step.samples, { at, reason, message: sampleMessage(event.error ?? '') });
     }
   }
+}
+
+function countHour(step: FlowStepMetrics, reason: FlowErrorReason, at: string): void {
+  const hour = new Date(at).getHours();
+  if (Number.isNaN(hour)) return;
+  const hours = step.hours ?? {};
+  const byHour = hours[reason] ?? {};
+  byHour[hour] = (byHour[hour] ?? 0) + 1;
+  hours[reason] = byHour;
+  step.hours = hours;
 }
 
 function lastRun(event: FlowRunEvent): FlowLastRun {

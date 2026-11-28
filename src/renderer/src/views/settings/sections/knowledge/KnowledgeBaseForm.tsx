@@ -6,6 +6,7 @@ import { AppTextInput } from '../../../../components/AppTextInput';
 import { StatusLine } from '../../../../components/StatusLine';
 import { knowledgeApi } from '../../../../api/electronApi';
 import { KB_NAME_MAX } from '../../../../../../shared/knowledgeBase';
+import { isComposingKey } from '../../../../utils/imeKeys';
 import type { KnowledgeBase } from '../../../../../../shared/knowledgeBase';
 import type { KnowledgeSaveError } from '../../../../../../shared/knowledgeStatus';
 
@@ -52,12 +53,14 @@ export const KnowledgeBaseForm: React.FC<Props> = ({ base, onDone, t }) => {
   };
 
   const onKeyDown = (event: React.KeyboardEvent): void => {
+    // An input method keeps its own Enter and Escape (Escape cancels its candidate).
+    if (isComposingKey(event.nativeEvent)) return;
     // Escape cancels this edit only: taken, the Settings dialog around it stays open.
     if (event.key === 'Escape') {
       event.preventDefault();
       onDone();
     }
-    if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+    if (event.key === 'Enter') {
       event.preventDefault();
       void save();
     }

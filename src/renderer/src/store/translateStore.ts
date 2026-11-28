@@ -6,7 +6,7 @@ import { isTranslateLanguage, type TranslateLanguage } from '../../../shared/tra
 export interface TurnTranslateJob {
   id: string;
   to: TranslateLanguage;
-  by: 'ai' | 'opencc';
+  by: 'ai' | 'opencc' | 'microsoft';
   /** The answer when the job started; the result is saved against it. */
   source: string;
   status: 'queued' | 'waiting' | 'running' | 'error';

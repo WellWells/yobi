@@ -14,16 +14,13 @@ import { LlmFieldLabel, LlmOption } from './LlmConfigHelp';
 import { buildCapturePaletteOptions, withCapturePalette } from './captureConfig';
 import { PAIR_FIELDS_FROM } from './fieldLayout';
 import { bareOutputUsers, withAnswerText } from './llmOutputUsers';
-import { PROVIDER_DROPDOWN_MAX_HEIGHT, providerSectionsToSelectData } from '../../../config/models';
-import { useProviderModels } from '../../../hooks/useProviderModels';
+import { useStepProviderOptions } from './useStepProviderOptions';
 import { useAppStore } from '../../../store/appStore';
 import { useExportSettingsStore } from '../../../store/exportSettingsStore';
 import { useFlowStore } from '../../../store/useFlowStore';
 import { useUserMemoryStore } from '../../../store/userMemoryStore';
-import { llmProviderLabel } from '../flowCapabilities';
-import { useNamedModels } from '../useNamedModels';
 import {
-  BYOK_IMAGE_PROVIDER_LABELS, CAPTURE_WIDTHS, UPLOAD_CAPABLE_PROVIDER_LABELS, captureWidthLabelKey, isByokTargetUrl, snapCaptureWidth,
+  BYOK_IMAGE_PROVIDER_LABELS, CAPTURE_WIDTHS, UPLOAD_CAPABLE_PROVIDER_LABELS, captureWidthLabelKey, snapCaptureWidth,
 } from '../../../../../shared/types';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
 import { parseLlmExportFormats } from '../../../../../shared/fileOutputStep';
@@ -49,9 +46,7 @@ function readAnswerTextInLaterSteps(stepId: string, outputKey: string): void {
 
 export const LlmConfig: React.FC<SkillConfigProps> = ({ step, onChange, t, insertData, draftButton }) => {
   const provider = step.config.provider ?? '';
-  const { sections, hiddenSuffix } = useProviderModels(provider);
-  const namedModels = useNamedModels();
-  const chatModelUrl = useAppStore((s) => s.aiUrl);
+  const providerPicker = useStepProviderOptions(provider, t);
   const openSettingsCategory = useAppStore((s) => s.openSettingsCategory);
   const captureWidth = useExportSettingsStore((state) => state.capture.width);
   const loadExportSettings = useExportSettingsStore((state) => state.load);
@@ -84,21 +79,6 @@ export const LlmConfig: React.FC<SkillConfigProps> = ({ step, onChange, t, inser
     if (usesUserMemory) useUserMemoryStore.getState().initialize();
   }, [usesUserMemory]);
 
-  const pickerModels = sections.flatMap((section) => section.models);
-  // A BYOK key deleted in Settings is gone from the list: show it by name and say so, instead of
-  // a blank field over a step that still asks for it.
-  const providerMissing = provider !== '' && !pickerModels.some((model) => model.url === provider);
-  const providerOptions = [
-    { value: '', label: t('flow.skill.llm.providerCurrent') },
-    ...providerSectionsToSelectData(sections, hiddenSuffix),
-    ...(providerMissing ? [{
-      value: provider,
-      label: isByokTargetUrl(provider) ? t('flow.skill.llm.providerMissing') : (llmProviderLabel(provider, namedModels) || provider),
-    }] : []),
-  ];
-  const chatModel = pickerModels.find((model) => model.url === chatModelUrl)?.label
-    ?? llmProviderLabel(chatModelUrl, namedModels);
-
   return (
   <Stack gap="xs">
     <Group justify="space-between" align="flex-end" wrap="nowrap" mb={-4}>
@@ -123,19 +103,15 @@ export const LlmConfig: React.FC<SkillConfigProps> = ({ step, onChange, t, inser
     <Stack gap={4}>
       <SelectDropdown
         label={t('flow.skill.llm.provider')}
-        options={providerOptions}
+        options={providerPicker.options}
         value={provider}
         onChange={(value) => onChange({ ...step.config, provider: value })}
-        error={providerMissing && isByokTargetUrl(provider) ? t('flow.skill.llm.providerMissing.hint') : undefined}
-        maxDropdownHeight={PROVIDER_DROPDOWN_MAX_HEIGHT}
+        error={providerPicker.missingKey ? t('flow.skill.llm.providerMissing.hint') : undefined}
+        maxDropdownHeight={providerPicker.maxDropdownHeight}
         size="sm"
       />
       {provider === '' && (
-        <Text fz="xs" c="var(--text-muted)" data-llm-current-model="">
-          {chatModel
-            ? fillTemplate(t('flow.skill.llm.providerCurrent.hint'), { model: chatModel })
-            : t('flow.skill.llm.providerCurrent.hintUnnamed')}
-        </Text>
+        <Text fz="xs" c="var(--text-muted)" data-llm-current-model="">{providerPicker.currentHint}</Text>
       )}
     </Stack>
     <AppTextarea

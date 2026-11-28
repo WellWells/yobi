@@ -109,6 +109,28 @@ function bodyText(content: string): string {
     .trim();
 }
 
+/**
+ * The body as Dcard's newer editor keeps it: the post's `fragments` blocks in order (a paragraph's
+ * `text`, a link's `url`), one line apart as `content` writes them. Its posts may carry only the
+ * first media link in `content`.
+ */
+function fragmentsText(fragments: unknown): string {
+  return arr(fragments)
+    .map((raw) => {
+      const block = obj(raw);
+      return str(block?.text) || str(block?.url);
+    })
+    .filter(Boolean)
+    .join('\n');
+}
+
+/** The fuller of the post's two bodies, `content` and its `fragments`, as read. */
+function postBody(post: Json): string {
+  const content = bodyText(str(post.content));
+  const fragments = bodyText(fragmentsText(post.fragments));
+  return fragments.length > content.length ? fragments : content;
+}
+
 function withTitle(title: string, body: string): string {
   return [title.trim(), body].filter(Boolean).join('\n\n');
 }
@@ -128,19 +150,19 @@ function postLink(post: Json, id: string, fallback: string): string {
  * The post in a `/service/api/v2/posts/<id>` answer; null when it is not one (an error body,
  * another post's id).
  */
-export function dcardPostFromApi(body: unknown, id: string, link: string): XPost | null {
-  const post = obj(body);
+export function dcardPostFromApi(answer: unknown, id: string, link: string): XPost | null {
+  const post = obj(answer);
   if (!post || String(post.id ?? '') !== id) return null;
   const title = str(post.title);
-  const content = str(post.content);
-  if (!title && !content) return null;
+  const body = postBody(post);
+  if (!title && !str(post.content) && !body) return null;
   const media = dcardMedia(post.mediaMeta);
   return {
     id,
     author: str(post.personaUid).trim(),
     name: posterName(post),
     createdAt: time(post.createdAt),
-    text: withTitle(title, bodyText(content)),
+    text: withTitle(title, body),
     link: postLink(post, id, link),
     image: media[0]?.image ?? '',
     // Replies included, as the page shows it: `commentCount` counts the top-level ones only.
@@ -168,13 +190,85 @@ export function dcardPostFromNextData(text: string, id: string, link: string): X
   return postInQueries(arr(obj(obj(obj(data)?.props)?.dehydratedState)?.queries), id, link);
 }
 
-function postInQueries(queries: unknown[], id: string, link: string): XPost | null {
+function postInQueries(queries: unknown[], id: string, link: string, resolve: (value: unknown) => unknown = (value) => value): XPost | null {
   for (const raw of queries) {
     const query = obj(raw);
     const key = arr(query?.queryKey);
-    if (key[0] === 'post' && String(key[1] ?? '') === id) return dcardPostFromApi(obj(query?.state)?.data, id, link);
+    if (key[0] === 'post' && String(key[1] ?? '') === id) return dcardPostFromApi(resolve(obj(query?.state)?.data), id, link);
   }
   return null;
+}
+
+/** One row of a Flight stream: a text row's text as sent, or another row's JSON text. */
+interface FlightRow {
+  text: string;
+  isText: boolean;
+}
+
+/** The string index `bytes` UTF-8 bytes on from `start`. */
+function pastUtf8Bytes(text: string, start: number, bytes: number): number {
+  let index = start;
+  let left = bytes;
+  while (left > 0 && index < text.length) {
+    const point = text.codePointAt(index) ?? 0;
+    left -= point < 0x80 ? 1 : point < 0x800 ? 2 : point < 0x1_0000 ? 3 : 4;
+    index += point > 0xffff ? 2 : 1;
+  }
+  return index;
+}
+
+/**
+ * The stream's rows by id, framed the way React Flight frames them: `<hex>:<payload>` up to the
+ * newline, except a text row `<hex>:T<hex byte length>,<text>`, which runs exactly that many UTF-8
+ * bytes (newlines and all) with nothing after it. So the stream is never split on newlines alone:
+ * a text row's newlines would cut it, and the row after it would start mid-line.
+ */
+function flightRows(stream: string): Map<string, FlightRow> {
+  const rows = new Map<string, FlightRow>();
+  const head = /([0-9a-f]+):(?:T([0-9a-f]+),)?/y;
+  let at = 0;
+  while (at < stream.length) {
+    head.lastIndex = at;
+    const found = head.exec(stream);
+    const start = head.lastIndex;
+    if (found?.[2] !== undefined) {
+      const end = pastUtf8Bytes(stream, start, Number.parseInt(found[2], 16));
+      rows.set(found[1], { text: stream.slice(start, end), isText: true });
+      at = end;
+      continue;
+    }
+    const newline = stream.indexOf('\n', found ? start : at);
+    const end = newline < 0 ? stream.length : newline;
+    if (found) rows.set(found[1], { text: stream.slice(start, end), isText: false });
+    at = end + 1;
+  }
+  return rows;
+}
+
+/**
+ * A value of the stream with its references followed: `"$<hex>"` is the row of that id (a long
+ * string is sent as its own text row and written as such a reference), `"$$…"` a string that
+ * starts with `$`. A reference to no row in the stream reads as "", never as the reference itself.
+ */
+function resolveFlight(value: unknown, rows: Map<string, FlightRow>, depth = 0): unknown {
+  if (depth > 20) return undefined;
+  if (typeof value === 'string') {
+    if (value.startsWith('$$')) return value.slice(1);
+    const ref = /^\$([0-9a-f]+)$/.exec(value);
+    if (!ref) return value;
+    const row = rows.get(ref[1]);
+    if (!row) return '';
+    if (row.isText) return row.text;
+    try {
+      return resolveFlight(JSON.parse(row.text), rows, depth + 1);
+    } catch {
+      return '';
+    }
+  }
+  if (Array.isArray(value)) return value.map((item) => resolveFlight(item, rows, depth + 1));
+  const record = obj(value);
+  if (!record) return value;
+  return Object.fromEntries(Object.entries(record).map(([key, item]) => [key, resolveFlight(item, rows, depth + 1)]));
 }
 
 /** Every `queries` list anywhere under a parsed row of the stream. */
@@ -187,15 +281,18 @@ function queryListsIn(node: unknown): unknown[][] {
 }
 
 /**
- * The same post where Dcard's newer pages keep it: the script stream `self.__next_f`,
- * whose lines are `<row>:<JSON>`, with the React Query state inside one of them.
+ * The same post where Dcard's newer pages keep it: the script stream `self.__next_f` (whole, as
+ * the page script hands it back), with the React Query state inside one of its rows. Every row
+ * with the post's key is tried: on a persona's link the route tree (`"@x","post","<id>"`) comes
+ * first and holds no query.
  */
 export function dcardPostFromFlight(flight: string, id: string, link: string): XPost | null {
-  for (const line of flight.split('\n')) {
-    if (!line.includes(flightPostKey(id))) continue;
+  const rows = flightRows(flight);
+  for (const row of rows.values()) {
+    if (row.isText || !row.text.includes(flightPostKey(id))) continue;
     try {
-      for (const queries of queryListsIn(JSON.parse(line.slice(line.indexOf(':') + 1)))) {
-        const post = postInQueries(queries, id, link);
+      for (const queries of queryListsIn(JSON.parse(row.text))) {
+        const post = postInQueries(queries, id, link, (value) => resolveFlight(value, rows));
         if (post) return post;
       }
     } catch {

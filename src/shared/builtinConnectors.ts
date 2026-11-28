@@ -1,4 +1,5 @@
 import { BUILTIN_LINE_SERVER_ID, builtinLineServerConfig, builtinServerConfig } from './types';
+import { asksForYoutubeWords } from './lyricsInput';
 import { asksAboutLink } from './linkQuestion';
 import { mentionsXPlatform } from './xHandles';
 import { SITE_CONNECTOR_ROWS, siteConnectorServerId } from './siteConnectors';
@@ -25,6 +26,12 @@ export const BUILTIN_PTT_SERVER_ID = 'builtin-ptt';
 
 /** Stable id/command of the in-process connector for Taiwan's laws and regulations (全國法規資料庫, indexed locally). */
 export const BUILTIN_TWLAW_SERVER_ID = 'builtin-twlaw';
+
+/** Stable id/command of the in-process connector for Japan's posts on X, read through Yahoo! JAPAN Realtime Search. */
+export const BUILTIN_YAHOO_REALTIME_SERVER_ID = 'builtin-yahoo-realtime';
+
+/** Stable id/command of the in-process connector that confirms a song in LRCLIB and links to its lyrics. */
+export const BUILTIN_LYRICS_SERVER_ID = 'builtin-lyrics';
 
 /** Stable id/command of the in-process connector for the user's own mailbox (IMAP + the shared SMTP account). */
 export const BUILTIN_MAIL_SERVER_ID = 'builtin-mail';
@@ -55,7 +62,7 @@ export const BUILTIN_YOBI_SERVER_ID = 'builtin-yobi';
 export type BuiltinConnectorFlag =
   | 'lineReaderEnabled' | 'thunderbirdEnabled' | 'xConnectorEnabled' | 'taiwanRailEnabled' | 'pttConnectorEnabled' | 'mailEnabled'
   | 'calendarEnabled' | 'translateConnectorEnabled' | 'pageConnectorEnabled' | 'officeConnectorEnabled' | 'yobiConnectorEnabled'
-  | 'taiwanLawEnabled' | SiteConnectorFlag;
+  | 'taiwanLawEnabled' | 'yahooRealtimeEnabled' | 'lyricsConnectorEnabled' | SiteConnectorFlag;
 
 export interface BuiltinConnector {
   id: string;
@@ -67,6 +74,19 @@ export interface BuiltinConnector {
   keywords: readonly string[];
   /** For a name no keyword can carry — X is one letter — a stricter test of the whole message. */
   mentionedIn?: (text: string) => boolean;
+  /**
+   * Longer words that hold a keyword without meaning it (a classifier phrase holding "statute", a
+   * paper calendar holding "calendar"). A two-character CJK keyword has no word edge to fence it,
+   * so these are blanked out of the message before this connector's keywords are read. Each pattern
+   * needs the `g` flag.
+   */
+  falseFriends?: readonly RegExp[];
+  /**
+   * Phrases that name this connector only when the message also says `name` ("Yobi's default
+   * model"): on their own they are everyday words ("sklearn's default model", "check for updates on
+   * an iPhone").
+   */
+  qualified?: { name: string; keywords: readonly string[] };
   /**
    * Reads only public data — nothing of the user's own (no sign-in, no files, no messages) — so a
    * bot may use it in a group too, still per-account grant. Every other connector stays private
@@ -100,9 +120,10 @@ export const BUILTIN_CONNECTORS: readonly BuiltinConnector[] = [
     id: BUILTIN_X_SERVER_ID,
     flag: 'xConnectorEnabled',
     descriptor: () => builtinServerConfig('x', 'X'),
-    // The one-letter name never matches on its own (see connectorKeywords), so phrasings of "on X"
-    // stand in for it. Bare possessive/locative forms are left out: math and X-ray text use them too.
-    keywords: ['Twitter', 'tweet', 'tweets', 'x.com', 'on X', '推特', 'X 上', 'X上', 'X 平台', 'X平台'],
+    // The one-letter name never matches on its own (see connectorKeywords). "on X", in Chinese or
+    // English, is read by `mentionsXPlatform`, not here: as plain keywords they skipped its
+    // exclusions and took "Model X launches", "photos on an iPhone X" and "turn on X-ray".
+    keywords: ['Twitter', 'tweet', 'tweets', 'x.com', '推特', 'X 平台', 'X平台'],
     mentionedIn: mentionsXPlatform,
   },
   {
@@ -115,7 +136,10 @@ export const BUILTIN_CONNECTORS: readonly BuiltinConnector[] = [
     keywords: [
       '高鐵', '高铁', '台鐵', '臺鐵', '台铁', '火車', '火车', '車次', '自強號', '莒光號', '區間車', '普悠瑪', '太魯閣號', 'THSR',
       '捷運', '捷运', '輕軌', '轻轨', '機捷', '北捷', '高捷', '中捷', '桃捷', '環狀線', '三鶯線', 'MRT',
+      '车次', '自强号', '莒光号', '区间车', '普悠玛', '太鲁阁号', '机捷', '环状线', '三莺线',
     ],
+    // A bus or scooter followed by "times" is a count, not a train number.
+    falseFriends: [/[公汽客貨货機机校][車车]次/g],
     // Public timetables and train status only.
     publicData: true,
   },
@@ -136,7 +160,32 @@ export const BUILTIN_CONNECTORS: readonly BuiltinConnector[] = [
     // Words for statute text itself. No bare 法律 or 法: "法律問題怎麼寫信" is a writing request, and a
     // match turns the message into an agent run with the connector open.
     keywords: ['法條', '法条', '條文', '条文', '法規', '法规', '施行細則', '施行细则', '全國法規', '全国法规', 'Taiwan law', 'Taiwanese law'],
+    // The classifier before "text" or "article" and "legal" before "norms" are not statute text.
+    falseFriends: [/[這这那哪一每幾几兩两某][條条]文/g, /合法[規规][範范]/g],
     // The ministry's published laws only.
+    publicData: true,
+  },
+  {
+    id: BUILTIN_YAHOO_REALTIME_SERVER_ID,
+    flag: 'yahooRealtimeEnabled',
+    descriptor: () => builtinServerConfig('yahoo-realtime', 'Yahoo Realtime'),
+    // The service's own names and address, and how a Taiwanese or Chinese writer asks about Japan's
+    // posters. Not bare "Japan" or Yahoo: a match turns the message into an agent run with it open.
+    keywords: [
+      'リアルタイム検索', 'Yahoo!リアルタイム', 'Yahooリアルタイム', 'Yahoo リアルタイム', 'Yahoo realtime', 'search.yahoo.co.jp',
+      '日本推特', '日本的推特', '日本網友', '日本网友', '日本推友',
+    ],
+    // Public posts, read signed out.
+    publicData: true,
+  },
+  {
+    id: BUILTIN_LYRICS_SERVER_ID,
+    flag: 'lyricsConnectorEnabled',
+    descriptor: () => builtinServerConfig('lyrics', 'Lyrics'),
+    // Asking for a song's words names this job whatever the song: "give me the lyrics of heaven jennie".
+    keywords: ['歌詞', '歌词', 'lyrics', 'lyric', 'LRCLIB'],
+    mentionedIn: asksForYoutubeWords,
+    // Song text is delivered directly to the listener.
     publicData: true,
   },
   {
@@ -147,6 +196,8 @@ export const BUILTIN_CONNECTORS: readonly BuiltinConnector[] = [
     // email to the client" is a writing request, and a match turns the message into an agent run
     // with the mailbox open.
     keywords: ['信箱', '收件匣', '收件箱', '邮箱', 'Gmail', 'inbox'],
+    // A support desk's address is someone else's mailbox: "write to the support mailbox" is a writing request.
+    falseFriends: [/客服(?:信箱|邮箱|郵箱)/g],
   },
   {
     id: BUILTIN_CALENDAR_SERVER_ID,
@@ -155,6 +206,8 @@ export const BUILTIN_CONNECTORS: readonly BuiltinConnector[] = [
     // The display name already matches "calendar". "行程" and "schedule" are out: travel plans and
     // timetables use them, and a match turns the message into an agent run with the calendar open.
     keywords: ['行事曆', '日曆', '行事历', '日历'],
+    // Paper calendars are not the user's calendar.
+    falseFriends: [/日[曆历][紙纸]/g],
   },
   {
     id: BUILTIN_TRANSLATE_SERVER_ID,
@@ -197,10 +250,13 @@ export const BUILTIN_CONNECTORS: readonly BuiltinConnector[] = [
     // in every one of them. Phrases about Yobi's own settings only; it is in every run's catalog
     // anyway, so "關掉早上的流程" reaches it without a keyword.
     descriptor: () => builtinServerConfig('yobi', 'Yobi Control'),
-    keywords: [
-      'Yobi 設定', 'Yobi設定', 'Yobi 设置', 'Yobi设置', 'Yobi settings', '預設模型', '预设模型', '默认模型', 'default model',
-      '檢查更新', '检查更新', '重設統計', '重置统计', '重新啟動 Yobi', '重啟 Yobi', '重启 Yobi', 'restart Yobi',
-    ],
+    keywords: ['Yobi 設定', 'Yobi設定', 'Yobi 设置', 'Yobi设置', 'Yobi settings', '重新啟動 Yobi', '重啟 Yobi', '重启 Yobi', 'restart Yobi'],
+    // Everyday phrases on their own ("how to check for updates on an iPhone", "sklearn's default
+    // model"), so they count only beside the name.
+    qualified: {
+      name: 'Yobi',
+      keywords: ['預設模型', '预设模型', '默认模型', 'default model', '檢查更新', '检查更新', '重設統計', '重置统计'],
+    },
   },
   ...SITE_CONNECTOR_ROWS.map((row): BuiltinConnector => ({
     id: siteConnectorServerId(row.site),
@@ -219,6 +275,8 @@ export const BUILTIN_CONNECTOR_TITLES: Readonly<Record<string, string>> = {
   [BUILTIN_RAIL_SERVER_ID]: 'settings.mcp.rail.title',
   [BUILTIN_PTT_SERVER_ID]: 'settings.mcp.ptt.title',
   [BUILTIN_TWLAW_SERVER_ID]: 'settings.mcp.twlaw.title',
+  [BUILTIN_YAHOO_REALTIME_SERVER_ID]: 'settings.mcp.yahooRealtime.title',
+  [BUILTIN_LYRICS_SERVER_ID]: 'settings.mcp.lyrics.title',
   [BUILTIN_MAIL_SERVER_ID]: 'settings.mcp.mail.title',
   [BUILTIN_CALENDAR_SERVER_ID]: 'settings.mcp.calendar.title',
   [BUILTIN_TRANSLATE_SERVER_ID]: 'settings.mcp.translate.title',

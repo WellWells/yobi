@@ -11,6 +11,8 @@ import { SelectDropdown } from '../../components/SelectDropdown';
 import { systemApi, scraperApi } from '../../api/electronApi';
 import { FeedUrlField } from './FeedUrlField';
 import { FeedPreview } from './FeedPreview';
+import { FeedSkipField } from './FeedSkipField';
+import { rssStepFeedUrl, rssStepSkippingBy } from '../../../../shared/feedSkip';
 import { showsFeedPreview } from '../../../../shared/feedPreview';
 import { recipientPlatform, variableValuePatch } from '../../../../shared/flowVariables';
 import type { FlowVariable, SkillInstance } from '../../../../shared/types';
@@ -203,6 +205,20 @@ export const VariableField: React.FC<VariableFieldProps> = ({
         />
         {preview}
       </Stack>
+    );
+  }
+
+  const skipping = steps ? rssStepSkippingBy(steps, variable.key) : null;
+  if (skipping) {
+    return (
+      <FeedSkipField
+        rules={variable.value}
+        onRulesChange={onChange}
+        feedUrl={rssStepFeedUrl(skipping, allVariables ?? [])}
+        provider={skipping.config.skipProvider ?? ''}
+        label={label}
+        t={t}
+      />
     );
   }
 

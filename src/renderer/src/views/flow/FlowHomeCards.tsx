@@ -1,6 +1,6 @@
 import React from 'react';
 import { ActionIcon, Box, Code, Group, Text, Tooltip, UnstyledButton } from '@mantine/core';
-import { Bot, Clock, FolderInput, Keyboard, MonitorCog, MousePointerClick, Play, SquareSlash, Square } from 'lucide-react';
+import { Bot, Clock, FolderInput, Keyboard, MessagesSquare, MonitorCog, MousePointerClick, Play, SquareSlash, Square } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { FlowDefinition, TriggerType } from '../../../../shared/types';
 import { fillTemplate } from '../../../../shared/fillTemplate';
@@ -22,6 +22,7 @@ export const TRIGGER_ICON: Record<TriggerType, LucideIcon> = {
   chat: SquareSlash,
   system: MonitorCog,
   file: FolderInput,
+  message: MessagesSquare,
 };
 
 const TONE_COLOR: Record<FlowRowStatus['tone'], string> = {

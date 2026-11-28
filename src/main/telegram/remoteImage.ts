@@ -1,4 +1,5 @@
 import { nativeImage } from 'electron';
+import { mediaReferer } from '../flow/skills/mediaReferer';
 import { parseImageSize } from '../imageSize';
 import { readCappedBody } from '../net/cappedBody';
 import { assertPublicHttpUrl } from '../net/ssrfGuard';
@@ -13,6 +14,8 @@ const MAX_REDIRECTS = 5;
 const JPEG_QUALITY = 82;
 
 function refererFor(url: string): string | undefined {
+  const known = mediaReferer(url);
+  if (known) return known;
   try {
     const u = new URL(url);
     return `${u.protocol}//${u.host}/`;

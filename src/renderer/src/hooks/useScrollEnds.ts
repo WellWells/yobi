@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
+import { scrollBehavior } from '../utils/motion';
 
 /** How far a chevron moves a row: most of what is in view, so the item cut at the edge stays in sight. */
 const PAGE_FRACTION = 0.8;
@@ -51,7 +52,7 @@ export function useScrollEnds<T extends HTMLElement>(): ScrollEndsHandle<T> {
 
   const page = useCallback((direction: 1 | -1) => {
     const row = ref.current;
-    row?.scrollBy({ left: direction * row.clientWidth * PAGE_FRACTION, behavior: 'smooth' });
+    row?.scrollBy({ left: direction * row.clientWidth * PAGE_FRACTION, behavior: scrollBehavior() });
   }, []);
 
   return { ref, ends, measure, page };

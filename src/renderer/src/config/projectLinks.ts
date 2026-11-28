@@ -2,6 +2,7 @@
 
 export const GITHUB_REPO_URL = 'https://github.com/WellWells/yobi';
 export const GITHUB_ISSUES_URL = `${GITHUB_REPO_URL}/issues`;
+export const GITHUB_RELEASES_URL = `${GITHUB_REPO_URL}/releases`;
 
 /** The guide for writing a language pack; installed builds don't ship the repo's language/ folder. */
 export const LANGUAGE_PACK_GUIDE_URL = `${GITHUB_REPO_URL}/blob/main/language/README.md`;

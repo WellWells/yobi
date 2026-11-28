@@ -2,6 +2,7 @@ import * as path from 'node:path';
 import { AGENT_ASK_TOOL } from '../../shared/types';
 import type { AgentRunState, AgentTurnRecord } from '../../shared/types';
 import { AGENT_HELP_TOOL } from '../flow/agent/agentTools';
+import { isChoicePick } from '../flow/agent/shellApproval';
 import {
   botMemoryContext,
   memoryOnlyReply,
@@ -53,10 +54,14 @@ export function agentReadOutsideContent(turns: readonly AgentTurnRecord[], attac
   return attachments.length > 0 || turns.some((turn) => turn.tool !== AGENT_ASK_TOOL && turn.tool !== AGENT_HELP_TOOL);
 }
 
-/** The goal and the user's answers to this run's questions — the only text in a run the user wrote. */
+/**
+ * The goal and the answers the user typed to this run's questions — the only text in a run the user
+ * wrote. A picked choice is left out: the model wrote it, and a model that read an injected page can
+ * offer "Yes, and remember this setting" for the user to tap.
+ */
 export function agentUserWords(state: AgentRunState): string {
   const answers = state.turns
-    .filter((turn) => turn.tool === AGENT_ASK_TOOL && turn.observation)
+    .filter((turn) => turn.tool === AGENT_ASK_TOOL && turn.observation && !isChoicePick(turn))
     .map((turn) => turn.observation);
   return [state.goal, ...answers].join('\n');
 }

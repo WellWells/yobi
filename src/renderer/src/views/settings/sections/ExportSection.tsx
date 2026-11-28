@@ -9,6 +9,7 @@ import {
   SectionCard, SettingRow, SettingField, SelectDropdown, ToggleSwitch, SectionTitle, AppTextInput,
 } from '../components';
 import { TAG_SETS } from '../hooks/useSettingsNav';
+import { isComposingKey } from '../../../utils/imeKeys';
 import { BackgroundStylePicker, DirectionGrid, PaletteSwatchGrid } from '../../../components/capture/PalettePicker';
 import type { CaptureDirection } from '../../../../../shared/capturePalettes';
 import { CardStyleSample } from '../../../components/capture/CardStyleSample';
@@ -226,7 +227,7 @@ export const ExportSection: React.FC<Props> = ({
           mono
           onChange={(event) => share.setDraft(event.currentTarget.value)}
           onBlur={share.commitInstanceUrl}
-          onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }}
+          onKeyDown={(event) => { if (event.key === 'Enter' && !isComposingKey(event.nativeEvent)) event.currentTarget.blur(); }}
           spellCheck={false}
         />
       </SettingField>

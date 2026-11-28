@@ -61,7 +61,7 @@ function CitationChip({ sources, text }: { sources: ChipSource[]; text: string }
           <Text span inherit className="md-cite-text">{text}</Text>
         </ExternalLink>
       </HoverCard.Target>
-      <HoverCard.Dropdown p={4} bg="var(--bg-secondary)" style={{ border: '1px solid var(--border)', boxShadow: 'var(--shadow-md)' }}>
+      <HoverCard.Dropdown p={4}>
         <Stack gap={0}>
           {sources.map((source) => (
             <ExternalLink key={source.url} href={source.url} className="md-cite-row" title={source.url}>

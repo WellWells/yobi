@@ -76,7 +76,8 @@ export const ShellBubble = React.memo<ShellBubbleProps>(({
       </Box>
       {output ? (
         <CollapsibleContent fadeColor={bare ? 'var(--bg-primary)' : 'var(--bg-secondary)'} t={t}>
-          <Box data-find-scope>
+          {/* Busy while it grows; the Stop button below stays outside, it is needed now. */}
+          <Box data-find-scope aria-busy={running || undefined}>
             <Text className="selectable" fz="var(--font-size-xs)" lh={1.6} c="var(--text-secondary)" style={MONO_TEXT}>
               {output}
             </Text>

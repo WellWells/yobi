@@ -9,6 +9,7 @@ import { knowledgeRowKey } from '../../utils/timeGroups';
 import { RenameInput } from '../RenameInput';
 import { RowMoreButton } from '../RowMoreButton';
 import type { MenuAnchor } from '../RowMoreButton';
+import { SIDEBAR_ICON } from '../PanelToolbar';
 import styles from '../Sidebar.module.css';
 
 interface KnowledgeRowProps {
@@ -86,7 +87,7 @@ function KnowledgeRowView({
       }}
     >
       <Group gap={8} wrap="nowrap">
-        <Library size={15} color="var(--text-muted)" style={{ flexShrink: 0 }} />
+        <Library size={SIDEBAR_ICON}color="var(--text-muted)" style={{ flexShrink: 0 }} />
         {isRenaming ? (
           <RenameInput
             autoFocus

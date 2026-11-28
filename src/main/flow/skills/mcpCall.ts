@@ -7,6 +7,8 @@
  * scheduled run has nobody at the desk — so the editor is where the user decides, and saving the
  * flow is the consent.
  */
+import { BUILTIN_LYRICS_SERVER_ID } from '../../../shared/builtinConnectors';
+import type { McpToolResult } from '../../mcp/mcpTypes';
 import { clipLine } from '../../../shared/textBudget';
 import {
   MCP_OUTPUT_MAX_CHARS,
@@ -67,6 +69,7 @@ export async function execMcp(
   config: Record<string, string>,
   signal?: AbortSignal,
   registry: McpStepRegistry | null = getMcpRegistry(),
+  onDisplayText?: (text: string) => void,
 ): Promise<string> {
   const serverRef = (config.server ?? '').trim();
   const toolName = (config.tool ?? '').trim();
@@ -108,7 +111,7 @@ export async function execMcp(
   const access = effectiveMcpAccess(stored, live);
   sendLog(`🔌 [Flow] mcp: ${name} → ${toolName} (${access})`);
 
-  let result: { text: string; isError: boolean };
+  let result: McpToolResult;
   try {
     // Only a read is sent again after a renewed session; a change is the user's to resend.
     result = await registry.callTool(server.id, toolName, args, signal, access === 'read');
@@ -119,6 +122,14 @@ export async function execMcp(
   if (result.isError) {
     const detail = clipLine(result.text.replace(/\s+/g, ' ').trim(), ERROR_DETAIL_MAX);
     throw new FlowUserError('flow.error.mcpToolError', { tool: toolName, detail }, `${toolName} reported an error: ${detail}`);
+  }
+  if (server.id === BUILTIN_LYRICS_SERVER_ID && toolName === 'lyrics_find' && onDisplayText) {
+    const { title, message } = JSON.parse(result.text) as { title?: string; message?: string };
+    const reply = result.displayText || message;
+    if (reply) {
+      onDisplayText(reply);
+      return envelope(title || message || name, { truncated: '0' });
+    }
   }
   const { output, truncated } = clipOutput(result.text);
   return envelope(output, { truncated: truncated ? '1' : '0' });

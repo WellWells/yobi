@@ -1,8 +1,7 @@
 import type { PageFailure, PageRead } from '../pageReader';
-import { blueskyReader } from './bluesky';
 import { icloudShortcutReader } from './icloudShortcut';
-import { mastodonReader } from './mastodon';
 import { msnReader } from './msn';
+import { steamReader } from './steam';
 import { telegramReader } from './telegram';
 
 /** What the site's own answer says of a link that holds nothing to read: the read ends with it. */
@@ -26,9 +25,21 @@ export interface PageApiReader {
     address: (answer: unknown) => string | null;
     read: (bytes: Uint8Array, answer: unknown, url: string) => PageRead | null;
   };
+  /**
+   * More of the site's answers the page is made of, asked once the first came (a store page's
+   * reviews); `read` above is then the page without them. An answer that fails, or that `usable`
+   * turns down, comes to `read` here as null: the reader decides what its page is still worth, and
+   * its null leaves the link to the plain read.
+   */
+  more?: {
+    addresses: (url: URL, locale: string) => readonly string[];
+    usable: (body: string) => boolean;
+    /** `more` in the order `addresses` gave them, for the same `locale`. */
+    read: (answer: unknown, more: ReadonlyArray<string | null>, url: string, locale: string) => PageRead | null;
+  };
 }
 
-export const PAGE_API_READERS: readonly PageApiReader[] = [blueskyReader, icloudShortcutReader, mastodonReader, msnReader, telegramReader];
+export const PAGE_API_READERS: readonly PageApiReader[] = [icloudShortcutReader, msnReader, telegramReader, steamReader];
 
 /** The reader for this link and the address to ask, or null: it is an ordinary page. */
 export function apiReaderFor(link: string): { reader: PageApiReader; address: string } | null {
@@ -70,6 +81,33 @@ export function attachmentAddress(reader: PageApiReader, body: string): string |
 export function pageOfAttachment(reader: PageApiReader, body: string, bytes: Uint8Array, url: string): PageRead | null {
   try {
     return reader.attachment?.read(bytes, answerOf(reader, body), url) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** The further addresses the reader asks for this link; none for a reader without them, or one that cannot say. */
+export function moreAddresses(reader: PageApiReader, url: string, locale: string): readonly string[] {
+  try {
+    return reader.more?.addresses(new URL(url), locale) ?? [];
+  } catch {
+    return [];
+  }
+}
+
+/** A further answer the reader can use; one it cannot is as good as one that never came. */
+export function isUsableMore(reader: PageApiReader, body: string): boolean {
+  try {
+    return reader.more?.usable(body) ?? false;
+  } catch {
+    return false;
+  }
+}
+
+/** The page the first answer and the further ones make; null for anything the reader cannot use. */
+export function pageOfMoreAnswers(reader: PageApiReader, body: string, more: ReadonlyArray<string | null>, url: string, locale: string): PageRead | null {
+  try {
+    return reader.more?.read(answerOf(reader, body), more, url, locale) ?? null;
   } catch {
     return null;
   }

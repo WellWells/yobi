@@ -17,7 +17,7 @@ import { cancelAllAgentConfirms } from '../chat/agentConfirmBridge';
 import { executeAgentRun } from '../chat/agentCommand';
 import { mergeConversationThread } from '../chat/conversationStore';
 import { normalizeAiUrl, sendLog } from '../helpers';
-import { removeTrustedShellCommand, trustedShellCommands } from '../chat/trustedCommands';
+import { clearTrustedShellCommands, removeTrustedShellCommand, trustedShellCommands } from '../chat/trustedCommands';
 import type { TrustedCommand } from '../../shared/trustedCommands';
 import {
   abortRun,
@@ -72,6 +72,7 @@ export function registerAgentHandlers(ctx: IpcContext): void {
   // List and remove only: nothing the renderer sends can add a program (see chat/trustedCommands.ts).
   ipcMain.handle(IPC.AGENT_TRUSTED_COMMANDS_LIST, (): readonly TrustedCommand[] => trustedShellCommands());
   ipcMain.handle(IPC.AGENT_TRUSTED_COMMANDS_REMOVE, (_event, raw: unknown): readonly TrustedCommand[] => removeTrustedShellCommand(raw));
+  ipcMain.handle(IPC.AGENT_TRUSTED_COMMANDS_CLEAR, (): readonly TrustedCommand[] => clearTrustedShellCommands());
 
   const deps = { flowManager: ctx.flowManager, getMainWin: ctx.getMainWin };
 

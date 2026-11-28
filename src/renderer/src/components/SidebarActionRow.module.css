@@ -1,5 +1,6 @@
-/* Fills the sidebar toolbar ahead of its icon buttons, at their 30px height. The toolbar's 10px
-   inset plus the button's 10px left padding put the icon in the conversation titles' column. */
+/* Fills the sidebar toolbar ahead of its icon buttons, at their 30px height (`ACTION_ROW_HEIGHT`).
+   The 6px sidebar edge plus the button's 9px left padding put the icon in the rows' icon column,
+   which is the folded rail's centre line. */
 .row {
   flex: 1;
   min-width: 0;
@@ -22,13 +23,22 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 6px 0 10px;
+  padding: 0 6px 0 9px;
   border-radius: var(--mantine-radius-sm);
   color: var(--mantine-color-text);
 }
 
 .button svg {
   flex-shrink: 0;
+}
+
+.end {
+  margin-inline-start: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  color: var(--text-muted);
 }
 
 .button:focus-visible {

@@ -11,6 +11,7 @@ import { GroupHeader } from '../../components/GroupHeader';
 import { ToolbarIconButton, ToolbarSearchInput } from '../../components/PanelToolbar';
 import { Z_POPOVER } from '../../config/zLayers';
 import { useScrollEdgeFade } from '../../hooks/useScrollEdgeFade';
+import { isComposingKey } from '../../utils/imeKeys';
 import { useFlowStore } from '../../store/useFlowStore';
 import { homeGroupKey, useFlowFolderStore } from '../../store/flowFolderStore';
 import type { FlowTemplate } from './examples';
@@ -124,7 +125,7 @@ export const FlowHome: React.FC<FlowHomeProps> = ({
           onChange={setQuery}
           placeholder={t(tab === 'flows' ? 'flow.home.search' : 'flow.templates.search.placeholder')}
           clearLabel={t('flow.home.search.clear')}
-          onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); closeSearch(); } }}
+          onKeyDown={(e) => { if (!isComposingKey(e.nativeEvent) && e.key === 'Escape') { e.preventDefault(); closeSearch(); } }}
         />
       ) : (
         <ToolbarIconButton icon={Search} label={t('flow.home.search')} onClick={() => setSearchOpen(true)} />

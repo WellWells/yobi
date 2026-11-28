@@ -1,14 +1,15 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { Box, Group, Loader, Menu, ScrollArea, Text, Tooltip } from '@mantine/core';
 import { Check, ChevronDown, Copy, Quote, TriangleExclamationPoint } from 'lucide-react';
 import { languageDisplayName, type TranslateLanguage } from '../../../../../shared/translateLanguages';
-import { clipboardApi } from '../../../api/electronApi';
+import { useCopyFeedback } from '../../../hooks/useCopyFeedback';
 import { useI18nStore } from '../../../store/i18nStore';
 import { READING_TEXT_STYLE } from '../../../styles/readingText';
 import { AppButton } from '../../AppButton';
 import { MessageMarkdown } from '../MessageMarkdown';
 import { LanguageMenuItems } from './LanguageMenuItems';
 import type { SelectionTranslation } from './useSelectionTranslate';
+import { MICROSOFT_TRANSLATOR } from '../../../../../shared/lyricsTranslation';
 import { useProviderLabel } from './useTurnTranslation';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
 
@@ -27,7 +28,7 @@ interface SelectionTranslatePanelProps {
 export const SelectionTranslatePanel: React.FC<SelectionTranslatePanelProps> = ({ state, onRetarget, onQuote, t }) => {
   const locale = useI18nStore((s) => s.locale);
   const providerLabel = useProviderLabel();
-  const [copied, setCopied] = useState(false);
+  const { copied, copy } = useCopyFeedback();
   const busy = state.status !== 'done' && state.status !== 'error';
 
   return (
@@ -41,11 +42,11 @@ export const SelectionTranslatePanel: React.FC<SelectionTranslatePanelProps> = (
             </AppButton>
           </Menu.Target>
           <Menu.Dropdown miw={200}>
-            <LanguageMenuItems defaultTag={state.to} onPick={onRetarget} t={t} />
+            <LanguageMenuItems microsoft={state.providerUrl === MICROSOFT_TRANSLATOR} defaultTag={state.to} onPick={onRetarget} t={t} />
           </Menu.Dropdown>
         </Menu>
         {state.providerUrl && (
-          <Tooltip label={t('chat.translate.providerHint')} position="bottom" multiline maw={280}>
+          <Tooltip label={state.providerUrl === MICROSOFT_TRANSLATOR ? t('flow.skill.translate.hint') : t('chat.translate.providerHint')} position="bottom" multiline maw={280}>
             <Text component="div" fz="var(--font-size-xs)" c="var(--text-muted)" style={{ flexShrink: 0 }}>
               {providerLabel(state.providerUrl)}
             </Text>
@@ -74,7 +75,7 @@ export const SelectionTranslatePanel: React.FC<SelectionTranslatePanelProps> = (
           )}
           <ScrollArea.Autosize mah={360} type="auto" style={{ flex: '1 1 auto', minHeight: 0 }}>
             <Box className="md-content" style={{ ...READING_TEXT_STYLE, lineHeight: 1.7, color: 'var(--text-primary)' }}>
-              <MessageMarkdown>{state.result}</MessageMarkdown>
+              {state.providerUrl === MICROSOFT_TRANSLATOR ? <Box style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{state.result}</Box> : <MessageMarkdown>{state.result}</MessageMarkdown>}
             </Box>
           </ScrollArea.Autosize>
           <Group gap={6}>
@@ -82,12 +83,7 @@ export const SelectionTranslatePanel: React.FC<SelectionTranslatePanelProps> = (
               size="compact-sm"
               variant="default"
               leftSection={copied ? <Check size={14} /> : <Copy size={14} />}
-              onClick={() => {
-                void clipboardApi.copyText(state.result).then(() => {
-                  setCopied(true);
-                  window.setTimeout(() => setCopied(false), 1_600);
-                });
-              }}
+              onClick={() => { void copy(state.result); }}
             >
               {copied ? t('chat.copied') : t('chat.rewrite.copy')}
             </AppButton>

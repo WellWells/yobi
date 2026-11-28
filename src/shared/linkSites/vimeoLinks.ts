@@ -2,7 +2,8 @@
  * Vimeo video links: `vimeo.com/<id>`, an unlisted video's `vimeo.com/<id>/<hash>`, the embed
  * player's `player.vimeo.com/video/<id>` (its hash in `?h=`), and a video inside a channel, group,
  * showcase or album (`vimeo.com/channels/<name>/<id>`, `/groups/<name>/videos/<id>`,
- * `/showcase/<n>/video/<id>`, `/album/<n>/video/<id>`). Accounts, channels as a whole, Vimeo On
+ * `/showcase/<n>/video/<id>`, `/album/<n>/video/<id>`, and `/showcase/<n>?video=<id>`, where
+ * Vimeo redirects the path form to). Accounts, channels as a whole, Vimeo On
  * Demand (`ondemand/`, paid), live events (`event/`) and review pages are not this row's, so such
  * a link reaches the agent like any other. A whole showcase (album, its old name) is read apart
  * (`parseVimeoListUrl`): taken only to answer that downloads go one at a time.
@@ -61,6 +62,15 @@ function link(id: string, rawHash: string | undefined): VimeoLink | null {
 
 const SHOWCASE_PATH = /^\/(showcase|album)\/(\d{1,12})\/?$/i;
 
+/**
+ * The one video a showcase page is showing: Vimeo answers `/showcase/<n>/video/<id>` by redirecting
+ * to `/showcase/<n>?video=<id>`, the link people then copy. Null without a valid `video=`.
+ */
+function showcaseVideo(url: URL): VimeoLink | null {
+  const id = url.searchParams.get('video');
+  return id && SHOWCASE_PATH.test(url.pathname) ? link(id, undefined) : null;
+}
+
 /** A whole showcase (`vimeo.com/showcase/<n>`, or `album/<n>`): its number and page; null for anything else. */
 export function parseVimeoListUrl(text: string): { id: string; url: string } | null {
   let url: URL;
@@ -73,7 +83,8 @@ export function parseVimeoListUrl(text: string): { id: string; url: string } | n
   if (url.username || url.password || url.port) return null;
   if (!SITE_HOSTS.has(url.hostname.toLowerCase())) return null;
   const found = SHOWCASE_PATH.exec(url.pathname);
-  return found ? { id: found[2], url: `https://vimeo.com/${found[1].toLowerCase()}/${found[2]}` } : null;
+  if (!found || showcaseVideo(url)) return null;
+  return { id: found[2], url: `https://vimeo.com/${found[1].toLowerCase()}/${found[2]}` };
 }
 
 /**
@@ -99,5 +110,5 @@ export function parseVimeoUrl(text: string): VimeoLink | null {
     const found = pattern.exec(url.pathname);
     if (found) return link(found[1], found[2]);
   }
-  return null;
+  return showcaseVideo(url);
 }

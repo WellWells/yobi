@@ -10,7 +10,15 @@ export interface RssFeedItem {
   id?: string;
   title?: string;
   pubDate?: string;
+  /** RSS `dc:creator`/`author`, Atom `author > name`. */
+  author?: string;
+  /** RSS `<category>` text, Atom `category[term]` (its `label` when there is one). */
+  categories?: string[];
+  /** The item's own description/summary as plain text, cut at `FEED_SUMMARY_MAX_CHARS`. */
+  summary?: string;
 }
+
+export const FEED_SUMMARY_MAX_CHARS = 400;
 
 /** What tells one article from another: its declared id, else its link (as feed readers do). */
 export function feedItemKey(item: RssFeedItem): string {
@@ -55,6 +63,28 @@ function childText($el: Cheerio<Element>, tag: string): string {
   return $el.children(tag).first().text().trim();
 }
 
+/** Markup (escaped or not) reduced to one line of text, cut at the summary limit. */
+function plainSummary(raw: string): string | undefined {
+  if (!raw) return undefined;
+  const text = (raw.includes('<') ? load(raw).text() : raw).replace(/\s+/g, ' ').trim();
+  if (!text) return undefined;
+  return text.length > FEED_SUMMARY_MAX_CHARS ? `${text.slice(0, FEED_SUMMARY_MAX_CHARS).trimEnd()}…` : text;
+}
+
+function distinct(values: string[]): string[] | undefined {
+  const kept = [...new Set(values.map((value) => value.trim()).filter(Boolean))];
+  return kept.length > 0 ? kept : undefined;
+}
+
+/** The optional describing fields, left out when the feed has none. */
+function describing(author: string | undefined, categories: string[] | undefined, summary: string | undefined): Partial<RssFeedItem> {
+  return {
+    ...(author ? { author } : {}),
+    ...(categories ? { categories } : {}),
+    ...(summary ? { summary } : {}),
+  };
+}
+
 /** RSS 2.0 and RSS 1.0 (RDF) `<item>`s. */
 function parseRssItems($xml: CheerioAPI, feedUrl: string | undefined): RssFeedItem[] {
   const items: RssFeedItem[] = [];
@@ -70,7 +100,10 @@ function parseRssItems($xml: CheerioAPI, feedUrl: string | undefined): RssFeedIt
     const title = childText($el, 'title') || undefined;
     const pubDate = toIso(childText($el, 'pubDate') || childText($el, 'dc\\:date'));
     const id = guid || $el.attr('rdf:about')?.trim() || link;
-    items.push({ id, link, ...(title ? { title } : {}), ...(pubDate ? { pubDate } : {}) });
+    const author = childText($el, 'dc\\:creator') || childText($el, 'author') || undefined;
+    const categories = distinct($el.children('category').toArray().map((node) => $xml(node).text()));
+    const summary = plainSummary(childText($el, 'description') || childText($el, 'content\\:encoded'));
+    items.push({ id, link, ...(title ? { title } : {}), ...(pubDate ? { pubDate } : {}), ...describing(author, categories, summary) });
   });
   return items;
 }
@@ -106,7 +139,11 @@ function parseAtomEntries($xml: CheerioAPI, feedUrl: string | undefined): RssFee
     const title = atomTitle($el);
     // <published> first: some feeds bump <updated> on old entries.
     const pubDate = toIso(childText($el, 'published') || childText($el, 'updated'));
-    items.push({ id: rawId || link, link, ...(title ? { title } : {}), ...(pubDate ? { pubDate } : {}) });
+    const author = $el.children('author').first().children('name').first().text().trim() || undefined;
+    const categories = distinct($el.children('category').toArray()
+      .map((node) => $xml(node).attr('label') || $xml(node).attr('term') || ''));
+    const summary = plainSummary(childText($el, 'summary') || childText($el, 'content'));
+    items.push({ id: rawId || link, link, ...(title ? { title } : {}), ...(pubDate ? { pubDate } : {}), ...describing(author, categories, summary) });
   });
   return items;
 }

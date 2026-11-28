@@ -41,7 +41,7 @@ const DEFAULT_TEXT_MAX = 4_000;
 const TRUE_WORDS = new Set(['true', 'on', 'yes', '1', 'enable', 'enabled', '開', '开', '開啟', '开启']);
 const FALSE_WORDS = new Set(['false', 'off', 'no', '0', 'disable', 'disabled', '關', '关', '關閉', '关闭']);
 
-export const SETTINGS_NOT_HERE = 'Not here, the user changes them in Settings: API keys, bot tokens and other secrets, sign-ins, '
+export const SETTINGS_NOT_HERE = 'Not here, the user changes them in Settings: API keys, bot tokens and other secrets, sign-ins (and the browser Netflix is read in), '
   + 'bot pairing and who may use what, mail and calendar accounts, MCP servers, per-command keyboard shortcuts, '
   + 'the external editor\'s own command line, the share server address, programs /agent may run, knowledge base folders, backups and factory reset. '
   + 'Default models are set with yobi_set_model.';

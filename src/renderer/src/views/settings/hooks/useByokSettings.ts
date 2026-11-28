@@ -2,7 +2,9 @@ import { useCallback, useEffect, useState } from 'react';
 import { byokApi } from '../../../api/electronApi';
 import { useAppStore } from '../../../store/appStore';
 import { DEFAULT_MODEL_URL, makeByokGroupModels, makeByokModelOption } from '../../../config/models';
-import { BYOK_DEFAULT_BASE_URLS, buildByokUrl } from '../../../../../shared/types';
+import {
+  BYOK_DEFAULT_BASE_URLS, buildByokUrl, clampByokConcurrency, defaultByokConcurrency, resolveByokConcurrency,
+} from '../../../../../shared/types';
 import type { ByokConnectionProbe, ByokInstanceSnapshot, ByokProviderType, ByokSettingsSnapshot } from '../../../../../shared/types';
 import { isHttpUrl } from '../../../../../shared/webUrl';
 
@@ -13,6 +15,8 @@ export interface ByokFormState {
   baseUrl: string;
   model: string;
   apiKey: string;
+  /** Requests in flight at once; a number input's value, so '' while the field is cleared. */
+  concurrency: number | string;
 }
 
 function emptyForm(): ByokFormState {
@@ -23,6 +27,7 @@ function emptyForm(): ByokFormState {
     baseUrl: BYOK_DEFAULT_BASE_URLS.openai,
     model: '',
     apiKey: '',
+    concurrency: defaultByokConcurrency('openai'),
   };
 }
 
@@ -86,6 +91,7 @@ export function useByokSettings() {
       baseUrl: instance.baseUrl,
       model: instance.model,
       apiKey: '',
+      concurrency: instance.concurrency,
     });
   }, [resetProbeState]);
 
@@ -111,6 +117,10 @@ export function useByokSettings() {
         const defaults = Object.values(BYOK_DEFAULT_BASE_URLS) as string[];
         if (!prev.baseUrl.trim() || defaults.includes(prev.baseUrl.trim())) {
           next.baseUrl = BYOK_DEFAULT_BASE_URLS[patch.providerType];
+        }
+        // A count still at the old preset's default follows the new preset; one the user typed stays.
+        if (clampByokConcurrency(prev.concurrency) === defaultByokConcurrency(prev.providerType)) {
+          next.concurrency = defaultByokConcurrency(patch.providerType);
         }
       }
       return next;
@@ -204,6 +214,7 @@ export function useByokSettings() {
         baseUrl: form.baseUrl,
         model: form.model,
         apiKey: form.apiKey,
+        concurrency: resolveByokConcurrency(form.concurrency, form.providerType),
       });
       applySnapshot(result.snapshot);
       if (result.ok) {

@@ -1,17 +1,17 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { writeFileAtomic } from '../atomicWrite';
-import { getOutputDir } from '../files';
 import { sendLog } from '../helpers';
 import { agentReadPathFor } from '../flow/agent/agentSandbox';
+import { officeWorkspaceDir } from '../office/officePaths';
 import { reserveName } from '../flow/skills/savedDownloads';
 import { isByokImageFile } from '../../shared/attachmentFormats';
 import { isByokTargetUrl } from '../../shared/types';
 import { TOOL_MEDIA_EXTENSIONS } from '../botChat/mediaTemp';
 
 /*
- * The Office files a person attaches to an `/agent` request. The agent may only write in the output
- * folder, and an attachment lies in chat-media, so each gets a working copy there under its own name
+ * The Office files a person attaches to an `/agent` request. The Office connector may only write in
+ * its folder of the workspace (Downloads/Yobi/Office), and an attachment lies in chat-media, so each gets a working copy there under its own name
  * (numbered when taken): the agent edits that copy and it goes back with the answer.
  */
 
@@ -24,13 +24,13 @@ export function isOfficeAttachment(file: string): boolean {
 }
 
 /**
- * Copies the Office attachments into the output folder; the names the agent's tools use, in the
+ * Copies the Office attachments into the Office connector's folder; the names the agent's tools use, in the
  * attachments' order. One that cannot be copied is logged and left out.
  */
-export async function officeWorkingCopies(attachments: readonly string[], outputDir?: string): Promise<string[]> {
+export async function officeWorkingCopies(attachments: readonly string[], workspaceDir?: string): Promise<string[]> {
   const files = attachments.filter(isOfficeAttachment).slice(0, MAX_COPIES);
   if (files.length === 0) return [];
-  const dir = outputDir ?? await getOutputDir();
+  const dir = workspaceDir ?? await officeWorkspaceDir();
   const names: string[] = [];
   for (const file of files) {
     let target = '';

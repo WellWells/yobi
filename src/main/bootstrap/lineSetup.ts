@@ -15,6 +15,7 @@ import {
   getLineRuntimeSnapshot,
   isLinePairedUser,
   pairLineUserWithoutCode,
+  setLineBotUserId,
   setLineRuntimeSnapshot,
 } from '../lineBridge';
 import { botChatDeps } from './botChatDeps';
@@ -62,6 +63,8 @@ export function createLineRuntime(deps: {
       isConnectorOn: isBuiltinConnectorOn,
       getManagerIds: lineManagerIds,
     },
+    // The flows' LINE message source drops what this bot posts (`lineSelf/messageSource.ts`).
+    onBotUserId: setLineBotUserId,
     onRuntime: (snapshot) => {
       setLineRuntimeSnapshot(snapshot);
       sendToRenderer(IPC.LINE_RUNTIME, snapshot);

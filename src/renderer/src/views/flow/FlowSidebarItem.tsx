@@ -118,18 +118,13 @@ export const FlowSidebarItem: React.FC<FlowSidebarItemProps> = ({
           />
         )}
         <Stack gap={2} style={{ minWidth: 0, flex: 1 }}>
-          <Text fz="var(--font-size-sm)" fw={500} lineClamp={1}>
+        {/* The controls share the name's line only; the status line below has the row's whole width. */}
+        <Group data-row-main justify="space-between" wrap="nowrap" gap="xs" align="center">
+          <Text fz="var(--font-size-sm)" fw={500} lineClamp={1} style={{ minWidth: 0, flex: 1 }}>
             {flow.name || t('flow.flowName')}
           </Text>
-          <Group gap={4} wrap="nowrap" style={{ minWidth: 0 }}>
-            <Badge size="xs" variant="light" style={{ flexShrink: 0 }}>{t(`flow.trigger.${flow.trigger.type}`)}</Badge>
-            {flow.extraTriggers && flow.extraTriggers.length > 0 && (
-              <Badge size="xs" variant="light" color="gray" style={{ flexShrink: 0 }}>{`+${flow.extraTriggers.length}`}</Badge>
-            )}
-            {status && <RowStatusText status={status} />}
-          </Group>
-        </Stack>
-        <Group gap="xs" wrap="nowrap" style={{ flexShrink: 0 }}>
+        {/* The "⋯" is taller than the name's line: the negative margin keeps the line's height. */}
+        <Group gap="xs" wrap="nowrap" my={-3} style={{ flexShrink: 0 }}>
           {/* Before the switch, so the switch ends the row and the hidden slot sits after the name. */}
           {!selectMode && (
             <RowMoreButton
@@ -186,6 +181,15 @@ export const FlowSidebarItem: React.FC<FlowSidebarItemProps> = ({
             </Tooltip>
           </Box>
         </Group>
+        </Group>
+          <Group data-row-status gap={4} wrap="nowrap" style={{ minWidth: 0 }}>
+            <Badge size="xs" variant="light" style={{ flexShrink: 0 }}>{t(`flow.trigger.${flow.trigger.type}`)}</Badge>
+            {flow.extraTriggers && flow.extraTriggers.length > 0 && (
+              <Badge size="xs" variant="light" color="gray" style={{ flexShrink: 0 }}>{`+${flow.extraTriggers.length}`}</Badge>
+            )}
+            {status && <RowStatusText status={status} />}
+          </Group>
+        </Stack>
       </Group>
     </Box>
     </SwipeRow>

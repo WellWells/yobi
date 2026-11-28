@@ -89,7 +89,8 @@ async function dispatch(service: InstagramServiceLike, name: string, args: Recor
     case 'instagram_post': {
       const raw = optionalString(args.url);
       const ref = parseInstagramUrl(raw);
-      if (!ref || ref.kind !== 'post') {
+      // A share link is read as the post its redirect leads to.
+      if (!ref || (ref.kind !== 'post' && ref.kind !== 'share')) {
         throw new Error(`Not an Instagram post URL: '${raw}'. Expected https://www.instagram.com/p/<code>/ or /reel/<code>/; use instagram_stories for a story.`);
       }
       const thread = await service.read(ref.url);
@@ -107,7 +108,7 @@ async function dispatch(service: InstagramServiceLike, name: string, args: Recor
       const raw = optionalString(args.url);
       const handle = ACCOUNT_RE.exec(account)?.[1];
       const ref = raw ? parseInstagramUrl(raw) : handle ? parseInstagramUrl(`https://www.instagram.com/stories/${handle}/`) : null;
-      if (!ref || ref.kind === 'post') {
+      if (!ref || ref.kind === 'post' || ref.kind === 'share') {
         throw new Error('Pass account (an @account) or url (a story or highlight URL). For a post, use instagram_post.');
       }
       // A story's own link is that story: the chat's link reads the account's whole set for its menu.

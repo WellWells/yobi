@@ -16,17 +16,33 @@ import {
   handleProviderCommand,
   handleRestartCommand,
   handleStatusCommand,
+  requestLineKey,
+  startRequestLines,
   type TelegramCommandOptions,
   type TelegramContext,
+  type TelegramRequestLine,
 } from './commandHandlers';
 import { handleInitCommand, handleStartCommand, pairingConversation } from './pairing';
+import { handleHelpCommand } from './helpCommand';
+import {
+  BOT_HELP_COMMAND,
+  looksLikePath,
+  parseBotCommand,
+  resolveProviderAlias,
+  resolveProviderTarget,
+} from '../botChat/commands';
 import { createMediaIntake, type MediaIntake } from './mediaIntake';
+import { createMessageBurst } from '../botChat/messageBurst';
+import { activeBotRun, botBusyOutcome, botRunBusyReply, botRunKey, repeatsRunningRequest } from '../botChat/activeRuns';
+import { getErrorMessage } from './errors';
+import { offerTelegramMessage } from './messageSource';
 import { FLOW_BUTTON_CB_PREFIX, parseFlowButtonCallback } from './flowButtons';
 import { GROUP_ADMIN_CB_PREFIX, handleGroupAdminCallback, handleGroupsCommand } from './groupAdmin';
 import { handleAccountAdminCallback, handleUsersCommand } from './accountAdmin';
 import { ACCOUNT_ADMIN_CB_PREFIX } from './accountAdminViews';
 import { INVITE_CB_PREFIX, handleInviteCallback, handleInviteCommand } from './inviteAdmin';
 import { ASK_BUTTON_CB_PREFIX, handleAskButton } from './askButtons';
+import { MEMORY_UNDO_CB_PREFIX, handleMemoryUndoButton } from './memoryUndo';
 import { handlePairingRequest, isUnpairedPrivate } from './pairingRequest';
 import type { ResolvedBuiltinCommand, ResolvedProviderCommand } from '../providerCommands';
 
@@ -64,6 +80,8 @@ export function attachTelegramHandlers(
     // kept, and nothing is while the bot does not answer in groups at all.
     const said = ctx.message ?? ctx.editedMessage;
     if (said && options.allowGroupCommands()) options.groupChat?.record(said);
+    // A flow hears its groups whether or not the bot answers there: the owner asked for it.
+    offerTelegramMessage(ctx, () => options.getBotToken?.() ?? '', options.onLog);
     await next();
   });
   bot.use(conversations());
@@ -97,32 +115,14 @@ export function attachTelegramHandlers(
     await handleNewCommand(ctx, options);
   });
 
+  bot.command(BOT_HELP_COMMAND, async (ctx) => {
+    await handleHelpCommand(ctx, options);
+  });
+
   bot.on('message:entities:bot_command', async (ctx, next) => {
     const name = readLeadingCommand(ctx, options.getBotUsername?.() ?? '');
     if (!name) return next();
-
-    if (ctx.chat && ctx.from) options.onDropAgentAsk?.(ctx.chat.id, ctx.from.id);
-
-    const provider = options.getProviderCommands().find((spec) => spec.command === name);
-    if (provider) {
-      await handleProviderCommand(ctx, provider, options);
-      return;
-    }
-
-    const builtin = options.getBuiltinCommands().find((spec) => spec.command === name);
-    if (builtin) {
-      await handleBuiltinCommand(ctx, builtin, options);
-      return;
-    }
-
-    if (options.onFlowCommand) {
-      const flow = options.getFlowCommands?.().find((fc) => fc.command === name);
-      if (flow) {
-        await handleFlowCommand(ctx, options, name);
-        return;
-      }
-    }
-
+    if (await runChatCommand(ctx, options, name)) return;
     return next();
   });
 
@@ -147,26 +147,44 @@ export function attachTelegramHandlers(
       answer: (pressed, answer) => handleAgentAnswer(pressed, options, answer),
       onLog: options.onLog,
     }));
+    callbacks.register(MEMORY_UNDO_CB_PREFIX, (ctx, payload) => handleMemoryUndoButton(ctx, payload, {
+      getStrings: options.getStrings,
+      onLog: options.onLog,
+    }));
     bot.on('callback_query:data', (ctx) => callbacks.dispatch(ctx));
   }
 
   const media = createMediaIntake(options);
+  // Lines one person sends together (a comment and what they forwarded with it) are one request.
+  const burst = createMessageBurst<TelegramRequestLine>((_key, lines) => startRequestLines(options, lines)
+    .catch((err: unknown) => options.onLog(`[telegram] request failed: ${getErrorMessage(err)}`)));
+  const hold = (line: TelegramRequestLine): void => {
+    if (tellStillWorking(line, options)) return;
+    if (!burst.add(requestLineKey(line), line)) options.onLog(`[telegram] line from ${line.ctx.from?.id ?? '?'} dropped — too many waiting`);
+  };
 
   bot.on('message:text', async (ctx) => {
+    const text = ctx.message?.text ?? '';
     const hasLeadingCommand = ctx.message?.entities?.some((e) => e.type === 'bot_command' && e.offset === 0);
     // Anything an unpaired person writes in private asks the managers to let them in.
     if (isUnpairedPrivate(ctx, options)) {
       await handlePairingRequest(ctx, options);
       return;
     }
-    if (hasLeadingCommand) {
+    // A path ("/tmp what is this folder") is a question once no command took it, not an unknown command.
+    if (hasLeadingCommand && !looksLikePath(text)) {
       if (ctx.chat?.type === 'private' && ctx.from && options.isPairedUser(ctx.from.id)) {
         await ctx.reply(t(options.getStrings(), 'telegram.cmd.unknownCommand'));
       }
       return;
     }
+    // Telegram marks no command after a full-width "／": this bot's own names still are one.
+    if (!hasLeadingCommand) {
+      const typed = parseBotCommand(text, (name) => knowsChatCommand(options, name));
+      if (typed && await runChatCommand(ctx, options, typed.name)) return;
+    }
     if (await media.handleReply(ctx)) return;
-    await handleDirectMessage(ctx, options);
+    await handleDirectMessage(ctx, options, hold);
   });
 
   const orRequest = (handle: (ctx: TelegramContext) => Promise<void>) => async (ctx: TelegramContext): Promise<void> => {
@@ -187,7 +205,43 @@ export function attachTelegramHandlers(
   );
   bot.on('message:file', orRequest((ctx) => media.handleUnsupported(ctx)));
 
-  return media;
+  return {
+    ...media,
+    dispose: () => {
+      media.dispose();
+      const dropped = burst.dispose();
+      if (dropped > 0) options.onLog(`[telegram] ${dropped} waiting line(s) dropped — the bot stopped`);
+    },
+  };
+}
+
+/**
+ * A line from someone whose last request is still being worked on: they are told at once (with
+ * how long it has been, and in their private chat the step it is on), instead of a silence that
+ * reads as a hung bot. True = the line is dropped: it only repeats that request, or the sender is
+ * not paired and a request the pace took from them still runs (it would refuse this one once that
+ * ends); otherwise it waits for the run as before (`messageBurst.ts`).
+ */
+function tellStillWorking(line: TelegramRequestLine, options: TelegramCommandOptions): boolean {
+  const { ctx } = line;
+  const chatId = ctx.chat?.id;
+  const userId = ctx.from?.id;
+  if (chatId === undefined || userId === undefined) return false;
+  const run = activeBotRun(botRunKey('telegram', String(chatId), String(userId)));
+  if (!run) return false;
+  // A forward or a quoted link is new material, never the request again.
+  const repeat = !line.forwardedFrom && !line.linkFromReply && repeatsRunningRequest(line.said, run);
+  const paceRefuses = !options.isPairedUser(userId) && (options.pace?.holdsTurn(String(userId)) ?? false);
+  const outcome = botBusyOutcome(repeat, paceRefuses);
+  const reply = botRunBusyReply(run, outcome, options.getStrings());
+  if (reply) {
+    const messageId = ctx.message?.message_id;
+    void ctx.reply(reply, messageId ? { reply_parameters: { message_id: messageId, allow_sending_without_reply: true } } : {})
+      .catch((err: unknown) => options.onLog(`[telegram] could not say the last request is still running: ${getErrorMessage(err)}`));
+  }
+  if (outcome === 'repeat') options.onLog(`[telegram] line from ${userId} repeats the request still running — not queued again`);
+  if (outcome === 'refused') options.onLog(`[telegram] line from unpaired ${userId} while the last request runs — not taken`);
+  return outcome !== 'queued';
 }
 
 function readLeadingCommand(ctx: TelegramContext, botUsername: string): string | null {
@@ -197,6 +251,76 @@ function readLeadingCommand(ctx: TelegramContext, botUsername: string): string |
   const [name, target] = text.slice(1, entity.length).split('@');
   if (target && botUsername && target.toLowerCase() !== botUsername.toLowerCase()) return null;
   return name.toLowerCase();
+}
+
+/**
+ * Names the Telegram handlers keep for themselves: a provider alias never takes one ("/start" is
+ * pairing even when a provider's default command were "start").
+ */
+const TELEGRAM_RESERVED: ReadonlySet<string> = new Set([
+  'start', 'init', 'status', 'restart', 'groups', 'users', 'invite', BUILTIN_NEW_COMMAND,
+]);
+
+/** A provider's own command name ("/gemini", or "/ai" when the ChatGPT command is renamed). */
+function providerTargetFor(options: TelegramCommandOptions, name: string): ResolvedProviderCommand | null {
+  return resolveProviderTarget({ name, argument: '' }, options.getProviderCommands(), TELEGRAM_RESERVED);
+}
+
+/**
+ * One of the provider's names (`PROVIDER_ALIASES`: "/gpt" when the ChatGPT command is renamed), as
+ * LINE, Discord and Slack answer them — and like them, only after the built-in and flow commands:
+ * a flow named "gpt" stays that flow.
+ */
+function providerAliasFor(options: TelegramCommandOptions, name: string): ResolvedProviderCommand | null {
+  return resolveProviderAlias({ name, argument: '' }, options.getProviderCommands(), TELEGRAM_RESERVED);
+}
+
+function providerCommandFor(options: TelegramCommandOptions, name: string): ResolvedProviderCommand | null {
+  return providerTargetFor(options, name) ?? providerAliasFor(options, name);
+}
+
+/** A name `runChatCommand` (or /new, /help) answers. */
+function knowsChatCommand(options: TelegramCommandOptions, name: string): boolean {
+  if (name === BUILTIN_NEW_COMMAND || name === BOT_HELP_COMMAND) return true;
+  return providerCommandFor(options, name) !== null
+    || options.getBuiltinCommands().some((spec) => spec.command === name)
+    || (options.onFlowCommand !== undefined && (options.getFlowCommands?.() ?? []).some((fc) => fc.command === name));
+}
+
+/**
+ * Runs the chat command `name` (a model, a built-in, a flow; /new and /help when typed with a
+ * full-width slash, which Telegram does not route to `bot.command`); false when there is none.
+ */
+async function runChatCommand(ctx: TelegramContext, options: TelegramCommandOptions, name: string): Promise<boolean> {
+  if (name === BOT_HELP_COMMAND) {
+    await handleHelpCommand(ctx, options);
+    return true;
+  }
+  if (ctx.chat && ctx.from) options.onDropAgentAsk?.(ctx.chat.id, ctx.from.id);
+  if (name === BUILTIN_NEW_COMMAND) {
+    await handleNewCommand(ctx, options);
+    return true;
+  }
+  const provider = providerTargetFor(options, name);
+  if (provider) {
+    await handleProviderCommand(ctx, provider, options);
+    return true;
+  }
+  const builtin = options.getBuiltinCommands().find((spec) => spec.command === name);
+  if (builtin) {
+    await handleBuiltinCommand(ctx, builtin, options);
+    return true;
+  }
+  if (options.onFlowCommand && options.getFlowCommands?.().some((fc) => fc.command === name)) {
+    await handleFlowCommand(ctx, options, name);
+    return true;
+  }
+  const alias = providerAliasFor(options, name);
+  if (alias) {
+    await handleProviderCommand(ctx, alias, options);
+    return true;
+  }
+  return false;
 }
 
 export interface MenuFlowCommand {

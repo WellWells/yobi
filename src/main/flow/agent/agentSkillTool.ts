@@ -194,7 +194,7 @@ function scriptHowTo(name: string, files: readonly SkillFile[], shell: boolean):
     ? 'cmd: python "%SKILL_DIR%\\scripts\\x.py"; PowerShell: python "$env:SKILL_DIR\\scripts\\x.py"'
     : 'python3 "$SKILL_DIR/scripts/x.py"';
   lines.push([
-    `RUNNING ITS OTHER SCRIPTS: call "shell" with "skill": "${name}". The command starts in your output folder (where file_read and file_write paths point), so input and output files go there; the skill's folder is the SKILL_DIR environment variable, so a script path the instructions give as scripts/x.py (or SKILL_DIR/scripts/x.py) becomes ${syntax}.`,
+    `RUNNING ITS OTHER SCRIPTS: call "shell" with "skill": "${name}". The command starts in the workspace folder (Downloads/Yobi), where file_read and file_write paths point, so input and output files go there; the skill's folder is the SKILL_DIR environment variable, so a script path the instructions give as scripts/x.py (or SKILL_DIR/scripts/x.py) becomes ${syntax}.`,
     'A script needs its interpreter and packages on this computer; when a command fails for want of one, say which and ask the user before installing anything.',
   ].join(' '));
   return lines;

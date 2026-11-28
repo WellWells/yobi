@@ -6,7 +6,7 @@
  * (`telegram.permissions` / `line.permissions`, keyed by the account id as a string). An account
  * starts from the platform's `defaultGrants`, copied in when it pairs with a code. The owner's
  * own account ("me", `botSelf` in the memory file) is not a token: it implies agent, web, the
- * downloader, and local and every connector in a private chat, but never shell or admin — those
+ * downloader and every connector (in groups too), and local in a private chat, but never shell or admin — those
  * two are always granted by name, the owner's account included — nor the video preview, which is
  * a choice rather than a right (`ownerImpliesGrant`).
  *
@@ -284,7 +284,8 @@ export function resolveBotRights(input: BotRightsInput): BotRights {
   const allConnectors = input.isOwner || grants.includes(ALL_CONNECTORS_GRANT);
   const named = connectorGrantIds(grants);
   let connectors: BotConnectorRights = 'none';
-  if (input.isPrivate) {
+  // The account's own connectors follow the person into a group (the table's `inGroups`).
+  if (input.isPrivate || BOT_CAPABILITIES.connectors.inGroups) {
     if (allConnectors) connectors = 'all';
     else if (named.length > 0) connectors = named;
   } else {
@@ -310,7 +311,8 @@ export function resolveBotRights(input: BotRightsInput): BotRights {
 
 /**
  * What a group grants everyone in it, paired or not: talking to the bot, the web, the downloader,
- * and public-data connectors — the table's `groupGrantable`. Stored per chat id.
+ * and single connectors — the table's `groupGrantable` (a private one only from the settings page,
+ * after its warning). Stored per chat id.
  */
 export type BotGroupGrant = BotGroupCapability | BotConnectorGrant;
 
@@ -319,7 +321,13 @@ export function isBotGroupGrant(value: unknown): value is BotGroupGrant {
   if ((GROUP_CAPABILITIES as readonly string[]).includes(value)) return true;
   if (!value.startsWith(CONNECTOR_GRANT_PREFIX) || value === ALL_CONNECTORS_GRANT) return false;
   const id = value.slice(CONNECTOR_GRANT_PREFIX.length);
-  return CONNECTOR_ID_PATTERN.test(id) && connectorCapability(id).groupGrantable;
+  // Controlling Yobi is never a group's: it is the `manage` grant, private chats only.
+  return id !== BUILTIN_YOBI_SERVER_ID && CONNECTOR_ID_PATTERN.test(id) && connectorCapability(id).groupGrantable;
+}
+
+/** Whether a group grant shares the owner's own data with everyone in the group (the settings page warns first). */
+export function isPrivateGroupGrant(grant: BotGroupGrant): boolean {
+  return grant.startsWith(CONNECTOR_GRANT_PREFIX) && !PUBLIC_DATA_CONNECTOR_IDS.includes(grant.slice(CONNECTOR_GRANT_PREFIX.length));
 }
 
 /** Valid group grants only, once each: capabilities in table order, then connectors. */

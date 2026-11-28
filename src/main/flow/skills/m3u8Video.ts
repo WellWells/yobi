@@ -82,6 +82,8 @@ async function m3u8Info(ref: VideoRef, signal?: AbortSignal): Promise<VideoInfo>
     durationS,
     cover: '',
     summary: false,
+    // Every rendition known silent: the menu offers no MP3 the download would turn away.
+    ...(read.renditions.some((r) => r.sound) ? {} : { noSound: true as const }),
     // A variant's BANDWIDTH covers its sound, separate or not, so nothing is added for it.
     choices: (_destination, includeSmall = false) => renditionChoices(videos, 0, durationS, { includeSmall, aac }),
   };

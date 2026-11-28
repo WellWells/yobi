@@ -1,17 +1,17 @@
 import { powerMonitor } from 'electron';
-import type { SystemEvent } from '../../shared/types';
-import { systemEventSupported } from '../../shared/flowSystemEvents';
+import type { SystemEvent, SystemOccurrence } from '../../shared/types';
+import { systemEventMatches, systemEventSupported } from '../../shared/flowSystemEvents';
 import { sendLog } from '../helpers';
 
 /**
  * Waited after the event before the flow starts. At sign-in and on wake the network is often not
  * back yet, and a flow that fetches anything would fail its first step; a lock or unlock leaves
- * the network alone, so it barely waits.
+ * the network alone, so it barely waits. A sign-in flow waits as long as what brought it here.
  *
  * Repeats are not throttled here: the manager skips a fire while the same flow is still queued or
  * running.
  */
-export const SYSTEM_EVENT_DELAY_MS: Readonly<Record<SystemEvent, number>> = {
+export const SYSTEM_EVENT_DELAY_MS: Readonly<Record<SystemOccurrence, number>> = {
   startup: 10_000,
   resume: 10_000,
   unlock: 2_000,
@@ -28,7 +28,7 @@ export class SystemTriggers {
   private subscribed = false;
 
   constructor(
-    private readonly fire: (flowId: string, event: SystemEvent) => void,
+    private readonly fire: (flowId: string, occurrence: SystemOccurrence) => void,
     private readonly platform: string = process.platform,
   ) {}
 
@@ -53,14 +53,15 @@ export class SystemTriggers {
     this.timers.clear();
   }
 
-  emit(event: SystemEvent): void {
+  emit(occurrence: SystemOccurrence): void {
     for (const [flowId, events] of this.listeners) {
-      if (!events.has(event)) continue;
+      if (!waitsFor(events, occurrence)) continue;
       const timer = setTimeout(() => {
         this.timers.delete(timer);
         // Switched off or deleted during the wait: the event no longer belongs to it.
-        if (this.listeners.get(flowId)?.has(event)) this.fire(flowId, event);
-      }, SYSTEM_EVENT_DELAY_MS[event]);
+        const still = this.listeners.get(flowId);
+        if (still && waitsFor(still, occurrence)) this.fire(flowId, occurrence);
+      }, SYSTEM_EVENT_DELAY_MS[occurrence]);
       timer.unref?.();
       this.timers.add(timer);
     }
@@ -74,8 +75,14 @@ export class SystemTriggers {
     powerMonitor.on('lock-screen', () => this.onPowerEvent('lock'));
   }
 
-  private onPowerEvent(event: SystemEvent): void {
-    sendLog(`🖥️ [Flow] System event: ${event}`);
-    this.emit(event);
+  private onPowerEvent(occurrence: SystemOccurrence): void {
+    sendLog(`🖥️ [Flow] System event: ${occurrence}`);
+    this.emit(occurrence);
   }
+}
+
+/** One fire per flow per occurrence, however many of its triggers it satisfies. */
+function waitsFor(events: ReadonlySet<SystemEvent>, occurrence: SystemOccurrence): boolean {
+  for (const event of events) if (systemEventMatches(event, occurrence)) return true;
+  return false;
 }

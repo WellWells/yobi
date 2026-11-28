@@ -11,7 +11,27 @@ export interface PictureSender {
   sendPictureReply(target: TelegramReplyTarget, files: readonly string[], caption: string): Promise<boolean>;
   sendDocumentReply(target: TelegramReplyTarget, file: string, caption: string): Promise<boolean>;
   sendProactiveFile(chatId: number, filePath: string, sendAs: 'auto' | 'document', caption?: string, authorizedPaths?: string[]): Promise<void>;
-  sendProactiveAlbum(chatId: number, filePaths: string[], caption?: string, authorizedPaths?: string[]): Promise<void>;
+  sendProactiveAlbum(chatId: number, filePaths: string[], caption?: string, authorizedPaths?: string[], replyTo?: number): Promise<void>;
+}
+
+/**
+ * Photos that come before the answer (a Maps place's) as one album quoting the request. Returns
+ * where the answer goes next: unquoted after the album, since only the first message of a reply
+ * quotes; as it was when Telegram refused the album, which is only logged.
+ */
+export async function sendLeadPhotos(
+  sender: Pick<PictureSender, 'sendProactiveAlbum'>,
+  target: TelegramReplyTarget,
+  photos: readonly string[],
+): Promise<TelegramReplyTarget> {
+  if (photos.length === 0) return target;
+  try {
+    await sender.sendProactiveAlbum(target.chatId, [...photos], undefined, [...photos], target.requestMessageId);
+    return { ...target, requestMessageId: undefined };
+  } catch (err) {
+    sendLog(`⚠️ [Bot] Place photos not sent to chat ${target.chatId}: ${err instanceof Error ? err.message : String(err)}`);
+    return target;
+  }
 }
 
 /** The answer's pictures kept with the chat's media, named after the provider that drew them. */

@@ -26,6 +26,7 @@ export {
   describeSchedule,
   formatRelativeTime,
   formatRunTime,
+  formatRunTimeShort,
   formatTimeOfDay,
   parseTimeOfDay,
   scheduleWarningKey,

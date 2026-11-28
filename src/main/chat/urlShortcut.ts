@@ -8,6 +8,7 @@ import { sendLog } from '../helpers';
 import { buildTaskInstruction } from '../i18n';
 import { isSingleUrl, resolveUrlPrompt } from '../urlParser';
 import { splitMapsQuestion } from '../mapQuestion';
+import { startPlacePhotos } from '../mapPhotoDownload';
 
 const URL_SHORTCUT_STEP_ID = 'url-shortcut';
 
@@ -15,6 +16,8 @@ export interface UrlShortcutOutcome {
   answer: string;
   title?: string;
   providerUrl: string;
+  /** A bare Maps link's place photos, in the chat's media folder: shown before the answer. */
+  leadPhotos?: string[];
 }
 
 export interface UrlShortcutOptions {
@@ -61,6 +64,7 @@ export async function runUrlShortcut(
   const providerUrl = resolved.forceProviderUrl ?? targetUrl;
   const timeoutMs = resolveStepTimeoutMs('llm', deps);
   const { picture } = resolved;
+  const photos = startPlacePhotos(resolved);
   try {
     const answer = await executeSkill(
       'llm',
@@ -75,7 +79,8 @@ export async function runUrlShortcut(
       timeoutMs,
       signal,
     );
-    return { answer, title: resolved.title, providerUrl };
+    const leadPhotos = await photos;
+    return { answer, title: resolved.title, providerUrl, ...(leadPhotos.length > 0 ? { leadPhotos } : {}) };
   } finally {
     if (picture) await deleteTempAttachments([picture]);
   }

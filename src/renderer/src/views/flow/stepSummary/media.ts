@@ -145,7 +145,15 @@ const xMedia: Summarizer = (step, ctx) => {
   return named(step, ctx, t(ctx, 'flow.summary.xMedia.get', { input: wholeRef(input) ? input : target(input, 32) }), destination(ctx, value(step, 'destination'), value(step, 'folder')));
 };
 
+const stickerStore: Summarizer = (step, ctx) => {
+  const input = value(step, 'input');
+  if (!input) return unset(ctx, 'sticker_store', ['input']);
+  const folder = value(step, 'folder');
+  const where = t(ctx, 'flow.summary.dest.local', { folder: folder ? middle(folder, 32) : t(ctx, 'flow.summary.dest.downloads') });
+  return named(step, ctx, t(ctx, 'flow.summary.stickerStore.read', { input: cut(input, 32) }), parts(sourceOf(ctx, input), where));
+};
+
 export const MEDIA_SUMMARIES = {
-  youtube, youtube_subs: youtubeSubs, youtube_info: youtubeInfo, youtube_download: youtubeDownload,
+  youtube, youtube_subs: youtubeSubs, youtube_info: youtubeInfo, youtube_download: youtubeDownload, sticker_store: stickerStore,
   x_posts: xPosts, x_thread: xThread, x_trends: xTrends, x_media: xMedia,
 } as const;

@@ -18,6 +18,7 @@ import { useProviderLabel } from './useTurnTranslation';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
 
 interface LanguageMenuItemsProps {
+  microsoft?: boolean;
   defaultTag: TranslateLanguage;
   onPick: (tag: TranslateLanguage) => void;
   /** Which side the nested menus open to (the ⋮ sits at the window's right edge). */
@@ -41,7 +42,7 @@ const MODEL_DROPDOWN_STYLE = { maxHeight: 320, overflowY: 'auto' } as const;
  * model that translates (the quick-action model the writing tools share).
  */
 export const LanguageMenuItems: React.FC<LanguageMenuItemsProps> = ({
-  defaultTag, onPick, subPosition = 'right-start', searchFocus = 'open', t,
+  defaultTag, onPick, microsoft, subPosition = 'right-start', searchFocus = 'open', t,
 }) => {
   const locale = useI18nStore((s) => s.locale);
   const recent = useTranslateStore((s) => s.recent);
@@ -137,7 +138,7 @@ export const LanguageMenuItems: React.FC<LanguageMenuItemsProps> = ({
         )}
       </Box>
       <Menu.Divider />
-      <Menu.Sub position={subPosition}>
+      {microsoft ? <Menu.Label>{t('lyrics.translator')}</Menu.Label> : <Menu.Sub position={subPosition}>
         <Menu.Sub.Target>
           <Menu.Sub.Item leftSection={<Bot size={14} />}>
             <Text inherit truncate maw={220}>
@@ -148,7 +149,7 @@ export const LanguageMenuItems: React.FC<LanguageMenuItemsProps> = ({
         <Menu.Sub.Dropdown style={MODEL_DROPDOWN_STYLE}>
           <ModelMenuItems value={modelUrl} onChange={chooseModel} />
         </Menu.Sub.Dropdown>
-      </Menu.Sub>
+      </Menu.Sub>}
     </>
   );
 };

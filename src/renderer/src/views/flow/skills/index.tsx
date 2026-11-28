@@ -50,7 +50,8 @@ import { FileDeleteConfig } from './FileDeleteConfig';
 import { EmailSendConfig } from './EmailSendConfig';
 import { TextConfig } from './TextConfig';
 import { TranslateConfig } from './TranslateConfig';
-import { Languages } from 'lucide-react';
+import { Languages, Sticker } from 'lucide-react';
+import { StickerStoreConfig } from './StickerStoreConfig';
 import { StockConfig } from './StockConfig';
 import { ForexConfig } from './ForexConfig';
 import { WeatherConfig } from './WeatherConfig';
@@ -106,6 +107,7 @@ export const STEP_CONFIG_EDITOR: SkillConfigEditorMap = {
   youtube_subs: YoutubeSubsConfig,
   youtube_info: YoutubeInfoConfig,
   youtube_download: YoutubeDownloadConfig,
+  sticker_store: StickerStoreConfig,
   x_posts: XPostsConfig,
   x_thread: XThreadConfig,
   x_trends: XTrendsConfig,
@@ -172,6 +174,7 @@ export const SKILL_ICON: Record<SkillType, React.ReactNode> = {
   youtube_subs: <ListVideo size={14} />,
   youtube_info: <Film size={14} />,
   youtube_download: <MonitorDown size={14} />,
+  sticker_store: <Sticker size={14} />,
   x_posts: <XIcon size={14} />,
   x_thread: <MessageSquareQuote size={14} />,
   x_trends: <Flame size={14} />,

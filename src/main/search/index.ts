@@ -1,4 +1,4 @@
-import { isByokGroupUrl, isByokTargetUrl } from '../../shared/types';
+import { isByokTargetUrl } from '../../shared/types';
 import type { SearchMode } from '../../shared/types';
 import { sendLog } from '../helpers';
 import { planQuery } from './router';
@@ -59,6 +59,15 @@ export { SearchPipelineError } from './pipelineError';
 
 const BYOK_MAX_SOURCES = 12;
 const BYOK_MAP_MAX_SINGLE_KEY = 8;
+
+/**
+ * The target summarizes more than one page at a time: a key group, or one key whose own count is
+ * above one. Only then are all relevant pages summarized, and as they arrive; one at a time keeps
+ * the single-key cap.
+ */
+function mapsInParallel(targetUrl: string): boolean {
+  return mapConcurrency(targetUrl) > 1;
+}
 /*
  * Quick mode answers from many results, not from a few pages read whole (the way Perplexity is
  * fast): five pages read in parallel, plus the summaries the engines already returned for the
@@ -210,7 +219,7 @@ async function buildSources(
     return { sources: pack(), repack: pack };
   }
   const relevant = scored.filter((entry, index) => index === 0 || entry.score > 0).map((entry) => entry.doc);
-  const mapInputs = isByokGroupUrl(targetUrl) ? relevant : relevant.slice(0, BYOK_MAP_MAX_SINGLE_KEY);
+  const mapInputs = mapsInParallel(targetUrl) ? relevant : relevant.slice(0, BYOK_MAP_MAX_SINGLE_KEY);
   if (mapInputs.length < scored.length) {
     sendLog(`🔎 [Search] map input pruned ${scored.length} → ${mapInputs.length} (zero-relevance / single-key cap)`);
   }
@@ -418,7 +427,7 @@ export async function runWebSearch(
   const settle = maxSourcesOverride === undefined && (mode === 'quick' || !isByok) ? SETTLE : undefined;
   const targets = selectTargets(orderedHits, maxSources + HARVEST_SPARE_TARGETS, true);
   onProgress?.({ stage: 'fetching', count: Math.min(targets.length, maxSources) });
-  const mapper = isByok && mode === 'standard' && isByokGroupUrl(targetUrl)
+  const mapper = isByok && mode === 'standard' && mapsInParallel(targetUrl)
     ? createDocumentMapper(question, targetUrl, locale, plan.queries.join('\n'))
     : null;
   if (mapper) sendLog(`🔎 [Search] Summarizing as pages arrive (${mapConcurrency(targetUrl)} at a time)...`);

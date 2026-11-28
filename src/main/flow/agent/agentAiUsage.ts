@@ -1,6 +1,6 @@
 import { readAiUsage } from '../../aiUsage';
 import type { AiUsageReport } from '../../aiUsage';
-import { getOutputDir } from '../../files';
+import { agentWorkspaceDir } from './agentSandbox';
 import { FlowAbortError } from '../runtime';
 import { runUseSkill } from './agentSkillTool';
 import type { SkillRunState } from './agentSkillTool';
@@ -36,7 +36,7 @@ export async function runAiUsage(config: Record<string, string>, ctx: AiUsageCon
     if (loaded.status === 'error') return loaded;
     instructions = loaded.observation;
   }
-  ctx.aiUsage ??= getOutputDir().then((output) => readAiUsage({
+  ctx.aiUsage ??= agentWorkspaceDir().then((output) => readAiUsage({
     writeRoots: [output], signal: ctx.signal, timeoutMs: ctx.remainingMs?.(),
   }));
   try {

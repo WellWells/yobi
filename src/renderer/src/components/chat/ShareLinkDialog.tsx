@@ -4,6 +4,7 @@ import { Check, Copy, ExternalLink, Link2, Trash, TriangleExclamationPoint } fro
 import { SHARE_CONSENT_KEYS, clampShareExpire, resolveShareExpires } from '../../../../shared/types';
 import type { ShareErrorCode, ShareExpire, ShareSettings } from '../../../../shared/types';
 import { clipboardApi, shareApi } from '../../api/electronApi';
+import { useCopyFeedback } from '../../hooks/useCopyFeedback';
 import { AppButton } from '../AppButton';
 import { AppModal } from '../AppModal';
 import { AppTextInput } from '../AppTextInput';
@@ -31,14 +32,14 @@ export const ShareLinkDialog: React.FC<ShareLinkDialogProps> = ({ open, onClose,
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ url: string; deleteUrl: string; burned: boolean } | null>(null);
   const [error, setError] = useState<{ code: ShareErrorCode; detail?: string } | null>(null);
-  const [copied, setCopied] = useState(false);
+  const { copied, copy, reset: resetCopied } = useCopyFeedback();
   const [revoked, setRevoked] = useState(false);
 
   useEffect(() => {
     if (!open) return;
+    resetCopied();
     setResult(null);
     setError(null);
-    setCopied(false);
     setRevoked(false);
     void shareApi.getSettings().then((loaded) => {
       const expire = clampShareExpire(loaded.expire, resolveShareExpires(loaded.instanceUrl, loaded.instanceExpires));
@@ -46,7 +47,7 @@ export const ShareLinkDialog: React.FC<ShareLinkDialogProps> = ({ open, onClose,
       setStage(loaded.consentedAt ? 'options' : 'consent');
       if (expire !== loaded.expire) void shareApi.updateSettings({ expire });
     });
-  }, [open]);
+  }, [open, resetCopied]);
 
   const patchSettings = useCallback(async (patch: Partial<ShareSettings>): Promise<void> => {
     setSettings((prev) => (prev ? { ...prev, ...patch } : prev));
@@ -78,11 +79,8 @@ export const ShareLinkDialog: React.FC<ShareLinkDialogProps> = ({ open, onClose,
 
   const handleCopy = useCallback((): void => {
     if (!result) return;
-    void clipboardApi.copyText(result.url).then(() => {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1_600);
-    });
-  }, [result]);
+    void copy(result.url);
+  }, [result, copy]);
 
   const handleRevoke = useCallback((): void => {
     if (!result?.deleteUrl || busy) return;

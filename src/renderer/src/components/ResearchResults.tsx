@@ -5,7 +5,7 @@ import { citationHost } from '../../../shared/citations';
 import { fillTemplate as fill } from '../../../shared/fillTemplate';
 import type { ResearchResult, ResearchSearch } from '../../../shared/researchProgress';
 import { clipboardApi } from '../api/electronApi';
-import { LABEL_OFFSET, MARK_SLOT, PROGRESS_ROW_STYLE } from './ProgressMark';
+import { LABEL_OFFSET, MARK_SLOT_STYLE, PROGRESS_ROW_STYLE } from './ProgressMark';
 import { SiteMonogram } from './SiteMonogram';
 
 type Translate = (key: string) => string;
@@ -18,13 +18,11 @@ const LINE_STYLE = {
   textOverflow: 'ellipsis',
 };
 
-const SLOT_STYLE = { flexShrink: 0, display: 'inline-flex', width: MARK_SLOT, justifyContent: 'center' } as const;
-
 /** Used, read, could not be read; a page never opened keeps its slot empty, so titles line up. */
 function ResultMark({ result, t }: { result: ResearchResult; t: Translate }) {
   const label = result.state ? t(`agent.research.mark.${result.state}`) : undefined;
   return (
-    <Box component="span" style={SLOT_STYLE} aria-label={label} title={label}>
+    <Box component="span" style={MARK_SLOT_STYLE} aria-label={label} title={label}>
       {result.state === 'used' && <Check size={11} color="var(--success-text)" />}
       {result.state === 'read' && <Check size={11} color="var(--mantine-color-dimmed)" />}
       {result.state === 'unreadable' && <X size={11} color="var(--error-text)" />}
@@ -63,7 +61,7 @@ function SearchRow({ search, t }: { search: ResearchSearch; t: Translate }) {
     : <Text component="span" style={{ ...LINE_STYLE, flexShrink: 0 }}>· {fill(t('agent.research.resultCount'), { count: search.results.length })}</Text>;
   const row = (
     <>
-      <Box component="span" style={SLOT_STYLE}><Search size={11} color="var(--mantine-color-dimmed)" /></Box>
+      <Box component="span" style={MARK_SLOT_STYLE}><Search size={11} color="var(--mantine-color-dimmed)" /></Box>
       <Text component="span" style={{ ...LINE_STYLE, flexShrink: 0 }}>{t('agent.research.searched')}</Text>
       <Text component="span" title={search.query} style={{ ...LINE_STYLE, color: 'var(--text-primary)', minWidth: 0, flexShrink: 100 }}>{search.query}</Text>
       {count}

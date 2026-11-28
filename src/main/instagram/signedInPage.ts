@@ -4,6 +4,7 @@ import { prepareSiteWindow, siteSession } from '../siteAccounts';
 import { Semaphore } from '../flow/lanes';
 import { within } from '../promiseRace';
 import { scriptJson } from '../flow/skills/jsonPick';
+import { storyReelsIn } from '../flow/skills/instagramPosts';
 
 /*
  * An Instagram page read the way a person reads it: opened signed in, in a hidden window with the
@@ -33,6 +34,8 @@ export interface CapturedPage {
   answers: unknown[];
   /** The data requests the page made (`name:status`): what to look at when Instagram renames one. */
   operations: string[];
+  /** Where the window ended up, when it left the page asked for (a stories page with nothing up). */
+  landed?: string;
 }
 
 /** A data request's name: GraphQL's friendly name where the request gives one, else its path. */
@@ -71,10 +74,22 @@ export function readSignedInPage(url: string, ready: (answers: readonly unknown[
   return gate.runExclusive(() => capture(url, ready, signal));
 }
 
+function hasTimeline(answers: readonly unknown[]): boolean {
+  return answers.some((a) => JSON.stringify(a).includes(TIMELINE_KEY));
+}
+
 /** An account's profile, once the page's script has its posts (`TIMELINE_KEY`). */
 export function readSignedInProfile(author: string, signal?: AbortSignal): Promise<CapturedPage> {
-  const hasTimeline = (answers: readonly unknown[]): boolean => answers.some((a) => JSON.stringify(a).includes(TIMELINE_KEY));
   return readSignedInPage(`https://www.instagram.com/${author}/`, hasTimeline, signal);
+}
+
+/**
+ * A stories page (`/stories/<account>/`, `/stories/highlights/<id>/`), once the viewer's script has
+ * its reels (`storyReelsIn`), or has left for the profile — where Instagram sends an account with
+ * nothing up.
+ */
+export function readSignedInStories(url: string, signal?: AbortSignal): Promise<CapturedPage> {
+  return readSignedInPage(url, (answers) => storyReelsIn(answers) !== null || hasTimeline(answers), signal);
 }
 
 async function capture(url: string, ready: (answers: readonly unknown[]) => boolean, signal: AbortSignal | undefined): Promise<CapturedPage> {
@@ -174,7 +189,7 @@ async function capture(url: string, ready: (answers: readonly unknown[]) => bool
     }
     const landed = win.isDestroyed() ? '' : win.webContents.getURL();
     if (landed && landed !== url) operations.unshift(`landed on ${landed}`);
-    return { status, html, answers: [...pageAnswers, ...answers], operations };
+    return { status, html, answers: [...pageAnswers, ...answers], operations, ...(landed && landed !== url ? { landed } : {}) };
   } finally {
     try {
       if (dbg.isAttached()) dbg.detach();

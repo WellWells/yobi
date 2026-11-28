@@ -16,16 +16,17 @@ import type { CommandOrigin } from './commandOrigin';
 import { addTrustedShellCommands } from './trustedCommands';
 import { trustedCommandLabel } from '../../shared/trustedCommands';
 import type { PlainCommandFacts } from '../flow/agent/shellTrust';
-import type { AgentConfirmRow } from '../../shared/types';
+import type { AgentConfirmChoice, AgentConfirmRequestData, AgentConfirmRow } from '../../shared/types';
 
 type Strings = Record<string, string>;
 type GetWin = () => BrowserWindow | null;
+type Ask = (request: AgentConfirmRequestData) => Promise<AgentConfirmChoice>;
 
 const ARGS_PREVIEW_LIMIT = 800;
 
 async function confirmMcpWrite(
   req: McpConfirmRequest,
-  getMainWin: GetWin,
+  ask: Ask,
   strings: Strings,
   origin: CommandOrigin,
 ): Promise<boolean> {
@@ -45,7 +46,7 @@ async function confirmMcpWrite(
 
   // A built-in connector is not in config.mcpServers, so "always allow" has nowhere to be saved: hide it.
   const allowAlways = !req.forceAsk && !findBuiltinConnector(req.serverId);
-  const choice = await askRenderer(getMainWin(), {
+  const choice = await ask({
     kind: 'mcp',
     serverName: req.serverName,
     toolName: req.toolName,
@@ -64,7 +65,7 @@ async function confirmMcpWrite(
 
 async function confirmFlowWrite(
   req: FlowWriteConfirmRequest,
-  getMainWin: GetWin,
+  ask: Ask,
   strings: Strings,
   origin: CommandOrigin,
 ): Promise<boolean> {
@@ -73,7 +74,7 @@ async function confirmFlowWrite(
     return false;
   }
 
-  const choice = await askRenderer(getMainWin(), {
+  const choice = await ask({
     kind: 'flow',
     flowName: req.flowName,
     stepTypes: req.stepTypes,
@@ -98,7 +99,7 @@ async function confirmFlowWrite(
  */
 async function confirmShell(
   req: ShellConfirmRequest,
-  getMainWin: GetWin,
+  ask: Ask,
   strings: Strings,
   origin: CommandOrigin,
 ): Promise<boolean> {
@@ -111,7 +112,7 @@ async function confirmShell(
     return false;
   }
   const rows = shellRows(req.facts, req.skill);
-  const choice = await askRenderer(getMainWin(), {
+  const choice = await ask({
     kind: 'shell',
     // WHOLE, never clipped. The dialog scrolls it; what is shown is what runs.
     command: req.command,
@@ -120,6 +121,7 @@ async function confirmShell(
     ...(req.summary ? { summary: req.summary } : {}),
     ...(rows.length > 0 ? { rows } : {}),
     ...(req.trust?.length ? { alwaysFor: req.trust.map(trustedCommandLabel) } : {}),
+    ...(req.oneTimeAction ? { oneTimeAction: req.oneTimeAction } : {}),
   });
 
   if (choice === 'approveAlways' && req.trust?.length) addTrustedShellCommands(req.trust);
@@ -156,9 +158,20 @@ function interpreterLabel(interpreter: string): string {
  */
 export function shellApprovalText(req: ShellConfirmRequest, strings: Strings): ShellApprovalText {
   const lead = t(strings, 'agent.shell.approve.question', { shell: interpreterLabel(req.interpreter) });
+  const run = t(strings, 'agent.shell.approve.run');
+  const cancel = t(strings, 'agent.shell.approve.cancel');
+  const question = `${lead}\n\n${fencedCommand(req.command)}`;
+  // Offered only when the run passed what the grant would cover (the owner's chat, a command the
+  // check can vouch for); the hint names it the way the desktop dialog does.
+  // A delete, a send or an install is asked every time; the question says so, so the missing button reads as a rule.
+  if (req.oneTimeAction) {
+    return { question: `${question}\n\n${t(strings, 'agent.shell.oneTimeHint', { action: req.oneTimeAction })}`, choices: [run, cancel] };
+  }
+  if (!req.trust?.length) return { question, choices: [run, cancel] };
+  const what = req.trust.map(trustedCommandLabel).join(', ');
   return {
-    question: `${lead}\n\n${fencedCommand(req.command)}`,
-    choices: [t(strings, 'agent.shell.approve.run'), t(strings, 'agent.shell.approve.cancel')],
+    question: `${question}\n\n${t(strings, 'agent.shell.approve.alwaysHint', { what })}`,
+    choices: [run, t(strings, 'agent.shell.approve.always'), cancel],
   };
 }
 
@@ -237,15 +250,18 @@ export function buildAgentConfirm(
   getMainWin: GetWin,
   strings: Strings,
   origin: CommandOrigin,
+  /** The run asking, so the chat can show the request inside its turn (see `AgentConfirmPayload`). */
+  runId?: string,
 ): (req: AgentConfirmRequest) => Promise<boolean> {
+  const ask: Ask = (request) => askRenderer(getMainWin(), request, runId);
   return async (req) => {
     switch (req.kind) {
       case 'flow':
-        return confirmFlowWrite(req, getMainWin, strings, origin);
+        return confirmFlowWrite(req, ask, strings, origin);
       case 'shell':
-        return confirmShell(req, getMainWin, strings, origin);
+        return confirmShell(req, ask, strings, origin);
       default:
-        return confirmMcpWrite(req, getMainWin, strings, origin);
+        return confirmMcpWrite(req, ask, strings, origin);
     }
   };
 }

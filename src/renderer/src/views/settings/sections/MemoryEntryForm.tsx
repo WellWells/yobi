@@ -5,6 +5,7 @@ import { AppButton } from '../../../components/AppButton';
 import { StatusLine } from '../../../components/StatusLine';
 import { AppTextarea } from '../../../components/AppTextarea';
 import type { MemoryEditFailure } from '../../../../../shared/userMemory';
+import { isComposingKey } from '../../../utils/imeKeys';
 
 interface Props {
   initial: string;
@@ -43,13 +44,15 @@ export const MemoryEntryForm: React.FC<Props> = ({
         error={tooLong}
         onChange={(event) => setText(event.currentTarget.value)}
         onKeyDown={(event) => {
+          // An input method keeps its own Enter and Escape (Escape cancels its candidate).
+          if (isComposingKey(event.nativeEvent)) return;
           // Escape cancels this edit only: taken, the Settings dialog around it stays open.
           if (event.key === 'Escape') {
             event.preventDefault();
             onCancel();
           }
-          // Enter saves; Shift+Enter still breaks a line, and an IME composition keeps its own Enter.
-          if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+          // Enter saves; Shift+Enter still breaks a line.
+          if (event.key === 'Enter' && !event.shiftKey) {
             event.preventDefault();
             submit();
           }

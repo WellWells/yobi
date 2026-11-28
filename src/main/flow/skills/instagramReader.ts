@@ -2,23 +2,27 @@ import { sendLog } from '../../helpers';
 import { fetchRawResponse } from '../../pageLoader';
 import { getSiteAccountStatus, siteSession } from '../../siteAccounts';
 import { userAgentForUrl } from '../../userAgent';
-import { instagramMediaId, isInstagramHost, parseInstagramUrl, type InstagramRef } from '../../../shared/instagramLinks';
+import {
+  instagramHighlightLink, instagramMediaId, instagramStoriesLink, isInstagramHost, parseInstagramUrl, type InstagramRef,
+} from '../../../shared/instagramLinks';
 import { FlowUserError } from '../userError';
 import {
-  findPostIn, readComments, readInfoItem, readInstagramPage, readProfileId, readStoryReel, storyReelPost,
+  findPostIn, readComments, readInfoItem, readInstagramPage, readStoryPage, sentToProfile, storyReelPost, type StoryReelWant,
 } from './instagramPosts';
-import { readSignedInPage, readSignedInProfile } from '../../instagram/signedInPage';
+import { readSignedInPage, readSignedInProfile, readSignedInStories } from '../../instagram/signedInPage';
 import { readInstagramProfile, type ProfileIo } from './instagramProfile';
 import { arr, obj, str } from './jsonPick';
 import { notForOthersError, signedInOnlyError } from './readAccess';
-import { NAVIGATION_HEADERS, stayOnHosts } from './siteFetch';
+import { NAVIGATION_HEADERS, resolveShortLink, stayOnHosts } from './siteFetch';
+import { siteLabel } from '../../../shared/linkSites/rows';
 import type { XPost, XThread } from './xPosts';
 import type { XRead } from './xReader';
 
 /**
  * Reading an Instagram link. Signed out, a post's own page carries it and its first 15 comments;
- * signed in to Instagram in Settings (its own partition, `persist:instagram`), the web API reads
- * posts the page hides from visitors, more comments, and stories, which exist only signed in.
+ * signed in to Instagram in Settings (its own partition, `persist:instagram`), pages opened in a
+ * hidden window read posts the page hides from visitors and stories, which exist only signed in,
+ * and the web API more comments.
  * Anything that goes wrong signed in falls back to the public page.
  */
 
@@ -186,26 +190,45 @@ async function readStoryItem(ref: InstagramRef, signal: AbortSignal | undefined)
   return { focal, replies: [] };
 }
 
-async function readReel(ref: InstagramRef, key: string, signal: AbortSignal | undefined): Promise<XThread> {
-  const { body } = await api(`feed/reels_media/?reel_ids=${encodeURIComponent(key)}`, signal);
-  const reel = readStoryReel(body, key);
-  if (!reel) throw storyGone(ref.url);
+/** The stories page a ref's reel is read from, and how its reel is known there. */
+function storyPage(ref: InstagramRef): { url: string; want: StoryReelWant } {
+  if (ref.kind === 'highlight') return { url: instagramHighlightLink(ref.id), want: { key: `highlight:${ref.id}` } };
+  return { url: instagramStoriesLink(ref.author), want: { author: ref.author } };
+}
+
+/**
+ * A reel (an account's stories or a highlight) read the way a person opens it: its stories page in
+ * a hidden signed-in window, the reel taken from what the viewer's own script received
+ * (`readStoryPage`). The web API's `feed/reels_media/` GET answers HTTP 500 signed in.
+ */
+async function readReel(ref: InstagramRef, signal: AbortSignal | undefined): Promise<XThread> {
+  const { url, want } = storyPage(ref);
+  const opened = await readSignedInStories(url, signal);
+  if (opened.status === 404 && ref.kind !== 'highlight') {
+    throw new FlowUserError('flow.error.instagramNoAccount', { account: `@${ref.author}` }, `Instagram account not found: @${ref.author} (HTTP 404)`);
+  }
+  const { answered, reel } = readStoryPage(opened.answers, want);
+  // Instagram sends a stories page with nothing to show on to the profile.
+  const leftStories = sentToProfile(opened.landed);
+  if (!reel && !answered && !leftStories) {
+    // Received nothing Yobi can read (a changed page): a story link then reads its story alone (`readStories`).
+    sendLog(`📷 [Instagram] The stories page held no reels (HTTP ${opened.status}, ${opened.answers.length} JSON block(s)) — it asked ${opened.operations.join(', ') || 'nothing'}`);
+    throw new FlowUserError('flow.error.xPageUnreadable', { url: ref.url }, `Instagram stories: the stories page held no reels (HTTP ${opened.status}; the site may have changed it): ${ref.url}`);
+  }
+  if (!reel) {
+    // An account with nothing up is left out (or sent to its profile): no stories now. A highlight
+    // or one story left out is gone.
+    if (ref.kind === 'stories') {
+      throw new FlowUserError('flow.error.instagramNoStories', { account: `@${ref.author}` }, `@${ref.author} has no stories up now`);
+    }
+    throw storyGone(ref.url);
+  }
   if (reel.items.length === 0) {
     throw new FlowUserError('flow.error.instagramNoStories', { account: `@${reel.author}` }, `@${reel.author} has no stories up now`);
   }
   const focal = storyReelPost(reel, ref);
   if (!focal) throw storyGone(ref.url);
   return { focal, replies: [] };
-}
-
-async function readAccountStories(ref: InstagramRef, signal: AbortSignal | undefined): Promise<XThread> {
-  const profile = `https://www.instagram.com/${ref.author}/`;
-  const { status, text } = await page(profile, true, signal);
-  const id = status < 400 ? readProfileId(text) : '';
-  if (!id) {
-    throw new FlowUserError('flow.error.instagramNoAccount', { account: `@${ref.author}` }, `Instagram account not found: @${ref.author} (HTTP ${status})`);
-  }
-  return readReel(ref, id, signal);
 }
 
 /** A random 1.5–3 s between a profile's requests, as a person browsing would leave; Stop ends it. */
@@ -233,7 +256,7 @@ function pause(signal: AbortSignal | undefined): Promise<void> {
 function profileIo(signal: AbortSignal | undefined): ProfileIo {
   return {
     profile: (author) => readSignedInProfile(author, signal),
-    api: (path) => api(path, signal),
+    stories: (author) => readSignedInStories(instagramStoriesLink(author), signal),
     comments: (mediaId, postLink) => readSignedInComments(mediaId, postLink, signal, 1),
     pause: () => pause(signal),
   };
@@ -249,10 +272,9 @@ function isAnswered(err: unknown): boolean {
  * one of them (`storyReelPost`); a button's `one` link reads the same set and takes its story.
  */
 async function readStories(ref: InstagramRef, signal: AbortSignal | undefined): Promise<XThread> {
-  if (ref.kind === 'highlight') return readReel(ref, `highlight:${ref.id}`, signal);
-  if (ref.kind === 'stories') return readAccountStories(ref, signal);
+  if (ref.kind !== 'story') return readReel(ref, signal);
   try {
-    return await readAccountStories(ref, signal);
+    return await readReel(ref, signal);
   } catch (err) {
     // The account's set unreadable (its profile page changed, say): try the story by its id.
     signal?.throwIfAborted();
@@ -260,6 +282,32 @@ async function readStories(ref: InstagramRef, signal: AbortSignal | undefined): 
     sendLog(`📷 [Instagram] The account's stories unreadable (${err instanceof Error ? err.message : String(err)}) — reading the linked story alone`);
     return readStoryItem(ref, signal);
   }
+}
+
+/**
+ * The post a share sheet's link leads to: Instagram answers `/share/…` with a redirect to the
+ * post's own page, read without following it and without a cookie. Any other ref as it is.
+ */
+export async function resolveInstagramShare(ref: InstagramRef, signal: AbortSignal | undefined): Promise<InstagramRef> {
+  if (ref.kind !== 'share') return ref;
+  let location: string | null;
+  try {
+    location = await resolveShortLink(ref.url, signal);
+  } catch (err) {
+    signal?.throwIfAborted();
+    throw new FlowUserError('flow.error.xPageUnreadable', { url: ref.url }, `Instagram share link did not resolve: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  const landed = location ? new URL(location, ref.url) : null;
+  const target = landed && isInstagramHost(landed.hostname) ? parseInstagramUrl(landed.toString()) : null;
+  if (target?.kind === 'post') {
+    sendLog(`📷 [Instagram] Share link ${ref.id} leads to ${target.id}`);
+    return target;
+  }
+  // An unknown code answers without a redirect, or leads to the home page.
+  if (!landed || (isInstagramHost(landed.hostname) && /^\/?$/.test(landed.pathname))) {
+    throw new FlowUserError('flow.error.shortLinkExpired', { site: siteLabel('instagram') }, `Instagram share link expired or unknown: ${ref.url}`);
+  }
+  throw new FlowUserError('flow.error.xPostUrl', { url: landed.toString() }, `Instagram share link led to a page that is not a post: ${landed.toString()}`);
 }
 
 /**
@@ -275,8 +323,9 @@ export async function readInstagramThread(
   allowed = true,
   forOthers = false,
 ): Promise<XRead<XThread>> {
-  const ref = parseInstagramUrl(url);
-  if (!ref) return { status: 400, value: null };
+  const parsed = parseInstagramUrl(url);
+  if (!parsed) return { status: 400, value: null };
+  const ref = await resolveInstagramShare(parsed, signal);
   const signedIn = allowed && await getSiteAccountStatus('instagram').catch(() => false);
   if (ref.kind === 'post') return readPost(ref, { signedIn, allowed, comments, forOthers, signal });
   if (ref.kind === 'profile') {

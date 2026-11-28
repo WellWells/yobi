@@ -26,6 +26,7 @@ import {
   upgradeConversationTitle,
 } from './output';
 import { config } from './config';
+import { startPlacePhotos } from './mapPhotoDownload';
 import { deliverTempChatResult, isTempChatMode } from './tempChat';
 import { IPC, PROVIDER_ATTACHMENT_POLICIES, PROVIDER_LABELS, isByokTargetUrl, providerFromUrl } from '../shared/types';
 import { megabytesLabel } from '../shared/attachmentFormats';
@@ -102,6 +103,8 @@ async function runTask(task: Task, deps: TaskProcessorDeps): Promise<void> {
   try {
     const t0 = Date.now();
     sendLog(`[${id}] ⏳ Sending to ${providerLabel}...`);
+    // A bare Maps link's photos download while the provider answers; they never fail the send.
+    const placePhotos = startPlacePhotos(task);
 
     const sendContext = {
       task,
@@ -163,6 +166,7 @@ async function runTask(task: Task, deps: TaskProcessorDeps): Promise<void> {
     const pictures = await keepAnswerPictures(sent.images, providerLabel);
     if (pictures.length > 0) sendLog(`[${id}] 🖼️ ${pictures.length} picture(s) kept under the answer`);
     const response = answerTextWithPictures(settledText, pictures.length, getLangCache());
+    const shownMedia = [...await placePhotos, ...pictures];
     providerAnswer = sent.response;
     const { title } = sent;
     if (markerTitle) sendLog(`[${id}] 🏷️ Model named this conversation "${markerTitle}"`);
@@ -195,7 +199,7 @@ async function runTask(task: Task, deps: TaskProcessorDeps): Promise<void> {
       // A send that carried the rule but got no line keeps the previous recap; a send without the rule
       // (a bot) leaves a stop, since it may have moved the conversation silently.
       ...(recap ? { rc: recap } : recapWanted ? {} : { rc: '' }),
-      ...(pictures.length > 0 ? { mv: pictures } : {}),
+      ...(shownMedia.length > 0 ? { mv: shownMedia } : {}),
       ...(providerSwitch ? { sw: providerSwitch } : {}),
       ...(task.shell ? { sh: task.shell } : {}),
     };
@@ -320,7 +324,7 @@ async function runTask(task: Task, deps: TaskProcessorDeps): Promise<void> {
       const remoteResponse = withMemoryNotes(response, memoryNotes, (key, vars) => t(getLangCache(), key, vars));
       const replyTarget = task.replyTarget;
       if (replyTarget) {
-        const sendText = (): Promise<void> => telegramRuntime.sendTaskSuccess(replyTarget, remoteResponse);
+        const sendText = (): Promise<void> => telegramRuntime.sendTaskSuccess(replyTarget, remoteResponse, memoryNotes);
         await sendAnswerToTelegram(telegramRuntime, replyTarget, remoteResponse, pictures, getLangCache(), sendText);
       }
       if (task.lineReplyTarget) {

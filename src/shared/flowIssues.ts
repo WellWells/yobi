@@ -4,6 +4,7 @@ import { missingRequiredVariables } from './flowVariables';
 import { botTriggerAccess, isBotCommandClosed } from './botCommandAccess';
 import type { McpCommandOwner } from './mcpCommand';
 import { isUsableWatchFolder } from './flowFileTrigger';
+import { isMessageSourcePlatform, messageTriggerChats } from './flowMessageTrigger';
 
 /**
  * Flow states that silently break a flow at runtime, or silently change what one of its commands
@@ -19,7 +20,8 @@ export type FlowIssueKind =
   | 'missingRequiredVars'
   | 'commandShadowsConnector'
   | 'watchFolderUnset'
-  | 'watchFolderMissing';
+  | 'watchFolderMissing'
+  | 'messageChatsUnset';
 
 export type FlowIssueScope = 'bot' | 'chat';
 
@@ -47,9 +49,10 @@ const KIND_RANK: Record<FlowIssueKind, number> = {
   commandClosed: 3,
   watchFolderUnset: 4,
   watchFolderMissing: 5,
-  missingRequiredVars: 6,
+  messageChatsUnset: 6,
+  missingRequiredVars: 7,
   // Last: the flow still answers its command; only the connector went without one.
-  commandShadowsConnector: 7,
+  commandShadowsConnector: 8,
 };
 
 interface Claim {
@@ -131,6 +134,19 @@ function pushWatchFolderIssues(
 }
 
 /**
+ * An enabled flow's message triggers with no app or no chat to listen to (an imported flow: the
+ * chats are the sender's own and do not travel) never fire.
+ */
+function pushMessageTriggerIssues(issues: Map<string, FlowIssue[]>, flows: FlowDefinition[]): void {
+  for (const flow of flows) {
+    if (!flow.enabled) continue;
+    const unset = triggersOf(flow).some((trigger) => trigger.type === 'message'
+      && (!isMessageSourcePlatform(trigger.messagePlatform) || messageTriggerChats(trigger).length === 0));
+    if (unset) push(issues, flow.id, { kind: 'messageChatsUnset' });
+  }
+}
+
+/**
  * `flows` must be in the same order the app registers them: for a duplicated
  * command the first claimant wins, exactly as `getBotCommands()` decides it.
  * `connectorClashes` is the `clashes` list of the chat's connector command assignment;
@@ -203,6 +219,7 @@ export function collectFlowIssues(
 
   pushShadowedConnectors(issues, flows, connectorClashes);
   pushWatchFolderIssues(issues, flows, new Set(watchMissing));
+  pushMessageTriggerIssues(issues, flows);
 
   for (const list of issues.values()) {
     list.sort((a, b) => KIND_RANK[a.kind] - KIND_RANK[b.kind]);

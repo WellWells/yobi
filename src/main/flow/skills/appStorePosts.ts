@@ -162,7 +162,9 @@ export function parseAppStorePage(html: string, url: string, id: string): AppSto
   const sep = separatorFor(language);
   const offer = obj(page.titleOfferDisplayProperties);
   const rating = obj(ld?.aggregateRating);
-  const shown = priceAttributes($('p.attributes').first().text().replace(/\s+/g, ' ').trim());
+  // A Mac-only app's header carries a platform line ("Only for Mac") before the price line
+  // ("$9,990.00", "Free"): the price is the last attribute line of the app's own header.
+  const shown = priceAttributes($('p.attributes').first().nextAll('p.attributes').addBack().last().text().replace(/\s+/g, ' ').trim());
   // The flag is this app's own offer: neighbouring apps on the page carry theirs too.
   const annotations = annotationsOf(page);
   const purchases = offer?.hasInAppPurchases === true ? annotations.find((note) => note.pairs.length > 0) : undefined;

@@ -5,6 +5,7 @@ import type { BotBuiltinRunRequest, BotBuiltinRunResult, BotMessageSent } from '
 import type { ByokCommandDef } from '../byokCommands';
 import type { ResolvedBuiltinCommand, ResolvedProviderCommand } from '../providerCommands';
 import type { BotRequestPace } from '../botRequestPace';
+import type { RunProgressBoard } from './runProgress';
 
 /** A private chat with one person, a group, or (LINE) a multi-person chat outside a group. */
 export type BotChatKind = 'user' | 'group' | 'room';
@@ -41,7 +42,7 @@ export interface BotFlowCommandDef {
   allowedUserIds: string[];
 }
 
-export type BotFlowCommandResult = Pick<FlowExecutionResult, 'success' | 'error' | 'displayError' | 'aborted'>;
+export type BotFlowCommandResult = Pick<FlowExecutionResult, 'success' | 'error' | 'displayError' | 'aborted' | 'displayText'>;
 
 export interface BotPairingProfileInput {
   userId: string;
@@ -97,6 +98,12 @@ export interface BotChatOutput<E extends BotChatEvent> {
    * request is taken (after the pace check). Null = a run on its words alone. Never `/search`.
    */
   agentMedia?: (event: E, targetUrl: string) => Promise<BotAgentMedia | null>;
+  /**
+   * Shows how an agent run is getting on, the platform's way (LINE PC: a message now and then,
+   * since it cannot edit one), reading the run's steps off `board`. Absent or null = nothing while
+   * it works; a message sent meanwhile is still told it is running (`activeRuns.ts`).
+   */
+  runStatus?: (event: E, board: RunProgressBoard) => BotRunStatusHandle | null;
 }
 
 /** The chat's part of an agent run (`BotBuiltinRunRequest`). */
@@ -104,6 +111,11 @@ export type BotAgentContext = Pick<BotBuiltinRunRequest, 'replyTo' | 'recentChat
 
 /** What a run carries besides its words: the model command that named it, its chat's part, its files. */
 export type BotRunExtras = Pick<BotBuiltinRunRequest, 'modelNamed' | 'attachments'> & BotAgentContext;
+
+/** A platform's status for one agent run, fed from the run's board; stopped when the run is over. */
+export interface BotRunStatusHandle {
+  close: () => void;
+}
 
 /** A request's pictures and files, ready for its run (`BotChatOutput.agentMedia`). */
 export interface BotAgentMedia {
@@ -159,7 +171,7 @@ export interface BotChatRouterDeps<E extends BotChatEvent> {
   isFlowAdmin?: (chatId: string, userId: string) => Promise<boolean>;
   /** Blocked by the owner: nothing they send is answered. */
   isBlocked?: (userId: string) => boolean;
-  /** How often one person may start work (`botRequestPace.ts`); absent = no limit (tests). */
+  /** How often one person may start work (`botRequestPace.ts`); absent = no limit. */
   pace?: BotRequestPace;
   /**
    * A group the owner has not allowed yet: nothing anyone sends there is answered (paired accounts

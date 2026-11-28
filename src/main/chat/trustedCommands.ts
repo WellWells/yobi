@@ -45,6 +45,13 @@ export function addTrustedShellCommands(keys: readonly TrustKey[], now: Date = n
   return store(normalizeTrustedCommands(next.slice(-TRUSTED_COMMANDS_MAX), platform));
 }
 
+/** Every grant at once (Settings' "Remove all", after its confirmation): each command is asked again. */
+export function clearTrustedShellCommands(): readonly TrustedCommand[] {
+  if (config.agentTrustedCommands.length === 0) return config.agentTrustedCommands;
+  sendLog(`🔒 [Agent] no longer always allowed: all ${config.agentTrustedCommands.length} commands`);
+  return store([]);
+}
+
 export function removeTrustedShellCommand(raw: unknown): readonly TrustedCommand[] {
   const { program, verb } = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   if (typeof program !== 'string' || typeof verb !== 'string') return config.agentTrustedCommands;

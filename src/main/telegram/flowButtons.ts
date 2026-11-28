@@ -176,15 +176,17 @@ function pairedRows<T extends { label: string }>(buttons: readonly T[]): T[][] {
   return rows;
 }
 
-/** The inline keyboard for a message, each button behind a fresh token. */
+/**
+ * The inline keyboard for a message, each button behind a fresh token; a button with an address
+ * (`FlowButton.url`) opens it instead and runs nothing.
+ */
 export function flowButtonKeyboard(
   buttons: readonly FlowButton[],
   owner: { flowId: string; chatId: number; userId?: number },
-): { inline_keyboard: Array<Array<{ text: string; callback_data: string }>> } {
+): { inline_keyboard: Array<Array<{ text: string; callback_data: string } | { text: string; url: string }>> } {
   return {
-    inline_keyboard: flowButtonRows(buttons).map((row) => row.map((button) => ({
-      text: button.label,
-      callback_data: flowButtonCallbackData(registerFlowButton(button, owner)),
-    }))),
+    inline_keyboard: flowButtonRows(buttons).map((row) => row.map((button) => (button.url
+      ? { text: button.label, url: button.url }
+      : { text: button.label, callback_data: flowButtonCallbackData(registerFlowButton(button, owner)) }))),
   };
 }

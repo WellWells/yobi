@@ -10,7 +10,10 @@ import type { StepSpec as Step } from './steps';
  * nothing.
  */
 function summarySteps(summaryPrompt: string, provider: string, once: boolean): Step[] {
-  return [['youtube', { url: '{{info.url}}', requireTranscript: 'true' }, 'yt_1'], llmStep(summaryPrompt, provider, undefined, once)];
+  const [type, config, key] = llmStep(summaryPrompt, provider, undefined, once);
+  // `material` (a built-in field only) names the long text inside the prompt: over a web
+  // provider's input it is attached as a file, or cut by itself, never the instructions after it.
+  return [['youtube', { url: '{{info.url}}', requireTranscript: 'true' }, 'yt_1'], [type, { ...config, material: '{{yt_1.transcript}}' }, key]];
 }
 
 /**
@@ -51,6 +54,8 @@ export function videoMenuChatFlow(ids: VideoIds, name: string, summaryPrompt: st
  * this again with the link and its choice ("download", on a menu sent before, gets the download
  * menu): the summary, or the download sent back — a video to play, an MP3 to the music player,
  * the .srt as a document — (or, too large for a bot or on LINE, saved on this computer and said so).
+ * A quality pressed on the preview puts its video in the preview's place on Telegram, with the
+ * analysis, MP3 and subtitles buttons under it.
  */
 export function videoMenuFlow(ids: VideoIds, name: string, summaryPrompt: string | null): FlowDefinition {
   return flowOf(ids.menu, name, ids.cmdMenu, stepsOf(ids.menu, [
@@ -64,7 +69,7 @@ export function videoMenuFlow(ids: VideoIds, name: string, summaryPrompt: string
     ['youtube_download', { url: '{{info.url}}', quality: '{{info.preview}}', destination: 'auto', folder: '', emitFailFlag: 'true', progress: 'preview' }, 'preview_dl'],
     ['if', { left: '{{preview_dl.savedLocally}}', operator: 'equals', right: '0' }],
     ['bot', {
-      ...REPLY, message: '{{info.previewCaption}}', attachment: '{{preview_dl}}', attachmentType: 'video', buttons: '{{info.buttons}}',
+      ...REPLY, message: '{{info.previewCaption}}', attachment: '{{preview_dl}}', attachmentType: 'video', buttons: '{{info.buttons}}', buttonLinks: '{{info.buttonLinks}}',
       replaceTrigger: '{{info.replaceLink}}',
     }, 'bot_preview'],
     ['if', { left: '{{bot_preview.isFailed}}', operator: 'equals', right: '0' }],
@@ -74,7 +79,7 @@ export function videoMenuFlow(ids: VideoIds, name: string, summaryPrompt: string
     END_IF,
     ['if', { left: '{{info.pick}}', operator: 'is_empty', right: '' }],
     ['bot', {
-      ...REPLY, message: '{{info.botText}}', attachment: '{{info.menuImage}}', attachmentType: 'photo', buttons: '{{info.buttons}}',
+      ...REPLY, message: '{{info.botText}}', attachment: '{{info.menuImage}}', attachmentType: 'photo', buttons: '{{info.buttons}}', buttonLinks: '{{info.buttonLinks}}',
       replaceTrigger: '{{info.replaceLink}}',
     }, 'bot_menu'],
     ['stop', { value: '{{info.pick}}' }],
@@ -87,7 +92,11 @@ export function videoMenuFlow(ids: VideoIds, name: string, summaryPrompt: string
     END_IF,
     ['if', { left: '{{dl.savedLocally}}', operator: 'not_equals', right: '1' }],
     ['if', { left: '{{dl.kind}}', operator: 'equals', right: 'video' }],
-    ['bot', { ...REPLY, message: '{{dl.title}}', attachment: '{{dl}}', attachmentType: 'video' }, 'bot_video'],
+    // Picked under a preview on Telegram, the video takes the preview's place (`replaceVideo`),
+    // the buttons left under it; anywhere else it is a message of its own.
+    ['bot', {
+      ...REPLY, message: '{{dl.caption}}', attachment: '{{dl}}', attachmentType: 'video', buttons: '{{info.pickButtons}}', replaceVideo: 'true',
+    }, 'bot_video'],
     END_IF,
     ['if', { left: '{{dl.kind}}', operator: 'equals', right: 'audio' }],
     ['bot', { ...REPLY, message: '{{dl.title}}', attachment: '{{dl}}', attachmentType: 'audio' }, 'bot_audio'],

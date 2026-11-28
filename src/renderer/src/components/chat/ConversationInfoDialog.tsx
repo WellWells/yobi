@@ -1,10 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo } from 'react';
 import { Group, Stack, Text } from '@mantine/core';
 import { Check, ExternalLink, Info, Link2 } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import type { ConversationDoc } from '../../../../shared/conversationDoc';
 import { formatCardTime } from '../../../../shared/captureCard';
 import { clipboardApi } from '../../api/electronApi';
+import { useCopyFeedback } from '../../hooks/useCopyFeedback';
 import { useI18nStore } from '../../store/i18nStore';
 import { formatByteSize } from '../../utils/byteSize';
 import {
@@ -35,17 +36,14 @@ export const ConversationInfoDialog: React.FC<ConversationInfoDialogProps> = ({
   open, onClose, onClosed, conversation, content, filePath,
 }) => {
   const { t, locale } = useI18nStore(useShallow((s) => ({ t: s.t, locale: s.locale })));
-  const [pathCopied, setPathCopied] = useState(false);
+  const { copied: pathCopied, copy: copyPath } = useCopyFeedback();
   const info = useMemo(
     () => (conversation ? summarizeConversation(conversation, content) : null),
     [conversation, content],
   );
 
   const handleCopyPath = (): void => {
-    void clipboardApi.copyText(filePath).then(() => {
-      setPathCopied(true);
-      window.setTimeout(() => setPathCopied(false), 1_600);
-    });
+    void copyPath(filePath);
   };
 
   const durationHint = (): string => {

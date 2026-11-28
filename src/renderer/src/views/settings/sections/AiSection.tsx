@@ -20,6 +20,8 @@ import { buildPromptPreview } from '../hooks/usePromptPrefs';
 import type { usePromptPrefs } from '../hooks/usePromptPrefs';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
 import { PROMPT_TEMPLATE_MAX_CHARS } from '../../../../../shared/promptAuthor';
+import { STORY_STYLES } from '../../../../../shared/storyPrompts';
+import { FitSelectDropdown } from '../FitSelectDropdown';
 import { replacePromptWithUndo } from '../replacePromptWithUndo';
 
 type SystemSettings = ReturnType<typeof useSystemSettings>;
@@ -236,6 +238,22 @@ export const AiSection: React.FC<Props> = ({
         />
         <Text fz="var(--font-size-sm)" mt={6} c="dimmed">{t('settings.youtube.prompt.hint')}</Text>
         {prefs.youtubeSaveFailed && <StatusLine tone="error">{t('settings.youtube.prompt.saveFailed')}</StatusLine>}
+      </SectionCard>
+
+      <SectionCard style={{ marginBottom: sectionGap }}>
+        <SettingRow
+          label={t('settings.storyStyle.label')}
+          hint={`${t('settings.storyStyle.hint')} ${t(`settings.storyStyle.desc.${prefs.storyStyle}`)}`}
+          alignStart
+          control={(
+            <FitSelectDropdown
+              value={prefs.storyStyle}
+              options={STORY_STYLES.map((style) => ({ value: style, label: t(`settings.storyStyle.option.${style}`) }))}
+              onChange={prefs.handleStoryStyleChange}
+              aria-label={t('settings.storyStyle.label')}
+            />
+          )}
+        />
       </SectionCard>
     </SearchSection>
 

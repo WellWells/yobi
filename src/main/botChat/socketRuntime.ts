@@ -1,7 +1,10 @@
+import { BOT_PLATFORM_NAMES } from '../../shared/types';
 import type { SocketBotAccountInfo, SocketBotPlatform, SocketBotRuntimeSnapshot, SocketBotRuntimeStatus } from '../../shared/types';
 import { Mutex } from '../flow/lanes';
 import { t } from '../i18n';
 import { createBotRequestPace } from '../botRequestPace';
+import { getErrorMessage } from '../telegram/errors';
+import { BotConnectError, BotRetry, isFatalConnectError, type BotRetryTiming } from './botRetry';
 import { BotChatRouter } from './router';
 import type { BotChatEvent, BotChatOutput, BotChatRouterDeps, BotPairingProfileInput } from './types';
 
@@ -64,6 +67,9 @@ export abstract class SocketBotRuntime<E extends BotChatEvent> {
   private errorMessage = '';
   protected account: SocketBotAccountInfo | undefined;
   private currentSecrets = '';
+  /** The failure last logged: the same one is not logged again on every retry. */
+  private loggedFailure = '';
+  private readonly retry: BotRetry;
   private readonly addressedPending = new Set<string>();
 
   protected constructor(readonly platform: SocketBotPlatform, protected readonly deps: SocketBotRuntimeDeps<E>) {
@@ -72,6 +78,11 @@ export abstract class SocketBotRuntime<E extends BotChatEvent> {
       pendingAgentAskRunId: _pending, onAgentAskShown: _shown, onPendingGroupAddressed: _addressed,
       notePairingRequest, ...routerDeps
     } = deps;
+    this.retry = new BotRetry({
+      ...this.retryTiming(),
+      connect: () => this.sync(true),
+      isUp: () => this.isRunning(),
+    });
     const output = this.output();
     const ownerCommands = this.ownerCommands();
     this.router = new BotChatRouter<E>({
@@ -119,8 +130,17 @@ export abstract class SocketBotRuntime<E extends BotChatEvent> {
    * default; LINE PC also posts it into the owner's own chat.
    */
   protected onPairingRequestTold(_user: BotPairingProfileInput, _group?: { title: string }): void {}
-  /** Connects with these secrets; resolves with the bot's account once it is ready to receive. */
-  protected abstract connect(secrets: Record<string, string>): Promise<SocketBotAccountInfo>;
+  /** How often a connection that failed is tried again. Called once, from this constructor. */
+  protected retryTiming(): BotRetryTiming {
+    return {};
+  }
+
+  /**
+   * Connects with these secrets; resolves with the bot's account once it is ready to receive. A
+   * `BotConnectError` says why in the user's words, and whether trying again is any use; any other
+   * error is shown as the platform being out of reach. `automatic` = a retry nobody asked for.
+   */
+  protected abstract connect(secrets: Record<string, string>, automatic: boolean): Promise<SocketBotAccountInfo>;
   protected abstract disconnect(): Promise<void>;
   /** A flow's message to a chat id as the bot step names it: a paired person's id (their DM) or a group's. */
   abstract sendToChat(chatId: string, message: SocketBotOutgoing): Promise<void>;
@@ -139,11 +159,24 @@ export abstract class SocketBotRuntime<E extends BotChatEvent> {
     return this.status === 'running';
   }
 
+  /** A flow's message (`sendToChat`); a bot that is down but retrying gets its attempt first. */
+  async sendWhenReady(chatId: string, message: SocketBotOutgoing): Promise<void> {
+    await this.retry.ready();
+    await this.sendToChat(chatId, message);
+  }
+
   async syncWithConfig(): Promise<void> {
-    await this.lock.runExclusive(async () => {
+    await this.sync(false);
+  }
+
+  /** `automatic` = a retry on its own: the status stays "reconnecting" until it changes. */
+  private sync(automatic: boolean): Promise<void> {
+    return this.retry.track(this.lock.runExclusive(async () => {
       const secrets = this.deps.getSecrets();
       const complete = Object.values(secrets).every((value) => value.trim());
       if (!this.deps.getEnabled() || !complete) {
+        this.retry.stop();
+        this.loggedFailure = '';
         await this.stopInternal();
         this.errorMessage = this.deps.getEnabled() && !complete ? t(this.deps.getStrings(), 'bot.socket.credentialsRequired') : '';
         this.setStatus('idle');
@@ -152,28 +185,35 @@ export abstract class SocketBotRuntime<E extends BotChatEvent> {
       const fingerprint = JSON.stringify(secrets);
       if (this.status === 'running' && this.currentSecrets === fingerprint) return;
       await this.stopInternal();
-      this.errorMessage = '';
-      this.setStatus('starting');
+      if (!automatic) {
+        this.errorMessage = '';
+        this.setStatus('starting');
+      }
       try {
-        this.account = await this.connect(secrets);
+        this.account = await this.connect(secrets, automatic);
         this.currentSecrets = fingerprint;
+        this.errorMessage = '';
+        this.loggedFailure = '';
+        this.retry.connected();
         this.setStatus('running');
         this.deps.onLog(`[${this.platform}] connected as ${this.account.name} (${this.account.id})`);
       } catch (err: unknown) {
         await this.disconnect().catch(() => undefined);
-        this.fail(err instanceof Error ? err.message : String(err));
+        this.wentDown(err);
       }
-    });
+    }));
   }
 
-  /** Reconnects with the same settings (the settings page's retry after an error). */
+  /** Connects again now with the same settings (the settings page's button). */
   async reconnect(): Promise<void> {
     this.currentSecrets = '';
-    await this.syncWithConfig();
+    this.retry.stop();
+    await this.sync(false);
   }
 
   async shutdown(): Promise<void> {
     await this.lock.runExclusive(async () => {
+      this.retry.stop();
       await this.stopInternal();
       this.setStatus('idle');
     });
@@ -181,10 +221,24 @@ export abstract class SocketBotRuntime<E extends BotChatEvent> {
 
   /** The connection is gone for good (a token Discord or Slack refuses): shown until the settings change. */
   protected fail(message: string): void {
+    this.wentDown(new BotConnectError(message, { fatal: true }));
+  }
+
+  private wentDown(err: unknown): void {
+    const fatal = isFatalConnectError(err);
+    const detail = getErrorMessage(err);
+    if (this.loggedFailure !== detail) this.deps.onLog(`[${this.platform}] ${detail}${fatal ? '' : ' — trying again'}`);
+    this.loggedFailure = detail;
     this.currentSecrets = '';
+    if (fatal) this.retry.stop();
+    else this.retry.failed();
+    const message = err instanceof BotConnectError
+      ? err.message
+      : t(this.deps.getStrings(), 'bot.runtime.unreachable', { platform: BOT_PLATFORM_NAMES[this.platform] });
+    const status = fatal ? 'error' : 'reconnecting';
+    if (this.status === status && this.errorMessage === message) return;
     this.errorMessage = message;
-    this.deps.onLog(`[${this.platform}] ${message}`);
-    this.setStatus('error');
+    this.setStatus(status);
   }
 
   private async stopInternal(): Promise<void> {

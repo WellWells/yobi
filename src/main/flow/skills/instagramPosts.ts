@@ -1,7 +1,7 @@
 import {
-  instagramHighlightLink, instagramMediaId, instagramPostLink, instagramStoriesLink, instagramStoryLink, type InstagramRef,
+  instagramHighlightLink, instagramMediaId, instagramPostLink, instagramStoriesLink, instagramStoryLink, parseInstagramUrl, type InstagramRef,
 } from '../../../shared/instagramLinks';
-import { arr, num, obj, str, type Json } from './jsonPick';
+import { arr, findJson, num, obj, str, type Json } from './jsonPick';
 import { idOf, mediaItem, ownMedia, queryData, readPrefetchedQueries } from './metaMedia';
 import { audienceFromFlag, type PostAudience } from './postAudience';
 import type { PostPicks, XMedia, XPost, XThread } from './xPosts';
@@ -149,9 +149,12 @@ export interface StoryReel {
   latestAt: number;
 }
 
-/** One reel of a `feed/reels_media/` answer — an account's stories or a highlight — by its key. */
-export function readStoryReel(body: unknown, key: string): StoryReel | null {
-  const reel = obj(obj(obj(body)?.reels)?.[key]);
+/** The key the stories viewer's GraphQL query answers under (`PolarisStoriesV3ReelPageStandaloneQuery`). */
+export const REELS_MEDIA_KEY = 'xdt_api__v1__feed__reels_media';
+
+/** One reel — an account's stories or a highlight — as Instagram describes it; null without its owner. */
+function reelOf(value: unknown): StoryReel | null {
+  const reel = obj(value);
   const user = obj(reel?.user);
   if (!reel || !user) return null;
   const items = arr(reel.items).map(obj).filter((m): m is Json => m !== undefined);
@@ -166,6 +169,68 @@ export function readStoryReel(body: unknown, key: string): StoryReel | null {
     }),
     latestAt: Math.max(0, ...items.map((m) => num(m.taken_at))) * 1_000,
   };
+}
+
+/**
+ * The story reels a signed-in stories page held or received (`signedInPage.ts`), wherever they
+ * sit: the viewer's GraphQL answer (`REELS_MEDIA_KEY`, its `reels_media` list) or the page's own
+ * `feed/reels_media/` call (`status: "ok"` with a `reels` map). null when the page got neither:
+ * nothing Yobi can read, never "no stories".
+ */
+export function storyReelsIn(values: readonly unknown[]): Json[] | null {
+  let answered = false;
+  const reels: Json[] = [];
+  const take = (list: readonly unknown[]): void => {
+    answered = true;
+    for (const reel of list) {
+      const node = obj(reel);
+      if (node) reels.push(node);
+    }
+  };
+  // Every match is collected; none ends the walk.
+  findJson(values, (node) => {
+    const graphql = obj(node[REELS_MEDIA_KEY]);
+    if (graphql) take(arr(graphql.reels_media));
+    const map = node.status === 'ok' ? obj(node.reels) : undefined;
+    if (map) take(Object.values(map));
+    return false;
+  });
+  return answered ? reels : null;
+}
+
+/** Which reel a stories page is read for: a highlight by its key (`highlight:<id>`), an account by its name. */
+export type StoryReelWant = { key: string } | { author: string };
+
+export interface StoryPageRead {
+  /** The page received stories at all (`storyReelsIn`). */
+  answered: boolean;
+  /** The reel wanted; null when the answer leaves it out (nothing up, or gone). */
+  reel: StoryReel | null;
+}
+
+/**
+ * Whether a stories page sent the window to an account's profile, Instagram's way of saying there
+ * is nothing up. Any other landing (the sign-in page, a challenge, a suspended account) is not
+ * "no stories" but a read that failed.
+ */
+export function sentToProfile(landed: string | undefined): boolean {
+  return landed !== undefined && parseInstagramUrl(landed)?.kind === 'profile';
+}
+
+/**
+ * The reel a stories page was opened for, among what it held or received. The page may name the
+ * same reel more than once (a tray's copy carries fewer items): the copy with the most items wins.
+ */
+export function readStoryPage(values: readonly unknown[], want: StoryReelWant): StoryPageRead {
+  const reels = storyReelsIn(values);
+  const matches = (reel: Json): boolean => {
+    const id = idOf(reel.id);
+    if ('key' in want) return id === want.key;
+    return !id.startsWith('highlight:') && str(obj(reel.user)?.username).toLowerCase() === want.author.toLowerCase();
+  };
+  const found = (reels ?? []).filter(matches).map(reelOf).filter((r): r is StoryReel => r !== null);
+  found.sort((a, b) => b.items.length - a.items.length);
+  return { answered: reels !== null, reel: found[0] ?? null };
 }
 
 /** The link that takes every item of the reel a link names: the account's stories, or the highlight. */

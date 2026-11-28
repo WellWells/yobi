@@ -1,8 +1,16 @@
 import { buildGeminiTitleScript } from './geminiTitleScript';
-import { INJECTED_READ_IMAGES_JS, readImagesCall } from './generatedImages';
+import { INJECTED_READ_IMAGES_JS, MAX_GENERATED_IMAGES, readImagesCall } from './generatedImages';
 
 /** A picture Gemini drew, inside the answer (temporary and normal chat). */
 export const GEMINI_GENERATED_IMAGE_SELECTOR = 'generated-image img';
+/**
+ * An animated GIF Gemini made (a GIF request answers with one in 30–40 s): a
+ * `generated-video` holding an `<img>` with a blob: URL, its own download and share controls beside
+ * it. The same holder can show a real video, so only a GIF read from it counts (`gifOnly`).
+ */
+export const GEMINI_GENERATED_GIF_SELECTOR = 'generated-video img';
+/** Every holder of a picture in an answer: its controls are not the answer's. */
+const PICTURE_HOLDER_SELECTOR = 'generated-image, generated-video';
 /** How long a drawn picture may take to finish loading once the turn is over. */
 const IMAGE_LOAD_MS = 30_000;
 
@@ -97,9 +105,11 @@ export const INJECTED_GEMINI_WAIT_AND_READ_JS = `async function geminiWaitAndRea
   var STUCK_MS = opts.stuckMs === undefined ? 60000 : opts.stuckMs;
   var BOUNCE_MS = opts.bounceMs === undefined ? 3000 : opts.bounceMs;
   var POLL_MS = opts.pollMs === undefined ? 400 : opts.pollMs;
+  var REVEAL_STALL_MS = opts.revealStallMs === undefined ? 3000 : opts.revealStallMs;
   var WANT_TITLE = !!opts.wantTitle;
   var RESP_BASELINE = opts.responseBaseline === undefined ? 0 : opts.responseBaseline;
   var IMAGE_LOAD_MS = opts.imageLoadMs === undefined ? ${IMAGE_LOAD_MS} : opts.imageLoadMs;
+  var PICTURE_HOLDER_SEL = ${JSON.stringify(PICTURE_HOLDER_SELECTOR)};
   ${INJECTED_READ_IMAGES_JS}
   ${GEMINI_LIST_OUTLINE_FN}
 
@@ -108,14 +118,22 @@ export const INJECTED_GEMINI_WAIT_AND_READ_JS = `async function geminiWaitAndRea
     var all = root.querySelectorAll(copyBtnSel);
     var own = [];
     for (var i = 0; i < all.length; i++) {
-      if (!all[i].closest('generated-image')) own.push(all[i]);
+      if (!all[i].closest(PICTURE_HOLDER_SEL)) own.push(all[i]);
     }
     return own;
   }
-  // count: pictures in the answer; loaded: those fully decoded. A picture is the answer too.
+  // count: pictures in the answer; loaded: those fully decoded. A picture is the answer too. A
+  // video holder with no <img> plays a real video: not a picture, nothing to wait for.
+  function pictureHolders(root) {
+    var all = root ? root.querySelectorAll(PICTURE_HOLDER_SEL) : [];
+    var out = [];
+    for (var i = 0; i < all.length; i++) {
+      if (all[i].tagName !== 'GENERATED-VIDEO' || all[i].querySelector('img')) out.push(all[i]);
+    }
+    return out;
+  }
   function pictureState() {
-    var last = lastResponse();
-    var holders = last ? last.querySelectorAll('generated-image') : [];
+    var holders = pictureHolders(lastResponse());
     var loaded = 0;
     for (var i = 0; i < holders.length; i++) {
       var img = holders[i].querySelector('img');
@@ -138,7 +156,7 @@ export const INJECTED_GEMINI_WAIT_AND_READ_JS = `async function geminiWaitAndRea
       var md = last.querySelector('message-content .markdown, .markdown');
       if (md && (md.innerText || '').trim()) return (md.innerText || '').trim();
       // A picture's controls are not text: an answer that is only a picture has none.
-      if (last.querySelector('generated-image')) return '';
+      if (pictureHolders(last).length) return '';
       var mc = last.querySelector('message-content');
       if (mc && (mc.innerText || '').trim()) return (mc.innerText || '').trim();
       return '';
@@ -174,6 +192,12 @@ export const INJECTED_GEMINI_WAIT_AND_READ_JS = `async function geminiWaitAndRea
     var el = document.querySelector(${JSON.stringify(GEMINI_INPUT_SELECTOR)});
     return !!el && !!(el.innerText || '').trim();
   }
+  // Gemini reveals a streamed answer token by token: the rest of it already sits in the
+  // DOM as hidden \`span.pending\`, shown frame by frame. Text still hidden is not a finished answer.
+  function pendingTokens() {
+    var last = lastResponse();
+    return last ? last.querySelectorAll('span.pending') : [];
+  }
   function snackbarText() {
     var el = document.querySelector('.mdc-snackbar__label, simple-snack-bar, mat-snack-bar-container');
     return el ? (el.innerText || '').trim() : '';
@@ -185,9 +209,29 @@ export const INJECTED_GEMINI_WAIT_AND_READ_JS = `async function geminiWaitAndRea
   var stableSince = null;
   var sawAnswer = false;
   var bounceSince = null;
+  var lastPending = 0;
+  var revealStalledSince = null;
+  // Stopped waiting while the page still generates (stuck, idle past the limit): the text is the
+  // part of the answer shown so far.
+  var cut = false;
 
   while (true) {
     if (copyButtonReady()) break;
+    // The reveal runs on the page's frames, and a window that gets none (parked off screen) stops
+    // it at the first token: once nothing generates and the reveal has not moved for a while,
+    // the hidden rest is shown here, so it is read whole rather than as \`{"thought":\`.
+    var pending = pendingTokens();
+    if (pending.length > 0 && pending.length === lastPending && !isGenerating()) {
+      if (revealStalledSince === null) revealStalledSince = Date.now();
+      if (Date.now() - revealStalledSince >= REVEAL_STALL_MS) {
+        for (var p = 0; p < pending.length; p++) pending[p].classList.remove('pending');
+        pending = pendingTokens();
+        revealStalledSince = null;
+      }
+    } else {
+      revealStalledSince = null;
+    }
+    lastPending = pending.length;
     if (composerHasText()) {
       if (bounceSince === null) bounceSince = Date.now();
       if (Date.now() - bounceSince >= BOUNCE_MS) {
@@ -208,14 +252,15 @@ export const INJECTED_GEMINI_WAIT_AND_READ_JS = `async function geminiWaitAndRea
       stableSince = null;
     } else if (isGenerating() && !turnComplete() && Date.now() - lastChangeAt < STUCK_MS) {
       stableSince = null;
-    } else if ((text.length > 0 || picturesReady(pics)) && (pics.count === 0 || picturesReady(pics)) && !composerHasText()) {
+    } else if ((text.length > 0 || picturesReady(pics)) && (pics.count === 0 || picturesReady(pics)) && !composerHasText()
+        && pending.length === 0) {
       if (stableSince === null) stableSince = Date.now();
-      if (Date.now() - stableSince >= STABLE_MS) break;
+      if (Date.now() - stableSince >= STABLE_MS) { cut = isGenerating() && !turnComplete(); break; }
     } else {
       stableSince = null;
     }
     if (lastChangeAt !== null && Date.now() - lastChangeAt > IDLE_LIMIT) {
-      if (sawAnswer && (lastLen > 0 || pics.loaded > 0)) break;
+      if (sawAnswer && (lastLen > 0 || pics.loaded > 0)) { cut = isGenerating() && !turnComplete(); break; }
       // Still generating with no visible text is a slow answer, not a sign-in wall.
       if (isGenerating()) {
         throw new Error('Gemini is still generating but produced no visible answer before the response timeout');
@@ -254,11 +299,14 @@ export const INJECTED_GEMINI_WAIT_AND_READ_JS = `async function geminiWaitAndRea
   // Read after the text: the pictures are decoded by now, or given a little longer.
   var images = [];
   var answer = lastResponse();
-  if (answer && answer.querySelector('generated-image')) {
+  if (answer && pictureHolders(answer).length) {
     var loadDeadline = Date.now() + IMAGE_LOAD_MS;
     while (!picturesReady(pictureState()) && Date.now() < loadDeadline) await sleep(300);
     images = await ${readImagesCall(`answer.querySelectorAll(${JSON.stringify(GEMINI_GENERATED_IMAGE_SELECTOR)})`)};
+    // A GIF only from its recorded blob or a fetch: through a canvas it would be its first frame.
+    var gifs = await ${readImagesCall(`answer.querySelectorAll(${JSON.stringify(GEMINI_GENERATED_GIF_SELECTOR)})`, { gifOnly: true, maxCountExpression: `${MAX_GENERATED_IMAGES} - images.length` })};
+    images = images.concat(gifs);
   }
   if (!response && images.length === 0) throw new Error('Gemini answer element present but its text was empty');
-  return { response: response, title: title, images: images, listOutline: listOutline };
+  return { response: response, title: title, images: images, listOutline: listOutline, cut: cut };
 }`;

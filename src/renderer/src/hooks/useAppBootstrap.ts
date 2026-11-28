@@ -190,4 +190,7 @@ export function useAppBootstrap() {
     const nextView = NAV_ORDER[digit - 1];
     if (nextView) setView(nextView);
   });
+
+  // Ctrl/⌘+, opens Settings, as in every app beside it; on the page it was last on.
+  useShortcutAction('nav.openSettings', () => setView('settings'));
 }

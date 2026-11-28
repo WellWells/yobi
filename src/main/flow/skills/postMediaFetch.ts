@@ -11,8 +11,9 @@ import { ensureFaststart } from '../../downloader/faststart';
 import { fetchLimitFor } from '../../downloader/fetchLimits';
 import { FlowUserError } from '../userError';
 import { downloadsFolder } from './fileOps';
+import { mediaHeaders } from './mediaReferer';
 import { POST_READ_TTL_MS, postFileStem, siteName } from './postReader';
-import { diskFullError, fetchPostStream } from './postStream';
+import { diskFullError, fetchPostStream, PostOverLimitError } from './postStream';
 import type { XMedia, XPost, XVideoVariant } from './xPosts';
 
 /*
@@ -93,7 +94,7 @@ export async function downloadTo(
   try {
     const res = await fetch(url, {
       redirect: 'error',
-      ...(headers ? { headers } : {}),
+      ...mediaHeaders(url, headers),
       signal: AbortSignal.any([stall.signal, ...(signal ? [signal] : [])]),
     });
     if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
@@ -103,7 +104,7 @@ export async function downloadTo(
       done += chunk.length;
       if (limit && done > limit.bytes) {
         if (limit.disk || limitBytes === null) throw diskFullError(new URL(url).hostname, `${done} bytes, over the ${limit.bytes} the disk can take`);
-        throw new Error(`over ${formatMegabytes(limitBytes)}`);
+        throw new PostOverLimitError(limitBytes);
       }
       if (!out.write(chunk)) await once(out, 'drain');
     }

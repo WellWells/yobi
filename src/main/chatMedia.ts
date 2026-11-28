@@ -94,7 +94,8 @@ export async function coverForChat(cover: ChatCover): Promise<string> {
     return '';
   }
   if (url.protocol !== 'https:' || !cover.host.test(url.hostname) || url.username || url.password) return '';
-  const ext = path.extname(url.pathname).toLowerCase() === '.webp' ? '.webp' : '.jpg';
+  const named = path.extname(url.pathname).toLowerCase();
+  const ext = named === '.webp' || named === '.png' ? named : '.jpg';
   const file = path.join(chatMediaDir(), `${cover.prefix}-${cover.id.replace(/[^\w-]/g, '')}${ext}`);
   if (await fs.stat(file).then((s) => s.isFile() && s.size > 0, () => false)) return file;
   try {

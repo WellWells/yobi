@@ -32,7 +32,7 @@ Flows run on your computer; AI answers usually come from an external service. **
 
 - **Chat and writing**: switch providers and models, rewrite a selected passage, translate an answer or a whole conversation, and export Markdown, PDF or images.
 - **Agent**: describe a task and let AI search, read data and call tools, including skills you install. See [Security & Privacy](#security--privacy) for what needs approval.
-- **Flows**: 63 kinds of step, chained with `{{variables}}`. Add steps from a menu, or describe the task and let AI build a flow you can edit.
+- **Flows**: 64 kinds of step, chained with `{{variables}}`. Add steps from a menu, or describe the task and let AI build a flow you can edit.
 - **Connectors**: use LINE on this PC (Windows), Thunderbird, mail, calendars, Notion, GitHub and other MCP services.
 - **Links and media**: read articles and posts, analyze comments or Google Maps reviews, download supported videos, MP3s and subtitles, or ask Gemini or ChatGPT to make pictures.
 - **Taiwan services**: PTT, TRA, THSR, seven metro systems and uniform invoice prize checking.
@@ -108,7 +108,7 @@ Or describe it and AI builds the flow for you; every step stays editable:
 
 > *"Every weekday at 8am, summarize my RSS feed and send it to Telegram."*
 
-There are 34 templates to start from, run on a schedule, by a hotkey on selected text, when a file lands in a folder, or as a command in chat or to your bot.
+There are 37 templates to start from, run on a schedule, by a hotkey on selected text, when a file lands in a folder, when a LINE or Telegram chat gets a message, or as a command in chat or to your bot.
 
 **Steps:**
 
@@ -140,11 +140,11 @@ Edits take effect when you save. Enabled flows run on their triggers, and versio
 
 **Free Translate.** On by default. The agent can use Microsoft to translate text and subtitle files without a translation API key. Supported formats are SRT, VTT, SBV, ASS, SSA and LRC; subtitles keep their timing and are saved as a new file. Provide a file path on this computer: attaching a file does not pass it directly to this tool. Content goes to Microsoft, and translation does not consider surrounding lines, so treat it as a draft. The agent itself still uses your selected model's quota.
 
-**Page Reader.** On by default. Give the agent a link and it reads the text itself, without the menus and related stories: news, blogs, documentation, forums and posts on sites like Reddit, X and LinkedIn. Paste a link in chat or send it to a bot; a Google News link is followed to the article. Send a bot a link alone and a complete page comes straight back as its main text, with no model involved and an Analyze button under it; a link with words around it, or a page that reads incomplete, goes to the agent. Public pages only: what needs a sign-in (Zhihu, for one) stays shut, and subscriber articles give only their public opening.
+**Page Reader.** On by default. Give the agent a link and it reads the text itself, without the menus and related stories: news, blogs, documentation, forums and posts on sites like Reddit, X and LinkedIn. Paste a link in chat or send it to a bot; a Google News link is followed to the article. Send a bot a link alone and a complete page comes straight back as its main text, with no model involved and an Analyze button under it; a link with words around it, or a page that reads incomplete, goes to the agent. Public pages only: what needs a sign-in stays shut, and subscriber articles give only their public opening.
 
 **X (Twitter).** Search posts, see trends, read an account's latest posts and the replies to a post. Turn it on and sign in under **Settings → Connectors**; search and trends need the sign-in. Mention X or Twitter in a message and the agent looks there. Flows use **X Accounts**, **X Post & Replies** and **X Trends**. Signed out, you get each account's newest few posts and top replies, and no trends.
 
-**Instagram, Facebook, Threads and bilibili.** Each has a connector and sign-in entry for reading posts or video information. Access depends on the website and your account; Instagram and Facebook stories require sign-in, as do bilibili subtitles.
+**Instagram, Facebook, Threads, bilibili and Zhihu.** Each has a connector and sign-in entry for reading posts or video information. Access depends on the website and your account; Instagram and Facebook stories require sign-in, as do bilibili subtitles and the comments on Zhihu answers.
 
 **Taiwan.** PTT and Taiwan railways are enabled by default for Taiwan users. PTT finds boards, filters posts and reads text and replies. Taiwan railways provides TRA and THSR timetables and fares, plus routes, fares, next arrivals and operating status for seven metro systems, using the operators' websites.
 
@@ -208,7 +208,7 @@ Export skills as `.zip` files. A shared format does not make every skill work un
 
 Paste a supported link to show its content or download menu; add a question to send it to the agent. Turn automatic recognition on or off per site in **Settings → Links & downloads**. Defaults depend on interface language and region.
 
-- **Posts**: X, Threads, Instagram, Facebook, TikTok, Reddit and Weibo, plus PTT and Dcard for Taiwan users. Read text, get available media and analyze retrieved comments. Comments may be a sample; stories have no comment analysis.
+- **Posts**: X, Threads, Instagram, Facebook, TikTok, Reddit, Weibo, Truth Social, Bluesky, Mastodon, LinkedIn, Pinterest, Tumblr, Zhihu, Douban, 9GAG, 500px, Snapchat Spotlight, Odysee and OK.ru, plus PTT and Dcard for Taiwan users. Read text, get available media and analyze retrieved comments. Comments may be a sample; stories have no comment analysis.
 - **Video and audio**: YouTube, bilibili, Vimeo, SoundCloud and unencrypted `.m3u8` streams. Qualities, MP3, subtitles and analysis depend on the site and the individual item. SoundCloud is audio-focused. Downloads handle one item at a time; whole playlists and live streams are unsupported.
 - **Place reviews**: paste a Google Maps link for review analysis, or ask the agent to read Agoda hotel reviews. Results cover only the reviews it can retrieve.
 - **Pictures**: describe what to draw, optionally naming Gemini or ChatGPT; Gemini is the default. The agent can also ask a web provider to draw from information it found. BYOK does not generate pictures directly: an available web service and its quota are still needed.
@@ -313,7 +313,7 @@ A **Bot** trigger adds your own command, like `/my_cmd`, on every platform. Text
 
 ## Settings
 
-AI Models · AI Responses · Personal memory · Connectors · Skills · Bot Integrations · General · Appearance · Notifications · Links & downloads · Export · Keyboard shortcuts · Statistics · Backup & Restore.
+AI Models · AI Responses · Personal memory · Connectors · Skills · Agent permissions · Bot Integrations · General · Appearance · Notifications · Links & downloads · Export · Keyboard shortcuts · Statistics · Backup & Restore.
 
 **BYOK:** in **AI Models → Your Own API Keys (BYOK)**, click **Add key** and pick a provider (OpenAI, Anthropic, Google Gemini, OpenRouter, DeepSeek and more), or **OpenAI-compatible** for any other endpoint, including a local server. The key shows up in the chat model menu, in flow AI steps and as a bot command. **Key groups (rotation)** take turns across several keys and move on when one fails. Attachment support depends on the provider type; support for images does not imply support for PDFs or other documents.
 

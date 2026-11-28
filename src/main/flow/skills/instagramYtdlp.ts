@@ -4,7 +4,7 @@ import { getSiteAccountStatus } from '../../siteAccounts';
 import { createYtdlJobDir, removeYtdlJobDir } from '../../youtubeDownload';
 import { parseInstagramUrl, type InstagramRef } from '../../../shared/instagramLinks';
 import { siteLabel } from '../../../shared/linkSites/rows';
-import { readInstagramThread } from './instagramReader';
+import { readInstagramThread, resolveInstagramShare } from './instagramReader';
 import { arr, num, obj, str, type Json } from './jsonPick';
 import { cdnUrl, idOf } from './metaMedia';
 import type { XMedia, XPost, XThread } from './xPosts';
@@ -155,8 +155,10 @@ export async function readInstagramLink(
   signedIn = true,
   forOthers = false,
 ): Promise<XRead<XThread>> {
-  const ref = parseInstagramUrl(url);
-  if (!ref) return { status: 400, value: null };
+  const parsed = parseInstagramUrl(url);
+  if (!parsed) return { status: 400, value: null };
+  // A share link is read as the post it leads to, by yt-dlp too (it does not take `/share/`).
+  const ref = await resolveInstagramShare(parsed, signal);
   // Stories and a profile are not read for anyone but the owner: refused there, before any probe.
   // A profile is Yobi's own reader's alone: yt-dlp has no use for it.
   if (ref.kind !== 'post' && !signedIn) return readInstagramThread(ref.url, signal, comments, false);

@@ -2,6 +2,7 @@ import { BrowserWindow, session } from 'electron';
 import { Semaphore } from './flow/lanes';
 import { isBlockedHost } from './requestBlocklist';
 import { SILENT_WEB_PREFERENCES, muteWindow, hideBeforeMapping, parkWindowOffscreen } from './silentWindow';
+import { recordResponses, type RecordedResponse } from './sitePageRecorder';
 import { prepareSiteWindow } from './siteWindowIdentity';
 import { userAgentForUrl } from './userAgent';
 import { siteLabel } from '../shared/linkSites/rows';
@@ -9,7 +10,8 @@ import { bySite } from '../shared/siteConnectors';
 
 /*
  * A site's page read in a hidden window, for sites whose pages only answer a real browser
- * (bilibili, Dcard, Agoda's reviews, and Vimeo when Yobi's own request is turned away).
+ * (bilibili, Dcard, Agoda's reviews, Zhihu, Tumblr's replies, and Vimeo when Yobi's own request is
+ * turned away).
  *
  * Two partitions per site (one for a site Yobi has no sign-in for: Dcard, Vimeo), neither shared
  * with the AI worker. The reader's never holds a sign-in and is the only one yt-dlp gets cookies
@@ -36,6 +38,15 @@ interface SitePageSpec {
    * window does (`prepareSiteWindow`): for a site whose bot check reads the page's own script.
    */
   chromeIdentity?: boolean;
+  /** The page's own requests whose answers the read gets (`sitePageRecorder.ts`); with `chromeIdentity` only. */
+  records?(url: string): boolean;
+  /**
+   * Scripts run in the page's main frame as soon as it has a document, not once it has stopped
+   * loading. `webContents.executeJavaScript` holds every script until the page's last request has
+   * ended; Zhihu's server-rendered data is there at `dom-ready`, while its page goes on loading
+   * for many seconds more.
+   */
+  whileLoading?: boolean;
 }
 
 /** bilibili's DASH segments and the CDN hosts serving them. */
@@ -73,7 +84,32 @@ export function isDcardHeavyRequest({ url, resourceType }: SitePageRequest): boo
   return HEAVY_RESOURCES.has(resourceType) || (resourceType !== 'mainFrame' && isBlockedHost(host));
 }
 
-const SIGN_IN_PARTITIONS = bySite((row) => row.partition);
+/** A Zhihu page's pictures, video and fonts, and the shared trackers; never Zhihu's own script check (`static.zhihu.com`). */
+export function isZhihuHeavyRequest(request: SitePageRequest): boolean {
+  return !/^https:\/\/static\.zhihu\.com\//i.test(request.url) && isDcardHeavyRequest(request);
+}
+
+/** The comment lists a Zhihu page asks for itself. */
+export function isZhihuCommentList(url: string): boolean {
+  return /^https:\/\/www\.zhihu\.com\/api\/v4\/comment_v5\/\w+\/\d+\/root_comment\?/i.test(url);
+}
+
+/**
+ * What a Tumblr reader's page never needs: pictures, video and fonts, anything off Tumblr's own
+ * hosts (ads, trackers), and the script of its browser check (`/__challenge/`), which is not answered.
+ */
+export function isTumblrHeavyRequest(request: SitePageRequest): boolean {
+  if (isDcardHeavyRequest(request) || /^https:\/\/[^/]+\/__challenge\//i.test(request.url)) return true;
+  return request.resourceType !== 'mainFrame' && !/^https:\/\/(?:[\w-]+\.)*tumblr\.com\//i.test(request.url);
+}
+
+/** The reply lists a Tumblr page asks for itself. */
+export function isTumblrReplyList(url: string): boolean {
+  return /^https:\/\/www\.tumblr\.com\/api\/v2\/blog\/[^/?]+\/post\/\d+\/replies\?/i.test(url);
+}
+
+// Netflix is signed in to in the user's own browser (`netflix/netflixBrowser.ts`): no partition.
+const SIGN_IN_PARTITIONS = bySite((row) => ('partition' in row ? row.partition : ''));
 
 /*
  * Vimeo's reader keeps its cookies in memory only (nothing on disk, as TikTok's reader): a passed
@@ -92,6 +128,17 @@ const SITE_PAGES = {
   vimeo: { reader: 'vimeo-reader', blocks: ({ url }: SitePageRequest) => isVimeoMediaRequest(url), chromeIdentity: true },
   // In memory, as Vimeo's: the reviews need no sign-in and nothing of the read outlives the app.
   agoda: { reader: 'agoda-reader', blocks: isDcardHeavyRequest, chromeIdentity: true },
+  // Persistent: the cookie of the passed script check (`__zse_ck`) serves later reads and restarts.
+  zhihu: {
+    reader: 'persist:zhihu-reader',
+    account: SIGN_IN_PARTITIONS.zhihu,
+    blocks: isZhihuHeavyRequest,
+    chromeIdentity: true,
+    records: isZhihuCommentList,
+    whileLoading: true,
+  },
+  // In memory, as Vimeo's: a visitor's page, whose post needs no window; only its replies are listened for.
+  tumblr: { reader: 'tumblr-reader', blocks: isTumblrHeavyRequest, chromeIdentity: true, records: isTumblrReplyList },
 } as const satisfies Record<string, SitePageSpec>;
 
 export type SitePageSite = keyof typeof SITE_PAGES;
@@ -115,6 +162,8 @@ export const SITE_PAGE_TIMEOUT_MS = 50_000;
  */
 export const SITE_PAGE_READ_MS = 60_000;
 const POLL_MS = 200;
+/** Longer than any script a `whileLoading` read runs (Zhihu's in-page fetch gives up at 6 s). */
+const FRAME_SCRIPT_MS = 15_000;
 
 /** One slot per partition. */
 const gates = new Map<string, Semaphore>();
@@ -148,7 +197,8 @@ function stopped(signal: AbortSignal): unknown {
 }
 
 export class SitePageTimeout extends Error {
-  constructor(readonly site: SitePageSite, ms: number) {
+  /** `site` names the site in the log only (a reader's site, or one read in the user's browser). */
+  constructor(readonly site: string, ms: number) {
     super(`The ${site} page did not answer within ${ms / 1_000} s`);
     this.name = 'SitePageTimeout';
   }
@@ -170,13 +220,14 @@ export interface SitePage {
  * Opens `url` on the site's reader partition (never signed in) in a hidden, mapped, muted window
  * and hands the page to `read`; the window closes when `read` settles. One read per partition at
  * a time; waiting for the slot and reading both end on Stop, rejecting with the signal's reason,
- * and a read still going after `SITE_PAGE_READ_MS` rejects with `SitePageTimeout`.
+ * and a read still going after `SITE_PAGE_READ_MS` rejects with `SitePageTimeout`. `recorded` fills
+ * as the page receives what its site `records`; empty for a site that records nothing.
  */
 export function withSitePage<T>(
   site: SitePageSite,
   url: string,
   signal: AbortSignal | undefined,
-  read: (page: SitePage) => Promise<T>,
+  read: (page: SitePage, recorded: readonly RecordedResponse[]) => Promise<T>,
 ): Promise<T> {
   const { reader } = SITE_PAGES[site];
   return holdingPartition(reader, signal, () => openAndRead(site, reader, url, signal, read));
@@ -190,7 +241,7 @@ export function withAccountPage<T>(
   site: SitePageSite,
   url: string,
   signal: AbortSignal | undefined,
-  read: (page: SitePage) => Promise<T>,
+  read: (page: SitePage, recorded: readonly RecordedResponse[]) => Promise<T>,
 ): Promise<T> {
   const { account }: SitePageSpec = SITE_PAGES[site];
   if (!account) return Promise.reject(new Error(`${site} has no sign-in to read a page with`));
@@ -242,7 +293,7 @@ async function openAndRead<T>(
   partition: string,
   url: string,
   signal: AbortSignal | undefined,
-  read: (page: SitePage) => Promise<T>,
+  read: (page: SitePage, recorded: readonly RecordedResponse[]) => Promise<T>,
 ): Promise<T> {
   const ses = session.fromPartition(partition);
   installMediaFilter(site, partition, ses);
@@ -285,10 +336,33 @@ async function openAndRead<T>(
   signal?.addEventListener('abort', onAbort, { once: true });
   const deadline = setTimeout(() => end(new SitePageTimeout(site, SITE_PAGE_READ_MS)), SITE_PAGE_READ_MS);
 
+  const whileLoading = (SITE_PAGES[site] as SitePageSpec).whileLoading === true;
+  // A main-frame script left on a document the page navigated away from (a script check's own
+  // reload) never settles: each one is let go when the next document commits, or past
+  // FRAME_SCRIPT_MS, and the caller polls again.
+  const lostFrames = new Set<(err: Error) => void>();
+  win.webContents.on('did-navigate', () => {
+    for (const lose of lostFrames) lose(new Error(`The ${site} page moved on before the script answered`));
+    lostFrames.clear();
+  });
+  const inMainFrame = (code: string): Promise<unknown> => new Promise((resolve, reject) => {
+    const lose = (err: Error): void => {
+      clearTimeout(cap);
+      lostFrames.delete(lose);
+      reject(err);
+    };
+    const cap = setTimeout(() => lose(new Error(`The ${site} page's script did not answer within ${FRAME_SCRIPT_MS / 1_000} s`)), FRAME_SCRIPT_MS);
+    lostFrames.add(lose);
+    win.webContents.mainFrame.executeJavaScript(code, true).then(
+      (value) => { clearTimeout(cap); lostFrames.delete(lose); resolve(value); },
+      (err: unknown) => lose(err instanceof Error ? err : new Error(String(err))),
+    );
+  });
   const evaluate = async (code: string): Promise<unknown> => {
     signal?.throwIfAborted();
     if (win.isDestroyed()) throw new Error(`The ${site} page closed`);
-    return Promise.race([win.webContents.executeJavaScript(code, true), ended]);
+    const run = whileLoading ? inMainFrame(code) : win.webContents.executeJavaScript(code, true);
+    return Promise.race([run, ended]);
   };
   const waitFor = async (code: string, ms = SITE_PAGE_TIMEOUT_MS): Promise<unknown> => {
     const started = Date.now();
@@ -320,8 +394,10 @@ async function openAndRead<T>(
     win.showInactive();
     parkWindowOffscreen(win);
     if (identity) await Promise.race([prepareSiteWindow(win.webContents, siteLabel(site)), ended]);
+    const { records }: SitePageSpec = SITE_PAGES[site];
+    const recorded = records ? await Promise.race([recordResponses(win.webContents, records), ended]) : [];
     void win.loadURL(url).catch(() => {});
-    return await Promise.race([read({ evaluate, waitFor }), ended]);
+    return await Promise.race([read({ evaluate, waitFor }, recorded), ended]);
   } catch (err) {
     if (signal?.aborted) throw stopped(signal);
     throw err;

@@ -1,4 +1,4 @@
-import { isPipeTable, splitNotionBlocks, type NotionBlock } from './notionBlocks';
+import { inlineCodeBalance, isPipeTable, splitNotionBlocks, type NotionBlock } from './notionBlocks';
 
 /*
  * What a Notion document looks like on screen: its Notion-flavored Markdown turned into the
@@ -17,6 +17,7 @@ const TAG_ONLY_LINE_RE = /^\s*<\/?[a-z][a-z_-]*(?:\s[^>]*)?\/?>\s*$/i;
 const FENCE_RE = /^(`{3,}|~{3,})/;
 const INLINE_MARKER_RE = /^\s*<(?:link-preview|mention|date)(?=[\s/>])/;
 const CONTAINER_OPEN_RE = /^<([a-z][a-z0-9_-]*)(?=[\s>])[^\n]*>\s*$/;
+const LIST_ITEM_RE = /^(?:[-*+] |\d+[.)] )/;
 const MEDIA_TAGS = new Set(['image', 'pdf', 'file', 'audio', 'video', 'bookmark', 'embed']);
 /** Block tags Notion may also write on one line, title inside. */
 const ONE_LINE_BLOCK_TAGS = new Set(['toggle', 'quote', 'callout', 'p', 'h1', 'h2', 'h3', 'h4', 'li', 'todo', 'equation']);
@@ -251,6 +252,38 @@ function listChildren(children: readonly string[]): string[] {
   });
 }
 
+/**
+ * A list item's space-indented children (Notion's current format) shown as blocks of their own and
+ * put back under the item: a child is any block — a code block, a `<p>` written over three lines,
+ * an image, a nested list — and may sit after a blank line. Returned with the separator that goes
+ * after the item's first line.
+ */
+function spacedListChildren(children: readonly string[], labels: NotionDisplayLabels): string {
+  const indent = Math.min(...children.filter((child) => child.trim()).map((child) => /^ */.exec(child)?.[0].length ?? 0));
+  const pad = ' '.repeat(indent);
+  const shown = notionToDisplay(children.map((child) => child.slice(Math.min(indent, /^ */.exec(child)?.[0].length ?? 0))).join('\n'), labels);
+  if (!shown) return '';
+  const nested = shown.split('\n').map((child) => (child ? `${pad}${child}` : '')).join('\n');
+  // A container child (`<p>` … `</p>`) is a paragraph of its own; right under the item's line it
+  // would read as the same paragraph. A nested list, code or a hard-break line follows directly.
+  const firstChild = children.find((child) => child.trim())?.trim() ?? '';
+  return `${CONTAINER_OPEN_RE.test(firstChild) ? '\n\n' : '\n'}${nested}`;
+}
+
+/**
+ * A paragraph whose `<code>` span runs over several lines (code-styled text with line breaks): a
+ * paragraph that is all code shows as a code block, its lines kept; one with words around the span
+ * keeps the span inline (CommonMark reads a code span across lines).
+ */
+function multiLineCode(text: string): string {
+  const whole = /^<code>([\s\S]*)<\/code>$/.exec(text.trim());
+  if (!whole || /<\/?code>/.test(whole[1] ?? '')) return notionInline(text);
+  const code = (whole[1] ?? '').replace(/&(?:lt|gt|amp|quot|#39);/g, (entity) => ENTITIES[entity] ?? entity);
+  const longest = Math.max(2, ...[...code.matchAll(/`+/g)].map((run) => run[0].length));
+  const fence = '`'.repeat(longest + 1);
+  return `${fence}\n${code}\n${fence}`;
+}
+
 function convertTable(text: string): string {
   const rows = [...text.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/g)].map((row) =>
     [...(row[1] ?? '').matchAll(/<(t[dh])\b[^>]*>([\s\S]*?)<\/\1>/g)].map((cell) =>
@@ -366,8 +399,15 @@ function convertLineBlock(block: NotionBlock, labels: NotionDisplayLabels): stri
   // Inline markers (`<link-preview />`, `<mention />`, `<date />`) alone on a line are still text.
   if (children.length === 0 && TAG_ONLY_LINE_RE.test(head) && !INLINE_MARKER_RE.test(head)) return '';
 
+  if (children.length > 0 && !LIST_ITEM_RE.test(head) && block.text.split('\n').some((part) => inlineCodeBalance(part) > 0)) {
+    return multiLineCode(block.text);
+  }
   const line = notionInline(head);
   if (children.length === 0) return line;
+  // A list item that holds media is locked, but it is still a list item.
+  if (LIST_ITEM_RE.test(head) && children.every((child) => !child.trim() || child.startsWith(' '))) {
+    return `${line}${spacedListChildren(children, labels)}`;
+  }
   // A pipe table, or a paragraph that goes on after a hard line break: line by line.
   if (isPipeTable(block.text) || !children.every((child) => child.startsWith('\t'))) {
     if (block.kind === 'list') return [line, ...listChildren(children)].join('\n');

@@ -14,7 +14,7 @@ import type { MediaProbe, YtdlpDownloadResult } from './ytdlpInvoke';
 
 /*
  * One segmented download, start to finish, for a site that reads its own streams (a
- * `VideoSite.download`): the chosen video and audio plans fetched into the job folder, then one
+ * `VideoSite.download`): the chosen video and audio plans fetched into the job folder at the same time, then one
  * file made of them — an MP4 (`-c copy`, `+faststart`), an M4A, or an MP3 (`extractMp3`, with the
  * title, artist and cover a phone's player shows). The streams are deleted afterwards and nothing
  * is left on failure or Stop; the file is checked with ffprobe as a yt-dlp download is, and comes
@@ -138,8 +138,12 @@ export async function downloadStreams(request: StreamDownloadRequest, deps: Stre
   };
   // One budget for the whole download: the video, its separate sound and the cover count together.
   const budget = request.fetchLimit ? byteBudget(request.fetchLimit) : undefined;
+  // The video and its sound are fetched at the same time; one failing for good ends the other.
+  const sibling = new AbortController();
+  const callerSignal = request.request.signal;
   const options = {
     ...request.request, label: request.label, onBytes, retryDelayMs: deps.retryDelayMs,
+    signal: callerSignal ? AbortSignal.any([callerSignal, sibling.signal]) : sibling.signal,
     ...(request.concurrency ? { concurrency: request.concurrency } : {}),
     ...(budget ? { budget } : {}),
   };
@@ -147,14 +151,22 @@ export async function downloadStreams(request: StreamDownloadRequest, deps: Stre
   let output: string | null = null;
   try {
     const streams: { video?: string; audio?: string } = {};
-    for (const kind of ['video', 'audio'] as const) {
+    // The first failure is the one reported: the other stream then ends as an abort.
+    let firstFailure: { error: unknown } | null = null;
+    const fetches = (['video', 'audio'] as const).flatMap((kind) => {
       const plan = request[kind];
-      if (!plan) continue;
+      if (!plan) return [];
       const file = path.join(request.jobDir, `stream-${kind}`);
       scratch.push(file);
-      await fetchPlanToFile(plan, file, options);
-      streams[kind] = file;
-    }
+      return [fetchPlanToFile(plan, file, options).then(() => {
+        streams[kind] = file;
+      }, (err: unknown) => {
+        firstFailure ??= { error: err };
+        sibling.abort();
+      })];
+    });
+    await Promise.all(fetches);
+    if (firstFailure) throw (firstFailure as { error: unknown }).error;
     request.onPostprocess?.();
     scratch.push(path.join(request.jobDir, 'cover'));
     output = await makeFile(request, streams, deps, budget);

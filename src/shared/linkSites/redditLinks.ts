@@ -2,8 +2,9 @@
  * Reddit post links: `/r/<community>/comments/<id>[/<slug>[/<comment>]]`, the same under
  * `/user/<name>/` or `/u/<name>/`, `/comments/<id>`, `/gallery/<id>`, and the short `redd.it/<id>`;
  * on `www.`, `m.`, `old.`, `new.`, `np.`, `sh.` or bare `reddit.com`. The share links the app's
- * share button copies (`/r/<community>/s/<code>`) and a video's own `v.redd.it/<id>` are taken
- * as they are and resolved by the reader. Communities, profiles, searches and the like are not
+ * share button copies (`/r/<community>/s/<code>`) and a video's own `v.redd.it/<id>` (or the
+ * `www.reddit.com/video/<id>` it redirects to) are taken as they are and resolved by the reader;
+ * every `url` this returns parses back to the same link, since the reader parses it again. Communities, profiles, searches and the like are not
  * this row's: such a link reaches the agent like any other. A post is always read at
  * `redditPostUrl`, never at the address as written.
  */
@@ -23,6 +24,8 @@ const GALLERY_PATH = new RegExp(`^/gallery/(${ID})/?$`, 'i');
 const SHARE_PATH = new RegExp(`^/r/(${NAME})/s/(${CODE})/?$`);
 const SHORT_PATH = new RegExp(`^/(${ID})/?$`, 'i');
 const VIDEO_PATH = new RegExp(`^/(${VIDEO_ID})/?$`, 'i');
+/** Where v.redd.it redirects to: the address a video is resolved from, so it parses back to itself. */
+const VIDEO_PAGE_PATH = new RegExp(`^/video/(${VIDEO_ID})/?$`, 'i');
 
 export type RedditLink =
   /** One post; `url` is the address it is read at, `www.reddit.com/comments/<id>/`. */
@@ -42,6 +45,12 @@ export function redditPostUrl(id: string): string {
 
 function post(id: string): RedditLink {
   return { kind: 'post', id: id.toLowerCase(), author: '', url: redditPostUrl(id) };
+}
+
+/** A v.redd.it video, unresolved: its redirect is read at `www.reddit.com/video/<id>`. */
+function video(id: string): RedditLink {
+  const lower = id.toLowerCase();
+  return { kind: 'short', id: lower, author: '', url: `https://www.reddit.com/video/${lower}` };
 }
 
 /**
@@ -66,10 +75,12 @@ export function parseRedditUrl(raw: string): RedditLink | null {
     return id ? post(id) : null;
   }
   if (host === VIDEO_HOST) {
-    const id = VIDEO_PATH.exec(url.pathname)?.[1]?.toLowerCase();
-    return id ? { kind: 'short', id, author: '', url: `https://www.reddit.com/video/${id}` } : null;
+    const id = VIDEO_PATH.exec(url.pathname)?.[1];
+    return id ? video(id) : null;
   }
   if (!POST_HOSTS.has(host)) return null;
+  const videoId = VIDEO_PAGE_PATH.exec(url.pathname)?.[1];
+  if (videoId) return video(videoId);
   const share = SHARE_PATH.exec(url.pathname);
   if (share) return { kind: 'short', id: share[2], author: '', url: `https://www.reddit.com/r/${share[1]}/s/${share[2]}` };
   const id = COMMENTS_PATH.exec(url.pathname)?.[1] ?? GALLERY_PATH.exec(url.pathname)?.[1];

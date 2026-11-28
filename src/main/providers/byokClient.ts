@@ -1,4 +1,4 @@
-import { byokIdFromUrl, byokGroupIdFromUrl, byokTypeTakesImages, isByokGroupUrl } from '../../shared/types';
+import { byokIdFromUrl, byokGroupIdFromUrl, byokTypeTakesImages, isByokGroupUrl, resolveByokConcurrency } from '../../shared/types';
 import type { ByokGroup } from '../../shared/types';
 import { config } from '../config';
 import type { ByokInstance } from '../configTypes';
@@ -9,17 +9,26 @@ import { classifyFailure } from '../metricsNormalize';
 import { estimateTokens } from '../../shared/tokenEstimate';
 import { Semaphore } from '../flow/lanes';
 import {
-  BYOK_REQUEST_FAILED_PREFIX, ByokFailure, ByokRefusal, byokMessages, extractApiErrorDetail, refusalOf,
+  BYOK_REQUEST_FAILED_PREFIX, ByokFailure, ByokRefusal, ByokToolsUnsupported, cutReply, extractApiErrorDetail, refusalOf,
 } from './byokCore';
-import type { ByokChatStream, ByokPrompt, ByokStreamResult, ByokUsage } from './byokCore';
+import type {
+  ByokChatStream, ByokDialect, ByokNativeReply, ByokPrompt, ByokStreamResult, ByokToolCall, ByokToolSpec, ByokUsage,
+} from './byokCore';
 import { isAnthropicApiUrl, listAnthropicModels, streamAnthropicChat } from './byokAnthropic';
 import { cacheHintsFor, hasCacheHints } from './byokCacheHints';
 import type { CacheHintOptions } from './byokCacheHints';
+import { historyFor, isToolsUnsupported, markToolsUnsupported, refusesTools } from './byokToolHistory';
+import {
+  nativeInBody, openAiToolsParam, reasoningCollector, reasoningReply, toolCallCollector, wireMessages,
+} from './byokOpenAiTools';
 
 export {
-  BYOK_REFUSED_PREFIX, BYOK_REQUEST_FAILED_PREFIX, ByokFailure, ByokRefusal, refusalOf,
+  BYOK_REFUSED_PREFIX, BYOK_REQUEST_FAILED_PREFIX, ByokFailure, ByokRefusal, ByokToolsUnsupported, refusalOf,
 } from './byokCore';
-export type { ByokChatMessage, ByokImage, ByokPrompt, ByokUsage } from './byokCore';
+export type {
+  ByokChatMessage, ByokDialect, ByokImage, ByokNativeReply, ByokPrompt, ByokToolCall, ByokToolResult, ByokToolSpec,
+  ByokUsage,
+} from './byokCore';
 
 export const BYOK_INSTANCE_MISSING_ERROR = 'BYOK provider not found — the instance may have been deleted';
 export const BYOK_GROUP_MISSING_ERROR = 'BYOK group not found — it may have been deleted';
@@ -68,25 +77,6 @@ const IMAGE_TOKEN_ESTIMATE = 1_500;
 
 export const BYOK_NO_IMAGE_KEY_ERROR = 'BYOK group has no key that takes images';
 
-type WireContent = string | ({ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } })[];
-
-/** The OpenAI-compatible shape: a message with pictures becomes parts, pictures before the text. */
-function wireMessages(prompt: ByokPrompt): { role: string; content: WireContent }[] {
-  return byokMessages(prompt).map(({ role, content, images }) => {
-    if (!images?.length) return { role, content };
-    return {
-      role,
-      content: [
-        ...images.map((image) => ({
-          type: 'image_url' as const,
-          image_url: { url: `data:${image.mimeType};base64,${image.data}` },
-        })),
-        { type: 'text' as const, text: content },
-      ],
-    };
-  });
-}
-
 export function byokPromptImageCount(prompt: ByokPrompt): number {
   if (typeof prompt === 'string') return 0;
   return prompt.reduce((sum, message) => sum + (message.images?.length ?? 0), 0);
@@ -94,7 +84,16 @@ export function byokPromptImageCount(prompt: ByokPrompt): number {
 
 /** The text a request carries, for the token estimate an endpoint without usage reporting needs. */
 export function byokPromptText(prompt: ByokPrompt): string {
-  return typeof prompt === 'string' ? prompt : prompt.map((message) => message.content).join('\n\n');
+  if (typeof prompt === 'string') return prompt;
+  return prompt
+    .map((message) => [...(message.toolResults ?? []).map((result) => result.content), message.content].join('\n\n'))
+    .join('\n\n');
+}
+
+/** The text a reply carries, its calls' arguments included, for the same estimate. */
+function replyText(content: string, toolCalls: readonly ByokToolCall[] | undefined): string {
+  if (!toolCalls?.length) return content;
+  return [content, ...toolCalls.map((call) => JSON.stringify(call.input))].join('\n');
 }
 
 export function findByokInstanceByUrl(url: string): ByokInstance | null {
@@ -114,14 +113,23 @@ export function getByokLabel(url: string): string {
   return findByokInstanceByUrl(url)?.name ?? 'BYOK';
 }
 
+function instanceConcurrency(instance: ByokInstance): number {
+  return resolveByokConcurrency(instance.concurrency, instance.providerType);
+}
+
+/** How many requests the key or group behind `url` may run at once: the sum of its keys' counts. */
 export function byokConcurrencyCeiling(url: string): number {
-  if (!isByokGroupUrl(url)) return 1;
+  if (!isByokGroupUrl(url)) {
+    const instance = findByokInstanceByUrl(url);
+    return instance ? instanceConcurrency(instance) : 1;
+  }
   const group = findByokGroupByUrl(url);
   if (!group) return 1;
-  const usable = group.memberIds.filter(
-    (memberId) => config.byokInstances.some((instance) => instance.id === memberId),
-  ).length;
-  return Math.max(1, usable);
+  const total = group.memberIds.reduce((sum, memberId) => {
+    const member = config.byokInstances.find((instance) => instance.id === memberId);
+    return member ? sum + instanceConcurrency(member) : sum;
+  }, 0);
+  return Math.max(1, total);
 }
 
 function endpointForInstance(instance: ByokInstance): ByokEndpoint {
@@ -153,23 +161,33 @@ const groupRotation = new Map<string, number>();
 const keyCooldown = new Map<string, number>();
 
 /**
- * One request in flight per key, across the whole app: callers nest (concurrent `research` calls
- * each fan out). Keyed by instance, not group URL: a key in two groups is still one key to the
+ * At most the key's own count of requests in flight (`concurrency`, default by preset), across the
+ * whole app: callers nest (concurrent `research` calls each fan out), so the cap cannot live in any
+ * one caller. Keyed by instance, not group URL: a key in two groups is still one key to the
  * provider's rate limiter.
  */
-const keySlots = new Map<string, Semaphore>();
+const keySlots = new Map<string, { size: number; slot: Semaphore }>();
 
+function slotSizeFor(id: string): number {
+  const instance = config.byokInstances.find((entry) => entry.id === id);
+  return instance ? instanceConcurrency(instance) : 1;
+}
+
+/**
+ * The key's slot. A count changed in Settings takes effect for the next request: a new slot of the
+ * new size replaces the old one, and requests already holding or waiting on the old slot finish there.
+ */
 export function byokKeySlot(id: string): Semaphore {
-  let slot = keySlots.get(id);
-  if (!slot) {
-    slot = new Semaphore(1);
-    keySlots.set(id, slot);
-  }
+  const size = slotSizeFor(id);
+  const held = keySlots.get(id);
+  if (held?.size === size) return held.slot;
+  const slot = new Semaphore(size);
+  keySlots.set(id, { size, slot });
   return slot;
 }
 
 function isKeyBusy(id: string | undefined): boolean {
-  return id ? keySlots.get(id)?.busy === true : false;
+  return id ? keySlots.get(id)?.slot.busy === true : false;
 }
 
 /**
@@ -441,13 +459,49 @@ export function trailingStreamError(rawBody: string): ByokFailure | null {
   );
 }
 
-/** Reads an OpenAI-compatible `chat/completions` stream (`data:` chunks ending in `[DONE]`). */
-function openAiStream(): ByokChatStream {
+/** The `finish_reason` of a whole completion body, or ''. */
+function finishReasonInBody(bodyText: string): string {
+  try {
+    const reason = (JSON.parse(bodyText) as { choices?: { finish_reason?: unknown }[] })?.choices?.[0]?.finish_reason;
+    return typeof reason === 'string' ? reason : '';
+  } catch {
+    return '';
+  }
+}
+
+/** Finish reasons of a reply stopped by an output limit rather than by the model. */
+const CUT_FINISH_REASONS = new Set(['length', 'max_tokens', 'model_context_window_exceeded']);
+
+/**
+ * A finished reply with what it keeps for the echo (`native`: its calls, or reasoning to send
+ * back). Cut at an output limit with a call in it, the calls are dropped and the reply is marked
+ * `cutToolCall`: the arguments may be cut yet still parse. Not a thrown error — the same request
+ * would be cut the same way on a retry or on the next key.
+ */
+function settledReply(
+  content: string,
+  usage: ByokUsage | null,
+  found: { toolCalls?: ByokToolCall[]; native: ByokNativeReply } | null,
+  finishReason: string,
+): ByokStreamResult {
+  if (!found) return { content, usage };
+  const toolCalls = found.toolCalls ?? [];
+  if (toolCalls.length > 0 && CUT_FINISH_REASONS.has(finishReason)) return cutReply(content, usage, toolCalls);
+  return { content, usage, ...(toolCalls.length > 0 ? { toolCalls } : {}), native: found.native };
+}
+
+/**
+ * Reads an OpenAI-compatible `chat/completions` stream (`data:` chunks ending in `[DONE]`). `model`
+ * labels the calls a reply makes, for the echo (`ByokNativeReply`).
+ */
+function openAiStream(model: string): ByokChatStream {
   let content = '';
   let finishReason = '';
   let refusalText = '';
   let usage: ByokUsage | null = null;
   let sawDone = false;
+  const tools = toolCallCollector();
+  const reasoning = reasoningCollector();
   return {
     consumeLine(rawLine) {
       const line = rawLine.trim();
@@ -459,7 +513,7 @@ function openAiStream(): ByokChatStream {
         return 'done';
       }
       let parsed: {
-        choices?: { delta?: { content?: unknown; refusal?: unknown }; finish_reason?: unknown }[];
+        choices?: { delta?: { content?: unknown; refusal?: unknown; tool_calls?: unknown }; finish_reason?: unknown }[];
         error?: { message?: unknown };
         usage?: unknown;
       };
@@ -474,13 +528,16 @@ function openAiStream(): ByokChatStream {
       const piece = choice?.delta?.content;
       if (typeof piece === 'string') content += piece;
       if (typeof choice?.delta?.refusal === 'string') refusalText += choice.delta.refusal;
+      tools.add(choice?.delta?.tool_calls);
+      reasoning.add(choice?.delta);
       if (typeof choice?.finish_reason === 'string') finishReason = choice.finish_reason;
       return undefined;
     },
     // A refusal wins over whatever text came first: a filter that stops a reply mid-stream leaves
     // a fragment that must not be handed on as the answer.
     finish(rawBody) {
-      const refused = refusalOf(finishReason, refusalText) ?? (content.trim() ? null : refusalInBody(rawBody));
+      const refused = refusalOf(finishReason, refusalText)
+        ?? (content.trim() || tools.started() ? null : refusalInBody(rawBody));
       if (refused) throw refused;
       // A stream that stopped without saying it was finished. Taken as the whole reply it is a
       // fragment that can still parse (a tool call with half an argument).
@@ -488,22 +545,35 @@ function openAiStream(): ByokChatStream {
         const trailing = trailingStreamError(rawBody);
         if (trailing) throw trailing;
       }
-      if (content.trim() && !sawDone && !finishReason) {
+      if ((content.trim() || tools.started()) && !sawDone && !finishReason) {
         sendLog(`⚠️ BYOK stream stopped mid-reply after ${content.length} characters; tail: ${rawBody.slice(-200).replace(/\s+/g, ' ')}`);
         throw new ByokFailure(`${BYOK_REQUEST_FAILED_PREFIX}the reply stopped before it finished`);
       }
-      return {
-        content: content.trim() || (extractCompletionContent(rawBody) ?? ''),
-        usage: usage ?? extractCompletionUsage(rawBody),
-      };
+      const text = content.trim() || (extractCompletionContent(rawBody) ?? '');
+      const fields = reasoning.fields();
+      const streamed = tools.started()
+        ? tools.calls(content.trim(), model, fields)
+        : (() => {
+          const native = reasoningReply(content.trim(), model, fields);
+          return native ? { native } : null;
+        })();
+      // A body that was not a stream at all still names its calls whole.
+      const found = streamed ?? (content.trim() ? null : nativeInBody(rawBody, model));
+      return settledReply(text, usage ?? extractCompletionUsage(rawBody), found, finishReason || finishReasonInBody(rawBody));
     },
+    // A call that had begun is never handed on in part: there is no partial, the cut is the error.
     partial() {
-      return { content: content.trim(), usage };
+      return { content: tools.started() ? '' : content.trim(), usage };
     },
     whole(bodyText) {
       const refused = refusalInBody(bodyText);
       if (refused) throw refused;
-      return { content: extractCompletionContent(bodyText) ?? '', usage: extractCompletionUsage(bodyText) };
+      return settledReply(
+        extractCompletionContent(bodyText) ?? '',
+        extractCompletionUsage(bodyText),
+        nativeInBody(bodyText, model),
+        finishReasonInBody(bodyText),
+      );
     },
   };
 }
@@ -573,7 +643,7 @@ async function streamByokChat(
         throw mapTransportError(err);
       }
       const whole = stream.whole(bodyText);
-      if (!whole.content) throw new Error(`${BYOK_REQUEST_FAILED_PREFIX}empty or malformed completion response`);
+      if (!whole.content && !whole.toolCalls?.length && !whole.cutToolCall) throw new Error(`${BYOK_REQUEST_FAILED_PREFIX}empty or malformed completion response`);
       return whole;
     }
 
@@ -588,7 +658,7 @@ async function streamByokChat(
         result = await reader.read();
       } catch (err: unknown) {
         const sofar = stream.partial();
-        if ((abortedByIdle || abortedByDeadline) && sofar.content) return sofar;
+        if ((abortedByIdle || abortedByDeadline) && sofar.content) return { ...sofar, truncated: true };
         throw mapTransportError(err);
       }
       if (result.done) break;
@@ -632,9 +702,14 @@ function logCacheHit(usage: ByokUsage): void {
 /**
  * `cachePrefix`: the prompt opens a conversation whose next request resends it (an `/agent`
  * transcript), so ask the provider to cache it. `conversationId`: that conversation's random id,
- * the cache-routing key some providers take (`byokCacheHints.ts`).
+ * the cache-routing key some providers take (`byokCacheHints.ts`). `tools`: functions the model may
+ * call natively; the same list on every request of a conversation (it heads the cached prefix).
  */
-export type ByokCallOptions = CacheHintOptions;
+export type ByokCallOptions = CacheHintOptions & { tools?: readonly ByokToolSpec[] };
+
+function offeredTools(options: ByokCallOptions): readonly ByokToolSpec[] | undefined {
+  return options.tools?.length ? options.tools : undefined;
+}
 
 /**
  * Endpoints that answered 400 to a request carrying cache hints but took it without them: the
@@ -650,12 +725,16 @@ function sendAnthropicChat(
   options: ByokCallOptions,
   signal?: AbortSignal,
 ): Promise<ByokStreamResult> {
+  const model = cfg.model ?? '';
+  const tools = offeredTools(options);
   return streamAnthropicChat({
     apiKey: cfg.apiKey,
     baseUrl: cfg.baseUrl,
-    model: cfg.model ?? '',
-    prompt,
+    model,
+    prompt: historyFor(prompt, 'anthropic', model, tools !== undefined),
     cachePrefix: options.cachePrefix === true,
+    ...(options.cacheHead ? { cacheHead: options.cacheHead } : {}),
+    ...(tools ? { tools } : {}),
     idleTimeoutMs,
     totalTimeoutMs: idleTimeoutMs * STREAM_TOTAL_TIMEOUT_FACTOR,
     signal,
@@ -672,6 +751,12 @@ async function sendOpenAiChat(
   signal?: AbortSignal,
 ): Promise<ByokStreamResult> {
   const url = buildCompletionsUrl(cfg.baseUrl);
+  const model = cfg.model ?? '';
+  const tools = offeredTools(options);
+  if (tools && isToolsUnsupported(url, cfg.model)) {
+    throw new ByokToolsUnsupported('it refused them earlier in this session');
+  }
+  const messages = wireMessages(historyFor(prompt, 'openai', model, tools !== undefined));
   const hints = cacheHintsFor(cfg.baseUrl, cfg.model, options);
   const send = async (includeUsage: boolean, includeHints: boolean): Promise<ByokStreamResult> =>
     streamByokChat(
@@ -685,14 +770,15 @@ async function sendOpenAiChat(
         },
         body: JSON.stringify({
           model: cfg.model,
-          messages: wireMessages(prompt),
+          messages,
+          ...(tools ? { tools: openAiToolsParam(tools) } : {}),
           stream: true,
           ...(includeUsage ? { stream_options: { include_usage: true } } : {}),
           ...(includeHints ? hints.body : {}),
         }),
       },
       idleTimeoutMs,
-      openAiStream(),
+      openAiStream(model),
       signal,
     );
 
@@ -701,31 +787,61 @@ async function sendOpenAiChat(
   // the original error.
   const wantUsage = !streamOptionsUnsupported.has(url);
   const wantHints = hasCacheHints(hints) && !cacheHintsUnsupported.has(url);
-  try {
-    return await send(wantUsage, wantHints);
-  } catch (err: unknown) {
-    if (signal?.aborted || !isBadRequestError(err)) throw err;
-    if (wantHints) {
-      try {
-        const result = await send(wantUsage, false);
-        cacheHintsUnsupported.add(url);
-        sendLog('⚠️ BYOK endpoint rejected the prompt-cache hints — sending without them');
-        return result;
-      } catch (retryErr: unknown) {
-        if (signal?.aborted || !isBadRequestError(retryErr)) throw err;
-      }
-    }
-    if (!wantUsage) throw err;
-    let result: ByokStreamResult;
+  const sendWithFallbacks = async (): Promise<ByokStreamResult> => {
     try {
-      result = await send(false, false);
-    } catch {
-      throw err;
+      return await send(wantUsage, wantHints);
+    } catch (err: unknown) {
+      // A 400 naming the tools is not an optional field to drop: the caller has to ask again
+      // without them, in its JSON-text form.
+      if (signal?.aborted || !isBadRequestError(err) || (tools && refusesTools(err))) throw err;
+      if (wantHints) {
+        try {
+          const result = await send(wantUsage, false);
+          cacheHintsUnsupported.add(url);
+          sendLog('⚠️ BYOK endpoint rejected the prompt-cache hints — sending without them');
+          return result;
+        } catch (retryErr: unknown) {
+          if (signal?.aborted || !isBadRequestError(retryErr)) throw err;
+        }
+      }
+      if (!wantUsage) throw err;
+      let result: ByokStreamResult;
+      try {
+        result = await send(false, false);
+      } catch {
+        throw err;
+      }
+      streamOptionsUnsupported.add(url);
+      sendLog('⚠️ BYOK endpoint rejected stream_options — token counts will be estimated for it');
+      return result;
     }
-    streamOptionsUnsupported.add(url);
-    sendLog('⚠️ BYOK endpoint rejected stream_options — token counts will be estimated for it');
-    return result;
+  };
+
+  try {
+    return await sendWithFallbacks();
+  } catch (err: unknown) {
+    if (!tools || signal?.aborted || !refusesTools(err)) throw err;
+    markToolsUnsupported(url, cfg.model);
+    sendLog(`⚠️ BYOK endpoint refused native tool calls for model "${model}" — it is asked in JSON text from now on`);
+    throw new ByokToolsUnsupported((err as Error).message.slice(BYOK_REQUEST_FAILED_PREFIX.length));
   }
+}
+
+/**
+ * One BYOK reply. `truncated`: cut by its idle or total deadline (`ByokStreamResult.truncated`).
+ * `toolCalls`/`native`: the native calls the reply made, when the request offered tools; then
+ * `response` is only the text written alongside them, and may be empty. `native` alone: a text
+ * reply carrying reasoning the endpoint wants back (`reasoningReply`).
+ */
+export interface ByokCompletion {
+  response: string;
+  title: string;
+  usage: ByokUsage | null;
+  truncated?: boolean;
+  toolCalls?: ByokToolCall[];
+  native?: ByokNativeReply;
+  /** Cut at an output limit inside this call: no calls are returned (`ByokStreamResult.cutToolCall`). */
+  cutToolCall?: string;
 }
 
 export async function callByokChat(
@@ -734,22 +850,32 @@ export async function callByokChat(
   idleTimeoutMs: number,
   signal?: AbortSignal,
   options: ByokCallOptions = {},
-): Promise<{ response: string; title: string; usage: ByokUsage | null }> {
+): Promise<ByokCompletion> {
   assertEndpoint(cfg, true);
   const result = isAnthropicApiUrl(cfg.baseUrl)
     ? await sendAnthropicChat(cfg, prompt, idleTimeoutMs, options, signal)
     : await sendOpenAiChat(cfg, prompt, idleTimeoutMs, options, signal);
 
-  if (!result.content) {
+  const toolCalls = result.toolCalls?.length ? result.toolCalls : undefined;
+  if (!result.content && !toolCalls && !result.cutToolCall) {
     throw new Error(`${BYOK_REQUEST_FAILED_PREFIX}empty or malformed completion response`);
   }
+  if (result.cutToolCall) sendLog(`⚠️ BYOK reply reached the output limit inside a "${result.cutToolCall}" call — its calls are not run`);
   if (result.usage) {
     meterReported(result.usage.input, result.usage.output);
     logCacheHit(result.usage);
   } else {
-    meterText(byokPromptText(prompt), result.content);
+    meterText(byokPromptText(prompt), replyText(result.content, toolCalls));
   }
-  return { response: result.content, title: '', usage: result.usage };
+  return {
+    response: result.content,
+    title: '',
+    usage: result.usage,
+    ...(result.truncated ? { truncated: true } : {}),
+    ...(toolCalls ? { toolCalls } : {}),
+    ...(result.native ? { native: result.native } : {}),
+    ...(result.cutToolCall ? { cutToolCall: result.cutToolCall } : {}),
+  };
 }
 
 export async function listByokModels(cfg: ByokEndpoint, timeoutMs: number): Promise<string[]> {
@@ -807,8 +933,9 @@ export async function runOnByokKeys<T extends { usage: ByokUsage | null }>(
           markKeyCooling(endpoint.id, err.retryAfterMs);
           noteKeyCooldown(endpoint.id);
         }
-        // The next key would be asked the same thing and decline it the same way.
-        if (err instanceof ByokRefusal) break;
+        // The next key would be asked the same thing and decline it the same way. A key that
+        // refuses tools sends the caller back to ask in JSON text, on whichever key comes next.
+        if (err instanceof ByokRefusal || err instanceof ByokToolsUnsupported) break;
         if (options.failOver && !options.failOver(err)) break;
         if (index < tryList.length - 1) {
           const detail = err instanceof Error ? err.message : String(err);
@@ -828,17 +955,47 @@ export async function runByokCompletion(
   timeoutMs: number,
   signal?: AbortSignal,
   options: ByokCallOptions = {},
-): Promise<{ response: string; title: string; usage: ByokUsage | null }> {
+): Promise<ByokCompletion> {
   const imageCount = byokPromptImageCount(prompt);
   return runOnByokKeys(targetUrl, (endpoint) => callByokChat(endpoint, prompt, timeoutMs, signal, options), {
     signal,
     estimate: (result) => ({
       input: estimateTokens(byokPromptText(prompt)) + imageCount * IMAGE_TOKEN_ESTIMATE,
-      output: estimateTokens(result.response),
+      output: estimateTokens(replyText(result.response, result.toolCalls)),
     }),
     // A group may mix keys: pictures go only to the ones that read them.
     ...(imageCount > 0
       ? { accept: (endpoint: ByokEndpoint) => endpoint.takesImages === true, noneAccepted: BYOK_NO_IMAGE_KEY_ERROR }
       : {}),
   });
+}
+
+/** Whether a BYOK target's run can use native tool calls, and in which wire format. */
+export type ByokNativeTools = { on: true; dialect: ByokDialect | 'mixed' } | { on: false; reason: string };
+
+/**
+ * Native tool calls for the key (or every key of the group) behind `targetUrl`: off when any of
+ * them refused tools earlier in this session (`ByokToolsUnsupported`), since a request may land
+ * on it. Anthropic keys always take them. Does not touch the group rotation.
+ */
+export function byokNativeTools(targetUrl: string): ByokNativeTools {
+  let instances: ByokInstance[];
+  try {
+    instances = byokInstancesForUrl(targetUrl);
+  } catch (err: unknown) {
+    return { on: false, reason: err instanceof Error ? err.message : String(err) };
+  }
+  const dialects = new Set<ByokDialect>();
+  for (const instance of instances) {
+    if (isAnthropicApiUrl(instance.baseUrl)) {
+      dialects.add('anthropic');
+      continue;
+    }
+    if (isToolsUnsupported(buildCompletionsUrl(instance.baseUrl), instance.model)) {
+      return { on: false, reason: `"${instance.name}" refused tool calls earlier in this session` };
+    }
+    dialects.add('openai');
+  }
+  if (dialects.size > 1) return { on: true, dialect: 'mixed' };
+  return { on: true, dialect: dialects.has('anthropic') ? 'anthropic' : 'openai' };
 }

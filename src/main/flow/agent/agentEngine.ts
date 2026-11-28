@@ -20,17 +20,20 @@ import {
 } from './agentTools';
 import type { AgentAction, AgentToolScope, AskGate, FinalAnswer } from './agentTools';
 import {
-  applyPlanUpdate, buildActionRepair, buildDeltaPrompt, buildFinishPrompt, buildHeldDelta, buildRepairPrompt,
-  buildTranscriptRepair, deltaRuleNotices, RECAP_HOOK, hasRecapSection, renderScratch,
+  applyPlanUpdate, buildActionRepair, buildDeltaParts, buildFinishPrompt, buildHeldDeltaParts, buildRepairPrompt,
+  buildTranscriptRepair, deltaRuleNotices, finishHooks, joinDelta, renderScratch,
   scratchRebuildCost,
   buildTurnPrompt, emptyPlan, historyThatFits, planComplete, scratchFitFor, SCRATCH_IN_PROMPT,
   SCRATCH_IN_PROMPT_MCP_CAPPED, SCRATCH_TOTAL_BUDGET,
   capGoalForProvider, CHANGE_RULES_EST, INSTRUCTION_EST, leanPromptFor, planStepCap, reestimateNotice,
-  selfAssessedStepCap, siteFileRules,
+  selfAssessedStepCap, siteFileRules, turnPromptHeadLength,
   chatSections, fitChatToProvider, fitLinkedPageToProvider, type ChatContext,
 } from './agentPrompts';
 import { NON_LATIN_LETTER } from './agentDoing';
-import { resetByokTranscript, transcriptChars } from './byokTranscript';
+import { awaitingCalls, resetByokTranscript, transcriptChars } from './byokTranscript';
+import { agentFunctionSpecs, heldFinishNotAccepted, nativeToolsFor, resultsForCalls } from './nativeFunctions';
+import { ByokToolsUnsupported } from '../../providers/byokCore';
+import type { ByokToolResult } from '../../providers/byokCore';
 import { measureFor, promptCapFor } from '../../chat/conversationContext';
 import type { AgentPlan, DeltaRuleState, HeldFinish, PromptFit, ScratchEntry, TurnPromptOptions } from './agentPrompts';
 import { COMPLETE, finishCompletion, synthesisCompletion } from './completion';
@@ -63,15 +66,16 @@ import { listAgentSkills } from '../../agentSkills/skillStore';
 import type { AgentSkillEntry } from '../../agentSkills/skillStore';
 import type { FlowRef } from '../flowEdit';
 import type { RecipientDirectory } from '../../../shared/botRecipients';
-import { runCall } from './agentCall';
+import { runCall, shellInterpreter, shellTrustContext } from './agentCall';
 import type { AgentConfirmRequest, CallContext, ShellConfirmRequest } from './agentCall';
+import { shellTrustFor } from './shellTrust';
 import type { TrustKey } from './shellTrust';
 import { createCitationPool, relinkCitations } from './agentCitations';
 import type { CitationSource } from '../../../shared/citations';
 import {
   CONNECTOR_CHANGE_NO_LONGER_ALLOWED, FLOW_SAVE_NO_LONGER_ALLOWED, SHELL_NO_LONGER_ALLOWED, connectorApprovalConfig,
   connectorApprovalOf, declinedConnectorObservation, declinedFlowObservation, declinedShellObservation, flowApprovalConfig,
-  isFlowApproval, isModelQuestion, isShellApproved, shellApprovalConfig, shellApprovalOf,
+  isFlowApproval, isModelQuestion, isShellAlwaysApproved, isShellApproved, shellApprovalConfig, shellApprovalOf,
 } from './shellApproval';
 import type { FlowHold, FlowSaveRequest } from './agentFlowShared';
 import { commitHeldFlow, isPendingFlow } from './agentFlowHold';
@@ -117,6 +121,9 @@ interface CallResult {
   research?: ResearchProgress;
   /** A shell command, change or held flow that did not run: it waits for the user's answer (`shellApproval`, `connectorApproval`, `flowApproval`). */
   deferred?: ShellConfirmRequest | McpConfirmRequest | FlowSaveRequest;
+  /** The call was a change, and whether it happened (`CallOutcome`). */
+  write?: boolean;
+  landed?: boolean;
   /** research: the cited answer alone, whether some of its searches were refused, whether it is in another language than the user's, and whether it cites no page (`CallOutcome`). */
   answer?: string;
   partial?: boolean;
@@ -330,8 +337,17 @@ export interface AgentRunOptions {
   stepBudget?: { initial: number; cap: number };
   totalBudgetMs?: number;
   onConfirm?: (request: AgentConfirmRequest) => Promise<boolean>;
-  /** The desktop user's always-allowed programs and actions (`CallContext.trustedShell`). */
+  /**
+   * The user's always-allowed programs and actions (`CallContext.trustedShell`). An unattended run
+   * reads it only when its shell questions are asked in the chat (`shellApproval`): with nobody to
+   * ask, it has no grants either.
+   */
   trustedShell?: () => readonly TrustKey[];
+  /**
+   * Adds what the user picked "always allow" for in a chat question (the owner's bot chat). Absent
+   * = that answer runs the command once and nothing is saved.
+   */
+  onShellAlwaysAllow?: (keys: readonly TrustKey[]) => void;
   /**
    * Fired whenever the run's step ceiling changes. Persist it: a resume re-enters `runAgent`
    * from scratch, and without the ceiling a run that self-assessed 30 steps and paused at
@@ -441,6 +457,8 @@ export interface AgentRunOptions {
   chatRecap?: boolean;
   /** The page the GOAL's link points at, read before the run. */
   linkedPage?: AgentLinkedPage;
+  /** Bot runs: connectors the GOAL names that the asker may not use here (`withheldConnectorsSection`). */
+  withheldConnectors?: readonly string[];
   /** Working copies of the Office files attached to the GOAL, by the names the tools read. */
   attachedFiles?: readonly string[];
   /**
@@ -474,8 +492,16 @@ export interface AgentRunOptions {
    * to `draw_image`'s scope: nothing is drawn, the picture is the operator's own; a helper never gets it.
    */
   keepPictures?: (files: readonly string[]) => Promise<void>;
+  /** Keeps lyrics outside the observations and history the model can read. */
+  keepDisplayText?: (text: string) => void;
   /** Keeps the files a built-in connector's call wrote (an edited spreadsheet) for the answer. */
   keepDocuments?: (files: readonly string[]) => Promise<void>;
+  /**
+   * The absolute paths that are the run's own (the request's attachments, the files it made). A
+   * run whose scope has no `file_read` (a bot account without the local grant) lets its connector
+   * calls read only these.
+   */
+  ownFiles?: () => readonly string[];
   /**
    * What `export_file` calls: renders an answer as a file and keeps it for the answer. Only used
    * when the scope offers `export_file` (`AgentToolScope.documents`); a helper never gets either.
@@ -744,7 +770,7 @@ export async function runAgent(
     ? ''
     : [options.answerPrefs, options.userMemory, options.recapRule]
       .map((block) => (block ?? '').trim()).filter(Boolean).join('\n');
-  const recapHook = hasRecapSection(userMemory);
+  const hooks = finishHooks(userMemory);
   // Capped once, here, so every budget computed below sees the length that will really be sent;
   // everything else competing for a capped prompt yields to the cap.
   const baseline = (over: { goal: string } & ChatContext): string => buildTurnPrompt({
@@ -769,6 +795,7 @@ export async function runAgent(
     ...(options.chatRecap ? { chatRecap: true } : {}),
     ...(options.linkedPage ? { linkedPage: options.linkedPage } : {}),
     ...(options.attachedFiles?.length ? { attachedFiles: options.attachedFiles } : {}),
+    ...(options.withheldConnectors?.length ? { withheldConnectors: options.withheldConnectors } : {}),
   }, fitted), fitted);
   const promptGoal = capGoalForProvider(providerUrl, trimmedGoal, baseline({ goal: '', ...chat }));
   const fileRoots = await getAgentFileRoots();
@@ -888,8 +915,8 @@ export async function runAgent(
   const evidenceReserve = (earlierActions ? earlierActions.length + EVIDENCE_HEADING_CHARS : 0)
     + (changeTools ? CHANGE_RULES_EST + RUNTIME_CONTEXT_MAX + EVIDENCE_HEADING_CHARS : 0)
     + (userMemory ? userMemory.length + 2 : 0)
-    // The recap reminder repeated where the finish shape is described, charged like its section.
-    + (recapHook ? RECAP_HOOK.length + 4 : 0)
+    // The recap and memory reminders repeated where the finish shape is described, charged like their sections.
+    + (hooks ? hooks.length + 4 : 0)
     + (siteRules.length > 0 ? measureFor(providerUrl)(siteRules.join('\n')) + 2 : 0)
     // In the provider's own unit: a recap of Chinese chat is three times its length in bytes.
     + measureFor(providerUrl)(chatSections(chat).join('\n'));
@@ -984,7 +1011,9 @@ export async function runAgent(
   const parseDecision = (allowAsk: AskGate, json: unknown): Validation<AgentDecision> => {
     const obj = json && typeof json === 'object' && !Array.isArray(json) ? json as Record<string, unknown> : null;
     if (batchGrammar && obj?.action === 'call_tools') {
-      return validateBatchAction(obj, { scope: toolScope, mcpIndex: mcpEnabled ? mcpIndex : null, delegateBatch });
+      return validateBatchAction(obj, {
+        scope: toolScope, mcpIndex: mcpEnabled ? mcpIndex : null, delegateBatch, ...(options.unattended ? { unattended: true } : {}),
+      });
     }
     if (mcpEnabled && obj?.action === 'call_mcp') return validateMcpAction(obj, mcpIndex);
     const checked = validateAgentAction(json, allowAsk, toolScope, [...deliverables.keys()], batchGrammar);
@@ -1082,8 +1111,9 @@ export async function runAgent(
    */
   const deliverables = new Map<number, string>();
   /**
-   * The step whose trace row a confirmation or a flow build reports on. Only calls that run alone
-   * can confirm or build — a batch holds reads — so one variable is enough.
+   * The step whose trace row a confirmation or a flow build reports on. A flow build runs alone,
+   * and a batch that holds a change runs its calls one at a time (`sequential`), so no two calls
+   * that can confirm or build are ever running at once — one variable is enough.
    */
   let activeStep = 0;
   let intent: GoalIntent | null = options.intent ?? null;
@@ -1154,6 +1184,7 @@ export async function runAgent(
         // key gets as long as the first; still never past what the run has left.
         totalBudgetMs: Math.max(MIN_TURN_BUDGET_MS, Math.min(remainingMs(), helperBudgetMs)),
         toolScope: baseScope,
+        ...(options.ownFiles ? { ownFiles: options.ownFiles } : {}),
         ...(scopedIds ? { mcpServerIds: scopedIds } : {}),
         ...(noConnectors ? { noConnectors } : {}),
         ...(allowedIds ? { allowedMcpServerIds: allowedIds } : {}),
@@ -1204,6 +1235,7 @@ export async function runAgent(
     }),
     ...(options.onFlowBuild ? { onBuild: options.onFlowBuild } : {}),
     ...(options.signal ? { signal: options.signal } : {}),
+    ...(officeServer ? { officeServer } : {}),
     ...(options.onSaveFlow ? { saveFlow: options.onSaveFlow } : {}),
     ...(options.onReplaceFlow ? { replaceFlow: options.onReplaceFlow } : {}),
     ...(options.listFlows ? { listFlows: options.listFlows } : {}),
@@ -1245,14 +1277,20 @@ export async function runAgent(
     unattended: options.unattended === true,
     askUser,
     ...(options.shellApproval ? { deferShell: options.shellApproval } : {}),
-    ...(options.trustedShell ? { trustedShell: options.trustedShell } : {}),
+    ...(options.trustedShell && (!options.unattended || options.shellApproval) ? { trustedShell: options.trustedShell } : {}),
     ...(options.connectorApproval ? { deferChanges: options.connectorApprovalServers ?? true } : {}),
     builtins: builtinCtx,
     fileRoots,
     workspaceDir,
     remainingMs,
     ...(options.keepPictures ? { keepPictures: options.keepPictures } : {}),
+    ...(options.keepDisplayText ? { keepDisplayText: options.keepDisplayText } : {}),
     ...(options.keepDocuments ? { keepDocuments: options.keepDocuments } : {}),
+    // The local grant is `file_read` in the run's scope: without it no connector reads this
+    // computer's files either, only the run's own, so a chat without the grant never gets one.
+    ...(baseScope.skills.includes('file_read') ? {} : { callAccess: () => ({ localFiles: false, ownFiles: options.ownFiles?.() ?? [] }) }),
+    // A chat that takes no file (a LINE official account) is the run without `documents`.
+    ...(baseScope.documents === true ? {} : { deliversFiles: false }),
     ...(officeServer ? { officeServer } : {}),
     ...(options.onTrace ? { onTrace: options.onTrace } : {}),
     ...(options.signal ? { signal: options.signal } : {}),
@@ -1285,10 +1323,17 @@ export async function runAgent(
    * A `finish` whose own `done` said the goal is not achieved, sent back once for another try while
    * steps remain. `pending` is true for the single turn that has to be told so; `steps` is the
    * scratch length at the hold, so a run that gathers nothing more delivers this answer as it was
-   * instead of paying a synthesis round trip to rewrite it from the same evidence.
+   * instead of paying a synthesis round trip to rewrite it from the same evidence. `progress` is
+   * `progressSteps` at the hold: a second hold needs new work since, not a step that failed or only
+   * looked something up.
    */
-  let heldFinish: { title: string; content: string; missing: string; steps: number; pending: boolean } | null = null;
+  let heldFinish: { title: string; content: string; missing: string; steps: number; progress: number; pending: boolean } | null = null;
   let holds = 0;
+  /**
+   * Steps that worked and were not a `tool_help` look-up: a look-up alone is not new work that
+   * earns a second hold.
+   */
+  let progressSteps = 0;
   /**
    * Turns in a row with no step that worked: a reply still unusable after its repairs, calls that
    * all failed or only looked something up, a held "not done". A run can go a broken batch,
@@ -1319,6 +1364,25 @@ export async function runAgent(
   const session = lean
     ? createProviderSession(undefined, true, await runImages(providerUrl, options))
     : createProviderSession(options.attachments);
+  /**
+   * Native tool calling (BYOK only, `nativeFunctions.ts`): the run acts through a fixed set of
+   * functions instead of writing its action as JSON text. Decided once per run and logged; the set
+   * is built once, from run-constant facts, so every request sends it byte-identical (it heads the
+   * cached prefix). An endpoint that refuses tools turns it off for the rest of the run, and the
+   * turn is asked again from a conversation rebuilt in JSON text (`ByokToolsUnsupported`).
+   */
+  const nativeSwitch = lean ? nativeToolsFor(providerUrl) : null;
+  let nativeMode = nativeSwitch?.on === true;
+  if (nativeSwitch) {
+    sendLog(nativeSwitch.on
+      ? `🔧 [Agent] native tool calling: ${nativeSwitch.dialect}`
+      : `🔧 [Agent] native tool calling: off (${nativeSwitch.reason})`);
+  }
+  const functionSpecs = nativeMode
+    ? agentFunctionSpecs({ mcp: mcpEnabled, ask: askable && !readOnly, deliver: toolScope.skills.some(isDeliverableSkill) })
+    : [];
+  /** The next turn starts its conversation over in JSON text: the endpoint refused the tools. */
+  let rebuildForEnvelope = false;
   /** The rules as of the previous turn, so a delta can say what changed (`deltaRuleNotices`). */
   let ruleState: DeltaRuleState | null = null;
   let budgetWarned = false;
@@ -1426,6 +1490,25 @@ export async function runAgent(
     });
   };
 
+  /**
+   * "Always allow" picked in the chat: the stored command is checked again now — the question kept
+   * only its words, and what the grant names (the resolved program) is read off this computer, not
+   * off the question. Who may still grant is read now too: without the hook (no longer the owner)
+   * or without trust, the answer runs the command once.
+   */
+  const grantAlwaysAllow = async (config: Record<string, string>): Promise<void> => {
+    if (!options.onShellAlwaysAllow || !callCtx.trustedShell) {
+      sendLog('🔒 [Agent] "always allow" was picked, but this chat may no longer grant it — running the command once');
+      return;
+    }
+    const trust = await shellTrustFor(config.command ?? '', shellInterpreter(config), shellTrustContext(callCtx));
+    if (!trust || trust.keys.length === 0) {
+      sendLog(`🔒 [Agent] "always allow" was picked, but ${trust?.oneTimeAction ? `"${trust.oneTimeAction}" is asked every time` : 'the command can no longer be vouched for'} — running it once`);
+      return;
+    }
+    options.onShellAlwaysAllow(trust.keys);
+  };
+
   const lastResumed = scratch[scratch.length - 1];
   const pendingShell = lastResumed?.observation ? shellApprovalOf(lastResumed) : null;
   const pendingChange = lastResumed?.observation ? connectorApprovalOf(lastResumed) : null;
@@ -1448,7 +1531,8 @@ export async function runAgent(
       });
     }
   } else if (lastResumed && pendingShell) {
-    if (!isShellApproved(lastResumed)) {
+    const always = isShellAlwaysApproved(lastResumed);
+    if (!always && !isShellApproved(lastResumed)) {
       sendLog('🔒 [Agent] the user did not approve the shell command');
       lastResumed.observation = declinedShellObservation(lastResumed.observation);
     } else if (!toolScope.skills.includes('shell')) {
@@ -1456,6 +1540,7 @@ export async function runAgent(
       lastResumed.observation = `${lastResumed.observation}\n${SHELL_NO_LONGER_ALLOWED}`;
     } else {
       const config = { command: pendingShell.command, ...(pendingShell.shell ? { shell: pendingShell.shell } : {}) };
+      if (always) await grantAlwaysAllow(config);
       await runApproved({ thought: '', action: 'call_tool', tool: 'shell', config }, options.shellApproval !== undefined);
     }
   } else if (lastResumed && pendingChange) {
@@ -1542,6 +1627,7 @@ export async function runAgent(
       doingLanguage: options.doingLanguage,
       siteRules,
       ...(options.knowledgeOnly ? { knowledgeOnly: options.knowledgeOnly } : {}),
+      ...(nativeMode ? { nativeTools: true } : {}),
     };
     const capAtBuild = promptCapFor(providerUrl);
     const buildTurn = (h: string): string => buildTurnPrompt({ ...turnOptions, history: h });
@@ -1562,7 +1648,8 @@ export async function runAgent(
       buildTurnPrompt({ ...turnOptions, scratch: [], history: turnHistory }),
       scratchCeiling,
     );
-    const basePrompt = buildTurnPrompt({ ...turnOptions, history: turnHistory, scratchFit });
+    const promptOptions = { ...turnOptions, history: turnHistory, scratchFit };
+    const basePrompt = buildTurnPrompt(promptOptions);
     const rulesNow: DeltaRuleState = {
       deliverable: [...deliverables.keys()],
       // Against what the delta carried, not the full prompt's slot: a browser delta holds a
@@ -1573,28 +1660,46 @@ export async function runAgent(
       // Latched once offered, so the notice is said the turn it opens and never again.
       reestimate: reestimateOffered ? reestimate || ruleState?.reestimate || 'offered' : '',
     };
-    const notices = ruleState ? deltaRuleNotices(rulesNow, ruleState) : [];
+    const notices = ruleState ? deltaRuleNotices(rulesNow, ruleState, nativeMode) : [];
     const ruleStateBefore: DeltaRuleState | null = ruleState;
     ruleState = rulesNow;
     // After a hold the live thread has already read the last observations — its reply to them was
     // the finish that was held — so it is sent the notice alone, not those observations again.
-    let sessionPrompt: string | undefined = held
-      ? buildHeldDelta(held, plan, writesAllFailed(writes), recapHook, notices)
+    const deltaParts = held
+      ? buildHeldDeltaParts(held, plan, writesAllFailed(writes), hooks, notices, nativeMode)
       : previous.length > 0
-        ? buildDeltaPrompt(previous, scratch.length, mustFinish, turnOptions.stalled, plan, writesAllFailed(writes), providerUrl, recapHook, notices)
+        ? buildDeltaParts(previous, scratch.length, mustFinish, turnOptions.stalled, plan, writesAllFailed(writes), providerUrl, hooks, notices, nativeMode)
         : undefined;
     const transcript = session.transcript;
+    // The last reply's native calls are answered one result each, in the model's order: each call
+    // became one step (a skipped batch item keeps its position), and a held finish is answered by
+    // the hold's notice. The rest of the delta is the message's text.
+    const awaiting = nativeMode && transcript ? awaitingCalls(transcript) : [];
+    // A finish held last turn whose hold is not said this turn (`mustFinish`): the delta's steps are
+    // the ones that finish already answered, so they are not its result. It is told "not accepted,
+    // finish now", and the delta goes as the text.
+    const heldUnsaid = !held && heldFinish?.pending === true && awaiting.length === 1 && awaiting[0].name === 'finish';
+    const callResults = deltaParts && awaiting.length > 0
+      ? heldUnsaid ? heldFinishNotAccepted(awaiting[0]) : resultsForCalls(awaiting, deltaParts)
+      : null;
+    // Calls that cannot be answered one to one are never sent unanswered: the conversation starts over.
+    const unanswerable = awaiting.length > 0 && callResults === null;
+    let toolResults: readonly ByokToolResult[] = callResults ?? [];
+    let sessionPrompt: string | undefined = deltaParts && (callResults && !heldUnsaid ? deltaParts.tail : joinDelta(deltaParts));
     // A BYOK conversation that would outgrow the budget is rebuilt into one full prompt: the
     // current rules, the newest steps whole and the older ones condensed — what a browser thread
-    // that was lost gets, and what keeps every request within today's largest one.
+    // that was lost gets, and what keeps every request within today's largest one. The rebuild is
+    // text only, so it also starts a fresh native call history.
     if (transcript && (transcript.messages.length === 0 || sessionPrompt === undefined || rebuildAfterStepDown
-      || transcriptChars(transcript, sessionPrompt) > byok.scratchTotal)) {
+      || rebuildForEnvelope || unanswerable || transcriptChars(transcript, sessionPrompt, toolResults) > byok.scratchTotal)) {
       rebuildAfterStepDown = false;
+      rebuildForEnvelope = false;
       if (transcript.messages.length > 0) {
         sendLog(`🗜️ [Agent] turn ${turn}: conversation rebuilt into one message — ${scratch.length} step(s), older ones condensed`);
       }
       resetByokTranscript(transcript, renderScratch(scratch, scratchSlots, scratchFit.budget, scratchFit.measure).length);
       sessionPrompt = undefined;
+      toolResults = [];
     }
     options.onProgress?.({ stage: 'thinking' });
     options.onTrace?.({ kind: 'thinking', turn: nextStep, provider: providerLabel });
@@ -1604,6 +1709,9 @@ export async function runAgent(
     try {
       decision = await askJson<AgentDecision>({
         basePrompt,
+        // The rules and catalog the next run opens with too, so a key that caches only at a marked
+        // boundary (Anthropic) reads them back instead of writing them again every run.
+        ...(transcript ? { basePromptHead: turnPromptHeadLength(basePrompt, promptOptions) } : {}),
         sessionPrompt,
         session,
         providerUrl,
@@ -1612,8 +1720,11 @@ export async function runAgent(
         validate: validateDecision(askGate),
         // Only a chat site makes files of its own; a BYOK endpoint keeps the generic rejection.
         noJsonError: isByokTargetUrl(providerUrl) ? undefined : siteMadeFileError,
+        // A written answer without the finish JSON is the answer (`proseFinish.ts`), on every tier.
+        implicitFinish: true,
         buildRepair: buildActionRepair({ ...turnOptions, history }, providerUrl),
-        transcriptRepair: buildTranscriptRepair,
+        transcriptRepair: (error) => buildTranscriptRepair(error, nativeMode),
+        ...(nativeMode ? { tools: functionSpecs, toolResults } : {}),
         onReject: (error, attempt, preview) => {
           sendLog(`↻ [Agent] turn ${turn}: response rejected (${error}) — asking again (${attempt}); reply: "${preview}"`);
           options.onTrace?.({ kind: 'stage', turn: nextStep, label: 'repairing' });
@@ -1621,6 +1732,16 @@ export async function runAgent(
         signal: options.signal,
       });
     } catch (err) {
+      // The endpoint does not take tool calls (remembered by the wire layer for this URL and model):
+      // the run goes on in JSON text, starting with this turn, from a conversation rebuilt in it.
+      if (nativeMode && err instanceof ByokToolsUnsupported) {
+        nativeMode = false;
+        rebuildForEnvelope = true;
+        ruleState = ruleStateBefore;
+        sendLog(`🔧 [Agent] turn ${turn}: native tool calling off — ${providerLabel} does not take tool calls; asking again in JSON text`);
+        turn--;
+        continue;
+      }
       // Refused for its size on a sized BYOK run: the same turn again, once, at today's sizes,
       // from a conversation rebuilt at them (the old one may be what did not fit).
       if (stepDownWindow(err, `turn ${turn}`)) {
@@ -1762,18 +1883,29 @@ export async function runAgent(
     }
 
     if (action.action === 'finish') {
+      if (action.implicit) {
+        // Prose cannot say "not done", so it is never held. A run that was held already said the
+        // goal is not done; prose after that does not take it back.
+        const content = action.content ?? '';
+        sendLog(`📝 [Agent] turn ${turn}: prose reply taken as the answer (${content.length} chars)`);
+        const completion = heldFinish !== null
+          ? finishCompletion(false, heldFinish.missing || undefined, mustFinish)
+          : finishCompletion(undefined, undefined, mustFinish);
+        return answered(action.title ?? '', content, turn, completion);
+      }
       // Held only while there is room to act on it: this turn plus at least one more that is not
       // the forced last one. Never for a helper — its parent judges the findings and is told below
-      // when they are incomplete. Once per run, and once more only after the run took a step since
-      // that hold: a "not done" with nothing new was said on purpose, one after new work may rest on
-      // a false premise (five good officecli calls, then "there is no officecli").
+      // when they are incomplete. Once per run, and once more only after a step since that hold
+      // worked and was not a `tool_help` look-up: a "not done" with nothing new was said on
+      // purpose, one after new work may rest on a false premise.
       const canHold = !readOnly && !mustFinish && maxTurns - turn >= 2
-        && (heldFinish === null || (holds < MAX_HOLDS_PER_RUN && scratch.length > heldFinish.steps));
+        && (heldFinish === null || (holds < MAX_HOLDS_PER_RUN && progressSteps > heldFinish.progress));
       // A hold is a turn with no step taken: counted, and none once the run has stopped moving.
       if (action.done === false && canHold && !noProgress(turn, mustFinish, 'the finish said not done')) {
         holds += 1;
         heldFinish = {
-          title: action.title ?? '', content: action.content ?? '', missing: action.missing ?? '', steps: scratch.length, pending: true,
+          title: action.title ?? '', content: action.content ?? '', missing: action.missing ?? '',
+          steps: scratch.length, progress: progressSteps, pending: true,
         };
         sendLog(`⏸️ [Agent] turn ${turn}: finish held — the model says the goal is not done${action.missing ? ` (${action.missing})` : ''}`);
         // No detail: `missing` is often absent, and the row must read whole without it. What is
@@ -1812,10 +1944,20 @@ export async function runAgent(
     }
     const isSkipped = (item: BatchCall | SkippedCall): item is SkippedCall => !('action' in item);
     const batched = items.length > 1;
+    // A batch with a change runs one call at a time, in the model's order (`BatchAction.sequential`).
+    const sequential = batched && action.action === 'call_tools' && action.sequential === true;
+    const changeCalls = new Set<BatchCall>(action.action === 'call_tools' && action.changes
+      ? action.calls.filter((_call, index) => action.changes?.[index] === true)
+      : []);
     const firstStep = scratch.length + 1;
+    /**
+     * A `tool_help` of this turn gave its step back: the turn is refunded once, however many there
+     * were — and only when the turn ran nothing else.
+     */
+    let helpRefund = false;
     if (batched) {
       const notRun = skipped.size > 0 ? ` (${skipped.size} not run)` : '';
-      sendLog(`🧺 [Agent] turn ${turn}: ${calls.length} calls at once${notRun} — ${calls.map((call) => planCall(call, providerUrl, researchDepth()).label).join(', ')}`);
+      sendLog(`🧺 [Agent] turn ${turn}: ${calls.length} calls ${sequential ? 'in order' : 'at once'}${notRun} — ${calls.map((call) => planCall(call, providerUrl, researchDepth()).label).join(', ')}`);
     }
 
     /**
@@ -1823,15 +1965,15 @@ export async function runAgent(
      * never executed — no tool call, no repeat-guard entry, no write. Its row and its observation
      * read like any failed call's, so the model sees which call failed and why.
      */
-    const skipCall = (item: SkippedCall, step: number): CallResult => {
+    const skipCall = (item: SkippedCall, step: number, config: Record<string, string> = {}): CallResult => {
       const thought = step === firstStep ? action.thought : '';
       const written = step === firstStep ? action.doing : undefined;
       const titled = written && !(options.rejectLatinDoing && !NON_LATIN_LETTER.test(written)) ? { doing: written } : {};
       const observation = `ERROR: ${item.error}`;
-      options.onTrace?.({ kind: 'tool', turn: step, tool: item.tool, config: {}, ...(thought ? { thought } : {}), ...titled });
+      options.onTrace?.({ kind: 'tool', turn: step, tool: item.tool, config, ...(thought ? { thought } : {}), ...titled });
       sendLog(`⏭️ [Agent] turn ${turn} · step ${step}: ${item.tool} not run — ${maskSecrets(item.error, true)}`);
       options.onTrace?.({ kind: 'observation', turn: step, tool: item.tool, status: 'error', preview: truncate(observation, 200) });
-      return { label: item.tool, config: {}, thought, ...titled, observation, status: 'error', startedAt: Date.now(), ms: 0 };
+      return { label: item.tool, config, thought, ...titled, observation, status: 'error', startedAt: Date.now(), ms: 0 };
     };
 
     /**
@@ -1881,9 +2023,11 @@ export async function runAgent(
         }
         helpCalls += 1;
         // Give the step back — but not on the last turn, where a look-up cannot be acted on
-        // anyway, so a free one would only buy the run a turn it did not earn.
+        // anyway, so a free one would only buy the run a turn it did not earn. The turn is given
+        // back once after the calls, however many look-ups it held (a batch of three is one turn),
+        // and not at all when another call ran beside them.
         if (!mustFinish) {
-          maxTurns += 1;
+          helpRefund = true;
           toolCalls -= 1;
         }
         const wanted = recordConfig.tool ?? '';
@@ -1907,7 +2051,7 @@ export async function runAgent(
         maxTurns += 1;
         toolCalls -= 1;
       }
-      if (!batched) activeStep = step;
+      if (!batched || sequential) activeStep = step;
       const outcome = await runCall(callCtx, call, recordConfig, step, signature);
       if (outcome.deferred) {
         // Nothing ran, so nothing is counted, and the repeat guard must not remember a call that
@@ -1934,6 +2078,7 @@ export async function runAgent(
       }
       return {
         ...settle(outcome.observation, outcome.status, outcome.research),
+        ...(outcome.write ? { write: true, landed: outcome.landed } : {}),
         ...(outcome.answer ? { answer: outcome.answer } : {}),
         ...(outcome.partial ? { partial: true } : {}),
         ...(outcome.foreign ? { foreign: true } : {}),
@@ -1945,25 +2090,106 @@ export async function runAgent(
     const resources = items.map((item, index) => (isSkipped(item) ? `skipped:${index}` : batchResource(item, mcpIndex)));
     const llmCalls = resources.filter((resource) => resource === 'llm').length;
     // Looked up only for a batch with model-backed calls: nothing else queues on the model.
-    const llmWidth = batched && llmCalls > 0 ? llmConcurrency(providerUrl, isDelegateOnly(calls)) : 1;
+    const llmWidth = batched && !sequential && llmCalls > 0 ? llmConcurrency(providerUrl, isDelegateOnly(calls)) : 1;
     helperBudgetMs = helperShareMs(remainingMs(), subtaskCapMs, llmCalls, llmWidth, MIN_TURN_BUDGET_MS);
-    const results = batched
-      ? await runScheduled(
-          resources,
-          (resource) => (resource === 'llm' ? llmWidth : 1),
-          (index) => {
-            const item = items[index];
-            return isSkipped(item) ? Promise.resolve(skipCall(item, firstStep + index)) : executeCall(item, firstStep + index);
-          },
-        )
-      : [await executeCall(calls[0], firstStep)];
+    /**
+     * A batch with a change, one call after another in the model's order: one confirmation at a
+     * time, and a read before a change is in the ledger when the gate checks it. A change that did
+     * not happen (failed, held back, declined) stops the changes after it — they often build on it
+     * (make the folder, then move the file into it), and a declined one must not be followed by the
+     * next dialog. The reads still run.
+     */
+    const runInOrder = async (): Promise<CallResult[]> => {
+      const done: CallResult[] = [];
+      let changeFailed = false;
+      for (const [index, item] of items.entries()) {
+        const step = firstStep + index;
+        if (isSkipped(item)) {
+          done.push(skipCall(item, step));
+          continue;
+        }
+        const change = changeCalls.has(item);
+        if (change && changeFailed) {
+          const { label, config } = planCall(item, providerUrl, researchDepth());
+          done.push(skipCall({ index, tool: label, error: 'not run: an earlier change in this batch did not succeed' }, step, config));
+          continue;
+        }
+        const result = await executeCall(item, step);
+        done.push(result);
+        if (result.deferred) break;
+        if (change && (result.status !== 'ok' || (result.write === true && result.landed !== true))) changeFailed = true;
+      }
+      return done;
+    };
+    const results = sequential
+      ? await runInOrder()
+      : batched
+        ? await runScheduled(
+            resources,
+            (resource) => (resource === 'llm' ? llmWidth : 1),
+            (index) => {
+              const item = items[index];
+              return isSkipped(item) ? Promise.resolve(skipCall(item, firstStep + index)) : executeCall(item, firstStep + index);
+            },
+          )
+        : [await executeCall(calls[0], firstStep)];
+    // Only a turn of nothing but look-ups is given back: a read or a change riding along did real
+    // work, and refunding its turn would let a run buy a working turn with every look-up.
+    if (helpRefund && calls.every((call) => call.action !== 'call_mcp' && isHelpTool(call.tool ?? ''))) maxTurns += 1;
 
-    // Only a lone call can be a shell command or a change (a batch holds reads), so only `results[0]`.
-    const deferred = results[0]?.deferred;
+    /**
+     * Files results in the order the model wrote the calls, whatever order they finished in: the
+     * step numbers it will name next turn, the checkpoint and the delta all have to agree.
+     */
+    const fileResults = (filed: readonly CallResult[]): void => {
+      filed.forEach((result, index) => {
+        const step = firstStep + index;
+        const stored = truncate(result.observation, observationLimit);
+        const forDelta = truncate(result.observation, deltaObservationLimit);
+        // Recorded BEFORE truncation, and only for a tool whose output is a finished answer. The
+        // step number matches the one `renderScratch` prints, which is what the model names.
+        // A research answer is kept without its SOURCES and fields lines: those are for the model.
+        // One in another language than the user's is not deliverable: `deliver` would hand it over as is.
+        if (result.status === 'ok' && isDeliverableSkill(result.label) && result.observation.trim() && !result.foreign) {
+          deliverables.set(step, result.answer ?? result.observation);
+        }
+        const answeredTool = result.status === 'ok' ? connectorToolCalled(result.label, result.config) : undefined;
+        if (answeredTool) workingTools.add(answeredTool);
+        scratch.push({
+          thought: result.thought,
+          tool: result.label,
+          config: result.config,
+          observation: stored,
+          ...(forDelta === stored ? {} : { deltaObservation: forDelta }),
+        });
+        const helped = helperSteps.get(step);
+        options.onTurn?.({
+          index: step,
+          turn,
+          thought: result.thought,
+          ...(result.doing ? { doing: result.doing } : {}),
+          ...(helped ? { helperSteps: helped } : {}),
+          tool: result.label,
+          config: result.config,
+          observation: stored,
+          status: result.status,
+          at: new Date(result.startedAt).toISOString(),
+          ...(index === 0 ? { modelMs } : {}),
+          toolMs: result.ms,
+          ...(result.research ? { research: result.research } : {}),
+        });
+      });
+    };
+
+    // Only the last call of a batch may ask (the validator puts it there), so the calls before it
+    // are filed first and the question is the run's last step — the one a resume reads.
+    const deferredAt = results.findIndex((result) => result.deferred !== undefined);
+    const deferredResult = deferredAt >= 0 ? results[deferredAt] : undefined;
+    const deferred = deferredResult?.deferred;
     const approval = deferred?.kind === 'shell'
       ? options.shellApproval && {
         text: options.shellApproval(deferred),
-        store: (text: ShellApprovalText) => shellApprovalConfig(text, { command: deferred.command, shell: results[0].config.shell ?? '' }),
+        store: (text: ShellApprovalText) => shellApprovalConfig(text, { command: deferred.command, shell: deferredResult?.config.shell ?? '' }),
         what: `a shell command (${deferred.interpreter})`,
       }
       : deferred?.kind === 'flowSave'
@@ -1981,21 +2207,22 @@ export async function runAgent(
           store: (text: ShellApprovalText) => connectorApprovalConfig(text, { serverId: deferred.serverId, name: deferred.toolName, arguments: deferred.args }),
           what: `a change in ${deferred.serverName} (${deferred.toolName})`,
         };
-    if (approval) {
+    if (approval && deferredResult) {
       const { text } = approval;
       const config = approval.store(text);
+      fileResults(results.slice(0, deferredAt));
       sendLog(`❓ [Agent] pausing to ask the user to approve ${approval.what}`);
       options.onTurn?.({
-        index: firstStep,
+        index: firstStep + deferredAt,
         turn,
-        thought: results[0].thought,
-        ...(results[0].doing ? { doing: results[0].doing } : {}),
+        thought: deferredResult.thought,
+        ...(deferredResult.doing ? { doing: deferredResult.doing } : {}),
         tool: AGENT_ASK_TOOL,
         config,
         observation: '',
         status: 'ok',
         at: new Date().toISOString(),
-        modelMs,
+        ...(deferredAt === 0 ? { modelMs } : {}),
       });
       options.onTrace?.({ kind: 'question', question: text.question, choices: [...text.choices] });
       return {
@@ -2003,51 +2230,15 @@ export async function runAgent(
       };
     }
 
-    // Committed in the order the model wrote the calls, whatever order they finished in: the step
-    // numbers it will name next turn, the checkpoint and the delta all have to agree.
     consecutiveErrors = results.some((result) => result.status === 'ok') ? 0 : consecutiveErrors + 1;
     observationCut = results.some((result) => result.observation.length > observationLimit);
     deltaObservationCut = results.some((result) => result.observation.length > deltaObservationLimit);
-    results.forEach((result, index) => {
-      const step = firstStep + index;
-      const stored = truncate(result.observation, observationLimit);
-      const forDelta = truncate(result.observation, deltaObservationLimit);
-      // Recorded BEFORE truncation, and only for a tool whose output is a finished answer. The
-      // step number matches the one `renderScratch` prints, which is what the model names.
-      // A research answer is kept without its SOURCES and fields lines: those are for the model.
-      // One in another language than the user's is not deliverable: `deliver` would hand it over as is.
-      if (result.status === 'ok' && isDeliverableSkill(result.label) && result.observation.trim() && !result.foreign) {
-        deliverables.set(step, result.answer ?? result.observation);
-      }
-      const answeredTool = result.status === 'ok' ? connectorToolCalled(result.label, result.config) : undefined;
-      if (answeredTool) workingTools.add(answeredTool);
-      scratch.push({
-        thought: result.thought,
-        tool: result.label,
-        config: result.config,
-        observation: stored,
-        ...(forDelta === stored ? {} : { deltaObservation: forDelta }),
-      });
-      const helped = helperSteps.get(step);
-      options.onTurn?.({
-        index: step,
-        turn,
-        thought: result.thought,
-        ...(result.doing ? { doing: result.doing } : {}),
-        ...(helped ? { helperSteps: helped } : {}),
-        tool: result.label,
-        config: result.config,
-        observation: stored,
-        status: result.status,
-        at: new Date(result.startedAt).toISOString(),
-        ...(index === 0 ? { modelMs } : {}),
-        toolMs: result.ms,
-        ...(result.research ? { research: result.research } : {}),
-      });
-    });
+    fileResults(results);
     lastBatchSize = results.length;
+    const worked = results.filter((result) => result.status === 'ok' && !isHelpTool(result.label)).length;
+    progressSteps += worked;
     // A look-up is neither: `tool_help` is free discovery with its own per-run cap.
-    if (results.some((result) => result.status === 'ok' && !isHelpTool(result.label))) idleTurns = 0;
+    if (worked > 0) idleTurns = 0;
     else if (!results.every((result) => isHelpTool(result.label)) && noProgress(turn, mustFinish, 'every call failed')) break;
 
     if (answersAsResearched(results[0], {
@@ -2060,7 +2251,11 @@ export async function runAgent(
       skillLoaded: (builtinCtx.skills?.loaded.length ?? 0) > 0,
     })) {
       sendLog(`📤 [Agent] research step ${firstStep} answers the goal as written — no rewrite turn`);
-      return answered('', results[0].answer ?? '', turn, COMPLETE);
+      // No "content" of the model's follows, so the memory lines it wrote on the call end the answer
+      // instead: the caller settles them exactly as it would a finish's.
+      const memoryLines = action.action === 'call_tool' ? action.memory : undefined;
+      const answer = results[0].answer ?? '';
+      return answered('', memoryLines ? `${answer}\n\n${memoryLines}` : answer, turn, COMPLETE);
     }
   }
 

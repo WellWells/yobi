@@ -31,6 +31,7 @@ import { downloadedPath, localSearchDirs, probableLocalPath } from './lineLocalF
 import { goField, goTrimSpace, metaNumber, metaString, parseEventInfo, parseMeta, storedName } from './lineMessageParts';
 import { LineError } from './errors';
 import type { MentionTarget } from './lineMention';
+import type { NativeChannelToken } from './nativeContract';
 import { ownReaction } from './lineReactions';
 import { markThreadRoot, THREAD_ROOTS_SQL, threadRootsOf, type ThreadRoot } from './lineThreadMark';
 
@@ -164,7 +165,7 @@ export interface FindFileOptions {
   untilTs?: number;
   limit?: number;
   order?: 'asc' | 'desc';
-  /** Check the filesystem for the file's bytes; off for the no-local path and tests. */
+  /** Check the filesystem for the file's bytes; off for the no-local path. */
   localSearch?: boolean;
 }
 
@@ -233,6 +234,7 @@ const T = {
   profile: '_profile',
   myKeyChain: '_myE2EEKeyChain',
   chatKeys: '_chatE2EEPublicKeys',
+  channelToken: '_channelToken',
 } as const;
 
 /**
@@ -500,7 +502,7 @@ export class LineReader {
   }
 
   // The columns a table actually has, so SQL degrades a missing column to NULL instead of failing
-  // (an older LINE build, or a minimal fixture). A missing table yields an empty set.
+  // (an older LINE build, or a partial database). A missing table yields an empty set.
   private tableColumns(table: string): Set<string> {
     const cached = this.tableCols.get(table);
     if (cached) return cached;
@@ -533,7 +535,7 @@ export class LineReader {
         ...this.safeAll(`SELECT _mid FROM ${T.buddyDetail}`),
       ].map((row) => String(row._mid)),
       rooms: this.safeAll(`SELECT _mid FROM ${T.room}`) as never,
-      // Optional on older schemas / minimal fixtures: a missing table or column reads as [].
+      // Optional on older schemas / partial databases: a missing table or column reads as [].
       threads: this.safeAll(`SELECT _threadMid, _chatMid FROM ${T.squareThread}`) as never,
       midTypes: this.safeAll(`SELECT _id, _midType FROM ${T.chat} WHERE _midType IS NOT NULL`) as never,
       profile: this.safeAll(`SELECT _mid, _displayName FROM ${T.profile}`) as never,
@@ -608,7 +610,7 @@ export class LineReader {
     // The same base order as line-cli, so chats of equal activity tie the same way.
     const rows = this.safeAll(`SELECT _id, _lastUpdatedTime FROM ${T.chat} ORDER BY _lastUpdatedTime DESC`);
     // Newest stored message per chat, in a separate query so a missing _message table (a partial
-    // fixture or a chat with no stored history) leaves the chat listed, just without that activity.
+    // database or a chat with no stored history) leaves the chat listed, just without that activity.
     const lastMsg = new Map<string, number>();
     for (const m of this.safeAll(`SELECT _chatId, max(_createdTime) AS t FROM ${T.message} GROUP BY _chatId`)) {
       lastMsg.set(String(m._chatId), Number(m.t) || 0);
@@ -1194,6 +1196,18 @@ export class LineReader {
       publicKeys: colText(row?._publicKeys),
       keychain: colText(chain?._e2eeKeyChain),
     };
+  }
+
+  /**
+   * Every stored channel token row (the native core picks the channel and skips expired ones);
+   * none when the table is missing. Only these three columns are read. Tokens are secrets: they go
+   * into a native request and nowhere else.
+   */
+  channelTokenRows(): NativeChannelToken[] {
+    const rows = this.safeAll(
+      `SELECT CAST(_channelId AS TEXT) AS id, coalesce(_channelAccessToken,'') AS token, coalesce(_expiration,0) AS exp FROM ${T.channelToken}`,
+    );
+    return rows.map((row) => ({ channelId: colText(row.id), accessToken: colText(row.token), expiration: colInt(row.exp) }));
   }
 
   /**

@@ -1,12 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { DEFAULT_LINK_ANALYSIS } from '../../../../../shared/types';
 import type { LinkAnalysisPreferences } from '../../../../../shared/types';
 import { defaultMapReviewsPrompt, MAP_REVIEW_FOCUS_PROMPTS } from '../../../../../shared/mapReviewsPrompt';
 import { withLanguagePlaceholder } from '../../../../../shared/promptLanguage';
 import { settingsApi } from '../../../api/electronApi';
-
-const EMPTY_PREFERENCES: LinkAnalysisPreferences = {
-  mapsTargetUrl: '', articleTargetUrl: '', mapsPrompt: '',
-};
 
 // The same in every app language, so it is built once.
 const MAPS_DEFAULT = defaultMapReviewsPrompt();
@@ -36,7 +33,7 @@ export function mapsPresetText(preset: MapsPreset): string {
 }
 
 export function useLinkAnalysisPreferences() {
-  const [preferences, setPreferences] = useState(EMPTY_PREFERENCES);
+  const [preferences, setPreferences] = useState(DEFAULT_LINK_ANALYSIS);
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);

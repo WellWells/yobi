@@ -2,6 +2,8 @@ import { clipboard } from 'electron';
 import { exec, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { CaptureFormat, FlowButton } from '../../../shared/types';
+import { phaseProgress } from '../../../shared/stepProgress';
+import { promptWithAttachedMaterial, promptWithCutMaterial, removeMaterialFile, writeMaterialFile } from './llmLongMaterial';
 import { parseLlmExportFormats } from '../../../shared/fileOutputStep';
 import { getProviderLabel, preparePromptForProvider, runAutomation } from '../../providers';
 import { byokTargetTakesImages, runByokCompletion } from '../../providers/byokClient';
@@ -40,10 +42,10 @@ import type { BotSendExtras, FlowExecutorDeps, TelegramSendAs } from '../types';
 import { FlowUserError } from '../userError';
 import * as fs from 'node:fs/promises';
 import { getLangCache, t } from '../../i18n';
-import { formatLimit, formatMegabytes, parseFlowButtons, withButtonImages } from '../../../shared/ytdl';
+import { formatLimit, formatMegabytes, parseFlowButtons, withButtonImages, withButtonLinks } from '../../../shared/ytdl';
 import { telegramSendLimitBytes } from '../../telegram/largeUpload';
 import { LINE_ACTION_TEXT_MAX, LINE_CAROUSEL_MAX, type LineCarouselItem } from '../../line/pickCarousel';
-import { isHttpsPath, isLineSendableImage, lineMenuFits, type LineMenuButton } from '../../line/flowMenu';
+import { isLineSendableImage, isLineSendableVideo, lineMenuFits, type LineMenuButton } from '../../line/flowMenu';
 import { lineTextAbove } from '../../line/format';
 import { isBuiltinFlowId } from '../../../shared/builtinFlows';
 import { closePage, closeRunPages, openPage, runPageScript } from './browserPages';
@@ -429,6 +431,9 @@ export async function execLlm(
   if (!prompt.trim()) {
     throw new FlowUserError('flow.error.requiredLlmPrompt', {}, 'The AI step prompt is empty, so nothing was sent');
   }
+  // A built-in analysis says it is at work while its model writes; an answer handed back from the
+  // cache never gets here.
+  if (config.progress === 'analyzing') deps.onStepProgress?.(phaseProgress('analyzing'));
   const idleMs = Math.min(llmIdleTimeoutMs(deps), timeoutMs);
   const providerUrl = config.provider || deps.getTargetUrl();
   const isByokTarget = isByokTargetUrl(providerUrl);
@@ -488,14 +493,7 @@ export async function execLlm(
           // its cap fell on the way: the step is then cut to the cap that holds, as it would have been
           // had that cap been known up front.
           return resendIfGeminiCapFell(async () => {
-            const preparedPrompt = preparePromptForProvider(effectivePrompt, providerUrl);
-            if (preparedPrompt.removedBlankLines) {
-              sendLog(`✂️ [Flow] Removed blank lines for ${getProviderLabel(providerUrl)} input`);
-            }
-            if (preparedPrompt.truncated) {
-              sendLog(`✂️ [Flow] Truncated ${getProviderLabel(providerUrl)} input to ${preparedPrompt.capLabel}`);
-            }
-            promptForModel = preparedPrompt.prompt;
+            const label = getProviderLabel(providerUrl);
             const workerWin = deps.ensureWorkerWin ? await deps.ensureWorkerWin() : deps.getWorkerWin();
             if (!workerWin || workerWin.isDestroyed()) throw workerWindowUnavailable();
             const send = (files: string[]) => withStepTimeout(
@@ -505,6 +503,38 @@ export async function execLlm(
               () => { workerWin.webContents.loadURL('about:blank').catch(() => {}); },
               signal,
             );
+            // The long text a built-in analysis is about, when the whole prompt is over this
+            // provider's input: attached as a file where the page takes one, else cut by itself so
+            // the instructions written after it are not what the cap cuts off.
+            const fits = (candidate: string): boolean => !preparePromptForProvider(candidate, providerUrl).truncated;
+            const material = fits(effectivePrompt) ? '' : (config.material ?? '');
+            const attached = material ? promptWithAttachedMaterial(effectivePrompt, material) : null;
+            const roomForFile = PROVIDER_ATTACHMENT_POLICIES[providerFromUrl(providerUrl)].maxFiles > attachments.length;
+            if (attached !== null && roomForFile && fits(attached)) {
+              const file = await writeMaterialFile(material);
+              try {
+                promptForModel = preparePromptForProvider(attached, providerUrl).prompt;
+                sendLog(`📎 [Flow] The text is over ${label}'s input — sending its ${material.length} characters as an attached file`);
+                return await send([...attachments, file.file]);
+              } catch (err) {
+                // Refused before the prompt was typed: nothing was sent, so the cut text goes instead.
+                const upload = parseUploadFailure(err instanceof Error ? err.message : String(err ?? ''));
+                if (!upload || signal?.aborted) throw err;
+                sendLog(`⚠️ [Flow] ${label} did not take the file (${upload.phase}) — sending the text cut to fit`);
+              } finally {
+                await removeMaterialFile(file.dir);
+              }
+            }
+            const cut = material ? promptWithCutMaterial(effectivePrompt, material, fits) : null;
+            if (cut) sendLog(`✂️ [Flow] Cut the text to ${cut.keptChars} of ${material.length} characters for ${label}; the instructions around it are whole`);
+            const preparedPrompt = preparePromptForProvider(cut?.prompt ?? effectivePrompt, providerUrl);
+            if (preparedPrompt.removedBlankLines) {
+              sendLog(`✂️ [Flow] Removed blank lines for ${label} input`);
+            }
+            if (preparedPrompt.truncated) {
+              sendLog(`✂️ [Flow] Truncated ${label} input to ${preparedPrompt.capLabel}`);
+            }
+            promptForModel = preparedPrompt.prompt;
             if (!sendsOptional) return send(attachments);
             try {
               return await send(attachments);
@@ -617,13 +647,6 @@ function resolveBotPlatform(config: Record<string, string>): BotPlatform {
   return parseBotPlatform(config.platform) ?? parseBotPlatform(config.__triggerPlatform) ?? 'telegram';
 }
 
-const LINE_VIDEO_PATH_RE = /\.mp4$/i;
-
-/** LINE plays an https mp4 it fetches itself, but only with an https jpeg/png to show first. */
-function isLineSendableVideo(attachment: string, preview: string): boolean {
-  return isHttpsPath(attachment, LINE_VIDEO_PATH_RE) && isLineSendableImage(preview);
-}
-
 function lines(text: string): string[] {
   return text.split(/\r?\n/).map((line) => line.trim());
 }
@@ -633,7 +656,7 @@ function lines(text: string): string[] {
  * so a flow without one (a schedule) gets none.
  */
 function stepButtons(config: Record<string, string>): BotSendExtras | undefined {
-  const items = parseFlowButtons(config.buttons ?? '');
+  const items = withButtonLinks(parseFlowButtons(config.buttons ?? ''), config.buttonLinks);
   if (items.length === 0) return undefined;
   const flowId = (config.__flowId ?? '').trim();
   if (!flowId || !(config.__botCommand ?? '').trim()) {
@@ -670,6 +693,16 @@ function extrasFor(config: Record<string, string>, extras: BotSendExtras | undef
 function replacesTrigger(config: Record<string, string>): boolean {
   const value = (config.replaceTrigger ?? '').trim().toLowerCase();
   return (value === 'true' || value === '1') && config.__triggerIsInput === '1';
+}
+
+/**
+ * The step's video takes the place of the bot's own video the button was pressed on
+ * (`replaceVideo`; a quality picked under a preview): edited in place instead of sent as a second
+ * video under the first. Only a press on a video message (`TRIGGER_IS_VIDEO_VARIABLE`).
+ */
+function replacesPressedVideo(config: Record<string, string>): boolean {
+  const value = (config.replaceVideo ?? '').trim().toLowerCase();
+  return (value === 'true' || value === '1') && config.__triggerIsVideo === '1';
 }
 
 /**
@@ -850,16 +883,21 @@ export async function execBot(
     const sendAlbum = deps.sendTelegramAlbum;
     const authorizedPaths = attachmentAllowlist(config);
     for (const file of album) await requireTelegramSize(file, authorizedPaths);
-    const caption = (explicitAttachment ? message : legacyMagicCaption).trim() || undefined;
+    const text = (explicitAttachment ? message : legacyMagicCaption).trim() || undefined;
     // A Telegram album cannot carry buttons: they follow it in a short message of their own, which
-    // names a lone button ("analyze" under a forwarded post) and only points at several.
-    const sendButtons = extras ? deps.sendTelegramMessage : undefined;
+    // names a lone button ("analyze" under a forwarded post) and only points at several. A
+    // built-in menu whose text belongs with its buttons (`albumText: 'after'`, a LINE theme's
+    // facts under its previews) sends the album bare and that text, with the buttons, under it.
+    const textAfter = (config.albumText ?? '').trim() === 'after' && text ? text : '';
+    const caption = textAfter ? undefined : text;
     const items = extras?.buttons?.items ?? [];
     const buttonsLine = items.length === 1
       ? t(getLangCache(), 'flow.bot.albumButton', { label: items[0].label })
       : t(getLangCache(), 'flow.bot.albumButtons');
-    // The album quotes the asking message — unless it takes its place; the buttons line under it
-    // does not quote it again.
+    const followUp = textAfter || (extras ? buttonsLine : '');
+    const sendFollowUp = followUp ? deps.sendTelegramMessage : undefined;
+    // The album quotes the asking message — unless it takes its place; the line under it does not
+    // quote it again.
     const albumTo = (target: number): Promise<void> => {
       const replyTo = replacesTrigger(config) ? undefined : triggerMessageIn(config, target);
       return replyTo ? sendAlbum(target, album, caption, authorizedPaths, replyTo) : sendAlbum(target, album, caption, authorizedPaths);
@@ -867,14 +905,14 @@ export async function execBot(
     await broadcast(
       async (chatId) => {
         await albumTo(chatId);
-        if (sendButtons) await sendButtons(chatId, buttonsLine, extras);
+        if (sendFollowUp) await sendFollowUp(chatId, followUp, extras);
       },
       async (user) => {
         await albumTo(user.userId);
-        if (sendButtons) await sendButtons(user.userId, buttonsLine, extras);
+        if (sendFollowUp) await sendFollowUp(user.userId, followUp, extras);
       },
     );
-    sendLog(`📤 [Bot] Sent an album of ${album.length} files${sendButtons ? ', its buttons after it' : ''}`);
+    sendLog(`📤 [Bot] Sent an album of ${album.length} files${sendFollowUp ? (textAfter ? ', its text after it' : ', its buttons after it') : ''}`);
     await deleteReplacedTrigger(config, deps, explicitIds);
     return attachment;
   }
@@ -890,6 +928,17 @@ export async function execBot(
     await requireTelegramSize(attachment, authorizedPaths);
 
     const sendToTarget = async (target: number, label: string): Promise<void> => {
+      const pressed = replacesPressedVideo(config) && sendAs === 'video' && !isRemote ? triggerMessageIn(config, target) : undefined;
+      if (pressed !== undefined && deps.editTelegramVideo) {
+        try {
+          await deps.editTelegramVideo(target, pressed, attachment, caption, authorizedPaths, extras);
+          sendLog(`📤 [Bot] Put ${attachment} in place of the video of message ${pressed} in ${label}`);
+          return;
+        } catch (err: unknown) {
+          // The message is gone or too old, or the edit failed: the video still goes, as a new message.
+          sendLog(`⚠️ [Bot] Could not edit message ${pressed} in ${label} (${err instanceof Error ? err.message : String(err)}); sending the video as a new message`);
+        }
+      }
       const targetExtras = extrasFor(config, extras, target);
       try {
         await sendFile(target, attachment, sendAs, caption, authorizedPaths, targetExtras);

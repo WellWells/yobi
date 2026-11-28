@@ -1,5 +1,5 @@
 import React from 'react';
-import { Box, Group, Stack, Text, Button as MButton } from '@mantine/core';
+import { Group, Stack, Text, Button as MButton } from '@mantine/core';
 import { SearchSection } from '../FreezeWhileHidden';
 import { KeyRound, Link, MessageSquare, Plug, Send, Users, UsersRound } from 'lucide-react';
 import dayjs from 'dayjs';
@@ -7,6 +7,7 @@ import { AppPasswordInput } from '../../../components/AppPasswordInput';
 import { SectionCard, SettingRow, SettingField, SettingDivider, ToggleSwitch, SectionTitle, StatusLine } from '../components';
 import { SecretHealthAlert } from '../../../components/SecretHealthAlert';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
+import { BotConnectionNotice, BotStatusLight } from './BotConnection';
 import { BotDefaultModelSetting } from './BotDefaultModelSetting';
 import { BotGroupList, BotUserList, useBotAudience } from './BotAudienceSection';
 import { TelegramPairingPanel } from './TelegramPairingPanel';
@@ -18,26 +19,6 @@ import type { useTelegramSettings } from '../hooks/useTelegramSettings';
 import type { BotAccessControls } from '../hooks/useBotAccessControls';
 
 type TelegramSettings = ReturnType<typeof useTelegramSettings>;
-
-function getTelegramRuntimeColor(status?: string): string {
-  switch (status) {
-    case 'running': return 'var(--success-text)';
-    case 'error': return 'var(--error-text)';
-    case 'starting':
-    case 'stopping': return 'var(--warning-text)';
-    default: return 'var(--mantine-color-dimmed)';
-  }
-}
-
-function getTelegramRuntimeLabel(t: (k: string) => string, status?: string): string {
-  switch (status) {
-    case 'starting': return t('settings.telegram.status.starting');
-    case 'running': return t('settings.telegram.status.running');
-    case 'stopping': return t('settings.telegram.status.stopping');
-    case 'error': return t('settings.telegram.status.error');
-    default: return t('settings.telegram.status.idle');
-  }
-}
 
 interface Props {
   telegram: TelegramSettings;
@@ -54,7 +35,6 @@ export const TelegramSection: React.FC<Props> = ({
 }) => {
   const settings = telegram.telegramSettings;
   const audience = useBotAudience('telegram', settings, t);
-  const runtimeStatus = settings?.runtime.status;
   const pendingCodes = settings?.pairing.pendingCodes ?? [];
   const pairedUsers = settings?.pairing.pairedUsers ?? [];
   const expanded = (settings?.enabled ?? false) || isSearching;
@@ -67,13 +47,7 @@ export const TelegramSection: React.FC<Props> = ({
             <Send size={18} color="var(--mantine-color-accent)" style={{ flexShrink: 0 }} />
             <Text fz="var(--font-size-xl)" fw={700} c="var(--mantine-color-default-color)">Telegram</Text>
           </Group>
-          {/* Hidden when off: the switch says so, and an idle dot would read as "on, waiting". */}
-          <Group gap={6} align="center" display={settings?.enabled ? 'flex' : 'none'}>
-            <Box w={7} h={7} bg={getTelegramRuntimeColor(runtimeStatus)} style={{ borderRadius: '50%', flexShrink: 0 }} />
-            <Text fz="var(--font-size-sm)" fw={600} c={getTelegramRuntimeColor(runtimeStatus)}>
-              {getTelegramRuntimeLabel(t, runtimeStatus)}
-            </Text>
-          </Group>
+          <BotStatusLight status={settings?.runtime.status} enabled={settings?.enabled ?? false} t={t} />
         </Group>
 
         <SettingDivider my={16} />
@@ -130,24 +104,10 @@ export const TelegramSection: React.FC<Props> = ({
                 </Text>
               </SettingField>
 
-              {(settings?.runtime.botUsername || settings?.runtime.errorMessage) && (
-                <Box
-                  p="8px 10px"
-                  bg="var(--mantine-color-bg-tertiary)"
-                  style={{ border: '1px solid var(--mantine-color-default-border)', borderRadius: 'var(--radius-sm)' }}
-                >
-                  {settings?.runtime.botUsername && (
-                    <Text fz="var(--font-size-sm)" c="dimmed">
-                      @{settings.runtime.botUsername}
-                    </Text>
-                  )}
-                  {settings?.runtime.errorMessage && (
-                    <Text fz="var(--font-size-sm)" c="var(--error-text)" mt={settings?.runtime.botUsername ? 4 : 0}>
-                      {settings.runtime.errorMessage}
-                    </Text>
-                  )}
-                </Box>
+              {settings?.runtime.botUsername && (
+                <Text fz="var(--font-size-sm)" c="dimmed">@{settings.runtime.botUsername}</Text>
               )}
+              <BotConnectionNotice platform="telegram" runtime={settings?.runtime} t={t} />
             </Stack>
 
             <SettingDivider my={16} />

@@ -199,10 +199,10 @@ export const TrendBarChart: React.FC<Props> = ({
             transform: tooltipOnLeft ? 'translateX(calc(-100% - 12px))' : 'translateX(12px)',
             pointerEvents: 'none',
             zIndex: 10,
-            background: 'var(--mantine-color-default)',
+            background: 'var(--bg-popup)',
             border: '1px solid var(--mantine-color-default-border)',
             borderRadius: 'var(--mantine-radius-sm)',
-            boxShadow: 'var(--shadow-md)',
+            boxShadow: 'var(--shadow-popup)',
           }}
         >
           <Group justify="space-between" gap={16} wrap="nowrap" mb={5}>

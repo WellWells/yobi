@@ -1,10 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Anchor, Box, Chip, CopyButton, Flex, Group, Pill, Stack, Text, Tooltip, UnstyledButton } from '@mantine/core';
+import { Anchor, Box, Chip, Flex, Group, Pill, Stack, Text, Tooltip, UnstyledButton } from '@mantine/core';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { useShallow } from 'zustand/react/shallow';
 import { useAppStore } from '../store/appStore';
 import { useI18nStore } from '../store/i18nStore';
 import { clipboardApi, systemApi } from '../api/electronApi';
+import { useCopyFeedback } from '../hooks/useCopyFeedback';
+import { useLogHistory } from '../hooks/useLogHistory';
+import { fillTemplate } from '../../../shared/fillTemplate';
 import { PanelToolbar, ToolbarIconButton, ToolbarSearchInput } from './PanelToolbar';
 import { EmptyState } from './EmptyState';
 import { CopyIconButton } from './CopyIconButton';
@@ -17,6 +20,7 @@ import {
   isolateLevel,
   parseLogLine,
   scopeRoot,
+  splitLogLine,
   splitLogUrls,
   toggleLevel,
   toggleScope,
@@ -54,6 +58,13 @@ function openLogLink(event: React.MouseEvent<HTMLAnchorElement>): void {
   void clipboardApi.openExternalUrl(event.currentTarget.href);
 }
 
+/** The date a row starts, when the row above it is of another day. */
+function dayHead(logs: readonly string[], index: number): string | undefined {
+  const { date } = splitLogLine(logs[index]);
+  if (!date) return undefined;
+  return index === 0 || splitLogLine(logs[index - 1]).date !== date ? date : undefined;
+}
+
 interface LogEntryProps {
   log: string;
   index: number;
@@ -62,10 +73,12 @@ interface LogEntryProps {
   levelHint: string;
   levelLabels: Record<LogLevel, string>;
   scopeHint: string;
+  /** Set on the first row of a day, which then heads it; the list reaches back over several. */
+  day?: string;
 }
 
 export const LogEntry = React.memo<LogEntryProps>(({
-  log, index, onLevelClick, onScopeClick, levelHint, levelLabels, scopeHint,
+  log, index, onLevelClick, onScopeClick, levelHint, levelLabels, scopeHint, day,
 }) => {
   const t = useI18nStore((s) => s.t);
   const { time, scope, depth, text, level, tone, startsRun } = parseLogLine(log);
@@ -75,7 +88,7 @@ export const LogEntry = React.memo<LogEntryProps>(({
     startsRun && index > 0 ? styles.runStart : '',
   ].filter(Boolean).join(' ');
 
-  return (
+  const row = (
     <Flex className={rowClass} align="baseline" gap={8} px={6} py={3}>
       <UnstyledButton
         className={`${styles.level} ${levelTagClass[level]}`}
@@ -125,27 +138,39 @@ export const LogEntry = React.memo<LogEntryProps>(({
       </Box>
     </Flex>
   );
+  if (!day) return row;
+  return (
+    <>
+      <Text className={styles.day} fz="var(--font-size-sm)" c="dimmed" px={6} pt={index > 0 ? 14 : 4} pb={6}>{day}</Text>
+      {row}
+    </>
+  );
 });
 
 LogEntry.displayName = 'LogEntry';
 
 /** A page of Settings: it takes no props, so the redraws of Settings around it never reach it. */
 export const LogPanel = React.memo(() => {
-  const { logs, clearLogs, logLevelRequest, clearLogLevelRequest } = useAppStore(
+  const { logs, shown, clearLogs, logLevelRequest, clearLogLevelRequest } = useAppStore(
     useShallow((s) => ({
       logs: s.logs,
+      shown: s.currentView === 'logs',
       clearLogs: s.clearLogs,
       logLevelRequest: s.logLevelRequest,
       clearLogLevelRequest: s.clearLogLevelRequest,
     })),
   );
   const t = useI18nStore((s) => s.t);
+  const { copied: logsCopied, copy: copyLogs } = useCopyFeedback();
   const viewportRef = useRef<HTMLDivElement>(null);
   const filterInputRef = useRef<HTMLInputElement>(null);
   const isNearBottomRef = useRef(true);
   const [query, setQuery] = useState('');
   const [levels, setLevels] = useState<LogLevel[]>([...LOG_LEVELS]);
   const [scope, setScope] = useState('');
+  // Clearing empties the page, not the log files: earlier lines stay away until another view asks
+  // for some of them (or Yobi starts again).
+  const [cleared, setCleared] = useState(false);
 
   // Arriving from another view that asked for a specific level, e.g. the failure count in
   // the statistics page, or one failing step's flow. Consumed once so the filter stays the
@@ -155,18 +180,33 @@ export const LogPanel = React.memo(() => {
     setLevels([...logLevelRequest.levels]);
     setQuery('');
     setScope(logLevelRequest.scope ?? '');
+    setCleared(false);
+    // Start from the newest match, wherever the list was left.
+    isNearBottomRef.current = true;
     clearLogLevelRequest();
   }, [logLevelRequest, clearLogLevelRequest]);
 
   const allLevels = isAllLevels(levels);
   const isFiltering = query.trim().length > 0 || !allLevels || scope !== '';
 
+  const filter = useMemo(() => ({ query, levels, scope }), [query, levels, scope]);
+  const history = useLogHistory(filter, { enabled: shown && !cleared, before: logs[0] });
+
+  // Two lists, so a line arriving filters this session's lines and never the earlier ones again.
+  const visibleEarlier = useMemo(
+    () => (cleared ? [] : filterLogs(history.lines, filter)),
+    [history.lines, filter, cleared],
+  );
+  const visibleLive = useMemo(() => filterLogs(logs, filter), [logs, filter]);
   const visibleLogs = useMemo(
-    () => filterLogs(logs, { query, levels, scope }),
-    [logs, query, levels, scope],
+    () => (visibleEarlier.length > 0 ? [...visibleEarlier, ...visibleLive] : visibleLive),
+    [visibleEarlier, visibleLive],
   );
 
-  const handleClear = useCallback(() => clearLogs(), [clearLogs]);
+  const handleClear = useCallback(() => {
+    clearLogs();
+    setCleared(true);
+  }, [clearLogs]);
   const handleOpenFolder = useCallback(() => { void systemApi.openLogDir(); }, []);
 
   const handleScopeClick = useCallback((clicked: string) => {
@@ -286,7 +326,7 @@ export const LogPanel = React.memo(() => {
             withRemoveButton
             onRemove={handleScopeClear}
             removeButtonProps={{ 'aria-label': t('log.scope.clear') }}
-            style={{ minWidth: 60, maxWidth: 200 }}
+            style={{ flex: '0 1 auto', minWidth: 60, maxWidth: 200 }}
           >
             {scope}
           </Pill>
@@ -294,19 +334,15 @@ export const LogPanel = React.memo(() => {
 
         <Group gap={4} wrap="nowrap" ml="auto" style={{ flexShrink: 0 }}>
           <Text fz="var(--font-size-sm)" c="dimmed" mr={4} style={{ whiteSpace: 'nowrap' }}>
-            {isFiltering ? `${visibleLogs.length}/${logs.length}` : logs.length} {t('log.entries')}
+            {`${visibleLogs.length.toLocaleString()}${history.truncated && !cleared ? '+' : ''} ${t('log.entries')}`}
           </Text>
           <ToolbarIconButton icon={FolderOpen} label={t('log.openFolder')} onClick={handleOpenFolder} />
-          <CopyButton value={visibleLogs.join('\n')}>
-            {({ copied, copy }) => (
-              <ToolbarIconButton
-                icon={copied ? Check : Copy}
-                label={copied ? t('common.copied') : t('log.copy.filtered')}
-                onClick={copy}
-                disabled={visibleLogs.length === 0}
-              />
-            )}
-          </CopyButton>
+          <ToolbarIconButton
+            icon={logsCopied ? Check : Copy}
+            label={logsCopied ? t('common.copied') : t('log.copy.filtered')}
+            onClick={() => { void copyLogs(visibleLogs.join('\n')); }}
+            disabled={visibleLogs.length === 0}
+          />
           <ToolbarIconButton
             icon={Upload}
             label={t('log.export')}
@@ -317,7 +353,7 @@ export const LogPanel = React.memo(() => {
             icon={Trash}
             label={t('log.clear')}
             onClick={handleClear}
-            disabled={logs.length === 0}
+            disabled={visibleLogs.length === 0}
           />
         </Group>
       </PanelToolbar>
@@ -333,7 +369,19 @@ export const LogPanel = React.memo(() => {
         style={{ overflowY: 'auto' }}
       >
         {visibleLogs.length === 0 ? (
-          <EmptyState icon={ScrollText} label={isFiltering ? t('log.empty.filtered') : t('log.empty')} fill />
+          <EmptyState
+            icon={ScrollText}
+            label={isFiltering ? t('log.empty.filtered') : t('log.empty')}
+            busy={history.loading && !cleared}
+            fill
+          >
+            {/* The files keep a few days only; without this an older failure reads as never logged. */}
+            {isFiltering && history.since && !cleared && (
+              <Text fz="var(--font-size-sm)">
+                {fillTemplate(t('log.empty.since'), { time: history.since })}
+              </Text>
+            )}
+          </EmptyState>
         ) : (
           <Box style={{ height: `${rowVirtualizer.getTotalSize()}px`, position: 'relative' }}>
             {rowVirtualizer.getVirtualItems().map((virtualRow) => (
@@ -357,6 +405,7 @@ export const LogPanel = React.memo(() => {
                   levelHint={levelHint}
                   levelLabels={levelLabels}
                   scopeHint={scopeHint}
+                  day={dayHead(visibleLogs, virtualRow.index)}
                 />
               </Box>
             ))}

@@ -2,6 +2,7 @@ import type { StepNameMaterial } from '../../../../../shared/flowAssist';
 import { ASSIST_NAME_MAX_STEPS, isNumberedOutputKey } from '../../../../../shared/flowAssist';
 import { FLOW_VAR_PREFIX } from '../../../../../shared/flowVariables';
 import { HOTKEY_SELECTION_VAR, triggerInputVariables } from '../../../../../shared/flowReferenceCheck';
+import { MESSAGE_TRIGGER_VAR } from '../../../../../shared/flowMessageTrigger';
 import { loopVarName } from '../../../../../shared/flowBlockStructure';
 import { stepHasOutput } from '../stepOutput';
 import type { FlowDefinition, SkillInstance } from '../../../../../shared/types';
@@ -66,5 +67,5 @@ export function outputKeyTargets(flow: FlowDefinition): string[] {
 export function reservedOutputNames(flow: FlowDefinition): string[] {
   const loops = flow.steps.filter((step) => step.type === 'loop').map((step) => loopVarName(step));
   const triggers = triggerInputVariables([flow.trigger, ...(flow.extraTriggers ?? [])]);
-  return [...new Set(['clipboard', 'timestamp', 'flow', FLOW_VAR_PREFIX, HOTKEY_SELECTION_VAR, 'file', 'bot', 'input', ...loops, ...triggers])];
+  return [...new Set(['clipboard', 'timestamp', 'flow', FLOW_VAR_PREFIX, HOTKEY_SELECTION_VAR, 'file', 'bot', MESSAGE_TRIGGER_VAR, 'input', ...loops, ...triggers])];
 }

@@ -7,7 +7,7 @@ import { SITE_ACCOUNT_LABELS } from '../../../../../shared/types';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
 
 /** The post sites whose sign-in in Settings changes what a post read gets. */
-export type PostSignInSite = 'x' | 'threads' | 'instagram' | 'facebook';
+export type PostSignInSite = 'x' | 'threads' | 'instagram' | 'facebook' | 'zhihu';
 
 interface Props {
   /** Which limit applies on X: the newest few posts per account, the top few replies per post, or no trends at all. */

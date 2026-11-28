@@ -45,10 +45,15 @@ export interface SiteDownloadHooks {
   mask?: YtdlpDownloadRun['mask'];
   /**
    * A `blocked` failure the site can lift itself (bilibili's HTTP 412: reload its page for a fresh
-   * script-check token). True = try once more; without the hook a block is final.
+   * script-check token; YouTube: a visitor session Yobi's own read was given). True = try once
+   * more; `extraArgs` = try once more with these options after the site's own. Without the hook a
+   * block is final.
    */
-  refreshBlocked?: (signal?: AbortSignal) => Promise<boolean>;
+  refreshBlocked?: (signal?: AbortSignal) => Promise<BlockedRefresh>;
 }
+
+/** What a site's `refreshBlocked` answers: whether to try again, or the options the retry adds. */
+export type BlockedRefresh = boolean | { extraArgs: readonly string[] };
 
 export type VideoDownloadOptions = Omit<YtdlpDownloadRun, 'label'> & SiteDownloadHooks & {
   /**
@@ -68,9 +73,10 @@ async function recordFailure(site: LinkSiteId, category: YtdlFailureCategory, si
 
 /**
  * Settings says "the most recent download failed": after one that worked, that is no longer so.
- * Its history is the Statistics page's Downloader card.
+ * Its history is the Statistics page's Downloader card. A site's own download that took over from a
+ * refused yt-dlp (`YtdlpVideoSite.fallbackDownload`) clears it the same way.
  */
-async function clearLastFailure(): Promise<void> {
+export async function clearLastFailure(): Promise<void> {
   if (!getYtdlToolsState().lastFailure) return;
   await updateYtdlState((s) => {
     s.lastFailure = undefined;
@@ -78,7 +84,8 @@ async function clearLastFailure(): Promise<void> {
 }
 
 async function downloadWithRetries(site: LinkSiteId, label: string, options: VideoDownloadOptions): Promise<YtdlpDownloadResult> {
-  const { refreshBlocked, pausable = true, ...run } = options;
+  const { refreshBlocked, pausable = true, ...first } = options;
+  let run = first;
   let networkRetried = false;
   let updated = false;
   let refreshed = false;
@@ -97,8 +104,15 @@ async function downloadWithRetries(site: LinkSiteId, label: string, options: Vid
       }
       if (err.category === 'blocked' && refreshBlocked && !refreshed) {
         refreshed = true;
-        if (await refreshBlocked(run.signal)) {
-          deps.log(`[Ytdl] retrying ${label} after refreshing its page`);
+        const refresh = await refreshBlocked(run.signal);
+        if (refresh !== false) {
+          if (refresh === true) {
+            deps.log(`[Ytdl] retrying ${label} after refreshing its page`);
+          } else {
+            const { siteArgs } = first;
+            run = { ...first, siteArgs: () => [...siteArgs(), ...refresh.extraArgs] };
+            deps.log(`[Ytdl] retrying ${label} with the session Yobi's own read was given`);
+          }
           continue;
         }
       }

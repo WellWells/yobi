@@ -16,6 +16,7 @@ import { sanitizeDownloadName } from '../flow/skills/fileOps';
 import { saveIntoFolder } from '../flow/skills/savedDownloads';
 import { setMailAccountAddress } from '../flow/agent/connectors/mailContract';
 import { prepareAttachmentCall } from '../mcp/agentAttachmentGuard';
+import type { McpCallAccess } from '../mcp/mcpTypes';
 import { connectInProcess, type InProcessConnection } from '../mcp/inProcessServer';
 import type { CallVerdict } from '../thunderbird/attachmentPolicy';
 import { defaultMailAccount, usableMailAccounts, type MailAccount, type MailAccountsSource } from './mailAccount';
@@ -161,9 +162,9 @@ export async function connectMailMcp(clientName: string, clientVersion: string):
   return connectInProcess(createMailMcpServer(mailService()), clientName, clientVersion);
 }
 
-export function prepareMailCall(args: Record<string, unknown>): Promise<CallVerdict> {
+export function prepareMailCall(args: Record<string, unknown>, access: McpCallAccess = {}): Promise<CallVerdict> {
   const normalized = normalizeAttachmentArgs(args);
-  return 'denied' in normalized ? Promise.resolve(normalized) : prepareAttachmentCall(normalized.args);
+  return 'denied' in normalized ? Promise.resolve(normalized) : prepareAttachmentCall(normalized.args, 'attachments', access);
 }
 
 /**

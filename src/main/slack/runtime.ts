@@ -4,6 +4,7 @@ import { botChatKey, withAnswerFiles } from '../botBuiltinCommands';
 import type { BotBuiltinRunResult } from '../botBuiltinCommands';
 import { SocketBotRuntime, withPictureLinks, type SocketBotOutgoing, type SocketBotRuntimeDeps } from '../botChat/socketRuntime';
 import type { BotChatOutput } from '../botChat/types';
+import { BotConnectError, connectWithin } from '../botChat/botRetry';
 import { readUploadFiles } from '../botChat/files';
 import type { BotWebSocketFactory } from '../botChat/webSocket';
 import {
@@ -37,7 +38,7 @@ import {
 const READY_TIMEOUT_MS = 20_000;
 
 export interface SlackRuntimeDeps extends SocketBotRuntimeDeps<SlackTextEvent> {
-  /** Tests hand in a fake socket and API. */
+  /** Replaces the socket and API. */
   socketFactory?: BotWebSocketFactory;
   createApi?: (botToken: string, appToken: string) => SlackApi;
 }
@@ -93,15 +94,15 @@ export class SlackRuntime extends SocketBotRuntime<SlackTextEvent> {
     const api = (this.slackDeps.createApi ?? createSlackApi)(secrets.botToken ?? '', secrets.appToken ?? '');
     let me;
     try {
-      me = await api.authTest();
+      me = await connectWithin(api.authTest());
     } catch (err: unknown) {
-      if (err instanceof SlackApiError && SLACK_AUTH_ERRORS.has(err.code)) throw new Error(t(s, 'bot.slack.tokenInvalid'));
+      if (err instanceof SlackApiError && SLACK_AUTH_ERRORS.has(err.code)) throw new BotConnectError(t(s, 'bot.slack.tokenInvalid'), { fatal: true });
       throw err;
     }
     this.api = api;
     this.botUserId = me.userId;
     await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(t(s, 'bot.socket.connectTimeout'))), READY_TIMEOUT_MS);
+      const timer = setTimeout(() => reject(new BotConnectError(t(s, 'bot.socket.connectTimeout'))), READY_TIMEOUT_MS);
       const socket = new SlackSocketMode({
         openUrl: () => api.openConnection(),
         isFatal: (err) => err instanceof SlackApiError && SLACK_AUTH_ERRORS.has(err.code),
@@ -113,7 +114,7 @@ export class SlackRuntime extends SocketBotRuntime<SlackTextEvent> {
           clearTimeout(timer);
           const message = t(s, 'bot.slack.appTokenInvalid');
           if (this.socket === socket) this.fail(message);
-          reject(new Error(message));
+          reject(new BotConnectError(message, { fatal: true }));
         },
         onEnvelope: (envelope) => {
           if (envelope.type === 'events_api') this.onEvent(envelope.payload, envelope.retried);

@@ -4,7 +4,7 @@ import { sendLog } from '../../helpers';
 import { decodeHtmlEntities } from '../../htmlEntities';
 import { TIMELINE_KEY, type CapturedPage } from '../../instagram/signedInPage';
 import { FlowUserError } from '../userError';
-import { readInstagramPost, readProfileId, readStoryReel } from './instagramPosts';
+import { readInstagramPost, readProfileId, readStoryPage, sentToProfile } from './instagramPosts';
 import { arr, findJson, obj, str, type Json } from './jsonPick';
 import { formatPostTime } from './xReader';
 import type { XMedia, XPost, XThread } from './xPosts';
@@ -29,11 +29,12 @@ const COMMENTED_POSTS = 3;
 
 /**
  * What reading the profile needs from the reader: the profile page opened signed in with what its
- * script received (`readSignedInProfile`), the API, comments, and the wait between requests.
+ * script received (`readSignedInProfile`), its stories page, comments, and the wait between requests.
  */
 export interface ProfileIo {
   profile(author: string): Promise<CapturedPage>;
-  api(path: string): Promise<{ status: number; body: unknown }>;
+  /** The account's stories page opened signed in (`readSignedInStories`). */
+  stories(author: string): Promise<CapturedPage>;
   comments(mediaId: string, postLink: string): Promise<XPost[]>;
   pause(): Promise<void>;
 }
@@ -107,11 +108,26 @@ export function readTimelinePosts(answers: readonly unknown[]): XPost[] {
   return out;
 }
 
-/** How many stories the account has up: the menu's "stories" button; 0 when none or unreadable. */
-async function storyCount(io: ProfileIo, id: string): Promise<number> {
+/**
+ * Whether the account has stories up, as its own record on the profile page says
+ * (`latest_reel_media`, the newest story's time in seconds, 0 for none); undefined when it does not say.
+ */
+export function storiesUp(user: Json | undefined): boolean | undefined {
+  return typeof user?.latest_reel_media === 'number' ? user.latest_reel_media > 0 : undefined;
+}
+
+/**
+ * How many stories the account has up: the menu's "stories" button; 0 when none or unreadable. The
+ * stories page is opened (`readSignedInStories`) only when the profile's record does not say none.
+ */
+async function storyCount(io: ProfileIo, author: string): Promise<number> {
+  await io.pause();
   try {
-    const { body } = await io.api(`feed/reels_media/?reel_ids=${id}`);
-    return readStoryReel(body, id)?.items.length ?? 0;
+    const page = await io.stories(author);
+    const { answered, reel } = readStoryPage(page.answers, { author });
+    // Nothing received is not "no stories": logged, so a changed page does not pass for one.
+    if (!answered && !sentToProfile(page.landed)) sendLog(`📷 [Instagram] Stories unreadable on the profile: the stories page held no reels (HTTP ${page.status}) — it asked ${page.operations.join(', ') || 'nothing'}`);
+    return reel?.items.length ?? 0;
   } catch (err) {
     sendLog(`📷 [Instagram] Stories unreadable on the profile: ${err instanceof Error ? err.message : String(err)}`);
     return 0;
@@ -230,8 +246,7 @@ export async function readInstagramProfile(ref: InstagramRef, io: ProfileIo, com
   }
   if (ref.pick === 'all') return { focal, replies: [] };
 
-  await io.pause();
-  const stories = await storyCount(io, profile.id);
+  const stories = storiesUp(findProfileUser(page.answers, author)) === false ? 0 : await storyCount(io, author);
   sendLog(`📷 [Instagram] Profile @${author}: ${posts.length} post(s), ${stories} stor${stories === 1 ? 'y' : 'ies'} up`);
   const items = posts.slice(0, MENU_POSTS).flatMap((post, index) =>
     post.media[0] ? [{ link: post.link, number: index + 1, media: post.media[0], linked: false }] : []);

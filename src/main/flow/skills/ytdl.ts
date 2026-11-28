@@ -15,7 +15,10 @@ import type { YtdlJobRecord } from '../../youtubeDownload';
 import { largeUploadReady } from '../../telegram/largeUpload';
 import {
   DOWNLOAD_MENU,
+  OPEN_TITLE,
+  formatButtonLinks,
   buildVideoEntryButtons,
+  episodesPick,
   buildYtdlButtons,
   createYtdlProgress,
   exceedsLimit,
@@ -29,19 +32,21 @@ import {
   parseVideoInput,
   previewQuality,
   safeVideoFileName,
+  subtitlesLanguage,
   ytdlDownloadReady,
   ytdlSizeList,
 } from '../../../shared/ytdl';
 import type {
   DownloadKind, SizeLimit, YtdlChoice, YtdlDestination, YtdlFailureCategory, YtdlMenuLabels, YtdlPick, YtdlProgressSample,
 } from '../../../shared/ytdl';
-import { matchVideoRef, siteLabel, videoHasSubtitles, videoHasSummary, videoIsAudioOnly } from '../../../shared/linkSites/rows';
+import { isSearchLink, matchVideoRef, siteLabel, videoOpens, videoHasSubtitles, videoHasSummary, videoIsAudioOnly, videoIsWordsOnly } from '../../../shared/linkSites/rows';
 import { siteChangedAt } from '../../../shared/linkSites/siteChanged';
 import type { StepProgress } from '../../../shared/stepProgress';
 import { SPACE_FACTOR, fetchLimitFor, freeDiskBytes, streamCapBytes } from '../../downloader/fetchLimits';
 import { StreamTooLargeError } from '../../downloader/streamTypes';
 import { ReadCache, readThrough, type CachedRead } from '../../downloader/readCache';
 import { countDownload, countDownloadFailure } from '../../downloader/usage';
+import { downloadSpeedText } from '../../downloader/downloadSpeed';
 import { FlowUserError } from '../userError';
 import { downloadsFolder } from './fileOps';
 import { readAccessOf } from './readAccess';
@@ -54,6 +59,9 @@ import { chatSendLimitBytes, choicesWithinCap, downloadLimitBytes, menuChoicesWi
 import { parseBotPlatform } from '../../../shared/types';
 import type { YtdlAccess } from './ytdlAccess';
 import { readVideoSubtitles, saveSubtitles } from './ytdlSubtitles';
+import { episodesMenu, seriesNavButtons } from './videoEpisodesMenu';
+import { searchMenu } from './videoSearchMenu';
+import type { FlowButton } from '../../../shared/types';
 
 /**
  * `auto` follows whoever started the run: a Telegram or LINE PC message gets the file sent back
@@ -69,7 +77,7 @@ export function resolveYtdlDestination(raw: string | undefined, triggerPlatform:
 function failedEnvelope(): string {
   return JSON.stringify({
     output: '', url: '', videoId: '', title: '', channel: '', duration: '', image: '', quality: '',
-    download: '', buttons: '', available: '', downloadReady: '0', notice: '', isFailed: '1',
+    download: '', buttons: '', buttonLinks: '', available: '', downloadReady: '0', notice: '', isFailed: '1',
   });
 }
 
@@ -117,7 +125,8 @@ function videoReadKey(ref: VideoRef, signIn: string): string {
 
 /**
  * `readVideo`, saying whether the details came from the cache (`readCache.ts`). A `partial` read
- * (the site held the page back) is never kept: the next paste may get the whole of it.
+ * (the site held the page back) is never kept, nor one whose subtitle list could not be trusted
+ * (`subtitlesUnread`): the next paste may get the whole of it.
  */
 async function readVideoCached(
   ref: VideoRef,
@@ -133,7 +142,7 @@ async function readVideoCached(
     videoReadKey(ref, signIn),
     VIDEO_READ_TTL_MS,
     () => withReadingNotice(ref.site, onProgress, () => VIDEO_SITES[ref.site].info(ref, signal, { signIn, interactive })),
-    { keep: (info) => !info.partial },
+    { keep: (info) => !info.partial && !info.subtitlesUnread },
   );
   if (read.cached) sendLog(`♻️ [${siteLabel(ref.site)}] ${ref.id}: read a moment ago — not asking the site again`);
   if (read.value.partial && !partialOk) throw videoPageHeldBack(ref.site, 'only the link card was readable');
@@ -244,7 +253,8 @@ export async function execYoutubeInfo(
     const ref = parseVideoInput(config.input ?? '')?.ref;
     const site = ref?.site;
     // A playlist turned away is the person's link, not a failed download.
-    if (!isPlaylist(ref)) countDownloadFailure(site, err, signal);
+    // Nor is a search that could not be read: nothing was asked to be downloaded.
+    if (!isPlaylist(ref) && !isSearchLink(ref)) countDownloadFailure(site, err, signal);
     if (!failSoft || signal?.aborted) throw err;
     sendLog(`⚠️ [${site ? siteLabel(site) : 'Video'}] ${err instanceof Error ? err.message : String(err)}`);
     return failedEnvelope();
@@ -260,10 +270,16 @@ async function youtubeInfo(
   if (!input) {
     throw new FlowUserError('flow.error.ytdlNotYoutube', {}, 'The input has no video link');
   }
+  if (isSearchLink(input.ref)) return searchAnswer(input.ref, config, signal, onProgress);
+  if (input.quality === OPEN_TITLE) return openAnswer(input.ref, config);
   // A link alone or a summary does without the qualities: a held-back page still answers them.
   const info = await readVideo(input.ref, config, signal, onProgress, !input.quality || input.quality === 'summary');
   const site = info.ref.site;
   const url = info.ref.url;
+  // A bot chat's menu: short buttons in rows of a kind, the sizes in its text.
+  const compact = config.__triggerPlatform === 'telegram' || config.__triggerPlatform === 'line';
+  const episodes = episodesPick(input.quality);
+  if (episodes && info.series) return episodesAnswer(info, input.quality, episodesMenu(url, info.series, episodes, compact));
   const destination = resolveYtdlDestination(config.destination, config.__triggerPlatform);
   const access = await ytdlAccessFor(config);
   // The most this person gets here: a capped person sees nothing over it; anyone else sees it
@@ -273,24 +289,39 @@ async function youtubeInfo(
   const allChoices = info.choices(destination, true, limit);
   const choices = menuChoicesWithinCap(info.choices(destination, false, limit), allChoices, access, limit);
   const mp3 = mp3Choice(info.durationS, destination);
+  // A site with a video's words only (Netflix) has no file to offer: no MP3, and nothing for the
+  // download tools to do, so their being missing is nothing to say.
+  const wordsOnly = videoIsWordsOnly(site);
+  // A video the read found silent has no MP3 to offer either; that is not the cap hiding it.
+  const silent = info.noSound === true;
   // A capped person's menu offers the MP3 only when it fits, as it does each quality.
-  const audio = access.capped && exceedsLimit(mp3, limit) ? null : mp3;
-  const downloadReady = ytdlDownloadReady(getYtdlToolsState(), site, pausesForYtdlp(site));
+  const audio = wordsOnly || silent || (access.capped && exceedsLimit(mp3, limit)) ? null : mp3;
+  const downloadReady = wordsOnly || ytdlDownloadReady(getYtdlToolsState(), site, pausesForYtdlp(site));
   const strings = getLangCache();
   const duration = formatDuration(info.durationS);
   // The row says the site can sum up at all; this read says whether this video can now.
   const summary = videoHasSummary(site) && info.summary;
   const subtitles = videoHasSubtitles(site) && info.subtitles !== undefined;
+  // Subtitles in a language of the person's choosing: a button for the first few, in the site's order.
+  const languages = subtitles ? info.subtitleLanguages ?? [] : [];
   // A link alone: a Telegram or LINE PC user with the preview grant gets a short video at a low quality first.
   const preview = !input.quality && access.preview && isChatDestination(destination) && downloadReady && !videoIsAudioOnly(site)
     ? previewQuality(allChoices, info.durationS, limit)
     : null;
   const menu = menuStage(input.quality, info.partial === true);
-  // A bot chat's menu: short buttons in rows of a kind, the sizes in its text.
-  const compact = config.__triggerPlatform === 'telegram' || config.__triggerPlatform === 'line';
   const labels: YtdlMenuLabels = {
     ...(summary && menu === 'full' ? { analyze: t(strings, 'ytdl.menu.analyze') } : {}),
     ...(subtitles ? { subtitles: t(strings, compact ? 'ytdl.menu.subtitlesShort' : 'ytdl.menu.subtitles') } : {}),
+    ...(languages.length > 0
+      ? {
+        subtitleLanguages: languages.slice(0, SUBTITLE_LANGUAGE_BUTTONS)
+          .map(({ language, name }) => ({ language, label: t(strings, 'ytdl.menu.subtitlesIn', { language: name }) })),
+      }
+      : {}),
+    ...(menu === 'full' && info.series ? { seriesButtons: seriesNavButtons(url, info.series) } : {}),
+    ...(menu === 'full' && videoOpens(site)
+      ? { openButton: { label: t(strings, 'ytdl.menu.open', { site: siteLabel(site) }), input: `${url} ${OPEN_TITLE}`, url } }
+      : {}),
     size: t(strings, 'ytdl.menu.size'),
     sizeSavedOnly: t(strings, 'ytdl.menu.sizeSavedOnly'),
     unknownSize: t(strings, 'ytdl.menu.unknownSize'),
@@ -311,9 +342,16 @@ async function youtubeInfo(
       ? (choices.length > 0 || sizedAudio ? t(strings, 'ytdl.info.sizes', { list: ytdlSizeList(choices, sizedAudio, limit, labels) }) : '')
       : (choices.length > 0 ? t(strings, 'ytdl.info.qualities', { list: qualityList(choices) }) : '');
   const byline = [info.channel, duration].filter(Boolean).join(' · ');
+  // Every language by its tag, and how to ask for one that has no button.
+  const languageLine = menu === 'entry' || languages.length === 0
+    ? ''
+    : t(strings, 'ytdl.info.subtitleLanguages', {
+      list: languages.map(({ language, name }) => `${name} ${language}`).join(', '),
+      example: `srt:${languages.at(-1)?.language ?? ''}`,
+    });
   // Said once, under the link's first answer.
   const needsSignIn = !input.quality && videoHasSummary(site) && info.summaryNeedsSignIn === true;
-  const hidden = choicesWithinCap(allChoices, access, limit).length < allChoices.length || audio === null;
+  const hidden = choicesWithinCap(allChoices, access, limit).length < allChoices.length || (audio === null && !wordsOnly && !silent);
   const notice = menuNotice(
     // "Summary still works" only where its button is: a link's own menu, not the download menu.
     site, { summary: summary && menu !== 'download', subtitles, needsSignIn }, downloadReady, input.hint,
@@ -324,6 +362,7 @@ async function youtubeInfo(
     info.title,
     byline,
     qualityLine,
+    languageLine,
     notice,
   ].filter(Boolean).join('\n');
   // A link pasted alone in a Telegram chat: the answer takes its message's place (the bot step
@@ -336,7 +375,12 @@ async function youtubeInfo(
   const previewCaption = preview === null
     ? ''
     : [info.title, byline, link, t(strings, 'ytdl.preview.caption', { quality: previewLabel }), qualityLine, notice].filter(Boolean).join('\n');
-  const botText = [info.title, byline, link, qualityLine, notice].filter(Boolean).join('\n');
+  const botText = [info.title, byline, link, qualityLine, languageLine, notice].filter(Boolean).join('\n');
+  // A quality picked on Telegram: the buttons left under the video it sends (in place of the
+  // preview, `replaceVideo`) — the analysis, the MP3, the subtitles; no quality is left to pick.
+  const pickButtons = menu === '' && config.__triggerPlatform === 'telegram'
+    ? buildYtdlButtons(url, [], limit, { ...labels, ...(summary ? { analyze: t(strings, 'ytdl.menu.analyze') } : {}) }, downloadReady, audio, compact)
+    : [];
   // The desktop chat's menu shows the cover as a bot chat's does; a bot step sends `image` itself.
   const cover = config.cover === 'true' && !input.quality ? (await VIDEO_SITES[site].chatCover?.(info)) ?? '' : '';
   return JSON.stringify({
@@ -363,6 +407,10 @@ async function youtubeInfo(
     // "1" when the answer takes the place of the pasted link's message (`replaceTrigger`).
     replaceLink: replaceLink ? '1' : '',
     buttons: formatFlowButtons(buttons),
+    // The buttons a chat with link buttons opens instead of running ("open").
+    buttonLinks: formatButtonLinks(buttons),
+    // The buttons under the video a picked quality sends (`replaceVideo`).
+    pickButtons: formatFlowButtons(pickButtons),
     available: choices.map((c) => String(c.quality)).join(','),
     downloadReady: downloadReady ? '1' : '0',
     notice,
@@ -370,14 +418,68 @@ async function youtubeInfo(
   });
 }
 
+/** An answer that is words alone, with buttons at most: nothing to carry out, no picture, no message to take the place of. */
+function plainAnswer(ref: VideoRef, quality: string, text: string, buttons: readonly FlowButton[], details: { title: string; channel: string; duration: string; image: string }): string {
+  return JSON.stringify({
+    output: text, chatMedia: '', url: ref.url, videoId: ref.id, ...details, menuImage: '', quality, pick: '', download: '',
+    preview: '', previewCaption: '', botText: text, replaceLink: '', buttons: formatFlowButtons(buttons), buttonLinks: '', pickButtons: '',
+    available: '', downloadReady: '1', notice: '', isFailed: '0',
+  });
+}
+
+/** A series' list (`episodesMenu`) as the step's answer. */
+function episodesAnswer(info: VideoInfo, quality: string, menu: { text: string; buttons: FlowButton[] }): string {
+  return plainAnswer(info.ref, quality, menu.text, menu.buttons, {
+    title: info.title, channel: info.channel, duration: formatDuration(info.durationS), image: info.cover,
+  });
+}
+
+/**
+ * A search of a site's titles (`SEARCH_KIND`): the site's own search read once, answered with what
+ * it found (`searchMenu`). Whatever word stands beside the search, the answer is the list.
+ */
+async function searchAnswer(
+  ref: VideoRef,
+  config: Readonly<Record<string, string>>,
+  signal: AbortSignal | undefined,
+  onProgress: ((progress: StepProgress) => void) | undefined,
+): Promise<string> {
+  const search = VIDEO_SITES[ref.site].search;
+  if (!search) throw new FlowUserError('flow.error.ytdlNotYoutube', {}, `${siteLabel(ref.site)} has no search to read`);
+  const { signIn } = readAccessOf(config);
+  const found = await withReadingNotice(ref.site, onProgress, () => search(ref, signal, { signIn }));
+  const compact = config.__triggerPlatform === 'telegram' || config.__triggerPlatform === 'line';
+  const menu = searchMenu(ref, found, compact);
+  return plainAnswer(ref, '', menu.text, menu.buttons, { title: '', channel: '', duration: '', image: '' });
+}
+
+/**
+ * "Open" (`OPEN_TITLE`): a run the person started at the computer opens the title in Yobi's
+ * browser for the site and says so; any other run (a bot chat, a schedule) answers with the
+ * title's link and opens nothing on this computer. The site is not read for either.
+ */
+async function openAnswer(ref: VideoRef, config: Readonly<Record<string, string>>): Promise<string> {
+  const open = VIDEO_SITES[ref.site].open;
+  const site = siteLabel(ref.site);
+  const text = open && readAccessOf(config).interactive
+    ? t(getLangCache(), 'ytdl.open.opened', { site, browser: await open(ref) })
+    : ref.url;
+  return plainAnswer(ref, OPEN_TITLE, text, [], { title: '', channel: '', duration: '', image: '' });
+}
+
 /**
  * Which menu a run answers with, or '' when it carries out a choice. A link alone gets every
  * button at once: "analyze" above the download menu's. Only a read that got no qualities
  * (`VideoInfo.partial`, YouTube's bot check) keeps "analyze" and "download", which asks again.
- * "download" (a button already sent, or the word) gets the download menu alone.
+ * "download" (a button already sent, or the word) gets the download menu alone. An episodes word
+ * beside a title that is no episode of a series gets the title's own menu.
  */
+/** How many subtitle languages a menu gives a button each; the rest are named in its text. */
+const SUBTITLE_LANGUAGE_BUTTONS = 8;
+
 function menuStage(quality: string, partial: boolean): '' | 'entry' | 'full' | 'download' {
   if (quality === DOWNLOAD_MENU) return 'download';
+  if (episodesPick(quality)) return partial ? 'entry' : 'full';
   if (quality) return '';
   return partial ? 'entry' : 'full';
 }
@@ -403,7 +505,7 @@ export function asFlowError(err: unknown, site: VideoSiteId): unknown {
 function requestedQuality(raw: string | undefined): YtdlPick {
   const quality = parseQualityToken(raw ?? '');
   if (quality === 'best' || quality === 'mp3') return quality;
-  if (quality && quality !== 'summary' && quality !== DOWNLOAD_MENU) return Number(quality);
+  if (quality && /^\d+$/.test(quality)) return Number(quality);
   throw new FlowUserError('flow.error.ytdlNoQuality', {}, 'No video quality was given (e.g. 720 or best)');
 }
 
@@ -540,6 +642,10 @@ function audioTarget(
 interface DownloadedVideo {
   title: string;
   kind: DownloadKind;
+  /** `1080p`, or `MP3`: what the person picked, as the menu named it. */
+  label: string;
+  /** Title, channel and length, and the link, over a Telegram file's size; empty elsewhere. */
+  heading: string;
   /** The envelope's `quality`: `720`, or `mp3`. */
   quality: string;
   /** The whole video in the downloads folder. */
@@ -593,6 +699,8 @@ function downloadEnvelope(video: DownloadedVideo, destination: YtdlDestination, 
     fileName,
     savedLocally: video.savedLocally ? '1' : '0',
     summary,
+    // What a sent file says: on Telegram the heading over `1080p · 44 MB`, elsewhere its title.
+    caption: video.heading ? `${video.heading}\n${video.label} · ${formatMegabytes(video.sizeBytes)}` : video.title,
   });
 }
 
@@ -657,7 +765,12 @@ async function youtubeDownload(
   const asked = matchVideoRef(config.url ?? '');
   if (!asked) throw new FlowUserError('flow.error.ytdlNotYoutube', {}, 'The url is not a video link');
   if (isPlaylist(asked)) throw playlistRefused(asked.site);
-  if (parseQualityToken(config.quality ?? '') === 'srt') return subtitlesDownload(asked, config, signal, onProgress);
+  const language = subtitlesLanguage(parseQualityToken(config.quality ?? '') ?? '');
+  if (language !== null) return subtitlesDownload(asked, language, config, signal, onProgress);
+  if (videoIsWordsOnly(asked.site)) {
+    const label = siteLabel(asked.site);
+    throw new FlowUserError('flow.error.videoWordsOnly', { site: label }, `${label} gives a title's subtitles only; there is no video or sound to download`);
+  }
   const requested = requestedQuality(config.quality);
   // A site with sound only (SoundCloud) has its MP3 alone: any quality asked for is that.
   const quality: YtdlPick = videoIsAudioOnly(asked.site) ? 'mp3' : requested;
@@ -681,7 +794,11 @@ async function youtubeDownload(
   const sending = (sizeBytes: number): void => {
     onProgress?.(phaseOnly('sending', target.label, sizeBytes, target.kind));
   };
-  const shown = { title: info.title, kind: target.kind, quality: target.quality };
+  // Telegram's video carries the link and what it is, to be shared as it is; elsewhere the title.
+  const heading = destination === 'telegram'
+    ? [info.title, [info.channel, formatDuration(info.durationS)].filter(Boolean).join(' · '), ref.url].filter(Boolean).join('\n')
+    : '';
+  const shown = { title: info.title, kind: target.kind, quality: target.quality, label: target.label, heading };
 
   const match = {
     site: ref.site, videoId: ref.id, variant: ref.variant ?? '', kind: target.kind,
@@ -718,6 +835,7 @@ async function youtubeDownload(
       ...(target.lowAudio ? { lowAudio: true } : {}),
       ...(fetchLimit ? { fetchLimit } : {}),
     });
+    const startedAt = Date.now();
     const result = await download(info).catch(async (err: unknown) => {
       if (!retriesWithFreshRead(err, read.cached, ref.site, signal)) throw err;
       // A site downloading itself fetches the addresses its read gave, which expire: a kept read's
@@ -732,6 +850,7 @@ async function youtubeDownload(
       if (!err.disk) throw overCapError(target.label, err.receivedBytes, smaller, limit);
       throw new FlowUserError(FAILURE_KEYS.disk, { site: label }, `Stopped before filling the disk: ${err.message}`);
     });
+    const elapsedMs = Date.now() - startedAt;
     // The estimate fitted but the file did not: a capped person gets nothing, and the job folder goes.
     if (overCap(result.sizeBytes, access, limit)) throw overCapError(target.label, result.sizeBytes, smaller, limit);
     // `Title (720p).mp4`; an MP3 is the title alone, as a song is.
@@ -743,7 +862,7 @@ async function youtubeDownload(
     // there, and the folder's cleanup removes it.
     const folder = downloadsFolder(config.folder);
     const finalPath = await saveIntoFolder(result.filePath, folder, fileName);
-    sendLog(`💾 [${label}] Saved ${finalPath} (${formatMegabytes(result.sizeBytes)})`);
+    sendLog(`💾 [${label}] Saved ${finalPath} (${formatMegabytes(result.sizeBytes)}, ${downloadSpeedText(result.sizeBytes, elapsedMs)})`);
     await removeJobContents(jobDir);
     // Every destination now downloads the same file, so any of them may reuse this one.
     const record: YtdlJobRecord = { ...match, anyDestination: true, filePath: finalPath, sizeBytes: result.sizeBytes, savedLocally: !sent };
@@ -758,16 +877,33 @@ async function youtubeDownload(
 
 /**
  * The subtitles as an .srt (`ytdlSubtitles.ts`): the video read as for a download, then its
- * timed captions, each read reporting `reading` when slow. No tools, no size cap, no reuse.
+ * timed captions, each read reporting `reading` when slow. No tools, no size cap, no reuse. A kept
+ * read that found no subtitles never answers it: the video is read again, as the menu's list may
+ * have been the site's passing slip.
  */
 async function subtitlesDownload(
   asked: VideoRef,
+  language: string,
   config: Record<string, string>,
   signal: AbortSignal | undefined,
   onProgress: ((progress: StepProgress) => void) | undefined,
 ): Promise<string> {
-  const info = await readVideo(asked, config, signal, onProgress);
-  const subtitles = await withReadingNotice(info.ref.site, onProgress, () => readVideoSubtitles(info, signal));
+  const read = await readVideoCached(asked, config, signal, onProgress);
+  let info = read.value;
+  if (read.cached && !info.subtitles && !info.summaryNeedsSignIn && videoHasSubtitles(asked.site)) {
+    forgetVideoRead(asked, config);
+    sendLog(`♻️ [${siteLabel(asked.site)}] ${asked.id}: the kept read had no subtitles — reading the video again`);
+    info = await readVideo(asked, config, signal, onProgress);
+  }
+  // Only a site that lists its subtitle languages (Netflix) can give the one named; every other
+  // site's read ignores the language and would save its default pick under a name that hides it.
+  // A read with no subtitles at all lists no languages either, on any site: that one keeps its own
+  // answer (none, sign in, unreadable) from `readVideoSubtitles`.
+  if (language && info.subtitles && info.subtitleLanguages === undefined) {
+    const label = siteLabel(info.ref.site);
+    throw new FlowUserError('flow.error.subtitlesLanguageNotOffered', { site: label, language }, `${label} subtitles cannot be picked by language (${language} was asked for)`);
+  }
+  const subtitles = await withReadingNotice(info.ref.site, onProgress, () => readVideoSubtitles(info, signal, language));
   const access = await ytdlAccessFor(config);
   return saveSubtitles(info, subtitles, {
     folder: downloadsFolder(config.folder),

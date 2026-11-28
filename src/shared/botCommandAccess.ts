@@ -1,3 +1,4 @@
+import { BUILTIN_LYRICS_SERVER_ID } from './builtinConnectors';
 import type { BotPlatform, FlowDefinition, SkillInstance, SkillType } from './types';
 import { parseBotPlatform } from './types';
 import { botStepTargets, splitTargets } from './botRecipients';
@@ -64,6 +65,9 @@ function referencesOwnerData(config: StepShape['config'] | undefined): boolean {
  * `{{clipboard}}` or `{{selection}}`.
  */
 function stepReadsOwnerData(step: StepShape): boolean {
+  if (step.type === 'mcp' && step.config?.server === BUILTIN_LYRICS_SERVER_ID && step.config.tool === 'lyrics_find') {
+    return referencesOwnerData(step.config);
+  }
   if (OWNER_DATA_STEP_TYPES.has(step.type) && !(step.type === 'clipboard' && (step.config?.action ?? '').trim() === 'write')) return true;
   // Any value but off: the run reads the interpolated one, so '{{m}}' set to 'true' counts too.
   if (step.type === 'llm' && !['', 'false'].includes((step.config?.useUserMemory ?? '').trim())) return true;
@@ -76,12 +80,13 @@ export function readsOwnerData(steps: readonly StepShape[] | undefined): boolean
 }
 
 /**
- * Whether a whole flow reads the owner's own data: its steps, or a trigger that watches a folder —
- * every new file there is handed to the steps and may be attached to what they send.
+ * Whether a whole flow reads the owner's own data: its steps, or a trigger that watches a folder or
+ * the owner's chats — every new file or message there is handed to the steps and may be attached
+ * to what they send.
  */
 export function flowReadsOwnerData(flow: Pick<FlowDefinition, 'trigger' | 'extraTriggers' | 'steps'>): boolean {
   return readsOwnerData(flow.steps)
-    || [flow.trigger, ...(flow.extraTriggers ?? [])].some((trigger) => trigger?.type === 'file');
+    || [flow.trigger, ...(flow.extraTriggers ?? [])].some((trigger) => trigger?.type === 'file' || trigger?.type === 'message');
 }
 
 /**
@@ -94,7 +99,8 @@ export function flowReadsOwnerData(flow: Pick<FlowDefinition, 'trigger' | 'extra
  */
 export const OWNER_ACTION_STEP_TYPES: ReadonlySet<SkillType> = new Set<SkillType>([
   'file_write', 'file_download', 'youtube_download', 'x_media', 'email_send', 'http', 'clipboard',
-  'browser_open',
+  // Saves a zip on this computer, and makes a public Telegram sticker set in the owner's name.
+  'browser_open', 'sticker_store',
 ]);
 
 /** Whoever asked for the flow in a bot chat. */

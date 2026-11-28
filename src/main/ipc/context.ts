@@ -51,6 +51,7 @@ export function buildSettingsSnapshot(): SettingsSnapshot {
     promptPreferences: config.promptPreferences,
     linkAnalysis: config.linkAnalysis,
     youtubePrompt: config.youtubePrompt,
+    storyStyle: config.storyStyle,
     responseTimeout: config.responseTimeout,
     closeToTray: config.closeToTray,
     launchAtStartup: config.launchAtStartup,

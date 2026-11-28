@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { Box, Group, Stack, Text, Button as MButton } from '@mantine/core';
+import { Group, Stack, Text, Button as MButton } from '@mantine/core';
 import { SearchSection } from '../FreezeWhileHidden';
 import { KeyRound, MessageSquare, Plug, RefreshCw, Server, Users, UsersRound } from 'lucide-react';
 import { AppPasswordInput } from '../../../components/AppPasswordInput';
 import { AppButton } from '../../../components/AppButton';
 import { AppNumberInput } from '../../../components/AppNumberInput';
 import { SectionCard, SettingRow, SettingField, SettingDivider, ToggleSwitch, SectionTitle } from '../components';
+import { BotConnectionNotice, BotStatusLight } from './BotConnection';
 import { BotDefaultModelSetting } from './BotDefaultModelSetting';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
 import { TAG_SETS } from '../hooks/useSettingsNav';
@@ -20,24 +21,6 @@ import type { useLineSettings } from '../hooks/useLineSettings';
 import type { BotAccessControls } from '../hooks/useBotAccessControls';
 
 type LineSettings = ReturnType<typeof useLineSettings>;
-
-function getLineRuntimeColor(status?: string): string {
-  switch (status) {
-    case 'running': return 'var(--success-text)';
-    case 'error': return 'var(--error-text)';
-    case 'starting': return 'var(--warning-text)';
-    default: return 'var(--mantine-color-dimmed)';
-  }
-}
-
-function getLineRuntimeLabel(t: (k: string) => string, status?: string): string {
-  switch (status) {
-    case 'starting': return t('settings.line.status.starting');
-    case 'running': return t('settings.line.status.running');
-    case 'error': return t('settings.line.status.error');
-    default: return t('settings.line.status.idle');
-  }
-}
 
 interface Props {
   line: LineSettings;
@@ -69,13 +52,7 @@ export const LineSection: React.FC<Props> = ({ line, access, t, showSection, isS
             <MessageSquare size={18} color="var(--mantine-color-accent)" style={{ flexShrink: 0 }} />
             <Text fz="var(--font-size-xl)" fw={700} c="var(--mantine-color-default-color)">LINE</Text>
           </Group>
-          {/* Off is already said by the switch below; an "idle" dot beside it read as "on, waiting". */}
-          <Group gap={6} align="center" display={settings?.enabled ? 'flex' : 'none'}>
-            <Box w={7} h={7} bg={getLineRuntimeColor(runtimeStatus)} style={{ borderRadius: '50%', flexShrink: 0 }} />
-            <Text fz="var(--font-size-sm)" fw={600} c={getLineRuntimeColor(runtimeStatus)}>
-              {getLineRuntimeLabel(t, runtimeStatus)}
-            </Text>
-          </Group>
+          <BotStatusLight status={runtimeStatus} enabled={settings?.enabled ?? false} t={t} />
         </Group>
 
         <SettingDivider my={16} />
@@ -147,17 +124,7 @@ export const LineSection: React.FC<Props> = ({ line, access, t, showSection, isS
                 </MButton>
               </Group>
 
-              {settings?.runtime.errorMessage && (
-                <Box
-                  p="8px 10px"
-                  bg="var(--mantine-color-bg-tertiary)"
-                  style={{ border: '1px solid var(--mantine-color-default-border)', borderRadius: 'var(--radius-sm)' }}
-                >
-                  <Text fz="var(--font-size-sm)" c="var(--error-text)">
-                    {settings.runtime.errorMessage}
-                  </Text>
-                </Box>
-              )}
+              <BotConnectionNotice platform="line" runtime={settings?.runtime} t={t} />
             </Stack>
 
             <SettingDivider my={16} />

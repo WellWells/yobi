@@ -11,6 +11,8 @@ import type { LineReader } from '../line/reader';
 
 /** LINE stores a message about two seconds after it is sent; checking more often buys nothing. */
 export const LINE_SELF_POLL_MS = 1_500;
+/** The longest wait between looks while reading fails: opening the database anew can be a scan of LINE's memory. */
+const MAX_FAILED_WAIT_MS = 300_000;
 const READ_LIMIT = 200;
 /** How long a row LINE has not given its server id yet may hold reading back (a send in flight). */
 const PENDING_HOLD_MS = 120_000;
@@ -28,8 +30,12 @@ export interface LineSelfWatcherDeps {
   store: LineSelfStore;
   /** The user's own id: their rows are marked `from_me`, and read in every chat. */
   ownMid: string;
+  /** Which rows after the mark to read; the bot's own (`watchedMessagesAfter`) when not given. */
+  query?: (reader: LineReader, mark: MessageMark, limit: number) => WatchedMessage[];
   onMessages: (messages: WatchedMessage[]) => Promise<void>;
   onLog: (message: string) => void;
+  /** What its log lines start with. */
+  logTag?: string;
   /** A file's write time in ms, 0 when it cannot be read. */
   statMs?: (path: string) => number;
   now?: () => number;
@@ -50,6 +56,10 @@ export class LineSelfWatcher {
   private timer: ReturnType<typeof setInterval> | null = null;
   private lastWrite = '';
   private running = false;
+  private readFailures = 0;
+  private nextLookAt = 0;
+  /** The failure last logged: the same one is not logged again on every look. */
+  private loggedFailure = '';
   private readonly statMs: (path: string) => number;
   private readonly now: () => number;
 
@@ -71,23 +81,35 @@ export class LineSelfWatcher {
     this.handled.clear();
   }
 
-  /** One look (the interval's; tests call it directly). Overlapping calls are dropped. */
+  /** One look (the interval's, or on demand). Overlapping calls are dropped. */
   async tick(force = false): Promise<void> {
     if (this.running) return;
+    if (!force && this.now() < this.nextLookAt) return;
     this.running = true;
+    let reading = true;
     try {
       const stamp = await this.writeStamp();
       if (!force && stamp === this.lastWrite) return;
-      const rows = await this.read((reader) => watchedMessagesAfter(reader.access(), this.mark, {
-        ownIds: new Set([this.deps.ownMid]),
-        limit: READ_LIMIT,
-      }));
+      const rows = await this.read((reader) => this.deps.query
+        ? this.deps.query(reader, this.mark, READ_LIMIT)
+        : watchedMessagesAfter(reader.access(), this.mark, { ownIds: new Set([this.deps.ownMid]), limit: READ_LIMIT }));
+      reading = false;
+      this.readFailures = 0;
+      this.nextLookAt = 0;
+      this.loggedFailure = '';
       // A full page may leave more behind: the next look reads on even without a new write.
       if (rows.length < READ_LIMIT) this.lastWrite = stamp;
       const fresh = this.advance(rows);
       if (fresh.length > 0) await this.deps.onMessages(fresh);
     } catch (err: unknown) {
-      this.deps.onLog(`[lineSelf] reading LINE's database failed: ${err instanceof Error ? err.message : String(err)}`);
+      const detail = err instanceof Error ? err.message : String(err);
+      if (reading) {
+        this.readFailures += 1;
+        this.nextLookAt = this.now() + Math.min(LINE_SELF_POLL_MS * 2 ** this.readFailures, MAX_FAILED_WAIT_MS);
+        if (this.loggedFailure === detail) return;
+        this.loggedFailure = detail;
+      }
+      this.deps.onLog(`${this.deps.logTag ?? '[lineSelf]'} reading LINE's database failed: ${detail}`);
     } finally {
       this.running = false;
     }

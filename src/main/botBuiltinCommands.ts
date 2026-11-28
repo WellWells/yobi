@@ -1,7 +1,8 @@
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { DEFAULT_AGENT_ASK_TTL_MINUTES } from '../shared/types';
+import { DEFAULT_AGENT_ASK_TTL_MINUTES, isByokTargetUrl, providerFromUrl } from '../shared/types';
 import type { AgentChatLine, AgentReplyContext, AgentRunState, BotPageForward, BotPlatform, BotRunKind } from '../shared/types';
+import type { MemoryNote } from '../shared/userMemory';
 import { config } from './config';
 import { executeAgentRun } from './chat/agentCommand';
 import {
@@ -15,7 +16,8 @@ import { runSearchCommand } from './chat/searchCommand';
 import { runImageCommand } from './chat/imageCommand';
 import type { ImageRunOutcome } from './chat/imageCommand';
 import { parseImageRequest, pictureIsWholeJob } from '../shared/imageRequest';
-import type { AgentRunOutcome, AgentRunRequest } from './chat/agentCommand';
+import type { ImageProvider } from '../shared/imageRequest';
+import type { AgentRunOutcome, AgentRunRequest, AgentRunWatch } from './chat/agentCommand';
 import type { SearchRunOutcome } from './chat/searchCommand';
 import { getBotConversation, markBotConversationOthersText, setBotConversation } from './botConversations';
 import { botConversationFileLabel } from './botConversationLabel';
@@ -41,6 +43,8 @@ export interface BotBuiltinDeps {
 }
 
 export interface BotBuiltinRunResult {
+  /** Send the original lines as ordinary chat messages, including on platforms that clip formatted answers. */
+  inlineLyrics?: true;
   ok: boolean;
   text: string;
   title: string;
@@ -64,6 +68,16 @@ export interface BotBuiltinRunResult {
   documents?: string[];
   /** `text` is a page forwarded as it stands: where it came from, and the site's own media for it. */
   pageForward?: BotPageForward;
+  /**
+   * Photos sent as their own message before the text (a Maps place's), kept in the chat's media
+   * folder. Telegram and LINE PC send them; a platform that does not leaves them out.
+   */
+  leadPhotos?: string[];
+  /**
+   * The memory changes this answer made, already written at the end of `text`. Telegram puts an
+   * undo button under the answer for each; the other platforms send `text` as it is.
+   */
+  memoryNotes?: MemoryNote[];
 }
 
 /**
@@ -186,7 +200,9 @@ function toResult(
   const elapsedSeconds = ((Date.now() - startedAt) / 1_000).toFixed(1);
   const providerLabel = getProviderLabel(targetUrl);
   // A cited document opens only on this computer: the chat gets its name, the saved conversation the link.
-  const answer = withoutKbLinks(outcome.answer?.trim() ?? '');
+  const inlineLyrics = 'inlineLyrics' in outcome && outcome.inlineLyrics === true;
+  const rawAnswer = outcome.answer?.trim() ?? '';
+  const answer = inlineLyrics ? rawAnswer : withoutKbLinks(rawAnswer);
 
   if (!outcome.success || !answer) {
     // A failed turn may still be in the file, someone else's words with it: the mark is kept.
@@ -215,6 +231,7 @@ function toResult(
   // Pictures the agent drew and files it made go with its answer, never with a question.
   const files = !awaitingAnswer && 'files' in outcome ? outcome.files ?? [] : [];
   const documents = !awaitingAnswer && 'documents' in outcome ? outcome.documents ?? [] : [];
+  const leadPhotos = !awaitingAnswer && 'leadPhotos' in outcome ? outcome.leadPhotos ?? [] : [];
 
   return {
     ok: true,
@@ -226,12 +243,27 @@ function toResult(
     providerLabel,
     elapsedSeconds,
     awaitingAnswer,
+    ...(inlineLyrics && !awaitingAnswer ? { inlineLyrics: true } : {}),
     ...(awaitingAnswer && 'shellApproval' in outcome && outcome.shellApproval ? { verbatim: true } : {}),
     ...(awaitingAnswer && question && runId && choices.length > 0 ? { question: { runId, text: question, choices } } : {}),
     ...(files.length > 0 ? { files } : {}),
     ...(documents.length > 0 ? { documents } : {}),
     ...('pageForward' in outcome && outcome.pageForward ? { pageForward: outcome.pageForward } : {}),
+    ...(leadPhotos.length > 0 ? { leadPhotos } : {}),
+    ...(!awaitingAnswer && memoryNotes.length > 0 ? { memoryNotes: [...memoryNotes] } : {}),
   };
+}
+
+/**
+ * The page a model command chose when that page draws ("/chatgpt draw a cat" draws on ChatGPT);
+ * null for a page that does not (Claude, Perplexity, DeepSeek,
+ * a BYOK key), which leaves it to the words and then Gemini.
+ */
+function modelCommandPainter(targetUrl: string): ImageProvider | null {
+  const url = targetUrl.trim();
+  if (!url || isByokTargetUrl(url)) return null;
+  const provider = providerFromUrl(url);
+  return provider === 'chatgpt' || provider === 'gemini' ? provider : null;
 }
 
 function imageResult(outcome: ImageRunOutcome, strings: Strings, startedAt: number, sessionKey: string): BotBuiltinRunResult {
@@ -249,11 +281,11 @@ function imageResult(outcome: ImageRunOutcome, strings: Strings, startedAt: numb
   };
 }
 
-type BotRunScope = Pick<AgentRunRequest, 'toolScope' | 'linkQuestions' | 'allowedMcpServerIds' | 'deniedMcpServerIds' | 'shellInChat' | 'connectorChangesInChat' | 'flowsInChat'>;
+type BotRunScope = Pick<AgentRunRequest, 'toolScope' | 'linkQuestions' | 'allowedMcpServerIds' | 'deniedMcpServerIds' | 'shellInChat' | 'shellTrustInChat' | 'connectorChangesInChat' | 'flowsInChat'>;
 
 /** What the person behind a chat key may approve in the chat, read now (a start and every resume). */
 interface BotChatApprovals {
-  /** The owner's own private chat: connector changes are asked, not refused. */
+  /** The owner, in any chat: connector changes are asked, not refused (and shell keeps their "always allow" list). */
   connectorChanges: boolean;
   /** A flow admin's own private chat: flows are built and asked about, not left out. */
   flows: { owner: boolean; requester: { platform: BotPlatform; userId: string } } | null;
@@ -273,8 +305,8 @@ async function botChatApprovals(chatKey: string, othersText: boolean): Promise<B
  * The tools a bot run may use, read off its saved state, so a resume can never widen the run. Fails
  * closed: only a run recorded as `agent` gets the wider kit; the account's grants then remove local,
  * web and ungranted connector tools, and the shell grant adds `shell` (each command is confirmed in
- * the chat). The owner's own private chat puts connector changes to them as questions in the chat;
- * anyone else's are refused. A flow admin's own private chat gets the flow builders, each flow held
+ * the chat). The owner's connector changes are put to them as questions in the chat they asked
+ * from; anyone else's are refused. A flow admin's own private chat gets the flow builders, each flow held
  * and put to them as a question before it is saved.
  *
  * A Maps link with a question is answered from reviews on either kit: the words around the link are
@@ -320,7 +352,9 @@ function botRunScope(state: AgentRunState, approvals: BotChatApprovals, chatKey:
     linkQuestions: true,
     ...(reach.allowed ? { allowedMcpServerIds: reach.allowed } : {}),
     ...(reach.denied ? { deniedMcpServerIds: reach.denied } : {}),
-    ...(shell ? { shellInChat: true } : {}),
+    // The owner, here and with nobody else's words in the run (`othersTextApprovals`), is the one
+    // who keeps the desktop "always allow" list: it applies here, and the question may add to it.
+    ...(shell ? { shellInChat: true, ...(approvals.connectorChanges ? { shellTrustInChat: true } : {}) } : {}),
     ...changes,
     ...(flows ? { flowsInChat: flows } : {}),
   };
@@ -345,6 +379,8 @@ export interface BotBuiltinRunRequest {
   targetUrl: string;
   chatKey: string;
   onProgressText?: (text: string) => void;
+  /** The agent run's steps as they go, for a bot's step-by-step status; an agent run only. */
+  watch?: AgentRunWatch;
   /** The chat message the request replies to; an agent run only. */
   replyTo?: AgentReplyContext;
   /** The group talk around the request; an agent run only. */
@@ -443,8 +479,10 @@ export async function runBotBuiltinCommand(
     request.key === 'agent' && rights.web && !request.replyTo && !request.chatRecap && !request.attachments?.length
     && pictureIsWholeJob(request.input, disclosed.named.length > 0) && parseImageRequest(request.input)
   ) {
+    const painter = request.modelNamed ? modelCommandPainter(request.targetUrl) : null;
     const outcome = await runImageCommand(flowManager, {
       prompt: request.input,
+      ...(painter ? { provider: painter } : {}),
       strings,
       origin: 'bot',
       ...(conversationPath ? { conversationPath } : { fileLabel }),
@@ -453,6 +491,7 @@ export async function runBotBuiltinCommand(
   }
 
   if (disclosed.ids.length > 0) state.mcpServerIds = disclosed.ids;
+  if (disclosed.withheld.length > 0) state.withheldConnectors = disclosed.withheld;
   const outcome = await executeAgentRun(
     { flowManager, getMainWin: () => null },
     {
@@ -465,6 +504,7 @@ export async function runBotBuiltinCommand(
       ...botRunScope(state, await botChatApprovals(request.chatKey, othersText), request.chatKey),
       ...(fileLabel ? { fileLabel } : {}),
       ...(request.onProgressText ? { onProgressText: request.onProgressText } : {}),
+      ...(request.watch ? { watch: request.watch } : {}),
     },
   );
   if (disclosed.remember && outcome.filePath) await rememberBotConnectors(outcome.filePath, disclosed.remember);
@@ -480,6 +520,7 @@ export async function resumeBotAgentAsk(
     /** The question's choices were shown numbered (`takePendingAgentAnswer`); omitted = the text form, which numbers them. */
     numbered?: boolean;
     onProgressText?: (text: string) => void;
+    watch?: AgentRunWatch;
   },
 ): Promise<BotBuiltinRunResult | null> {
   const strings = deps.getStrings();
@@ -526,6 +567,7 @@ export async function resumeBotAgentAsk(
       // Read again: no longer marked as the owner (or no longer an admin), a waiting change or flow is not saved on this answer.
       ...botRunScope(state, await botChatApprovals(params.chatKey, othersText), params.chatKey),
       ...(params.onProgressText ? { onProgressText: params.onProgressText } : {}),
+      ...(params.watch ? { watch: params.watch } : {}),
     },
   );
   return toResult(outcome, state.providerUrl, strings, startedAt, params.chatKey, params.chatKey, othersText);

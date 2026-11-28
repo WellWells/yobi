@@ -1,4 +1,5 @@
 import { isMapsUrl } from './mapReviews';
+import { isAppleMapsUrl } from './appleMaps';
 
 export const MAX_QUESTION_CHARS = 500;
 
@@ -62,6 +63,11 @@ export function splitUrlQuestion(text: string, accepts: (url: string) => boolean
   return { url: span.url, question };
 }
 
+/** A link the place analysis takes: Google Maps, or an Apple Maps place it finds on Google Maps. */
+export function isPlaceLink(url: string): boolean {
+  return isMapsUrl(url) || isAppleMapsUrl(url);
+}
+
 export function splitMapsQuestion(text: string): MapsQuestion | null {
-  return splitUrlQuestion(text, isMapsUrl);
+  return splitUrlQuestion(text, isPlaceLink);
 }

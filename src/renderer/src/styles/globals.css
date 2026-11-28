@@ -9,6 +9,8 @@
   --bg-primary: #0d1117;
   --bg-secondary: #161b22;
   --bg-tertiary: #21262d;
+  --bg-popup: #2a2f35;
+  --shadow-popup: 0 10px 28px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.3);
   --border: #30363d;
   --border-control: #6e7277;
   --focus-ring: #58a6ff;
@@ -116,6 +118,14 @@ body {
   user-select: none;
 }
 
+/* Icons grow with the OS text size, as the rem-sized text and controls around them do: an icon's
+   size is written in px (lucide's `size`, the brand marks'), so it is multiplied by the root's
+   scale here, once, instead of at each of the many call sites. An icon sized in em/rem already
+   follows the text; the caption buttons stay the OS's size, as the OS's own do. */
+:is(svg.lucide, svg[data-icon]):not([width$='em']):not([data-os-chrome] svg) {
+  zoom: calc(1rem / 16px);
+}
+
 /* Selectable content: editable fields, rendered markdown, and explicit opt-ins. */
 input,
 textarea,
@@ -183,6 +193,15 @@ button:active:not(:disabled):not([data-disabled]):not([data-no-press]):not(.mant
 
 .mantine-Switch-input:focus-visible + .mantine-Switch-track {
   outline-color: var(--focus-ring);
+}
+
+/* The open settings page (NavItem, also the narrow tab strip) is marked by a fill and the accent
+   text alone; forced-colors mode replaces both with system colours, so it gets an outline there. */
+@media (forced-colors: active) {
+  [data-nav-item][aria-current='page'] {
+    outline: 2px solid CanvasText;
+    outline-offset: -2px;
+  }
 }
 
 .mantine-SegmentedControl-input[data-focus-ring]:focus:focus-visible + .mantine-SegmentedControl-label {
@@ -377,6 +396,12 @@ textarea:disabled {
 .md-content h3 { font-size: 1.1em; }
 
 .md-content p { margin: 0.75em 0; }
+
+/* Line breaking: a heading's lines come out near-equal, a paragraph does not end on one lone
+   character. Answers, translations and rewrites land whole; text that ever streams in here needs
+   `wrap` back, or pretty re-flows its last lines as each word lands. No hyphens: mostly CJK. */
+.md-content :is(h1, h2, h3, h4, h5, h6) { text-wrap: balance; }
+.md-content :is(p, li, blockquote) { text-wrap: pretty; }
 
 /* A forwarded forum article's header is drawn as a card above the answer (`PostCardView`). Its
    opening block says the same in words and stays in the DOM, so a selection still maps onto the
@@ -604,8 +629,9 @@ textarea:disabled {
   text-decoration: none;
 }
 
+/* The link's aria-label already names the source: the drawn number has an empty alternative. */
 .md-content a.md-cite::before {
-  content: attr(data-label);
+  content: attr(data-label) / "";
 }
 
 .md-content a.md-cite:hover {
@@ -652,26 +678,6 @@ a.md-cite-row:hover {
   display: inline-flex;
   align-items: center;
   gap: 0.3em;
-}
-
-/* ── Animations ──────────────────────────────────────────────────────────── */
-
-/* Entry of a finished answer. Transform and opacity only: animating height re-triggers the
-   ResizeObserver behind useStickToBottom. ConversationView removes the class on animationend,
-   since a lingering transform would break the sticky question column in side-by-side. */
-@keyframes turnEnter {
-  from { opacity: 0; transform: translateY(6px); }
-  to   { opacity: 1; transform: none; }
-}
-
-.turn-enter {
-  animation: turnEnter 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  @keyframes turnEnter {
-    from, to { opacity: 1; transform: none; }
-  }
 }
 
 /* The welcome screen's Yobi mark glows in its own gradient colours (not the theme accent, like the
@@ -729,16 +735,18 @@ a.md-cite-row:hover {
 }
 
 /* ── Mantine Menu & Combobox & Select custom theme overrides ─────────────── */
-/* A submenu (Menu.Sub) renders as a Popover dropdown with role="menu", not a Menu dropdown. Left
-   out, it fell back to a surface the colour of --bg-hover: lighter than its parent menu, and a
-   hovered row inside it could not be seen at all. */
+/* Everything that floats (menus, submenus, popovers, hover cards, combobox lists) shares one
+   surface, lighter than the page and the panels it opens over (cssVariablesResolver popupColor).
+   A submenu (Menu.Sub) is a Popover dropdown with role="menu"; left out, it falls back to
+   --bg-hover and a hovered row inside it cannot be seen at all. */
 .mantine-Menu-dropdown,
-.mantine-Popover-dropdown[role='menu'],
+.mantine-Popover-dropdown,
+.mantine-HoverCard-dropdown,
 .mantine-Combobox-dropdown,
 .mantine-Select-dropdown {
-  background-color: var(--bg-secondary) !important;
+  background-color: var(--bg-popup) !important;
   border: 1px solid var(--border) !important;
-  box-shadow: var(--shadow-md) !important;
+  box-shadow: var(--shadow-popup) !important;
 }
 
 .mantine-Menu-item,

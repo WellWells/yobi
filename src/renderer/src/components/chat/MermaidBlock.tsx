@@ -8,6 +8,7 @@ import { getCachedMermaid, renderMermaid } from '../../utils/mermaidRuntime';
 import type { MermaidState } from '../../utils/mermaidRuntime';
 import { useThemeStore } from '../../store/themeStore';
 import { useI18nStore } from '../../store/i18nStore';
+import { useCopyFeedback } from '../../hooks/useCopyFeedback';
 
 interface MermaidBlockProps {
   code: string;
@@ -22,7 +23,7 @@ export const MermaidBlock = React.memo<MermaidBlockProps>(({ code }) => {
 
   const [state, setState] = useState<MermaidState | null>(() => getCachedMermaid(code, theme) ?? null);
   const [showSource, setShowSource] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const { copied, copy } = useCopyFeedback();
 
   const drawnCode = useRef(code);
 
@@ -43,14 +44,7 @@ export const MermaidBlock = React.memo<MermaidBlockProps>(({ code }) => {
     return () => { cancelled = true; };
   }, [code, theme]);
 
-  const handleCopy = useCallback(async () => {
-    try {
-      await navigator.clipboard.writeText(code);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2_000);
-    } catch {
-    }
-  }, [code]);
+  const handleCopy = useCallback(() => { void copy(code); }, [copy, code]);
 
   const source = <ShikiCodeBlock lang="mermaid" code={code} />;
 
@@ -90,7 +84,7 @@ export const MermaidBlock = React.memo<MermaidBlockProps>(({ code }) => {
           variant="default"
           size={CODE_CHROME.control}
           onClick={handleCopy}
-          aria-label={copied ? t('mermaid.copied') : t('mermaid.copySource')}
+          aria-label={t('mermaid.copySource')}
           style={{ color: copied ? 'var(--success-text)' : 'var(--text-muted)' }}
         >
           {copied ? <Check size={12} /> : <Copy size={12} />}

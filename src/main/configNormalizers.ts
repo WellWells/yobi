@@ -6,6 +6,8 @@ import {
   AGENT_ASK_TTL_MIN_MINUTES,
   BOT_BUILTIN_COMMAND_KEYS,
   BYOK_PROVIDER_TYPES,
+  clampByokConcurrency,
+  defaultByokConcurrency,
   DEFAULT_AGENT_ASK_TTL_MINUTES,
   PROVIDERS,
   detectByokProviderType,
@@ -17,8 +19,11 @@ import { bySiteFlag } from '../shared/siteConnectors';
 import { normalizeReadingFont } from '../shared/readingPrefs';
 import { normalizeSidebarView } from '../shared/sidebarView';
 import { normalizeBotDownloadCap, normalizeBotDownloadCaps, normalizeDownloadsKeep } from '../shared/downloads';
+import { normalizeStoryStyle } from '../shared/storyPrompts';
 import { normalizeTrustedCommands } from '../shared/trustedCommands';
+import { normalizeNetflixBrowser } from './netflix/netflixBrowserState';
 import { normalizeLinkRecognition } from '../shared/linkRecognition';
+import { DEFAULT_LINK_ANALYSIS, normalizeMapsPhotoCount } from '../shared/types';
 import type { LinkAnalysisPreferences } from '../shared/types';
 import type { GeminiModelCatalog, GeminiModelChoice, GeminiModelInfo } from '../shared/geminiModels';
 import { isGeminiUpsellModeId, withModelNameFirst } from './providers/geminiModelScript';
@@ -124,6 +129,8 @@ export function normalizeConfig(raw: unknown): Config {
     taiwanRailEnabled: typeof obj.taiwanRailEnabled === 'boolean' ? obj.taiwanRailEnabled : null,
     pttConnectorEnabled: typeof obj.pttConnectorEnabled === 'boolean' ? obj.pttConnectorEnabled : null,
     taiwanLawEnabled: obj.taiwanLawEnabled === true,
+    yahooRealtimeEnabled: obj.yahooRealtimeEnabled === true,
+    lyricsConnectorEnabled: obj.lyricsConnectorEnabled !== false,
     translateConnectorEnabled: obj.translateConnectorEnabled !== false,
     pageConnectorEnabled: obj.pageConnectorEnabled !== false,
     officeConnectorEnabled: obj.officeConnectorEnabled === true,
@@ -132,6 +139,7 @@ export function normalizeConfig(raw: unknown): Config {
     ...bySiteFlag((row) => obj[row.flag] === true),
     notifyEvents: normalizeNotifyEvents(obj.notifyEvents),
     youtubePrompt: typeof obj.youtubePrompt === 'string' ? obj.youtubePrompt : defaultStored.youtubePrompt,
+    storyStyle: normalizeStoryStyle(obj.storyStyle),
     theme: isThemePreference(obj.theme) ? obj.theme : defaultStored.theme,
     backdropMotion: obj.backdropMotion !== false,
     layoutMode: obj.layoutMode === 'side-by-side' ? 'side-by-side' : 'stacked',
@@ -177,6 +185,7 @@ export function normalizeConfig(raw: unknown): Config {
     botDownloadCap: normalizeBotDownloadCap(obj.botDownloadCap),
     botDownloadCaps: normalizeBotDownloadCaps(obj.botDownloadCaps),
     agentTrustedCommands: normalizeTrustedCommands(obj.agentTrustedCommands, process.platform),
+    netflixBrowser: normalizeNetflixBrowser(obj.netflixBrowser),
   };
 }
 
@@ -185,7 +194,11 @@ export function normalizeLinkAnalysisPreferences(raw: unknown): LinkAnalysisPref
   return {
     mapsTargetUrl: normalizeStoredTarget(obj.mapsTargetUrl),
     articleTargetUrl: normalizeStoredTarget(obj.articleTargetUrl),
+    stickerEmojiTargetUrl: normalizeStoredTarget(obj.stickerEmojiTargetUrl),
     mapsPrompt: typeof obj.mapsPrompt === 'string' ? obj.mapsPrompt : '',
+    mapsPhotos: typeof obj.mapsPhotos === 'boolean' ? obj.mapsPhotos : DEFAULT_LINK_ANALYSIS.mapsPhotos,
+    mapsPhotoCount: normalizeMapsPhotoCount(obj.mapsPhotoCount),
+    mapsPhotosHd: typeof obj.mapsPhotosHd === 'boolean' ? obj.mapsPhotosHd : DEFAULT_LINK_ANALYSIS.mapsPhotosHd,
   };
 }
 
@@ -359,6 +372,15 @@ function resolveStoredProviderType(rawType: unknown, baseUrl: string): ByokProvi
   return known;
 }
 
+/**
+ * The `concurrency` field to store: only a valid count that differs from the preset's default, so
+ * a key the user never touched follows the default.
+ */
+export function storedByokConcurrency(raw: unknown, type: ByokProviderType): { concurrency?: number } {
+  const count = clampByokConcurrency(raw);
+  return count === null || count === defaultByokConcurrency(type) ? {} : { concurrency: count };
+}
+
 export function normalizeByokInstances(raw: unknown): ByokInstance[] {
   if (!Array.isArray(raw)) return [];
   const seen = new Set<string>();
@@ -370,13 +392,15 @@ export function normalizeByokInstances(raw: unknown): ByokInstance[] {
     if (!id || !name || seen.has(id)) continue;
     seen.add(id);
     const baseUrl = typeof entry.baseUrl === 'string' ? entry.baseUrl.trim() : '';
+    const providerType = resolveStoredProviderType(entry.providerType, baseUrl);
     instances.push({
       id,
       name,
-      providerType: resolveStoredProviderType(entry.providerType, baseUrl),
+      providerType,
       apiKey: typeof entry.apiKey === 'string' ? entry.apiKey.trim() : '',
       baseUrl,
       model: typeof entry.model === 'string' ? entry.model.trim() : '',
+      ...storedByokConcurrency(entry.concurrency, providerType),
     });
   }
   return instances;

@@ -1,6 +1,5 @@
 import React, { useCallback, useMemo } from 'react';
-import { Box, Button, Code, CopyButton, Group, Spoiler, Stack, Text, Tooltip } from '@mantine/core';
-import { useClipboard } from '@mantine/hooks';
+import { Box, Button, Code, Group, Spoiler, Stack, Text, Tooltip } from '@mantine/core';
 import { Check, Copy, Download, RotateCcwClock } from 'lucide-react';
 import { SectionCard } from '../../components/SectionCard';
 import { CopyIconButton } from '../../components/CopyIconButton';
@@ -11,6 +10,7 @@ import {
   type ProgressState,
 } from '../../components/ProgressMark';
 import { flowApi } from '../../api/electronApi';
+import { useCopyFeedback } from '../../hooks/useCopyFeedback';
 import { stepHasOutput } from './StepCard';
 import { buildFlowRunMarkdown, stepLogsById } from './flowRunExport';
 import { isCodeOutput } from './flowCapabilities';
@@ -55,6 +55,7 @@ const ExecutionStepRow = React.memo(({
 }: ExecutionStepRowProps) => {
   const copyLabel = t('common.copy');
   const copiedLabel = t('common.copied');
+  const { copied: keyCopied, copy: copyKey } = useCopyFeedback();
   return (
     <Box>
       <Box style={PROGRESS_ROW_STYLE}>
@@ -67,13 +68,9 @@ const ExecutionStepRow = React.memo(({
             </Tooltip>
           )}
           {stepHasOutput(step) && (
-            <CopyButton value={`{{${step.outputKey}}}`}>
-              {({ copied, copy }) => (
-                <Tooltip label={copied ? copiedLabel : copyLabel} position="top">
-                  <Code fz="xs" style={{ cursor: 'pointer' }} onClick={copy}>{`{{${step.outputKey}}}`}</Code>
-                </Tooltip>
-              )}
-            </CopyButton>
+            <Tooltip label={keyCopied ? copiedLabel : copyLabel} position="top">
+              <Code fz="xs" style={{ cursor: 'pointer' }} onClick={() => { void copyKey(`{{${step.outputKey}}}`); }}>{`{{${step.outputKey}}}`}</Code>
+            </Tooltip>
           )}
         </Group>
       </Box>
@@ -124,10 +121,11 @@ export const ExecutionResultPanel: React.FC<ExecutionResultPanelProps> = React.m
     () => buildFlowRunMarkdown(flowName, steps, executionLogs, executionResult, t),
     [flowName, steps, executionLogs, executionResult, t],
   );
-  const copyAllClipboard = useClipboard({ timeout: 1000 });
+  const copyAllClipboard = useCopyFeedback();
+  const copyAll = copyAllClipboard.copy;
   const handleCopyAll = useCallback(() => {
-    copyAllClipboard.copy(buildMarkdown());
-  }, [copyAllClipboard, buildMarkdown]);
+    void copyAll(buildMarkdown());
+  }, [copyAll, buildMarkdown]);
   const handleSave = useCallback(() => {
     void flowApi.exportFlowResult(buildMarkdown(), flowName);
   }, [buildMarkdown, flowName]);

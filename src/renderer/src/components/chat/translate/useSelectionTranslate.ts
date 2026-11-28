@@ -1,3 +1,4 @@
+import { MICROSOFT_TRANSLATOR } from '../../../../../shared/lyricsTranslation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { defaultTargetLanguage, type TranslateLanguage } from '../../../../../shared/translateLanguages';
 import { useI18nStore } from '../../../store/i18nStore';
@@ -46,19 +47,22 @@ export function useSelectionTranslate(): {
   const live = useRef<SelectionTranslation | null>(null);
   live.current = current;
 
-  const run = useCallback((text: string, range: Range, to: TranslateLanguage): void => {
+  const run = useCallback((text: string, range: Range, to: TranslateLanguage, alreadyMicrosoft = false): void => {
     if (live.current && live.current.status !== 'done' && live.current.status !== 'error') cancelTranslation(live.current.id);
     rememberLanguage(to);
     const id = `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    const lyricTurn = (node: Node): boolean => Boolean((node instanceof Element ? node : node.parentElement)?.closest('[data-lyrics]'));
+    const microsoft = alreadyMicrosoft || lyricTurn(range.startContainer) || lyricTurn(range.endContainer)
+      || Array.from(document.querySelectorAll('[data-lyrics]')).some((turn) => range.intersectsNode(turn));
     const start: SelectionTranslation = {
-      text, range, to, id, status: 'queued', result: '', error: '', unmatched: false, providerUrl: '',
+      text, range, to, id, status: 'queued', result: '', error: '', unmatched: false, providerUrl: microsoft ? MICROSOFT_TRANSLATOR : '',
     };
     live.current = start;
     setCurrent(start);
     const patch = (next: Partial<SelectionTranslation>): void => {
       setCurrent((state) => (state?.id === id ? { ...state, ...next } : state));
     };
-    void ensureWritingModel().then(async (providerUrl) => {
+    void (microsoft ? Promise.resolve(MICROSOFT_TRANSLATOR) : ensureWritingModel()).then(async (providerUrl) => {
       if (live.current?.id !== id) return;
       const queued = queueTranslation(text, to, providerUrl, (phase) => patch({ status: phase }), id);
       const result = await queued.result;
@@ -84,7 +88,7 @@ export function useSelectionTranslate(): {
 
   const retarget = useCallback((to: TranslateLanguage): void => {
     const state = live.current;
-    if (state) run(state.text, state.range, to);
+    if (state) run(state.text, state.range, to, state.providerUrl === MICROSOFT_TRANSLATOR);
   }, [run]);
 
   const close = useCallback((): void => {

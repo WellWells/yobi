@@ -81,7 +81,7 @@ export function readTurnTranslation(meta: TurnMeta): TurnTranslation | null {
   if (!raw || typeof raw !== 'object') return null;
   const { to, text, h, by, p, at, unmatched } = raw as Record<string, unknown>;
   if (typeof to !== 'string' || typeof text !== 'string' || typeof h !== 'string' || typeof at !== 'string') return null;
-  if (by !== 'ai' && by !== 'opencc') return null;
+  if (by !== 'ai' && by !== 'opencc' && by !== 'microsoft') return null;
   return {
     to, text, h, by, at,
     ...(typeof p === 'string' && p ? { p } : {}),

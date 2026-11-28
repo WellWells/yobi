@@ -19,7 +19,13 @@ const USERNAME = '[A-Za-z0-9._]{1,30}';
 /** A post's shortcode: URL-safe base64, 11 characters for a public post, longer for a private one. */
 const CODE = '[A-Za-z0-9_-]{5,60}';
 
-const POST_PATH = new RegExp(`^/(?:(${USERNAME})/)?(p|reels?|tv)/(${CODE})(?:/|$)`);
+/** `/reels/audio/<id>/` is a sound's page (every reel that uses it), not a reel coded `audio`. */
+const POST_PATH = new RegExp(`^/(?:(${USERNAME})/)?(p|reels?|tv)/(?!audio(?:/|$))(${CODE})(?:/|$)`);
+/**
+ * What the app's share sheet copies for a post or a reel: `/share/(p|reel/)?<token>`. The token is
+ * not the shortcode; Instagram answers the link with a redirect to the post's own page.
+ */
+const POST_SHARE_PATH = new RegExp(`^/share/(?:(p|reels?|tv)/)?(?!(?:p|reels?|tv)(?:/|$))(${CODE})(?:/|$)`);
 const STORY_PATH = new RegExp(`^/stories/(${USERNAME})/(\\d{5,25})(?:/|$)`);
 const STORIES_PATH = new RegExp(`^/stories/(${USERNAME})/?$`);
 const HIGHLIGHT_PATH = /^\/stories\/highlights\/(\d{5,25})(?:\/|$)/;
@@ -33,6 +39,7 @@ const RESERVED = new Set([
   'p', 'reel', 'reels', 'tv', 'stories', 'explore', 'accounts', 's', 'direct', 'about', 'legal',
   'developer', 'web', 'privacy', 'terms', 'challenge', 'emails', 'api', 'static', 'oauth', 'session',
   'graphql', 'ajax', 'qr', 'nametag', 'create', 'topics', 'directory', 'download', 'lite', 'press',
+  'share',
 ]);
 
 export function isInstagramHost(host: string): boolean {
@@ -42,8 +49,10 @@ export function isInstagramHost(host: string): boolean {
 /**
  * What a link names: one post or reel; one story; every story an account has up now; a
  * highlight, a set of old stories the account keeps on its profile; or the account's profile.
+ * `share`: the share sheet's link to a post, read once its redirect says which post
+ * (`resolveInstagramShare`).
  */
-export type InstagramLinkKind = 'post' | 'story' | 'stories' | 'highlight' | 'profile';
+export type InstagramLinkKind = 'post' | 'share' | 'story' | 'stories' | 'highlight' | 'profile';
 
 /**
  * Which items a story, stories or highlight link takes, as Facebook's stories do. Absent (the link
@@ -80,6 +89,11 @@ function decodeShareId(token: string): string {
   } catch {
     return '';
   }
+}
+
+/** A share sheet's link, rebuilt from its parts: `kind` is the segment before the token, if any. */
+export function instagramShareLink(token: string, kind = ''): string {
+  return `https://www.instagram.com/share/${kind ? `${kind}/` : ''}${token}/`;
 }
 
 export function instagramPostLink(code: string, reel = false): string {
@@ -127,7 +141,8 @@ function storyRef(
 /**
  * An Instagram post (`/p/…`, `/reel/…`, `/tv/…`, also under an account's name), a story
  * (`/stories/<account>/<id>/`), an account's current stories (`/stories/<account>/`) or a
- * highlight (`/stories/highlights/<id>/`, or the `/s/…` share link the app copies for one).
+ * highlight (`/stories/highlights/<id>/`, or the `/s/…` share link the app copies for one), or
+ * the `/share/…` link the app copies for a post.
  */
 export function parseInstagramUrl(raw: string): InstagramRef | null {
   const trimmed = raw.trim();
@@ -164,6 +179,8 @@ function parseInstagramPath(url: URL): InstagramRef | null {
     const id = decodeShareId(share[1]);
     return id ? highlightRef(id, url) : null;
   }
+  const postShare = POST_SHARE_PATH.exec(path);
+  if (postShare) return { kind: 'share', url: instagramShareLink(postShare[2], postShare[1] ?? ''), id: postShare[2], author: '' };
   const post = POST_PATH.exec(path);
   if (post && !(post[1] && RESERVED.has(post[1].toLowerCase()))) {
     return { kind: 'post', url: instagramPostLink(post[3], post[2] !== 'p' && post[2] !== 'tv'), id: post[3], author: post[1] ?? '' };

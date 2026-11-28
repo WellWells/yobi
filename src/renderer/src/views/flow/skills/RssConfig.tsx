@@ -6,7 +6,10 @@ import { StatusLine } from '../../../components/StatusLine';
 import { useSeenOnScreen } from '../../../hooks/useSeenOnScreen';
 import { FeedUrlField } from '../FeedUrlField';
 import { FeedPreview } from '../FeedPreview';
+import { FeedSkipField } from '../FeedSkipField';
+import { rssStepFeedUrl } from '../../../../../shared/feedSkip';
 import { SeenRecordRow, useSeenRecord } from './SeenRecordRow';
+import { SkippedArticles } from './SkippedArticles';
 import type { SkillConfigProps } from './types';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
 import { isPreviewableFeedUrl } from '../../../../../shared/feedPreview';
@@ -32,6 +35,7 @@ export const RssConfig: React.FC<SkillConfigProps> = ({ step, onChange, t, flowV
   const [touched, setTouched] = useState(false);
   const setting = feedSettingName(address, flowVariables);
   const previewable = isPreviewableFeedUrl(address);
+  const skipSetting = feedSettingName(step.config.skip ?? '', flowVariables);
 
   const setUrl = useCallback((value: string) => {
     onChange({ ...step.config, url: value });
@@ -61,6 +65,21 @@ export const RssConfig: React.FC<SkillConfigProps> = ({ step, onChange, t, flowV
         </Text>
       )}
       {!previewable && <Text fz="xs" c="var(--text-muted)">{t('flow.skill.rss.hint')}</Text>}
+
+      {skipSetting !== null ? (
+        <Text fz="xs" c="var(--text-muted)" data-feed-skip-elsewhere="">
+          {fillTemplate(t('flow.skill.rss.skip.inSetting'), { name: skipSetting })}
+        </Text>
+      ) : <FeedSkipField
+        rules={step.config.skip ?? ''}
+        onRulesChange={(value) => onChange({ ...step.config, skip: value })}
+        feedUrl={rssStepFeedUrl(step, flowVariables ?? [])}
+        provider={step.config.skipProvider ?? ''}
+        onProviderChange={(value) => onChange({ ...step.config, skipProvider: value })}
+        label={t('flow.skill.rss.skip.label')}
+        t={t}
+      />}
+      <SkippedArticles stepId={step.id} active={onScreen} t={t} />
 
       {step.config.fetchContent === 'true' && (
         <Group gap="xs" justify="space-between" wrap="nowrap">

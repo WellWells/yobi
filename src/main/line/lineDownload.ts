@@ -5,8 +5,7 @@
  *
  * The fetch and the file decryption are one native-core call; this module keeps the orchestration:
  * which rows are fetched, the token reuse and skip-after-rejection rules, file names and statuses.
- * The native call, token scan, clock, pause and save folder are injected, so the run is tested
- * offline.
+ * The native call, token scan, clock, pause and save folder are injected.
  */
 import { open, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -46,6 +45,11 @@ export interface DownloadDeps {
 /** What to do when Windows blocked the connection: a firewall rule for Yobi's program, not a LINE problem. */
 export function firewallHint(exePath: string): string {
   return `Windows blocked the connection before it was made: a firewall or security program (such as Bitdefender or Windows Defender Firewall) does not allow ${exePath} (the program Yobi runs as) to connect. Allow that program in the firewall (rules follow the program's path), then retry; this is not a LINE sign-in problem`;
+}
+
+/** The note of a download Windows refused, as every LINE download tool words it. */
+export function blockedNote(exePath: string): string {
+  return `${NET_BLOCKED}${firewallHint(exePath)}`;
 }
 
 /**
@@ -126,7 +130,7 @@ async function fetchJob(state: RunState, job: DownloadJob, dir: string, saved: s
       break;
     case 'blocked':
       await dropTemp();
-      state.rejected = `${NET_BLOCKED}${firewallHint(deps.exePath)}`; // every later request would be blocked too
+      state.rejected = blockedNote(deps.exePath); // every later request would be blocked too
       return { ...job.res, status: 'http_error', note: state.rejected };
     case 'auth': {
       await dropTemp();

@@ -1,9 +1,7 @@
-import { BrowserWindow, session } from 'electron';
-import { userAgentForUrl } from './userAgent';
-import { SILENT_WEB_PREFERENCES, muteWindow } from './silentWindow';
-import { withTimeout } from './promiseRace';
-import { markHeadless, unmarkHeadless } from './requestFilter';
 import { computeVerdictTier, VERDICT_I18N_KEYS, VERDICT_LABEL_EN } from '../shared/steamVerdict';
+import { PLACE_PREVIEW_SCRIPT, placePhotosFromPreview } from './mapPlacePhotos';
+import { placeFactsFromPreview, type PlaceFacts } from './mapPlaceFacts';
+import { readHiddenMapsPage } from './mapsHiddenPage';
 
 export function localizedVerdict(rating: string, total: string, langData: Record<string, string>): { verdict: string; tier: string } {
   const tier = computeVerdictTier(Number(rating), Number(total));
@@ -12,17 +10,21 @@ export function localizedVerdict(rating: string, total: string, langData: Record
   return { verdict: label, tier: String(tier) };
 }
 
-const PARTITION = 'persist:gmaps';
-const LOAD_TIMEOUT_MS = 25_000;
-const JS_SETTLE_MS = 600;
-const JS_EXEC_TIMEOUT_MS = 15_000;
-
 export interface PlaceStats {
   rating: string;
   total: string;
   distribution: string;
   positive: string;
 }
+
+/** What the place page gives: the overall rating, its photos (addresses without a size suffix) and basic info. */
+export interface PlacePage {
+  stats: PlaceStats | null;
+  photos: string[];
+  facts?: PlaceFacts | null;
+}
+
+const NOTHING_READ: PlacePage = { stats: null, photos: [] };
 
 export const STATS_EXTRACTION_SCRIPT = `(async () => {
   const parseNum = (s) => ((/[\\d][\\d,]*(?:\\.\\d+)?/.exec(s || '') || [''])[0]).replace(/,/g, '');
@@ -95,105 +97,35 @@ export function statsPageUrl(placeUrl: string): string {
   return `${base}?${[...kept, 'hl=en'].join('&')}${fragment}`;
 }
 
-function safeDestroy(win: BrowserWindow): void {
-  if (!win.isDestroyed()) win.destroy();
-}
-
 export async function fetchPlaceStats(
   placeUrl: string,
   opts: { onLog?: (message: string) => void } = {},
 ): Promise<PlaceStats | null> {
+  return (await fetchPlacePage(placeUrl, opts)).stats;
+}
+
+/**
+ * Loads the place page once, hidden, and reads its overall rating, its photos and its basic info.
+ * The rating comes from aria-labels; the request filter may drop the page's photos, map tiles,
+ * fonts and frames (`readHiddenMapsPage`).
+ */
+export async function fetchPlacePage(
+  placeUrl: string,
+  opts: { onLog?: (message: string) => void } = {},
+): Promise<PlacePage> {
   const log = opts.onLog ?? (() => {});
-  if (!placeUrl) return null;
+  if (!placeUrl) return NOTHING_READ;
 
-  try {
-    await session.fromPartition(PARTITION).cookies.set({
-      url: 'https://www.google.com',
-      name: 'CONSENT',
-      value: 'YES+cb.20210328-17-p0.en+FX+000',
-      domain: '.google.com',
-    });
-  } catch {}
-
-  return new Promise((resolve) => {
-    let settled = false;
-    const win = new BrowserWindow({
-      x: -20_000,
-      y: -20_000,
-      width: 1_280,
-      height: 900,
-      show: false,
-      skipTaskbar: true,
-      focusable: false,
-      webPreferences: {
-        partition: PARTITION,
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: false,
-        backgroundThrottling: false,
-        disableDialogs: true,
-        ...SILENT_WEB_PREFERENCES,
-      },
-    });
-    win.webContents.setUserAgent(userAgentForUrl(placeUrl));
-    muteWindow(win);
-    // Electron has no popup blocker: a window.open() from the page would show a real window.
-    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-
-    // The rating is read from aria-labels, so the request filter may drop the page's photos, map
-    // tiles, fonts and frames. Every way the read ends goes through `finish`, which releases it.
-    const contentsId = win.webContents.id;
-    markHeadless(contentsId);
-
-    const finish = (stats: PlaceStats | null): void => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(overall);
-      unmarkHeadless(contentsId);
-      safeDestroy(win);
-      resolve(stats);
-    };
-
-    const overall = setTimeout(() => {
-      log('Maps Reviews: gave up reading the overall rating (page never settled)');
-      finish(null);
-    }, LOAD_TIMEOUT_MS + JS_EXEC_TIMEOUT_MS + 5_000);
-
-    const waitForLoad = (): Promise<boolean> => new Promise((res) => {
-      let done = false;
-      const settle = (ok: boolean): void => {
-        if (done) return;
-        done = true;
-        clearTimeout(loadTimer);
-        win.webContents.off('did-finish-load', onFinish);
-        win.webContents.off('did-fail-load', onFail);
-        res(ok);
-      };
-      const onFinish = (): void => settle(true);
-      const onFail = (_e: unknown, code: number, _d: string, _u: string, isMainFrame: boolean): void => {
-        if (!isMainFrame || code === -3) return;
-        settle(false);
-      };
-      const loadTimer = setTimeout(() => settle(false), LOAD_TIMEOUT_MS);
-      win.webContents.once('did-finish-load', onFinish);
-      win.webContents.on('did-fail-load', onFail);
-    });
-
-    const run = async (): Promise<void> => {
-      win.loadURL(statsPageUrl(placeUrl)).catch(() => {});
-      const loaded = await waitForLoad();
-      if (settled || !loaded) return finish(null);
-      await new Promise((r) => setTimeout(r, JS_SETTLE_MS));
-      const raw = await withTimeout(
-        win.webContents.executeJavaScript(STATS_EXTRACTION_SCRIPT, true) as Promise<string | null>,
-        JS_EXEC_TIMEOUT_MS,
-        () => new Error('extraction timed out'),
-      ).catch(() => null);
-      const stats = parsePlaceStats(raw);
-      if (stats) log(`Maps Reviews: overall ${stats.rating}★ from ${stats.total} reviews`);
-      finish(stats);
-    };
-
-    void run();
-  });
+  return readHiddenMapsPage(statsPageUrl(placeUrl), NOTHING_READ, async (evaluate) => {
+    const stats = parsePlaceStats(await evaluate(STATS_EXTRACTION_SCRIPT));
+    if (stats) log(`Maps Reviews: overall ${stats.rating}★ from ${stats.total} reviews`);
+    // By the time the rating is on screen the page has fetched its place JSON, where the photos
+    // and the basic info are.
+    const preview = await evaluate(PLACE_PREVIEW_SCRIPT);
+    const photos = placePhotosFromPreview(preview);
+    const facts = placeFactsFromPreview(preview);
+    if (photos.length > 0) log(`Maps Reviews: ${photos.length} place photo(s) found`);
+    if (facts) log(`Maps Reviews: basic info read (${facts.hours.length > 0 ? 'with' : 'without'} opening hours)`);
+    return { stats, photos, facts };
+  }, () => log('Maps Reviews: gave up reading the overall rating (page never settled)'));
 }

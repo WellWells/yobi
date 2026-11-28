@@ -51,7 +51,7 @@ import { PERPLEXITY_CLOUDFLARE_ERROR_NAME } from '../providers/perplexity';
 import { FLOW_VAR_PREFIX } from '../../shared/flowVariables';
 import { botStepTargets } from '../../shared/botRecipients';
 import { checkBlockStructure, describeBlockIssue } from '../../shared/flowBlockStructure';
-import { TRIGGER_IS_INPUT_VARIABLE } from '../../shared/builtin/steps';
+import { TRIGGER_IS_INPUT_VARIABLE, TRIGGER_IS_VIDEO_VARIABLE } from '../../shared/builtin/steps';
 import { FAIL_SOFT_SKILLS } from '../../shared/flowFailSoft';
 import { currentSeenLedger, loopItemLink, runWithSeenLedger, SeenLedger, type SeenOutcome } from './seenLedger';
 
@@ -71,6 +71,7 @@ interface RunProgress {
    */
   failedStep?: SkillInstance;
   finalOutput?: string;
+  displayText?: string;
   lastLlmProvider?: string;
   titleHint?: string;
   buttons?: FlowButton[];
@@ -107,7 +108,7 @@ function noteStep(
 export function titleHintFor(type: SkillType, subVars: Record<string, string>): string {
   const place = (subVars.place ?? '').trim();
   if (type === 'gmap_reviews' && place) return t(getLangCache(), 'mapReviews.title', { place });
-  if (type === 'youtube' || type === 'youtube_info' || type === 'youtube_download') return (subVars.title ?? '').trim();
+  if (type === 'youtube' || type === 'youtube_info' || type === 'youtube_download' || type === 'sticker_store') return (subVars.title ?? '').trim();
   if (type === 'x_media') {
     // A forum article has a title of its own (a PTT article).
     const title = (subVars.title ?? '').trim();
@@ -126,7 +127,7 @@ export function titleHintFor(type: SkillType, subVars: Record<string, string>): 
 const LLM_EXPORT_FIELDS = ['png', 'webp', 'pdf'] as const;
 
 function resultTextFor(type: SkillType, output: string, subVars: Record<string, string>): string {
-  if (type === 'youtube_download') return (subVars.summary ?? '').trim() || output;
+  if (type === 'youtube_download' || type === 'sticker_store') return (subVars.summary ?? '').trim() || output;
   // The post itself, then where its media went (or that it had none).
   if (type === 'x_media') return [subVars.message, subVars.summary || subVars.notice].filter((part) => part?.trim()).join('\n\n') || output;
   // Several export formats: every file, one per line, not only the last one (the step's output).
@@ -178,7 +179,7 @@ export function unwrapStepOutput(type: SkillType, raw: string): StepOutput {
     }
     return { output: raw, subVars: {} };
   }
-  if (type === 'stock' || type === 'forex' || type === 'weather' || type === 'air_quality' || type === 'calendar' || type === 'mail_fetch' || type === 'almanac' || type === 'tw_invoice' || type === 'app_store' || type === 'price_search' || type === 'gmap_reviews' || type === 'research' || type === 'sysinfo' || type === 'share' || type === 'line_read' || type === 'telegram_read' || type === 'mcp' || type === 'x_thread' || type === 'x_media' || type === 'youtube_info' || type === 'youtube_download' || type === 'on_change') {
+  if (type === 'stock' || type === 'forex' || type === 'weather' || type === 'air_quality' || type === 'calendar' || type === 'mail_fetch' || type === 'almanac' || type === 'tw_invoice' || type === 'app_store' || type === 'price_search' || type === 'gmap_reviews' || type === 'research' || type === 'sysinfo' || type === 'share' || type === 'line_read' || type === 'telegram_read' || type === 'mcp' || type === 'x_thread' || type === 'x_media' || type === 'youtube_info' || type === 'youtube_download' || type === 'sticker_store' || type === 'on_change') {
     try {
       const env = JSON.parse(raw) as Record<string, unknown>;
       if (env && typeof env.output === 'string') {
@@ -308,12 +309,18 @@ export async function resolveStepConfig(
     resolvedConfig.__triggerMessageId = context.get('bot.triggerMessageId') ?? '';
     // Whether that message is the input alone, so an answer may take its place.
     resolvedConfig.__triggerIsInput = context.get(TRIGGER_IS_INPUT_VARIABLE) ?? '';
+    // Whether it was a button on the bot's own video, so a video answer may take that video's place.
+    resolvedConfig.__triggerIsVideo = context.get(TRIGGER_IS_VIDEO_VARIABLE) ?? '';
   }
-  if (step.type === 'youtube_info' || step.type === 'youtube_download') {
+  if (step.type === 'youtube_info' || step.type === 'youtube_download' || step.type === 'sticker_store') {
     resolvedConfig.__triggerPlatform = context.get('bot.triggerPlatform') ?? '';
     // Who asked decides the size cap and whether the reply may name a folder on this computer.
     resolvedConfig.__triggerUserId = context.get('bot.triggerUserId') ?? '';
     resolvedConfig.__triggerChatId = context.get('bot.triggerChatId') ?? '';
+  }
+  if (step.type === 'sticker_store') {
+    // A custom emoji set is offered only to a Telegram account with Premium.
+    resolvedConfig.__triggerPremium = context.get('bot.triggerPremium') ?? '';
   }
   if (step.type === 'x_media') {
     // Which chat started the run decides where the media goes: a file for Telegram, a URL for LINE.
@@ -360,7 +367,10 @@ async function runStep(
   signal?: AbortSignal,
 ): Promise<string> {
   const stepTimeoutMs = resolveStepTimeoutMs(step.type, deps, resolvedConfig);
-  if (step.type === 'llm') {
+  // An llm step, and an rss step whose skip rules ask a model, wait for the run slot and the LLM
+  // lane before the model works: that wait is not the step's time, so each bounds its own work
+  // (the model once the lane is held; the rss feed read) instead of being cut off from outside.
+  if (step.type === 'llm' || step.type === 'rss') {
     return executeSkill(step.type, step.id, resolvedConfig, deps, stepTimeoutMs, signal);
   }
   // `withStepTimeout` gives up on the work but cannot cancel it, so the skill gets a signal of its
@@ -581,8 +591,10 @@ async function runRange(
       }
       // Only commit the collected strings when this invocation finishes. A timed-out skill may
       // still call back later, but it cannot write into the run's live context.
+      let displayText: string | undefined;
       const stepDeps: FlowExecutorDeps = {
         ...deps,
+        onDisplayText: (text) => { displayText = text; },
         onStepOutput: (fields) => { Object.assign(additionalFields, fields); },
       };
       const rawOutput = await runStep(step, resolvedConfig, stepDeps, signal);
@@ -605,10 +617,14 @@ async function runRange(
         context.set('file', output);
         recordProducedFile(context, output);
       }
+      // A theme's previews kept for an album: a bot step may send them, but they are not the
+      // step's file ({{file}} stays what it was).
+      if (step.type === 'sticker_store' && subVars.menuImages) recordProducedFile(context, subVars.menuImages);
       // A post's output is its media, empty for a post with none; its text still answers.
       const resultText = resultTextFor(step.type, output, subVars);
       if (resultText && step.outputKey && !NON_RESULT_STEP_TYPES.has(step.type)) {
         progress.finalOutput = resultText;
+        progress.displayText = displayText;
         // What the answer offers and shows in the desktop chat (a menu's choices, a post's media)
         // belongs to that answer: the next step that answers drops them.
         const offered = withButtonImages(parseFlowButtons(subVars.buttons ?? ''), subVars.buttonImages);
@@ -618,7 +634,7 @@ async function runRange(
         progress.postCard = subVars.card?.trim() || undefined;
       }
       // A video kept on this computer rather than handed to a bot step: the chat offers its folder.
-      if ((step.type === 'youtube_download' || step.type === 'x_media') && subVars.savedLocally === '1' && output) {
+      if ((step.type === 'youtube_download' || step.type === 'x_media' || step.type === 'sticker_store') && subVars.savedLocally === '1' && output) {
         progress.savedFiles = [...(progress.savedFiles ?? []), ...output.split('\n').filter(Boolean)];
       }
       if (step.type === 'bot') {
@@ -889,6 +905,7 @@ async function runFlowSteps(
     totalSteps: flow.steps.length,
     completedAt: new Date().toISOString(),
     finalOutput: progress.finalOutput,
+    ...(progress.displayText ? { displayText: progress.displayText } : {}),
     lastLlmProvider: progress.lastLlmProvider,
     titleHint: progress.titleHint,
     softFailures: progress.softFailures,

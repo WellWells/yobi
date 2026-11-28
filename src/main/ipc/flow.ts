@@ -251,6 +251,7 @@ export function registerFlowHandlers(ctx: IpcContext): void {
           markdownOptions,
           prompt: markdownOptions.prompt,
           response: markdownOptions.response,
+          ...(flowResult.displayText ? { displayText: flowResult.displayText } : {}),
           providerLabel: markdownOptions.provider,
           ...(resolvedCommand ? { command: resolvedCommand } : {}),
           ...(flowResult.tokenUsage ? { usage: flowResult.tokenUsage } : {}),
@@ -269,6 +270,7 @@ export function registerFlowHandlers(ctx: IpcContext): void {
         markdownOptions,
         prompt: markdownOptions.prompt,
         response: markdownOptions.response,
+        ...(flowResult.displayText ? { displayText: flowResult.displayText } : {}),
         providerLabel: markdownOptions.provider,
         // Badged like the temporary-chat path: the recap reads `c` to pass over a flow's turn.
         ...(resolvedCommand ? { command: resolvedCommand } : {}),

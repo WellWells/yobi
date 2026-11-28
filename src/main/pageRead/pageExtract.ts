@@ -262,12 +262,38 @@ function saysItIsArticle($: CheerioAPI, site: PageSite | null, structured: Struc
   return callsItselfArticle($, structured) || (site !== null && method === 'site');
 }
 
+const HIDDEN_INLINE = /(?:^|;)\s*display\s*:\s*none\b/i;
+
+/**
+ * An app's shell keeps its retry message in a block its own markup hides (onlyfans.com's
+ * `#recovery_mode`, 63 characters): that is not what the page says.
+ */
+function showsNextToNothing(html: string, url: string): boolean {
+  const $ = load(html);
+  $('[hidden]').remove();
+  $('[style]').filter((_, element) => HIDDEN_INLINE.test($(element).attr('style') ?? '')).remove();
+  return wholePage($.html(), url, false).text.length < MIN_BODY_CHARS;
+}
+
+/**
+ * The page without its templates, which no browser draws: Mail.ru keeps an ad's markup, its script
+ * included, in one, and the reader view chose that over the story. A shadow root's is drawn.
+ */
+function withoutTemplates(html: string): string {
+  if (!/<template\b/i.test(html)) return html;
+  const $ = load(html);
+  $('template:not([shadowrootmode])').remove();
+  return $.html();
+}
+
 /** A page's text, or null when it holds next to none (an app shell, an empty page). */
-export function extractPageText(html: string, url: string, site: PageSite | null): PageText | null {
+export function extractPageText(raw: string, url: string, site: PageSite | null): PageText | null {
+  const html = withoutTemplates(raw);
   const $ = load(html);
   const structured = structuredArticle($);
   const body = site ? articleBody($, html, site, structured) : bodyByItsOwnAccount($, html, url, structured);
   if (body.text.length < MIN_BODY_CHARS) return null;
+  if (body.method === 'whole page' && body.text.length < MIN_ARTICLE_CHARS && showsNextToNothing(html, url)) return null;
   return withinCap({
     title: pageTitle($, structured),
     author: structured?.author ?? '',

@@ -1,4 +1,4 @@
-import { matchVideoRef, videoHasSubtitles, videoHasSummary, videoIsAudioOnly, withoutShareTitle } from './linkSites/rows';
+import { matchVideoRef, videoOpens, videoHasEpisodes, videoHasSubtitles, videoHasSummary, videoIsAudioOnly, videoIsWordsOnly, withoutShareTitle } from './linkSites/rows';
 import { siteChangedAt } from './linkSites/siteChanged';
 import type { SiteChangedMap } from './linkSites/siteChanged';
 import type { LinkMatch, LinkSiteId, VideoRef, VideoSiteId } from './linkSites/types';
@@ -103,10 +103,67 @@ const QUALITY_ALIASES: Record<string, string> = {
   download: 'download',
   '下載': 'download',
   '下载': 'download',
+  open: 'open',
+  '開啟': 'open',
+  '打开': 'open',
+  episodes: 'episodes',
+  '選集': 'episodes',
+  '选集': 'episodes',
 };
+
+/**
+ * A subtitles word naming its language, as a menu's language button writes it: `srt:ko`,
+ * `srt:zh-hant` (a BCP 47 tag, any case; a full-width colon is read too).
+ */
+const SUBTITLES_IN_LANGUAGE = /^([^:：]+)[:：]([a-z]{2,3}(?:-[a-z\d]{2,8}){0,3})$/;
+
+/**
+ * The language a subtitles pick asks for: "" for the subtitles with no language named (`srt`: the
+ * site's own choice), the tag in lower case for `srt:<tag>`, null when the quality is no subtitles
+ * pick at all.
+ */
+export function subtitlesLanguage(quality: YtdlQuality): string | null {
+  if (quality === 'srt') return '';
+  return quality.startsWith('srt:') ? quality.slice(4) : null;
+}
 
 /** The word a menu's "download" button carries: it brings the download menu, not a file. */
 export const DOWNLOAD_MENU = 'download';
+
+/**
+ * The word of a menu's "open" button (Netflix): the title is opened to watch — at the computer in
+ * Yobi's browser for the site, in a bot chat as its link, which a phone hands to the site's app.
+ */
+export const OPEN_TITLE = 'open';
+
+/**
+ * An episodes word naming a season and a page, as a series' list buttons write it: `episodes:2`,
+ * `episodes:2:3` (any of the episodes words; a full-width colon is read too).
+ */
+const EPISODES_IN_SEASON = /^([^:：]+)[:：](\d{1,3})(?:[:：](\d{1,3}))?$/;
+
+/** What an episodes word asks for (`episodesPick`). */
+export interface EpisodesPick {
+  /** 0 = the list of seasons; else that season, 1 being the first in the series' list. */
+  season: number;
+  /** 0 = not named (a season opens on the page holding the episode read, else its first); else that page. */
+  page: number;
+}
+
+/**
+ * The word for a series' list (Netflix): `episodes` (the seasons, or the episodes of a series
+ * with one season), `episodes:<season>`, `episodes:<season>:<page>`.
+ */
+export function episodesWord(season: number, page = 0): string {
+  if (page > 0) return `episodes:${season}:${page}`;
+  return season > 0 ? `episodes:${season}` : 'episodes';
+}
+
+/** The list an episodes word asks for; null when the quality is no episodes word. */
+export function episodesPick(quality: YtdlQuality): EpisodesPick | null {
+  const match = /^episodes(?::(\d+))?(?::(\d+))?$/.exec(quality);
+  return match ? { season: Number(match[1] ?? 0), page: Number(match[2] ?? 0) } : null;
+}
 
 /**
  * One quality word: an alias, or a number of lines with an optional `p` and frame rate
@@ -117,6 +174,10 @@ export function parseQualityToken(token: string): YtdlQuality | null {
   if (!word) return null;
   const alias = QUALITY_ALIASES[word];
   if (alias) return alias;
+  const subtitles = SUBTITLES_IN_LANGUAGE.exec(word);
+  if (subtitles && QUALITY_ALIASES[subtitles[1]] === 'srt') return `srt:${subtitles[2]}`;
+  const episodes = EPISODES_IN_SEASON.exec(word);
+  if (episodes && QUALITY_ALIASES[episodes[1]] === 'episodes') return episodesWord(Number(episodes[2]), Number(episodes[3] ?? 0));
   const match = /^(\d{3,4})(?:p(?:\d{2})?)?$/.exec(word);
   if (!match) return null;
   const lines = Number(match[1]);
@@ -155,7 +216,7 @@ export function parseVideoInput(raw: string): VideoInput | null {
   let hint: YtdlInputHint = '';
   for (const [index, token] of tokens.entries()) {
     if (index === link.index || NO_OP_WORDS.has(token.toLowerCase()) || quality) continue;
-    if (token.toLowerCase() === '2k' && !videoIsAudioOnly(link.ref.site)) {
+    if (token.toLowerCase() === '2k' && hasQualities(link.ref.site)) {
       hint = 'ambiguous2k';
       continue;
     }
@@ -172,9 +233,18 @@ export function parseVideoInput(raw: string): VideoInput | null {
  */
 function offeredBy(site: VideoSiteId, quality: YtdlQuality): boolean {
   if (quality === 'summary') return videoHasSummary(site);
-  if (quality === 'srt') return videoHasSubtitles(site);
+  if (subtitlesLanguage(quality) !== null) return videoHasSubtitles(site);
+  if (episodesPick(quality) !== null) return videoHasEpisodes(site);
+  if (quality === OPEN_TITLE) return videoOpens(site);
   if (videoIsAudioOnly(site)) return quality === 'mp3';
+  // A site with a video's words only has a menu to ask for again, and nothing to download.
+  if (videoIsWordsOnly(site)) return quality === DOWNLOAD_MENU;
   return true;
+}
+
+/** Whether `site`'s menu lists qualities at all: not a site with sound only, nor one with words only. */
+function hasQualities(site: VideoSiteId): boolean {
+  return !videoIsAudioOnly(site) && !videoIsWordsOnly(site);
 }
 
 /** One word beside a link of `site` that its menu reads: a no-op word ("split"), or a quality the site offers. */
@@ -183,7 +253,7 @@ function menuTakes(site: VideoSiteId, word: string): boolean {
   if (!isYtdlMenuWord(word)) return false;
   const quality = parseQualityToken(word);
   // `2k`, the ambiguous quality: a site with sound only has no use for it.
-  return quality === null ? !videoIsAudioOnly(site) : offeredBy(site, quality);
+  return quality === null ? hasQualities(site) : offeredBy(site, quality);
 }
 
 /**
@@ -198,7 +268,7 @@ export function isVideoMenuMatch(match: LinkMatch | null): match is LinkMatch<Vi
   return match.prompt.split(/\s+/).filter(Boolean).every((word) => menuTakes(site, word));
 }
 
-/** One of the menu's own words beside a video link: a quality, "mp3", "summary", the subtitles, "download", "split" or the ambiguous `2k`. */
+/** One of the menu's own words beside a video link: a quality, "mp3", "summary", the subtitles, "download", "episodes", "split" or the ambiguous `2k`. */
 export function isYtdlMenuWord(token: string): boolean {
   const word = token.toLowerCase();
   return NO_OP_WORDS.has(word) || word === '2k' || parseQualityToken(token) !== null;
@@ -449,19 +519,43 @@ export function formatButtonImages(buttons: readonly FlowButton[]): string {
   return buttons.filter((b) => b.image).map((b) => `${b.input} | ${b.image}`).join('\n');
 }
 
-/** The buttons with their pictures (`formatButtonImages`); a button with none stays as it is. */
-export function withButtonImages(buttons: readonly FlowButton[], images: string | undefined): FlowButton[] {
+/** `input | value` lines (`buttonImages`, `buttonLinks`) by the input they belong to. */
+function valuesByInput(text: string | undefined): Map<string, string> {
   const byInput = new Map<string, string>();
-  for (const line of (images ?? '').split(/\r?\n/)) {
+  for (const line of (text ?? '').split(/\r?\n/)) {
     const bar = line.lastIndexOf(' | ');
     if (bar < 0) continue;
     const input = line.slice(0, bar).trim();
-    const image = line.slice(bar + 3).trim();
-    if (input && image) byInput.set(input, image);
+    const value = line.slice(bar + 3).trim();
+    if (input && value) byInput.set(input, value);
   }
+  return byInput;
+}
+
+/** The buttons with their pictures (`formatButtonImages`); a button with none stays as it is. */
+export function withButtonImages(buttons: readonly FlowButton[], images: string | undefined): FlowButton[] {
+  const byInput = valuesByInput(images);
   return buttons.map((button) => {
     const image = byInput.get(button.input);
     return image ? { ...button, image } : button;
+  });
+}
+
+/**
+ * A step's `buttonLinks`: one line per button that opens an address, `input | https URL`, matched
+ * to its button by the input like `formatButtonImages`. The button keeps its input: a chat that has
+ * no link buttons runs it.
+ */
+export function formatButtonLinks(buttons: readonly FlowButton[]): string {
+  return buttons.filter((b) => b.url).map((b) => `${b.input} | ${b.url}`).join('\n');
+}
+
+/** The buttons with the addresses they open (`formatButtonLinks`); only an https address counts. */
+export function withButtonLinks(buttons: readonly FlowButton[], links: string | undefined): FlowButton[] {
+  const byInput = valuesByInput(links);
+  return buttons.map((button) => {
+    const url = byInput.get(button.input);
+    return url && /^https:\/\/[^\s]+$/i.test(url) ? { ...button, url } : button;
   });
 }
 
@@ -470,6 +564,21 @@ export interface YtdlMenuLabels {
   analyze?: string;
   /** The subtitles (.srt) button's label; left out for a video with no subtitles. */
   subtitles?: string;
+  /**
+   * A video with subtitles in several languages to choose from (Netflix): one button each, in
+   * place of the single subtitles button — its label, and the language tag its input carries.
+   */
+  subtitleLanguages?: ReadonlyArray<{ label: string; language: string }>;
+  /**
+   * An episode's own buttons for its series (Netflix: "episodes", "previous", "next"), ready-made:
+   * last, in a group of their own; the languages and qualities give way to them.
+   */
+  seriesButtons?: readonly FlowButton[];
+  /**
+   * The button that opens the title to watch (Netflix), ready-made with the address a chat's link
+   * button opens (`FlowButton.url`): first of the last group, before the series' buttons.
+   */
+  openButton?: FlowButton;
   /** `{{size}}` = "95 MB". */
   size: string;
   /** Over what the chat can be sent: saved on the computer only. `{{size}}` = "900 MB". */
@@ -524,6 +633,9 @@ export function ytdlSizeList(
  * `compact` is a bot chat's menu (its text lists the sizes, `ytdlSizeList`): "analyze" in a group
  * of its own, the MP3 and the subtitles in one, then the bare qualities in a group of their own,
  * so a phone shows short rows instead of a column of pairs.
+ *
+ * A title that opens to watch ends with "open" (`labels.openButton`) and, an episode of a series,
+ * the series' buttons (`labels.seriesButtons`), a group of their own.
  */
 export function buildYtdlButtons(
   url: string,
@@ -535,25 +647,35 @@ export function buildYtdlButtons(
   compact = false,
 ): FlowButton[] {
   const head: FlowButton[] = labels.analyze === undefined ? [] : [{ label: labels.analyze, input: `${url} summary` }];
-  const last: FlowButton[] = labels.subtitles === undefined ? [] : [{ label: labels.subtitles, input: `${url} srt` }];
-  if (!downloadReady) return startsGroups(compact, head, last);
+  const series = [...(labels.openButton ? [labels.openButton] : []), ...(labels.seriesButtons ?? [])];
+  const room = MAX_FLOW_BUTTONS - head.length - series.length;
+  const last = subtitleButtons(url, labels, room);
+  if (!downloadReady) return startsGroups(compact, head, last, series);
   if (compact) {
     const actions: FlowButton[] = [...(audio ? [{ label: audio.label, input: `${url} mp3` }] : []), ...last];
     const qualities = choices
-      .slice(0, MAX_FLOW_BUTTONS - head.length - actions.length)
+      .slice(0, Math.max(0, room - actions.length))
       .map((choice): FlowButton => ({ label: choice.label, input: `${url} ${choice.quality}` }));
-    return startsGroups(true, head, actions, qualities);
+    return startsGroups(true, head, actions, qualities, series);
   }
   const buttons: FlowButton[] = [];
   for (const choice of choices) {
     buttons.push({ label: sizedLabel(choice, sendLimitBytes, labels), input: `${url} ${choice.quality}` });
   }
   const tail: FlowButton[] = audio ? [{ label: sizedLabel(audio, sendLimitBytes, labels), input: `${url} mp3` }, ...last] : last;
-  return [...head, ...buttons.slice(0, MAX_FLOW_BUTTONS - head.length - tail.length), ...tail];
+  return [...head, ...buttons.slice(0, Math.max(0, room - tail.length)), ...tail, ...series];
+}
+
+/** The subtitles button, or one per language when the video offers a choice (`subtitleLanguages`), `room` at most. */
+function subtitleButtons(url: string, labels: YtdlMenuLabels, room: number): FlowButton[] {
+  if (labels.subtitleLanguages && labels.subtitleLanguages.length > 0) {
+    return labels.subtitleLanguages.slice(0, Math.max(0, room)).map(({ label, language }) => ({ label, input: `${url} srt:${language}` }));
+  }
+  return labels.subtitles === undefined ? [] : [{ label: labels.subtitles, input: `${url} srt` }];
 }
 
 /** The groups in order; `compact`, each after the first non-empty one begins its own rows (`rowStart`). */
-function startsGroups(compact: boolean, ...groups: FlowButton[][]): FlowButton[] {
+export function startsGroups(compact: boolean, ...groups: FlowButton[][]): FlowButton[] {
   const out: FlowButton[] = [];
   for (const group of groups) {
     group.forEach((button, i) => out.push(compact && i === 0 && out.length > 0 ? { ...button, rowStart: true } : button));

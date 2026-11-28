@@ -101,25 +101,61 @@ function endsInHardBreak(line: string): boolean {
   return trailing % 2 === 1;
 }
 
+/** Backtick code spans on one line: a `<code>` written inside one is literal text, not a tag. */
+const BACKTICK_SPAN_RE = /(`+)[^`][\s\S]*?\1/g;
+
+/** `<code>` tags opened minus closed on a line, outside backtick code and escapes. */
+export function inlineCodeBalance(line: string): number {
+  const text = line.replace(BACKTICK_SPAN_RE, '');
+  return (text.match(/(?<!\\)<code>/g)?.length ?? 0) - (text.match(/(?<!\\)<\/code>/g)?.length ?? 0);
+}
+
+/**
+ * The index just past line `at` and, when it opens a `<code>` span that closes on a later line,
+ * past that line: code-styled text keeps its line breaks, unindented, inside one paragraph. A span
+ * that does not close before a blank line or a code fence is left to its own line.
+ */
+function endOfInlineCode(lines: readonly string[], at: number): number {
+  let depth = inlineCodeBalance(lines[at] ?? '');
+  if (depth <= 0) return at + 1;
+  for (let i = at + 1; i < lines.length; i += 1) {
+    const line = lines[i] ?? '';
+    if (!line.trim() || fenceOf(line)) return at + 1;
+    depth += inlineCodeBalance(line);
+    if (depth <= 0) return i + 1;
+  }
+  return at + 1;
+}
+
 /**
  * The index just past a block's own line and what belongs to it: tab- or space-indented children
- * (nested list items, the lines of a list item's code block), the lines after a hard break, and a
- * pipe table's rows.
+ * (nested list items, the lines of a list item's code block), the lines after a hard break, the
+ * rest of a `<code>` span over several lines, and a pipe table's rows.
  */
 function endOfLineBlock(lines: readonly string[], start: number): number {
   const first = lines[start] ?? '';
-  let i = start + 1;
+  let i = PIPE_ROW_RE.test(first) ? start + 1 : endOfInlineCode(lines, start);
   if (PIPE_ROW_RE.test(first)) {
     while (i < lines.length && PIPE_ROW_RE.test(lines[i] ?? '')) i += 1;
     return i;
   }
+  const listItem = LIST_RE.test(first);
   while (i < lines.length) {
     const line = lines[i] ?? '';
-    if (!line.trim()) break;
+    if (!line.trim()) {
+      // A list item's children may have blank lines between them (a code block, then a `<p>`):
+      // the item goes on while the next text line is still indented under it. Only between
+      // children: a blank line right under the item's own line stays a block boundary.
+      let next = i;
+      while (next < lines.length && !(lines[next] ?? '').trim()) next += 1;
+      if (!listItem || i - 1 <= start || !/^[\t ]/.test(lines[next] ?? '')) break;
+      i = next;
+      continue;
+    }
     const indented = line.startsWith('\t') || line.startsWith(' ');
     if (!indented && !endsInHardBreak(lines[i - 1] ?? '')) break;
     const fence = indented ? fenceOf(line) : null;
-    i = fence ? endOfFence(lines, i, fence) : i + 1;
+    i = fence ? endOfFence(lines, i, fence) : endOfInlineCode(lines, i);
   }
   return i;
 }
@@ -143,7 +179,7 @@ export function isPipeTable(text: string): boolean {
 export function isLockedNotionText(text: string): boolean {
   // Code is literal: a snippet that mentions `<table` is still just code.
   if (isClosedFence(text)) return false;
-  return LOCKED_TAG_RE.test(text) || /^!\[/m.test(text) || PIPE_DELIMITER_RE.test(text);
+  return LOCKED_TAG_RE.test(text) || /^[\t ]*!\[/m.test(text) || PIPE_DELIMITER_RE.test(text);
 }
 
 function kindOf(text: string, tag: string | null): NotionBlockKind {

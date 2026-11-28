@@ -1,11 +1,10 @@
 import { namesToolId } from '../../../shared/agentStepLabel';
-import { isByokGroupUrl, isByokTargetUrl } from '../../../shared/types';
-import type { SkillType } from '../../../shared/types';
+import { isByokTargetUrl } from '../../../shared/types';
 import { byokConcurrencyCeiling } from '../../providers/byokClient';
 import { Semaphore } from '../lanes';
-import { HELPER_EXCLUDED_SKILLS, isHelpTool, validateAgentAction } from './agentTools';
+import { CONFIRM_REQUIRED_TOOLS, HELPER_EXCLUDED_SKILLS, validateAgentAction } from './agentTools';
 import type { AgentAction, AgentToolScope } from './agentTools';
-import { connectorNamedAsTool, resolveMcpTool, validateMcpAction } from './mcpTools';
+import { canonicalArguments, connectorNamedAsTool, resolveMcpTool, validateMcpAction } from './mcpTools';
 import type { McpAction, McpRuntimeIndex } from './mcpTools';
 import { resolveToolContract } from './contractRegistry';
 import { readDoing } from './agentDoing';
@@ -50,14 +49,28 @@ export interface BatchAction {
   intent?: GoalIntent;
   /** A title written for the whole batch instead of per item: the first step shows it. */
   doing?: string;
+  /**
+   * The batch holds a change: every call runs one after another, in the model's order, never side
+   * by side — so only one confirmation is ever up, and a read before a change is in the ledger
+   * when the gate checks it.
+   */
+  sequential?: true;
+  /** With `sequential`: which of `calls` are changes, by position in `calls`. */
+  changes?: boolean[];
 }
 
 /**
- * Builders that write, or whose second call depends on the first (`build_flow` reads the assessment
- * `assess_flow` left behind), `run_flow` (a real run of the user's flow), and `draw_image` and `export_file`, whose picture or file is part of
- * the answer rather than a read. None belongs in a set of calls that run side by side.
+ * The flow lifecycle: `build_flow` reads the assessment `assess_flow` left behind, `build_flow` and
+ * `edit_flow` hold their save for an answer the resume path takes one at a time, and `run_flow` is
+ * a real run of the user's flow. Each is sent alone.
  */
-const SEQUENTIAL_BUILTINS = new Set<string>(['assess_flow', 'build_flow', 'edit_flow', 'run_flow', 'draw_image', 'export_file']);
+const ALONE_BUILTINS = new Set<string>(['assess_flow', 'build_flow', 'edit_flow', 'run_flow']);
+
+/**
+ * Built-ins that change something or make part of the answer (`draw_image`, `export_file`): they
+ * may share a batch, which then runs in order (`sequential`).
+ */
+const CHANGE_BUILTINS = new Set<string>(['draw_image', 'export_file', ...HELPER_EXCLUDED_SKILLS]);
 
 export interface BatchValidationContext {
   scope: AgentToolScope;
@@ -69,6 +82,19 @@ export interface BatchValidationContext {
    * for three does not reach it — but no wider than its keys run at once.
    */
   delegateBatch?: number;
+  /** An unattended run: every connector change is put to the user, even one its contract never confirms. */
+  unattended?: boolean;
+}
+
+/** A valid batch item and what the batch rules need to know of it. */
+interface CheckedItem {
+  call: BatchCall;
+  /** Not a read: a connector call whose contract risk is not 'read', or a change built-in. */
+  change: boolean;
+  /** May put a question to the user: `shell`, or a connector change its gate confirms (or defers). */
+  confirmable: boolean;
+  /** What a connector change changes (`<serverId>:<targetKey>`), when its contract knows. */
+  target: string | null;
 }
 
 /** Every call in the batch is `delegate`: the only batch BYOK lets grow past `MAX_BATCH_CALLS`. */
@@ -93,34 +119,64 @@ function batchLimit(calls: readonly unknown[], ctx: BatchValidationContext): num
   return isDelegateOnly(calls) ? delegateWidth(ctx) : MAX_BATCH_CALLS;
 }
 
-function itemError(index: number, message: string): Validation<BatchCall> {
+function itemError<T>(index: number, message: string): Validation<T> {
   return { ok: false, error: `calls[${index}]: ${message}` };
 }
 
-function validateItem(item: unknown, index: number, ctx: BatchValidationContext): Validation<BatchCall> {
-  if (typeof item !== 'object' || item === null || Array.isArray(item)) {
-    return itemError(index, 'each call must be an object — {"tool", "config"} or {"server", "name", "arguments"}.');
-  }
+const NOT_AN_OBJECT = 'each call must be an object — {"tool", "config"} or {"server", "name", "arguments"}.';
+
+function validateItem(item: unknown, index: number, ctx: BatchValidationContext): Validation<CheckedItem> {
+  if (typeof item !== 'object' || item === null || Array.isArray(item)) return itemError(index, NOT_AN_OBJECT);
   const obj = item as Record<string, unknown>;
   if (typeof obj.server === 'string') {
     if (!ctx.mcpIndex) return itemError(index, 'this run has no MCP tools, so a call has no "server".');
-    const checked = validateMcpAction({ server: obj.server, name: obj.name, arguments: obj.arguments, doing: obj.doing }, ctx.mcpIndex);
+    // `confirm` too: it is the sentence the confirmation of a change shows.
+    const checked = validateMcpAction({ server: obj.server, name: obj.name, arguments: obj.arguments, doing: obj.doing, confirm: obj.confirm }, ctx.mcpIndex);
     if (!checked.ok) return itemError(index, checked.error);
     const resolved = resolveMcpTool(ctx.mcpIndex, checked.value.server, checked.value.name);
-    // Reads only. A change is proposed alone so the gate, its confirmation and its check each see
-    // exactly one — the same reason `ask_user` and `finish` are not call shapes at all.
-    if (!resolved || resolveToolContract(resolved.serverId, resolved.tool).risk(checked.value.arguments) !== 'read') {
-      return itemError(index, `"${checked.value.name}" is not a (read) tool, and "call_tools" holds reads only — send it on its own with "call_mcp".`);
-    }
-    return checked;
+    if (!resolved) return { ok: true, value: { call: checked.value, change: true, confirmable: true, target: null } };
+    const contract = resolveToolContract(resolved.serverId, resolved.tool);
+    // Judged by the arguments the call will run with, the same as the gate judges it.
+    const args = canonicalArguments(resolved.tool, checked.value.arguments);
+    if (contract.risk(args) === 'read') return { ok: true, value: { call: checked.value, change: false, confirmable: false, target: null } };
+    const key = contract.targetKey?.(args) ?? null;
+    return {
+      ok: true,
+      value: {
+        call: checked.value,
+        change: true,
+        // An unattended run turns "never" into "ask" (`executeMcpProposal`), so there every change may ask.
+        confirmable: ctx.unattended === true || contract.confirm(args) !== 'never',
+        target: key === null ? null : `${resolved.serverId}:${key}`,
+      },
+    };
   }
   const checked = validateAgentAction({ action: 'call_tool', thought: '', tool: obj.tool, config: obj.config, doing: obj.doing }, false, ctx.scope);
   if (!checked.ok) return itemError(index, connectorNamedAsTool(ctx.mcpIndex, obj.tool) ?? checked.error);
   const tool = checked.value.tool ?? '';
-  if (isHelpTool(tool) || SEQUENTIAL_BUILTINS.has(tool) || HELPER_EXCLUDED_SKILLS.has(tool as SkillType)) {
+  if (ALONE_BUILTINS.has(tool)) {
     return itemError(index, `"${tool}" cannot run alongside other calls — send it on its own with "call_tool".`);
   }
-  return checked;
+  return {
+    ok: true,
+    value: { call: checked.value, change: CHANGE_BUILTINS.has(tool), confirmable: CONFIRM_REQUIRED_TOOLS.has(tool), target: null },
+  };
+}
+
+/**
+ * Why a valid item still may not run in this batch, or null. A call that may ask the user goes
+ * last: after it nothing else is filed (a bot run pauses on it), and a batch puts at most one
+ * question up. Two changes of the same thing in one batch: the second would meet the first still
+ * unchecked and spend one of the run's held-back changes (`prior_action_unchecked`).
+ */
+function batchRuleError(checked: CheckedItem, index: number, lastIndex: number, targets: ReadonlySet<string>): string | null {
+  if (checked.confirmable && index !== lastIndex) {
+    return `calls[${index}]: a call that may ask the user to confirm goes last in "call_tools" — send it again after these.`;
+  }
+  if (checked.target !== null && targets.has(checked.target)) {
+    return `calls[${index}]: an earlier call in this batch changes the same thing — check that change, then send this again if it still applies.`;
+  }
+  return null;
 }
 
 /**
@@ -129,7 +185,7 @@ function validateItem(item: unknown, index: number, ctx: BatchValidationContext)
  * a repair round trip to say so would cost more than the shape.
  */
 function validateSingle(item: unknown, obj: Record<string, unknown>, ctx: BatchValidationContext): Validation<BatchCall> {
-  if (typeof item !== 'object' || item === null || Array.isArray(item)) return validateItem(item, 0, ctx);
+  if (typeof item !== 'object' || item === null || Array.isArray(item)) return itemError(0, NOT_AN_OBJECT);
   const call = item as Record<string, unknown>;
   const bookkeeping = {
     thought: obj.thought, plan: obj.plan, plan_done: obj.plan_done, steps_needed: obj.steps_needed, intent: obj.intent,
@@ -166,10 +222,11 @@ function writtenName(item: unknown): string {
 }
 
 /**
- * A `call_tools` action: 2-3 independent reads, or one call of any kind. A batch of two or more
- * runs every valid item within the limit; the rest are carried as `skipped` (one bad item
- * rejecting the whole batch more than doubles the rejections). Only a batch with no valid item
- * is refused.
+ * A `call_tools` action: 2-3 independent calls, or one call of any kind. Reads, `tool_help` and
+ * changes may share a batch (refusing a mixed batch only buys a repair round trip); the flow
+ * builders stay alone, a call that may ask the user goes last, and two changes of one target never share one. A batch of two or more runs
+ * every valid item within the limit; the rest are carried as `skipped` (one bad item rejecting the
+ * whole batch more than doubles the rejections). Only a batch with no valid item is refused.
  */
 export function validateBatchAction(
   obj: Record<string, unknown>,
@@ -186,7 +243,9 @@ export function validateBatchAction(
   // Delegate width is named only to a run that has `delegate` and may go past three.
   const delegates = limit === MAX_BATCH_CALLS && wide > MAX_BATCH_CALLS ? ` (${wide} when every call is "delegate")` : '';
   const calls: BatchCall[] = [];
+  const changes: boolean[] = [];
   const skipped: SkippedCall[] = [];
+  const targets = new Set<string>();
   let firstError = '';
   for (const [index, item] of raw.entries()) {
     if (index >= limit) {
@@ -197,12 +256,16 @@ export function validateBatchAction(
       continue;
     }
     const checked = validateItem(item, index, ctx);
-    if (checked.ok) {
-      calls.push(checked.value);
+    const ruled = checked.ok ? batchRuleError(checked.value, index, raw.length - 1, targets) : null;
+    if (checked.ok && ruled === null) {
+      calls.push(checked.value.call);
+      changes.push(checked.value.change);
+      if (checked.value.target !== null) targets.add(checked.value.target);
       continue;
     }
-    firstError ||= checked.error;
-    skipped.push({ index, tool: writtenName(item), error: `not run: ${checked.error}` });
+    const error = checked.ok ? ruled ?? '' : checked.error;
+    firstError ||= error;
+    skipped.push({ index, tool: writtenName(item), error: `not run: ${error}` });
   }
   if (calls.length === 0) {
     if (raw.length > limit) {
@@ -214,6 +277,7 @@ export function validateBatchAction(
     ok: true,
     value: {
       thought, action: 'call_tools', calls, ...(skipped.length > 0 ? { skipped } : {}),
+      ...(changes.some(Boolean) ? { sequential: true as const, changes } : {}),
       ...readPlanFields(obj), ...readStepBudget(obj), ...readIntent(obj), ...batchDoing(obj, calls),
     },
   };
@@ -236,9 +300,10 @@ export function batchResource(call: BatchCall, mcpIndex: McpRuntimeIndex | null)
 /**
  * How many model-backed calls may run at once. One on a web provider: its single worker window
  * serializes every model call anyway, and two helpers interleaved there would navigate between
- * their threads on every turn. On BYOK, one per usable key — the app-wide per-key slot in
- * `byokClient` is what actually holds the line; this only avoids starting work that would queue.
- * A delegate-only batch on BYOK may run as wide as it may be long (`MAX_DELEGATE_BATCH_BYOK`).
+ * their threads on every turn. On BYOK, what the key or group runs at once (each key's own count) —
+ * the app-wide per-key slot in `byokClient` is what actually holds the line; this only avoids
+ * starting work that would queue. A delegate-only batch on BYOK may run as wide as it may be long
+ * (`MAX_DELEGATE_BATCH_BYOK`).
  */
 export function llmConcurrency(providerUrl: string, delegateOnly = false): number {
   if (!isByokTargetUrl(providerUrl)) return 1;
@@ -248,13 +313,12 @@ export function llmConcurrency(providerUrl: string, delegateOnly = false): numbe
 
 /**
  * How many calls a batch of nothing but `delegate` may hold on this provider: as many as run at
- * once, never under `MAX_BATCH_CALLS` and never over `MAX_DELEGATE_BATCH_BYOK`. Five helpers on one
- * key run one after another, and the last ones would be left seconds of the run's time.
+ * once, never under `MAX_BATCH_CALLS` and never over `MAX_DELEGATE_BATCH_BYOK`. Five helpers on a
+ * key that runs one at a time would go one after another, and the last ones would be left seconds
+ * of the run's time.
  */
 export function delegateBatchLimit(providerUrl: string): number {
-  // Only a key group runs more than one at a time; asked of every run, so a single key does not
-  // look the group up.
-  if (!isByokGroupUrl(providerUrl)) return MAX_BATCH_CALLS;
+  if (!isByokTargetUrl(providerUrl)) return MAX_BATCH_CALLS;
   return Math.min(MAX_DELEGATE_BATCH_BYOK, Math.max(MAX_BATCH_CALLS, llmConcurrency(providerUrl, true)));
 }
 

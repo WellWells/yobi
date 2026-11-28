@@ -50,6 +50,7 @@ import type {
 import type { YtdlToolsState } from '../../../shared/ytdl';
 import type { ManagedToolId, ManagedToolState } from '../../../shared/managedTools';
 import type { BotDownloadCap, DownloadsKeep } from '../../../shared/downloads';
+import type { StoryStyle } from '../../../shared/storyPrompts';
 import type { TelegramLargeUploadInput, TelegramLargeUploadResult } from '../../../shared/telegramUpload';
 import type { ConversationHistoryList, ConversationRestoreResult } from '../../../shared/conversationHistory';
 import type { ConversationMovedEvent, ConversationMoveResult } from '../../../shared/conversationMove';
@@ -72,6 +73,8 @@ import type {
   AccountStatus,
   SiteAccount,
   SiteAccountStatus,
+  NetflixBrowserList,
+  NetflixBrowserPick,
   AgentConfirmChoice,
   AgentConfirmPayload,
   AttachmentStashRequest,
@@ -181,8 +184,10 @@ import type { StepProgress } from '../../../shared/stepProgress';
 import type { CalendarSaveRequest, CalendarSaveResult, CalendarSummary, CalendarTestRequest, CalendarTestResult } from '../../../shared/calendars';
 import type { CalDavAccountInput, CalDavRefreshResult, CalDavSaveResult, CalDavSnapshot } from '../../../shared/calDav';
 import type { FlowMetricsSnapshot } from '../../../shared/flowMetrics';
+import type { LogHistoryRequest, LogHistoryResult } from '../../../shared/logLine';
 import type { ConversationTokenStats } from '../../../shared/tokenEstimate';
 import type { FeedPreviewRequest, FeedPreviewResult } from '../../../shared/feedPreview';
+import type { FeedKindsRequest, FeedKindsResult, FeedSkipTryRequest, FeedSkipTryResult, SkippedArticle } from '../../../shared/feedSkip';
 import type { PttBoardChoice, PttBoardPreviewRequest, PttBoardPreviewResult } from '../../../shared/pttBoard';
 import type { KnowledgeBase, KnowledgeFileScope } from '../../../shared/knowledgeBase';
 import type {
@@ -397,6 +402,8 @@ export const settingsApi = {
     window.electronAPI.updatePromptPreferences(prefs),
   getYoutubePrompt: (): Promise<string> => window.electronAPI.getYoutubePrompt(),
   updateYoutubePrompt: (prompt: string): Promise<boolean> => window.electronAPI.updateYoutubePrompt(prompt),
+  getStoryStyle: (): Promise<StoryStyle> => window.electronAPI.getStoryStyle(),
+  updateStoryStyle: (style: StoryStyle): Promise<StoryStyle> => window.electronAPI.updateStoryStyle(style),
   generatePromptDraft: (request: PromptAuthorRequest): Promise<PromptAuthorResult> => window.electronAPI.generatePromptDraft(request),
   cancelPromptDraft: (id: string): Promise<boolean> => window.electronAPI.cancelPromptDraft(id),
   getLinkAnalysisPreferences: (): Promise<LinkAnalysisPreferences> => window.electronAPI.getLinkAnalysisPreferences(),
@@ -483,6 +490,8 @@ export const telegramApi = {
 };
 
 export const botApi = {
+  /** Connects a bot again now with the same settings; how it went comes with its runtime broadcast. */
+  reconnect: (platform: BotPlatform): Promise<void> => window.electronAPI.reconnectBot(platform),
   getProviderCommands: (): Promise<Record<Provider, BotProviderCommand>> =>
     window.electronAPI.getBotProviderCommands(),
   updateProviderCommands: (commands: Record<Provider, BotProviderCommand>): Promise<boolean> =>
@@ -555,8 +564,6 @@ export const socketBotApi = {
     window.electronAPI.revokeSocketBotPairingCode(platform, code),
   unpairUser: (platform: SocketBotPlatform, userId: string): Promise<SocketBotActionResult> =>
     window.electronAPI.unpairSocketBotUser(platform, userId),
-  reconnect: (platform: SocketBotPlatform): Promise<SocketBotActionResult> =>
-    window.electronAPI.reconnectSocketBot(platform),
   onRuntime: (cb: (snapshot: SocketBotRuntimeSnapshot) => void) =>
     window.electronAPI.onSocketBotRuntime(cb),
 };
@@ -607,6 +614,7 @@ export const mcpApi = {
   remove: (id: string): Promise<McpServerActionResult> => window.electronAPI.deleteMcpServer(id),
   connect: (id: string): Promise<McpServerActionResult> => window.electronAPI.connectMcpServer(id),
   disconnect: (id: string): Promise<McpServerActionResult> => window.electronAPI.disconnectMcpServer(id),
+  askBeforeWrites: (id: string): Promise<McpServerActionResult> => window.electronAPI.askBeforeMcpWrites(id),
   setBuiltin: (id: string, enabled: boolean): Promise<McpServerActionResult> =>
     window.electronAPI.setBuiltinConnectorEnabled(id, enabled),
   onServerStatus: (cb: (servers: McpServerView[]) => void): (() => void) => window.electronAPI.onMcpServerStatus(cb),
@@ -627,6 +635,14 @@ export const siteAccountApi = {
   openLogin: (site: SiteAccount): Promise<boolean> => window.electronAPI.openSiteAccountLogin(site),
   logout: (site: SiteAccount): Promise<boolean> => window.electronAPI.logoutSiteAccount(site),
   onStatusChanged: (cb: (status: SiteAccountStatus) => void) => window.electronAPI.onSiteAccountStatusChanged(cb),
+};
+
+/** The browser Netflix is read in (the user's own, on a profile folder of Yobi's) and the profile it reads with. */
+export const netflixBrowserApi = {
+  list: (): Promise<NetflixBrowserList> => window.electronAPI.listNetflixBrowsers(),
+  set: (value: string): Promise<boolean> => window.electronAPI.setNetflixBrowser(value),
+  pick: (): Promise<NetflixBrowserPick> => window.electronAPI.pickNetflixBrowser(),
+  switchProfile: (): Promise<boolean> => window.electronAPI.switchNetflixProfile(),
 };
 
 export const skillsApi = {
@@ -653,6 +669,7 @@ export const skillsApi = {
   checkUpdates: (): Promise<AgentSkillView[]> => window.electronAPI.checkSkillUpdates(),
   trustedCommands: (): Promise<TrustedCommand[]> => window.electronAPI.listTrustedCommands(),
   removeTrustedCommand: (entry: Pick<TrustedCommand, 'program' | 'verb'>): Promise<TrustedCommand[]> => window.electronAPI.removeTrustedCommand(entry),
+  clearTrustedCommands: (): Promise<TrustedCommand[]> => window.electronAPI.clearTrustedCommands(),
   onTrustedCommandsChanged: (cb: (list: TrustedCommand[]) => void) => window.electronAPI.onTrustedCommandsChanged(cb),
 };
 
@@ -809,6 +826,7 @@ export const systemApi = {
   openSiteVerification: (site: string): void => window.electronAPI.openSiteVerification(site),
   openConfigDir: (): Promise<boolean> => window.electronAPI.openConfigDir(),
   openLogDir: (): Promise<boolean> => window.electronAPI.openLogDir(),
+  getLogHistory: (request: LogHistoryRequest): Promise<LogHistoryResult> => window.electronAPI.getLogHistory(request),
   selectPath: (request?: SelectPathRequest): Promise<SelectPathResult | null> =>
     window.electronAPI.selectPath(request),
   getPathForFile: (file: File): string => window.electronAPI.getPathForFile(file),
@@ -943,6 +961,10 @@ export const rssApi = {
   discoverFeed: (siteUrl: string): Promise<FeedCandidate[]> => window.electronAPI.rssDiscoverFeed(siteUrl),
   previewFeed: (request: FeedPreviewRequest): Promise<FeedPreviewResult> => window.electronAPI.rssPreviewFeed(request),
   cancelPreview: (slot: string): Promise<boolean> => window.electronAPI.rssCancelPreview(slot),
+  analyzeKinds: (request: FeedKindsRequest): Promise<FeedKindsResult> => window.electronAPI.rssAnalyzeKinds(request),
+  trySkip: (request: FeedSkipTryRequest): Promise<FeedSkipTryResult> => window.electronAPI.rssTrySkip(request),
+  cancelSkipSetup: (slot: string): Promise<boolean> => window.electronAPI.rssCancelSkipSetup(slot),
+  skippedList: (stepId: string): Promise<SkippedArticle[]> => window.electronAPI.rssSkippedList(stepId),
 };
 
 export const scraperApi = {

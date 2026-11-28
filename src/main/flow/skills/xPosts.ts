@@ -206,7 +206,38 @@ function sliceCodePoints(text: string, range: unknown): string {
   return Array.from(text).slice(bounds[0], bounds[1]).join('');
 }
 
-function ownText(tweet: Json): string {
+/** The X Article (long-form) a post carries: its own text is then only the link to it. */
+function articleOf(tweet: Json): Json | undefined {
+  return obj(obj(obj(tweet.article)?.article_results)?.result);
+}
+
+/** An article's text in full: its blocks, one paragraph each, or its plain text; "" when the read carries neither. */
+function articleBody(article: Json): string {
+  const blocks = arr(obj(article.content_state)?.blocks)
+    .map((raw) => str(obj(raw)?.text).trim())
+    .filter(Boolean);
+  return blocks.length > 0 ? blocks.join('\n\n') : str(article.plain_text).trim();
+}
+
+/**
+ * An article's title, then its text: all of it when the read carries it (`fuller`, a copy of the
+ * same article read elsewhere on the page, first), else X's preview. `brief` (a quoted article)
+ * keeps to the preview.
+ */
+function articleText(article: Json, fuller: Json | undefined, brief: boolean): string {
+  const full = fuller && str(fuller.rest_id) === str(article.rest_id) ? fuller : article;
+  const body = (brief ? '' : articleBody(full)) || str(article.preview_text).trim();
+  return [str(article.title).trim(), body].filter(Boolean).join('\n\n');
+}
+
+function ownText(tweet: Json, fullerArticle?: Json, brief = false): string {
+  const article = articleOf(tweet);
+  const text = postText(tweet);
+  if (!article) return text;
+  return [articleText(article, fullerArticle, brief), text].filter(Boolean).join('\n\n');
+}
+
+function postText(tweet: Json): string {
   const note = obj(obj(obj(tweet.note_tweet)?.note_tweet_results)?.result);
   const noteText = str(note?.text);
   if (noteText) return expandLinks(noteText, obj(note?.entity_set)?.urls).trim();
@@ -232,6 +263,8 @@ function firstImage(tweet: Json): string {
     const url = str(obj(raw)?.media_url_https);
     if (url) return url;
   }
+  const cover = articleCover(tweet);
+  if (cover) return cover.image;
   const bindings = arr(obj(obj(tweet.card)?.legacy)?.binding_values);
   for (const key of ['photo_image_full_size_large', 'thumbnail_image_large', 'summary_photo_image_large']) {
     const binding = bindings.map(obj).find((b) => b?.key === key);
@@ -292,11 +325,30 @@ function mediaOf(raw: unknown): XMedia | null {
   return { kind, image, width, height, durationMs: num(info?.duration_millis), variants };
 }
 
-/** A post's media under either schema; the new one keeps it in `media_entities2`, the legacy one in `extended_entities`. */
+/**
+ * An article's cover picture, a photo of the post's: null when it has none on X's CDN. The visitor
+ * page's queries wrap it (`cover_media_results.result`); the signed-in `TweetDetail` gives the
+ * `ApiMedia` itself (`cover_media`).
+ */
+function articleCover(tweet: Json): XMedia | null {
+  const article = articleOf(tweet);
+  const cover = obj(obj(article?.cover_media_results)?.result) ?? obj(article?.cover_media);
+  const info = obj(cover?.media_info);
+  const image = mediaUrl(info?.original_img_url, MEDIA_HOSTS.photo);
+  if (!image) return null;
+  return { kind: 'photo', image, width: num(info?.original_img_width), height: num(info?.original_img_height), durationMs: 0, variants: [] };
+}
+
+/**
+ * A post's media under either schema; the new one keeps it in `media_entities2`, the legacy one in
+ * `extended_entities`. An article's cover follows the post's own.
+ */
 function mediaList(tweet: Json): XMedia[] {
   const fresh = arr(tweet.media_entities2);
   const source = fresh.length > 0 ? fresh : arr(obj(obj(tweet.legacy)?.extended_entities)?.media);
-  return source.map(mediaOf).filter((m): m is XMedia => m !== null);
+  const media = source.map(mediaOf).filter((m): m is XMedia => m !== null);
+  const cover = articleCover(tweet);
+  return cover && !media.some((m) => m.image === cover.image) ? [...media, cover] : media;
 }
 
 function quotedTweet(tweet: Json): Json | null {
@@ -343,13 +395,14 @@ function unwrapTweet(result: unknown): Json | null {
 function quoteBlock(quoted: Json | null): string {
   if (!quoted) return '';
   const { author } = authorOf(quoted);
-  const text = ownText(quoted);
+  const text = ownText(quoted, undefined, true);
   if (!text) return '';
   const lines = `${author ? `@${author}: ` : ''}${text}`.split('\n');
   return lines.map((line) => `> ${line}`).join('\n');
 }
 
-export function readTweet(result: unknown): XPost | null {
+/** `fullerArticle`: the post's article read in full elsewhere on the page, which its own copy may only preview. */
+export function readTweet(result: unknown, fullerArticle?: Json): XPost | null {
   const tweet = unwrapTweet(result);
   if (!tweet) return null;
   const id = tweet.rest_id as string;
@@ -363,7 +416,7 @@ export function readTweet(result: unknown): XPost | null {
     || snowflakeTime(id);
   const quoted = quotedTweet(tweet);
   const quote = quoteBlock(quoted);
-  const own = ownText(tweet);
+  const own = ownText(tweet, fullerArticle);
   return {
     id,
     author,
@@ -408,32 +461,32 @@ function kindOf(node: Json | undefined): unknown {
   return node?.__typename ?? node?.type ?? node?.entryType;
 }
 
-function tweetIn(holder: Json | undefined): XPost | null {
+function tweetIn(holder: Json | undefined, article?: Json): XPost | null {
   const content = obj(holder?.content) ?? obj(holder?.itemContent);
-  return readTweet(obj(content?.tweet_results)?.result);
+  return readTweet(obj(content?.tweet_results)?.result, article);
 }
 
-function entryPosts(entry: unknown, pinned: boolean): Entry[] {
+function entryPosts(entry: unknown, pinned: boolean, article?: Json): Entry[] {
   const content = obj(obj(entry)?.content);
   if (!content) return [];
   if (kindOf(content) === 'TimelineTimelineModule' || content.entryType === 'TimelineTimelineModule') {
     return arr(content.items).flatMap((raw) => {
-      const post = tweetIn(obj(obj(raw)?.item));
+      const post = tweetIn(obj(obj(raw)?.item), article);
       return post ? [{ post, pinned, inModule: true }] : [];
     });
   }
-  const post = tweetIn(content);
+  const post = tweetIn(content, article);
   return post ? [{ post, pinned, inModule: false }] : [];
 }
 
-function timelineEntries(data: unknown): Entry[] {
+function timelineEntries(data: unknown, article?: Json): Entry[] {
   const out: Entry[] = [];
   for (const raw of findInstructions(data) ?? []) {
     const instruction = obj(raw);
     const kind = kindOf(instruction);
-    if (kind === 'TimelinePinEntry') out.push(...entryPosts(instruction?.entry, true));
+    if (kind === 'TimelinePinEntry') out.push(...entryPosts(instruction?.entry, true, article));
     if (kind === 'TimelineAddEntries') {
-      for (const entry of arr(instruction?.entries)) out.push(...entryPosts(entry, false));
+      for (const entry of arr(instruction?.entries)) out.push(...entryPosts(entry, false, article));
     }
   }
   return out;
@@ -571,9 +624,10 @@ export function readThread(results: XGraphqlResult[], focalId: string): XThread 
   let focal: XPost | undefined;
   const seen = new Set<string>([focalId]);
   const replies: XPost[] = [];
+  const article = fullArticle(results, focalId);
   for (const result of results) {
     if (result.variables.focalTweetId !== focalId) continue;
-    const entries = timelineEntries(result.data);
+    const entries = timelineEntries(result.data, article);
     focal ??= entries.find((e) => e.post.id === focalId)?.post;
     for (const { post, inModule } of entries) {
       if (!inModule || seen.has(post.id)) continue;
@@ -582,4 +636,79 @@ export function readThread(results: XGraphqlResult[], focalId: string): XThread 
     }
   }
   return focal ? { focal, replies } : null;
+}
+
+/** The page's own query for one post (`ArticleByTweetId`, signed out) names it by `restId`, not `focalTweetId`. */
+function isAboutPost(result: XGraphqlResult, focalId: string): boolean {
+  return result.variables.focalTweetId === focalId || result.variables.restId === focalId;
+}
+
+/** The first article under `node` whose text is there in full, at any depth. */
+function findFullArticle(node: unknown, depth = 0): Json | undefined {
+  if (depth > 16) return undefined;
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      const found = findFullArticle(item, depth + 1);
+      if (found) return found;
+    }
+    return undefined;
+  }
+  const o = obj(node);
+  if (!o) return undefined;
+  const article = obj(obj(o.article_results)?.result);
+  if (article && articleBody(article)) return article;
+  for (const value of Object.values(o)) {
+    const found = findFullArticle(value, depth + 1);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/**
+ * The post's article in full, where the page read it on its own: signed out, the post page's
+ * timeline carries only the article's preview, its `ArticleByTweetId` query the whole text.
+ */
+function fullArticle(results: XGraphqlResult[], focalId: string): Json | undefined {
+  for (const result of results) {
+    if (result.variables.restId !== focalId) continue;
+    const found = findFullArticle(result.data);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/** X's placeholders for a post it will not show this reader: protected, age-restricted, withheld. */
+const HIDDEN_POST_KINDS = new Set(['TweetTombstone', 'TweetUnavailable', 'TimelineTombstone']);
+
+/**
+ * Whether a placeholder stands for the post itself: inside its own entry (`tweet-<id>`), under a
+ * holder naming its id, or the first thing a query for it alone holds. Other entries (a hidden
+ * reply) and what a readable post holds (a hidden quoted post) are not it.
+ */
+function hiddenUnder(node: unknown, ours: boolean, focalId: string, depth: number): boolean {
+  if (depth > 24) return false;
+  if (Array.isArray(node)) return node.some((item) => hiddenUnder(item, ours, focalId, depth + 1));
+  const o = obj(node);
+  if (!o) return false;
+  const entryId = o.entryId ?? o.entry_id;
+  if (typeof entryId === 'string') {
+    if (entryId !== `tweet-${focalId}`) return false;
+    ours = true;
+  }
+  const kind = str(o.__typename) || str(o.itemType);
+  if (kind === 'Tweet' || kind === 'TweetWithVisibilityResults') return false;
+  if (ours && HIDDEN_POST_KINDS.has(kind)) return true;
+  const result = obj(o.result);
+  if (result && o.rest_id === focalId && HIDDEN_POST_KINDS.has(str(result.__typename))) return true;
+  return Object.values(o).some((value) => hiddenUnder(value, ours, focalId, depth + 1));
+}
+
+/**
+ * The page answered for the post with X's placeholder for one it will not show this reader (a
+ * protected account's post, an age-restricted or withheld one), told by its type — never by the
+ * placeholder's words, which X translates. Such a post exists: it is not "the page changed".
+ */
+export function isHiddenPost(results: XGraphqlResult[], focalId: string): boolean {
+  return results.some((result) => isAboutPost(result, focalId)
+    && hiddenUnder(result.data, result.variables.restId === focalId, focalId, 0));
 }

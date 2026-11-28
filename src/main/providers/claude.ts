@@ -30,6 +30,7 @@ interface ClaudeReadResult {
   response: string;
   title: string;
   hasToolOutput: boolean;
+  cut?: boolean;
 }
 
 async function hasClaudeSession(wc: WebContents): Promise<boolean> {
@@ -92,7 +93,7 @@ export async function runClaudeAutomation(
   _wantTitle = false,
   continuingThread = false,
   temporary = false,
-): Promise<{ response: string; title: string }> {
+): Promise<{ response: string; title: string; cut?: true }> {
   const wc = workerWin.webContents;
 
   applyWorkerUserAgent(wc, WORKER_USER_AGENTS.claude);
@@ -161,7 +162,7 @@ export async function runClaudeAutomation(
 
   const copied = result.response.trim();
   const response = result.hasToolOutput ? await withArtifacts(wc, copied) : copied;
-  return { response, title: cleanClaudeTitle(result.title, placeholder) };
+  return { response, title: cleanClaudeTitle(result.title, placeholder), ...(result.cut === true ? { cut: true as const } : {}) };
 }
 
 function buildClaudeAutomationScript(prompt: string, timeoutMs: number): string {

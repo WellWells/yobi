@@ -33,6 +33,17 @@ export function getLineRuntimeSnapshot(): LineRuntimeSnapshot {
   return _lineRuntimeSnapshot;
 }
 
+/** The Messaging API bot's own user id while it runs ('' = stopped or not read yet). */
+let _lineBotUserId = '';
+
+export function setLineBotUserId(userId: string): void {
+  _lineBotUserId = userId;
+}
+
+export function getLineBotUserId(): string {
+  return _lineBotUserId;
+}
+
 export function isLinePairedUser(userId: string): boolean {
   const id = (userId ?? '').trim();
   if (!id) return false;

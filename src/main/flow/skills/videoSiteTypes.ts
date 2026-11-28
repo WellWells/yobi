@@ -1,9 +1,10 @@
-import type { SiteDownloadHooks } from '../../downloader/downloadVideo';
+import type { BlockedRefresh, SiteDownloadHooks } from '../../downloader/downloadVideo';
 import type { CookieSource } from '../../downloader/siteCookies';
 import type { FetchLimit } from '../../downloader/streamTypes';
 import type { YtdlDownloadResult } from '../../youtubeDownload';
 import type { SizeLimit, YtdlChoice, YtdlDestination, YtdlPick, YtdlProgressSample } from '../../../shared/ytdl';
 import type { VideoRef } from '../../../shared/linkSites/types';
+import type { VideoSeries } from '../../../shared/videoEpisodes';
 import type { ReadAccess } from './readAccess';
 import type { SubtitleCue } from './srt';
 
@@ -41,12 +42,23 @@ export interface VideoInfo {
    */
   summaryNeedsSignIn?: boolean;
   /**
+   * No summary or subtitles only because the site's subtitle list could not be trusted this time
+   * (bilibili: answered for another video, or not at all): never kept for the next read
+   * (`readVideoCached`), and an .srt asked for says the read failed, not "no subtitles".
+   */
+  subtitlesUnread?: true;
+  /**
    * The site held the video page back (YouTube's bot check), so this is only what a link preview
    * shows — title, channel, cover; no length, qualities or subtitles. Enough for a link's menu,
    * cut to "analyze" and "download" (which asks again), and a summary; whatever needs the
    * qualities refuses (`flow.error.ytdlBlocked`).
    */
   partial?: true;
+  /**
+   * The read already found the video has no sound (Vimeo, m3u8): the menu offers no MP3, and says
+   * nothing about it being hidden. A typed "mp3" is still turned away at the download.
+   */
+  noSound?: true;
   /**
    * This video is one part of several under one id (a bilibili video in parts — episodes, or the
    * same video in several languages): which one, of how many. Only that part is downloaded, and
@@ -59,7 +71,20 @@ export interface VideoInfo {
    * row without `subtitles`; bilibili leaves it out while signed out. Needs no download tools.
    * Throws the `FlowUserError` the person can act on; empty `cues` when the track had no words.
    */
-  subtitles?(signal?: AbortSignal): Promise<TimedSubtitles>;
+  subtitles?(signal?: AbortSignal, language?: string): Promise<TimedSubtitles>;
+  /**
+   * The languages the subtitles come in, when the person may choose (Netflix): each track's tag
+   * (what `subtitles`' `language` takes: `ko`, `zh-Hant`, `en-sdh`) and its name as the site gives
+   * it, in the site's own order. The menu draws a button for the first of them and lists the rest.
+   * Absent for a site that reads one track of its own choosing; `subtitles` then ignores `language`.
+   */
+  subtitleLanguages?: ReadonlyArray<{ language: string; name: string }>;
+  /**
+   * The series this video is an episode of (Netflix): every season and episode in the site's
+   * order, each episode with its own link, and where this one sits. The menu ends with
+   * "episodes", "previous" and "next" from it. Absent for a film, and on a row without `episodes`.
+   */
+  series?: VideoSeries;
   /**
    * The qualities offered, smallest first, each with a size estimate for what a download to
    * `destination` would most likely pick; under 360p only with `includeSmall` or when nothing larger exists.
@@ -122,6 +147,23 @@ export interface VideoSiteBase {
   transcript?(ref: VideoRef, signal?: AbortSignal, access?: Pick<ReadAccess, 'signIn'>): Promise<string | null>;
   /** The cover saved for the desktop chat's menu (a local file), or "" when there is none to show. */
   chatCover?(info: VideoInfo): Promise<string>;
+  /**
+   * Opens the title for the person to watch, in a window of Yobi's browser for the site; answers
+   * with the browser's name once the window is up. Present exactly on a row with `opens`.
+   */
+  open?(ref: VideoRef): Promise<string>;
+  /**
+   * What the site's own search lists for a search link (`SEARCH_KIND`), in its order, cut to what
+   * one menu holds; empty when it finds nothing. Present exactly on a row with `searchPhrase`.
+   */
+  search?(ref: VideoRef, signal?: AbortSignal, access?: Pick<ReadAccess, 'signIn'>): Promise<VideoSearchResult[]>;
+}
+
+/** One title a site's search lists. */
+export interface VideoSearchResult {
+  /** The title's own link: picking it is pasting it. */
+  url: string;
+  title: string;
 }
 
 /**
@@ -146,6 +188,12 @@ export interface YtdlpVideoSite extends VideoSiteBase, Omit<SiteDownloadHooks, '
    * download to yt-dlp, so a site with it is never paused for a yt-dlp that cannot read it.
    */
   directDownload?(request: DirectDownloadRequest): Promise<YtdlDownloadResult>;
+  /**
+   * Yobi's own download, tried after yt-dlp was refused for good (`blocked` once more after
+   * `refreshBlocked`; YouTube: the visionOS player's HLS through Chromium, `youtubeOwnDownload.ts`).
+   * Any failure but a Stop ends the download with yt-dlp's refusal, its own reason logged.
+   */
+  fallbackDownload?(request: DirectDownloadRequest): Promise<YtdlDownloadResult>;
   download?: never;
   /**
    * Whose cookies yt-dlp gets for this site's reads and downloads (`cookies` of `runYtdlpJson` and
@@ -153,10 +201,11 @@ export interface YtdlpVideoSite extends VideoSiteBase, Omit<SiteDownloadHooks, '
    */
   cookies?: CookieSource;
   /**
-   * A `blocked` download of `ref` the site can lift itself (bilibili: reload that video's page).
-   * True = try once more.
+   * A `blocked` download of `ref` the site can lift itself (bilibili: reload that video's page;
+   * YouTube: the visitor session of Yobi's own read of it). True = try once more; `extraArgs` =
+   * try once more with those yt-dlp options added.
    */
-  refreshBlocked?(ref: VideoRef, signal?: AbortSignal): Promise<boolean>;
+  refreshBlocked?(ref: VideoRef, signal?: AbortSignal): Promise<BlockedRefresh>;
 }
 
 /**
@@ -176,6 +225,7 @@ export interface SelfDownloadVideoSite extends VideoSiteBase {
   download(request: SelfDownloadRequest): Promise<YtdlDownloadResult>;
   downloadArgs?: never;
   directDownload?: never;
+  fallbackDownload?: never;
   cookies?: never;
   classify?: never;
   mask?: never;

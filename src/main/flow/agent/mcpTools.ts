@@ -673,6 +673,16 @@ export function canonicalBooleanArguments(tool: McpTool, args: Record<string, un
 }
 
 /**
+ * The arguments a connector call runs with: names, enum spellings and "true"/"false" put right, in
+ * that order. The one chain both the gate (`executeMcpProposal`) and the batch rules read a change
+ * by — judged from the raw arguments, a `skipReview: "true"` would look like a change that never
+ * asks and could slip in ahead of another confirmable call.
+ */
+export function canonicalArguments(tool: McpTool, args: Record<string, unknown>): Record<string, unknown> {
+  return canonicalBooleanArguments(tool, canonicalEnumArguments(tool, canonicalArgumentNames(tool, args)));
+}
+
+/**
  * A value outside an argument's enum, caught before the action gate so the model gets the real
  * values from the schema instead of a gate verdict on a call the server would refuse anyway.
  */

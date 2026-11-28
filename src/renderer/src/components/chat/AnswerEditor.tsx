@@ -9,10 +9,12 @@ import { WebDialog } from '../WebDialog';
 import { BlockEditor } from './BlockEditor';
 import { saveAnswerDraft } from './answerEditActions';
 import { releaseFollow } from '../../hooks/useStickToBottom';
+import { scrollBehavior } from '../../utils/motion';
 import { draftKey, useAnswerEditStore } from '../../store/answerEditStore';
 import { matchesShortcut, useResolvedCombo } from '../../store/shortcutStore';
 import { comboLabel } from '../../../../shared/shortcuts';
 import { isMac } from '../../utils/keyLabels';
+import { isComposingKey } from '../../utils/imeKeys';
 import { fillTemplate } from '../../../../shared/fillTemplate';
 
 interface AnswerEditorProps {
@@ -95,7 +97,7 @@ export const AnswerEditor: React.FC<AnswerEditorProps> = ({
     if (!card) return;
     const top = card.getBoundingClientRect().top;
     if (top < REVEAL_MARGIN_PX || top > window.innerHeight - REVEAL_MARGIN_PX) {
-      card.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      card.scrollIntoView({ block: 'start', behavior: scrollBehavior() });
     }
   }, []);
 
@@ -115,7 +117,7 @@ export const AnswerEditor: React.FC<AnswerEditorProps> = ({
   }, [update, path, turnIndex, response]);
 
   const handleKeyDown = useCallback((event: React.KeyboardEvent): void => {
-    if (event.nativeEvent.isComposing) return;
+    if (isComposingKey(event.nativeEvent)) return;
     if (matchesShortcut(event, 'answerEditor.save')) {
       event.preventDefault();
       event.stopPropagation();

@@ -180,9 +180,10 @@ export function computeBotFlowAdmin(
 
 /**
  * Whether a connector change may be put to this person as a question in the chat: the owner ("me"),
- * still paired, in their own private chat. A connector granted to anyone else was the owner sharing
- * their data, never a write permission, so everyone else's changes are refused as before. `state`
- * is the memory file; null (unreadable) means not the owner.
+ * still paired, in any chat they ask from — a group too, since their connectors follow them there
+ * and only their own answer answers a question put to them. A connector granted to anyone else was
+ * the owner sharing their data, never a write permission, so everyone else's changes are refused.
+ * `state` is the memory file; null (unreadable) means not the owner.
  */
 export function computeBotConnectorChanges(
   state: UserMemoryState | null,
@@ -191,8 +192,8 @@ export function computeBotConnectorChanges(
   chatId: string,
 ): boolean {
   const id = String(userId ?? '').trim();
-  if (!id || !isBotUserPaired(platform, id) || state === null || !isBotSelfAccount(state, platform, id)) return false;
-  return isAdminChat(platform, id, String(chatId ?? '').trim(), true);
+  if (!id || !String(chatId ?? '').trim()) return false;
+  return isBotUserPaired(platform, id) && state !== null && isBotSelfAccount(state, platform, id);
 }
 
 /** `computeBotFlowAdmin` with a fresh read of the memory file; unreadable leaves only the admin grant. */

@@ -1,5 +1,5 @@
 import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { Bell, Bot, Brain, ChartLine, Cpu, DatabaseBackup, ImageDown, Keyboard, Link, Palette, Plug, Puzzle, SlidersHorizontal, Sparkles } from 'lucide-react';
+import { Bell, Bot, Brain, ChartLine, Cpu, DatabaseBackup, ImageDown, Keyboard, Link, Palette, Plug, Puzzle, ShieldCheck, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useI18nStore } from '../../../store/i18nStore';
 import { useAppStore } from '../../../store/appStore';
@@ -18,6 +18,7 @@ const CATEGORY_ICON: Record<Category, LucideIcon> = {
   memory: Brain,
   connectors: Plug,
   skills: Puzzle,
+  permissions: ShieldCheck,
   bots: Bot,
   general: SlidersHorizontal,
   appearance: Palette,

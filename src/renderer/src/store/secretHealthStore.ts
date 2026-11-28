@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 import { secretApi } from '../api/electronApi';
+import { SECRET_SCOPE_META } from '../../../shared/types';
 import type { SecretFailure, SecretKeyState, SecretScope } from '../../../shared/types';
 
 interface SecretHealthState {
@@ -26,6 +27,12 @@ export const useSecretHealthStore = create<SecretHealthState>((set) => ({
     void secretApi.getHealth().then(set).catch(() => {});
   },
 }));
+
+/** The settings page of the first secret that no longer decrypts; the AI models page when none. */
+export function secretFailureCategory(): string {
+  const [failure] = useSecretHealthStore.getState().failures;
+  return failure ? SECRET_SCOPE_META[failure.scope].category : 'accounts';
+}
 
 /**
  * Callers pass one scope or several — a settings section usually owns more than one.

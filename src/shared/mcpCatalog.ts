@@ -103,10 +103,10 @@ export function connectorHoldsUserData(url: string): boolean {
   // X and the sign-in site connectors are read as the user but hold public posts, not the user's
   // own data: "look in your own data first" would send a question about the news to a search of
   // strangers' posts. PTT is a public forum read signed out; translation and news hold nothing at all;
-  // the Taiwan law index is the ministry's published text.
+  // the Taiwan law index is the ministry's published text; the lyrics finder is a public song catalogue.
   if (
     trimmed === 'builtin://x' || trimmed === 'builtin://ptt' || trimmed === 'builtin://translate' || trimmed === 'builtin://page'
-    || trimmed === 'builtin://twlaw' || isSiteConnectorUrl(trimmed)
+    || trimmed === 'builtin://twlaw' || trimmed === 'builtin://lyrics' || isSiteConnectorUrl(trimmed)
   ) return false;
   if (trimmed.startsWith('builtin://')) return true;
   const entry = findCatalogEntry(trimmed);

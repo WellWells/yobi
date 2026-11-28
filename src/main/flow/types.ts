@@ -10,6 +10,7 @@ import type { RecipientDirectory } from '../../shared/botRecipients';
 import type { StepProgress } from '../../shared/stepProgress';
 import type { LineCarouselItem } from '../line/pickCarousel';
 import type { LineFlowMenu } from '../line/flowMenu';
+import type { TelegramStickerApi } from '../stickerStore/telegramSet';
 
 export type LogCallback = (log: FlowExecutionLog) => void;
 
@@ -20,6 +21,8 @@ export interface SaveHistoryInfo {
 }
 
 export interface FlowExecutorDeps {
+  /** A connector result for the person, outside variables and model prompts. */
+  onDisplayText?: (text: string) => void;
   getWorkerWin: () => BrowserWindow | null;
   /** A skill's extra outputs, kept separate from model-authored text and scoped to one step. */
   onStepOutput?: (fields: Record<string, string>) => void;
@@ -36,6 +39,8 @@ export interface FlowExecutorDeps {
   sendTelegramMessage?: (chatId: number, text: string, extras?: BotSendExtras) => Promise<void>;
   /** Deletes one Telegram message; false when Telegram refuses (no right to in that chat, too old). */
   deleteTelegramMessage?: (chatId: number, messageId: number) => Promise<boolean>;
+  /** The Telegram bot as what making a sticker set needs, read when a step asks. */
+  telegramStickers?: () => TelegramStickerApi;
   getPairedUsers?: () => Array<{ userId: number; username?: string; firstName?: string }>;
   sendLineMessage?: (userId: string, text: string) => Promise<void>;
   sendLineImage?: (userId: string, imageUrl: string) => Promise<void>;
@@ -83,6 +88,15 @@ export interface FlowExecutorDeps {
     chatId: number,
     filePath: string,
     sendAs: TelegramSendAs,
+    caption?: string,
+    authorizedPaths?: string[],
+    extras?: BotSendExtras,
+  ) => Promise<void>;
+  /** The bot's own video message `messageId` takes this local MP4, caption and buttons; throws when refused. */
+  editTelegramVideo?: (
+    chatId: number,
+    messageId: number,
+    filePath: string,
     caption?: string,
     authorizedPaths?: string[],
     extras?: BotSendExtras,

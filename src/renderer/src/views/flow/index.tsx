@@ -474,8 +474,13 @@ export const FlowView: React.FC = () => {
         </Stack>
         </SidebarDrawer>
         {railed && (
-          <SidebarRail expandLabel={withCombo(t('sidebar.expand'))} navLabel={t('a11y.c.flowSidebar')} onExpand={toggleSidebar} otherView="chat">
-            <ToolbarIconButton icon={Plus} label={t('flow.newFlow')} onClick={() => setTemplatesOpen(true)} />
+          <SidebarRail
+            expandLabel={withCombo(t('sidebar.expand'))}
+            navLabel={t('a11y.c.flowSidebar')}
+            onExpand={toggleSidebar}
+            otherView="chat"
+            action={<ToolbarIconButton icon={Plus} label={t('flow.newFlow')} onClick={() => setTemplatesOpen(true)} />}
+          >
             <ToolbarSearchButton label={t('flow.search.tooltip')} onClick={openSearch} />
           </SidebarRail>
         )}

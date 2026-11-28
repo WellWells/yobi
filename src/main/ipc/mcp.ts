@@ -3,7 +3,7 @@ import { BUILTIN_LINE_SERVER_ID, IPC } from '../../shared/types';
 import type { McpServerActionResult, McpServerSaveRequest, McpServerView } from '../../shared/types';
 import { errorText } from '../../shared/errorText';
 import { getMcpRegistry } from '../mcp';
-import { MCP_UNAVAILABLE } from '../mcp/mcpErrors';
+import { MCP_SERVER_NOT_FOUND, MCP_UNAVAILABLE } from '../mcp/mcpErrors';
 import { localizeActionResult, localizeServerViews } from '../mcp/mcpServerViews';
 import { listFlowTools } from '../mcp/flowTools';
 import { lineReaderSwitched } from '../line/readerSwitch';
@@ -61,6 +61,15 @@ export function registerMcpHandlers(): void {
       // The LINE PC bot reads through this connector: it starts and stops with it.
       if (builtinId === BUILTIN_LINE_SERVER_ID) lineReaderSwitched();
     }
+  });
+
+  // Takes "run ordinary edits without asking" back. One way on purpose: it is given on the connector's
+  // form or in a confirmation, never from the list of what was given.
+  ipcMain.handle(IPC.MCP_ASK_BEFORE_WRITES, (_event, id: unknown): McpServerActionResult => {
+    const registry = getMcpRegistry();
+    if (!registry) return unavailableResult();
+    const ok = registry.setAutoApproveWrites(typeof id === 'string' ? id.trim() : '', false);
+    return localizeActionResult({ ok, servers: registry.listServers(), ...(ok ? {} : { error: MCP_SERVER_NOT_FOUND }) });
   });
 
   // The flow editor's connector step. Connects only what needs no sign-in; never opens a browser.

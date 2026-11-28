@@ -38,6 +38,11 @@ type Strings = Record<string, string>;
 export interface ImageRunRequest {
   /** The user's words as typed; who draws is read from them (`parseImageRequest`), Gemini when unnamed. */
   prompt: string;
+  /**
+   * The page the user chose some other way when the words name none: a bot's model command
+   * ("/chatgpt draw a cat") on a page that draws. Words that name a page still win.
+   */
+  provider?: ImageProvider;
   strings: Strings;
   origin: CommandOrigin;
   conversationPath?: string;
@@ -205,7 +210,7 @@ export function runImageCommand(flowManager: FlowManager | undefined, request: I
   const { prompt, strings, conversationPath, origin } = request;
   // "使用 gpt 產生…" draws on ChatGPT and sends "產生…"; the turn keeps the words as typed.
   const asked = parseImageRequest(prompt);
-  const providerUrl = imageProviderUrl(asked?.provider ?? null);
+  const providerUrl = imageProviderUrl(asked?.provider ?? request.provider ?? null);
   const pagePrompt = asked?.prompt || prompt;
   const providerLabel = getProviderLabel(providerUrl);
   const tempChat = origin === 'app' && isTempChatMode();

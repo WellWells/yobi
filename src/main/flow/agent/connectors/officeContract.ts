@@ -6,8 +6,8 @@ import type { ToolContract, ToolRisk } from '../toolContracts';
  * The Office connector has one tool whose command line says what it does, so its risk is read off
  * the verb: view/get/query and the like read; create/set/add/remove/... change a file. No call is
  * ever confirmed or held back by the run's declared intent: `officeCommand.ts` lets a change land
- * only in the output folder, and a file the user attached is edited as a copy there, so the worst
- * a call can do is spoil Yobi's own copy. Asking before each `add`, or holding a `create` because
+ * only in the connector's own folder of the workspace (`officePaths.ts`), and a file the user
+ * attached is edited as a copy there, so the worst a call can do is spoil Yobi's own copy. Asking before each `add`, or holding a `create` because
  * the run had declared only a draft, turned building one document into a string of questions.
  * A verb Yobi does not let through is refused before it runs, so it never needs a risk of its own.
  */
@@ -46,6 +46,6 @@ export const OFFICE_NOTES = [
   '- Skills are written for a terminal: run each command they show through this tool as a word array, and a heredoc batch as "--commands". Here watch, install, plugins and the skills\' .sh / .py helpers are not available.',
   '- You cannot see pictures this tool returns: for a skill\'s visual check use its no-vision path (view html, view issues, view text) and say what was not visually verified.',
   '- Chinese, Japanese or Korean text: the skills\' font tables are Latin-only. In .docx and .pptx also set font.ea to a font of that script (Windows: Microsoft JhengHei, Microsoft YaHei, Yu Gothic, Malgun Gothic; macOS: PingFang TC, PingFang SC, Hiragino Sans, Apple SD Gothic Neo); in .xlsx set font to it.',
-  '- Files the user attached are listed under ATTACHED FILES; edit those copies by the names given. A file you wrote earlier in this conversation is still in the output folder under its plain name: edit that one, never a chat-media/ copy. A file elsewhere (Documents/…, chat-media/…) can be read but not changed: write the result under a new name in the output folder (a plain file name).',
+  '- Files the user attached are listed under ATTACHED FILES; edit those copies by the names given. A file you wrote earlier in this conversation is still in the workspace folder (Downloads/Yobi) under its plain name: edit that one, never a chat-media/ copy. A file elsewhere (Documents/…, chat-media/…) can be read but not changed: write the result under a new name in the workspace folder (a plain file name).',
   '- Every file a change or --out writes goes back to the user with the answer. Do not ask them to download it.',
 ].join('\n');

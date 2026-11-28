@@ -6,7 +6,7 @@ import { READING_FONTS, isReadingFont } from '../../../../../shared/readingPrefs
 import { useAppStore, type LayoutMode } from '../../../store/appStore';
 import { previewReadingFont, useReadingStore } from '../../../store/readingStore';
 import { AppSegmentedControl } from '../../AppSegmentedControl';
-import { ToggleSwitch } from '../../ToggleSwitch';
+import { MenuSwitchItem } from '../MenuChoiceItem';
 import { SUB_POSITION } from './headerMenuModel';
 import { searchRowLabel } from './headerMenuSearch';
 
@@ -90,27 +90,13 @@ export const HeaderMenuDisplay: React.FC<HeaderMenuDisplayProps> = ({ t, showLay
         </MMenu.Sub>
       )}
 
-      {/* The same switch as the settings page; the whole row toggles it and the menu stays open. */}
       {show('fullWidth') && (
-        <MMenu.Item
-          closeMenuOnClick={false}
-          leftSection={<MoveHorizontal size={14} />}
-          rightSection={(
-            // Mantine fixes the row's role to menuitem, so the switch (out of the tab order) carries the state.
-            <Box style={{ pointerEvents: 'none' }}>
-              <ToggleSwitch
-                size="sm"
-                checked={prefs.fullWidth}
-                onChange={() => {}}
-                tabIndex={-1}
-                aria-label={t('reading.fullWidth')}
-              />
-            </Box>
-          )}
+        <MenuSwitchItem
+          checked={prefs.fullWidth}
           onClick={() => setReadingPrefs({ fullWidth: !prefs.fullWidth })}
-        >
-          {t('reading.fullWidth')}
-        </MMenu.Item>
+          icon={<MoveHorizontal size={14} />}
+          label={t('reading.fullWidth')}
+        />
       )}
 
       {(showZoom || showLayoutControl) && (

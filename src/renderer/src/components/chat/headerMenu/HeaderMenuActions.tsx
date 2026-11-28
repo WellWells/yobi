@@ -7,7 +7,8 @@ import {
 import type { ConversationDoc } from '../../../../../shared/conversationDoc';
 import { conversationPlainMarkdown } from '../../../../../shared/conversationPlain';
 import { canVersionConversation } from '../../../../../shared/conversationHistory';
-import { clipboardApi, fileApi } from '../../../api/electronApi';
+import { fileApi } from '../../../api/electronApi';
+import { copyToClipboard } from '../../../hooks/useCopyFeedback';
 import { showAppNotice } from '../../../hooks/useUiNotifications';
 import { exportConversationMarkdown } from '../../../utils/conversationMarkdownExport';
 import { isMac } from '../../../utils/keyLabels';
@@ -79,7 +80,9 @@ export const HeaderMenuActions: React.FC<HeaderMenuActionsProps> = ({
 
   const copy = (text: string, noticeKey: string): void => {
     onClose();
-    void clipboardApi.copyText(text).then(() => showAppNotice({ message: t(noticeKey), level: 'success' }));
+    void copyToClipboard(text).then((ok) => {
+      if (ok) showAppNotice({ message: t(noticeKey), level: 'success' });
+    });
   };
 
   const exportMarkdown = (): void => {

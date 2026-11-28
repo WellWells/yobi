@@ -41,6 +41,7 @@ import type {
 import type { YtdlToolsState } from '../shared/ytdl';
 import type { ManagedToolId, ManagedToolState } from '../shared/managedTools';
 import type { BotDownloadCap, DownloadsKeep } from '../shared/downloads';
+import type { StoryStyle } from '../shared/storyPrompts';
 import type { McpFlowToolsRequest, McpFlowToolsResult } from '../shared/mcpFlowStep';
 import type { TelegramLargeUploadInput, TelegramLargeUploadResult } from '../shared/telegramUpload';
 import type { ConversationHistoryList, ConversationRestoreResult } from '../shared/conversationHistory';
@@ -48,6 +49,7 @@ import type { ConversationMovedEvent, ConversationMoveResult } from '../shared/c
 import type { ConversationFolder, FolderActionResult, FolderDeleteResult } from '../shared/conversationFolders';
 import type { SidebarViewPrefs } from '../shared/sidebarView';
 import type { FeedPreviewRequest, FeedPreviewResult } from '../shared/feedPreview';
+import type { FeedKindsRequest, FeedKindsResult, FeedSkipTryRequest, FeedSkipTryResult, SkippedArticle } from '../shared/feedSkip';
 import type { PttBoardChoice, PttBoardPreviewRequest, PttBoardPreviewResult } from '../shared/pttBoard';
 import type { KnowledgeBase, KnowledgeFileScope } from '../shared/knowledgeBase';
 import type {
@@ -81,13 +83,14 @@ import type {
   ScraperPickRequest, ScraperPickResult,
   FlowBuildOutcome, FlowBuildPayload, FlowBuildRequestPayload, MarkdownCaptureRequest, MarkdownCaptureResult, MetricsSnapshot, NotifyEventPrefs, OutputFile, PromptPreferences, StartedConversation, ConversationImportResult, ConversationPinRequest, ResponseEditRequest, ResponseEditResult, PromptRewindRequest, PromptRewindResult,
   SchedulePreview, ShareLinkRequest, ShareLinkResult, ShareSettings, StashedAttachment, TriggerConfig, TurnFileAction,
-  SiteAccount, SiteAccountStatus,
+  SiteAccount, SiteAccountStatus, NetflixBrowserList, NetflixBrowserPick,
 } from '../shared/types';
 import type {
   BotAudienceSnapshot, BotPlatform, ReadingZoomCommand, TrackpadGestureEvent, TrashedConversation, TrashResult,
   FlowBuildBlocker, SkillType,
 } from '../shared/types';
 import type { FlowMetricsSnapshot } from '../shared/flowMetrics';
+import type { LogHistoryRequest, LogHistoryResult } from '../shared/logLine';
 import type { ConversationMenuCommandEvent, ConversationMenuTarget } from '../shared/conversationMenu';
 import type {
   BotApprovePairingRequest,
@@ -152,6 +155,10 @@ export type ElectronAPI = {
   openSiteAccountLogin: (site: SiteAccount) => Promise<boolean>;
   logoutSiteAccount: (site: SiteAccount) => Promise<boolean>;
   onSiteAccountStatusChanged: (cb: (status: SiteAccountStatus) => void) => () => void;
+  listNetflixBrowsers: () => Promise<NetflixBrowserList>;
+  setNetflixBrowser: (value: string) => Promise<boolean>;
+  pickNetflixBrowser: () => Promise<NetflixBrowserPick>;
+  switchNetflixProfile: () => Promise<boolean>;
   getUserMemory: () => Promise<UserMemorySnapshot>;
   setUserMemoryEnabled: (enabled: boolean) => Promise<UserMemorySnapshot>;
   addUserMemory: (text: string) => Promise<MemoryEditResult>;
@@ -185,6 +192,7 @@ export type ElectronAPI = {
   /** The agent's always-allowed programs and actions; only main adds to it. */
   listTrustedCommands: () => Promise<TrustedCommand[]>;
   removeTrustedCommand: (entry: Pick<TrustedCommand, 'program' | 'verb'>) => Promise<TrustedCommand[]>;
+  clearTrustedCommands: () => Promise<TrustedCommand[]>;
   onTrustedCommandsChanged: (cb: (list: TrustedCommand[]) => void) => () => void;
   draftSkill: (request: SkillDraftRequest) => Promise<SkillDraftResult>;
   onSkillDraftProgress: (cb: (progress: SkillDraftProgress) => void) => () => void;
@@ -351,6 +359,8 @@ export type ElectronAPI = {
   updatePromptPreferences: (prefs: PromptPreferences) => Promise<boolean>;
   getYoutubePrompt: () => Promise<string>;
   updateYoutubePrompt: (prompt: string) => Promise<boolean>;
+  getStoryStyle: () => Promise<StoryStyle>;
+  updateStoryStyle: (style: StoryStyle) => Promise<StoryStyle>;
   getResponseTimeout: () => Promise<number>;
   updateResponseTimeout: (ms: number) => Promise<boolean>;
   resetSettings: () => Promise<SettingsSnapshot | null>;
@@ -375,6 +385,7 @@ export type ElectronAPI = {
   copyFilesToClipboard: (filePaths: string[]) => Promise<number>;
   openConfigDir: () => Promise<boolean>;
   openLogDir: () => Promise<boolean>;
+  getLogHistory: (request: LogHistoryRequest) => Promise<LogHistoryResult>;
   openThirdPartyLicenses: () => Promise<boolean>;
   backupGetCategories: () => Promise<BackupCategoryInfo[]>;
   backupExport: (categories: BackupCategoryId[], namePrefix?: string) => Promise<BackupExportResult>;
@@ -429,7 +440,7 @@ export type ElectronAPI = {
   generateSocketBotPairingCode: (platform: SocketBotPlatform) => Promise<SocketBotActionResult>;
   revokeSocketBotPairingCode: (platform: SocketBotPlatform, code: string) => Promise<SocketBotActionResult>;
   unpairSocketBotUser: (platform: SocketBotPlatform, userId: string) => Promise<SocketBotActionResult>;
-  reconnectSocketBot: (platform: SocketBotPlatform) => Promise<SocketBotActionResult>;
+  reconnectBot: (platform: BotPlatform) => Promise<void>;
   setBotPermissions: (request: BotSetPermissionsRequest) => Promise<BotSetPermissionsResult>;
   setBotDefaultGrants: (request: BotSetDefaultGrantsRequest) => Promise<BotSetDefaultGrantsResult>;
   setBotGroupPermissions: (request: BotSetGroupPermissionsRequest) => Promise<BotSetGroupPermissionsResult>;
@@ -467,6 +478,7 @@ export type ElectronAPI = {
   deleteMcpServer: (id: string) => Promise<McpServerActionResult>;
   connectMcpServer: (id: string) => Promise<McpServerActionResult>;
   disconnectMcpServer: (id: string) => Promise<McpServerActionResult>;
+  askBeforeMcpWrites: (id: string) => Promise<McpServerActionResult>;
   setBuiltinConnectorEnabled: (id: string, enabled: boolean) => Promise<McpServerActionResult>;
   onMcpServerStatus: (cb: (servers: McpServerView[]) => void) => () => void;
   getMcpFlowTools: (req: McpFlowToolsRequest) => Promise<McpFlowToolsResult>;
@@ -602,6 +614,10 @@ export type ElectronAPI = {
   rssDiscoverFeed: (siteUrl: string) => Promise<FeedCandidate[]>;
   rssPreviewFeed: (request: FeedPreviewRequest) => Promise<FeedPreviewResult>;
   rssCancelPreview: (slot: string) => Promise<boolean>;
+  rssAnalyzeKinds: (request: FeedKindsRequest) => Promise<FeedKindsResult>;
+  rssTrySkip: (request: FeedSkipTryRequest) => Promise<FeedSkipTryResult>;
+  rssCancelSkipSetup: (slot: string) => Promise<boolean>;
+  rssSkippedList: (stepId: string) => Promise<SkippedArticle[]>;
 
   scraperHasCheckpoint: (stepId: string) => Promise<boolean>;
   scraperClearCheckpoint: (stepId: string) => Promise<boolean>;
@@ -738,6 +754,10 @@ const api: ElectronAPI = {
     ipcRenderer.on(IPC.SITE_ACCOUNT_STATUS_CHANGED, handler);
     return () => ipcRenderer.removeListener(IPC.SITE_ACCOUNT_STATUS_CHANGED, handler);
   },
+  listNetflixBrowsers: () => ipcRenderer.invoke(IPC.NETFLIX_BROWSERS_LIST),
+  setNetflixBrowser: (value) => ipcRenderer.invoke(IPC.NETFLIX_BROWSER_SET, value),
+  pickNetflixBrowser: () => ipcRenderer.invoke(IPC.NETFLIX_BROWSER_PICK),
+  switchNetflixProfile: () => ipcRenderer.invoke(IPC.NETFLIX_SWITCH_PROFILE),
   getUserMemory: () => ipcRenderer.invoke(IPC.MEMORY_GET),
   setUserMemoryEnabled: (enabled) => ipcRenderer.invoke(IPC.MEMORY_SET_ENABLED, enabled),
   addUserMemory: (text) => ipcRenderer.invoke(IPC.MEMORY_ADD, text),
@@ -776,6 +796,7 @@ const api: ElectronAPI = {
   },
   listTrustedCommands: () => ipcRenderer.invoke(IPC.AGENT_TRUSTED_COMMANDS_LIST),
   removeTrustedCommand: (entry) => ipcRenderer.invoke(IPC.AGENT_TRUSTED_COMMANDS_REMOVE, { program: entry.program, verb: entry.verb }),
+  clearTrustedCommands: () => ipcRenderer.invoke(IPC.AGENT_TRUSTED_COMMANDS_CLEAR),
   onTrustedCommandsChanged: (cb) => {
     const handler = (_: Electron.IpcRendererEvent, list: TrustedCommand[]) => cb(list);
     ipcRenderer.on(IPC.AGENT_TRUSTED_COMMANDS_CHANGED, handler);
@@ -1035,6 +1056,8 @@ const api: ElectronAPI = {
   updatePromptPreferences: (prefs) => ipcRenderer.invoke(IPC.UPDATE_PROMPT_PREFERENCES, prefs),
   getYoutubePrompt: () => ipcRenderer.invoke(IPC.GET_YOUTUBE_PROMPT),
   updateYoutubePrompt: (prompt) => ipcRenderer.invoke(IPC.UPDATE_YOUTUBE_PROMPT, prompt),
+  getStoryStyle: () => ipcRenderer.invoke(IPC.GET_STORY_STYLE),
+  updateStoryStyle: (style) => ipcRenderer.invoke(IPC.UPDATE_STORY_STYLE, style),
   getResponseTimeout: () => ipcRenderer.invoke(IPC.GET_RESPONSE_TIMEOUT),
   updateResponseTimeout: (ms) => ipcRenderer.invoke(IPC.UPDATE_RESPONSE_TIMEOUT, ms),
   resetSettings: () => ipcRenderer.invoke(IPC.RESET_SETTINGS),
@@ -1058,6 +1081,7 @@ const api: ElectronAPI = {
   copyFilesToClipboard: (filePaths) => ipcRenderer.invoke(IPC.COPY_FILES_TO_CLIPBOARD, filePaths),
   openConfigDir: () => ipcRenderer.invoke(IPC.OPEN_CONFIG_DIR),
   openLogDir: () => ipcRenderer.invoke(IPC.OPEN_LOG_DIR),
+  getLogHistory: (request) => ipcRenderer.invoke(IPC.LOG_HISTORY, request),
   openThirdPartyLicenses: () => ipcRenderer.invoke(IPC.OPEN_THIRD_PARTY_LICENSES),
   backupGetCategories: () => ipcRenderer.invoke(IPC.BACKUP_CATEGORIES),
   backupExport: (categories, namePrefix) => ipcRenderer.invoke(IPC.BACKUP_EXPORT, categories, namePrefix),
@@ -1116,7 +1140,7 @@ const api: ElectronAPI = {
   generateSocketBotPairingCode: (platform) => ipcRenderer.invoke(IPC.SOCKET_BOT_GENERATE_PAIRING_CODE, platform),
   revokeSocketBotPairingCode: (platform, code) => ipcRenderer.invoke(IPC.SOCKET_BOT_REVOKE_PAIRING_CODE, platform, code),
   unpairSocketBotUser: (platform, userId) => ipcRenderer.invoke(IPC.SOCKET_BOT_UNPAIR_USER, platform, userId),
-  reconnectSocketBot: (platform) => ipcRenderer.invoke(IPC.SOCKET_BOT_RECONNECT, platform),
+  reconnectBot: (platform) => ipcRenderer.invoke(IPC.BOT_RECONNECT, platform),
   setBotPermissions: (request) => ipcRenderer.invoke(IPC.BOT_SET_PERMISSIONS, request),
   setBotDefaultGrants: (request) => ipcRenderer.invoke(IPC.BOT_SET_DEFAULT_GRANTS, request),
   setBotGroupPermissions: (request) => ipcRenderer.invoke(IPC.BOT_SET_GROUP_PERMISSIONS, request),
@@ -1154,6 +1178,7 @@ const api: ElectronAPI = {
   deleteMcpServer: (id) => ipcRenderer.invoke(IPC.MCP_DELETE_SERVER, id),
   connectMcpServer: (id) => ipcRenderer.invoke(IPC.MCP_CONNECT_SERVER, id),
   disconnectMcpServer: (id) => ipcRenderer.invoke(IPC.MCP_DISCONNECT_SERVER, id),
+  askBeforeMcpWrites: (id) => ipcRenderer.invoke(IPC.MCP_ASK_BEFORE_WRITES, id),
   setBuiltinConnectorEnabled: (id, enabled) => ipcRenderer.invoke(IPC.MCP_SET_BUILTIN_ENABLED, id, enabled),
   getMcpFlowTools: (req) => ipcRenderer.invoke(IPC.MCP_FLOW_TOOLS, req),
   onMcpServerStatus: (cb) => {
@@ -1401,6 +1426,10 @@ const api: ElectronAPI = {
   rssDiscoverFeed: (siteUrl) => ipcRenderer.invoke(IPC.RSS_DISCOVER_FEED, siteUrl),
   rssPreviewFeed: (request) => ipcRenderer.invoke(IPC.RSS_PREVIEW_FEED, request),
   rssCancelPreview: (slot) => ipcRenderer.invoke(IPC.RSS_CANCEL_PREVIEW, slot),
+  rssAnalyzeKinds: (request) => ipcRenderer.invoke(IPC.RSS_ANALYZE_KINDS, request),
+  rssTrySkip: (request) => ipcRenderer.invoke(IPC.RSS_TRY_SKIP, request),
+  rssCancelSkipSetup: (slot) => ipcRenderer.invoke(IPC.RSS_CANCEL_SKIP_SETUP, slot),
+  rssSkippedList: (stepId) => ipcRenderer.invoke(IPC.RSS_SKIPPED_LIST, stepId),
 
   scraperHasCheckpoint: (stepId) => ipcRenderer.invoke(IPC.SCRAPER_HAS_CHECKPOINT, stepId),
   scraperClearCheckpoint: (stepId) => ipcRenderer.invoke(IPC.SCRAPER_CLEAR_CHECKPOINT, stepId),

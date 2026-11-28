@@ -8,6 +8,7 @@ import { systemApi } from '../../api/electronApi';
 import type { FlowDefinition } from '../../../../shared/types';
 import { parseImportedFlows } from './flowImportParser';
 import { Z_MODAL } from '../../config/zLayers';
+import { isComposingKey } from '../../utils/imeKeys';
 
 interface FlowImportModalProps {
   open: boolean;
@@ -121,7 +122,7 @@ export const FlowImportModal: React.FC<FlowImportModalProps> = ({
             leftSection={<Link size={14} />}
             error={urlError || undefined}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !urlLoading) void handleUrlImport();
+              if (e.key === 'Enter' && !urlLoading && !isComposingKey(e.nativeEvent)) void handleUrlImport();
             }}
           />
           <Group justify="flex-end">

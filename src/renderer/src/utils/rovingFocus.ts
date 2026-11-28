@@ -1,4 +1,5 @@
 import type React from 'react';
+import { isComposingKey } from './imeKeys';
 
 /**
  * Roving focus inside one composite widget (a nav, a tree, a tab row): the widget is a single Tab
@@ -36,7 +37,7 @@ export function handleRovingKey(
   selector: string,
   orientation: RovingOrientation,
 ): boolean {
-  if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.nativeEvent.isComposing) return false;
+  if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || isComposingKey(e.nativeEvent)) return false;
   const items = rovingItems(e.currentTarget, selector);
   const current = items.findIndex((el) => el === document.activeElement || el.contains(document.activeElement));
   const target = rovingTarget(e.key, current, items.length, orientation);

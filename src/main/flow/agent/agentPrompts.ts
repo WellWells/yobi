@@ -544,6 +544,8 @@ export interface AutonomyTools {
   delegate: boolean;
   /** `ask_user` is offered this turn. */
   ask: boolean;
+  /** The run acts through native function calls: a batch is several calls in one reply. */
+  native?: boolean;
 }
 
 /**
@@ -554,14 +556,15 @@ export interface AutonomyTools {
  * an instruction to call what the run lacks costs a rejected action.
  */
 export function autonomyRules(tools: AutonomyTools): string[] {
+  const together = tools.native ? 'one reply' : 'one "call_tools"';
   return [
     'AUTONOMY:',
     '- Work your plan item by item, and tick each one in "plan_done" as soon as it is done.',
     ...(tools.batch && tools.delegate
       ? ['- When the GOAL has several independent parts that each need several steps (find, then read),',
-         '  send one "delegate" per part, all together in one "call_tools".']
+         `  send one "delegate" per part, all together in ${together}.`]
       : []),
-    ...(tools.batch ? ['- Independent single reads go together in one "call_tools".'] : []),
+    ...(tools.batch ? [`- Independent single reads go together in ${together}.`] : []),
     '- Before "finish", check every plan item against the observations and look up what is missing.',
     '- After a change, read it back with a read tool when one exists.',
     '- Keep going while another step can still change the answer.',
@@ -645,14 +648,64 @@ function batchShape(mcpGrammar: boolean): string {
 
 /**
  * Independence is the whole condition: a call that needs another's result has to wait a turn to
- * read it. Reads only, because a change goes through the gate, its confirmation and its check one
- * at a time — several at once would put several dialogs up together. Names no tool: a run with the web
- * switched off has no "research", and an instruction to call a tool it lacks costs a rejected action.
+ * read it. Names no tool: a run with the web switched off has no "research", and an instruction to
+ * call a tool it lacks costs a rejected action. The coaching tier still says reads only: the
+ * validator runs a batch holding a change in order, but the words to say so do not fit its budget
+ * (`INSTRUCTION_EST`).
  */
 const BATCH_RULES: readonly string[] = [
   '- "call_tools": 2-3 READ calls at once when none needs another\'s result (one lookup per subject',
   '  compared, one read per account). Never a change or a question.',
 ];
+
+/**
+ * Lean tier, outside the budget: changes may share a batch, which then runs one call after another
+ * in the model's order; one that may ask the user to confirm goes last. Not for a helper, which
+ * has no change to make.
+ */
+const BATCH_RULES_LEAN: readonly string[] = [
+  '- "call_tools": 2-3 calls at once when none needs another\'s result (one lookup per subject',
+  '  compared, one read per account). Independent changes may go together too: they run one by one',
+  '  in your order, and one that needs the user\'s OK goes last. Never a question.',
+];
+
+/**
+ * Lean tier with native function calls (`TurnPromptOptions.nativeTools`): a batch is several calls
+ * in one reply. "call_tools" is named so the catalog's own mentions of it still read right.
+ */
+function nativeBatchRules(changes: boolean): string[] {
+  return [
+    '- Several calls in one reply are a batch (what "call_tools" means anywhere below): 2-3 calls when',
+    '  none needs another\'s result (one lookup per subject compared, one read per account).',
+    ...(changes
+      ? ['  Independent changes may go together too: they run one by one in your order, and one that needs',
+         '  the user\'s OK goes last.']
+      : ['  Reads only.']),
+  ];
+}
+
+/**
+ * The action shapes when the run acts through native function calls: the functions carry the
+ * shapes, so the rules say what each is for instead of spelling out the JSON. The rules that are
+ * not about the shape stay as the envelope mode has them.
+ */
+function nativeShapeRules(opts: {
+  mcpGrammar: boolean; allowAsk: boolean; deliverable: readonly number[]; doingLanguage?: string; hooks: string; compare: boolean;
+}): string[] {
+  return [
+    `- Act ONLY by calling the provided functions: "call_tool" runs a tool from TOOLS${opts.mcpGrammar ? ', "call_mcp" one from MCP TOOLS' : ''}.`,
+    `  Give every call ${doingField(opts.doingLanguage)}.`,
+    ...(opts.allowAsk ? ['- "ask_user" asks the user one question, with optional "choices".'] : []),
+    ...(opts.deliverable.length > 0
+      ? [`- "deliver" takes "from": one of step ${opts.deliverable.join(' or ')}, and a "title".`]
+      : []),
+    '- Answer with "finish" ("title", "content", "done"), so the answer says whether the GOAL is done.',
+    '  A reply that calls no function is taken as your final answer. "finish", "ask_user" and "deliver"',
+    '  are always the only call in a reply.',
+    ...(opts.hooks ? [`  ${opts.hooks}`] : []),
+    ...(opts.compare ? ['- Comparing two subjects is two independent lookups: two calls in one reply.'] : []),
+  ];
+}
 
 /**
  * Lean tier only: smaller models fold a two-subject comparison into one call unless shown a worked
@@ -916,7 +969,7 @@ const RECAP_NOTHING_KEPT: readonly string[] = [
 ];
 
 /** What a bot request brings from its chat; empty for every other run and for a helper. */
-export type ChatContext = Pick<TurnPromptOptions, 'replyTo' | 'recentChat' | 'chatRecap' | 'linkedPage' | 'attachedFiles'>;
+export type ChatContext = Pick<TurnPromptOptions, 'replyTo' | 'recentChat' | 'chatRecap' | 'linkedPage' | 'attachedFiles' | 'withheldConnectors'>;
 
 /** A bot request made in a group: its history is this person's exchanges with the bot, not the group's talk. */
 function inGroup(chat: ChatContext): boolean {
@@ -971,11 +1024,35 @@ export function fitLinkedPageToProvider(providerUrl: string, chat: ChatContext, 
   return text.length === page.text.length ? chat : { ...chat, linkedPage: { ...page, text, truncated: true } };
 }
 
+/** At most this many connector names; each name at most this long. */
+const WITHHELD_MAX = 4;
+const WITHHELD_NAME_MAX = 40;
+
+/**
+ * The connectors the GOAL names that the person asking may not use in this chat (a bot run; the
+ * names are the owner's own labels). Without this the model hunts for another way in — a skill
+ * that runs a command the bot has no shell for — and blames the command. Read
+ * defensively: it comes back from a run file on resume.
+ */
+export function withheldConnectorsSection(names: readonly string[] | undefined): string[] {
+  const list = Array.isArray(names)
+    ? names.filter((name): name is string => typeof name === 'string').map((name) => oneLine(name, WITHHELD_NAME_MAX)).filter(Boolean).slice(0, WITHHELD_MAX)
+    : [];
+  if (list.length === 0) return [];
+  return [
+    '',
+    `NOT AVAILABLE TO THE PERSON ASKING, IN THIS CHAT: ${list.join(', ')}.`,
+    'The GOAL names it, but this person may not use it here. Do not reach for the same data another way (a skill, a command, another tool).',
+    'Say so plainly in the ANSWER LANGUAGE: the bot\'s owner decides who may use it and where. Then answer the rest of the GOAL.',
+  ];
+}
+
 /** Everything a bot request brings from its chat, in prompt order, ending right before the GOAL. */
 export function chatSections(chat: ChatContext): string[] {
   return [
     ...linkedPageSection(chat.linkedPage), ...recentChatSection(chat.recentChat, chat.chatRecap === true),
     ...attachedFilesSection(chat.attachedFiles), ...replySection(chat.replyTo),
+    ...withheldConnectorsSection(chat.withheldConnectors),
   ];
 }
 
@@ -1153,6 +1230,8 @@ export interface TurnPromptOptions {
   linkedPage?: AgentLinkedPage;
   /** The files attached to the GOAL, by the names the file tools take (`attachedFilesSection`). */
   attachedFiles?: readonly string[];
+  /** Bot runs: connectors the GOAL names that the asker may not use here (`withheldConnectorsSection`). */
+  withheldConnectors?: readonly string[];
   /** The provider's own rules (`siteFileRules`), charged by the engine with the run's fixed blocks. */
   siteRules?: readonly string[];
   /** The UI language's name when the "reply in the UI language" switch is on (`answerLanguageLine`). */
@@ -1164,6 +1243,12 @@ export interface TurnPromptOptions {
    * approach rules, whose web, connector and "do it with every tool" advice this run cannot follow.
    */
   knowledgeOnly?: readonly string[];
+  /**
+   * Lean tier only: the run acts through native function calls (`nativeFunctions.ts`), so the
+   * OUTPUT RULES say what each function is for instead of the JSON shapes. Off (and ignored on the
+   * browser tier), the prompt is byte-identical to the JSON-envelope one.
+   */
+  nativeTools?: boolean;
 }
 
 export interface HeldFinish {
@@ -1181,6 +1266,23 @@ function shapeCount(mcpGrammar: boolean, allowAsk: boolean, canDeliver: boolean,
 }
 
 export function buildTurnPrompt(opts: TurnPromptOptions): string {
+  const { head, tail } = turnPromptParts(opts);
+  return `${head}\n${tail}`;
+}
+
+/**
+ * How many leading characters of `prompt` (built by `buildTurnPrompt` from `opts`) are its head:
+ * the rules and the tool catalog, which do not depend on the GOAL, the history or the steps. Every
+ * run of the same scope on the same day opens with the same head, so a BYOK key that caches a
+ * prefix only at a marked block boundary (Anthropic) marks it there and the next run reads it back
+ * instead of writing it again. Undefined when `prompt` does not start with it (a caller wrapped it).
+ */
+export function turnPromptHeadLength(prompt: string, opts: TurnPromptOptions): number | undefined {
+  const head = `${turnPromptParts(opts).head}\n`;
+  return prompt.length > head.length && prompt.startsWith(head) ? head.length : undefined;
+}
+
+function turnPromptParts(opts: TurnPromptOptions): { head: string; tail: string } {
   const {
     goal, catalog, scratch, mustFinish, lean,
     mcpGrammar = false,
@@ -1195,7 +1297,44 @@ export function buildTurnPrompt(opts: TurnPromptOptions): string {
   // not done, and the nudge to "finish now" would send it straight back to the answer just held.
   const finished = planComplete(plan) && !held;
   const canDeliver = deliverable.length > 0;
-  return [
+  const native = lean && opts.nativeTools === true;
+  const shapes = native
+    ? nativeShapeRules({
+      mcpGrammar, allowAsk, deliverable, doingLanguage, hooks: finishHooks(userMemory), compare: batch && !knowledgeOnly,
+    })
+    : [
+        `- Output ONLY one JSON object — no prose, no markdown code fences${lean ? '' : SITE_FILES_UNSEEN}.`,
+        `- Use exactly one of ${shapeCount(mcpGrammar, allowAsk, canDeliver, batch)}:`,
+        `  {"thought": string, ${doingField(doingLanguage)}, "action": "call_tool", "tool": <a tool name>, "config": {...}}`,
+        ...(mcpGrammar
+          ? ['  {"thought": string, "doing": string, "action": "call_mcp", "server": <a handle from MCP TOOLS>, "name": <a tool name>, "arguments": {...}}']
+          : []),
+        ...(batch ? [batchShape(mcpGrammar)] : []),
+        ...(allowAsk
+          ? ['  {"thought": string, "action": "ask_user", "question": string, "choices": [optional strings]}']
+          : []),
+        ...(canDeliver
+          ? [`  {"thought": string, "action": "deliver", "title": string, "from": <one of step ${deliverable.join(' or ')}>}`]
+          : []),
+        '  {"thought": string, "action": "finish", "title": string, "content": string, "done": boolean}',
+        ...(finishHooks(userMemory) ? [`  ${finishHooks(userMemory)}`] : []),
+        '- A real "call_tool" action:',
+        '<example>',
+        callExample(webTools, knowledgeOnly !== undefined),
+        '</example>',
+        ...(lean && batch && !knowledgeOnly ? batchExample(webTools) : []),
+      ];
+  const batchRules = native ? nativeBatchRules(!helper) : lean && !helper ? BATCH_RULES_LEAN : BATCH_RULES;
+  const nextAction = mustFinish
+    ? native
+      ? 'You have reached the step limit. You MUST now call "finish" whose "content" is your best written answer, synthesized from the observations above.'
+      : 'You have reached the step limit. You MUST now output a "finish" action whose "content" is your best written answer, synthesized from the observations above.'
+    : finished
+      ? PLAN_DONE_NUDGE
+      : native ? 'Decide the next action and call it now.' : 'Decide the next single action and output its JSON now.';
+  // Nothing that depends on the GOAL, the history or the steps goes in the head: it is the part
+  // every run of the same scope shares (`turnPromptHeadLength`).
+  const head = [
     'You are Yobi\'s autonomous agent. You DO tasks yourself with the TOOLS below, not generic how-to',
     'advice. Read the GOAL, then ACT: call tools, observe, repeat, and finish with a real answer.',
     '',
@@ -1206,30 +1345,11 @@ export function buildTurnPrompt(opts: TurnPromptOptions): string {
     APPROACH_HEADER,
     ...IDENTITY_RULES,
     ...(userDataSources ? OWN_DATA_FIRST : []),
-    ...(knowledgeOnly ?? (lean ? approachLean(webTools, { batch, delegate, ask: allowAsk }) : approachFull(flowTools, webTools))),
+    ...(knowledgeOnly ?? (lean ? approachLean(webTools, { batch, delegate, ask: allowAsk, native }) : approachFull(flowTools, webTools))),
     ...(changeRules ? ['', ...CHANGE_RULES] : []),
     '',
     'OUTPUT RULES (critical):',
-    `- Output ONLY one JSON object — no prose, no markdown code fences${lean ? '' : SITE_FILES_UNSEEN}.`,
-    `- Use exactly one of ${shapeCount(mcpGrammar, allowAsk, canDeliver, batch)}:`,
-    `  {"thought": string, ${doingField(doingLanguage)}, "action": "call_tool", "tool": <a tool name>, "config": {...}}`,
-    ...(mcpGrammar
-      ? ['  {"thought": string, "doing": string, "action": "call_mcp", "server": <a handle from MCP TOOLS>, "name": <a tool name>, "arguments": {...}}']
-      : []),
-    ...(batch ? [batchShape(mcpGrammar)] : []),
-    ...(allowAsk
-      ? ['  {"thought": string, "action": "ask_user", "question": string, "choices": [optional strings]}']
-      : []),
-    ...(canDeliver
-      ? [`  {"thought": string, "action": "deliver", "title": string, "from": <one of step ${deliverable.join(' or ')}>}`]
-      : []),
-    '  {"thought": string, "action": "finish", "title": string, "content": string, "done": boolean}',
-    ...(hasRecapSection(userMemory) ? [`  ${RECAP_HOOK}`] : []),
-    '- A real "call_tool" action:',
-    '<example>',
-    callExample(webTools, knowledgeOnly !== undefined),
-    '</example>',
-    ...(lean && batch && !knowledgeOnly ? batchExample(webTools) : []),
+    ...shapes,
     ...(canDeliver ? DELIVER_RULES : []),
     // The language is repeated at the answer: a non-English locale or tool output can outweigh the
     // opening rule.
@@ -1247,7 +1367,7 @@ export function buildTurnPrompt(opts: TurnPromptOptions): string {
           '  (send) reaches other people; (delete) removes. Anything not (read) is checked before it runs.',
         ]
       : []),
-    ...(batch ? BATCH_RULES : []),
+    ...(batch ? batchRules : []),
     ...(batch && lean && delegate && delegateBatch ? [`  Up to ${delegateBatch} when every call is "delegate".`] : []),
     ...(allowAsk ? ASK_RULES : []),
     ...(allowAsk && changeRules ? ASK_BEFORE_CHANGE : []),
@@ -1260,6 +1380,8 @@ export function buildTurnPrompt(opts: TurnPromptOptions): string {
     '',
     'TOOLS:',
     catalog,
+  ];
+  const tail = [
     ...historySection(history, inGroup(opts)),
     ...evidenceSections(runtimeContext, earlierActions),
     ...chatSections(opts),
@@ -1276,12 +1398,9 @@ export function buildTurnPrompt(opts: TurnPromptOptions): string {
     ...(held && !mustFinish ? [...heldNotice(held), ''] : []),
     ...(reestimate && !mustFinish ? [reestimate, ''] : []),
     ...(siteRules.length > 0 && !mustFinish ? [...siteRules, ''] : []),
-    mustFinish
-      ? 'You have reached the step limit. You MUST now output a "finish" action whose "content" is your best written answer, synthesized from the observations above.'
-      : finished
-        ? PLAN_DONE_NUDGE
-        : 'Decide the next single action and output its JSON now.',
-  ].join('\n');
+    nextAction,
+  ];
+  return { head: head.join('\n'), tail: tail.join('\n') };
 }
 
 /** How much of a batched call's config labels its observation in a delta. */
@@ -1310,12 +1429,16 @@ export interface DeltaRuleState {
  * appeared later, a plan that now exists or a trimmed observation are only known if said here.
  * The offload hint is not a change but a fact about the last turn, so it is said whenever it holds.
  */
-export function deltaRuleNotices(now: DeltaRuleState, before: DeltaRuleState): string[] {
+export function deltaRuleNotices(now: DeltaRuleState, before: DeltaRuleState, native = false): string[] {
   const notices: string[] = [];
   if (now.deliverable.length > 0 && now.deliverable.join(',') !== before.deliverable.join(',')) {
     notices.push([
-      'ONE MORE ACTION SHAPE IS NOW ALLOWED:',
-      `  {"thought": string, "action": "deliver", "title": string, "from": <one of step ${now.deliverable.join(' or ')}>}`,
+      ...(native
+        ? [`"deliver" CAN NOW BE CALLED: "from" is one of step ${now.deliverable.join(' or ')}, with a "title".`]
+        : [
+            'ONE MORE ACTION SHAPE IS NOW ALLOWED:',
+            `  {"thought": string, "action": "deliver", "title": string, "from": <one of step ${now.deliverable.join(' or ')}>}`,
+          ]),
       ...DELIVER_RULES,
     ].join('\n'));
   }
@@ -1332,12 +1455,14 @@ export function deltaRuleNotices(now: DeltaRuleState, before: DeltaRuleState): s
  * A BYOK conversation's repair: the rejected reply is already the message before this one and the
  * rules are in the first, so the reason is all that needs sending — not the whole prompt again.
  */
-export function buildTranscriptRepair(error: string): string {
+export function buildTranscriptRepair(error: string, native = false): string {
   return [
     'Your previous response was REJECTED.',
     `Reason: ${error}`,
     '',
-    'Output ONLY one JSON object, in one of the shapes defined in the first message — no prose, no markdown code fences.',
+    native
+      ? 'Act again by calling the provided functions, with that fixed.'
+      : 'Output ONLY one JSON object, in one of the shapes defined in the first message — no prose, no markdown code fences.',
   ].join('\n');
 }
 
@@ -1348,15 +1473,38 @@ export function buildTranscriptRepair(error: string): string {
  */
 const ANSWER_IN_FINISH = 'When you answer, the whole answer goes in the "finish" JSON\'s "content" — never as plain text — with "done": false if any part of the GOAL is not done.';
 
+/** `ANSWER_IN_FINISH` for a run that acts through native function calls. */
+const ANSWER_IN_FINISH_NATIVE = 'When you answer, call "finish" with the whole answer in "content" and "done": false if any part of the GOAL is not done.';
+
+/** The delta's next-action line for native function calls. */
+const NEXT_ACTION_NATIVE = 'Decide the next action and call it — independent calls may go together in one reply.';
+
 /**
  * The recap rule sits near the top, but a finish's shape is settled by the output rules and later
  * deltas never repeat the top, so wherever a finish is described, a run with the rule gets this reminder.
  */
 export const RECAP_HOOK = 'End "content" with the recap_line described under RECAP.';
 
+/**
+ * The memory rule sits in the same slot and fades the same way: a run may close with no memory
+ * line although the rule was sent.
+ */
+export const MEMORY_HOOK = 'Before closing "content", apply the MEMORY rule above.';
+
 /** Whether the pre-rendered memory slot carries the recap rule: its section heading opens a line. */
 export function hasRecapSection(userMemory: string): boolean {
   return /(?:^|\n)RECAP: /.test(userMemory);
+}
+
+/** Whether the slot carries the memory write rule (`AGENT_MEMORY_HEADING`), not just the saved facts. */
+export function hasMemorySection(userMemory: string): boolean {
+  return /(?:^|\n)MEMORY \(/.test(userMemory);
+}
+
+/** The reminders repeated wherever a finish is described, for the rule sections this run carries. */
+export function finishHooks(userMemory: string): string {
+  return [hasRecapSection(userMemory) ? RECAP_HOOK : '', hasMemorySection(userMemory) ? MEMORY_HOOK : '']
+    .filter(Boolean).join(' ');
 }
 
 /**
@@ -1392,39 +1540,86 @@ export function buildDeltaPrompt(
   plan: AgentPlan = emptyPlan(),
   writesAllFailed = false,
   providerUrl?: string,
-  recapHook = false,
+  hooks = '',
   notices: readonly string[] = [],
+  native = false,
 ): string {
+  return joinDelta(buildDeltaParts(entries, lastIndex, mustFinish, stalled, plan, writesAllFailed, providerUrl, hooks, notices, native));
+}
+
+/**
+ * A delta in two parts: one block per step of the last turn (its heading and fenced observation),
+ * and the text after them. `joinDelta` makes the one message a text conversation sends; a run with
+ * native calls sends each block as the result of the call that made the step (`resultsForCalls`)
+ * and the tail as the message's text.
+ */
+export interface DeltaParts {
+  blocks: readonly string[];
+  tail: string;
+  /** Per block: the step it reports failed, so its result is marked as an error. */
+  errors: readonly boolean[];
+}
+
+export function joinDelta(parts: DeltaParts): string {
+  return [...parts.blocks.flatMap((block) => [block, '']), parts.tail].join('\n');
+}
+
+function failedObservation(entry: ScratchEntry): boolean {
+  return (entry.observation ?? '').startsWith('ERROR');
+}
+
+export function buildDeltaParts(
+  entries: readonly ScratchEntry[],
+  lastIndex: number,
+  mustFinish: boolean,
+  stalled = false,
+  plan: AgentPlan = emptyPlan(),
+  writesAllFailed = false,
+  providerUrl?: string,
+  hooks = '',
+  notices: readonly string[] = [],
+  native = false,
+): DeltaParts {
   const finished = planComplete(plan);
-  const answerInFinish = recapHook ? `${ANSWER_IN_FINISH} ${RECAP_HOOK}` : ANSWER_IN_FINISH;
+  const answerRule = native ? ANSWER_IN_FINISH_NATIVE : ANSWER_IN_FINISH;
+  const answerInFinish = hooks ? `${answerRule} ${hooks}` : answerRule;
   const siteReminder = providerUrl && siteFileRules(providerUrl).length > 0 ? ` ${SITE_FILES_DELTA}` : '';
   const firstIndex = lastIndex - entries.length + 1;
   const heading = (entry: ScratchEntry, offset: number): string => (entries.length === 1
     ? `Observation from step ${lastIndex} — ${entry.tool}:`
     : `Observation from step ${firstIndex + offset} — ${entry.tool} ${JSON.stringify(entry.config).slice(0, BATCH_LABEL_MAX)}:`);
-  const assemble = (observations: readonly string[]): string => [
-    // Fenced like the steps block: a tool result is somebody else's text. Sealed before it is
-    // measured (below), so fencing here cannot make it longer than the budget it was cut to.
-    ...entries.flatMap((entry, offset) => [heading(entry, offset), fenceUntrusted(OBSERVATION_TAG, observations[offset]), '']),
+  const tail = [
     ...(plan.steps.length > 0 && !mustFinish ? [...renderPlan(plan), ''] : []),
     ...(stalled && !mustFinish && !finished ? [...STALL_WARNING, ''] : []),
     ...(writesAllFailed ? [...NO_WRITE_LANDED, ''] : []),
     ...(mustFinish ? [] : notices.flatMap((notice) => [notice, ''])),
     mustFinish
-      ? `You have reached the step limit. Output ONLY the "finish" JSON object now, whose "content" is your best written answer synthesized from every observation above.${recapHook ? ` ${RECAP_HOOK}` : ''}`
+      ? native
+        ? `You have reached the step limit. Call "finish" now, whose "content" is your best written answer synthesized from every observation above.${hooks ? ` ${hooks}` : ''}`
+        : `You have reached the step limit. Output ONLY the "finish" JSON object now, whose "content" is your best written answer synthesized from every observation above.${hooks ? ` ${hooks}` : ''}`
       : finished
         ? `${PLAN_DONE_NUDGE}\n${answerInFinish}`
-        : `Decide the next single action. Output ONLY one JSON object, in one of the shapes defined earlier — no prose, no markdown code fences. ${answerInFinish}${siteReminder}`,
+        : native
+          ? `${NEXT_ACTION_NATIVE} ${answerInFinish}${siteReminder}`
+          : `Decide the next single action. Output ONLY one JSON object, in one of the shapes defined earlier — no prose, no markdown code fences. ${answerInFinish}${siteReminder}`,
   ].join('\n');
+  const errors = entries.map(failedObservation);
+  // Fenced like the steps block: a tool result is somebody else's text. Sealed before it is
+  // measured (below), so fencing here cannot make it longer than the budget it was cut to.
+  const partsOf = (observations: readonly string[]): DeltaParts => ({
+    blocks: entries.map((entry, offset) => `${heading(entry, offset)}\n${fenceUntrusted(OBSERVATION_TAG, observations[offset])}`),
+    tail,
+    errors,
+  });
 
   const observed = entries.map((entry) => sealClosingTag(OBSERVATION_TAG, entry.deltaObservation || entry.observation || '(empty)'));
-  if (!providerUrl) return assemble(observed);
-  const fit = observationFit(providerUrl, assemble(entries.map(() => '')));
+  if (!providerUrl) return partsOf(observed);
+  const fit = observationFit(providerUrl, joinDelta(partsOf(entries.map(() => ''))));
   const lengths = observed.map((text) => fit.measure(text));
-  if (lengths.reduce((sum, length) => sum + length, 0) <= fit.budget) return assemble(observed);
+  if (lengths.reduce((sum, length) => sum + length, 0) <= fit.budget) return partsOf(observed);
   const ellipsis = fit.measure(ELLIPSIS);
   const shares = shareBudget(lengths, fit.budget - ellipsis * entries.length);
-  return assemble(observed.map((text, index) => (lengths[index] <= shares[index]
+  return partsOf(observed.map((text, index) => (lengths[index] <= shares[index]
     ? text
     : `${truncateByMeasure(text, Math.max(0, shares[index]), fit.measure)}${ELLIPSIS}`)));
 }
@@ -1437,17 +1632,34 @@ export function buildHeldDelta(
   held: HeldFinish,
   plan: AgentPlan = emptyPlan(),
   writesAllFailed = false,
-  recapHook = false,
+  hooks = '',
   notices: readonly string[] = [],
+  native = false,
 ): string {
-  return [
-    ...heldNotice(held),
-    '',
-    ...(plan.steps.length > 0 ? [...renderPlan(plan), ''] : []),
-    ...(writesAllFailed ? [...NO_WRITE_LANDED, ''] : []),
-    ...notices.flatMap((notice) => [notice, '']),
-    `Decide the next single action. Output ONLY one JSON object, in one of the shapes defined earlier — no prose, no markdown code fences. ${ANSWER_IN_FINISH}${recapHook ? ` ${RECAP_HOOK}` : ''}`,
-  ].join('\n');
+  return joinDelta(buildHeldDeltaParts(held, plan, writesAllFailed, hooks, notices, native));
+}
+
+/** `buildHeldDelta` in parts: the notice answers a native `finish` call, the rest is the text. */
+export function buildHeldDeltaParts(
+  held: HeldFinish,
+  plan: AgentPlan = emptyPlan(),
+  writesAllFailed = false,
+  hooks = '',
+  notices: readonly string[] = [],
+  native = false,
+): DeltaParts {
+  return {
+    blocks: [heldNotice(held).join('\n')],
+    tail: [
+      ...(plan.steps.length > 0 ? [...renderPlan(plan), ''] : []),
+      ...(writesAllFailed ? [...NO_WRITE_LANDED, ''] : []),
+      ...notices.flatMap((notice) => [notice, '']),
+      native
+        ? `${NEXT_ACTION_NATIVE} ${ANSWER_IN_FINISH_NATIVE}${hooks ? ` ${hooks}` : ''}`
+        : `Decide the next single action. Output ONLY one JSON object, in one of the shapes defined earlier — no prose, no markdown code fences. ${ANSWER_IN_FINISH}${hooks ? ` ${hooks}` : ''}`,
+    ].join('\n'),
+    errors: [false],
+  };
 }
 
 export const SYNTH_SCRATCH_BUDGET_LEAN = 64_000;
@@ -1520,7 +1732,7 @@ export function buildFinishPrompt(opts: FinishPromptOptions): string {
     '- "content": the written answer — analysis / recommendation / summary — SYNTHESIZED from the',
     '  observations. Prose by default, Markdown (list, table) when the answer genuinely has that',
     '  shape. It must NOT be raw data, a JSON array/object, or a bare list of links.',
-    ...(hasRecapSection(userMemory) ? [`- ${RECAP_HOOK}`] : []),
+    ...(finishHooks(userMemory) ? [`- ${finishHooks(userMemory)}`] : []),
     '- Match the answer\'s LENGTH to the question asked: a simple factual one gets 1-2 sentences,',
     '  a research question gets the full write-up. Padding a short answer out is not thoroughness.',
     '- Keep the [n] source number after any fact from the web; never write page titles or URLs — the sources are listed for you.',

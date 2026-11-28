@@ -19,6 +19,27 @@ export const TOOL_WORDS = {
   search: 'line_search_messages',
   stats: 'line_get_stats',
   self: 'this tool',
+  // Group notes and albums: their commands and flags.
+  notes: 'line_get_notes',
+  notesAdd: 'line_add_note',
+  notesComment: 'line_comment_note',
+  notesDelete: 'line_delete_note',
+  notesDownload: 'line_download_note_media',
+  albums: 'line_get_albums',
+  albumsAdd: 'line_add_album_photos',
+  albumsDelete: 'line_delete_album',
+  albumsDownload: 'line_download_album',
+  id: 'id',
+  comment: 'comment',
+  comments: 'comments',
+  cursor: 'cursor',
+  photo: 'photo',
+  file: 'file',
+  title: 'title',
+  to: 'to',
+  message: 'message',
+  dryRun: 'dry_run: true',
+  allowDuplicate: 'allow_duplicate',
 } as const;
 
 /** line-cli's `line read <chat_id>`. */

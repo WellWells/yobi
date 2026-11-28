@@ -1,12 +1,12 @@
 import React from 'react';
 import {
-  BookOpen, Briefcase, CalendarDays, Code, CreditCard, FileSpreadsheet, FileText, FolderGit2, SlidersHorizontal, GraduationCap, Languages, Library, LibraryBig, Mail, MessagesSquare, Palette, Scale, Server, TrainFront,
+  BookOpen, Briefcase, CalendarDays, Code, CreditCard, FileSpreadsheet, FileText, FolderGit2, SlidersHorizontal, GraduationCap, Languages, Library, LibraryBig, Mail, MessagesSquare, Music, Palette, Scale, Server, TrainFront, TrendingUp,
 } from 'lucide-react';
 import {
   AirtableIcon, AsanaIcon, AtlassianIcon, BilibiliIcon, CloudflareIcon, DropboxIcon, FacebookIcon, FigmaIcon, GithubIcon,
-  HuggingFaceIcon, InstagramIcon, IntercomIcon, LinearIcon, LineIcon, NeonIcon, NetlifyIcon, NotionIcon, PayPalIcon,
+  HuggingFaceIcon, InstagramIcon, IntercomIcon, LinearIcon, LineIcon, NeonIcon, NetflixIcon, NetlifyIcon, NotionIcon, PayPalIcon,
   SentryIcon, SquareIcon, StripeIcon, SupabaseIcon, ThreadsIcon, ThunderbirdIcon, VercelIcon, WebflowIcon, WixIcon,
-  XIcon, ZapierIcon,
+  XIcon, ZapierIcon, ZhihuIcon,
 } from './brandIcons';
 import type { BrandIcon } from './brandIcons';
 import { brandTint, readableTint, tileBackground } from './brandTints';
@@ -14,7 +14,7 @@ import { findCatalogEntry } from '../../../shared/mcpCatalog';
 import type { McpCatalogCategory, McpCatalogEntry } from '../../../shared/mcpCatalog';
 import {
   BUILTIN_CALENDAR_SERVER_ID, BUILTIN_MAIL_SERVER_ID, BUILTIN_OFFICE_SERVER_ID, BUILTIN_PAGE_SERVER_ID, BUILTIN_PTT_SERVER_ID, BUILTIN_RAIL_SERVER_ID, BUILTIN_THUNDERBIRD_SERVER_ID,
-  BUILTIN_TRANSLATE_SERVER_ID, BUILTIN_TWLAW_SERVER_ID, BUILTIN_X_SERVER_ID, BUILTIN_YOBI_SERVER_ID, findBuiltinConnectorByUrl,
+  BUILTIN_TRANSLATE_SERVER_ID, BUILTIN_TWLAW_SERVER_ID, BUILTIN_X_SERVER_ID, BUILTIN_YAHOO_REALTIME_SERVER_ID, BUILTIN_LYRICS_SERVER_ID, BUILTIN_YOBI_SERVER_ID, findBuiltinConnectorByUrl,
 } from '../../../shared/builtinConnectors';
 import { SITE_CONNECTOR_ROWS, siteConnectorServerId } from '../../../shared/siteConnectors';
 import type { SiteConnectorSite } from '../../../shared/siteConnectors';
@@ -90,6 +90,8 @@ export const SITE_CONNECTOR_ICONS: Record<SiteConnectorSite, BrandIcon> = {
   bilibili: BilibiliIcon,
   // Black like X's: it takes the text colour on every theme.
   threads: ThreadsIcon,
+  netflix: NetflixIcon,
+  zhihu: ZhihuIcon,
 };
 
 /** The built-in connectors have no catalog entry, so their marks live here. */
@@ -104,6 +106,10 @@ export const BUILTIN_MARKS: Record<string, BuiltinMark> = {
   [BUILTIN_PTT_SERVER_ID]: { icon: MessagesSquare, hex: '#2563EB' },
   // The ministry's database has no mark of its own: the scales of justice in a bronze no other built-in uses.
   [BUILTIN_TWLAW_SERVER_ID]: { icon: Scale, hex: '#A16207' },
+  // Not Yahoo's own product mark: a trend line in Yahoo! JAPAN's red.
+  [BUILTIN_YAHOO_REALTIME_SERVER_ID]: { icon: TrendingUp, hex: '#FF0033' },
+  // Not LRCLIB's mark (it has none to speak of): a note in a teal no other built-in uses.
+  [BUILTIN_LYRICS_SERVER_ID]: { icon: Music, hex: '#0F9488' },
   // Any IMAP mailbox, not only Gmail: a plain envelope in a mail red.
   [BUILTIN_MAIL_SERVER_ID]: { icon: Mail, hex: '#D44638' },
   // Any CalDAV server or .ics feed, not one brand: a plain calendar in a violet no other built-in uses.

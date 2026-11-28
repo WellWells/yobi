@@ -3,7 +3,7 @@ import { ActionIcon, Badge, Box, Group, Loader, Text, Tooltip } from '@mantine/c
 import { Check, Copy, Languages, RefreshCw, Replace, Trash, TriangleExclamationPoint, X } from 'lucide-react';
 import type { TurnTranslation } from '../../../../../shared/conversationDoc';
 import { isTranslateLanguage, languageDisplayName } from '../../../../../shared/translateLanguages';
-import { clipboardApi } from '../../../api/electronApi';
+import { useCopyFeedback } from '../../../hooks/useCopyFeedback';
 import { useI18nStore } from '../../../store/i18nStore';
 import type { TurnTranslateJob } from '../../../store/translateStore';
 import { READING_TEXT_STYLE } from '../../../styles/readingText';
@@ -19,6 +19,7 @@ interface TranslationBlockProps {
   path: string;
   turnIndex: number;
   response: string;
+  lyrics?: boolean;
   translation: TurnTranslation | null;
   outdated: boolean;
   job: TurnTranslateJob | undefined;
@@ -44,11 +45,11 @@ const FRAME_STYLE = {
  * answer with it. Ctrl+F searches the translated text itself, but not the header's labels and buttons.
  */
 export const TranslationBlock: React.FC<TranslationBlockProps> = ({
-  path, turnIndex, response, translation, outdated, job, replace, t,
+  path, turnIndex, response, lyrics, translation, outdated, job, replace, t,
 }) => {
   const locale = useI18nStore((s) => s.locale);
   const providerLabel = useProviderLabel();
-  const [copied, setCopied] = useState(false);
+  const { copied, copy: copyText } = useCopyFeedback();
   const [replacing, setReplacing] = useState(false);
 
   if (job && job.status !== 'error') {
@@ -75,7 +76,7 @@ export const TranslationBlock: React.FC<TranslationBlockProps> = ({
           variant="default"
           onClick={() => {
             if (job.by === 'opencc') void convertTurnToTraditional({ path, turnIndex, response });
-            else void translateTurn({ path, turnIndex, response, to: job.to, providerLabel });
+            else void translateTurn({ path, turnIndex, response, to: job.to, lyrics, providerLabel });
           }}
         >
           {t('chat.rewrite.retry')}
@@ -95,15 +96,12 @@ export const TranslationBlock: React.FC<TranslationBlockProps> = ({
     : fillTemplate(t('chat.translate.byProvider'), { provider: translation.p ?? '' });
 
   const copy = (): void => {
-    void clipboardApi.copyText(translation.text).then(() => {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1_600);
-    });
+    void copyText(translation.text);
   };
 
   const retranslate = (): void => {
     if (translation.by === 'opencc') void convertTurnToTraditional({ path, turnIndex, response });
-    else if (isTranslateLanguage(translation.to)) void translateTurn({ path, turnIndex, response, to: translation.to, providerLabel });
+    else if (isTranslateLanguage(translation.to)) void translateTurn({ path, turnIndex, response, to: translation.to, lyrics, providerLabel });
   };
 
   // A translation of an earlier answer would put back text the answer no longer says.
@@ -126,7 +124,7 @@ export const TranslationBlock: React.FC<TranslationBlockProps> = ({
             {fillTemplate(t('chat.translate.title'), { language })}
           </Text>
           <Tooltip
-            label={translation.by === 'opencc' ? t('chat.translate.byLocal.hint') : t('chat.translate.providerHint')}
+            label={translation.by === 'opencc' ? t('chat.translate.byLocal.hint') : translation.by === 'microsoft' ? t('flow.skill.translate.hint') : t('chat.translate.providerHint')}
             position="bottom"
             multiline
             maw={280}
@@ -190,7 +188,7 @@ export const TranslationBlock: React.FC<TranslationBlockProps> = ({
         pb={10}
         style={{ ...READING_TEXT_STYLE, lineHeight: 1.75, color: 'var(--text-primary)' }}
       >
-        <MessageMarkdown>{translation.text}</MessageMarkdown>
+        {lyrics ? <Box style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{translation.text}</Box> : <MessageMarkdown>{translation.text}</MessageMarkdown>}
       </Box>
     </Box>
   );

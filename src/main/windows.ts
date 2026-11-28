@@ -24,6 +24,22 @@ const WORKER_PARTITION = 'persist:gemini';
 type WorkerWindowMode = 'automation' | 'interactive';
 
 /** Exported so every window Yobi opens wears Yobi's icon, not Electron's default. */
+/** Takes a link opened in the main window and returns true, or leaves it to the system browser. */
+type AppLinkOpener = (url: string) => boolean;
+
+let appLinkOpener: AppLinkOpener | null = null;
+
+/** Injected at startup (the lyrics window), so this file imports none of what it opens. */
+export function setAppLinkOpener(opener: AppLinkOpener): void {
+  appLinkOpener = opener;
+}
+
+function openLinkFromApp(url: string): void {
+  if (!/^https?:\/\//i.test(url)) return;
+  if (appLinkOpener?.(url)) return;
+  void shell.openExternal(url);
+}
+
 export function getWindowIcon(): Electron.NativeImage {
   if (process.platform === 'darwin') {
     return nativeImage.createFromPath(getAssetPath('icon-mac.png'));
@@ -153,10 +169,10 @@ export function createMainWindow(options?: MainWindowOptions): void {
   mainWin.webContents.on('will-navigate', (event, url) => {
     if (url === mainWin?.webContents.getURL()) return;
     event.preventDefault();
-    if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
+    openLinkFromApp(url);
   });
   mainWin.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
+    openLinkFromApp(url);
     return { action: 'deny' };
   });
 

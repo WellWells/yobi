@@ -188,7 +188,8 @@ export function setTurnTranslation(args: TurnTranslationRequest): Promise<TurnTr
     const aliases = await conversationAliases();
     const turn = parseConversationDoc(raw, aliases).turns[args.turnIndex];
     if (!turn) return { ok: false, reason: 'missing' };
-    if (turn.response.trim() !== args.expected.trim()) return { ok: false, reason: 'conflict' };
+    const visible = typeof turn.meta.lyrics === 'string' && turn.meta.lyrics ? turn.meta.lyrics : turn.response;
+    if (visible.trim() !== args.expected.trim()) return { ok: false, reason: 'conflict' };
     const { tr: _previous, ...rest } = turn.meta;
     const next = replaceTurnMeta(raw, aliases, args.turnIndex, args.tr ? { ...rest, tr: args.tr } : rest);
     if (next === null) return { ok: false, reason: 'failed' };

@@ -6,8 +6,10 @@ import { comboLabel } from '../../../../shared/shortcuts';
 import { ToolbarIconButton, ToolbarSearchInput } from '../PanelToolbar';
 import { FIND_BAR_ATTR, useConversationFind } from '../../hooks/useConversationFind';
 import { useConversationFindStore } from '../../store/conversationFindStore';
+import { announce } from '../../store/announcerStore';
 import { matchesShortcut, useResolvedCombo } from '../../store/shortcutStore';
 import { isMac } from '../../utils/keyLabels';
+import { isComposingKey } from '../../utils/imeKeys';
 import { fillTemplate } from '../../../../shared/fillTemplate';
 
 interface ConversationFindBarProps {
@@ -21,6 +23,13 @@ interface ConversationFindBarProps {
 }
 
 const BAR_INPUT_WIDTH = 220;
+const FIND_ANNOUNCE_DELAY_MS = 300;
+
+/** The counter as words: the bar shows "3/12", which a screen reader would read as "3 slash 12". */
+export function findCountAnnouncement(count: number, current: number, query: string, t: (key: string) => string): string {
+  if (count > 0) return fillTemplate(t('chat.find.position'), { current: String(current + 1), total: String(count) });
+  return query.trim() ? t('chat.find.none') : '';
+}
 
 export const ConversationFindBar: React.FC<ConversationFindBarProps> = ({ containerRef, resetKey, onClosed, t }) => {
   const { open, query, caseSensitive, wholeWord, focusToken } = useConversationFindStore(useShallow((s) => ({
@@ -56,7 +65,7 @@ export const ConversationFindBar: React.FC<ConversationFindBarProps> = ({ contai
 
   const handleKeyDown = useCallback((event: React.KeyboardEvent<HTMLInputElement>): void => {
     // Enter confirms an IME candidate (Zhuyin, Cangjie); it must not jump while composing.
-    if (event.nativeEvent.isComposing) return;
+    if (isComposingKey(event.nativeEvent)) return;
     if (matchesShortcut(event, 'chatFind.previous')) {
       event.preventDefault();
       previous();
@@ -70,11 +79,19 @@ export const ConversationFindBar: React.FC<ConversationFindBarProps> = ({ contai
     }
   }, [next, previous, handleClose]);
 
-  if (!open) return null;
-
   const counter = count > 0
     ? `${current + 1}/${count}`
     : (query.trim() ? t('chat.find.none') : '');
+  const spoken = findCountAnnouncement(count, current, query, t);
+
+  // The count goes to the window's one live region once typing pauses, not on every keystroke.
+  useEffect(() => {
+    if (!open || !spoken) return;
+    const timer = window.setTimeout(() => announce(spoken), FIND_ANNOUNCE_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [open, spoken]);
+
+  if (!open) return null;
 
   return (
     <Box
@@ -114,7 +131,6 @@ export const ConversationFindBar: React.FC<ConversationFindBarProps> = ({ contai
             c={count === 0 && query.trim() ? 'var(--error-text)' : 'var(--text-muted)'}
             miw={52}
             ta="center"
-            aria-live="polite"
             style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}
           >
             {counter}

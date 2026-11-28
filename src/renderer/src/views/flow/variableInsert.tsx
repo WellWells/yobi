@@ -4,6 +4,7 @@ import { Braces } from 'lucide-react';
 import { AppButton } from '../../components/AppButton';
 import { TooltipTarget } from '../../components/TooltipTarget';
 import { FLOW_VAR_PREFIX } from '../../../../shared/flowVariables';
+import { MESSAGE_TRIGGER_VARS } from '../../../../shared/flowMessageTrigger';
 import { resolveSysInfoSelection } from '../../../../shared/sysinfoFields';
 import { isCaptureFormat, isFileOutputStep, parseLlmExportFormats } from '../../../../shared/fileOutputStep';
 import { isShareLinkFormat } from '../../../../shared/shareFormat';
@@ -103,6 +104,7 @@ export function stepSubfields(s: SkillInstance): string[] {
       ...(s.config.includeImage === 'true' && parseBrowserUrlRows(s.config.url ?? '').length === 1 ? ['image'] : []),
     ];
     case 'x_thread': return ['text', 'author', 'name', 'date', 'link', 'replyText', 'replies', 'shown', 'replyCount', 'image', 'platform', 'subject', ...failFlag];
+    case 'sticker_store': return ['title', 'author', 'count', 'type', 'pick', 'file', 'link', 'summary'];
     case 'x_media': return ['count', 'kind', 'message', 'caption', 'overflow', 'lead', 'rest', 'previews', 'text', 'author', 'name', 'date', 'link', 'prompt', 'videoText', 'savedLocally', 'summary', 'notice', ...failFlag];
     case 'browser_open': return ['title', 'url', ...failFlag];
     case 'share': return isShareLinkFormat(s.config.format)
@@ -150,6 +152,8 @@ export interface AvailableVarsInput {
   hasHotkeyTrigger?: boolean;
   /** A file trigger seeds {{file}} and {{file.name}} from the first step on. */
   hasFileTrigger?: boolean;
+  /** A message trigger seeds {{message}} and its fields from the first step on. */
+  hasMessageTrigger?: boolean;
   loopVars?: LoopVarHint[];
   flowVariables?: FlowVariable[];
 }
@@ -237,7 +241,7 @@ function outputHint(step: SkillInstance, name: string, t: (key: string) => strin
  */
 export function availableVarGroups(input: AvailableVarsInput, t: (key: string) => string): VarGroup[] {
   const {
-    prevSteps, allPrevSteps, flowTrigger, hasHotkeyTrigger = false, hasFileTrigger = false, loopVars = [], flowVariables = [],
+    prevSteps, allPrevSteps, flowTrigger, hasHotkeyTrigger = false, hasFileTrigger = false, hasMessageTrigger = false, loopVars = [], flowVariables = [],
   } = input;
   const groups: VarGroup[] = [];
 
@@ -265,6 +269,9 @@ export function availableVarGroups(input: AvailableVarsInput, t: (key: string) =
   if (hasFileTrigger) {
     if (!fileStep) trigger.push({ token: braces('file'), hint: t('flow.availableVars.triggerFileHint') });
     trigger.push({ token: braces('file.name'), hint: t('flow.availableVars.triggerFileNameHint') });
+  }
+  if (hasMessageTrigger) {
+    for (const name of MESSAGE_TRIGGER_VARS) trigger.push({ token: braces(name), hint: t(`flow.insertData.message.${name.split('.')[1] ?? 'all'}`) });
   }
   const inputVar = flowTrigger?.type === 'bot'
     ? (flowTrigger.botInputVariable?.trim() || 'input')

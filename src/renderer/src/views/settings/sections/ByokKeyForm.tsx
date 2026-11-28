@@ -5,9 +5,12 @@ import { SelectDropdown, StatusLine } from '../components';
 import { AppButton } from '../../../components/AppButton';
 import { AppTextInput } from '../../../components/AppTextInput';
 import { AppPasswordInput } from '../../../components/AppPasswordInput';
+import { AppNumberInput } from '../../../components/AppNumberInput';
 import { buildInputStyles } from '../../../components/inputStyles';
 import type { useByokSettings } from '../hooks/useByokSettings';
-import { BYOK_MODEL_EXAMPLES, BYOK_PROVIDER_TYPES, BYOK_PROVIDER_TYPE_LABELS } from '../../../../../shared/types';
+import {
+  BYOK_CONCURRENCY_MAX, BYOK_CONCURRENCY_MIN, BYOK_MODEL_EXAMPLES, BYOK_PROVIDER_TYPES, BYOK_PROVIDER_TYPE_LABELS,
+} from '../../../../../shared/types';
 import type { ByokProviderType } from '../../../../../shared/types';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
 
@@ -132,6 +135,19 @@ export const ByokKeyForm: React.FC<Props> = ({ byok, t, mt }) => {
           </Text>
         )}
       </Box>
+      <AppNumberInput
+        w={160}
+        label={t('settings.byok.concurrency')}
+        description={t('settings.byok.concurrency.desc')}
+        min={BYOK_CONCURRENCY_MIN}
+        max={BYOK_CONCURRENCY_MAX}
+        allowDecimal={false}
+        allowNegative={false}
+        clampBehavior="strict"
+        value={form.concurrency}
+        onChange={(value) => byok.updateForm({ concurrency: value })}
+        size="sm"
+      />
       <Group justify="space-between" gap={8} mt={4} wrap="nowrap">
         <AppButton
           variant="default"

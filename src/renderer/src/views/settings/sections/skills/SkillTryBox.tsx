@@ -7,6 +7,7 @@ import { skillsApi } from '../../../../api/electronApi';
 import { fillTemplate } from '../../../../../../shared/fillTemplate';
 import type { SkillTextFiles, SkillTryResult } from '../../../../../../shared/skillAuthoring';
 import { hasScripts } from './skillEditorModel';
+import { isComposingKey } from '../../../../utils/imeKeys';
 
 type T = (key: string) => string;
 
@@ -80,7 +81,7 @@ export const SkillTryBox: React.FC<Props> = ({ files, name, modelUrl, disabled, 
           flex={1}
           value={request}
           onChange={(event) => { setRequest(event.currentTarget.value); setResult(null); }}
-          onKeyDown={(event) => { if (event.key === 'Enter' && canTry) void run(); }}
+          onKeyDown={(event) => { if (event.key === 'Enter' && canTry && !isComposingKey(event.nativeEvent)) void run(); }}
           placeholder={t('settings.skills.try.placeholder')}
           aria-label={t('settings.skills.try.placeholder')}
         />

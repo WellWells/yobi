@@ -242,12 +242,16 @@ function sharedStory(objects: readonly Json[]): Json | undefined {
   return shorts;
 }
 
-/** The pages a post links to (its link preview), which go after its text as Threads' do. */
+/**
+ * The pages a post links to (its link preview), which go after its text as Threads' do. A photo
+ * attachment's own `photo.php` comes typed as an outside link too: it is the post's photo, not a link.
+ */
 function linkPreviews(attachments: unknown): string[] {
   const out: string[] = [];
   eachObject(attachments, (json) => {
     const url = str(json.url);
-    if (json.__typename === 'ExternalWebLink' && /^https?:\/\//i.test(url) && !out.includes(url)) out.push(url);
+    if (json.__typename !== 'ExternalWebLink' || !/^https?:\/\//i.test(url) || out.includes(url)) return;
+    if (parseFacebookUrl(url)?.kind !== 'photo') out.push(url);
   });
   return out;
 }

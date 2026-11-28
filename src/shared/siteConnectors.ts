@@ -1,6 +1,6 @@
 /**
  * Built-in connectors that read one website with the user's own sign-in (Instagram, Facebook,
- * bilibili, Threads). One row per site drives
+ * bilibili, Threads, Netflix, Zhihu). One row per site drives
  * everything such a connector needs: the sign-in (`SITE_ACCOUNTS`, `siteAccounts.ts`), the
  * connector entry and its opt-in flag (`builtinConnectors.ts`, `Config`), the settings card, the
  * bot permission label, the icon and the chat keywords. The main process adds the MCP server and
@@ -13,7 +13,7 @@
  * Pure data: `shared/types.ts` imports it, so it imports nothing.
  */
 
-export interface SiteConnectorRow {
+interface SiteConnectorBase {
   readonly site: string;
   /** The site's own name, never translated: the card's MCP name and the sign-in window's title. */
   readonly label: string;
@@ -21,12 +21,7 @@ export interface SiteConnectorRow {
   readonly flag: string;
   /** Words besides the display name that name this connector in a sentence. */
   readonly keywords: readonly string[];
-  /** The session partition its sign-in lives in; never the AI worker's. */
-  readonly partition: string;
   readonly loginUrl: string;
-  readonly cookieUrl: string;
-  /** The cookie that exists only while signed in. */
-  readonly sessionCookie: string;
   /** Brand colour of the connector's mark. */
   readonly hex: string;
   /** i18n keys of the settings card and its sign-in row. */
@@ -38,6 +33,41 @@ export interface SiteConnectorRow {
     readonly signedOut: string;
   };
 }
+
+/** A site signed in to in Yobi's own window, on a session partition of its own. */
+export interface PartitionSignInRow extends SiteConnectorBase {
+  /** The session partition its sign-in lives in; never the AI worker's. */
+  readonly partition: string;
+  readonly cookieUrl: string;
+  /** The cookie that exists only while signed in. */
+  readonly sessionCookie: string;
+}
+
+/**
+ * A site read in the user's own browser on a profile folder of Yobi's (Netflix: its player needs a
+ * DRM module Yobi's Electron lacks). Its sign-in status is what Yobi last confirmed there.
+ */
+export interface BrowserSignInRow extends SiteConnectorBase {
+  readonly signIn: 'browser';
+  /** An address of the site that answers 401 to a visitor and anything else to an account. */
+  readonly signedInProbe: string;
+  /** i18n keys of what only a browser sign-in shows: the profile Yobi reads with, and what the person has to do. */
+  readonly profileKeys: {
+    /** Signed in, with `{{name}}` the profile read with. */
+    readonly signedInAs: string;
+    readonly switchProfile: string;
+    /** One line per thing to do; `{{name}}` is the profile. */
+    readonly issues: Readonly<Record<BrowserSignInIssue, string>>;
+  };
+}
+
+/**
+ * Something the person has to do before a browser sign-in's site can be read: choose a profile in
+ * the open window, switch on the browser's DRM module, or use a profile without a PIN.
+ */
+export type BrowserSignInIssue = 'pickProfile' | 'drmMissing' | 'pinLocked';
+
+export type SiteConnectorRow = PartitionSignInRow | BrowserSignInRow;
 
 export const SITE_CONNECTOR_ROWS = [
   {
@@ -119,6 +149,55 @@ export const SITE_CONNECTOR_ROWS = [
       toggle: 'settings.mcp.threads.toggle',
       signedIn: 'settings.mcp.threads.signedIn',
       signedOut: 'settings.mcp.threads.signedOut',
+    },
+  },
+  {
+    site: 'netflix',
+    label: 'Netflix',
+    flag: 'netflixConnectorEnabled',
+    // Its domain beside its name. Not its Chinese nicknames: the name alone is what people write.
+    keywords: ['netflix.com'],
+    signIn: 'browser',
+    loginUrl: 'https://www.netflix.com/login',
+    // The site's own title details: 401 for a visitor, 200 (or 404, a title this country lacks) for an account.
+    signedInProbe: 'https://www.netflix.com/nq/website/memberapi/release/metadata?movieid=70196252',
+    hex: '#E50914',
+    keys: {
+      title: 'settings.mcp.netflix.title',
+      desc: 'settings.mcp.netflix.desc',
+      toggle: 'settings.mcp.netflix.toggle',
+      signedIn: 'settings.mcp.netflix.signedIn',
+      signedOut: 'settings.mcp.netflix.signedOut',
+    },
+    profileKeys: {
+      signedInAs: 'settings.mcp.netflix.signedInAs',
+      switchProfile: 'settings.mcp.netflix.switchProfile',
+      issues: {
+        pickProfile: 'settings.mcp.netflix.issue.pickProfile',
+        drmMissing: 'settings.mcp.netflix.issue.drmMissing',
+        pinLocked: 'settings.mcp.netflix.issue.pinLocked',
+      },
+    },
+  },
+  {
+    site: 'zhihu',
+    label: 'Zhihu',
+    flag: 'zhihuConnectorEnabled',
+    // Its Chinese name, which is what people write, and its domain (the column's included).
+    keywords: ['知乎', 'zhihu.com'],
+    // Not the visitor reader's `persist:zhihu-reader` (`sitePage.ts`): the sign-in gives comments and
+    // more of a question's answers, read in Yobi's own hidden window.
+    partition: 'persist:zhihu',
+    loginUrl: 'https://www.zhihu.com/signin',
+    cookieUrl: 'https://www.zhihu.com/',
+    sessionCookie: 'z_c0',
+    hex: '#0084FF',
+    keys: {
+      title: 'settings.mcp.zhihu.title',
+      desc: 'settings.mcp.zhihu.desc',
+      toggle: 'settings.mcp.zhihu.toggle',
+      signedIn: 'settings.mcp.zhihu.signedIn',
+      signedOut: 'settings.mcp.zhihu.signedOut',
     },
   },
 ] as const satisfies readonly SiteConnectorRow[];

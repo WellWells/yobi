@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, type RefObject } from 'react';
+import { scrollBehavior } from '../utils/motion';
 
 const NEAR_BOTTOM_PX = 80;
 
@@ -115,7 +116,7 @@ export function useStickToBottom(
   const follow = useCallback((): void => {
     following.current = true;
     const container = containerRef.current;
-    if (container) container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
+    if (container) container.scrollTo({ top: container.scrollHeight, behavior: scrollBehavior() });
   }, []);
 
   // Instant, and it keeps following: math, diagrams and images finish rendering after the first

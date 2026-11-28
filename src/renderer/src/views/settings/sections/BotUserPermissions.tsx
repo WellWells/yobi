@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Badge, Button, Chip, Group, Menu, Pill, Stack, Text, Tooltip } from '@mantine/core';
 import type { MenuProps } from '@mantine/core';
-import { Plus, Unlink } from 'lucide-react';
+import { Plus, Search, Unlink } from 'lucide-react';
 import { AppButton } from '../../../components/AppButton';
 import { WebDialog } from '../../../components/WebDialog';
 import { Z_POPOVER } from '../../../config/zLayers';
@@ -61,9 +61,20 @@ interface EditorProps {
   t: (key: string) => string;
 }
 
+export function GrantSearch({ query, setQuery, t }: { query: string; setQuery: (value: string) => void; t: (key: string) => string }) {
+  const label = t('settings.bot.perm.search');
+  return <Menu.Search aria-label={label} placeholder={label} value={query} onChange={(e) => setQuery(e.currentTarget.value)} leftSection={<Search size={14} />} />;
+}
+
+export function matchesGrant(entry: { grant: string; label: string }, query: string): boolean {
+  return `${entry.label} ${entry.grant}`.normalize('NFKC').toLowerCase().includes(query.trim().normalize('NFKC').toLowerCase());
+}
+
 /** A removable chip per grant and a "+ Permission" menu of what is left. */
-const BotGrantEditor: React.FC<EditorProps> = ({ grants, chips, groups, onChange, leading, t }) => (
-  <Group gap={6} wrap="wrap" align="center">
+const BotGrantEditor: React.FC<EditorProps> = ({ grants, chips, groups, onChange, leading, t }) => {
+  const [query, setQuery] = useState('');
+  const filtered = groups.map((group) => ({ ...group, items: group.items.filter((entry) => matchesGrant(entry, query)) })).filter((group) => group.items.length);
+  return <Group gap={6} wrap="wrap" align="center">
     {leading}
 
     {chips.map((chip) => (
@@ -97,14 +108,16 @@ const BotGrantEditor: React.FC<EditorProps> = ({ grants, chips, groups, onChange
     ))}
 
     {groups.length > 0 && (
-      <Menu position="bottom-start" withinPortal zIndex={Z_POPOVER} shadow="md" middlewares={GRANT_MENU_MIDDLEWARES}>
+      <Menu onOpen={() => setQuery('')} position="bottom-start" withinPortal zIndex={Z_POPOVER} shadow="md" middlewares={GRANT_MENU_MIDDLEWARES}>
         <Menu.Target>
           <Button variant="subtle" size="compact-xs" leftSection={<Plus size={12} />}>
             {t('settings.bot.perm.add')}
           </Button>
         </Menu.Target>
         <Menu.Dropdown maw={340} style={GRANT_MENU_DROPDOWN_STYLE}>
-          {groups.map((group, index) => (
+          <GrantSearch query={query} setQuery={setQuery} t={t} />
+          {filtered.length === 0 && <Menu.Label>{t('settings.bot.perm.noMatch')}</Menu.Label>}
+          {filtered.map((group, index) => (
             <React.Fragment key={group.key}>
               {index > 0 && <Menu.Divider />}
               <Menu.Label>
@@ -132,8 +145,8 @@ const BotGrantEditor: React.FC<EditorProps> = ({ grants, chips, groups, onChange
         </Menu.Dropdown>
       </Menu>
     )}
-  </Group>
-);
+  </Group>;
+};
 
 /** Top right of a paired account's row in both platforms' lists; the caller confirms before unpairing. */
 export const UnpairButton: React.FC<{ label: string; onClick: () => void }> = ({ label, onClick }) => (

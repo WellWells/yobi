@@ -7,6 +7,7 @@ import { useNarrowWindow } from '../hooks/useNarrowWindow';
 import { useAppStore } from '../store/appStore';
 import { useI18nStore } from '../store/i18nStore';
 import { useSidebarDrawerStore } from '../store/sidebarDrawerStore';
+import { isComposingKey } from '../utils/imeKeys';
 import { BACKDROP_OPACITY } from '../theme/mantineTheme';
 import { ToolbarIconButton } from './PanelToolbar';
 import styles from './SidebarDrawer.module.css';
@@ -49,7 +50,7 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({ selection, childre
     // Bubble phase, after the sidebar's own fields and menus had their say (a rename's Escape
     // cancels the rename, not the drawer).
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented || dialogOnScreen()) return;
+      if (event.key !== 'Escape' || isComposingKey(event) || event.defaultPrevented || dialogOnScreen()) return;
       close();
     };
     window.addEventListener('keydown', onKeyDown);

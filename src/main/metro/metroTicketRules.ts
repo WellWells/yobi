@@ -67,7 +67,6 @@ const KRTC_SENIOR = `${KRTC_MORE}0592163f10194f04b5cf17ac062ca52e`;
 const KRTC_CHILD = `${KRTC_MORE}b31859c676bb42a5b9a1bf61c87895f2`;
 const KRTC_STUDENT = `${KRTC_MORE}2bd81e172dfc411e8bd277a4b7451b1f`;
 const KRTC_OTHER_IPASS = `${KRTC_MORE}4b0f494e1f7c4d319a885b9e073d5250`;
-const KRTC_HOUR_PASS = `${KRTC_MORE}2d5b8a749e8140c59e430faf602654f3`;
 const KRTC_DAY_QR = `${KRTC_MORE}c97ac5f85c2a4d70862272ec95a98375`;
 const KLRT_SENIOR = `${KLRT_MORE}9071175c313247f68ff4745ff3845711`;
 const KLRT_CHILD = `${KLRT_MORE}c2a45ee706b742e3aa5a6295fca807e9`;
@@ -213,14 +212,12 @@ export const TICKET_RULES: Readonly<Record<MetroOperator, TicketRuleSet>> = {
       { who: '未滿6歲', pays: '免費', conditions: '由已購票旅客陪同；滿115公分出示證件（捷運、輕軌）' },
     ],
     passes: [
-      { name: '捷運24小時卡', ntd: 180 },
-      { name: '捷運48小時卡', ntd: 280 },
       { name: 'QR一日／二日捷運券', note: '150／250元（KKday、Klook、Trip.com）' },
       { name: 'QR一日／二日捷運＋輕軌券', note: '200／325元' },
       { name: 'TPASS x MeN Go月票', note: '價格見MeNGo官網' },
     ],
     notes: ['捷運與輕軌之間沒有轉乘優惠（官網只列YouBike轉乘5元）'],
-    sources: [KRTC_WELFARE_SINGLE, KRTC_SENIOR, KRTC_CHILD, KRTC_STUDENT, KRTC_OTHER_IPASS, KRTC_HOUR_PASS, KRTC_DAY_QR, KLRT_SENIOR, KLRT_CHILD, KLRT_OTHER_IPASS, KRTC_RULES],
+    sources: [KRTC_WELFARE_SINGLE, KRTC_SENIOR, KRTC_CHILD, KRTC_STUDENT, KRTC_OTHER_IPASS, KRTC_DAY_QR, KLRT_SENIOR, KLRT_CHILD, KLRT_OTHER_IPASS, KRTC_RULES],
     checkedOn: CHECKED_ON,
     checkPhrases: [
       { url: KRTC_WELFARE_SINGLE, phrases: ['售價金額 單程票半價'] },
@@ -228,7 +225,6 @@ export const TICKET_RULES: Readonly<Record<MetroOperator, TicketRuleSet>> = {
       { url: KRTC_CHILD, phrases: ['車資費率 單程票半價'] },
       { url: KRTC_STUDENT, phrases: ['車資費率 單程票價'] },
       { url: KRTC_OTHER_IPASS, phrases: ['外縣市優惠記名卡：單程票半價', '新北市兒童卡：單程票半價'] },
-      { url: KRTC_HOUR_PASS, phrases: ['24小時卡 $180元', '48小時卡 $280元'] },
       { url: KRTC_DAY_QR, phrases: ['一日捷運效期劵 原價$150元', '二日捷運效期劵 原價$250元', '一日捷運+輕軌效期劵 原價$200元', '二日捷運+輕軌效期劵 原價$325元'] },
       { url: KLRT_SENIOR, phrases: ['高雄輕軌全線免費搭乘'] },
       { url: KLRT_CHILD, phrases: ['搭乘高雄輕軌依單程票之5折收費'] },

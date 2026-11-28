@@ -3,7 +3,7 @@
  * command line with the whole computer in reach: it reads and writes any path, and some verbs
  * install skills into other agents, start a preview server or open a browser. So every call is
  * split here, its verb looked up, and every path in it resolved the way the /agent file tools
- * resolve it and checked against their sandbox (reads: the read folders; writes: the output folder
+ * resolve it and checked against their sandbox (reads: the read folders; writes: the workspace folder
  * only). The argv sent is the one checked, each checked path replaced by the file it was checked as.
  */
 
@@ -26,7 +26,7 @@ const BARE_OPTIONS = new Set([
 const REFUSED_OPTIONS = new Set(['browser']);
 const OUT_OPTIONS = new Set(['o', 'out']);
 const DOCUMENT_EXT = /\.(docx|xlsx|pptx)$/i;
-/** What a write may create in the output folder: documents and what `view`/`dump` render. */
+/** What a write may create in the workspace folder: documents and what `view`/`dump` render. */
 const WRITABLE_EXT = /\.(docx|xlsx|pptx|html?|svg|png|pdf|json|txt|md|csv|tsv)$/i;
 /** File types a word can name; such a word is checked as a path wherever it appears. */
 const FILE_EXT = /\.(docx|xlsx|pptx|docm|xlsm|pptm|dotx|xltx|potx|csv|tsv|json|png|jpe?g|gif|bmp|svg|webp|emf|wmf|tiff?|html?|pdf|txt|md|mmd|xml|zip)$/i;
@@ -40,7 +40,7 @@ const NETWORK_PATH = /(?:^|["'=\s,[])(?:\\\\\\\\|\\\\|\/\/)[^\s"'\\/]/;
 const SOURCE_PROP = /^(src|path)=(.*)$/is;
 const SOURCE_IN_JSON = /"(?:src|path)"\s*:\s*"(?:https?|ftp):/i;
 
-const WEB_SOURCE_DENIAL = 'access denied: this tool does not load pictures or files from the web. Save the file into the output folder first (or use a file the user attached) and point src at it.';
+const WEB_SOURCE_DENIAL = 'access denied: this tool does not load pictures or files from the web. Save the file into the workspace folder (Downloads/Yobi) first (or use a file the user attached) and point src at it.';
 const NETWORK_DENIAL = 'access denied: network paths are not allowed.';
 const RESPONSE_FILE_DENIAL = 'access denied: a word starting with @ is not allowed. Write the whole command inline.';
 const MALFORMED_OPTION = (word: string): string =>

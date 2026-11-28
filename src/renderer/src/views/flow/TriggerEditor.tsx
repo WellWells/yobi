@@ -10,7 +10,8 @@ import { SelectDropdown } from '../../components/SelectDropdown';
 import { useWidthBelow } from '../../hooks/useWidthBelow';
 import { segmentsMinWidth } from '../../utils/segmentWidth';
 import { GroupHeader } from '../../components/GroupHeader';
-import type { FlowDefinition, TriggerConfig, TriggerType } from '../../../../shared/types';
+import type { FlowDefinition, FlowVariable, TriggerConfig, TriggerType } from '../../../../shared/types';
+import { NEW_SYSTEM_EVENT } from '../../../../shared/flowSystemEvents';
 import type { FlowIssue } from '../../../../shared/flowIssues';
 import { findTriggerConflicts } from '../../../../shared/flowIssues';
 import { readsOwnerData } from '../../../../shared/botCommandAccess';
@@ -20,6 +21,7 @@ import { CommandTriggerFields } from './CommandTriggerFields';
 import { ScheduleFields } from './ScheduleFields';
 import { SystemTriggerFields } from './SystemTriggerFields';
 import { FileTriggerFields } from './FileTriggerFields';
+import { DEFAULT_MESSAGE_PLATFORM, MessageTriggerFields } from './MessageTriggerFields';
 
 const INLINE_CARD = {
   background: 'var(--mantine-color-default)',
@@ -39,16 +41,25 @@ interface TriggerConfigFormProps {
   ownerData?: boolean;
   /** The app cannot find the flow's watched folder right now. */
   folderMissing?: boolean;
+  /** The flow's settings, so a chat picker shows a `{{var.x}}` by its name. */
+  variables?: readonly FlowVariable[];
 }
 
 const TriggerConfigForm: React.FC<TriggerConfigFormProps> = ({
   value, onChange, t, conflicts, allowManual = true, showBotCompoundHint = false, soleTrigger = false, ownerData = false,
-  folderMissing = false,
+  folderMissing = false, variables,
 }) => {
   const patch = useCallback((p: Partial<TriggerConfig>) => {
     const next = { ...value, ...p };
     onChange(next.type === 'cron' ? normalizeCronTrigger(next) : next);
   }, [value, onChange]);
+  // A system trigger picked here starts on signing in, the one people mean by "when I log in". An
+  // event already saved stays; a file saved without one still reads as startup.
+  const selectType = useCallback((type: TriggerType) => {
+    if (type === 'system' && !value.systemEvent) patch({ type, systemEvent: NEW_SYSTEM_EVENT });
+    else if (type === 'message' && !value.messagePlatform) patch({ type, messagePlatform: DEFAULT_MESSAGE_PLATFORM });
+    else patch({ type });
+  }, [patch, value.systemEvent, value.messagePlatform]);
 
   const triggerOptions = useMemo(() => {
     const opts = [
@@ -56,13 +67,14 @@ const TriggerConfigForm: React.FC<TriggerConfigFormProps> = ({
       { value: 'cron', label: t('flow.trigger.cron') },
       { value: 'system', label: t('flow.trigger.system') },
       { value: 'file', label: t('flow.trigger.file') },
+      { value: 'message', label: t('flow.trigger.message') },
       { value: 'bot', label: t('flow.trigger.bot') },
       { value: 'chat', label: t('flow.trigger.chat') },
     ];
     if (allowManual) opts.unshift({ value: 'manual', label: t('flow.trigger.manual') });
     return opts;
   }, [t, allowManual]);
-  // Seven segments outgrow a narrow editor (a 480px window, English, or a larger system text size)
+  // Eight segments outgrow a narrow editor (a 480px window, English, or a larger system text size)
   // and every label would end in "…": there the same choice is a select.
   const [typeRef, typeNarrow] = useWidthBelow(segmentsMinWidth(triggerOptions.map((option) => option.label)));
 
@@ -74,7 +86,7 @@ const TriggerConfigForm: React.FC<TriggerConfigFormProps> = ({
             aria-label={t('flow.trigger')}
             value={value.type}
             options={triggerOptions}
-            onChange={(v) => patch({ type: v as TriggerType })}
+            onChange={(v) => selectType(v as TriggerType)}
             allowDeselect={false}
             size="sm"
           />
@@ -82,7 +94,7 @@ const TriggerConfigForm: React.FC<TriggerConfigFormProps> = ({
           <AppSegmentedControl
             value={value.type}
             options={triggerOptions}
-            onChange={(v) => patch({ type: v as TriggerType })}
+            onChange={(v) => selectType(v as TriggerType)}
             size="sm"
           />
         )}
@@ -110,6 +122,10 @@ const TriggerConfigForm: React.FC<TriggerConfigFormProps> = ({
 
       {value.type === 'file' && (
         <FileTriggerFields value={value} patch={patch} t={t} folderMissing={folderMissing} cardStyle={INLINE_CARD} />
+      )}
+
+      {value.type === 'message' && (
+        <MessageTriggerFields value={value} patch={patch} t={t} cardStyle={INLINE_CARD} {...(variables ? { variables } : {})} />
       )}
 
       {value.type === 'bot' && (
@@ -171,6 +187,7 @@ export const TriggerEditor: React.FC<TriggerEditorProps> = ({ flow, t }) => {
         soleTrigger={extraTriggers.length === 0}
         ownerData={ownerData}
         folderMissing={folderMissing}
+        variables={flow.variables ?? []}
       />
 
       <Box>
@@ -201,6 +218,7 @@ export const TriggerEditor: React.FC<TriggerEditorProps> = ({ flow, t }) => {
                 showBotCompoundHint={hasNonBotTrigger}
                 ownerData={ownerData}
                 folderMissing={folderMissing}
+                variables={flow.variables ?? []}
               />
             </Box>
           ))}

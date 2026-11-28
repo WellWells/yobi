@@ -11,6 +11,7 @@ import { GroupHeader } from '../GroupHeader';
 import { ModelDropdown } from './ModelDropdown';
 import { Z_POPOVER } from '../../config/zLayers';
 import { matchesShortcut } from '../../store/shortcutStore';
+import { isComposingKey } from '../../utils/imeKeys';
 import { useWritingToolsStore } from '../../store/writingToolsStore';
 import { ensureWritingModel } from './writingToolsActions';
 import styles from './ComposerSuggestList.module.css';
@@ -80,7 +81,7 @@ export const WritingToolsPanel: React.FC<WritingToolsPanelProps> = ({ onRun, onC
 
   const handleKeyDown = useCallback((event: React.KeyboardEvent): void => {
     // Enter picks a Zhuyin or Cangjie candidate while composing; arrows move within the candidates.
-    if (event.nativeEvent.isComposing) return;
+    if (isComposingKey(event.nativeEvent)) return;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       if (event.target !== inputRef.current) return;
       event.preventDefault();

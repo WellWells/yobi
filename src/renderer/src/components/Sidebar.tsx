@@ -23,6 +23,7 @@ import { useBatchExport } from './sidebar/useBatchExport';
 import { fileApi } from '../api/electronApi';
 import { categoryAiSource } from '../../../shared/aiName';
 import { FileItem } from './sidebar/FileItem';
+import { awaitingConversations, useAgentConfirmStore } from '../store/agentConfirmStore';
 import { FileContextMenu } from './sidebar/FileContextMenu';
 import { useSidebarFileActions } from './sidebar/useSidebarFileActions';
 import { useConversationTrash } from './sidebar/useConversationTrash';
@@ -88,13 +89,14 @@ const SECTION_ROW_HEIGHT = 32;
 const SECTION_GAP = 10;
 const FOLDER_ROW_HEIGHT = 36;
 // Group labels start in the same column as the rows' leading icons (provider marks, folder icons):
-// the row inset plus the `.fileItem` left border and left padding in Sidebar.module.css.
-const ROW_INSET = 8;
-const HEADER_INSET = 18;
+// the row inset plus the `.fileItem` left border and left padding in Sidebar.module.css. That
+// column (15px in, 18px icons) is centred on the folded rail's buttons, so folding moves nothing.
+const ROW_INSET = 6;
+const HEADER_INSET = 15;
 // A conversation drawn inside a folder sits one step in: its mark starts under the folder's name
-// (the row inset, `.folderItem`'s left padding, FolderRow's 15px icon and 8px gap, less the
+// (the row inset, `.folderItem`'s left padding, FolderRow's 18px icon and 8px gap, less the
 // `.fileItem` left padding).
-const FOLDER_CHILD_INSET = 31;
+const FOLDER_CHILD_INSET = 32;
 
 /**
  * Memoised: it reads its own stores, and its parent (ChatView) draws again several times while a
@@ -129,6 +131,12 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
       setProviderFilter: s.setProviderFilter,
     })),
   );
+  // Conversations whose run waits for the user's OK, marked on their row (the request itself is in
+  // the conversation). A joined string, so a turn's progress (pendingTurns changes all the time)
+  // does not redraw the list.
+  const confirmQueue = useAgentConfirmStore((s) => s.queue);
+  const awaitingKey = useAppStore((s) => [...awaitingConversations(confirmQueue, s.pendingTurns)].sort().join('\n'));
+  const awaitingPaths = useMemo(() => new Set(awaitingKey ? awaitingKey.split('\n') : []), [awaitingKey]);
   // A narrow window has the sidebar as a drawer (`SidebarDrawer`), whole, never the rail: there
   // showing it opens the drawer and folding it closes the drawer. The rail stays the user's choice
   // for a wide window, kept as it was.
@@ -455,6 +463,7 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
 
   const formatTime = useFormatTime();
   const unreadLabel = t('sidebar.unread');
+  const awaitingLabel = t('sidebar.awaitingConfirm');
   const turnsLabel = t('chat.turns');
   // The hover card's second line: provider · time · turns. The time carries its own day ("Mon
   // 09:04"), since the card is read away from the time-group heading.
@@ -583,7 +592,7 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
     </>
   );
 
-  // Folded: the icon rail (`SidebarRail`) with a new chat and search, Flow at its foot.
+  // Folded: the icon rail (`SidebarRail`), each button where the open sidebar has it.
   if (sidebarCollapsed) {
     return (
       <FileDropZone
@@ -592,12 +601,20 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
         title={t('sidebar.import.dropTitle')}
         detail={t('sidebar.import.dropDetail')}
       >
-        <SidebarRail expandLabel={withCombo(t('sidebar.expand'))} navLabel={t('a11y.c.chatSidebar')} onExpand={toggleSidebar} otherView="flow" extra={dialogs}>
-          <ToolbarIconButton
-            icon={SquarePen}
-            label={newChatCombo ? `${t('chat.new')} (${comboLabel(newChatCombo, isMac)})` : t('chat.new')}
-            onClick={onNewConversation}
-          />
+        <SidebarRail
+          expandLabel={withCombo(t('sidebar.expand'))}
+          navLabel={t('a11y.c.chatSidebar')}
+          onExpand={toggleSidebar}
+          otherView="flow"
+          extra={dialogs}
+          action={(
+            <ToolbarIconButton
+              icon={SquarePen}
+              label={newChatCombo ? `${t('chat.new')} (${comboLabel(newChatCombo, isMac)})` : t('chat.new')}
+              onClick={onNewConversation}
+            />
+          )}
+        >
           <ToolbarSearchButton label={t('sidebar.search.tooltip')} onClick={onOpenSearch} />
         </SidebarRail>
       </FileDropZone>
@@ -644,7 +661,7 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
         ref={sidebarViewportRef}
         flex={1}
         className={fadeClass}
-        style={{ overflowY: 'auto', padding: '6px 0' }}
+        style={{ overflowY: 'auto', padding: '6px 0', display: 'flex', flexDirection: 'column' }}
         onKeyDown={selection.selectMode ? undefined : handleListKeyDown}
         {...drop.listDropProps}
       >
@@ -656,7 +673,7 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
             aria-multiselectable={selection.selectMode || undefined}
             tabIndex={treeTakesTab ? 0 : undefined}
             onFocus={handleTreeFocus}
-            style={{ height: `${rowVirtualizer.getTotalSize()}px`, position: 'relative', outline: 'none' }}
+            style={{ height: `${rowVirtualizer.getTotalSize()}px`, flexShrink: 0, position: 'relative', outline: 'none' }}
           >
             {rowVirtualizer.getVirtualItems().map((virtualRow) => {
               const row = rows[virtualRow.index];
@@ -686,6 +703,8 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
                       selected={selectedFile?.path === row.file.path}
                       unread={Boolean(unreadFilePaths[row.file.path])}
                       unreadLabel={unreadLabel}
+                      awaiting={awaitingPaths.has(row.file.path)}
+                      awaitingLabel={awaitingLabel}
                       isEditing={editingPath === row.file.path}
                       editingText={editingText}
                       setEditingText={setEditingText}
@@ -773,7 +792,7 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
         )}
         {files.length === 0 && <EmptyState icon={MessageSquare} label={t('sidebar.empty')} busy={!filesLoaded} />}
         {trash.count > 0 && (
-          <Box px={ROW_INSET} pt={6}>
+          <Box px={ROW_INSET} pt={6} mt="auto">
             <RecentlyDeletedRow count={trash.count} label={t('trash.title')} onOpen={trash.openDialog} />
           </Box>
         )}

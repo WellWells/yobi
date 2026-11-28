@@ -17,6 +17,12 @@ import { DEEPSEEK_INPUT_SELECTOR } from './deepseekSendScript';
  * `POST upload_file` (after the page's proof-of-work), whose JSON names the file id and parse
  * status; the page then polls `fetch_files` until each id leaves PENDING/PARSING. The send
  * control stays disabled until every file is sendable, which the send script already waits for.
+ *
+ * The site sits behind an AWS WAF. When the page's WAF token is stale, `upload_file` answers
+ * HTTP 202 with an empty body and `x-amzn-waf-action: challenge`; the page's
+ * request layer reads that header, solves the silent challenge and sends the upload again. That
+ * answer is a detour, not a refusal: the tracker waits for the retry. A captcha or any other
+ * non-JSON answer still counts as the server refusing the file.
  */
 
 const UPLOAD_FILE_PATH = '/api/v0/file/upload_file';
@@ -27,6 +33,8 @@ const POLL_MS = 250;
 const IN_PROGRESS = new Set(['PENDING', 'PARSING']);
 const PARSED = 'SUCCESS';
 const BODY_EXCERPT_CHARS = 120;
+const WAF_ACTION_HEADER = 'x-amzn-waf-action';
+const WAF_SILENT_CHALLENGE = 'challenge';
 
 interface ServerFile {
   id?: unknown;
@@ -47,6 +55,8 @@ export interface DeepseekUploadState {
   parsed: number;
   /** Why a file can no longer be sent, from the server; null while none failed. */
   failure: string | null;
+  /** Uploads the WAF answered with a silent challenge, which the page retries on its own. */
+  challenged: number;
 }
 
 function pathOf(url: string): string {
@@ -55,6 +65,15 @@ function pathOf(url: string): string {
   } catch {
     return '';
   }
+}
+
+/** CDP keeps the header case the server sent; HTTP/2 lowercases it, HTTP/1.1 may not. */
+function headerValue(headers: Record<string, unknown> | undefined, name: string): string {
+  if (!headers) return '';
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() === name) return String(value ?? '');
+  }
+  return '';
 }
 
 function parseEnvelope(body: string): ApiEnvelope | null {
@@ -70,18 +89,24 @@ function parseEnvelope(body: string): ApiEnvelope | null {
 export class DeepseekUploadTracker {
   private started = 0;
   private failure: string | null = null;
+  private challenged = 0;
   private readonly statuses = new Map<string, string>();
 
   noteRequest(url: string, method: string): void {
     if (method.toUpperCase() === 'POST' && pathOf(url) === UPLOAD_FILE_PATH) this.started += 1;
   }
 
-  noteResponse(url: string, httpStatus: number, body: string): void {
+  /** `wafAction` is the response's `x-amzn-waf-action` header ('' when absent). */
+  noteResponse(url: string, httpStatus: number, body: string, wafAction = ''): void {
     const route = pathOf(url);
     if (route !== UPLOAD_FILE_PATH && route !== FETCH_FILES_PATH) return;
     const envelope = parseEnvelope(body);
     const data = envelope?.data;
     if (route === UPLOAD_FILE_PATH) {
+      if (httpStatus === 202 && wafAction.trim().toLowerCase() === WAF_SILENT_CHALLENGE) {
+        this.challenged += 1;
+        return;
+      }
       if (httpStatus >= 400 || !data) {
         // A short excerpt of what came back instead (a gateway page, a challenge) goes to the log,
         // so a refusal that does not reproduce can still be told apart afterwards.
@@ -115,7 +140,13 @@ export class DeepseekUploadTracker {
   state(): DeepseekUploadState {
     let parsed = 0;
     for (const status of this.statuses.values()) if (status === PARSED) parsed += 1;
-    return { started: this.started, uploaded: this.statuses.size, parsed, failure: this.failure };
+    return {
+      started: this.started,
+      uploaded: this.statuses.size,
+      parsed,
+      failure: this.failure,
+      challenged: this.challenged,
+    };
   }
 }
 
@@ -174,7 +205,7 @@ export async function uploadFilesToDeepseek(
   }
 
   const tracker = new DeepseekUploadTracker();
-  const responses = new Map<string, { url: string; status: number }>();
+  const responses = new Map<string, { url: string; status: number; wafAction: string }>();
   const onMessage: DebuggerMessage = (_event, method, params) => {
     const requestId = String(params.requestId ?? '');
     if (method === 'Network.requestWillBeSent') {
@@ -186,15 +217,17 @@ export async function uploadFilesToDeepseek(
       const response = params.response as { url?: string; status?: number; headers?: Record<string, string> } | undefined;
       const url = response?.url ?? '';
       const route = pathOf(url);
-      if (route === UPLOAD_FILE_PATH || route === FETCH_FILES_PATH) responses.set(requestId, { url, status: response?.status ?? 0 });
+      if (route === UPLOAD_FILE_PATH || route === FETCH_FILES_PATH) {
+        responses.set(requestId, { url, status: response?.status ?? 0, wafAction: headerValue(response?.headers, WAF_ACTION_HEADER) });
+      }
       return;
     }
     if (method === 'Network.loadingFinished' && responses.has(requestId)) {
-      const { url, status } = responses.get(requestId)!;
+      const { url, status, wafAction } = responses.get(requestId)!;
       responses.delete(requestId);
       dbg.sendCommand('Network.getResponseBody', { requestId })
-        .then((result: { body?: string }) => tracker.noteResponse(url, status, result?.body ?? ''))
-        .catch(() => tracker.noteResponse(url, status, ''));
+        .then((result: { body?: string }) => tracker.noteResponse(url, status, result?.body ?? '', wafAction))
+        .catch(() => tracker.noteResponse(url, status, '', wafAction));
     }
   };
 
@@ -204,7 +237,8 @@ export async function uploadFilesToDeepseek(
     await withTrustedFileDrop(wc, 'deepseek', probe, paths, async () => {
       add('drop dispatched');
       const deadline = Date.now() + timeoutMs;
-      const startBy = Date.now() + UPLOAD_START_TIMEOUT_MS;
+      let startBy = Date.now() + UPLOAD_START_TIMEOUT_MS;
+      let seenChallenges = 0;
       let state = tracker.state();
       while (Date.now() < deadline) {
         state = tracker.state();
@@ -213,11 +247,19 @@ export async function uploadFilesToDeepseek(
           add(`all ${paths.length} attachment(s) uploaded and read`);
           return;
         }
-        if (state.started < paths.length && Date.now() > startBy) {
+        if (state.challenged > seenChallenges) {
+          // Each challenged upload owes one more request; give the page as long to send it as a drop gets.
+          add(`upload_file held at a WAF challenge (${state.challenged}), waiting for the page to send it again`);
+          seenChallenges = state.challenged;
+          startBy = Date.now() + UPLOAD_START_TIMEOUT_MS;
+        }
+        if (state.started < paths.length + state.challenged && Date.now() > startBy) {
           throw new UploadError(
             'deepseek',
             'rejected',
-            `only ${state.started}/${paths.length} file(s) accepted at the dropzone`,
+            state.challenged
+              ? 'upload_file answered HTTP 202 (WAF challenge) and the page did not send it again'
+              : `only ${state.started}/${paths.length} file(s) accepted at the dropzone`,
           );
         }
         await sleep(POLL_MS);

@@ -5,6 +5,7 @@ import { composerEditorApi } from '../../../api/electronApi';
 import { useResolvedCombo } from '../../../store/shortcutStore';
 import { comboLabel } from '../../../../../shared/shortcuts';
 import { isMac } from '../../../utils/keyLabels';
+import { isComposingKey } from '../../../utils/imeKeys';
 import { hostPlatform } from '../../../utils/hostPlatform';
 import type { ExternalEditorSettings } from '../../../../../shared/types';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
@@ -87,7 +88,7 @@ export const ExternalEditorSetting: React.FC<Props> = ({ t, visible, sectionGap 
               placeholder={t('settings.editor.command.placeholder')}
               onChange={(event) => setCommand(event.target.value)}
               onBlur={() => { if (command.trim() !== settings.command) void save('custom', command); }}
-              onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }}
+              onKeyDown={(event) => { if (event.key === 'Enter' && !isComposingKey(event.nativeEvent)) event.currentTarget.blur(); }}
             />
           </SettingField>
         )}

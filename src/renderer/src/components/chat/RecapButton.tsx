@@ -49,11 +49,7 @@ export function RecapButton({ title, lines, emptyText, timeLabel, fresh, onSeen 
           <NotebookText size={15} />
         </ActionIcon>
       </HoverCard.Target>
-      <HoverCard.Dropdown
-        bg="var(--bg-secondary)"
-        p={12}
-        style={{ border: '1px solid var(--border)', boxShadow: 'var(--shadow-md)' }}
-      >
+      <HoverCard.Dropdown p={12}>
         <Box maw={CARD_WIDTH}>
           <RecapBody title={title} lines={lines} emptyText={emptyText} timeLabel={timeLabel} />
         </Box>

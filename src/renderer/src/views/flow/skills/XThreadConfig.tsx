@@ -10,7 +10,7 @@ import type { SkillConfigProps } from './types';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
 import type { PostSiteId } from '../../../../../shared/linkSites/types';
 
-const SIGN_IN_SITES: ReadonlySet<PostSiteId> = new Set<PostSiteId>(['x', 'threads', 'instagram', 'facebook']);
+const SIGN_IN_SITES: ReadonlySet<PostSiteId> = new Set<PostSiteId>(['x', 'threads', 'instagram', 'facebook', 'zhihu']);
 
 /**
  * What the sign-in line above the link says: the site's own sign-in for a fixed link of a site

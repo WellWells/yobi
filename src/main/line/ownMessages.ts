@@ -106,3 +106,30 @@ export function watchedMessagesAfter(
     };
   });
 }
+
+/**
+ * Every row stored after `mark` in these chats, from anyone, oldest first, with names as LINE shows
+ * them: what a flow's message trigger hears (`src/main/lineSelf/messageSource.ts`). No chats, no rows.
+ */
+export function chatMessagesAfter(
+  access: Pick<ReaderAccess, 'all' | 'parser'>,
+  mark: MessageMark,
+  opts: { chatIds: readonly string[]; limit: number },
+): WatchedMessage[] {
+  if (opts.chatIds.length === 0) return [];
+  const after = mark.byRow ? 'rowid > ?' : '_createdTime > ?';
+  const columns = mark.byRow ? 'rowid AS _rowid, *' : '*';
+  const order = mark.byRow ? 'rowid' : '_createdTime';
+  const rows = access.all(
+    `SELECT ${columns} FROM ${MESSAGE_TABLE} WHERE ${after} AND _chatId IN (${placeholders(opts.chatIds.length)}) ORDER BY ${order} ASC LIMIT ?`,
+    [mark.byRow ? mark.rowId : mark.createdMs, ...opts.chatIds, opts.limit],
+  );
+  const parse = access.parser();
+  return rows.map((row) => ({
+    rowId: Number(row._rowid) || 0,
+    chatId: String(row._chatId ?? ''),
+    createdMs: Number(row._createdTime) || 0,
+    message: parse(row),
+    mentions: [],
+  }));
+}

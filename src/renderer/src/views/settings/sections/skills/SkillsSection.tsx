@@ -18,7 +18,6 @@ import { useAgentSkills } from '../../hooks/useAgentSkills';
 import { SkillImportModal } from './SkillImportModal';
 import type { SkillImportStart } from './SkillImportModal';
 import { SkillEditorModal } from './SkillEditorModal';
-import { TrustedCommandsCard } from './TrustedCommandsCard';
 import { BundledSkillsCard } from './BundledSkillsCard';
 import type { SkillEditTarget } from './SkillEditorModal';
 import { runtimeLabels, skillIssueText } from './skillText';
@@ -229,7 +228,6 @@ export const SkillsSection: React.FC<Props> = ({ t, showSection, sectionGap }) =
           </Group>
         </Stack>
       </SectionCard>
-      <TrustedCommandsCard t={t} sectionGap={sectionGap} />
 
       <SkillImportModal start={importStart} onClose={() => setImportStart(null)} t={t} />
       <SkillEditorModal target={editTarget} onClose={() => setEditTarget(null)} t={t} />

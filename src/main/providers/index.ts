@@ -149,6 +149,8 @@ export interface AutomationResult {
   threadLost?: true;
   /** Pictures the provider drew for this answer (Gemini, ChatGPT); absent when there are none. */
   images?: GeneratedImage[];
+  /** Read while the page was still generating: part of an answer (`ProviderRunResult.cut`). */
+  cut?: true;
 }
 
 function currentUrl(workerWin: BrowserWindow): string {

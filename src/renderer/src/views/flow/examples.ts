@@ -1,8 +1,11 @@
 import { FileOutput, Languages, Scale, ScrollText, Sunrise, WandSparkles, type LucideIcon } from 'lucide-react';
+import { BUILTIN_LYRICS_SERVER_ID } from '../../../../shared/builtinConnectors';
 import { buildFlowCronExpression } from '../../../../shared/flowSchedule';
 import { COMMON_CURRENCIES } from '../../../../shared/currencies';
-import { PROVIDER_URLS } from '../../../../shared/types';
-import type { FlowDefinition, FlowVariable, FlowVariableOption, SkillInstance, SkillType, TriggerConfig } from '../../../../shared/types';
+import { BOT_PLATFORMS, PROVIDER_URLS } from '../../../../shared/types';
+import type {
+  FlowDefinition, FlowVariable, FlowVariableOption, MessageSourcePlatform, SkillInstance, SkillType, TriggerConfig,
+} from '../../../../shared/types';
 import { DEFAULT_SKILL_CONFIG } from '../../../../shared/flowSkillSchema';
 import { APP_WATCH_KIND_CODE, currencyPartCode, TESTFLIGHT_STATUS_CODE } from '../../../../shared/flowTemplateCode';
 import {
@@ -481,6 +484,56 @@ function timestamps(): { createdAt: string; updatedAt: string } {
 }
 
 /**
+ * Every message a chat receives, sent on through any bot: the "message" trigger's own use. The
+ * wizard asks the trigger's chats (`setupQuestions.ts`), the app to send to (all five, unlike the
+ * pushes' Telegram or LINE: forwarding is the point) and the recipient, which is required here,
+ * since a forward with nowhere to go has nothing else to do. No AI step: a forward is the words
+ * as they were said, photos and files along (`{{message.files}}` makes the trigger fetch them).
+ */
+function forwardTemplate(key: string, source: MessageSourcePlatform, hue: TemplateHue): FlowTemplate {
+  const stem = source === 'lineSelf' ? 'lineForward' : 'telegramForward';
+  return {
+    key,
+    category: 'chats',
+    titleKey: `flow.templates.${stem}`,
+    descKey: `flow.templates.${stem}.desc`,
+    primarySkill: 'bot',
+    hue,
+    setupCount: 3,
+    build: (t): FlowDefinition => ({
+      id: makeId(),
+      name: t(`flow.templates.${stem}`),
+      description: t(`flow.templates.${stem}.desc`),
+      enabled: false,
+      trigger: { type: 'message', messagePlatform: source, messageChats: [], messageKeyword: '' },
+      variables: [
+        {
+          ...selectVar('botPlatform', t, BOT_PLATFORMS.map((p) => ({ value: p, label: t(`flow.skill.bot.platform.${p}`) })), 'telegram'),
+          question: t('flow.templates.forward.var.botPlatform.question'),
+        },
+        {
+          ...chatVar(t),
+          question: t('flow.templates.forward.var.chatId.question'),
+          hint: t('flow.templates.forward.var.chatId.hint'),
+          required: true,
+          platformKey: 'botPlatform',
+        },
+      ],
+      steps: [
+        step('bot', {
+          ...DEFAULT_SKILL_CONFIG.bot,
+          platform: '{{var.botPlatform}}',
+          chatIds: '{{var.chatId}}',
+          message: '**{{message.chat}}**\n{{message}}',
+          attachment: '{{message.files}}',
+        }, t('flow.templates.forward.step.bot'), 'bot_1'),
+      ],
+      ...timestamps(),
+    }),
+  };
+}
+
+/**
  * Defaults for the selected-text templates, written as the flow hotkey recorder writes them:
  * Ctrl+Alt on Windows, Cmd+Option on macOS. They clash with nothing Yobi ships (its own two are
  * Alt+G and Alt+H / Cmd+Ctrl+G and Cmd+Ctrl+H). On Windows AltGr is Ctrl+Alt, so no letter here
@@ -684,6 +737,8 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
       ...timestamps(),
     }),
   },
+  forwardTemplate('line_forward', 'lineSelf', 'green'),
+  forwardTemplate('telegram_forward', 'telegram', 'cyan'),
   {
     key: 'line_alert',
     category: 'chats',
@@ -804,17 +859,17 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
     descKey: 'flow.templates.rss.desc',
     primarySkill: 'rss',
     hue: 'orange',
-    setupCount: 2,
+    setupCount: 3,
     build: (t, locale): FlowDefinition => ({
       id: makeId(),
       name: t('flow.templates.rss'),
       description: t('flow.templates.rss.desc'),
       enabled: false,
       trigger: weekdayCron(8),
-      variables: [feedVar('feedUrl', t), chatVar(t)],
+      variables: [feedVar('feedUrl', t), textVar('skipRules', t, false, true), chatVar(t)],
       steps: [
         recipientGuard(t),
-        step('rss', { url: '{{var.feedUrl}}' }, t('flow.templates.rss.step.feed'), 'rss_1'),
+        step('rss', { url: '{{var.feedUrl}}', skip: '{{var.skipRules}}' }, t('flow.templates.rss.step.feed'), 'rss_1'),
         step('stop', { value: '{{rss_1}}' }, t('flow.templates.step.stop_noNew')),
         step('loop', { input: '{{rss_1}}', loopVar: 'item', limitIterations: 'true', maxIterations: '5' }, t('flow.templates.rss.step.loop'), 'loop_1'),
         step('browser', { url: '{{item.link}}', includeImage: 'true', emitFailFlag: 'true' }, t('flow.templates.rss.step.article'), 'browser_1'),
@@ -1332,21 +1387,18 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
       enabled: false,
       // Open places on a public beta go within minutes; one small page read, no AI.
       trigger: intervalCron(15),
-      variables: [textVar('tfUrl', t), chatVar(t)],
+      variables: [textVar('tfUrl', t, true, true), chatVar(t)],
       steps: [
         recipientGuard(t),
-        // The js step answers with a code ("open", "closed", "invalid"), so nothing downstream
-        // depends on a language. Only a place opening is news; full and closed stay silent, and
-        // a dead link says so once, since watching it further is pointless.
+        // The js step lists the links with a place open, one per line; "none" when every link was
+        // read and none has one, "" when nothing could be read (then the run stops, and the next run
+        // tries again). on_change sees "none" too, so a link that fills up re-arms the alert.
         step('js', { code: TESTFLIGHT_STATUS_CODE }, t('flow.templates.testflightWatch.step.read'), 'tf_1'),
         step('stop', { value: '{{tf_1}}' }, t('flow.templates.testflightWatch.step.stopUnread')),
         step('on_change', { value: '{{tf_1}}' }, t('flow.templates.testflightWatch.step.compare'), 'changed_1'),
         step('stop', { value: '{{changed_1}}' }, t('flow.templates.testflightWatch.step.stopSame')),
-        step('if', { left: '{{tf_1}}', operator: 'equals', right: 'open' }, t('flow.templates.testflightWatch.step.ifOpen')),
+        step('if', { left: '{{tf_1}}', operator: 'not_equals', right: 'none' }, t('flow.templates.testflightWatch.step.ifOpen')),
         step('bot', { chatId: '{{var.chatId}}', message: t('flow.templates.testflightWatch.message.open'), attachment: '', attachmentType: 'auto', emitFailFlag: 'false' }, t('flow.templates.step.bot'), 'bot_1'),
-        step('end_if', {}, t('flow.skill.end_if')),
-        step('if', { left: '{{tf_1}}', operator: 'equals', right: 'invalid' }, t('flow.templates.testflightWatch.step.ifInvalid')),
-        step('bot', { chatId: '{{var.chatId}}', message: t('flow.templates.testflightWatch.message.invalid'), attachment: '', attachmentType: 'auto', emitFailFlag: 'false' }, t('flow.templates.step.bot'), 'bot_2'),
         step('end_if', {}, t('flow.skill.end_if')),
       ],
       ...timestamps(),
@@ -1486,6 +1538,25 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
         ...timestamps(),
       };
     },
+  },
+  {
+    key: 'cmd_lyrics',
+    category: 'command',
+    titleKey: 'flow.templates.cmdLyrics',
+    descKey: 'flow.templates.cmdLyrics.desc',
+    primarySkill: 'mcp',
+    hue: 'violet',
+    command: 'lyrics',
+    setupCount: 0,
+    build: (t): FlowDefinition => ({
+      id: makeId(), name: t('flow.templates.cmdLyrics'), description: t('flow.templates.cmdLyrics.desc'), enabled: false,
+      // Desktop already owns /lyrics through the connector. Only bots need a flow trigger.
+      trigger: commandTriggers('lyrics', 'flow.templates.cmdLyrics.desc', t, 'all').trigger,
+      steps: [step('mcp', {
+        server: BUILTIN_LYRICS_SERVER_ID, tool: 'lyrics_find', arguments: JSON.stringify({ query: '{{input}}' }), access: 'read',
+      }, t('settings.mcp.lyrics.title'), 'song')],
+      ...timestamps(),
+    }),
   },
   {
     key: 'cmd_youtube',

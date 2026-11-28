@@ -1,4 +1,5 @@
-import { clipboardApi, fileApi } from '../../api/electronApi';
+import { fileApi } from '../../api/electronApi';
+import { copyToClipboard } from '../../hooks/useCopyFeedback';
 import { showAppNotice } from '../../hooks/useUiNotifications';
 import { conversationPlainMarkdown } from './conversationText';
 import { fillTemplate } from '../../../../shared/fillTemplate';
@@ -17,14 +18,14 @@ function confirmCopied(ok: boolean, message: string): void {
 
 /** The file's absolute path. */
 export async function copyPathWithNotice(filePath: string, t: Translate): Promise<void> {
-  confirmCopied(await clipboardApi.copyText(filePath), t('header.menu.copied.path'));
+  confirmCopied(await copyToClipboard(filePath), t('header.menu.copied.path'));
 }
 
 /** The conversation as plain Markdown: no `yobi:` markers (a pasted transcript would come with them). */
 export async function copyFullTextWithNotice(filePath: string, t: Translate): Promise<void> {
   const raw = await fileApi.getContent(filePath);
   if (raw === null) return;
-  confirmCopied(await clipboardApi.copyText(conversationPlainMarkdown(raw, { unsupported: t('notion.block.unsupported') })), t('header.menu.copied.full'));
+  confirmCopied(await copyToClipboard(conversationPlainMarkdown(raw, { unsupported: t('notion.block.unsupported') })), t('header.menu.copied.full'));
 }
 
 /**

@@ -3,8 +3,11 @@ import { FLOW_VAR_PREFIX } from './flowVariables';
 import { isShareLinkFormat } from './shareFormat';
 import { FILE_TRIGGER_NAME_VAR, hasFileTrigger } from './flowFileTrigger';
 import { parseLlmExportFormats } from './fileOutputStep';
+import { MESSAGE_TRIGGER_VAR, MESSAGE_TRIGGER_VARS, hasMessageTrigger } from './flowMessageTrigger';
 
-const FILE_PRODUCER_TYPES = new Set<string>(['capture', 'file_write', 'file_download', 'youtube_download', 'x_media']);
+// `sticker_store` makes a file only when asked for the zip, which its input (often a variable)
+// decides at run time: it counts as one here, so a flow written for the zip is not turned away.
+const FILE_PRODUCER_TYPES = new Set<string>(['capture', 'file_write', 'file_download', 'youtube_download', 'x_media', 'sticker_store']);
 const BOT_TRIGGER_VARS = new Set<string>(['bot.triggerChatId', 'bot.triggerUserId', 'bot.triggerPlatform']);
 /** Seeded by a hotkey press only, so a cron-only flow referencing it would always read "". */
 export const HOTKEY_SELECTION_VAR = 'selection';
@@ -49,6 +52,8 @@ export type ReferenceIssueReason =
   | 'fileMissing'
   /** `{{file.name}}`, which only a file trigger sets. */
   | 'fileTriggerOnly'
+  /** `{{message…}}` in a flow no message triggers. */
+  | 'messageTriggerOnly'
   /** `{{bot.…}}` in a flow no bot triggers. */
   | 'botTriggerMissing'
   /** `{{bot.…}}` other than the trigger's chat, user and platform. */
@@ -83,6 +88,11 @@ export function findReferenceIssues(
   for (const variable of variables) exactVars.add(`${FLOW_VAR_PREFIX}.${variable.key}`);
   const exactRoots = new Set<string>(['clipboard', 'timestamp', 'flow', FLOW_VAR_PREFIX]);
   if (hasHotkeyTrigger) exactRoots.add(HOTKEY_SELECTION_VAR);
+  const messageTrigger = hasMessageTrigger(triggers);
+  if (messageTrigger) {
+    MESSAGE_TRIGGER_VARS.forEach((v) => exactVars.add(v));
+    exactRoots.add(MESSAGE_TRIGGER_VAR);
+  }
 
   const keyDefinedAt = new Map<string, number>();
   const loopVarAt = new Map<string, number>();
@@ -114,6 +124,7 @@ export function findReferenceIssues(
     const definedAt = keyDefinedAt.get(root);
     if (definedAt !== undefined) return { reason: definedAt >= i ? 'later' : 'outOfScope', source: definedAt };
     if (root === HOTKEY_SELECTION_VAR) return { reason: 'hotkeyOnly' };
+    if (root === MESSAGE_TRIGGER_VAR) return { reason: 'messageTriggerOnly' };
     const loopAt = loopVarAt.get(root);
     if (loopAt !== undefined) return { reason: 'loopVarOutside', source: loopAt };
     return { reason: 'unknown' };
@@ -166,6 +177,8 @@ export function describeReferenceIssueForModel(issue: ReferenceIssue, stepType: 
       return `${at} references {{${name}}}, which only a file trigger sets — use {{file}} for the path of a file a step produced`;
     case 'fileMissing':
       return `${at} references {{file}}, but neither a file trigger nor a file-producing step (capture, file_write, file_download, youtube_download, x_media, share with a file format, or llm with exportFormat) comes before it in the same scope — a file produced inside a loop is not available after end_loop`;
+    case 'messageTriggerOnly':
+      return `${at} references {{${name}}}, but the flow has no message trigger`;
     case 'botTriggerMissing':
       return `${at} references {{${name}}}, but the flow has no bot trigger`;
     case 'botUnknownField':

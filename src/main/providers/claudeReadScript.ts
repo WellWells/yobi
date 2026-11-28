@@ -123,6 +123,8 @@ export const CLAUDE_READ_JS = `async function claudeWaitAndRead(submitted, opts)
   var lastCheckAt = 0;
   var failedReply = '';
   var failedSince = 0;
+  // Stopped waiting while the reply still streams (stuck, the timeout): the text is part of it.
+  var cut = false;
   while (true) {
     if (leftConversation()) throw leftError();
     // Follow the newest answer node, but never back onto the previous answer: once a turn the page
@@ -157,9 +159,9 @@ export const CLAUDE_READ_JS = `async function claudeWaitAndRead(submitted, opts)
     if (state === 'false' && copyBtn) break;
     var quietFor = Date.now() - lastChangeAt;
     if (state === 'false' && text && quietFor >= QUIET_MS) break;
-    if (text && quietFor >= STUCK_MS) break;
+    if (text && quietFor >= STUCK_MS) { cut = state === 'true'; break; }
     if (Date.now() - started > TIMEOUT) {
-      if (text) break;
+      if (text) { cut = state === 'true'; break; }
       throw new Error('Claude automation timed out: no answer text appeared');
     }
     await sleep(POLL_MS);
@@ -189,7 +191,7 @@ export const CLAUDE_READ_JS = `async function claudeWaitAndRead(submitted, opts)
   var copied = copyBtn ? ((await interceptCopy(copyBtn)) || '').trim() : '';
   var response = copied || answer;
   if (!response) throw new Error('Claude response is empty');
-  return { response: response, title: (document.title || '').trim(), hasToolOutput: hasToolOutput(node) };
+  return { response: response, title: (document.title || '').trim(), hasToolOutput: hasToolOutput(node), cut: cut };
 }`;
 
 const CLAUDE_TITLE_SUFFIX_RE = /\s*[-–—]\s*Claude\s*$/i;

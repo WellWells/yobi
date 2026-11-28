@@ -1,7 +1,7 @@
 /* One line, as ChatGPT's, Claude's and Perplexity's sidebar rows: the provider's mark and the title. */
 .fileItem {
   position: relative;
-  padding: 7px 10px;
+  padding: 7px 10px 7px 9px;
   border-radius: 8px;
   margin: 0;
   background: transparent;
@@ -55,7 +55,7 @@
 .fileItem:hover .preview,
 .fileItem[data-menu-open='true'] .preview,
 .fileItem:has(.rowMore:focus-visible) .preview {
-  padding-right: 20px;
+  padding-right: 22px;
 }
 
 /* The provider's mark: muted, the accent on the open row (as the old provider pill was). */
@@ -90,7 +90,7 @@
    the right end, so showing it moves nothing. */
 .folderItem {
   position: relative;
-  padding: 7px 10px;
+  padding: 7px 10px 7px 9px;
   border-radius: 8px;
   cursor: pointer;
   outline: none;
@@ -139,11 +139,11 @@
   pointer-events: auto;
 }
 
-/* The count's slot reaches as far left as the "⋯" over it (22px button at right: 6px, the row's
-   right padding 10px: 18px), so the closed flow folder's warning and running marks left of it are
-   never covered. A one-digit count alone was ~7px and the button sat on the warning icon. */
+/* The count's slot reaches as far left as the "⋯" over it (24px button at right: 6px, the row's
+   right padding 10px: 20px), so the closed flow folder's warning and running marks left of it are
+   never covered. A one-digit count alone is ~7px wide, which would put the button on the warning icon. */
 .folderCount {
-  min-width: 18px;
+  min-width: 20px;
   flex-shrink: 0;
   text-align: right;
 }
@@ -196,7 +196,7 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 7px 10px;
+  padding: 7px 10px 7px 9px;
   border-radius: 8px;
   cursor: pointer;
   outline: none;

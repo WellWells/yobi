@@ -24,7 +24,7 @@ process.on('uncaughtException', (err: Error) => {
   console.error('[process] uncaughtException:', err);
 });
 
-import { app, powerSaveBlocker, session } from 'electron';
+import { app, powerSaveBlocker, session, shell } from 'electron';
 import { ignoreBrokenStdio } from './stdioGuard';
 import { unregisterAll } from './hotkey';
 import { config, initSensitiveConfig } from './config';
@@ -36,8 +36,10 @@ import { flushLogFileSync, initLogFile } from './logFile';
 import {
   createMainWindow,
   getMainWin,
+  setAppLinkOpener,
   setAppQuitting,
 } from './windows';
+import { LYRICS_VIEWER_PARTITION, lyricsViewerQuery, YOUTUBE_MUSIC_ORIGIN } from './lyrics/lyricsLinks';
 import { CLEAN_UA, userAgentForUrl } from './userAgent';
 import { registerWorkerClientHints } from './clientHints';
 import { systemAcceptLanguages } from './chromeIdentity';
@@ -54,6 +56,7 @@ import { broadcastTrashChanged } from './ipc/conversationTrash';
 import { fileBotConversationsOnce } from './conversationFolderMigration';
 import { cleanupYtdlJobs, migrateLegacyToolFolders, startYtdlUpdateSchedule, stopYtdlUpdateSchedule } from './youtubeDownload';
 import { startManagedToolUpdates, stopManagedToolUpdates } from './managedTools';
+import { closeAllBrowsers } from './externalBrowser/browserProcess';
 import { startPerplexityVisitorWipe } from './providers/perplexityVisitor';
 import { refreshGeminiSignIn, setGeminiCookieReader } from './providers/geminiSignInState';
 import { getAccountStatus } from './providers/authStatus';
@@ -84,6 +87,14 @@ import { holdQuitForSecretWrites, initSecretHealthBridge, probeStoredSecrets, re
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+/*
+ * Windows marks a window parked off screen (the AI worker, every hidden page reader) as occluded and
+ * may stop giving it frames, whatever the switches above say; an answer revealed frame by frame
+ * then stalls. Without the occlusion check the parked window keeps its frames.
+ */
+if (process.platform === 'win32') {
+  app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+}
 
 /*
  * Fixed at 9981, away from Chrome's default 9222, so attaching to "the dev app" can never land on a
@@ -183,6 +194,14 @@ app.whenReady().then(async () => {
   session.fromPartition('persist:browser-flow').setUserAgent(CLEAN_UA);
   session.fromPartition('persist:youtube').setUserAgent(userAgentForUrl('https://www.youtube.com/'));
   session.fromPartition('persist:gmaps').setUserAgent(userAgentForUrl('https://www.google.com/maps'));
+  session.fromPartition(LYRICS_VIEWER_PARTITION).setUserAgent(userAgentForUrl(YOUTUBE_MUSIC_ORIGIN));
+  // A YouTube Music search link in an answer opens the song's lyrics in Yobi's lyrics window.
+  setAppLinkOpener((url) => {
+    const query = lyricsViewerQuery(url);
+    if (!query) return false;
+    void import('./lyrics/lyricsViewer').then(({ openLyricsViewer }) => openLyricsViewer(query)).catch(() => shell.openExternal(url));
+    return true;
+  });
   // The sign-ins' partitions and the signed-out readers' (bilibili has one of each), each once.
   // The sign-in sessions also send Chrome's whole Accept-Language, as their windows report it.
   const siteLanguages = systemAcceptLanguages();
@@ -198,6 +217,7 @@ app.whenReady().then(async () => {
   registerWorkerClientHints(session.fromPartition('persist:browser-flow'));
   registerWorkerClientHints(session.fromPartition('persist:youtube'));
   registerWorkerClientHints(session.fromPartition('persist:gmaps'));
+  registerWorkerClientHints(session.fromPartition(LYRICS_VIEWER_PARTITION));
   for (const partition of sitePartitions) registerWorkerClientHints(session.fromPartition(partition));
 
   refusePageReaderDownloads((partition) => session.fromPartition(partition), sendLog);
@@ -250,7 +270,7 @@ app.whenReady().then(async () => {
   void reportSecretHealth();
   // A failed start is logged and shown by the runtime itself.
   telegramRuntime.syncWithConfig().catch(() => undefined);
-  void lineRuntime.syncWithConfig();
+  lineRuntime.syncWithConfig().catch(() => undefined);
   for (const runtime of Object.values(socketBots)) void runtime.syncWithConfig();
   startModelCatalogRefresh();
   // The download tools' dated folders from before become the fixed ones a firewall rule can name.
@@ -286,6 +306,9 @@ app.on('before-quit', (event) => {
   stopYtdlUpdateSchedule();
   stopManagedToolUpdates();
   stopOutputFileWatch?.();
+  // The browser Netflix is read in asks to close over its pipe; one that misses it exits by itself
+  // once Yobi's end of the pipe is gone.
+  void closeAllBrowsers();
   void telegramRuntime.shutdown();
   void lineRuntime.shutdown();
   for (const runtime of Object.values(socketBots)) void runtime.shutdown();

@@ -3,6 +3,7 @@
  * (a hotkey re-bound, the tray menu rebuilt, the login item updated). The IPC handlers and the Yobi
  * connector both call these, so a setting changed from /agent behaves exactly like one changed by hand.
  */
+import { ANALYSIS_TARGET_FIELDS } from '../../shared/types';
 import type { CaptureSettings, HotkeyBindResult, LinkAnalysisPreferences } from '../../shared/types';
 import { isThemePreference } from '../../shared/themes';
 import { mergeReadingPrefs, readingPrefsFromConfig, readingPrefsToConfig } from '../../shared/readingPrefs';
@@ -11,6 +12,7 @@ import { isLinkRecognitionTarget, withLinkRecognition } from '../../shared/linkR
 import type { LinkRecognitionState } from '../../shared/linkRecognition';
 import { isRegisterableAccelerator } from '../../shared/shortcuts';
 import { PROMPT_TEMPLATE_MAX_CHARS } from '../../shared/promptAuthor';
+import { normalizeStoryStyle } from '../../shared/storyPrompts';
 import {
   config,
   saveConfig,
@@ -131,12 +133,16 @@ export function applyLinkAnalysis(raw: unknown): LinkAnalysisPreferences {
   const next = normalizeLinkAnalysisPreferences(raw);
   const current = config.linkAnalysis;
   if (next.mapsPrompt.length > PROMPT_TEMPLATE_MAX_CHARS) throw new Error('Maps prompt is too long');
-  if (!isSelectableAnalysisTarget(next.mapsTargetUrl, current?.mapsTargetUrl)
-    || !isSelectableAnalysisTarget(next.articleTargetUrl, current?.articleTargetUrl)) {
+  if (ANALYSIS_TARGET_FIELDS.some((field) => !isSelectableAnalysisTarget(next[field], current?.[field]))) {
     throw new Error('Unknown analysis model');
   }
   saveConfig({ linkAnalysis: next });
   return config.linkAnalysis;
+}
+
+export function applyStoryStyle(raw: unknown): void {
+  config.storyStyle = normalizeStoryStyle(raw);
+  saveConfig({ storyStyle: config.storyStyle });
 }
 
 export function applyYoutubePrompt(raw: unknown): void {
@@ -238,7 +244,7 @@ export function applyLocale(lang: unknown, markUserSet: boolean): boolean {
     setLangCache(data);
     rebroadcastFlowMetrics();
     ctx?.onTrayMenuRebuild?.();
-    void ctx?.telegramRuntime.syncWithConfig();
+    ctx?.telegramRuntime.syncWithConfig().catch(() => undefined);
   });
   return true;
 }

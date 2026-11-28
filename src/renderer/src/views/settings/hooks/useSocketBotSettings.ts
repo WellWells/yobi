@@ -72,7 +72,6 @@ export function useSocketBotSettings(platform: SocketBotPlatform) {
   const generatePairingCode = useCallback(() => run(() => socketBotApi.generatePairingCode(platform)), [platform, run]);
   const revokePairingCode = useCallback((code: string) => run(() => socketBotApi.revokePairingCode(platform, code)), [platform, run]);
   const unpairUser = useCallback((userId: string) => run(() => socketBotApi.unpairUser(platform, userId)), [platform, run]);
-  const reconnect = useCallback(() => run(() => socketBotApi.reconnect(platform)), [platform, run]);
 
   return {
     platform,
@@ -87,7 +86,6 @@ export function useSocketBotSettings(platform: SocketBotPlatform) {
     generatePairingCode,
     revokePairingCode,
     unpairUser,
-    reconnect,
   };
 }
 

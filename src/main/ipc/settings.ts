@@ -3,12 +3,14 @@ import * as fs from 'node:fs/promises';
 import { IPC, isByokTargetUrl } from '../../shared/types';
 import type { CaptureSettings, QuickExportSettings, HiddenSources, HotkeyBindResult, SecretScope, SecretTarget } from '../../shared/types';
 import { readingPrefsFromConfig } from '../../shared/readingPrefs';
+import { normalizeStoryStyle } from '../../shared/storyPrompts';
 import { mergeSidebarView, normalizeSidebarView } from '../../shared/sidebarView';
 import { setChatTarget } from '../chatTarget';
 import { config, saveConfig, clearStoredSecret, getHiddenSources } from '../config';
 import type { Config } from '../config';
 import { sendLog, applyLaunchAtStartup, relaunchApp } from '../helpers';
-import { getLogDir } from '../logFile';
+import { getLogDir, queryLogHistory } from '../logFile';
+import type { LogHistoryRequest } from '../../shared/logLine';
 import { getAppVersion } from '../appVersion';
 import { getMetricsSnapshot, resetMetrics } from '../metrics';
 import { getFlowMetricsView, resetFlowMetrics } from '../flowMetrics';
@@ -34,7 +36,7 @@ import {
   applyCaptureSettings, applyCloseToTray, applyHiddenSources, applyHotkey, applyLaunchAtStartupSetting, applyLayoutMode,
   applyLinkAnalysis, applyLinkRecognition, applyMarkdownZoom, applyMetricsEnabled, applyNotifyEvents, applyNotifyOnComplete,
   applyPlainFlag, applyPromptPreferences, applyQuickExport, applyReadingPrefs, applyRegionHotkey, applyResponseTimeout,
-  applyTheme, applyYoutubePrompt, setSettingsContext,
+  applyStoryStyle, applyTheme, applyYoutubePrompt, setSettingsContext,
 } from './settingsApply';
 import type { IpcContext } from './context';
 
@@ -68,8 +70,9 @@ export function applyImportedConfigLiveEffects(importedConfig: Config, ctx: IpcC
   // until this runs — the view would keep listing the servers from before the import.
   getMcpRegistry()?.syncWithConfig();
 
-  void ctx.telegramRuntime.syncWithConfig();
-  void ctx.lineRuntime.syncWithConfig();
+  // A failed start is logged and shown by the runtime itself.
+  ctx.telegramRuntime.syncWithConfig().catch(() => undefined);
+  ctx.lineRuntime.syncWithConfig().catch(() => undefined);
   for (const runtime of Object.values(ctx.socketBots)) void runtime.syncWithConfig();
 }
 
@@ -153,6 +156,11 @@ export function registerSettingsHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle(IPC.GET_YOUTUBE_PROMPT, () => config.youtubePrompt);
+  ipcMain.handle(IPC.GET_STORY_STYLE, () => normalizeStoryStyle(config.storyStyle));
+  ipcMain.handle(IPC.UPDATE_STORY_STYLE, (_event, style: unknown) => {
+    applyStoryStyle(style);
+    return config.storyStyle;
+  });
   ipcMain.handle(IPC.GET_LINK_ANALYSIS_PREFERENCES, () => config.linkAnalysis);
   ipcMain.handle(IPC.UPDATE_LINK_ANALYSIS_PREFERENCES, (_event, prefs: unknown) => applyLinkAnalysis(prefs));
   ipcMain.handle(IPC.UPDATE_YOUTUBE_PROMPT, (_event, prompt: unknown) => {
@@ -219,6 +227,8 @@ export function registerSettingsHandlers(ctx: IpcContext): void {
     const error = await shell.openPath(logDir);
     return error === '';
   });
+
+  ipcMain.handle(IPC.LOG_HISTORY, (_event, request: LogHistoryRequest) => queryLogHistory(request));
 
   ipcMain.handle(IPC.GET_APP_VERSION, () => getAppVersion());
   ipcMain.handle(IPC.GET_UPDATE_SOURCE, () => (process.windowsStore ? 'store' : 'github'));

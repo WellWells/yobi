@@ -8,18 +8,19 @@
 /* The margin sits on a frame around the row so the swipe layer (components/SwipeRow) between
    them covers exactly the rounded row. */
 .frame {
-  margin: 4px 8px;
+  margin: 4px 6px;
 }
 
-/* A flow inside an open folder: its name starts under the folder's name (the frame's 8px, the
-   folder row's 10px padding, FolderRow's 15px icon and 8px gap, less this row's 12px padding). */
+/* A flow inside an open folder: its name starts under the folder's name (the frame's 6px, the
+   folder row's 9px padding, FolderRow's 18px icon and 8px gap, less this row's 12px padding). */
 .frame[data-indented] {
   margin-left: 29px;
 }
 
-/* A section heading or folder row (the chat sidebar's own parts), in the flow rows' column. */
+/* A section heading or folder row (the chat sidebar's own parts), in the flow rows' column: its
+   icon on the same column as the chat sidebar's, the folded rail's centre line. */
 .groupRow {
-  margin: 2px 8px;
+  margin: 2px 6px;
 }
 
 /* Space above the second section heading, so the sections read as blocks. */

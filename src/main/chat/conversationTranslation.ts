@@ -51,6 +51,19 @@ export async function translateConversationTurns(
     onTurn(index);
     if (io.signal.aborted) return { ok: false, reason: 'cancelled' };
     const turn = turns[index];
+    if (typeof turn.meta.lyrics === 'string' && turn.meta.lyrics) {
+      const { translateLyricsText } = await import('../lyrics/lyricsTranslation');
+      try {
+        const prompt = await translateLyricsText(turn.prompt, to, io.signal);
+        const response = await translateLyricsText(turn.response, to, io.signal);
+        const lyrics = await translateLyricsText(turn.meta.lyrics, to, io.signal);
+        out.push({ prompt, response, meta: { ...copiedTurnMeta(turn.meta), lyrics } });
+      } catch (err) {
+        return io.signal.aborted ? { ok: false, reason: 'cancelled' }
+          : { ok: false, reason: 'failed', error: (err as Error).message, turn: index + 1 };
+      }
+      continue;
+    }
     const result = await translateTurnPair(turn.prompt, turn.response, to, providerUrl, io);
     if (!result.ok) {
       return result.reason === 'cancelled' ? result : { ...result, turn: index + 1 };

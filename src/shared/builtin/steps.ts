@@ -42,6 +42,8 @@ export const BOT_MODEL_VARIABLE = 'bot.modelUrl';
  * (`replaceTrigger`) and delete it. A link among other words is never deleted.
  */
 export const TRIGGER_IS_INPUT_VARIABLE = 'bot.triggerIsInput';
+/** The button that started the run was pressed on the bot's own video message: a video answer may edit it in place (`replaceVideo`). */
+export const TRIGGER_IS_VIDEO_VARIABLE = 'bot.triggerIsVideo';
 export const BOT_MODEL = `{{${BOT_MODEL_VARIABLE}}}`;
 
 /**
@@ -58,10 +60,12 @@ export const CHAT_MODEL = `{{${CHAT_MODEL_VARIABLE}}}`;
  * out when it does not (a built-in field only, like `x_media`'s `audio`). `once` (a bot chat's
  * analysis, `answerCache`, built-in only too) hands back the answer the same model already gave to
  * the very same prompt instead of asking again: a second person pressing "analyze" in a group.
+ * While the model writes the step reports `analyzing` (`progress`, built-in only as well): a
+ * minute or two with nothing on the screen reads as a button that did not work.
  */
 export function llmStep(prompt: string, provider: string, imageUrls?: string, once = false): [SkillType, Record<string, string>, string] {
   return ['llm', {
-    ...DEFAULT_SKILL_CONFIG.llm, prompt, provider,
+    ...DEFAULT_SKILL_CONFIG.llm, prompt, provider, progress: 'analyzing',
     ...(imageUrls ? { imageUrls } : {}),
     ...(once ? { answerCache: 'true' } : {}),
   }, 'llm_1'];

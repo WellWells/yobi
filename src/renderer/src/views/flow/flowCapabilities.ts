@@ -53,6 +53,7 @@ const ACCESS_BY_SKILL: Partial<Record<SkillType, FlowAccess>> = {
   file_write: 'writeFiles',
   file_download: 'writeFiles',
   youtube_download: 'writeFiles',
+  sticker_store: 'writeFiles',
   x_media: 'writeFiles',
   capture: 'screen',
   clipboard: 'clipboard',
@@ -155,6 +156,11 @@ export function analyzeFlow(flow: FlowDefinition): FlowCapabilities {
       const folder = (trigger.watchFolder ?? '').trim();
       if (folder && !watchFolders.includes(folder)) watchFolders.push(folder);
     }
+    // A message trigger hands what people write in the user's chats to the steps.
+    if (trigger.type === 'message') {
+      access.add(trigger.messagePlatform === 'telegram' ? 'telegramMessages' : 'lineMessages');
+      setup.add(trigger.messagePlatform === 'telegram' ? 'bot' : 'line');
+    }
   }
 
   return {
@@ -187,6 +193,7 @@ const SUMMARY_KEYS: Partial<Record<SkillType, string[]>> = {
   youtube_subs: ['channels'],
   youtube_info: ['input'],
   youtube_download: ['url', 'quality'],
+  sticker_store: ['input'],
   x_posts: ['accounts'],
   x_thread: ['url'],
   x_trends: ['maxItems'],
@@ -228,7 +235,7 @@ const CODE_SKILLS: ReadonlySet<SkillType> = new Set<SkillType>(['shell', 'run', 
 /** Summaries that are a target — URL or path — where I/l and 0/O lookalikes must stay apart. */
 const TARGET_SUMMARY_SKILLS: ReadonlySet<SkillType> = new Set<SkillType>([
   'browser', 'browser_open', 'http', 'rss', 'scraper', 'gmap_reviews', 'youtube', 'x_thread', 'x_media',
-  'youtube_download', 'file_download', 'file_read', 'file_delete', 'file_list', 'file_write',
+  'youtube_download', 'sticker_store', 'file_download', 'file_read', 'file_delete', 'file_list', 'file_write',
 ]);
 
 // A bracket followed by what JSON can hold there, so "[Note] … [1][2]" stays prose.

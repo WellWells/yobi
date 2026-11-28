@@ -106,6 +106,11 @@ export async function videoPlans(
   return { video, ...(audio ? { audio } : {}) };
 }
 
+/** Whether a rendition carries sound: a progressive file always does; a variant's CODECS name it (`avc1…,mp4a.40.2`), a silent video's none. */
+export function hasSound(rendition: VimeoRendition): boolean {
+  return rendition.source.kind === 'progressive' || isAac(rendition.codecs);
+}
+
 /**
  * What an MP3 is made from: the sound of the largest variant (its group is the best sound), a
  * variant that carries its own sound, or else the largest progressive file; null when the video
@@ -116,8 +121,7 @@ export async function soundPlan(
   durationS: number,
   request: StreamRequestOptions,
 ): Promise<{ audio?: SegmentPlan; video?: SegmentPlan } | null> {
-  // A variant's CODECS name its sound too (`avc1…,mp4a.40.2`); a silent video's name none.
-  const withSound = renditions.filter((r) => r.source.kind === 'progressive' || isAac(r.codecs));
+  const withSound = renditions.filter(hasSound);
   const hls = withSound.filter((r) => r.source.kind === 'hls');
   const top = renditionFor(hls, 'best') ?? hls[0];
   if (top?.source.kind === 'hls') {

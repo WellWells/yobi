@@ -41,9 +41,12 @@ export function allowedBoundaries(intent: GoalIntent | null): Set<ActionBoundary
   return allowed;
 }
 
-/** Words that name a boundary in a user's answer. `modify` and `draft` are allowed by default. */
+/**
+ * Words that name a boundary in a user's answer. `modify` and `draft` are allowed by default.
+ * "remove" is not here: "remove the label" takes a tag off, an ordinary modify, not a delete.
+ */
 const CONSENT_WORDS: ReadonlyArray<[ActionBoundary, RegExp]> = [
-  ['delete', /刪除|刪掉|删除|删掉|移除|垃圾桶|收回|撤回|\b(delete|remove|trash|unsend)\b/i],
+  ['delete', /刪除|刪掉|删除|删掉|垃圾桶|收回|撤回|\b(delete|trash|unsend)\b/i],
   ['send', /寄出|寄送|發送|发送|送出|傳送|传送|\b(send|react)\b/i],
 ];
 /**

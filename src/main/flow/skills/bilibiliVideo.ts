@@ -187,53 +187,105 @@ export interface PageRead {
    * null when none was read.
    */
   words: { track: SubtitleTrack; text: string; cues: SubtitleCue[] } | null;
+  /**
+   * No track of this video's in the end, signed in, and some ask was answered for another video or
+   * not at all: whether the video has subtitles is unknown this time, which is never "no subtitles".
+   */
+  unsure: boolean;
 }
 
 function paidError(id: string, what: string): FlowUserError {
   return new FlowUserError('flow.error.videoPaid', { site: site() }, `The bilibili video ${id} is for paying viewers only (${what})`);
 }
 
-/** How often the list is asked for while the track it would give is another video's. */
+/**
+ * How often the list is asked for while it gives nothing of this video's to read (unreadable, empty
+ * while signed in, or the track it would give is another video's), and the wait between asks.
+ */
 export const SUBTITLE_LIST_ATTEMPTS = 3;
+export const SUBTITLE_RETRY_MS = 1_000;
+
+/** The wait between two asks of the list; a Stop ends it at once. */
+function pause(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason);
+      return;
+    }
+    const stop = (): void => {
+      clearTimeout(timer);
+      reject(signal?.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', stop);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', stop, { once: true });
+  });
+}
+
+/** A list answered for another video or not at all: what it says of this one cannot be trusted. */
+function disturbedList(list: SubtitleList, data: BilibiliVideoData): boolean {
+  return list.signedIn === null || tracksOfVideo(list.tracks, data).foreign.length > 0;
+}
+
+/** Why a list is asked again, for the log; null when it is good as it is (or says signed out). */
+function listShortfall(list: SubtitleList, data: BilibiliVideoData): string | null {
+  if (list.signedIn === false) return null;
+  if (list.signedIn === null) return 'could not be read';
+  const wanted = pickSubtitle(list.tracks);
+  if (wanted === null) return 'was empty';
+  return trackOwner(wanted, data) === 'other' ? "named another video's subtitles" : null;
+}
 
 /**
  * The subtitle list, and with `words` the chosen track's text. The list failing to read leaves the
  * menu without "summary"; asked for the words, a list or file that cannot be read is an error, not
- * "no subtitles". The list sometimes names another video's machine subtitles (`trackOwner`): while
- * the track it would give is one, it is asked again, uncached; such tracks are never read, and with
- * nothing of this video's left that is said rather than summing up someone else's words.
+ * "no subtitles". The endpoint sometimes answers a signed-in read with no tracks, or names another
+ * video's machine subtitles (`trackOwner`): either way, for the menu as for the words, it is asked
+ * again, uncached, after a wait; another video's tracks are never read, and with nothing of this
+ * video's left that is said rather than summing up someone else's words.
  */
-async function readSubtitles(page: SitePage, data: BilibiliVideoData, words: boolean): Promise<Pick<PageRead, 'subtitles' | 'words'>> {
+async function readSubtitles(
+  page: SitePage,
+  data: BilibiliVideoData,
+  words: boolean,
+  signal?: AbortSignal,
+): Promise<Pick<PageRead, 'subtitles' | 'words' | 'unsure'>> {
   const readList = async (fresh: boolean): Promise<SubtitleList> =>
     readSubtitleList(parsedOrNull(await page.evaluate(softApiScript(playerInfoUrl(data.bvid, data.cid), true, fresh))));
   const unreadable = (what: string): FlowUserError =>
     new FlowUserError('flow.error.ytdlInfoUnreadable', { site: site() }, `Could not read the bilibili ${what} of ${data.bvid}`);
   let list = await readList(false);
-  if (!words) return { subtitles: list, words: null };
-  const wantsForeign = (tracks: readonly SubtitleTrack[]): boolean => {
-    const wanted = pickSubtitle(tracks);
-    return wanted !== null && trackOwner(wanted, data) === 'other';
-  };
-  for (let attempt = 1; attempt < SUBTITLE_LIST_ATTEMPTS && wantsForeign(list.tracks); attempt++) {
-    sendLog(`[Ytdl] bilibili: the subtitle list of ${data.bvid} named another video's subtitles — asking again`);
+  let disturbed = disturbedList(list, data);
+  for (let attempt = 1; attempt < SUBTITLE_LIST_ATTEMPTS; attempt++) {
+    const shortfall = listShortfall(list, data);
+    if (shortfall === null) break;
+    sendLog(`[Ytdl] bilibili: the subtitle list of ${data.bvid} ${shortfall} — asking again`);
+    await pause(SUBTITLE_RETRY_MS, signal);
     list = await readList(true);
+    disturbed ||= disturbedList(list, data);
   }
+  // Signed in and empty on every ask is the video's own answer: it has none. Empty at the end after
+  // another video's answer (or none) says nothing either way.
+  const unsure = list.signedIn !== false && disturbed && tracksOfVideo(list.tracks, data).own.length === 0;
+  if (!words) return { subtitles: list, words: null, unsure };
   if (list.signedIn === null) throw unreadable('subtitle list');
   const { own, foreign } = tracksOfVideo(list.tracks, data);
   const subtitles: SubtitleList = { ...list, tracks: own };
   const track = pickSubtitle(own);
   if (!track) {
-    if (foreign.length === 0) return { subtitles, words: null };
+    if (foreign.length === 0) return { subtitles, words: null, unsure };
     sendLog(`[Ytdl] bilibili: ${data.bvid} — every subtitle track named another video (${foreign.map((t) => t.lan).join(', ')})`);
     throw new FlowUserError('flow.error.videoSubtitlesMismatch', { site: site() }, `bilibili kept naming another video's subtitles for ${data.bvid}`);
   }
   sendLog(`[Ytdl] bilibili: subtitles of ${data.bvid}: ${track.lan} (${trackOwner(track, data) === 'match' ? 'aid/cid match' : 'no ids in the name'})`);
   const file = parsedOrNull(await page.evaluate(softApiScript(track.url, false)));
   if (file === null) throw unreadable(`${track.lan} subtitles`);
-  return { subtitles, words: { track, text: subtitleText(file), cues: cuesFromBilibili(file) } };
+  return { subtitles, words: { track, text: subtitleText(file), cues: cuesFromBilibili(file) }, unsure: false };
 }
 
-async function readPage(page: SitePage, id: string, part: number, wants: PageWants): Promise<PageRead> {
+async function readPage(page: SitePage, id: string, part: number, wants: PageWants, signal?: AbortSignal): Promise<PageRead> {
   const probe = obj(await page.waitFor(VIDEO_DATA_PROBE));
   const elsewhere = str(probe?.notVideo);
   if (elsewhere) {
@@ -257,8 +309,8 @@ async function readPage(page: SitePage, id: string, part: number, wants: PageWan
     // A trial clip in place of the video: never offered as the video's qualities.
     if (isPreviewPlayurl(playurl)) throw paidError(id, 'only a trial clip is streamed');
   }
-  if (!wants.subtitles && !wants.words) return { data, playurl, subtitles: NO_SUBTITLE_LIST, words: null };
-  return { data, playurl, ...(await readSubtitles(page, data, wants.words)) };
+  if (!wants.subtitles && !wants.words) return { data, playurl, subtitles: NO_SUBTITLE_LIST, words: null, unsure: false };
+  return { data, playurl, ...(await readSubtitles(page, data, wants.words, signal)) };
 }
 
 /**
@@ -273,7 +325,7 @@ async function readVideo(
   signal?: AbortSignal,
 ): Promise<PageRead> {
   try {
-    return await open('bilibili', bilibiliVideoUrl(id, part), signal, (page) => readPage(page, id, part, wants));
+    return await open('bilibili', bilibiliVideoUrl(id, part), signal, (page) => readPage(page, id, part, wants, signal));
   } catch (err) {
     if (signal?.aborted || err instanceof FlowUserError) throw err;
     if (err instanceof SitePageTimeout) {
@@ -286,18 +338,25 @@ async function readVideo(
 /**
  * The subtitle list for the menu's "summary", read in the sign-in's window. Signed out there is
  * none to read (subtitles are given only to an account), so no window opens. A read that fails
- * leaves the menu as an unreadable list does; a Stop goes up as it is. Not `allowed` the sign-in
- * (someone else's bot message): no list and no "sign in" note — nobody in that chat can sign in.
+ * leaves the menu as an unreadable list does, `unsure` (`PageRead.unsure`); a Stop goes up as it is.
+ * Not `allowed` the sign-in (someone else's bot message): no list and no "sign in" note — nobody in
+ * that chat can sign in.
  */
-async function menuSubtitles(id: string, part: number, signal: AbortSignal | undefined, allowed: boolean): Promise<SubtitleList> {
-  if (!allowed) return NO_SUBTITLE_LIST;
-  if (!(await getSiteAccountStatus('bilibili'))) return { signedIn: false, tracks: [] };
+async function menuSubtitles(
+  id: string,
+  part: number,
+  signal: AbortSignal | undefined,
+  allowed: boolean,
+): Promise<{ list: SubtitleList; unsure: boolean }> {
+  if (!allowed) return { list: NO_SUBTITLE_LIST, unsure: false };
+  if (!(await getSiteAccountStatus('bilibili'))) return { list: { signedIn: false, tracks: [] }, unsure: false };
   try {
-    return (await readVideo(withAccountPage, id, part, { qualities: false, subtitles: true, words: false }, signal)).subtitles;
+    const read = await readVideo(withAccountPage, id, part, { qualities: false, subtitles: true, words: false }, signal);
+    return { list: read.subtitles, unsure: read.unsure };
   } catch (err) {
     if (signal?.aborted) throw err;
     sendLog(`[Ytdl] bilibili: could not read the subtitle list: ${errorText(err)}`);
-    return NO_SUBTITLE_LIST;
+    return { list: NO_SUBTITLE_LIST, unsure: true };
   }
 }
 
@@ -317,7 +376,7 @@ async function bilibiliInfo(ref: VideoRef, signal?: AbortSignal, access?: Pick<R
   const { data, playurl } = await readVideo(withSitePage, id, part, { qualities: true, subtitles: false, words: false }, signal);
   // The video itself is never the sign-in's (the reader's partition). Its subtitles are public text,
   // so every run reads them with the sign-in except one whose bot trigger could not be resolved.
-  const subtitles = await menuSubtitles(data.bvid, part, signal, mayReadSubtitles(access));
+  const { list: subtitles, unsure } = await menuSubtitles(data.bvid, part, signal, mayReadSubtitles(access));
   const video: VideoRef = {
     site: 'bilibili',
     shape: 'video',
@@ -336,6 +395,7 @@ async function bilibiliInfo(ref: VideoRef, signal?: AbortSignal, access?: Pick<R
     cover: data.cover,
     summary: words,
     summaryNeedsSignIn: subtitles.signedIn === false,
+    ...(!words && unsure ? { subtitlesUnread: true as const } : {}),
     ...(data.parts > 1 ? { part: { index: part, total: data.parts } } : {}),
     ...(words ? { subtitles: (stop?: AbortSignal) => bilibiliSubtitles(video, stop) } : {}),
     // Every quality is H.264 with AAC; Telegram may price one with the low AAC so it fits whole.
@@ -367,28 +427,36 @@ export async function readBilibiliWords(ref: VideoRef, signal?: AbortSignal): Pr
 
 /**
  * The video's subtitle text for a summary, or null when it has none. Signed out bilibili gives
- * no subtitles at all, so that says why instead of "no subtitles". For a run whose bot trigger
- * could not be resolved (`none`): said so before any window opens.
+ * no subtitles at all, so that says why instead of "no subtitles"; a list that never answered for
+ * this video alone (`unsure`) is a read that failed this time. For a run whose bot trigger could
+ * not be resolved (`none`): said so before any window opens.
  */
 async function bilibiliTranscript(ref: VideoRef, signal?: AbortSignal, access?: Pick<ReadAccess, 'signIn'>): Promise<string | null> {
   if (!mayReadSubtitles(access)) throw signedInOnlyError('bilibili', ref.url);
-  const { subtitles, words } = await readBilibiliWords(ref, signal);
+  const { subtitles, words, unsure } = await readBilibiliWords(ref, signal);
   if (subtitles.signedIn === false) {
     throw new FlowUserError('flow.error.videoSummaryNeedsSignIn', { site: site() }, 'bilibili gives subtitles only to a signed-in account');
+  }
+  if (!words && unsure) {
+    throw new FlowUserError('flow.error.subtitlesUnreadable', { site: site() }, `bilibili's subtitle list of ${ref.id} answered for another video this time`);
   }
   return words?.text || null;
 }
 
 /**
  * The chosen track's timed cues for an .srt, read as the summary reads its words (the sign-in's
- * window). Signed out since the menu: said so; no track any more: no cues.
+ * window). Signed out since the menu: said so. The menu saw a track, so a list that still gives
+ * none after asking again is a read that failed this time, not "no subtitles".
  */
 async function bilibiliSubtitles(ref: VideoRef, signal?: AbortSignal): Promise<TimedSubtitles> {
   const { subtitles, words } = await readBilibiliWords(ref, signal);
   if (subtitles.signedIn === false) {
     throw new FlowUserError('flow.error.videoSubtitlesNeedSignIn', { site: site() }, 'bilibili gives subtitles only to a signed-in account');
   }
-  return { language: words?.track.lan ?? '', auto: words?.track.ai ?? false, cues: words?.cues ?? [] };
+  if (!words) {
+    throw new FlowUserError('flow.error.subtitlesUnreadable', { site: site() }, `bilibili gave no subtitle track for ${ref.id} this time`);
+  }
+  return { language: words.track.lan, auto: words.track.ai, cues: words.cues };
 }
 
 /**

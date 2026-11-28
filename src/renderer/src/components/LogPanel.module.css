@@ -55,6 +55,12 @@
   padding-top: 13px;
 }
 
+/* The date above the first line of a day. Padding only, for the virtualizer (see .runStart). */
+.day {
+  font-variant-numeric: tabular-nums;
+  user-select: text;
+}
+
 /* Severity in a fixed-width column so the tags line up; long translations clip instead of
    breaking the column. Clickable, like .scope. Both are at least MIN_TARGET_PX (24px) tall: the
    12px tag at line-height 1.9 is 22.8px, next to other targets (WCAG 2.5.8). */

@@ -8,7 +8,7 @@
 import { BUILTIN_PAGE_SERVER_ID } from '../../shared/builtinConnectors';
 import { linksIn, asksAboutLink } from '../../shared/linkQuestion';
 import type { LinkSiteFilter } from '../../shared/linkRecognition';
-import { matchLink } from '../../shared/linkSites/rows';
+import { matchLink, postReadsAsPage } from '../../shared/linkSites/rows';
 import { pageAnalyzeLink } from '../../shared/pageAnalyzeLine';
 import { pictureLinkOf } from '../../shared/pictureLink';
 import type { AgentLinkedPage, AgentRunState, BotPageForward } from '../../shared/types';
@@ -16,7 +16,7 @@ import { escapePostMarkdown } from '../../shared/xMedia';
 import { linkRequestText } from '../botChat/wakeWord';
 import { config } from '../config';
 import { t } from '../i18n';
-import { isMapsUrl } from '../mapReviews';
+import { isPlaceLink } from '../mapQuestion';
 import { isSingleUrl } from '../urlParser';
 import type { PageRead } from './pageReader';
 
@@ -26,13 +26,15 @@ const PAGE_FORWARD_IMAGES_MAX = 4;
 export type BotPageRead = { kind: 'forward'; page: PageRead } | { kind: 'agent'; linked: AgentLinkedPage };
 
 /**
- * A link with its own way in stays on it: Maps and videos have no page text, a picture goes to
- * the model as a picture (the URL shortcut's `pictures`), and a switched-off site is the user's call.
+ * A link with its own way in stays on it: Maps, videos and sticker packs have no page text, a
+ * picture goes to the model as a picture (the URL shortcut's `pictures`), and a switched-off site
+ * is the user's call. The switch is the menu and the media, though: a site whose posts are page
+ * reads (Bluesky, LinkedIn…) is still read as the page it is, even with its own row.
  */
 function readsAsPage(link: string, allows: LinkSiteFilter): boolean {
-  if (isMapsUrl(link) || pictureLinkOf(link)) return false;
+  if (isPlaceLink(link) || pictureLinkOf(link)) return false;
   const match = matchLink(link);
-  return !match || (match.ref.shape !== 'video' && allows(match.ref.site));
+  return !match || (match.ref.shape === 'post' && (allows(match.ref.site) || postReadsAsPage(match.ref.site)));
 }
 
 /** The link a message is made of, "Yobi" before it or not; null for anything else. */

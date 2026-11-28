@@ -76,6 +76,37 @@ export const CaptionStrip: React.FC<{ children?: React.ReactNode }> = ({ childre
   )
   : <Box {...CAPTION_ROW} h={TOP_ROW_HEIGHT} style={{ flexShrink: 0 }} />);
 
+/** How a `ToolbarIconButton` is drawn: its box, its icon, and its colour (none: the accent). */
+export interface ToolbarButtonLook {
+  box: number;
+  icon: number;
+  color?: string;
+}
+
+/** A toolbar's icon button: a 30px box (the top rows are built around it) with a 15px icon. */
+const TOOLBAR_BUTTON: ToolbarButtonLook = { box: 30, icon: 15 };
+
+/**
+ * The sidebars draw every icon at one size and in the text's colour, open or folded, as ChatGPT's
+ * and Claude's do: folding only hides the words, so the same New chat never has two looks.
+ * `SIDEBAR_ICON` is that size.
+ */
+export const SIDEBAR_ICON = 18;
+const SIDEBAR_COLOR = 'var(--mantine-color-text)';
+/** The open sidebar's top row: the 30px box its height is built around. */
+export const SIDEBAR_BUTTON: ToolbarButtonLook = { box: 30, icon: SIDEBAR_ICON, color: SIDEBAR_COLOR };
+/** The folded sidebar's rail: the column holds nothing else, so the box is bigger to aim at. */
+export const RAIL_BUTTON: ToolbarButtonLook = { box: 36, icon: SIDEBAR_ICON, color: SIDEBAR_COLOR };
+/** A ▾ at a sidebar row's end: a pointer to more, so the row's trailing grey and a toolbar's size. */
+export const SIDEBAR_CHEVRON: ToolbarButtonLook = { box: 30, icon: 15, color: 'var(--text-muted)' };
+
+const ToolbarButtonContext = React.createContext<ToolbarButtonLook>(TOOLBAR_BUTTON);
+
+/** Every `ToolbarIconButton` inside takes `look`. Keep dialogs out: context crosses portals. */
+export const ToolbarButtonLookProvider: React.FC<{ look: ToolbarButtonLook; children: React.ReactNode }> = ({ look, children }) => (
+  <ToolbarButtonContext.Provider value={look}>{children}</ToolbarButtonContext.Provider>
+);
+
 export interface ToolbarIconButtonProps {
   icon: LucideIcon;
   label: string;
@@ -92,23 +123,27 @@ export interface ToolbarIconButtonProps {
 export const ToolbarIconButton = React.forwardRef<
   HTMLButtonElement,
   ToolbarIconButtonProps & Omit<React.ComponentPropsWithoutRef<'button'>, keyof ToolbarIconButtonProps | 'color' | 'style'>
->(({ icon: Icon, label, onClick, disabled, active, ...rest }, ref) => (
-  <Tooltip label={label} position="bottom">
-    <ActionIcon
-      ref={ref}
-      {...rest}
-      variant={active ? 'light' : 'subtle'}
-      size={30}
-      radius="sm"
-      onClick={onClick}
-      disabled={disabled}
-      aria-label={label}
-      aria-pressed={active}
-    >
-      <Icon size={15} />
-    </ActionIcon>
-  </Tooltip>
-));
+>(({ icon: Icon, label, onClick, disabled, active, ...rest }, ref) => {
+  const look = React.useContext(ToolbarButtonContext);
+  return (
+    <Tooltip label={label} position="bottom">
+      <ActionIcon
+        ref={ref}
+        {...rest}
+        variant={active ? 'light' : 'subtle'}
+        size={look.box}
+        radius="sm"
+        c={active || disabled ? undefined : look.color}
+        onClick={onClick}
+        disabled={disabled}
+        aria-label={label}
+        aria-pressed={active}
+      >
+        <Icon size={look.icon} />
+      </ActionIcon>
+    </Tooltip>
+  );
+});
 
 ToolbarIconButton.displayName = 'ToolbarIconButton';
 

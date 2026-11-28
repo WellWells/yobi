@@ -3,9 +3,14 @@ import type { FlowDefinition } from '../shared/types';
 import type { BuiltinBuildContext, BuiltinEntry } from '../shared/linkSites/registry';
 import { config, getHiddenSources } from './config';
 
+/** Which analysis model: the Maps reviews, the post analysis buttons, or naming a sticker pack's emoji. */
+export type AnalysisKind = 'maps' | 'article' | 'stickerEmoji';
+
+const FIELD_OF = { maps: 'mapsTargetUrl', article: 'articleTargetUrl', stickerEmoji: 'stickerEmojiTargetUrl' } as const;
+
 /** A missing or hidden source follows the caller, as an empty function setting does. */
-export function resolveAnalysisTarget(kind: 'maps' | 'article', fallback: string): string {
-  const target = config.linkAnalysis?.[kind === 'maps' ? 'mapsTargetUrl' : 'articleTargetUrl']?.trim() ?? '';
+export function resolveAnalysisTarget(kind: AnalysisKind, fallback: string): string {
+  const target = config.linkAnalysis?.[FIELD_OF[kind]]?.trim() ?? '';
   if (!target || isModelUrlHidden(target, getHiddenSources())) return fallback;
   const keyId = byokIdFromUrl(target);
   if (keyId !== null) return config.byokInstances.some((key) => key.id === keyId) ? target : fallback;

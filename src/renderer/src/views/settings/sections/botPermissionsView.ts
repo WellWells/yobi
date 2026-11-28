@@ -34,7 +34,8 @@ import {
   BUILTIN_TRANSLATE_SERVER_ID,
   BUILTIN_TWLAW_SERVER_ID,
   BUILTIN_X_SERVER_ID,
-  PUBLIC_DATA_CONNECTOR_IDS,
+  BUILTIN_YAHOO_REALTIME_SERVER_ID,
+  BUILTIN_LYRICS_SERVER_ID,
 } from '../../../../../shared/builtinConnectors';
 import { SITE_CONNECTOR_ROWS, siteConnectorServerId } from '../../../../../shared/siteConnectors';
 import { BOT_PLATFORM_NAMES, BUILTIN_LINE_SERVER_ID, SOCKET_BOT_PLATFORMS } from '../../../../../shared/types';
@@ -60,7 +61,7 @@ export interface BotConnectorOption {
 
 const BUILTIN_ORDER: readonly string[] = [
   BUILTIN_LINE_SERVER_ID, BUILTIN_THUNDERBIRD_SERVER_ID, BUILTIN_X_SERVER_ID, BUILTIN_RAIL_SERVER_ID, BUILTIN_PTT_SERVER_ID, BUILTIN_TWLAW_SERVER_ID,
-  BUILTIN_MAIL_SERVER_ID, BUILTIN_CALENDAR_SERVER_ID, BUILTIN_TRANSLATE_SERVER_ID, BUILTIN_PAGE_SERVER_ID, BUILTIN_OFFICE_SERVER_ID,
+  BUILTIN_YAHOO_REALTIME_SERVER_ID, BUILTIN_LYRICS_SERVER_ID, BUILTIN_MAIL_SERVER_ID, BUILTIN_CALENDAR_SERVER_ID, BUILTIN_TRANSLATE_SERVER_ID, BUILTIN_PAGE_SERVER_ID, BUILTIN_OFFICE_SERVER_ID,
   ...SITE_CONNECTOR_ROWS.map((row) => siteConnectorServerId(row.site)),
 ];
 
@@ -156,13 +157,12 @@ export function grantDescription(grant: BotGrant, t: Translate): string {
 }
 
 /**
- * Local tools, shell and connectors only reach private chats — except a connector of public data
- * alone, which groups get too; bots never write to a connector.
+ * Local tools, shell, Yobi control and knowledge bases only reach private chats; an account's
+ * connectors follow it into groups. Bots never write to a connector.
  */
 export function grantLimits(grant: BotGrant): GrantLimit[] {
   if (grant === 'local' || grant === 'shell' || grant === 'manage' || isKnowledgeGrant(grant)) return ['dmOnly'];
-  if (grant.startsWith(CONNECTOR_GRANT_PREFIX) && PUBLIC_DATA_CONNECTOR_IDS.includes(grant.slice(CONNECTOR_GRANT_PREFIX.length))) return ['readOnly'];
-  if (grant.startsWith(CONNECTOR_GRANT_PREFIX)) return ['dmOnly', 'readOnly'];
+  if (grant.startsWith(CONNECTOR_GRANT_PREFIX)) return ['readOnly'];
   return [];
 }
 

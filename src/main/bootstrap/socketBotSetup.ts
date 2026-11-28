@@ -31,6 +31,8 @@ import { isLineDirectChat } from '../lineSelf/chats';
 import { pairLineSelfOwner } from '../lineSelf/owner';
 import { LineSelfRuntime, type LineSelfTextEvent } from '../lineSelf/runtime';
 import { onLineReaderSwitched } from '../line/readerSwitch';
+import { getLineBotUserId } from '../lineBridge';
+import { deliverChatMessage, heardChats, onHeardChatsChanged } from '../flow/messageTriggers';
 import { botChatDeps } from './botChatDeps';
 import { lineSelfAdminSource } from './lineSelfAdmin';
 import type { FlowManager } from '../flow';
@@ -133,5 +135,36 @@ export function createSocketBotRuntimes(deps: { getFlowManager: () => FlowManage
   };
   for (const platform of SOCKET_BOT_PLATFORMS) registerPairer(platform, runtimes[platform]);
   onLineReaderSwitched(() => { void runtimes.lineSelf.reconnect(); });
+  startLineMessageSource(runtimes.lineSelf as unknown as LineSelfRuntime);
   return runtimes;
+}
+
+/**
+ * LINE chats as a source for flows' message triggers (`lineSelf/messageSource.ts`): reads only while
+ * some enabled flow hears a LINE chat and the LINE connector is on. The module loads the native
+ * database driver, so it is imported when first needed.
+ */
+function startLineMessageSource(runtime: LineSelfRuntime): void {
+  let source: import('../lineSelf/messageSource').LineMessageSource | null = null;
+  const refresh = async (): Promise<void> => {
+    if (!source) {
+      if (heardChats('lineSelf').length === 0) return;
+      const { LineMessageSource } = await import('../lineSelf/messageSource');
+      source ??= new LineMessageSource({
+        enabled: () => config.lineReaderEnabled && process.platform === 'win32',
+        service: async () => (await import('../line/sharedService')).getSharedLineService(),
+        scanTokens: async () => (await import('../line/tokenExtractor')).extractAccessTokens(),
+        sentByYobi: (id) => runtime.sentByYobi(id),
+        botUserId: getLineBotUserId,
+        heard: () => heardChats('lineSelf'),
+        deliver: deliverChatMessage,
+        onLog: sendLog,
+      });
+    }
+    await source.refresh();
+  };
+  const kick = (): void => { void refresh().catch((err: unknown) => sendLog(`[lineMessages] ${err instanceof Error ? err.message : String(err)}`)); };
+  onHeardChatsChanged(kick);
+  onLineReaderSwitched(kick);
+  kick();
 }

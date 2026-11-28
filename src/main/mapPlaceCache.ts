@@ -1,7 +1,8 @@
 import { fetchPlaceReviews, resolvePlace } from './mapReviews';
 import type { MapReview, PlaceRef } from './mapReviews';
-import { fetchPlaceStats } from './mapPlaceStats';
-import type { PlaceStats } from './mapPlaceStats';
+import { fetchPlacePage } from './mapPlaceStats';
+import type { PlacePage, PlaceStats } from './mapPlaceStats';
+import type { PlaceFacts } from './mapPlaceFacts';
 
 export const PLACE_CACHE_TTL_MS = 6 * 60 * 60_000;
 export const PLACE_CACHE_MAX = 20;
@@ -14,8 +15,14 @@ export interface PlaceData {
   placeUrl: string;
   reviews: MapReview[];
   stats: PlaceStats | null;
+  /** The place's own photos, addresses without a size suffix (`placePhotoUrl` picks one). */
+  photos: string[];
+  /** Address, phone, website and opening hours from the place page; null or absent when unread. */
+  facts?: PlaceFacts | null;
   fetchedAt: number;
 }
+
+const NO_PAGE: PlacePage = { stats: null, photos: [] };
 
 export interface LoadPlaceOptions {
   hl: string;
@@ -56,22 +63,31 @@ async function hit(key: string, entry: Entry, opts: LoadPlaceOptions): Promise<P
   if (entry.data.stats || entry.statsRetried) return entry.data;
 
   entry.statsRetried = true;
-  const stats = await fetchPlaceStats(entry.data.placeUrl, { onLog: opts.onLog }).catch(() => null);
-  if (stats) entry.data = { ...entry.data, stats };
+  const page = await fetchPlacePage(entry.data.placeUrl, { onLog: opts.onLog }).catch(() => NO_PAGE);
+  if (page.stats) {
+    entry.data = {
+      ...entry.data,
+      stats: page.stats,
+      photos: entry.data.photos.length > 0 ? entry.data.photos : page.photos,
+      facts: entry.data.facts ?? page.facts ?? null,
+    };
+  }
   return entry.data;
 }
 
 async function fetchPlace(ref: PlaceRef, key: string, opts: LoadPlaceOptions): Promise<PlaceData> {
   const result = await fetchPlaceReviews(ref, { ...SAMPLE, hl: opts.hl, onLog: opts.onLog });
-  const stats = result.reviews.length > 0
-    ? await fetchPlaceStats(result.placeUrl, { onLog: opts.onLog }).catch(() => null)
-    : null;
+  const page = result.reviews.length > 0
+    ? await fetchPlacePage(result.placeUrl, { onLog: opts.onLog }).catch(() => NO_PAGE)
+    : NO_PAGE;
   const data: PlaceData = {
     placeId: ref.placeId,
     place: result.place,
     placeUrl: result.placeUrl,
     reviews: result.reviews,
-    stats,
+    stats: page.stats,
+    photos: page.photos,
+    facts: page.facts ?? null,
     fetchedAt: Date.now(),
   };
   if (data.reviews.length > 0) store(key, data);

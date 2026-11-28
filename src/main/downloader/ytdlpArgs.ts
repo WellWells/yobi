@@ -8,6 +8,9 @@
 export const PROGRESS_PREFIX = '[ytdl]';
 const POSTPROCESS_TAG = 'pp';
 
+/** Fragments in flight at once, the same as Yobi's own segment downloads (`segmentFetch.ts`). */
+export const YTDLP_CONCURRENT_FRAGMENTS = 4;
+
 /** Config files and plugins next to yt-dlp or in the user's folders could add any option. */
 export const YTDLP_SAFETY_ARGS: readonly string[] = ['--ignore-config', '--no-plugin-dirs'];
 
@@ -83,6 +86,10 @@ export function ytdlpDownloadArgs(input: YtdlpDownloadArgsInput): string[] {
     '--no-playlist',
     '--no-mtime',
     '--no-part',
+    // A fragmented format (HLS, DASH) fetches this many fragments at once instead of one after
+    // another; a format of one file is not changed by it.
+    '--concurrent-fragments',
+    String(YTDLP_CONCURRENT_FRAGMENTS),
     // `--print` implies --quiet, which hides progress unless asked for.
     '--progress',
     '--newline',

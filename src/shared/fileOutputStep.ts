@@ -1,4 +1,5 @@
 import type { CaptureFormat, SkillType } from './types';
+import { parseStickerInput } from './stickerStore';
 import { isShareLinkFormat } from './shareFormat';
 
 export function isCaptureFormat(value: string | undefined): value is CaptureFormat {
@@ -20,6 +21,8 @@ export function isFileOutputStep(type: SkillType, config: Record<string, string>
   if (type === 'file_download') return true;
   if (type === 'youtube_download') return true;
   if (type === 'x_media') return true;
+  // Only the zip is a file: the menu and the sticker set answer with text.
+  if (type === 'sticker_store') return parseStickerInput(config.input ?? '')?.pick === 'zip';
   if (type === 'llm') return parseLlmExportFormats(config.exportFormat).length > 0;
   return false;
 }

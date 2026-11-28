@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { openStoreWithRecovery } from './configStore';
 import { repairStoredShape } from './configShapeRepair';
-import { PROVIDER_URLS, SOCKET_BOT_PLATFORMS, SOCKET_BOT_SECRET_FIELDS, byokIdFromUrl, byokGroupIdFromUrl, hasSocketBotSecrets, isSocketBotPlatform } from '../shared/types';
+import { ANALYSIS_TARGET_FIELDS, PROVIDER_URLS, SOCKET_BOT_PLATFORMS, SOCKET_BOT_SECRET_FIELDS, byokIdFromUrl, byokGroupIdFromUrl, hasSocketBotSecrets, isSocketBotPlatform } from '../shared/types';
 import type { HiddenSources, SecretFailure, SecretScope, SocketBotPlatform } from '../shared/types';
 import { defaultStored } from './configTypes';
 import type {
@@ -725,6 +725,9 @@ async function importConfigFromJson(raw: unknown): Promise<Config | null> {
   // Never from the backup, present or not: its paths are another computer's (or another install's),
   // and a file someone hands over must not decide what runs without asking.
   normalized.agentTrustedCommands = config.agentTrustedCommands;
+  // Never from the backup either: the sign-in lives in a browser profile folder on this computer,
+  // which a backup does not carry, and the browser path is this computer's.
+  normalized.netflixBrowser = config.netflixBrowser;
   const importedByokId = byokIdFromUrl(normalized.targetUrl);
   const importedGroupId = byokGroupIdFromUrl(normalized.targetUrl);
   if (importedByokId && !normalized.byokInstances.some((instance) => instance.id === importedByokId)) {
@@ -732,7 +735,7 @@ async function importConfigFromJson(raw: unknown): Promise<Config | null> {
   } else if (importedGroupId && !normalized.byokGroups.some((group) => group.id === importedGroupId)) {
     normalized.targetUrl = PROVIDER_URLS.gemini;
   }
-  for (const key of ['mapsTargetUrl', 'articleTargetUrl'] as const) {
+  for (const key of ANALYSIS_TARGET_FIELDS) {
     const target = normalized.linkAnalysis[key];
     const instanceId = byokIdFromUrl(target);
     const groupId = byokGroupIdFromUrl(target);

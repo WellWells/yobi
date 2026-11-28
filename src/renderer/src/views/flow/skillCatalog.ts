@@ -81,6 +81,7 @@ export const SKILL_CATALOG: SkillCategory[] = [
     { type: 'file_list',  keywords: ['list', 'dir', 'directory', 'folder', 'files', '列出', '目錄', '清單', '資料夾'] },
     { type: 'file_delete', keywords: ['delete', 'remove', 'rm', 'file', 'cleanup', 'temp', '刪除', '移除', '檔案', '清理', '暫存'] },
     { type: 'file_download', keywords: ['download', 'fetch', 'save', 'url', 'binary', 'file', '下載', '抓檔', '存檔', '檔案'] },
+    { type: 'sticker_store', keywords: ['line', 'kakao', 'sticker', 'stickers', 'emoticon', 'telegram', 'zip', 'apng', 'webp', 'emoji', '貼圖', '贴图', '貼圖包', '表情'] },
     { type: 'youtube_download', keywords: ['youtube', 'yt', 'download', 'video', 'mp4', 'mp3', 'ytdl', 'yt-dlp', '影片', '下載', '畫質', '音訊'] },
     { type: 'comment', keywords: ['note', '備註', '註解'] },
   ] },

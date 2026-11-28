@@ -13,6 +13,7 @@ import type { TurnPostCard } from '../../shared/postCard';
 import { appendConversationTurn } from './conversationStore';
 
 export interface CommandResult {
+  displayText?: string;
   conversationPath?: string | undefined;
   markdownOptions: MarkdownOptions;
   prompt: string;
@@ -58,6 +59,7 @@ export function turnMetaFor(args: CommandResult): TurnMeta {
     .filter((b) => b.l && b.i);
   return {
     p: args.providerLabel,
+    ...(args.displayText ? { lyrics: args.displayText } : {}),
     t: new Date().toISOString(),
     ...(args.startedAt !== undefined ? { d: Math.max(0, Date.now() - args.startedAt) } : {}),
     ...(args.command ? { c: args.command } : {}),

@@ -87,6 +87,7 @@ async function withFetchHeaders(post: XPost, url: string): Promise<void> {
 
 async function readComments(id: string, link: string, signal: AbortSignal | undefined): Promise<XPost[]> {
   const out: XPost[] = [];
+  const seen = new Set<string>();
   let cursor = 0;
   for (let pageIndex = 0; pageIndex < MAX_COMMENT_PAGES && out.length < MAX_COMMENTS; pageIndex++) {
     const url = `${ORIGIN}/api/comment/list/?aid=1988&aweme_id=${id}&count=20&cursor=${cursor}`;
@@ -104,7 +105,13 @@ async function readComments(id: string, link: string, signal: AbortSignal | unde
       break;
     }
     const page = readTikTokComments(body, link);
-    out.push(...page.comments);
+    // The list's order changes per request, so the next cursor's page often repeats comments from
+    // the one before: each comment is kept once.
+    for (const comment of page.comments) {
+      if (seen.has(comment.id)) continue;
+      seen.add(comment.id);
+      out.push(comment);
+    }
     if (page.next === null) break;
     cursor = page.next;
   }

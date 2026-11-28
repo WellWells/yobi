@@ -1,8 +1,10 @@
 import * as path from 'node:path';
 
 import { isLineError, LineError } from './errors';
-import { NATIVE_CORE_UNAVAILABLE, NATIVE_CORE_UNAVAILABLE_TEXT, NATIVE_CORE_VERSION } from './nativeContract';
+import { isTimelineWrite, NATIVE_CORE_UNAVAILABLE, NATIVE_CORE_UNAVAILABLE_TEXT, NATIVE_CORE_VERSION } from './nativeContract';
 import type {
+  NativeTimelineReply,
+  NativeTimelineRequest,
   NativeActionRequest,
   NativeActionResult,
   NativeDownloadRequest,
@@ -29,6 +31,8 @@ interface NativeCore {
   sendKeys(reqJson: string): Promise<string>;
   squareFetch(reqJson: string): Promise<string>;
   action(reqJson: string): Promise<string>;
+  /** One op on a group's notes or albums: one page, one item or one write. */
+  timeline(reqJson: string): Promise<string>;
 }
 
 type AsyncFn = { async: (...args: unknown[]) => void } & ((...args: unknown[]) => unknown);
@@ -89,6 +93,7 @@ export async function loadNativeCore(explicitPath?: string): Promise<NativeCore>
     const keysFn = lib.func('void* line_send_keys(const char*)') as unknown as AsyncFn;
     const squareFn = lib.func('void* line_square_fetch(const char*)') as unknown as AsyncFn;
     const actionFn = lib.func('void* line_action(const char*)') as unknown as AsyncFn;
+    const timelineFn = lib.func('void* line_timeline(const char*)') as unknown as AsyncFn;
 
     // Post-load failures on the send paths are SEND_FAILED, distinct from a missing/broken DLL.
     const sendFailed = (why: string): LineError => new LineError('SEND_FAILED', `Native send call failed: ${why}`);
@@ -113,6 +118,7 @@ export async function loadNativeCore(explicitPath?: string): Promise<NativeCore>
       sendKeys: (j) => callAsync(keysFn, j, unavailable),
       squareFetch: (j) => callAsync(squareFn, j, unavailable),
       action: (j) => callAsync(actionFn, j),
+      timeline: (j) => callAsync(timelineFn, j),
     };
   } catch (err) {
     if (err instanceof LineError) throw err;
@@ -167,6 +173,39 @@ export async function nativeSquareFetch(req: NativeSquareRequest): Promise<Nativ
 /** One react, remove_reaction or unsend. */
 export async function nativeAction(req: NativeActionRequest): Promise<NativeActionResult> {
   return parseReply(await (await core()).action(JSON.stringify(req)), 'action');
+}
+
+/**
+ * Reads a line_timeline reply. A write that is not a dry run may have reached LINE by the time a
+ * reply comes back, so a bad one is SEND_UNCERTAIN there, never "nothing was sent"; either way it
+ * is named by length only, since a reply holds note text.
+ */
+export function parseTimelineReply(raw: string, op: string, write: boolean): NativeTimelineReply {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed as NativeTimelineReply;
+  } catch {
+    // fall through to the error below
+  }
+  const why = `native ${op} returned malformed output (${raw.length} bytes, redacted)`;
+  throw write ? new LineError('SEND_UNCERTAIN', `the outcome is unknown: ${why}`) : unavailable(why);
+}
+
+/**
+ * One op on a group's notes or albums. A load failure means nothing was sent and is thrown as it
+ * is; once a write that is not a dry run has been handed to the core, any failure is SEND_UNCERTAIN.
+ */
+export async function nativeTimeline(req: NativeTimelineRequest): Promise<NativeTimelineReply> {
+  const loaded = await core();
+  const write = isTimelineWrite(req.op) && req.params.dryRun !== true;
+  let raw: string;
+  try {
+    raw = await loaded.timeline(JSON.stringify(req));
+  } catch (err) {
+    if (!write) throw err;
+    throw new LineError('SEND_UNCERTAIN', `the outcome is unknown: native ${req.op} call failed (${err instanceof Error ? err.message : String(err)})`);
+  }
+  return parseTimelineReply(raw, req.op, write);
 }
 
 function parseResult(raw: string): NativeSendResult {

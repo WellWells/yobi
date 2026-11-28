@@ -25,7 +25,7 @@ const WHOLE_PAGE_NOTE = 'Not an article: this is all the text on the page, menus
 export const PAGE_TOOLS: Tool[] = [
   {
     name: 'page_read',
-    description: 'Text of a public web page by its link; use it, not browser, when you have the link. Reads articles, blogs, documentation, forum threads with their replies, posts on X, Threads, Instagram, Facebook, TikTok, PTT, Dcard, Reddit and Weibo, and news.google.com links. Reads signed out, so pages behind a sign-in or a paywall stay shut. Returns the title, site, author, date and text. With `next_start` in the result there is more: call again with `start` set to it. A Google News link is followed to the article itself, and `url` in the result is the real address to cite.',
+    description: 'Text of a public web page by its link; use it, not browser, when you have the link. Reads articles, blogs, documentation, forum threads with their replies, posts on social sites (X, Threads, Facebook, Reddit, Bluesky, PTT, Zhihu and many more), PDF links, and news.google.com links. Reads signed out, so pages behind a sign-in or a paywall stay shut. Returns the title, site, author, date and text. With `next_start` in the result there is more: call again with `start` set to it. A Google News link is followed to the article itself, and `url` in the result is the real address to cite.',
     inputSchema: {
       type: 'object',
       properties: {

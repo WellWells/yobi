@@ -6,6 +6,7 @@ import { sectionRowKey } from '../../utils/timeGroups';
 import { isMenuKey, walkTarget } from '../../components/sidebar/sidebarKeyNav';
 import type { MenuAnchor } from '../../components/RowMoreButton';
 import { menuAnchorUnderRow } from '../../utils/rowSwipe';
+import { isComposingKey } from '../../utils/imeKeys';
 
 /** A flow row's key in the flow tree (section and folder rows use the chat list's keys). */
 export function flowRowKey(flowId: string): string {
@@ -44,7 +45,7 @@ function keyOfFocused(refs: ReadonlyMap<string, HTMLElement>): string | null {
  * Space first and mark the event handled).
  */
 export function handleFlowTreeKey(e: React.KeyboardEvent<HTMLElement>, deps: FlowTreeKeyDeps): void {
-  if (e.defaultPrevented || deps.dragging || e.nativeEvent.isComposing) return;
+  if (e.defaultPrevented || deps.dragging || isComposingKey(e.nativeEvent)) return;
   const key = keyOfFocused(deps.refs);
   if (key === null) return;
   const order = flowTreeKeys(deps.rows);

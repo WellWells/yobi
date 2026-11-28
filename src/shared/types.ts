@@ -3,7 +3,8 @@ import { SHARE_EXPIRE_VALUES } from './shareExpire';
 import { CAPTURE_PALETTES, captureBackgroundStyleOf } from './capturePalettes';
 import type { CaptureBackgroundStyle } from './capturePalettes';
 import { SITE_CONNECTOR_ROWS, bySite } from './siteConnectors';
-import type { SiteConnectorSite } from './siteConnectors';
+import type { BrowserSignInIssue, SiteConnectorSite } from './siteConnectors';
+import type { StoryStyle } from './storyPrompts';
 import type { ShareExpire, ShareExpireCache } from './shareExpire';
 import type { MapPlaceRef, TurnMeta, TurnShell } from './conversationDoc';
 import type { TokenUsage } from './tokenEstimate';
@@ -52,10 +53,37 @@ export const SITE_ACCOUNT_LABELS: Record<SiteAccount, string> = {
   ...bySite((row) => row.label),
 };
 
+/** Something the person has to do before a site signed in to in their own browser (Netflix) can be read. */
+export type SiteAccountIssue = BrowserSignInIssue;
+
 export interface SiteAccountStatus {
   site: SiteAccount;
   loggedIn: boolean;
+  /** Netflix: the name of the profile Yobi reads with. */
+  profileName?: string;
+  issue?: SiteAccountIssue;
 }
+
+/** A browser the Netflix card's menu offers. `value` is what is stored: `id:<catalog id>` or `path:<file>`. */
+export interface NetflixBrowserOption {
+  value: string;
+  label: string;
+  /** A data URL of the program's icon, or '' when the system gave none. */
+  icon: string;
+  /** Whether it plays Netflix: 'opt-in' = after switching Widevine on in it (Brave), 'no' = never (Chromium). */
+  drm: 'yes' | 'opt-in' | 'no';
+  custom: boolean;
+}
+
+export interface NetflixBrowserList {
+  browsers: NetflixBrowserOption[];
+  /** The option in use ('' when none was found). */
+  selected: string;
+}
+
+export type NetflixBrowserPick =
+  | { ok: true; value: string }
+  | { ok: false; reason: 'cancelled' | 'notChromium' };
 
 export const LOGIN_REQUIRED_PROVIDERS = ['claude', 'chatgpt', 'deepseek'] as const;
 export type LoginRequiredProvider = (typeof LOGIN_REQUIRED_PROVIDERS)[number];
@@ -224,6 +252,33 @@ export function byokTypeTakesImages(type: ByokProviderType): boolean {
   return BYOK_IMAGE_PROVIDER_TYPES.has(type);
 }
 
+/** How many requests one key may have in flight at once (Settings › AI models › key). */
+export const BYOK_CONCURRENCY_MIN = 1;
+export const BYOK_CONCURRENCY_MAX = 8;
+
+/**
+ * Presets with no free tier: every key is billed, and their lowest paid tier allows thousands of
+ * requests a minute, so a key starts with a few at once. Free-tier presets (Gemini, Groq,
+ * OpenRouter's free models…) allow a handful a minute and start at one.
+ */
+const BYOK_PAID_ONLY_PROVIDER_TYPES: ReadonlySet<ByokProviderType> = new Set(['openai', 'anthropic']);
+
+export function defaultByokConcurrency(type: ByokProviderType): number {
+  return BYOK_PAID_ONLY_PROVIDER_TYPES.has(type) ? 3 : 1;
+}
+
+/** A stored or typed count, or null when it is not a whole number in range. */
+export function clampByokConcurrency(raw: unknown): number | null {
+  const value = typeof raw === 'string' && raw.trim() ? Number(raw) : raw;
+  if (typeof value !== 'number' || !Number.isInteger(value)) return null;
+  return Math.min(BYOK_CONCURRENCY_MAX, Math.max(BYOK_CONCURRENCY_MIN, value));
+}
+
+/** A key's count: what the user set, else its preset's default. */
+export function resolveByokConcurrency(stored: unknown, type: ByokProviderType): number {
+  return clampByokConcurrency(stored) ?? defaultByokConcurrency(type);
+}
+
 /** The labels of those presets, for the text that says which keys take pictures. */
 export const BYOK_IMAGE_PROVIDER_LABELS = BYOK_PROVIDER_TYPES
   .filter(byokTypeTakesImages)
@@ -302,6 +357,8 @@ export interface ByokInstanceSnapshot {
   model: string;
   hasKey: boolean;
   keyPreview: string;
+  /** Requests it may have in flight at once (`resolveByokConcurrency`). */
+  concurrency: number;
 }
 
 export interface ByokGroup {
@@ -334,6 +391,8 @@ export interface ByokInstanceSaveRequest {
   baseUrl: string;
   model: string;
   apiKey: string;
+  /** Absent keeps what is saved. */
+  concurrency?: number;
 }
 
 export interface ByokConnectionProbe {
@@ -552,6 +611,10 @@ export const IPC = {
   GET_SITE_ACCOUNT_STATUSES: 'site-account:get-statuses',
   OPEN_SITE_ACCOUNT_LOGIN: 'site-account:open-login',
   SITE_ACCOUNT_LOGOUT: 'site-account:logout',
+  NETFLIX_BROWSERS_LIST: 'netflix-browser:list',
+  NETFLIX_BROWSER_SET: 'netflix-browser:set',
+  NETFLIX_BROWSER_PICK: 'netflix-browser:pick',
+  NETFLIX_SWITCH_PROFILE: 'netflix-browser:switch-profile',
   PROVIDER_CLEAR_DATA: 'provider:clear-data',
   UPDATE_CHECK: 'update:check',
   UPDATE_INSTALL: 'update:install',
@@ -741,7 +804,7 @@ export const IPC = {
   SOCKET_BOT_GENERATE_PAIRING_CODE: 'socket-bot:generate-pairing-code',
   SOCKET_BOT_REVOKE_PAIRING_CODE: 'socket-bot:revoke-pairing-code',
   SOCKET_BOT_UNPAIR_USER: 'socket-bot:unpair-user',
-  SOCKET_BOT_RECONNECT: 'socket-bot:reconnect',
+  BOT_RECONNECT: 'bot:reconnect',
   GET_EMAIL_SETTINGS: 'email:get-settings',
   UPDATE_EMAIL_CREDENTIALS: 'email:update-credentials',
   REMOVE_MAIL_ACCOUNT: 'email:remove-account',
@@ -766,6 +829,8 @@ export const IPC = {
   PROMPT_AUTHOR_CANCEL: 'prompt-author:cancel',
   GET_YOUTUBE_PROMPT: 'youtube:get-prompt',
   UPDATE_YOUTUBE_PROMPT: 'youtube:update-prompt',
+  GET_STORY_STYLE: 'story-style:get',
+  UPDATE_STORY_STYLE: 'story-style:update',
   GET_RESPONSE_TIMEOUT: 'response:get-timeout',
   UPDATE_RESPONSE_TIMEOUT: 'response:update-timeout',
   GET_APP_VERSION: 'app:get-version',
@@ -794,6 +859,7 @@ export const IPC = {
   // "always allow"); Settings can read and remove, never add.
   AGENT_TRUSTED_COMMANDS_LIST: 'agent-trusted-commands:list',
   AGENT_TRUSTED_COMMANDS_REMOVE: 'agent-trusted-commands:remove',
+  AGENT_TRUSTED_COMMANDS_CLEAR: 'agent-trusted-commands:clear',
   AGENT_TRUSTED_COMMANDS_CHANGED: 'agent-trusted-commands:changed',
   // Agent Skills (SKILL.md folders the `/agent` loop can load).
   SKILLS_LIST: 'skills:list',
@@ -867,6 +933,7 @@ export const IPC = {
   MCP_CONNECT_SERVER: 'mcp:connect-server',
   MCP_DISCONNECT_SERVER: 'mcp:disconnect-server',
   MCP_SET_BUILTIN_ENABLED: 'mcp:set-builtin-enabled',
+  MCP_ASK_BEFORE_WRITES: 'mcp:ask-before-writes',
   MCP_SERVER_STATUS: 'mcp:server-status',
   /** The tools of one connector, for the flow editor's `mcp` step (connects it without a sign-in). */
   MCP_FLOW_TOOLS: 'mcp:flow-tools',
@@ -907,6 +974,7 @@ export const IPC = {
   UPDATE_QUICK_EXPORT: 'capture:update-quick-export',
   OPEN_CONFIG_DIR: 'config:open-dir',
   OPEN_LOG_DIR: 'log:open-dir',
+  LOG_HISTORY: 'log:history',
   BACKUP_CATEGORIES: 'backup:categories',
   BACKUP_EXPORT: 'backup:export',
   BACKUP_INSPECT: 'backup:inspect',
@@ -979,6 +1047,10 @@ export const IPC = {
   RSS_DISCOVER_FEED: 'rss:discover-feed',
   RSS_PREVIEW_FEED: 'rss:preview-feed',
   RSS_CANCEL_PREVIEW: 'rss:cancel-preview',
+  RSS_ANALYZE_KINDS: 'rss:analyze-kinds',
+  RSS_TRY_SKIP: 'rss:try-skip',
+  RSS_CANCEL_SKIP_SETUP: 'rss:cancel-skip-setup',
+  RSS_SKIPPED_LIST: 'rss:skipped-list',
   SCRAPER_HAS_CHECKPOINT: 'scraper:has-checkpoint',
   SCRAPER_CLEAR_CHECKPOINT: 'scraper:clear-checkpoint',
   SCRAPER_PICK_SELECTOR: 'scraper:pick-selector',
@@ -1433,7 +1505,10 @@ export interface UpdateAvailablePayload {
 
 export type UpdateSource = 'store' | 'github';
 
-export type TelegramRuntimeStatus = 'idle' | 'starting' | 'running' | 'stopping' | 'error';
+/** `reconnecting` = it could not connect and is trying again on its own; `error` waits for the user. */
+export type BotRuntimeStatus = 'idle' | 'starting' | 'running' | 'reconnecting' | 'error';
+
+export type TelegramRuntimeStatus = BotRuntimeStatus | 'stopping';
 
 /** A pending pairing code; Telegram and LINE share this one shape (`src/main/pairingCodes.ts`). */
 export interface PendingPairingCode {
@@ -1605,7 +1680,7 @@ export interface TelegramSettingsSnapshot {
   contacts: BotContact[];
 }
 
-export type LineRuntimeStatus = 'idle' | 'starting' | 'running' | 'error';
+export type LineRuntimeStatus = BotRuntimeStatus;
 
 export interface LineAccountInfo {
   basicId: string;
@@ -1737,7 +1812,7 @@ export function hasSocketBotSecrets(platform: SocketBotPlatform): platform is Se
   return SOCKET_BOT_SECRET_FIELDS[platform].length > 0;
 }
 
-export type SocketBotRuntimeStatus = 'idle' | 'starting' | 'running' | 'error';
+export type SocketBotRuntimeStatus = BotRuntimeStatus;
 
 export interface SocketBotAccountInfo {
   /** The bot's own user id. */
@@ -1863,6 +1938,8 @@ export interface Task {
   external?: boolean;
   /** The Maps place whose reviews this prompt carries; the conversation remembers it for replayed follow-ups. */
   mapPlace?: MapPlaceRef;
+  /** A bare Maps link's place photos (addresses without a size suffix), fetched while the model answers and shown with it. */
+  placePhotos?: string[];
   /** Clipboard digest taken right after a hotkey capture; the answer goes back on the clipboard only while it still matches. */
   clipboardFingerprint?: string;
   /** The app picked the provider for what only it can do (Gemini watching a video link): never switched to another. */
@@ -2456,7 +2533,7 @@ export interface ZipExportResult {
   error?: string;
 }
 
-export type SkillType = 'shell' | 'run' | 'js' | 'browser' | 'browser_open' | 'browser_js' | 'browser_close' | 'llm' | 'clipboard' | 'delay' | 'notify' | 'capture' | 'share' | 'bot' | 'rss' | 'stop' | 'comment' | 'scraper' | 'search' | 'research' | 'gmap_reviews' | 'line_read' | 'telegram_read' | 'mcp' | 'loop' | 'end_loop' | 'if' | 'end_if' | 'on_change' | 'sysinfo' | 'http' | 'youtube' | 'youtube_subs' | 'youtube_info' | 'youtube_download' | 'x_posts' | 'x_thread' | 'x_trends' | 'x_media' | 'ptt_board' | 'power' | 'restart_app' | 'file_write' | 'file_read' | 'file_list' | 'file_delete' | 'file_download' | 'email_send' | 'text' | 'translate' | 'stock' | 'forex' | 'weather' | 'air_quality' | 'calendar' | 'mail_fetch' | 'almanac' | 'tw_invoice' | 'app_store' | 'price_search' | 'random' | 'break' | 'continue';
+export type SkillType = 'shell' | 'run' | 'js' | 'browser' | 'browser_open' | 'browser_js' | 'browser_close' | 'llm' | 'clipboard' | 'delay' | 'notify' | 'capture' | 'share' | 'bot' | 'rss' | 'stop' | 'comment' | 'scraper' | 'search' | 'research' | 'gmap_reviews' | 'line_read' | 'telegram_read' | 'mcp' | 'loop' | 'end_loop' | 'if' | 'end_if' | 'on_change' | 'sysinfo' | 'http' | 'youtube' | 'youtube_subs' | 'youtube_info' | 'youtube_download' | 'sticker_store' | 'x_posts' | 'x_thread' | 'x_trends' | 'x_media' | 'ptt_board' | 'power' | 'restart_app' | 'file_write' | 'file_read' | 'file_list' | 'file_delete' | 'file_download' | 'email_send' | 'text' | 'translate' | 'stock' | 'forex' | 'weather' | 'air_quality' | 'calendar' | 'mail_fetch' | 'almanac' | 'tw_invoice' | 'app_store' | 'price_search' | 'random' | 'break' | 'continue';
 
 export interface SkillInstance {
   id: string;
@@ -2468,12 +2545,24 @@ export interface SkillInstance {
   color?: FlowStepColor;
 }
 
-export const TRIGGER_TYPES = ['hotkey', 'cron', 'manual', 'bot', 'chat', 'system', 'file'] as const;
+export const TRIGGER_TYPES = ['hotkey', 'cron', 'manual', 'bot', 'chat', 'system', 'file', 'message'] as const;
 export type TriggerType = typeof TRIGGER_TYPES[number];
 
-/** What the computer did: Yobi started (as at sign-in), woke from sleep, or the screen was unlocked or locked. */
-export const SYSTEM_EVENTS = ['startup', 'resume', 'unlock', 'lock'] as const;
+/**
+ * Where a message trigger hears messages: LINE on this computer (read through the LINE connector)
+ * or the Telegram groups the user's bot is in.
+ */
+export type MessageSourcePlatform = 'lineSelf' | 'telegram';
+export const MESSAGE_SOURCE_PLATFORMS: readonly MessageSourcePlatform[] = ['lineSelf', 'telegram'] as const;
+
+/**
+ * What a system trigger waits for. `signin` is the user getting into the computer either way: a
+ * fresh sign-in (which starts Yobi through "Launch at startup") or unlocking the screen.
+ */
+export const SYSTEM_EVENTS = ['signin', 'startup', 'resume', 'unlock', 'lock'] as const;
 export type SystemEvent = typeof SYSTEM_EVENTS[number];
+/** What actually happens: Yobi started, the computer woke, or the screen was unlocked or locked. */
+export type SystemOccurrence = Exclude<SystemEvent, 'signin'>;
 
 export type BotPlatform = 'telegram' | 'line' | SocketBotPlatform;
 export const BOT_PLATFORMS: readonly BotPlatform[] = ['telegram', 'line', ...SOCKET_BOT_PLATFORMS] as const;
@@ -2553,6 +2642,12 @@ export interface TriggerConfig {
   watchPattern?: string;
   /** file: also watch the folders inside it. */
   watchSubfolders?: boolean;
+  /** message: the app whose chats are heard. */
+  messagePlatform?: MessageSourcePlatform;
+  /** message: the chats heard, by id (picked in the editor) or by name (written by hand or by the AI build). */
+  messageChats?: string[];
+  /** message: only messages holding one of these words (comma separated); blank = every message. */
+  messageKeyword?: string;
 }
 
 export interface SchedulePreview {
@@ -2644,6 +2739,8 @@ export interface FlowExecutionLog {
 }
 
 export interface FlowExecutionResult {
+  /** Plain text for the asking chat only, separate from step outputs and replay. */
+  displayText?: string;
   flowId: string;
   success: boolean;
   outputs: Record<string, string>;
@@ -2697,6 +2794,12 @@ export interface FlowButton {
    * `buttonImages` (`formatButtonImages`); never part of the `label | input` text.
    */
   image?: string;
+  /**
+   * An https address the button opens instead of running the flow again (a Telegram sticker set
+   * already made: its "add" link). Rides beside `buttons` in a step's `buttonLinks`
+   * (`formatButtonLinks`); only a Telegram bot step reads it, anywhere else the button runs its input.
+   */
+  url?: string;
   /**
    * Begins a new group of buttons: a blank line before it in `buttons`. A bot chat lays each
    * group out on rows of its own (`flowButtonRows`); the desktop chat ignores it.
@@ -2891,6 +2994,8 @@ export interface BotPageForward {
 }
 
 export interface AgentRunState {
+  /** Words awaiting delivery across a clarification, separate from model-visible turns and evidence. */
+  pendingLyrics?: string[];
   runId: string;
   goal: string;
   providerUrl: string;
@@ -2909,6 +3014,12 @@ export interface AgentRunState {
   chatRecap?: true;
   /** The page the request is about, persisted so an answered question does not read it again. */
   linkedPage?: AgentLinkedPage;
+  /**
+   * Bot runs: connectors the request names that the asker may not use in this chat, by display
+   * name (`withheldBotConnectors`). The prompt says so, so the model neither hunts for another way
+   * in nor blames a missing command.
+   */
+  withheldConnectors?: string[];
   /**
    * Working copies of the attached Office files in the output folder (`officeWorkingCopies`), by
    * the names the agent's tools read; made once, so a resume edits the same copies.
@@ -3269,6 +3380,8 @@ export type AgentConfirmRequestData =
     rows?: AgentConfirmRow[];
     /** Present when "always allow" can cover the command: the programs and actions it would cover. */
     alwaysFor?: string[];
+    /** The action that keeps "always allow" off a command the check could otherwise vouch for (`rm`, `send`). */
+    oneTimeAction?: string;
   };
 
 export interface AgentConfirmRow {
@@ -3279,7 +3392,12 @@ export interface AgentConfirmRow {
   vars?: Record<string, string>;
 }
 
-export type AgentConfirmPayload = AgentConfirmRequestData & { id: string };
+/**
+ * `runId` is the `/agent` run asking, so the chat can put the request inside that run's turn and
+ * mark its conversation in the sidebar; without one (or with no turn of it on screen) the renderer
+ * falls back to the modal.
+ */
+export type AgentConfirmPayload = AgentConfirmRequestData & { id: string; runId?: string };
 
 /**
  * `approveAlways` means different things per kind and deliberately so: for `mcp` it lets that
@@ -3305,6 +3423,37 @@ export interface LinkAnalysisPreferences {
   articleTargetUrl: string;
   /** Empty uses the built-in Google Maps report. */
   mapsPrompt: string;
+  /** A bare Maps place link gets the place's photos first, then the report. */
+  mapsPhotos: boolean;
+  /** How many of them, 1 to `MAPS_PHOTO_COUNT_MAX`. */
+  mapsPhotoCount: number;
+  /** The original uploads; otherwise a copy whose longer side is `MAPS_PHOTO_STANDARD_SIDE`. */
+  mapsPhotosHd: boolean;
+  /**
+   * The model that looks at a LINE or Kakao pack and names each sticker's emoji for Telegram.
+   * Empty follows the bot's default, or the current desktop model, as the other two do.
+   */
+  stickerEmojiTargetUrl: string;
+}
+
+/** The analysis models in `LinkAnalysisPreferences`, each a model URL; empty follows the caller. */
+export const ANALYSIS_TARGET_FIELDS = ['mapsTargetUrl', 'articleTargetUrl', 'stickerEmojiTargetUrl'] as const;
+
+/** Telegram's album limit, and as many as a chat turn shows of one place. */
+export const MAPS_PHOTO_COUNT_MAX = 10;
+/** The longer side, in pixels, of a place photo when high quality is off. */
+export const MAPS_PHOTO_STANDARD_SIDE = 1_600;
+
+export const DEFAULT_LINK_ANALYSIS: LinkAnalysisPreferences = {
+  mapsTargetUrl: '', articleTargetUrl: '', stickerEmojiTargetUrl: '', mapsPrompt: '',
+  mapsPhotos: true, mapsPhotoCount: MAPS_PHOTO_COUNT_MAX, mapsPhotosHd: false,
+};
+
+/** A photo count the setting allows; anything else is the default. */
+export function normalizeMapsPhotoCount(raw: unknown): number {
+  return typeof raw === 'number' && Number.isInteger(raw) && raw >= 1 && raw <= MAPS_PHOTO_COUNT_MAX
+    ? raw
+    : DEFAULT_LINK_ANALYSIS.mapsPhotoCount;
 }
 
 export interface SettingsSnapshot {
@@ -3322,6 +3471,7 @@ export interface SettingsSnapshot {
   promptPreferences: PromptPreferences;
   linkAnalysis: LinkAnalysisPreferences;
   youtubePrompt: string;
+  storyStyle: StoryStyle;
   responseTimeout: number;
   closeToTray: boolean;
   launchAtStartup: boolean;

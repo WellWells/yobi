@@ -10,6 +10,7 @@ import type {
 } from '../../shared/types';
 import { compactPreview } from '../../shared/textBudget';
 import { withPromptLanguage } from '../../shared/promptLanguage';
+import { normalizeStoryStyle, storyPrompt } from '../../shared/storyPrompts';
 import { BOT_RUN_KEY, INTERACTIVE_RUN_KEY, SIGNED_IN_RUN_KEY, executeFlow } from './executor';
 import { signInUseForRun } from '../botPermissions/signedInReads';
 import { closeRunPages } from './skills/browserPages';
@@ -66,8 +67,13 @@ export function builtinBuildContext(): BuiltinBuildContext {
   return {
     t: (key, vars) => t(strings, key, vars),
     locale: config.locale,
-    // The summary uses the YouTube template from Settings, the app language's built-in one when empty.
-    summaryTemplate: () => withPromptLanguage(config.youtubePrompt.trim() || strings['youtube.prompt.default'] || '', config.locale),
+    // The summary uses the YouTube template from Settings, the app language's built-in one when
+    // empty; a film or an episode uses the story style chosen there, unless that is "video".
+    summaryTemplate: (story) => {
+      const style = normalizeStoryStyle(config.storyStyle);
+      const template = story && style !== 'video' ? storyPrompt(style) : config.youtubePrompt.trim() || strings['youtube.prompt.default'] || '';
+      return withPromptLanguage(template, config.locale);
+    },
   };
 }
 
@@ -108,6 +114,7 @@ export class FlowManager {
   private triggers = new FlowTriggerRegistry((flowId, extraContext, fire) => {
     if (fire?.systemEvent && !this.admitSystemFire(flowId, fire.systemEvent)) return;
     if (fire?.file) return this.runForFile(flowId, extraContext, fire);
+    if (fire?.message) return this.runForMessages(flowId, extraContext, fire);
     return this.createQueueExecution(flowId, extraContext, 'ui', fire).result;
   }, (flowIds) => sendToRenderer(IPC.FLOW_WATCH_MISSING, flowIds));
   private queue = new FlowQueue();
@@ -801,16 +808,46 @@ export class FlowManager {
    * (a Run, a schedule, a file run from before the flow was saved) it waits for that run to end
    * rather than failing as "already running", and runs only if the flow still watches a folder.
    */
-  private async runForFile(
+  private runForFile(
     flowId: string,
     extraContext: Record<string, string> | undefined,
     fire: TriggerFire,
   ): Promise<FlowExecutionResult | undefined> {
     const fileName = extraContext?.[FILE_TRIGGER_NAME_VAR] ?? '';
+    return this.runWhenFree(flowId, extraContext, fire, {
+      // The watch itself, not the flow's settings: shutdown stops every watch but leaves the flow
+      // enabled with its file trigger.
+      stillWanted: () => this.triggers.watchesFiles(flowId),
+      waiting: `📂 [Flow] "${fileName}" waits for the run of "${this.flowById(flowId)?.name ?? flowId}" in progress`,
+      dropped: `📂 [Flow] "${fileName}" waited for a flow that stopped watching — not run`,
+    });
+  }
+
+  /** Messages, like a new file, have one chance to run; they run only if the flow still hears its chats. */
+  private runForMessages(
+    flowId: string,
+    extraContext: Record<string, string> | undefined,
+    fire: TriggerFire,
+  ): Promise<FlowExecutionResult | undefined> {
+    const name = this.flowById(flowId)?.name ?? flowId;
+    return this.runWhenFree(flowId, extraContext, fire, {
+      stillWanted: () => this.triggers.hearsMessages(flowId),
+      waiting: `💬 [Flow] messages wait for the run of "${name}" in progress`,
+      dropped: `💬 [Flow] messages waited for "${name}", which stopped listening — not run`,
+    });
+  }
+
+  /** Runs when no run of the flow is in progress, waiting for one that is; skipped if no longer wanted after a wait. */
+  private async runWhenFree(
+    flowId: string,
+    extraContext: Record<string, string> | undefined,
+    fire: TriggerFire,
+    how: { stillWanted: () => boolean; waiting: string; dropped: string },
+  ): Promise<FlowExecutionResult | undefined> {
     let waited = false;
     for (;;) {
       if (this._running.has(flowId)) {
-        if (!waited) sendLog(`📂 [Flow] "${fileName}" waits for the run of "${this.flowById(flowId)?.name ?? flowId}" in progress`);
+        if (!waited) sendLog(how.waiting);
         waited = true;
         await new Promise<void>((resolve) => {
           const list = this._runEndWaiters.get(flowId);
@@ -819,10 +856,8 @@ export class FlowManager {
         });
         continue;
       }
-      // The watch itself, not the flow's settings: shutdown stops every watch but leaves the flow
-      // enabled with its file trigger.
-      if (waited && !this.triggers.watchesFiles(flowId)) {
-        sendLog(`📂 [Flow] "${fileName}" waited for a flow that stopped watching — not run`);
+      if (waited && !how.stillWanted()) {
+        sendLog(how.dropped);
         return undefined;
       }
       const result = await this.createQueueExecution(flowId, extraContext, 'ui', fire).result;

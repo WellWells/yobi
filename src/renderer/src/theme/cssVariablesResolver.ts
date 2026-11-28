@@ -3,7 +3,7 @@ import type { CSSVariablesResolver } from '@mantine/core';
 import { THEME_DEFS, VALID_THEMES, themeDef } from '../../../shared/themes';
 import type { Theme, ThemeColors, ThemeDef } from '../../../shared/themes';
 import { backdropLayers, backdropSurfaces } from './backdrop';
-import { contrastRatio, lerpHex, hexToRgba } from './colorUtils';
+import { contrastRatio, lerpHex, hexToRgba, relativeLuminance } from './colorUtils';
 import { flowStepColorVars } from './flowStepColors';
 
 /** Accent opacity of `--accent-dim`, the fill of selected rows. */
@@ -33,6 +33,8 @@ interface ThemeCssVars {
   '--bg-primary': string;
   '--bg-secondary': string;
   '--bg-tertiary': string;
+  '--bg-popup': string;
+  '--shadow-popup': string;
   '--border': string;
   '--border-control': string;
   '--focus-ring': string;
@@ -61,6 +63,35 @@ function hoverColor(base: ThemeColors, isLight: boolean): string {
   return lerpHex(base.bgElevated, isLight ? '#000000' : '#ffffff', HOVER_SHIFT);
 }
 
+/** How far a floating surface (menu, popover, hover card) stands apart from the page and the panels it opens over. */
+export const POPUP_MIN_CONTRAST = 1.25;
+/** Finer than LIFT_STEPS: a 5% step overshoots a dark menu up to the colour of a hovered row. */
+const POPUP_LIFT_STEPS = 100;
+
+/**
+ * The fill of everything that floats over the app (menus, submenus, popovers, hover cards, combobox
+ * lists): the lightest of the page, panels and cards, moved toward white until it reads apart from
+ * the page and the panels. Dark themes end up at or above the cards, the way Claude's and macOS's
+ * menus sit lighter than what they open over (a shadow alone is lost on a dark page); light themes
+ * land on white and let the border and shadow carry it.
+ */
+export function popupColor(base: ThemeColors): string {
+  const opensOver = [base.bgPrimary, base.bgSurface];
+  const lightest = [...opensOver, base.bgElevated].reduce((a, b) => (relativeLuminance(b) > relativeLuminance(a) ? b : a));
+  for (let step = 0; step <= POPUP_LIFT_STEPS; step += 1) {
+    const candidate = lerpHex(lightest, '#ffffff', step / POPUP_LIFT_STEPS);
+    if (opensOver.every((bg) => contrastRatio(candidate, bg) >= POPUP_MIN_CONTRAST)) return candidate;
+  }
+  return '#ffffff';
+}
+
+/** The shadow under a floating surface: deeper in dark themes, where a soft one does not show. */
+function popupShadow(isLight: boolean): string {
+  return isLight
+    ? '0 10px 28px rgba(0, 0, 0, 0.12), 0 2px 6px rgba(0, 0, 0, 0.06)'
+    : '0 10px 28px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.3)';
+}
+
 /** `color` moved toward `toward` just far enough to reach `min` on every background (`toward` itself if never). */
 export function liftUntil(color: string, toward: string, backgrounds: readonly string[], min: number): string {
   for (let step = 0; step <= LIFT_STEPS; step += 1) {
@@ -72,7 +103,7 @@ export function liftUntil(color: string, toward: string, backgrounds: readonly s
 
 /**
  * The opaque backgrounds a theme's text, controls and focus ring sit on: the page, panels, cards
- * and inputs, and a selected row (`--accent-dim` over the page or a panel). The focus ring adds the
+ * and inputs, menus and other floating surfaces (`popupColor`), and a selected row (`--accent-dim` over the page or a panel). The focus ring adds the
  * hovered row: a keyboard user can focus the row the pointer rests on. Hovered text is not lifted
  * for it: hover is transient and would push muted text in most dark themes to near white.
  * `extra` is what a theme with a drawn backdrop adds (`backdropSurfaces`): the colours the backdrop
@@ -88,6 +119,7 @@ export function themeBackdrops(base: ThemeColors, extra: readonly string[] = [])
     page: base.bgPrimary,
     surface: base.bgSurface,
     elevated: base.bgElevated,
+    popup: popupColor(base),
     selectedRowOnPage: lerpHex(base.bgPrimary, base.accent, ACCENT_DIM_ALPHA),
     selectedRowOnSurface: lerpHex(base.bgSurface, base.accent, ACCENT_DIM_ALPHA),
   };
@@ -158,6 +190,8 @@ function expandTheme(def: ThemeDef): ThemeCssVars {
     '--bg-primary': base.bgPrimary,
     '--bg-secondary': base.bgSurface,
     '--bg-tertiary': base.bgElevated,
+    '--bg-popup': popupColor(base),
+    '--shadow-popup': popupShadow(isLight),
     '--border': base.border,
     '--border-control': liftUntil(base.border, toward, controlBackdrops, NON_TEXT_MIN_CONTRAST),
     '--focus-ring': liftUntil(base.accent, toward, focusBackdrops(base, isLight, extra), NON_TEXT_MIN_CONTRAST),
@@ -248,6 +282,8 @@ export function buildCssVariablesResolver(yobiTheme: Theme): CSSVariablesResolve
     '--bg-primary': colors['--bg-primary'],
     '--bg-secondary': colors['--bg-secondary'],
     '--bg-tertiary': colors['--bg-tertiary'],
+    '--bg-popup': colors['--bg-popup'],
+    '--shadow-popup': colors['--shadow-popup'],
     '--border': colors['--border'],
     '--border-control': colors['--border-control'],
     '--focus-ring': colors['--focus-ring'],

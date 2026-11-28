@@ -32,13 +32,16 @@ function baseLanguage(code: string): string {
 /**
  * The track an .srt is made of: a person's captions in the video's own language, else YouTube's
  * automatic ones (in that language first), else the track YouTube picks itself, else the first.
- * The video's language is the language of YouTube's own pick, or of its automatic track. Null when
- * the video has no captions.
+ * The video's language is the spoken one (`spokenLanguage`) when a track is in it, else the language
+ * of YouTube's own pick, or of its automatic track. YouTube's pick follows the viewer's language: a
+ * Chinese video with English captions, read as en-US, picks English. Null when the video has no
+ * captions.
  */
-export function pickCaptionTrack(tracks: readonly YoutubeCaptionTrack[], defaultIndex: number): YoutubeCaptionTrack | null {
+export function pickCaptionTrack(tracks: readonly YoutubeCaptionTrack[], defaultIndex: number, spokenLanguage = ''): YoutubeCaptionTrack | null {
   const usable = tracks.filter((track) => track.languageCode);
   const preferred = tracks[defaultIndex]?.languageCode ? tracks[defaultIndex] : undefined;
-  const own = preferred?.languageCode ?? usable.find((track) => track.asr)?.languageCode ?? '';
+  const spoken = spokenLanguage !== '' && usable.some((track) => baseLanguage(track.languageCode) === baseLanguage(spokenLanguage));
+  const own = spoken ? spokenLanguage : preferred?.languageCode ?? usable.find((track) => track.asr)?.languageCode ?? '';
   const sameLanguage = (track: YoutubeCaptionTrack): boolean => own !== '' && baseLanguage(track.languageCode) === baseLanguage(own);
   return usable.find((track) => !track.asr && track.languageCode === own)
     ?? usable.find((track) => !track.asr && sameLanguage(track))

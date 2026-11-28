@@ -21,7 +21,7 @@ import {
   INJECTED_GEMINI_WAIT_AND_READ_JS,
 } from './geminiReadScript';
 import { restoreListNesting, type ListMark } from './geminiListNesting';
-import { decodePageImages } from './generatedImages';
+import { decodePageImages, INJECTED_RECORD_PAGE_BLOBS_JS } from './generatedImages';
 import type { ProviderRunResult } from './generatedImages';
 import { GEMINI_SIGNED_OUT_PROMPT_CAP, geminiPromptCap, noteGeminiComposerCut } from './geminiSignInState';
 import { GEMINI_PROMPT_TOO_LONG, geminiPromptTooLongMessage, parseGeminiPromptTooLong } from './geminiPromptTooLong';
@@ -33,6 +33,7 @@ interface PageRunResult {
   title: string;
   images?: unknown;
   listOutline?: ListMark[];
+  cut?: boolean;
 }
 
 const MAX_BOUNCE_ATTEMPTS = 5;
@@ -193,6 +194,7 @@ async function runGeminiAttempt(
       response: restoreListNesting((result.response || '').trim(), result.listOutline ?? []),
       title: (result.title || '').trim(),
       ...(images.length > 0 ? { images } : {}),
+      ...(result.cut === true ? { cut: true as const } : {}),
     };
   } catch (caught) {
     const err = await signedOutNoAnswer(caught);
@@ -300,6 +302,8 @@ export function buildGeminiAutomationScript(
   var TEMPORARY = ${temporary && !continuingThread};
   var SEND_STATE = { id: ${JSON.stringify(sendId)}, stage: 'preparing', startedAt: Date.now() };
   window.__yobiGeminiSendState = SEND_STATE;
+  // Before the send, so the answer's GIF blobs are kept whole as the page makes them.
+  ${INJECTED_RECORD_PAGE_BLOBS_JS}
   var SAFE_CAP = ${GEMINI_SIGNED_OUT_PROMPT_CAP};
   var TOO_LONG_TAG = ${JSON.stringify(GEMINI_PROMPT_TOO_LONG)};
   ${INJECTED_SLEEP_JS}

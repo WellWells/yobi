@@ -50,7 +50,7 @@ export const ComposerSuggestList: React.FC<ComposerSuggestListProps> = ({
     <Box
       ref={listRef}
       pos="absolute"
-      bg="var(--mantine-color-default)"
+      bg="var(--bg-popup)"
       w={LIST_WIDTH}
       style={{
         left: 0,
@@ -59,7 +59,7 @@ export const ComposerSuggestList: React.FC<ComposerSuggestListProps> = ({
         zIndex: Z_POPOVER,
         border: '1px solid var(--mantine-color-default-border)',
         borderRadius: 'var(--mantine-radius-md)',
-        boxShadow: 'var(--shadow-md)',
+        boxShadow: 'var(--shadow-popup)',
         overflow: 'hidden',
         maxHeight,
         overflowY: 'auto',

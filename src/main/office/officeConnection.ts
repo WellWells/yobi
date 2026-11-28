@@ -11,39 +11,15 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { OFFICE_TOOL_MISSING_ERROR } from '../../shared/builtinConnectors';
-import { getOutputDir } from '../files';
-import {
-  agentNamedFolders, denyReasonForFileTool, getAgentFileRoots, getAgentWriteRoots, isWithinRootsReal, resolveAgentReadPath,
-} from '../flow/agent/agentSandbox';
+import { agentNamedFolders } from '../flow/agent/agentSandbox';
 import { RelayedToolResult, ToolError, connectInProcess, createToolServer, type InProcessConnection } from '../mcp/inProcessServer';
 import { resolveTool, toolRunEnv, toolSpec } from '../managedTools';
 import { writeFileAtomic } from '../atomicWrite';
 import { OFFICE_CALL_TIMEOUT_MS } from './officeAvailability';
 import { printOfficeHtmlFile } from '../pdf/officeHtmlPrint';
 import { OFFICE_TOOL_NAME, checkOfficeCommand, loadSkillCall, officeSkillPage } from './officeCommand';
-import type { OfficePathPolicy } from './officeCommand';
+import { officePathPolicy, officeWorkspaceDir } from './officePaths';
 import { sandboxedText } from './officeText';
-
-const READ_DENIAL = (asked: string): string =>
-  `access denied: "${asked}" is outside the folders this agent may read (the app output folder, Documents, Downloads, Desktop, and chat-media). Do not retry it or a variation of it — ask the user to place the file in one of those folders.`;
-const WRITE_DENIAL = (asked: string): string =>
-  `access denied: this would write "${asked}". This tool writes only inside the app output folder: give a plain file name (e.g. report.xlsx) and tell the user where it is. A file in Documents, Downloads, Desktop or chat-media can be read, not changed: create the edited copy under a new name in the output folder.`;
-
-async function policyFor(): Promise<OfficePathPolicy> {
-  const readRoots = await getAgentFileRoots();
-  const writeRoots = await getAgentWriteRoots();
-  return {
-    platform: process.platform,
-    resolve: (word) => resolveAgentReadPath(word),
-    checkRead: async (abs, asked) => ((await denyReasonForFileTool('file_read', { path: abs }, readRoots)) ? READ_DENIAL(asked) : null),
-    checkWrite: async (abs, asked) => {
-      // A credential-looking name is refused even in the output folder, as for reads.
-      if (await denyReasonForFileTool('file_read', { path: abs }, readRoots)) return WRITE_DENIAL(asked);
-      return (await isWithinRootsReal(abs, writeRoots)) ? null : WRITE_DENIAL(asked);
-    },
-    isRootDir: (segment) => /^[\w.-]+$/.test(segment) && existsSync(path.posix.join('/', segment)),
-  };
-}
 
 const PDF_OUT_MISSING = 'invalid command: name the PDF to write, e.g. ["view","report.docx","pdf","--out","report.pdf"].';
 
@@ -80,14 +56,14 @@ async function printOfficePdf(upstream: Client, document: string, out: string, s
 export async function connectOfficeMcp(clientName: string, clientVersion: string): Promise<InProcessConnection> {
   const copy = await resolveTool('officecli');
   if (!copy) throw new Error(OFFICE_TOOL_MISSING_ERROR);
-  const outputDir = await getOutputDir();
+  const workDir = await officeWorkspaceDir();
   const upstream = new Client({ name: clientName, version: clientVersion });
-  // The output folder is the working folder, so a bare file name lands where the agent may write.
+  // Its own folder in the workspace is the working folder, so a bare file name lands where it may write.
   const transport = new StdioClientTransport({
     command: copy.path,
     args: ['mcp'],
     env: toolRunEnv(toolSpec('officecli'), copy.source),
-    cwd: outputDir,
+    cwd: workDir,
     stderr: 'ignore',
   });
   await upstream.connect(transport);
@@ -111,7 +87,7 @@ export async function connectOfficeMcp(clientName: string, clientVersion: string
     tools: [tool],
     dispatch: async (toolName, args, signal) => {
       if (toolName !== OFFICE_TOOL_NAME) throw new ToolError('UnknownTool', `unknown tool: ${toolName}`);
-      const checked = await checkOfficeCommand(args.command, await policyFor());
+      const checked = await checkOfficeCommand(args.command, await officePathPolicy());
       if ('denied' in checked) return new RelayedToolResult(textOnlyError(checked.denied));
       if (checked.ok.pdfOf) {
         const out = checked.ok.writes.find((file) => /\.pdf$/i.test(file));

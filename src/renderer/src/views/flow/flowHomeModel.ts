@@ -2,6 +2,7 @@ import type { FlowDefinition, TriggerConfig, TriggerType } from '../../../../sha
 import type { FlowFolder } from '../../../../shared/flowFolders';
 import { comboLabel } from '../../../../shared/shortcuts';
 import { describeSchedule } from '../../../../shared/flowScheduleSummary';
+import { MESSAGE_PLATFORM_NAMES, isMessageSourcePlatform } from '../../../../shared/flowMessageTrigger';
 import { FLOW_TEMPLATES } from './examples';
 import type { FlowTemplate } from './examples';
 
@@ -104,6 +105,8 @@ export function triggerFact(trigger: TriggerConfig, t: (key: string) => string, 
   if (trigger.type === 'chat') return trigger.chatCommand ? `/${trigger.chatCommand}` : kind;
   if (trigger.type === 'bot') return trigger.botCommand ? `/${trigger.botCommand}` : kind;
   if (trigger.type === 'file') return folderName(trigger.watchFolder ?? '') || kind;
+  // The chats are ids the card must not show; the app they are on is the fact.
+  if (trigger.type === 'message' && isMessageSourcePlatform(trigger.messagePlatform)) return `${kind} · ${MESSAGE_PLATFORM_NAMES[trigger.messagePlatform]}`;
   if (trigger.type === 'cron') return describeSchedule(trigger, t) || kind;
   return kind;
 }

@@ -44,19 +44,29 @@ const QUERY_MISS_RETRY_MS = 10 * 60_000;
 
 /** The comments query, found once a run of the app: it changes only when Facebook ships new code. */
 let commentsQuery: CommentsQuery | null = null;
+/** Until when a page's own bundles, and a fallback page's, are not searched again after a miss. */
 let queryMissUntil = 0;
+let fallbackMissUntil = 0;
 
 /** Forgets the comments query and any recent miss, as a fresh start of the app does. */
 export function resetFacebookCommentsQuery(): void {
   commentsQuery = null;
   queryMissUntil = 0;
+  fallbackMissUntil = 0;
 }
 
 const stayOnFacebook = stayOnHosts('Facebook', isFacebookHost);
 
+/**
+ * Facebook now and then hands a visitor the same public post as a page of about 12 MB instead of
+ * 1.5 MB: under the shared read cap that read would fail.
+ */
+export const FACEBOOK_PAGE_MAX_BYTES = 32 * 1_048_576;
+
 async function page(url: string, signedIn: boolean, signal: AbortSignal | undefined): Promise<{ status: number; text: string; finalUrl: string }> {
   return fetchRawResponse(url, {
     headers: { 'User-Agent': userAgentForUrl(url), ...NAVIGATION_HEADERS },
+    maxBytes: FACEBOOK_PAGE_MAX_BYTES,
     validateRedirectHost: stayOnFacebook,
     ...(signedIn ? { cookiesFrom: siteSession('facebook') } : {}),
     signal,
@@ -84,17 +94,27 @@ async function queryInBundles(html: string, signal: AbortSignal | undefined): Pr
  * fallback page is read signed out. A Stop throws before anything is remembered: it is not a miss.
  */
 async function findCommentsQuery(html: string, fallbackUrl: string, signal: AbortSignal | undefined): Promise<CommentsQuery | null> {
-  if (commentsQuery || Date.now() < queryMissUntil) return commentsQuery;
-  let query = await queryInBundles(html, signal);
-  if (!query && fallbackUrl) {
+  if (commentsQuery) return commentsQuery;
+  // Each source's miss is its own: a post page whose bundles lack the query must not keep a later
+  // reel from its /watch page for ten minutes.
+  let query: CommentsQuery | null = null;
+  let ownMissed = false;
+  if (Date.now() >= queryMissUntil) {
+    query = await queryInBundles(html, signal);
+    ownMissed = !query;
+  }
+  if (!query && fallbackUrl && Date.now() >= fallbackMissUntil) {
     const fallback = await page(fallbackUrl, false, signal).catch(() => {
       signal?.throwIfAborted();
       return null;
     });
     if (fallback && fallback.status < 400) query = await queryInBundles(fallback.text, signal);
+    if (!query) fallbackMissUntil = Date.now() + QUERY_MISS_RETRY_MS;
   }
+  // A page's own miss counts only when nothing found the query: a reel never has it in its own
+  // bundles, and its /watch hit must not keep the next post from searching its page.
+  if (ownMissed && !query) queryMissUntil = Date.now() + QUERY_MISS_RETRY_MS;
   commentsQuery = query;
-  if (!query) queryMissUntil = Date.now() + QUERY_MISS_RETRY_MS;
   const unknown = query ? unknownProviders(query) : [];
   if (unknown.length) sendLog(`📘 [Facebook] The comments query asks for variables Yobi has no value for, sent as false: ${unknown.join(', ')}`);
   return query;
@@ -126,6 +146,7 @@ async function readComments(source: CommentsSource, signedIn: boolean, signal: A
   }
   const user = signedIn ? await signedInUser() : '0';
   const out: XPost[] = [];
+  const seen = new Set<string>();
   let cursor = '';
   let order = ALL_COMMENTS;
   for (let pageIndex = 0; pageIndex < MAX_COMMENT_PAGES && out.length < MAX_COMMENTS; pageIndex++) {
@@ -167,9 +188,13 @@ async function readComments(source: CommentsSource, signedIn: boolean, signal: A
       order = '';
       continue;
     }
-    out.push(...answer.comments);
+    // Signed in, the cursor's pages overlap: a comment already read is not read twice, and a page
+    // that adds nothing new ends the reading rather than paging through repeats.
+    const fresh = answer.comments.filter((c) => !seen.has(c.id));
+    for (const c of fresh) seen.add(c.id);
+    out.push(...fresh);
     cursor = answer.cursor;
-    if (!cursor) break;
+    if (!cursor || (fresh.length === 0 && answer.comments.length > 0)) break;
   }
   return out.slice(0, MAX_COMMENTS);
 }
@@ -200,6 +225,15 @@ function isSignInWall(finalUrl: string, html: string): boolean {
 }
 
 /**
+ * Facebook's "this content isn't available" page: HTTP 200 at the post's own address, routed to
+ * its error route instead of the post's. A visitor gets it for a deleted post and a group's
+ * members-only one alike.
+ */
+function isErrorRoute(html: string): boolean {
+  return html.includes('"canonicalRouteName":"comet.fbweb.CometErrorRoute"');
+}
+
+/**
  * The post a sign-in wall stands in front of: the wall's `next`, when it names a post, reel or
  * video. A share link redirects a visitor through `story.php`, which Facebook walls even for a
  * public post; the post's own page, rebuilt from that address, is open to them.
@@ -215,6 +249,12 @@ function postBehindWall(finalUrl: string): FacebookRef | null {
   return behind && behind.kind !== 'share' && behind.kind !== 'story' ? behind : null;
 }
 
+/** The video or reel a post's page was redirected to, if it was. */
+function videoLanding(finalUrl: string): FacebookRef | null {
+  const landed = parseFacebookUrl(finalUrl);
+  return landed && (landed.kind === 'video' || landed.kind === 'reel') ? landed : null;
+}
+
 function unsupportedLanding(finalUrl: string): FlowUserError {
   return new FlowUserError('flow.error.xPostUrl', { url: finalUrl }, `Facebook share link led to a page that is not a post, reel or video: ${finalUrl}`);
 }
@@ -222,6 +262,8 @@ function unsupportedLanding(finalUrl: string): FlowUserError {
 interface PageRead extends XRead<XThread> {
   /** Facebook answered with its sign-in wall instead of the post. */
   wall: boolean;
+  /** Facebook answered with its "content isn't available" page (`isErrorRoute`). */
+  unavailable?: boolean;
 }
 
 interface ReadOptions {
@@ -261,10 +303,16 @@ async function withPostText(read: FacebookRead, postId: string, signedIn: boolea
 async function readWith(ref: FacebookRef, signedIn: boolean, options: ReadOptions): Promise<PageRead> {
   const { signal } = options;
   const { status, text, finalUrl } = await page(ref.url, signedIn, signal);
-  const empty = (): PageRead => ({ status, value: null, wall: status < 400 && isSignInWall(finalUrl, text) });
+  const empty = (): PageRead => ({
+    status,
+    value: null,
+    wall: status < 400 && isSignInWall(finalUrl, text),
+    unavailable: status < 400 && isErrorRoute(text),
+  });
   if (status >= 400) return empty();
-  // A share link names its post only once Facebook has redirected it.
-  const target = ref.kind === 'share' ? parseFacebookUrl(finalUrl) : ref;
+  // A share link names its post only once Facebook has redirected it; a post that is a video is
+  // redirected to the video's page, which holds the video by its own id, not the post's.
+  const target = ref.kind === 'share' ? parseFacebookUrl(finalUrl) : ref.kind === 'post' ? videoLanding(finalUrl) ?? ref : ref;
   if (!target || target.kind === 'share' || target.kind === 'story') {
     if (isSignInWall(finalUrl, text)) {
       const behind = ref.kind === 'share' ? postBehindWall(finalUrl) : null;
@@ -291,7 +339,8 @@ async function readWith(ref: FacebookRef, signedIn: boolean, options: ReadOption
     html: text,
     feedbackId: read.feedbackId,
     postLink: focal.link,
-    fallbackUrl: target.kind === 'reel' ? facebookVideoLink(target.id) : '',
+    // A signed-in /watch page does not preload the query either; the visitor's copy of it does.
+    fallbackUrl: target.kind === 'reel' || (target.kind === 'video' && signedIn) ? facebookVideoLink(target.id) : '',
   };
   const replies = options.comments
     ? await readComments(source, signedIn, signal).catch((err: unknown) => {
@@ -313,6 +362,14 @@ function signInRequired(url: string, allowed: boolean): FlowUserError {
     'flow.error.facebookSignIn',
     { url },
     `This Facebook post needs a Facebook sign-in (Settings › Connectors › Facebook): ${url}`,
+  );
+}
+
+function noAccess(url: string): FlowUserError {
+  return new FlowUserError(
+    'flow.error.facebookNoAccess',
+    { url },
+    `This Facebook post is not available to the signed-in account (deleted, private, or a group it is not in): ${url}`,
   );
 }
 
@@ -363,6 +420,8 @@ export async function readFacebookThread(url: string, options: ReadOptions = { c
   const signedIn = allowed && await getSiteAccountStatus('facebook').catch(() => false);
   // A sign-in Facebook has since ended still has its cookie: the wall it gets says so.
   let signInEnded = false;
+  // The signed-in page answered without the post: what a visitor then gets is about this account.
+  let signedInEmpty = false;
   if (signedIn) {
     try {
       const read = await readWith(ref, true, options);
@@ -371,6 +430,7 @@ export async function readFacebookThread(url: string, options: ReadOptions = { c
         return read;
       }
       signInEnded = read.wall;
+      signedInEmpty = read.status < 400 && !read.wall;
       sendLog(`📘 [Facebook] The signed-in page held no post (HTTP ${read.status}${read.wall ? ', sign-in wall' : ''}) — reading the public page instead`);
     } catch (err) {
       if (err instanceof FlowUserError || options.signal?.aborted) throw err;
@@ -380,6 +440,9 @@ export async function readFacebookThread(url: string, options: ReadOptions = { c
   const read = await readWith(ref, false, options);
   // A page with no post for a visitor: friends only, a group's members, or the sign-in wall.
   if (!read.value && read.status < 400 && (!signedIn || signInEnded)) throw signInRequired(ref.url, allowed);
+  // No post signed in, and the wall or the error page for a visitor: deleted, private, or a group
+  // the account is not in.
+  if (!read.value && (read.wall || read.unavailable) && signedInEmpty) throw noAccess(ref.url);
   if (read.value) sendLog(`📘 [Facebook] Read — ${read.value.focal.media.length} media, ${read.value.replies.length} comment(s)`);
   return { status: read.status, value: read.value };
 }

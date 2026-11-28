@@ -1,6 +1,7 @@
 import React from 'react';
 import { ActionIcon } from '@mantine/core';
 import { Ellipsis } from 'lucide-react';
+import { MIN_TARGET_PX } from './a11y';
 
 export interface MenuAnchor {
   x: number;
@@ -37,7 +38,8 @@ interface RowMoreButtonProps {
 export const RowMoreButton: React.FC<RowMoreButtonProps> = ({ label, menuOpen, onOpen, className, pointerOnly = false }) => (
   <ActionIcon
     variant="subtle"
-    size="sm"
+    // 24×24, the smallest pointer target beside another (WCAG 2.5.8); Mantine's "sm" is 22.
+    size={MIN_TARGET_PX}
     radius="xl"
     c="dimmed"
     className={className}

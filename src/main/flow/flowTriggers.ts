@@ -27,6 +27,8 @@ import { SystemTriggers } from './systemTriggers';
 import { resolveSystemEvent } from '../../shared/flowSystemEvents';
 import { FileTriggers, fileRunContext, nodeFileWatchFs } from './fileTriggers';
 import type { FileWatchFs } from './fileTriggers';
+import { MessageTriggers, setActiveMessageTriggers } from './messageTriggers';
+import { MESSAGE_FILES_VAR } from '../../shared/flowMessageTrigger';
 
 /**
  * Whether anything in the flow reads `{{selection}}`. Serialized so a reference in any field counts,
@@ -35,6 +37,11 @@ import type { FileWatchFs } from './fileTriggers';
 function referencesSelection(flow: FlowDefinition): boolean {
   return extractTemplateVariables(JSON.stringify(flow))
     .some((name) => name.split('.')[0].trim() === HOTKEY_SELECTION_VAR);
+}
+
+/** Whether anything in the flow reads `{{message.files}}`: only then are a message's pictures fetched. */
+function referencesMessageFiles(flow: FlowDefinition): boolean {
+  return extractTemplateVariables(JSON.stringify(flow.steps)).some((name) => name.trim() === MESSAGE_FILES_VAR);
 }
 
 /** A miss older than this is stale news — catching it up would surprise more than it helps. */
@@ -51,6 +58,8 @@ export interface TriggerFire {
   systemEvent?: SystemEvent;
   /** Started by a new file in a watched folder: waits for a run of the same flow in progress. */
   file?: boolean;
+  /** Started by messages in a heard chat: waits for a run of the same flow in progress. */
+  message?: boolean;
 }
 
 /** Returns the run's result where there is one: a file trigger waits for it before the next file. */
@@ -67,6 +76,7 @@ export class FlowTriggerRegistry {
   private onTrigger: TriggerHandler;
   private system: SystemTriggers;
   private files: FileTriggers;
+  private messages: MessageTriggers;
 
   /** `onWatchMissing` hears which flows' watched folders are not there, each time that changes. */
   constructor(
@@ -81,6 +91,13 @@ export class FlowTriggerRegistry {
       onWatchMissing,
       fileWatchFs,
     );
+    this.messages = new MessageTriggers((flowId, context) => Promise.resolve(this.onTrigger(flowId, context, { message: true })));
+    setActiveMessageTriggers(this.messages);
+  }
+
+  /** The flow hears a chat right now (registered, not switched off, deleted or shut down). */
+  hearsMessages(flowId: string): boolean {
+    return this.messages.hears(flowId);
   }
 
   /** Flows whose watched folder is missing right now. */
@@ -119,6 +136,8 @@ export class FlowTriggerRegistry {
         this.system.add(flow.id, flow.name, resolveSystemEvent(trigger.systemEvent));
       } else if (trigger.type === 'file') {
         this.files.add(flow.id, flow.name, trigger, index);
+      } else if (trigger.type === 'message') {
+        this.messages.add(flow.id, flow.name, trigger, referencesMessageFiles(flow));
       }
     });
   }
@@ -318,6 +337,7 @@ export class FlowTriggerRegistry {
 
     this.system.remove(flow.id);
     this.files.remove(flow.id);
+    this.messages.remove(flow.id);
   }
 
   unregisterAll(flows: FlowDefinition[]): void {

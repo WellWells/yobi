@@ -1,10 +1,10 @@
 import React from 'react';
 import { Box, Group, Stack, Text, Button as MButton } from '@mantine/core';
 import { SearchSection } from '../FreezeWhileHidden';
-import { KeyRound, MessageSquare, Plug, RefreshCw, Users, UsersRound } from 'lucide-react';
+import { KeyRound, MessageSquare, Plug, Users, UsersRound } from 'lucide-react';
 import { AppPasswordInput } from '../../../components/AppPasswordInput';
-import { AppButton } from '../../../components/AppButton';
 import { SectionCard, SettingRow, SettingField, SettingDivider, ToggleSwitch, SectionTitle } from '../components';
+import { BotConnectionNotice, BotStatusLight } from './BotConnection';
 import { BotDefaultModelSetting } from './BotDefaultModelSetting';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
 import { BOT_PLATFORM_NAMES, SOCKET_BOT_SECRET_FIELDS, hasSocketBotSecrets } from '../../../../../shared/types';
@@ -19,24 +19,6 @@ import { SocketBotSetupGuide, hasSocketBotSetupGuide } from './SocketBotSetupGui
 import { ExternalLink } from './lineLinks';
 import type { SocketBotSettingsControls } from '../hooks/useSocketBotSettings';
 import type { BotAccessControls } from '../hooks/useBotAccessControls';
-
-function runtimeColor(status?: string): string {
-  switch (status) {
-    case 'running': return 'var(--success-text)';
-    case 'error': return 'var(--error-text)';
-    case 'starting': return 'var(--warning-text)';
-    default: return 'var(--mantine-color-dimmed)';
-  }
-}
-
-function runtimeLabel(t: (k: string) => string, status?: string): string {
-  switch (status) {
-    case 'starting': return t('settings.socketBot.status.starting');
-    case 'running': return t('settings.socketBot.status.running');
-    case 'error': return t('settings.socketBot.status.error');
-    default: return t('settings.socketBot.status.idle');
-  }
-}
 
 interface PlatformCopy {
   /** How the platform connects. */
@@ -97,10 +79,7 @@ export const SocketBotSection: React.FC<Props> = ({ bot, access, t, showSection,
             <MessageSquare size={18} color="var(--mantine-color-accent)" style={{ flexShrink: 0 }} />
             <Text fz="var(--font-size-xl)" fw={700} c="var(--mantine-color-default-color)">{name}</Text>
           </Group>
-          <Group gap={6} align="center" display={settings?.enabled ? 'flex' : 'none'}>
-            <Box w={7} h={7} bg={runtimeColor(runtime?.status)} style={{ borderRadius: '50%', flexShrink: 0 }} />
-            <Text fz="var(--font-size-sm)" fw={600} c={runtimeColor(runtime?.status)}>{runtimeLabel(t, runtime?.status)}</Text>
-          </Group>
+          <BotStatusLight status={runtime?.status} enabled={settings?.enabled ?? false} t={t} />
         </Group>
 
         <SettingDivider my={16} />
@@ -150,13 +129,8 @@ export const SocketBotSection: React.FC<Props> = ({ bot, access, t, showSection,
                 );
               })}
 
-              <Group justify="flex-end" gap={8}>
-                {runtime?.status === 'error' && (
-                  <AppButton variant="default" leftSection={<RefreshCw size={13} />} loading={bot.busy} onClick={() => { void bot.reconnect(); }}>
-                    {t('settings.socketBot.reconnect')}
-                  </AppButton>
-                )}
-                {fields.length > 0 && (
+              {fields.length > 0 && (
+                <Group justify="flex-end">
                   <MButton
                     variant="default"
                     leftSection={<KeyRound size={13} />}
@@ -165,18 +139,10 @@ export const SocketBotSection: React.FC<Props> = ({ bot, access, t, showSection,
                   >
                     {t('settings.socketBot.saveSecrets')}
                   </MButton>
-                )}
-              </Group>
-
-              {runtime?.errorMessage && (
-                <Box
-                  p="8px 10px"
-                  bg="var(--mantine-color-bg-tertiary)"
-                  style={{ border: '1px solid var(--mantine-color-default-border)', borderRadius: 'var(--radius-sm)' }}
-                >
-                  <Text fz="var(--font-size-sm)" c="var(--error-text)">{runtime.errorMessage}</Text>
-                </Box>
+                </Group>
               )}
+
+              <BotConnectionNotice platform={platform} runtime={runtime} t={t} />
             </Stack>
 
             <SettingDivider my={16} />

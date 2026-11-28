@@ -55,10 +55,12 @@ import { AiSection } from './settings/sections/AiSection';
 import { ModelSourcesSection } from './settings/sections/ModelSourcesSection';
 import { AnalysisModelSettings } from './settings/sections/AnalysisModelSettings';
 import { MapsPromptSetting } from './settings/sections/MapsPromptSetting';
+import { MapsLinkSetting } from './settings/sections/MapsLinkSetting';
 import { ByokSection } from './settings/sections/ByokSection';
 import { McpSection } from './settings/sections/McpSection';
 import { KnowledgeSection } from './settings/sections/knowledge/KnowledgeSection';
 import { SkillsSection } from './settings/sections/skills/SkillsSection';
+import { PermissionsSection } from './settings/sections/permissions/PermissionsSection';
 import { BotCommandsSection } from './settings/sections/BotCommandsSection';
 import { TelegramSection } from './settings/sections/TelegramSection';
 import { LineSection } from './settings/sections/LineSection';
@@ -165,7 +167,7 @@ export const SettingsView: React.FC = () => {
   const [dangerAction, setDangerAction] = useState<DangerAction>(null);
   const applySettingsSnapshot = useCallback(async (snapshot: SettingsSnapshot) => {
     await applyShortcutSnapshot(snapshot);
-    prefs.applyPromptReset(snapshot.promptPreferences, snapshot.syncSystemLanguageToModel, snapshot.youtubePrompt);
+    prefs.applyPromptReset(snapshot.promptPreferences, snapshot.syncSystemLanguageToModel, snapshot.youtubePrompt, snapshot.storyStyle);
     analysis.applyReset(snapshot.linkAnalysis);
     system.applySystemReset(
       snapshot.notifyOnComplete,
@@ -455,6 +457,14 @@ export const SettingsView: React.FC = () => {
             />
           ))}
 
+          {categoryBlock('permissions', (
+            <PermissionsSection
+              t={t}
+              showSection={(tags) => nav.showSection(tags, 'permissions')}
+              sectionGap={SECTION_GAP}
+            />
+          ))}
+
           {categoryBlock('bots', (
             <>
               <TelegramSection
@@ -529,6 +539,7 @@ export const SettingsView: React.FC = () => {
 
           {categoryBlock('links', (
             <>
+              <MapsLinkSetting analysis={analysis} t={t} visible={nav.showSection(TAG_SETS.maps, 'links')} sectionGap={SECTION_GAP} />
               <LinkRecognitionSetting t={t} visible={nav.showSection(TAG_SETS.links, 'links')} sectionGap={SECTION_GAP} />
               <YtdlToolsSetting t={t} visible={nav.showSection(TAG_SETS.ytdl, 'links')} sectionGap={SECTION_GAP} roster={botAccess.roster} />
             </>

@@ -1,4 +1,4 @@
-import { readsAnyPage } from '../shared/builtinConnectors';
+import { BUILTIN_YOBI_SERVER_ID, readsAnyPage } from '../shared/builtinConnectors';
 import { matchConnectorKeywords } from '../shared/connectorKeywords';
 import { pageAnalyzeLink } from '../shared/pageAnalyzeLine';
 import type { KeywordCandidate } from '../shared/connectorKeywords';
@@ -24,6 +24,24 @@ export interface BotConnectorDisclosure {
   remember: string[] | null;
   /** Named by this message itself, kept or not: a job for the agent beyond whatever else it asks. */
   named: string[];
+  /** Named by this message but not this account's here, by display name (`withheldBotConnectors`). */
+  withheld: string[];
+}
+
+/**
+ * The switched-on connectors a bot message names that this account may not use in this chat, by
+ * name. The run is told so (`withheldConnectorsSection`), so the model does not look for another
+ * way in, such as a skill that runs a command the bot has no shell for. The Yobi connector is the `manage`
+ * grant and a link's page is read before the run, so neither is ever named as withheld.
+ */
+export function withheldBotConnectors(text: string, views: readonly McpServerView[], rights: BotConnectorRights): string[] {
+  if (rights === 'all' || pageAnalyzeLink(text)) return [];
+  const candidates = views
+    .filter((view) => view.agentEnabled !== false && !granted(rights, view.id))
+    .filter((view) => view.id !== BUILTIN_YOBI_SERVER_ID && !readsAnyPage(view.id))
+    .map((view) => ({ id: view.id, name: view.name, url: view.url, connected: true }));
+  const named = new Set(matchConnectorKeywords(text, candidates));
+  return candidates.filter((candidate) => named.has(candidate.id)).map((candidate) => candidate.name);
 }
 
 function granted(rights: BotConnectorRights, id: string): boolean {
@@ -45,7 +63,7 @@ export function pickBotConnectors(
   text: string,
   kept: readonly string[],
   candidates: readonly KeywordCandidate[],
-): BotConnectorDisclosure {
+): Omit<BotConnectorDisclosure, 'withheld'> {
   // The analyze button's line is a link and a word, which reads like a question about the link.
   const named = pageAnalyzeLink(text) ? [] : matchConnectorKeywords(text, candidates);
   const reachable = new Set(candidates.filter((candidate) => candidate.connected).map((candidate) => candidate.id));
@@ -60,9 +78,12 @@ export async function discloseBotConnectors(
   rights: BotConnectorRights,
 ): Promise<BotConnectorDisclosure> {
   const registry = getMcpRegistry();
-  if (!registry || rights === 'none') return { ids: [], remember: null, named: [] };
+  if (!registry) return { ids: [], remember: null, named: [], withheld: [] };
+  const views = registry.listServers();
+  const withheld = withheldBotConnectors(text, views, rights);
+  if (rights === 'none') return { ids: [], remember: null, named: [], withheld };
   const kept = conversationPath ? (await loadConversation(conversationPath))?.doc.thread?.mcp ?? [] : [];
-  return pickBotConnectors(text, kept, botKeywordCandidates(registry.listServers(), rights));
+  return { ...pickBotConnectors(text, kept, botKeywordCandidates(views, rights)), withheld };
 }
 
 /** Best effort: the run already used the set, it just will not carry to the next message. */

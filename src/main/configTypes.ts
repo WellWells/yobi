@@ -1,6 +1,6 @@
 import { PROVIDER_URLS } from '../shared/types';
 import { DEFAULT_CAPTURE_MARGIN, DEFAULT_CAPTURE_WIDTH, DEFAULT_CARD_OPACITY, defaultMainHotkey, defaultQuickExportHotkey, defaultRegionHotkey } from '../shared/types';
-import { DEFAULT_SHARE_INSTANCE } from '../shared/types';
+import { DEFAULT_LINK_ANALYSIS, DEFAULT_SHARE_INSTANCE } from '../shared/types';
 import { DEFAULT_CAPTURE_BACKGROUND_STYLE, DEFAULT_CAPTURE_PALETTE } from '../shared/capturePalettes';
 import { DEFAULT_AGENT_ASK_TTL_MINUTES } from '../shared/types';
 import { bySiteFlag } from '../shared/siteConnectors';
@@ -21,7 +21,10 @@ import type { ReadingFont } from '../shared/readingPrefs';
 import type { SidebarViewPrefs } from '../shared/sidebarView';
 import { DEFAULT_BOT_DOWNLOAD_CAP, DEFAULT_DOWNLOADS_KEEP } from '../shared/downloads';
 import type { BotDownloadCap, DownloadsKeep } from '../shared/downloads';
+import { DEFAULT_STORY_STYLE } from '../shared/storyPrompts';
+import type { StoryStyle } from '../shared/storyPrompts';
 import type { TrustedCommand } from '../shared/trustedCommands';
+import { DEFAULT_NETFLIX_BROWSER, type NetflixBrowserState } from './netflix/netflixBrowserState';
 import type { LinkRecognitionPrefs } from '../shared/linkRecognition';
 import type { LinkAnalysisPreferences } from '../shared/types';
 import type { KnowledgeBase } from '../shared/knowledgeBase';
@@ -85,6 +88,8 @@ export interface Config extends SiteConnectorFlags {
   promptPreferences: PromptPreferences;
   linkAnalysis: LinkAnalysisPreferences;
   youtubePrompt: string;
+  /** How "analyze" reads a film or an episode (Netflix) from its subtitles. */
+  storyStyle: StoryStyle;
   providerCommands: Record<Provider, BotProviderCommand>;
   builtinCommands: BotBuiltinCommands;
   botByokCommands: BotByokCommands;
@@ -128,6 +133,10 @@ export interface Config extends SiteConnectorFlags {
    * the ministry's exports and builds a ~250 MB index.
    */
   taiwanLawEnabled: boolean;
+  /** The Yahoo! JAPAN Realtime Search connector (Japan's posts on X, read signed out); off until switched on. */
+  yahooRealtimeEnabled: boolean;
+  /** The lyrics connector (confirms a song in LRCLIB, links to its lyrics): on until switched off. */
+  lyricsConnectorEnabled: boolean;
   /** The free machine-translation connector: on for everyone until the user switches it off. */
   translateConnectorEnabled: boolean;
   /** The news connector: on until the user switches it off, and only ever offered in zh-TW. */
@@ -192,6 +201,11 @@ export interface Config extends SiteConnectorFlags {
    * the current list (paths are this machine's, and a backup must not grant running anything).
    */
   agentTrustedCommands: TrustedCommand[];
+  /**
+   * The browser Netflix is read in and what Yobi last confirmed there (signed in, which profile).
+   * This computer's only: a restored backup keeps the current one.
+   */
+  netflixBrowser: NetflixBrowserState;
 }
 
 export interface ByokInstance {
@@ -201,6 +215,11 @@ export interface ByokInstance {
   apiKey: string;
   baseUrl: string;
   model: string;
+  /**
+   * Requests in flight at once; absent means the preset's default (`resolveByokConcurrency`), so
+   * only a count the user changed is stored and a later default follows the rest.
+   */
+  concurrency?: number;
 }
 
 /**
@@ -371,7 +390,7 @@ export type StoredConfig = Omit<Config, 'telegram' | 'line' | 'discord' | 'slack
 
 export const defaultStored: StoredConfig = {
   targetUrl: PROVIDER_URLS.gemini,
-  linkAnalysis: { mapsTargetUrl: '', articleTargetUrl: '', mapsPrompt: '' },
+  linkAnalysis: { ...DEFAULT_LINK_ANALYSIS },
   flowGenerateUrl: '',
   memoryCurateUrl: '',
   flowSortUrl: '',
@@ -441,6 +460,7 @@ export const defaultStored: StoredConfig = {
     zip: false,
   },
   youtubePrompt: '',
+  storyStyle: DEFAULT_STORY_STYLE,
   promptPreferences: {
     tone: 'default',
     length: 'auto',
@@ -536,6 +556,8 @@ export const defaultStored: StoredConfig = {
   taiwanRailEnabled: null,
   pttConnectorEnabled: null,
   taiwanLawEnabled: false,
+  yahooRealtimeEnabled: false,
+  lyricsConnectorEnabled: true,
   translateConnectorEnabled: true,
   pageConnectorEnabled: true,
   officeConnectorEnabled: false,
@@ -557,4 +579,5 @@ export const defaultStored: StoredConfig = {
   botDownloadCap: DEFAULT_BOT_DOWNLOAD_CAP,
   botDownloadCaps: {},
   agentTrustedCommands: [],
+  netflixBrowser: DEFAULT_NETFLIX_BROWSER,
 };

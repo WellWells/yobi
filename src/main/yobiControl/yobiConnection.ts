@@ -6,7 +6,7 @@ import * as path from 'node:path';
 import {
   IPC, PROVIDERS, PROVIDER_LABELS, PROVIDER_URLS, buildByokGroupUrl, buildByokUrl, isModelUrlHidden,
 } from '../../shared/types';
-import type { BotPlatform } from '../../shared/types';
+import type { BotPlatform, LinkAnalysisPreferences } from '../../shared/types';
 import { setChatTarget } from '../chatTarget';
 import { config, getHiddenSources, saveConfig } from '../config';
 import { applyLinkAnalysis } from '../ipc/settingsApply';
@@ -35,6 +35,13 @@ const BOT_TARGETS: Readonly<Partial<Record<ModelTarget, BotPlatform>>> = {
   line_pc: 'lineSelf',
   discord: 'discord',
   slack: 'slack',
+};
+
+/** An analysis model target and its field in `config.linkAnalysis`. */
+const ANALYSIS_FIELD_OF: Readonly<Partial<Record<ModelTarget, keyof LinkAnalysisPreferences>>> = {
+  maps_analysis: 'mapsTargetUrl',
+  article_analysis: 'articleTargetUrl',
+  sticker_emoji: 'stickerEmojiTargetUrl',
 };
 
 /** Polled while waiting to restart: a task finishing is noticed within this. */
@@ -85,6 +92,7 @@ function modelSettings(): Partial<Record<ModelTarget, string>> {
     flow_build: config.flowGenerateUrl,
     maps_analysis: config.linkAnalysis?.mapsTargetUrl ?? '',
     article_analysis: config.linkAnalysis?.articleTargetUrl ?? '',
+    sticker_emoji: config.linkAnalysis?.stickerEmojiTargetUrl ?? '',
   };
   for (const [target, platform] of Object.entries(BOT_TARGETS)) {
     const direct = config[platform]?.llmDirect;
@@ -98,11 +106,12 @@ function setModel(target: ModelTarget, url: string): void {
     setChatTarget(url);
     return;
   }
+  const analysisField = ANALYSIS_FIELD_OF[target];
   if (target === 'flow_build') {
     config.flowGenerateUrl = url;
     saveConfig({ flowGenerateUrl: url });
-  } else if (target === 'maps_analysis' || target === 'article_analysis') {
-    applyLinkAnalysis({ ...config.linkAnalysis, [target === 'maps_analysis' ? 'mapsTargetUrl' : 'articleTargetUrl']: url });
+  } else if (analysisField) {
+    applyLinkAnalysis({ ...config.linkAnalysis, [analysisField]: url });
     sendToRenderer(IPC.SETTINGS_CHANGED);
   } else {
     const platform = BOT_TARGETS[target];

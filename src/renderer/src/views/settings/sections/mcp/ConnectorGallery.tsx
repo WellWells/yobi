@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { Box, Chip, Group, SimpleGrid, Text } from '@mantine/core';
+import { Anchor, Box, Chip, Group, SimpleGrid, Stack, Text } from '@mantine/core';
 import { Plus, Search } from 'lucide-react';
+import { useAppStore } from '../../../../store/appStore';
 import { SectionCard } from '../../components';
 import { AppButton } from '../../../../components/AppButton';
 import { AppTextInput } from '../../../../components/AppTextInput';
@@ -13,12 +14,13 @@ import { ConnectorFormModal } from './ConnectorFormModal';
 import { ConnectorToolsModal } from './ConnectorToolsModal';
 import { ThunderbirdSetup } from './ThunderbirdSetup';
 import { SiteSignInRow } from './SiteSignInRow';
+import { NetflixBrowserRow } from './NetflixBrowserRow';
 import { addedFirst, builtinTile, buildTiles, matchesFilter, matchesQuery } from './connectorTiles';
 import { connectorBotAccess } from './connectorBotAccess';
 import { MCP_CATEGORIES } from '../../../../../../shared/mcpCatalog';
 import {
   BUILTIN_CALENDAR_SERVER_ID, BUILTIN_MAIL_SERVER_ID, BUILTIN_PAGE_SERVER_ID, BUILTIN_PTT_SERVER_ID, BUILTIN_RAIL_SERVER_ID, BUILTIN_THUNDERBIRD_SERVER_ID,
-  BUILTIN_OFFICE_SERVER_ID, BUILTIN_TRANSLATE_SERVER_ID, BUILTIN_TWLAW_SERVER_ID, BUILTIN_X_SERVER_ID, BUILTIN_YOBI_SERVER_ID, OFFICE_TOOL_MISSING_ERROR, THUNDERBIRD_UNAVAILABLE_ERROR,
+  BUILTIN_OFFICE_SERVER_ID, BUILTIN_TRANSLATE_SERVER_ID, BUILTIN_TWLAW_SERVER_ID, BUILTIN_X_SERVER_ID, BUILTIN_YAHOO_REALTIME_SERVER_ID, BUILTIN_LYRICS_SERVER_ID, BUILTIN_YOBI_SERVER_ID, OFFICE_TOOL_MISSING_ERROR, THUNDERBIRD_UNAVAILABLE_ERROR,
 } from '../../../../../../shared/builtinConnectors';
 import { MailAccountSetup } from './MailAccountSetup';
 import { CalendarAccountSetup } from './CalendarAccountSetup';
@@ -133,6 +135,19 @@ export const ConnectorGallery: React.FC<Props> = ({ mcp, roster, t, sectionGap }
       toggleLabel: t('settings.mcp.twlaw.toggle'),
     },
     {
+      id: BUILTIN_YAHOO_REALTIME_SERVER_ID,
+      title: t('settings.mcp.yahooRealtime.title'),
+      description: t('settings.mcp.yahooRealtime.desc'),
+      toggleLabel: t('settings.mcp.yahooRealtime.toggle'),
+    },
+    {
+      id: BUILTIN_LYRICS_SERVER_ID,
+      title: t('settings.mcp.lyrics.title'),
+      description: t('settings.mcp.lyrics.desc'),
+      toggleLabel: t('settings.mcp.lyrics.toggle'),
+      whenOn: <Anchor component="button" fz="var(--font-size-xs)" onClick={() => useAppStore.getState().openSettingsCategory('bots')}>{t('settings.bot.perm.assign')}</Anchor>,
+    },
+    {
       id: BUILTIN_TRANSLATE_SERVER_ID,
       title: t('settings.mcp.translate.title'),
       description: t('settings.mcp.translate.desc'),
@@ -177,7 +192,10 @@ export const ConnectorGallery: React.FC<Props> = ({ mcp, roster, t, sectionGap }
       title: t(row.keys.title),
       description: t(row.keys.desc),
       toggleLabel: t(row.keys.toggle),
-      footer: <SiteSignInRow site={row.site} t={t} />,
+      // A site signed in to in the user's own browser (Netflix) names which browser first.
+      footer: 'signIn' in row
+        ? <Stack gap={10}><NetflixBrowserRow t={t} /><SiteSignInRow site={row.site} t={t} /></Stack>
+        : <SiteSignInRow site={row.site} t={t} />,
     })),
   ];
 

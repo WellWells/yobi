@@ -4,6 +4,7 @@ import { Copy, Check } from 'lucide-react';
 import { forgetHighlight, getCachedHighlight, highlightCode } from '../utils/shikiHighlight';
 import { useThemeStore } from '../store/themeStore';
 import { useI18nStore } from '../store/i18nStore';
+import { useCopyFeedback } from '../hooks/useCopyFeedback';
 import { CaptureContentThemeContext } from '../utils/forcedCodeTheme';
 import { CODE_CHROME } from './codeBlockChrome';
 
@@ -13,7 +14,7 @@ interface ShikiCodeBlockProps {
 }
 
 export const ShikiCodeBlock = React.memo<ShikiCodeBlockProps>(({ lang, code }) => {
-  const [copied, setCopied] = useState(false);
+  const { copied, copy } = useCopyFeedback();
   const storeTheme = useThemeStore((state) => state.theme);
   const forcedTheme = useContext(CaptureContentThemeContext);
   const theme = forcedTheme ?? storeTheme;
@@ -42,14 +43,7 @@ export const ShikiCodeBlock = React.memo<ShikiCodeBlockProps>(({ lang, code }) =
     return () => { cancelled = true; };
   }, [code, lang, theme]);
 
-  const handleCopy = useCallback(async () => {
-    try {
-      await navigator.clipboard.writeText(code);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2_000);
-    } catch {
-    }
-  }, [code]);
+  const handleCopy = useCallback(() => { void copy(code); }, [copy, code]);
 
   const displayLang = lang || 'text';
   const copyLabel = copied

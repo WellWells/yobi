@@ -291,9 +291,15 @@ export function soundIsAac(renditions: readonly M3u8Rendition[]): boolean {
   return renditions.every((r) => !r.codecs.some((c) => AUDIO_CODEC.test(c)) || isAac(r.codecs));
 }
 
-/** What an MP3 is made from: the largest rendition with sound — its separate sound when it has one. Null when none has sound. */
+/**
+ * What an MP3 is made from: the largest rendition with sound's separate sound when it has one;
+ * else the largest variant with no picture, when the master has one (only its sound is fetched);
+ * else the largest rendition with sound, picture and all. Null when none has sound.
+ */
 export function soundSource(renditions: readonly M3u8Rendition[]): { audio: string } | { media: HlsMediaPlaylist } | null {
-  const top = [...renditions].filter((r) => r.sound).sort((a, b) => b.bandwidth - a.bandwidth)[0];
+  const withSound = [...renditions].filter((r) => r.sound).sort((a, b) => b.bandwidth - a.bandwidth);
+  const top = withSound[0];
   if (!top) return null;
-  return top.audio ? { audio: top.audio } : { media: top.media };
+  if (top.audio) return { audio: top.audio };
+  return { media: (withSound.find((r) => r.video === false) ?? top).media };
 }

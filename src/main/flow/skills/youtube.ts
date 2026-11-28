@@ -9,7 +9,7 @@ import { sendLog } from '../../helpers';
 import { getByokLabel } from '../../providers/byokClient';
 import { transcribeYoutubeVideo } from '../../providers/geminiVideo';
 import { matchVideoRef, siteLabel } from '../../../shared/linkSites/rows';
-import { PLAYLIST_KIND } from '../../../shared/linkSites/types';
+import { PLAYLIST_KIND, SEARCH_KIND } from '../../../shared/linkSites/types';
 import type { VideoRef } from '../../../shared/linkSites/types';
 import { FlowUserError } from '../userError';
 import { readAccessOf } from './readAccess';
@@ -60,7 +60,7 @@ async function transcribeWithoutCaptions(
  */
 function otherVideoSite(url: string): VideoRef | null {
   const ref = matchVideoRef(url);
-  return ref && ref.site !== 'youtube' && ref.kind !== PLAYLIST_KIND ? ref : null;
+  return ref && ref.site !== 'youtube' && ref.kind !== PLAYLIST_KIND && ref.kind !== SEARCH_KIND ? ref : null;
 }
 
 /**

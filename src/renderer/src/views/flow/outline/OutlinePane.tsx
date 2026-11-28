@@ -8,6 +8,7 @@ import { useFlowOutlineStore } from '../../../store/useFlowOutlineStore';
 import { useFlowStore } from '../../../store/useFlowStore';
 import { BACKDROP_OPACITY } from '../../../theme/mantineTheme';
 import { isMac } from '../../../utils/keyLabels';
+import { isComposingKey } from '../../../utils/imeKeys';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
 import type { FlowDefinition } from '../../../../../shared/types';
 import { stepMark } from '../ExecutionResultPanel';
@@ -65,7 +66,7 @@ export const OutlinePane: React.FC<OutlinePaneProps> = ({ flow: draft, t, narrow
   useEffect(() => {
     if (!narrow || !drawerOpen) return undefined;
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return;
+      if (event.key !== 'Escape' || isComposingKey(event) || event.defaultPrevented) return;
       setDrawerOpen(false);
     };
     window.addEventListener('keydown', onKeyDown);

@@ -19,6 +19,12 @@ export interface CacheHintOptions {
   cachePrefix?: boolean;
   /** A random id for that conversation, the same on every request of it. */
   conversationId?: string;
+  /**
+   * How many leading characters of the conversation's first message other conversations open with
+   * too (`/agent`'s rules and catalog, `turnPromptHeadLength`). A key that caches a prefix only at a
+   * marked block boundary (Anthropic) marks it; the others match any prefix and ignore it.
+   */
+  cacheHead?: number;
 }
 
 export interface CacheHints {

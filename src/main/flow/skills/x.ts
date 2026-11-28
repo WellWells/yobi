@@ -5,6 +5,7 @@ import { cacheWindowMs, openSeenCache, type SeenCheckpoint } from '../seenCache'
 import { FlowUserError } from '../userError';
 import { BROWSER_STEP_TIMEOUT_MS } from '../runtime';
 import { parseXHandle, splitXAccountLines } from '../../../shared/xHandles';
+import { postSiteNames } from '../../../shared/linkSites/rows';
 import { parseXMediaInput, photoUrl } from '../../../shared/xMedia';
 import { X_POSTS_MAX_PER_RUN } from '../../../shared/flowFeedCaps';
 import { readLinkedThread, siteName } from './postReader';
@@ -184,9 +185,25 @@ function ownOpening(post: XPost): string {
   return post.heading?.trim() && !post.card ? post.heading : '';
 }
 
+/**
+ * The post's own videos and GIFs, which an analysis is never shown (`analysisPhotoUrls`), named so
+ * the model does not take a video post with only a title for a link post: `MEDIA: 1 video (not
+ * attached)`; "" when it has none.
+ */
+export function unshownMediaLine(post: Pick<XPost, 'media'>): string {
+  const count = (kind: XPost['media'][number]['kind']) => post.media.filter((item) => item.kind === kind).length;
+  const videos = count('video');
+  const gifs = count('gif');
+  const parts = [
+    videos > 0 ? `${videos} video${videos > 1 ? 's' : ''}` : '',
+    gifs > 0 ? `${gifs} GIF${gifs > 1 ? 's' : ''}` : '',
+  ].filter(Boolean);
+  return parts.length > 0 ? `MEDIA: ${parts.join(', ')} (not attached)` : '';
+}
+
 /** The post as the analysis reads it: its own opening block, else who wrote it and when. */
 function postBlock(post: XPost): string {
-  return [ownOpening(post) || byline(post), post.text, post.link].filter(Boolean).join('\n');
+  return [ownOpening(post) || byline(post), post.text, unshownMediaLine(post), post.link].filter(Boolean).join('\n');
 }
 
 /** A reply as the analysis reads it: who and what. Its own link says nothing about either. */
@@ -254,7 +271,7 @@ export async function execXThread(config: Record<string, string>, signal?: Abort
   const url = (config.url ?? '').trim().split(/\s+/)[0] ?? '';
   const link = parseXMediaInput(url);
   if (!link) {
-    throw new FlowUserError('flow.error.xPostUrl', { url }, `X Thread: not an X, Threads, Instagram, Facebook, TikTok, PTT, Dcard, Reddit or Weibo post URL, or an App Store app link: ${url}`);
+    throw new FlowUserError('flow.error.xPostUrl', { url }, `X Thread: not a post link of a site it reads (${postSiteNames()}): ${url}`);
   }
   const parsedMax = parseInt(config.maxReplies ?? '', 10);
   const maxReplies = Number.isFinite(parsedMax) && parsedMax >= 0 ? parsedMax : DEFAULT_MAX_REPLIES;

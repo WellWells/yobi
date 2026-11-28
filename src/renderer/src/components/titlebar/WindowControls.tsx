@@ -16,7 +16,7 @@ import styles from '../TitleBar.module.css';
 const keepFocus = (event: React.MouseEvent): void => event.preventDefault();
 
 export const MacWindowControls = React.memo<{ t: (k: string) => string; focused: boolean }>(({ t, focused }) => (
-  <Box className={styles.macGroup} style={noDrag}>
+  <Box className={styles.macGroup} style={noDrag} data-os-chrome>
     {macWindowButtonDefs.map((btn) => (
       <UnstyledButton
         key={btn.action}
@@ -46,7 +46,7 @@ export const WindowsControls = React.memo<{ t: (k: string) => string; focused: b
   }, []);
 
   return (
-    <Box className={styles.winControls} style={{ ...noDrag, opacity: focused ? 1 : 0.5 }}>
+    <Box className={styles.winControls} style={{ ...noDrag, opacity: focused ? 1 : 0.5 }} data-os-chrome>
       {winButtonDefs.map(({ action }) => (
         <UnstyledButton
           key={action}

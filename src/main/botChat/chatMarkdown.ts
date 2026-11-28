@@ -151,7 +151,7 @@ function hardCut(text: string, max: number): number {
  * at a line break, else at a space, and only then mid-word. A piece that ends inside a code block
  * closes the fence and the next one opens it again, so no piece shows the rest as code.
  */
-export function splitChatMessage(text: string, max: number): string[] {
+export function splitChatMessage(text: string, max: number, format: 'markdown' | 'plain' = 'markdown'): string[] {
   const pieces: string[] = [];
   let rest = text.trim();
   let reopen = '';
@@ -171,6 +171,10 @@ export function splitChatMessage(text: string, max: number): string[] {
     if (cut < room / 4) cut = hardCut(rest, room);
     const head = rest.slice(0, cut).trimEnd();
     rest = rest.slice(cut).replace(/^\s+/, '');
+    if (format === 'plain') {
+      pieces.push(head);
+      continue;
+    }
     const opened = `${reopen}${head}`;
     const fences = opened.split('\n').filter((line) => FENCE_LINE.test(line.trim()));
     const insideFence = fences.length % 2 === 1;

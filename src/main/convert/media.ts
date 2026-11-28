@@ -1,9 +1,11 @@
 /**
- * A video's or a recording's sound as an MP3, and a video's own subtitle track as an .srt, for
- * `export_file`: both by the FFmpeg Yobi already uses for downloads (Settings › downloads; the
+ * A video's or a recording's sound as an MP3, a video's own subtitle track as an .srt, and a
+ * subtitle file put into a video, for `export_file`: both by the FFmpeg Yobi already uses for downloads (Settings › downloads; the
  * user's own copy when they pointed Yobi at one). No new program, and nothing goes online.
  */
+import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import { spawnTool, toolEnv } from '../managedTools/processTree';
 import { resolveYtdlTools } from '../youtubeDownload/toolState';
@@ -31,7 +33,7 @@ export const MEDIA_EXTENSIONS: ReadonlySet<string> = new Set([
   '.mp3', '.m4a', '.aac', '.wav', '.flac', '.ogg', '.oga', '.opus', '.wma', '.amr',
 ]);
 
-const FFMPEG_MISSING = 'FFmpeg is not installed, so sound and subtitles cannot be taken out of a video here. Tell the user to install it in Settings (the download tools), then ask again.';
+const FFMPEG_MISSING = 'FFmpeg is not installed, so videos and recordings cannot be converted here. Tell the user to install it in Settings (the download tools), then ask again.';
 
 export interface MediaDeps {
   spawn: typeof spawnTool;
@@ -109,7 +111,7 @@ function languageKey(text: string): string {
 /** The track asked for: '' = the first text track, a number = that track (from 1), else a language. */
 export function pickSubtitleTrack(tracks: readonly SubtitleTrack[], asked: string): SubtitleTrack | string {
   const listed = tracks.map((t) => `${t.index + 1}${t.language ? ` (${t.language})` : ''}${t.title ? ` "${t.title}"` : ''}${TEXT_CODECS.has(t.codec) ? '' : ' [picture subtitles]'}`).join(', ');
-  if (tracks.length === 0) return 'This video has no subtitle track of its own. Tell the user; never write subtitles yourself and call them the video\'s.';
+  if (tracks.length === 0) return 'This video has no subtitle track of its own. If it was saved from a link, get that link\'s own timed subtitles instead; otherwise tell the user. Never write subtitles yourself and call them the video\'s.';
   const wanted = asked.trim();
   let track: SubtitleTrack | undefined;
   if (!wanted) track = tracks.find((t) => TEXT_CODECS.has(t.codec)) ?? tracks[0];
@@ -148,6 +150,87 @@ export async function extractSubtitles(file: string, output: string, asked: stri
     return picked;
   } finally {
     await fs.rm(raw, { force: true }).catch(() => undefined);
+  }
+}
+
+/** The subtitle files FFmpeg reads and a video can carry. */
+export const SUBTITLE_FILE_EXTENSIONS: ReadonlySet<string> = new Set(['.srt', '.vtt', '.ass', '.ssa']);
+
+/** The containers a subtitled video is made as. */
+export type SubtitledContainer = 'mp4' | 'mkv';
+
+export interface MuxOptions {
+  container: SubtitledContainer;
+  /** Draw the subtitles into the picture (re-encodes the video) instead of adding a track to switch on. */
+  burn: boolean;
+  /** At most this long (what the /agent run has left), under the usual limit. */
+  timeLimitMs?: number;
+}
+
+const MUX_TIMEOUT_MS = 15 * 60_000;
+/** Burning re-encodes every frame: a feature film takes a while on a laptop. */
+const BURN_TIMEOUT_MS = 90 * 60_000;
+
+/** ISO 639-2 tags for the language a subtitle file's name ends in ("clip.zh-TW.srt" = chi). */
+const ISO_639_2: Readonly<Record<string, string>> = { zh: 'chi', en: 'eng', ja: 'jpn', ko: 'kor', fr: 'fre', de: 'ger', es: 'spa' };
+
+/** The language of a subtitle file, from the tag before its extension; '' when it has none. */
+export function subtitleLanguageTag(file: string): string {
+  const parts = path.parse(file).name.split('.');
+  if (parts.length < 2) return '';
+  return ISO_639_2[languageKey(parts.at(-1) ?? '')] ?? '';
+}
+
+/**
+ * FFmpeg's arguments for putting `subtitle` into `video` at `output`. Soft (the default): the
+ * video and sound are copied as they are and the subtitles become a track players switch on, shown
+ * by default — MP4 takes them as mov_text, MKV as SRT. Burned: the picture is re-encoded with the
+ * subtitles drawn in; `burnSource` is the subtitle file's name in the working folder the command
+ * runs in, so the filter never has to escape a Windows path.
+ */
+export function muxSubtitleArgs(video: string, subtitle: string, output: string, options: MuxOptions, burnSource = ''): string[] {
+  const head = ['-hide_banner', '-loglevel', 'error', '-y', '-i', video];
+  if (options.burn) {
+    return [
+      ...head, '-map', '0:v:0', '-map', '0:a?', '-vf', `subtitles=${burnSource}`,
+      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-c:a', 'copy',
+      ...(options.container === 'mp4' ? ['-movflags', '+faststart'] : []), output,
+    ];
+  }
+  const language = subtitleLanguageTag(subtitle);
+  return [
+    ...head, '-i', subtitle, '-map', '0:v', '-map', '0:a?', '-map', '1:0', '-c', 'copy',
+    '-c:s', options.container === 'mp4' ? 'mov_text' : 'srt',
+    ...(language ? ['-metadata:s:s:0', `language=${language}`] : []),
+    '-disposition:s:0', 'default',
+    ...(options.container === 'mp4' ? ['-movflags', '+faststart'] : []), output,
+  ];
+}
+
+/**
+ * `subtitle` put into `video` as `output` (see `muxSubtitleArgs`). The video is never changed. A
+ * burn copies the subtitle file into a private temp folder under a plain name first: FFmpeg's
+ * subtitles filter reads its file name through filter syntax, where a drive colon, a quote or a
+ * bracket in a real name would break it.
+ */
+export async function muxSubtitles(video: string, subtitle: string, output: string, options: MuxOptions, signal?: AbortSignal, deps: MediaDeps = defaultDeps): Promise<void> {
+  const ffmpeg = await deps.ffmpeg();
+  if (!ffmpeg) throw new MediaConvertError(FFMPEG_MISSING);
+  const scratch = options.burn ? await fs.mkdtemp(path.join(os.tmpdir(), 'yobi-burn-')) : '';
+  try {
+    const burnSource = options.burn ? `subs-${randomUUID().slice(0, 8)}${path.extname(subtitle).toLowerCase()}` : '';
+    if (burnSource) await fs.copyFile(subtitle, path.join(scratch, burnSource));
+    const result = await deps.spawn(ffmpeg, muxSubtitleArgs(video, subtitle, output, options, burnSource), {
+      env: toolEnv(), signal, timeoutMs: Math.min(options.burn ? BURN_TIMEOUT_MS : MUX_TIMEOUT_MS, options.timeLimitMs ?? Infinity), ...(scratch ? { cwd: scratch } : {}),
+    });
+    if (result.aborted || signal?.aborted) throw abortError();
+    const size = result.code === 0 ? (await fs.stat(output).catch(() => null))?.size ?? 0 : 0;
+    if (size === 0) {
+      const how = options.burn ? 'drawn into' : 'added to';
+      throw new MediaConvertError(`The subtitles could not be ${how} "${path.basename(video)}"${result.timedOut ? ' in time' : ''} (the video or the subtitle file may not be one FFmpeg reads). Tell the user.`);
+    }
+  } finally {
+    if (scratch) await fs.rm(scratch, { recursive: true, force: true }).catch(() => undefined);
   }
 }
 

@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { rem } from '@mantine/core';
 import { Z_SETTINGS } from '../config/zLayers';
 import { useI18nStore } from '../store/i18nStore';
+import { isComposingKey } from '../utils/imeKeys';
 import { AppModal } from './AppModal';
 import { TOP_ROW_HEIGHT } from './PanelToolbar';
 
@@ -47,7 +48,7 @@ export function useEscapeToClose(opened: boolean, onClose: () => void): void {
       if (event.key === 'Escape' && escapeBelongsElsewhere(event, document.getElementById(SETTINGS_DIALOG_ID))) elsewhere.add(event);
     };
     const onBubble = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented || elsewhere.has(event)) return;
+      if (event.key !== 'Escape' || isComposingKey(event) || event.defaultPrevented || elsewhere.has(event)) return;
       onClose();
     };
     window.addEventListener('keydown', onCapture, true);

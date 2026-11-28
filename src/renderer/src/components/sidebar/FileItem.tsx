@@ -1,5 +1,5 @@
 import React, { useMemo, useRef } from 'react';
-import { Box, Checkbox, Flex, Stack, Text, Tooltip } from '@mantine/core';
+import { Badge, Box, Checkbox, Flex, Stack, Text, Tooltip } from '@mantine/core';
 import { Circle } from 'lucide-react';
 import type { OutputFile } from '../../../../shared/types';
 import type { ModelIcon } from '../../config/models';
@@ -10,6 +10,7 @@ import { SwipeRow } from '../SwipeRow';
 import { menuAnchorUnderRow, swipeAnchorElement } from '../../utils/rowSwipe';
 import { conversationLeadingActions, conversationTrailingActions } from '../../utils/rowSwipeActions';
 import type { ConversationSwipeLabels } from '../../utils/rowSwipeActions';
+import { SIDEBAR_ICON } from '../PanelToolbar';
 import styles from '../Sidebar.module.css';
 
 interface FileItemProps {
@@ -17,6 +18,9 @@ interface FileItemProps {
   selected: boolean;
   unread: boolean;
   unreadLabel: string;
+  /** A run in this conversation waits for the user's OK (the request is in the conversation itself). */
+  awaiting?: boolean;
+  awaitingLabel?: string;
   /** The title (H1) is being edited in place; an editing row always shows its input. */
   isEditing: boolean;
   editingText: string;
@@ -58,7 +62,7 @@ interface FileItemProps {
  * search palette); the row never grows to show them.
  */
 export const FileItem: React.FC<FileItemProps> = React.memo(({
-  file, selected, unread, unreadLabel, isEditing, editingText, setEditingText,
+  file, selected, unread, unreadLabel, awaiting, awaitingLabel, isEditing, editingText, setEditingText,
   selectMode, checked, onToggleSelect,
   onRowClick, onOpenMenu, onOpenMenuAt, menuOpen, moreLabel, onDragOut, onDelete, onTogglePin, swipeLabels,
   onCommitEdit, onCancelEdit, providerIcon: ProviderIcon, detail, registerItemRef, tabbable, level,
@@ -82,7 +86,7 @@ export const FileItem: React.FC<FileItemProps> = React.memo(({
   const body = (
     <Flex align="center" gap={8} wrap="nowrap" miw={0} flex={1}>
       <Box className={styles.providerMark} data-selected={String(highlighted)} role="img" aria-label={file.provider}>
-        <ProviderIcon size={15} />
+        <ProviderIcon size={SIDEBAR_ICON} />
       </Box>
       {isEditing ? (
         <RenameInput
@@ -103,7 +107,14 @@ export const FileItem: React.FC<FileItemProps> = React.memo(({
           {title}
         </Text>
       )}
-      {unread && (
+      {awaiting ? (
+        // Where the unread dot goes, and ahead of it: this one needs an answer, not just a look.
+        <Box className={styles.unreadDot}>
+          <Badge size="sm" variant="light" color="var(--mantine-color-warning)" c="var(--warning-text)">
+            {awaitingLabel}
+          </Badge>
+        </Box>
+      ) : unread && (
         <Box className={styles.unreadDot}>
           <Circle size={9} fill="var(--mantine-color-accent)" stroke="var(--mantine-color-accent)" strokeWidth={1.5} aria-label={unreadLabel} />
         </Box>

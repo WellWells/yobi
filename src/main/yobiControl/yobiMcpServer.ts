@@ -17,7 +17,7 @@ import { YOBI_API_KEY_TOOLS, testApiKeys, type YobiApiKeyDeps } from './yobiApiK
 export const YOBI_SERVER_NAME = 'Yobi Control';
 
 /** Where a default model is set: the chat, AI flow building, the link analyses, and each bot platform. */
-export const MODEL_TARGETS = ['chat', 'flow_build', 'maps_analysis', 'article_analysis', 'telegram', 'line', 'line_pc', 'discord', 'slack'] as const;
+export const MODEL_TARGETS = ['chat', 'flow_build', 'maps_analysis', 'article_analysis', 'sticker_emoji', 'telegram', 'line', 'line_pc', 'discord', 'slack'] as const;
 export type ModelTarget = (typeof MODEL_TARGETS)[number];
 
 /** A model the user can pick: a provider's web chat, or one of their API keys or key groups. */
@@ -133,10 +133,11 @@ export const YOBI_TOOLS: Tool[] = [
         target: {
           type: 'string',
           enum: [...MODEL_TARGETS],
-          description: 'chat = Yobi\'s own chat; maps_analysis / article_analysis = the Google Maps review and post analysis buttons; a bot platform = that bot\'s answers',
+          description: 'chat = Yobi\'s own chat; maps_analysis / article_analysis = the Google Maps review and post analysis buttons; sticker_emoji = the model that looks at a LINE or Kakao pack made into Telegram stickers and names each sticker\'s emoji (it must take pictures); a bot platform = that bot\'s answers',
           [ENUM_ALIASES]: {
             app: 'chat', desktop: 'chat', yobi: 'chat', linepc: 'line_pc', lineself: 'line_pc', flow: 'flow_build', flows: 'flow_build', build: 'flow_build',
             maps: 'maps_analysis', map: 'maps_analysis', reviews: 'maps_analysis', article: 'article_analysis', post: 'article_analysis', posts: 'article_analysis',
+            sticker: 'sticker_emoji', stickers: 'sticker_emoji', emoji: 'sticker_emoji',
           },
           [ALSO_NAMED]: ['for', 'where', 'platform'],
         },

@@ -18,6 +18,7 @@ interface TurnTranslateControlsProps {
   path: string;
   turnIndex: number;
   response: string;
+  lyrics?: boolean;
   /** The turn's command (`c`): a pasted link's built-in gets no unasked offer. */
   command?: string;
   /** The answer already has a translation, or one is on its way: no suggestion then. */
@@ -34,7 +35,7 @@ interface TurnTranslateControlsProps {
  * into <UI language>" when the answer is written in another script.
  */
 export const TurnTranslateControls: React.FC<TurnTranslateControlsProps> = ({
-  path, turnIndex, response, command, translated, busy, onMenuOpenChange, t,
+  path, turnIndex, response, lyrics, command, translated, busy, onMenuOpenChange, t,
 }) => {
   const locale = useI18nStore((s) => s.locale);
   const recent = useTranslateStore((s) => s.recent);
@@ -49,7 +50,7 @@ export const TurnTranslateControls: React.FC<TurnTranslateControlsProps> = ({
   const [menuOpen, setMenuOpen] = useState(false);
 
   const translate = (to: TranslateLanguage): void => {
-    void translateTurn({ path, turnIndex, response, to, providerLabel });
+    void translateTurn({ path, turnIndex, response, to, lyrics, providerLabel });
   };
 
   const handleMenuChange = (open: boolean): void => {
@@ -86,7 +87,7 @@ export const TurnTranslateControls: React.FC<TurnTranslateControlsProps> = ({
           </TooltipTarget>
         </Menu.Target>
         <Menu.Dropdown miw={200}>
-          <LanguageMenuItems defaultTag={defaultTag} onPick={translate} t={t} />
+          <LanguageMenuItems microsoft={lyrics} defaultTag={defaultTag} onPick={translate} t={t} />
         </Menu.Dropdown>
       </Menu>
       {offerTraditional && !busy && (

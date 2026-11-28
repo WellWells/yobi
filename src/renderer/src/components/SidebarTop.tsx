@@ -2,8 +2,11 @@ import React from 'react';
 import { Box, Group, Text } from '@mantine/core';
 import { YobiMark } from '../config/brandIcons';
 import { useI18nStore } from '../store/i18nStore';
-import { PanelToolbar } from './PanelToolbar';
-import { ViewSwitch } from './ViewNav';
+import { PanelToolbar, SIDEBAR_BUTTON, ToolbarButtonLookProvider } from './PanelToolbar';
+import { SIDEBAR_EDGE, ViewSwitch } from './ViewNav';
+
+/** The space under the main action row, above the list. */
+export const ACTION_ROW_GAP = 4;
 
 interface SidebarTopProps {
   /** The sidebar's main action (`SidebarActionRow`: 新對話, 新增流程), with its ▾. */
@@ -25,15 +28,17 @@ export const SidebarTop: React.FC<SidebarTopProps> = ({ action, children }) => {
   return (
     <>
       <PanelToolbar caption="left" withBottomBorder={false}>
-        {/* 8px in: the mark's centre on the column of the icons in the rows below. */}
-        <Group gap={8} wrap="nowrap" pl={8} miw={0}>
+        {/* 4px in: the 20px mark's centre (24px) on the rows' icon column, the folded rail's centre. */}
+        <Group gap={8} wrap="nowrap" pl={4} miw={0}>
           <YobiMark size={20} />
           <Text fz="var(--font-size-3xl)" fw={600} truncate>{t('app.name')}</Text>
         </Group>
-        <Group gap={4} wrap="nowrap" style={{ flexShrink: 0 }}>{children}</Group>
+        <ToolbarButtonLookProvider look={SIDEBAR_BUTTON}>
+          <Group gap={4} wrap="nowrap" style={{ flexShrink: 0 }}>{children}</Group>
+        </ToolbarButtonLookProvider>
       </PanelToolbar>
       <ViewSwitch />
-      <Box display="flex" px={10} pb={4} style={{ flexShrink: 0 }}>{action}</Box>
+      <Box display="flex" px={SIDEBAR_EDGE} pb={ACTION_ROW_GAP} style={{ flexShrink: 0 }}>{action}</Box>
     </>
   );
 };

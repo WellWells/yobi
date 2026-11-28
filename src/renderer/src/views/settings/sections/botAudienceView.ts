@@ -5,7 +5,9 @@
  */
 import { GROUP_CAPABILITIES } from '../../../../../shared/botCapabilities';
 import { PUBLIC_DATA_CONNECTOR_IDS } from '../../../../../shared/builtinConnectors';
-import { CONNECTOR_GRANT_PREFIX, PRESELECTED_GROUP_GRANTS, connectorGrant, normalizeGroupGrantList } from '../../../../../shared/botPermissions';
+import {
+  CONNECTOR_GRANT_PREFIX, PRESELECTED_GROUP_GRANTS, connectorGrant, isBotGroupGrant, isPrivateGroupGrant, normalizeGroupGrantList,
+} from '../../../../../shared/botPermissions';
 import type { BotGroupGrant } from '../../../../../shared/botPermissions';
 import type { BotAudienceGroup, BotAudienceUser, BotContact, BotReachability, TelegramChannel } from '../../../../../shared/types';
 import type { BotConnectorOption } from './botPermissionsView';
@@ -111,6 +113,8 @@ export interface GroupGrantItem {
   grant: BotGroupGrant;
   label: string;
   description: string;
+  /** Shares the owner's own data with everyone in the group: adding it asks first (`isPrivateGroupGrant`). */
+  shared?: true;
 }
 
 export function groupGrantItem(grant: BotGroupGrant, connectors: readonly BotConnectorOption[], t: Translate): GroupGrantItem {
@@ -126,11 +130,10 @@ export function groupGrantItem(grant: BotGroupGrant, connectors: readonly BotCon
     default: {
       const id = grant.slice(CONNECTOR_GRANT_PREFIX.length);
       const known = connectors.find((option) => option.id === id);
-      return {
-        grant,
-        label: known ? known.name : t('settings.bot.perm.grant.missingConnector'),
-        description: t('settings.bot.group.grant.connector.desc'),
-      };
+      const label = known ? known.name : t('settings.bot.perm.grant.missingConnector');
+      return isPrivateGroupGrant(grant)
+        ? { grant, label, description: t('settings.bot.group.grant.privateConnector.desc'), shared: true }
+        : { grant, label, description: t('settings.bot.group.grant.connector.desc') };
     }
   }
 }
@@ -140,12 +143,17 @@ export function groupGrantChips(grants: readonly BotGroupGrant[], connectors: re
   return normalizeGroupGrantList(grants).map((grant) => groupGrantItem(grant, connectors, t));
 }
 
-/** What a group's "+" menu offers: what a group may grant, minus what it has; connectors only when switched on. */
+/**
+ * What a group's "+" menu offers: what a group may grant, minus what it has; connectors only when
+ * switched on — the public-data ones first, then the owner's own (each asks before it is added).
+ */
 export function groupGrantMenu(grants: readonly BotGroupGrant[], connectors: readonly BotConnectorOption[], t: Translate): GroupGrantItem[] {
   const has = new Set(grants);
+  const switchedOn = connectors.map((option) => connectorGrant(option.id)).filter(isBotGroupGrant);
   const candidates: BotGroupGrant[] = [
     ...GROUP_CAPABILITIES,
-    ...PUBLIC_DATA_CONNECTOR_IDS.filter((id) => connectors.some((option) => option.id === id)).map(connectorGrant),
+    ...PUBLIC_DATA_CONNECTOR_IDS.map(connectorGrant).filter((grant) => switchedOn.includes(grant)),
+    ...switchedOn.filter(isPrivateGroupGrant),
   ];
   return candidates.filter((grant) => !has.has(grant)).map((grant) => groupGrantItem(grant, connectors, t));
 }

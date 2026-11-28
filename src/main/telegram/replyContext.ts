@@ -39,6 +39,17 @@ function originName(origin: MessageOrigin): string {
   }
 }
 
+/**
+ * Who wrote a message the sender forwarded, as the chat shows them ('' when it does not say);
+ * undefined when the words are the sender's own — not forwarded, or forwarded from themselves.
+ */
+export function forwardedFromOf(message: Pick<Message, 'forward_origin'> | undefined, senderId: number): string | undefined {
+  const origin = message?.forward_origin;
+  if (!origin) return undefined;
+  if (origin.type === 'user' && origin.sender_user.id === senderId) return undefined;
+  return originName(origin);
+}
+
 /** The link the replied-to message is made of: a bare tag under it asks for that link. */
 export function repliedLinkOf(message: Message | undefined): string | null {
   const replied = message?.reply_to_message;

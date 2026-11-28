@@ -5,6 +5,8 @@ import { useAppStore } from '../../../store/appStore';
 import type { PromptLength, PromptPreferences, PromptTone } from '../../../../../shared/types';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
 import { withLanguagePlaceholder } from '../../../../../shared/promptLanguage';
+import { DEFAULT_STORY_STYLE, normalizeStoryStyle } from '../../../../../shared/storyPrompts';
+import type { StoryStyle } from '../../../../../shared/storyPrompts';
 
 export function buildCombinedPrompt(
   prefs: PromptPreferences,
@@ -68,6 +70,7 @@ export function usePromptPrefs() {
   const youtubePending = useRef(Promise.resolve(true));
   // null while the field is not being edited, so the built-in text tracks a language switch.
   const [youtubeDraft, setYoutubeDraft] = useState<string | null>(null);
+  const [storyStyle, setStoryStyle] = useState<StoryStyle>(DEFAULT_STORY_STYLE);
   const youtubeDefault = t('youtube.prompt.default');
   const youtubePromptText = youtubeDraft ?? (youtubePrompt || youtubeDefault);
   const youtubeCustomized = youtubePromptToStore(youtubePromptText, youtubeDefault) !== '';
@@ -78,6 +81,14 @@ export function usePromptPrefs() {
     void settingsApi.getYoutubePrompt().then((value) => {
       if (youtubeSaveRevision.current === 0) setYoutubePrompt(value);
     });
+    void settingsApi.getStoryStyle().then(setStoryStyle);
+  }, []);
+
+  // The select shows the choice at once and settles on what main stored.
+  const handleStoryStyleChange = useCallback((style: string) => {
+    const next = normalizeStoryStyle(style);
+    setStoryStyle(next);
+    void settingsApi.updateStoryStyle(next).then(setStoryStyle);
   }, []);
 
   const savePromptPrefs = useCallback(async (prefs: PromptPreferences) => {
@@ -150,8 +161,9 @@ export function usePromptPrefs() {
     void savePromptPrefs(next);
   }, [promptPrefs, savePromptPrefs]);
 
-  const applyPromptReset = useCallback((prefs: PromptPreferences, syncLang: boolean, ytPrompt: string) => {
+  const applyPromptReset = useCallback((prefs: PromptPreferences, syncLang: boolean, ytPrompt: string, story: StoryStyle) => {
     youtubeSaveRevision.current++;
+    setStoryStyle(normalizeStoryStyle(story));
     setYoutubeSaveFailed(false);
     setPromptPrefs(prefs);
     setSyncSystemLanguageToModel(syncLang);
@@ -169,6 +181,8 @@ export function usePromptPrefs() {
     youtubeCustomized,
     setYoutubeDraft,
     commitYoutubePrompt,
+    storyStyle,
+    handleStoryStyleChange,
     savePromptPrefs,
     commitCustomInstructions,
     handleToggleSyncSystemLanguageToModel,

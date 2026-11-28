@@ -32,6 +32,7 @@ import { clearWebHostPolicy } from './net/hostPolicyStore';
 import { telegramUploadSessionPath } from './telegram/mtproto/sessionPath';
 import { wipeGroupChatArchive } from './telegram/groupChatArchive';
 import { telegramFileIdsPath } from './telegram/fileIdCache';
+import { NETFLIX_PROFILE_FOLDER } from './netflix/netflixBrowserState';
 
 const FACTORY_RESET_PARTITIONS = [
   'persist:gemini',
@@ -124,6 +125,10 @@ export async function applyPendingFactoryReset(): Promise<void> {
     // the same token is entered. Names stay so the kept flows' recipients remain readable.
     await revokeAllBotPairings();
     await fs.rm(path.join(getFlowDataDir(), 'bot-conversations.json'), { force: true }).catch(() => {});
+    // The browser profile folder Netflix is signed in to (`netflix/netflixBrowser.ts`): the sign-in,
+    // the cookies and the cache of the user's browser as Yobi ran it. Nothing has started it yet on
+    // this boot; the retries cover one from the last run still letting go of its files.
+    await fs.rm(path.join(app.getPath('userData'), NETFLIX_PROFILE_FOLDER), { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }).catch(() => {});
     // Other people's group talk, kept for the bot's context and the daily summary step.
     await wipeGroupChatArchive().catch(() => {});
     await deleteUserMemoryFiles();

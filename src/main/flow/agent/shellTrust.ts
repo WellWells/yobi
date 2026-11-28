@@ -26,7 +26,7 @@ import { envValue, resolveProgram } from './programPath';
  *
  * A trusted command does not go back through the shell: each part is started directly, as the
  * resolved program with the parsed words (`execTrustedCalls`). cmd looks in the working directory
- * before PATH, and the working directory is the output folder `file_write` writes to without asking,
+ * before PATH, and the working directory is the workspace folder `file_write` writes to without asking,
  * so through cmd an `officecli.bat` written there would run in place of the trusted officecli.
  */
 
@@ -40,8 +40,13 @@ export interface TrustedCall {
 
 export interface ShellTrust {
   calls: TrustedCall[];
-  /** What "always allow" records: one key per distinct program and action, with every option it used. */
+  /**
+   * What "always allow" records: one key per distinct program and action, with every option it used.
+   * Empty when the command may run directly but never without asking (`oneTimeAction`).
+   */
   keys: TrustKey[];
+  /** The word that makes this command asked every time (`rm`, `send`, `--force`), if any. */
+  oneTimeAction?: string;
 }
 
 export interface TrustContext {
@@ -49,7 +54,7 @@ export interface TrustContext {
   cwd: string;
   /** An absolute path in an argument must lie inside these (the folders the agent may read). */
   readRoots: readonly string[];
-  /** A program inside these may be this run's own work (the output folder). */
+  /** A program inside these may be this run's own work (the workspace folder). */
   writeRoots: readonly string[];
   platform?: NodeJS.Platform;
   env?: NodeJS.ProcessEnv;
@@ -117,6 +122,104 @@ export function splitPlainCommand(command: string, platform: NodeJS.Platform): s
   }
   if (quote) return null;
   return endSegment() ? segments : null;
+}
+
+/*
+ * Windows PowerShell (5.1, the `powershell` the agent runs) reads a narrower line as plain: one
+ * command, no chain (`&&` does not exist there), nothing it expands (`$`, the backtick escape) and
+ * none of its operators. Quotes are both kinds, `''` inside single quotes is one quote, and
+ * PowerShell also takes the typographic quotes and dashes as its own — never plain.
+ */
+const PS_NEVER = /[$`\r\n–—―‘-„]|[^\S \t]/;
+const PS_OPERATORS = new Set([';', '|', '&', '<', '>', '(', ')', '{', '}', ',']);
+/** Special at the start of a word only: splatting, a comment, a type literal. */
+const PS_WORD_START = new Set(['@', '#', '[']);
+
+/*
+ * Names Windows PowerShell answers with its own alias or function before it looks on PATH, so
+ * through the shell `ls`, `curl` or `where` would not be the program the dialog names.
+ */
+const PS_OWN_NAMES: ReadonlySet<string> = new Set([
+  'ac', 'asnp', 'cat', 'cd', 'chdir', 'clc', 'clear', 'clhy', 'cli', 'clp', 'cls', 'clv', 'cnsn', 'compare', 'copy', 'cp',
+  'cpi', 'cpp', 'curl', 'cvpa', 'dbp', 'del', 'diff', 'dir', 'dnsn', 'ebp', 'echo', 'epal', 'epcsv', 'epsn', 'erase', 'etsn',
+  'exsn', 'fc', 'fhx', 'fl', 'foreach', 'ft', 'fw', 'gal', 'gbp', 'gc', 'gcb', 'gci', 'gcm', 'gcs', 'gdr', 'ghy', 'gi',
+  'gin', 'gjb', 'gl', 'gm', 'gmo', 'gp', 'gps', 'gpv', 'group', 'gsn', 'gsnp', 'gsv', 'gtz', 'gu', 'gv', 'gwmi', 'h',
+  'help', 'history', 'icm', 'iex', 'ihy', 'ii', 'ipal', 'ipcsv', 'ipmo', 'ipsn', 'irm', 'ise', 'iwmi', 'iwr', 'kill', 'lp',
+  'ls', 'man', 'md', 'measure', 'mi', 'mkdir', 'more', 'mount', 'move', 'mp', 'mv', 'nal', 'ndr', 'ni', 'nmo', 'npssc',
+  'nsn', 'nv', 'ogv', 'oh', 'oss', 'pause', 'popd', 'prompt', 'ps', 'pushd', 'pwd', 'r', 'rbp', 'rcjb', 'rcsn', 'rd',
+  'rdr', 'ren', 'ri', 'rjb', 'rm', 'rmdir', 'rmo', 'rni', 'rnp', 'rp', 'rsn', 'rsnp', 'rujb', 'rv', 'rvpa', 'rwmi',
+  'sajb', 'sal', 'saps', 'sasv', 'sbp', 'sc', 'scb', 'select', 'set', 'shcm', 'si', 'sl', 'sleep', 'sls', 'sort', 'sp',
+  'spjb', 'spps', 'spsv', 'start', 'stz', 'sujb', 'sv', 'swmi', 'tee', 'trcm', 'type', 'wget', 'where', 'wjb', 'write',
+]);
+
+/**
+ * The words of a plain Windows PowerShell command, as the program receives them, or null. Also
+ * not plain, because PowerShell hands them on differently from how they read: a word with a `"`
+ * in it, an empty quoted word (dropped), an unquoted `-x.y` (split at the dot), `--%`.
+ */
+export function splitPlainPowerShell(command: string): string[][] | null {
+  if (PS_NEVER.test(command)) return null;
+  const words: string[] = [];
+  let word = '';
+  let inWord = false;
+  let quoted = false;
+  let quote: string | null = null;
+  const endWord = (): boolean => {
+    if (inWord) {
+      if (word.includes('"') || (quoted && word === '') || word === '--%') return false;
+      if (!quoted && word.startsWith('-') && word.includes('.')) return false;
+      // Passed on as `"a b\"`, which the program reads as an escaped quote.
+      if (/[ \t]/.test(word) && word.endsWith('\\')) return false;
+      words.push(word);
+    }
+    word = '';
+    inWord = false;
+    quoted = false;
+    return true;
+  };
+  for (let i = 0; i < command.length; i += 1) {
+    const ch = command[i];
+    if (quote) {
+      if (ch === quote && command[i + 1] === quote) {
+        word += ch;
+        i += 1;
+      } else if (ch === quote) {
+        quote = null;
+      } else {
+        word += ch;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      inWord = true;
+      quoted = true;
+      continue;
+    }
+    if (ch === ' ' || ch === '\t') {
+      if (!endWord()) return null;
+      continue;
+    }
+    if (PS_OPERATORS.has(ch)) return null;
+    if (!inWord && PS_WORD_START.has(ch)) return null;
+    word += ch;
+    inWord = true;
+  }
+  if (quote || !endWord() || words.length === 0) return null;
+  if (PS_OWN_NAMES.has(trustedProgramName(words[0]).toLowerCase())) return null;
+  return [words];
+}
+
+/** Windows PowerShell, as the agent names it; on Windows every other interpreter is cmd. */
+function isPowerShell(interpreter: string): boolean {
+  return /^powershell(\.exe)?$/i.test(interpreter);
+}
+
+/** The plain words of a command for the shell it runs in, or null (`splitPlainCommand`, `splitPlainPowerShell`). */
+export function splitPlainCommandFor(command: string, interpreter: string, platform: NodeJS.Platform): string[][] | null {
+  if (platform === 'win32' && isPowerShell(interpreter)) return splitPlainPowerShell(command);
+  if (platform === 'win32' && !/^cmd(\.exe)?$/i.test(interpreter)) return null;
+  return splitPlainCommand(command, platform);
 }
 
 const VERB = /^[a-z][a-z0-9-]{0,31}$/i;
@@ -189,6 +292,46 @@ const NEVER_TRUSTED: ReadonlySet<string> = new Set([
   'bazel',
 ]);
 
+/*
+ * Actions that are asked every time, even for a program the user trusts: a grant binds the action
+ * and the option names but never the values, so "always allow" on `cxswap rm boss` would let every
+ * later `cxswap rm <anything>` run unasked, and on `line send` let the model write to anyone as the
+ * user. Deleting, sending to other people, and installing or removing software are the cases where
+ * an unasked wrong value cannot be taken back. Compared per `-`/`_` part of the action words
+ * (`actionWords`) and of every option name; a word this list lacks can still be always allowed.
+ */
+const ONE_TIME_ACTIONS: ReadonlySet<string> = new Set([
+  // Deleting or overwriting.
+  'rm', 'rmdir', 'del', 'delete', 'remove', 'erase', 'wipe', 'purge', 'destroy', 'drop', 'prune', 'clean',
+  'clear', 'truncate', 'unlink', 'shred', 'format', 'overwrite', 'reset', 'revoke', 'kill', 'terminate', 'force',
+  // Reaching other people.
+  'send', 'unsend', 'recall', 'post', 'publish', 'push', 'reply', 'forward', 'share', 'upload', 'mail',
+  'invite', 'broadcast', 'react',
+  // Changing what is installed.
+  'install', 'uninstall', 'reinstall', 'upgrade', 'update',
+]);
+
+/**
+ * The words of a call that can be its action: the first two (`line skill uninstall`). When something
+ * else comes before the second, which word is the action and which an option's value cannot be read
+ * (`--profile work rm boss`), so every word counts. The grant records no action for such a call, so
+ * a word missed here would run unasked rather than be asked.
+ */
+function actionWords(args: readonly string[]): string[] {
+  const isWord = (arg: string): boolean => VERB.test(arg);
+  const leading = args.slice(0, 2);
+  return leading.every(isWord) ? leading : args.filter(isWord);
+}
+
+/** The first action word or option name that is asked every time (see ONE_TIME_ACTIONS), or null. */
+export function oneTimeActionOf(args: readonly string[], options: readonly string[]): string | null {
+  for (const word of [...actionWords(args), ...options]) {
+    const parts = word.replace(/^[-/]+/, '').toLowerCase().split(/[-_]/);
+    if (parts.some((part) => ONE_TIME_ACTIONS.has(part))) return word;
+  }
+  return null;
+}
+
 /** The operating system's own programs on macOS and Linux; Windows uses %SystemRoot%. */
 const POSIX_SYSTEM_DIRS = ['/bin', '/sbin', '/usr/bin', '/usr/sbin', '/usr/libexec', '/usr/lib', '/System'];
 
@@ -250,16 +393,17 @@ async function argsConfined(args: readonly string[], ctx: TrustContext, windows:
 
 /**
  * What this command would run and the keys that cover it, or null when it cannot be trusted at all
- * (and so is asked every time, without an "always allow"). PowerShell is never plain.
+ * (and so is asked every time, without an "always allow"). On Windows a plain command reads the
+ * same in cmd and in PowerShell, so a grant made in one covers the other.
  */
 export async function shellTrustFor(command: string, interpreter: string, ctx: TrustContext): Promise<ShellTrust | null> {
   const platform = ctx.platform ?? process.platform;
   const env = ctx.env ?? process.env;
-  if (platform === 'win32' && !/^cmd(\.exe)?$/i.test(interpreter)) return null;
-  const segments = splitPlainCommand(command, platform);
+  const segments = splitPlainCommandFor(command, interpreter, platform);
   if (!segments) return null;
   const calls: TrustedCall[] = [];
   const keys: TrustKey[] = [];
+  let oneTimeAction: string | null = null;
   for (const [program, ...args] of segments) {
     const file = await resolveProgram(program, ctx.cwd, platform, env);
     if (!file || await isRefusedProgram(file, ctx, platform, env)) return null;
@@ -267,16 +411,22 @@ export async function shellTrustFor(command: string, interpreter: string, ctx: T
     if (!options || namesRunnable(args)) return null;
     if (!(await argsConfined(args, ctx, platform === 'win32'))) return null;
     calls.push({ file, args });
+    oneTimeAction ??= oneTimeActionOf(args, options);
     const key: TrustKey = { program: file, verb: verbOf(args), options };
     const same = keys.find((existing) => sameTrustedCommand(existing, key, platform));
     if (same) same.options = mergedOptions(same.options, options);
     else keys.push(key);
   }
-  return { calls, keys };
+  // Still run directly once approved; just never recorded, and no grant already on the list covers it.
+  return oneTimeAction ? { calls, keys: [], oneTimeAction } : { calls, keys };
 }
 
-/** Every program and action the command runs is on the user's list, with every option it uses. */
+/**
+ * Every program and action the command runs is on the user's list, with every option it uses. A
+ * command with no keys (asked every time) is never covered — `every` on nothing would say yes.
+ */
 export function isTrustedBy(trust: ShellTrust, list: readonly TrustKey[], platform: NodeJS.Platform = process.platform): boolean {
+  if (trust.keys.length === 0) return false;
   return trust.keys.every((key) => list.some((entry) => trustedCommandCovers(entry, key, platform)));
 }
 

@@ -2,7 +2,7 @@
  * OfficeCLI's answers name files by their full path (the argv it ran is absolute), and the answer
  * goes verbatim into a prompt for a third-party web UI. A Windows path carries the account name,
  * so each folder the model may use is written back the way the model knows it (`Documents/x.xlsx`,
- * `report.xlsx` for the output folder). Longest folder first: chat-media sits inside userData.
+ * `report.xlsx` for the workspace folder). Longest folder first: chat-media sits inside userData.
  */
 export function sandboxedText(text: string, roots: ReadonlyArray<{ dir: string; name: string }>, platform: NodeJS.Platform): string {
   let out = text;

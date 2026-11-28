@@ -1,10 +1,10 @@
 import type { McpRegistry } from '../../mcp';
 import type { McpCallNotSentError, McpNotConnectedError } from '../../mcp/mcpRegistry';
-import type { McpTool } from '../../mcp/mcpTypes';
+import type { McpCallAccess, McpTool } from '../../mcp/mcpTypes';
 import { errorText } from '../../../shared/errorText';
 import { FlowAbortError } from '../runtime';
 import { maskSecrets } from './secretMask';
-import { canonicalArgumentNames, canonicalBooleanArguments, canonicalEnumArguments, formatMcpObservation, isArgumentError, resolveMcpTool, schemaHint, validateMcpArguments } from './mcpTools';
+import { canonicalArguments, formatMcpObservation, isArgumentError, resolveMcpTool, schemaHint, validateMcpArguments } from './mcpTools';
 import type { McpAction, McpRuntimeIndex } from './mcpTools';
 import { resolveToolContract } from './contractRegistry';
 import { decideAction, formatBlocked } from './actionGate';
@@ -61,8 +61,14 @@ export interface McpStepContext {
   onStage?: (stage: McpStage) => void;
   /** Keeps the pictures a built-in connector's read saved (the metro map) for the answer. */
   keepPictures?: (files: readonly string[]) => Promise<void>;
+  /** Keeps lyrics outside the observations and history the model can read. */
+  keepDisplayText?: (text: string) => void;
   /** Keeps the files a built-in connector's call wrote (an edited spreadsheet) for the answer. */
   keepDocuments?: (files: readonly string[]) => Promise<void>;
+  /** False when the chat cannot receive files: a saved file's observation says so. */
+  deliversFiles?: boolean;
+  /** What the run may read on this computer, read at each call (its own files grow as it makes them). */
+  callAccess?: () => McpCallAccess;
   log: (line: string) => void;
   signal?: AbortSignal;
 }
@@ -81,6 +87,21 @@ export interface McpStepResult {
 }
 
 const MAX_AUTO_CONTEXT = 2;
+
+/** Said after a saved file when the chat cannot take one (a LINE official account), whatever the tool promised. */
+export const FILES_NOT_DELIVERED = 'This chat cannot receive files: the file stays on the computer. Never describe it as sent or attached.';
+
+/** One registry call, with what the run may read when it is narrowed (a bot run without the local grant). */
+function callRegistry(ctx: McpStepContext, serverId: string, name: string, args: Args, replayable: boolean): ReturnType<McpStepContext['registry']['callTool']> {
+  const access = ctx.callAccess?.();
+  if (access) return ctx.registry.callTool(serverId, name, args, ctx.signal, replayable, access);
+  return replayable ? ctx.registry.callTool(serverId, name, args, ctx.signal, true) : ctx.registry.callTool(serverId, name, args, ctx.signal);
+}
+
+function withDelivery(observation: string, ctx: McpStepContext, documents: readonly string[] | undefined): string {
+  return ctx.deliversFiles === false && documents?.length ? `${observation}
+${FILES_NOT_DELIVERED}` : observation;
+}
 const ARG_CLIP = 2_000;
 const TITLE_CLIP = 80;
 
@@ -115,7 +136,7 @@ function readerFor(ctx: McpStepContext, serverId: string): ReadCaller {
     if (found.contract.risk(args) !== 'read') return { text: `refused: ${name} is not a read`, isError: true };
     try {
       // A read, so the registry may send it again if the server dropped its session.
-      const result = await ctx.registry.callTool(serverId, name, args, ctx.signal, true);
+      const result = await callRegistry(ctx, serverId, name, args, true);
       if (!result.isError) {
         ctx.ledger.add(found.contract.extractFacts?.(args, result.text) ?? []);
         ctx.ledger.addObservation(result.text);
@@ -141,17 +162,19 @@ function observationOf(text: string, isError: boolean, interpreted: InterpretedR
 
 async function runRead(ctx: McpStepContext, serverId: string, tool: McpTool, contract: ToolContract, args: Args): Promise<McpStepResult> {
   try {
-    const result = await ctx.registry.callTool(serverId, tool.name, args, ctx.signal, true);
+    const result = await callRegistry(ctx, serverId, tool.name, args, true);
     const interpreted = contract.interpret(result.text, result.isError, args, ctx.ledger);
     const failed = interpreted.outcome === 'failed';
     if (!failed) {
       ctx.ledger.add(contract.extractFacts?.(args, result.text) ?? []);
       // The arguments go in too: an id a read accepted is an id the server itself vouched for.
       ctx.ledger.addObservation(`${JSON.stringify(args)}\n${result.text}`);
+      if (result.displayText) ctx.keepDisplayText?.(result.displayText);
       if (result.pictures?.length) await ctx.keepPictures?.(result.pictures);
       if (result.documents?.length) await ctx.keepDocuments?.(result.documents);
     }
-    return { observation: observationOf(result.text, result.isError, interpreted, tool), status: failed ? 'error' : 'ok', write: false, landed: false, transientBlock: false };
+    const observation = observationOf(result.text, result.isError, interpreted, tool);
+    return { observation: failed ? observation : withDelivery(observation, ctx, result.documents), status: failed ? 'error' : 'ok', write: false, landed: false, transientBlock: false };
   } catch (err) {
     if (err instanceof FlowAbortError) throw err;
     return { observation: `ERROR: ${errorText(err)}${schemaHint(tool)}`, status: 'error', write: false, landed: false, transientBlock: false };
@@ -185,7 +208,7 @@ export async function executeMcpProposal(
     return { observation: `ERROR: Unknown MCP tool ${action.server}/${action.name}`, status: 'error', write: false, landed: false, transientBlock: false };
   }
   const { serverId, tool } = resolved;
-  const args = canonicalBooleanArguments(tool, canonicalEnumArguments(tool, canonicalArgumentNames(tool, action.arguments)));
+  const args = canonicalArguments(tool, action.arguments);
   const contract = resolveToolContract(serverId, tool);
   const risk = contract.risk(args);
   const write = risk !== 'read';
@@ -285,20 +308,28 @@ export async function executeMcpProposal(
   if (confirmed === 'denied') {
     const record: ActionRecord = { ...base, confirmed };
     ctx.ledger.actions.push(record);
+    // An unattended run has nobody to approve it, so nobody declined: saying so had the model tell
+    // the user they had refused a change they were never asked about.
     return {
-      observation: 'ERROR: The user declined this write operation. Do not retry it — take a different approach or finish.',
+      observation: ctx.unattended
+        ? 'ERROR: Nothing was sent: this change cannot be approved from this chat. Do not retry it — tell the user it was not made and finish.'
+        : 'ERROR: The user declined this write operation. Do not retry it — take a different approach or finish.',
       status: 'error', write: true, landed: false, transientBlock: false, record,
     };
   }
 
   let text: string;
   let isError: boolean;
+  let documents: readonly string[] | undefined;
   let unsent: UnsentReason | null = null;
   try {
-    const result = await ctx.registry.callTool(serverId, tool.name, args, ctx.signal);
+    const result = await callRegistry(ctx, serverId, tool.name, args, false);
     text = result.text;
     isError = result.isError;
-    if (!isError && result.documents?.length) await ctx.keepDocuments?.(result.documents);
+    if (!isError && result.documents?.length) {
+      documents = result.documents;
+      await ctx.keepDocuments?.(result.documents);
+    }
   } catch (err) {
     if (err instanceof FlowAbortError) throw err;
     text = errorText(err);
@@ -317,7 +348,7 @@ export async function executeMcpProposal(
     summary: interpreted.summary,
     ...(interpreted.notice ? { notice: interpreted.notice } : {}),
   };
-  const lines = [observationOf(text, isError, interpreted, tool), resultCheckLine(interpreted)];
+  const lines = [withDelivery(observationOf(text, isError, interpreted, tool), ctx, documents), resultCheckLine(interpreted)];
   if (interpreted.outcome === 'claimed' && contract.verify) {
     ctx.onStage?.('verifying');
     try {

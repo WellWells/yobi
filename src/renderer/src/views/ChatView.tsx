@@ -27,6 +27,7 @@ import { kbConnectorId } from '../../../shared/knowledgeBase';
 import { conversationPlainMarkdown } from '../../../shared/conversationPlain';
 import { isNotionDoc } from '../../../shared/notion/notionDoc';
 import { conversationAliases } from '../utils/parseMarkdownBlocks';
+import { withQuotedContext } from '../utils/composerQuotes';
 import { loadAgentDefault, saveAgentDefault } from '../utils/composerDefaults';
 import { useShallow } from 'zustand/react/shallow';
 import { NEW_CONVERSATION_KEY, selectHiddenSources, useAppStore } from '../store/appStore';
@@ -34,7 +35,6 @@ import { useI18nStore } from '../store/i18nStore';
 import { useGlobalHotkeys } from '../hooks/useGlobalHotkeys';
 import { usePromptAttachments } from '../hooks/usePromptAttachments';
 import { useRegionCaptureIntake } from '../hooks/useRegionCaptureIntake';
-import { useGlideOnSwitch } from '../hooks/useGlideOnSwitch';
 import {
   useCaptureExport,
   CAPTURE_PALETTES,
@@ -51,7 +51,10 @@ import { useChatCommandRunner } from '../hooks/useChatCommandRunner';
 import { useAgentRunner } from '../hooks/useAgentRunner';
 import { useMcpCommands } from '../hooks/useMcpCommands';
 import { useConversationConnectors, webForRun } from '../hooks/useConversationConnectors';
-import { CHAT_BUILTIN_COMMAND_NAMES, MCP_COMMAND_ID_PREFIX, parseMcpCommandFlowId } from '../../../shared/mcpCommand';
+import { BUILTIN_LYRICS_SERVER_ID } from '../../../shared/builtinConnectors';
+import { lyricsTranslationIntent } from '../../../shared/lyricsTranslation';
+import { lyricsCommandInput, naturalLyricsInput } from '../../../shared/lyricsInput';
+import { CHAT_BUILTIN_COMMAND_NAMES, parseMcpCommandFlowId } from '../../../shared/mcpCommand';
 import { useAgentRunStore } from '../store/useAgentRunStore';
 import { useConversationTurns } from '../hooks/useConversationTurns';
 import { ConversationView } from './chat/ConversationView';
@@ -560,18 +563,18 @@ export const ChatView: React.FC = React.memo(() => {
       showRecapNow();
       return true;
     }
-    if (
-      command.flowId === BUILTIN_AGENT_FLOW_ID
-      || command.flowId.startsWith(MCP_COMMAND_ID_PREFIX)
-    ) {
-      const gated = loginRequiredProviderForUrl(activeModelUrl);
+    const directConnector = parseMcpCommandFlowId(command.flowId);
+    if (command.flowId === BUILTIN_AGENT_FLOW_ID || directConnector) {
+      const named = connectorIds ?? (directConnector ? [directConnector] : activeConnectorIds);
+      const onlyLyrics = named.includes(BUILTIN_LYRICS_SERVER_ID)
+        && (directConnector || !knowledgeOnly) && !(attachmentOverrideRef.current ?? attachments).length
+        && ((named.length === 1 ? lyricsCommandInput(input) : naturalLyricsInput(input)) !== null
+          || lyricsTranslationIntent(input, useI18nStore.getState().locale) !== null);
+      const gated = onlyLyrics ? null : loginRequiredProviderForUrl(activeModelUrl);
       if (gated && useAppStore.getState().accountStatuses[gated] === false) {
         setPendingLoginModel({ provider: gated, url: activeModelUrl });
         return false;
       }
-    }
-    const directConnector = parseMcpCommandFlowId(command.flowId);
-    if (command.flowId === BUILTIN_AGENT_FLOW_ID || directConnector) {
       if (!input.trim()) {
         setExportToast({ message: t('agent.error.empty'), level: 'warning' });
         return false;
@@ -587,7 +590,7 @@ export const ChatView: React.FC = React.memo(() => {
       // Web too: a send that has just turned it on has not flushed that into `web` either.
       // "Knowledge base only" holds while the send names no connector of its own (that is a wider ask).
       const onlyKnowledge = knowledgeOnly && !directConnector;
-      void runAgentCommand(input, activeModelUrl, attachmentPaths, scope, webOverride ?? webForRun(web, webOff), onlyKnowledge, onlyKnowledge ? knowledgeFiles : undefined);
+      void runAgentCommand(input, activeModelUrl, attachmentPaths, onlyLyrics ? [BUILTIN_LYRICS_SERVER_ID] : scope, webOverride ?? webForRun(web, webOff), onlyKnowledge, onlyKnowledge ? knowledgeFiles : undefined);
       if (!override && attachmentPaths.length > 0) clearAttachments();
       return true;
     }
@@ -759,10 +762,6 @@ export const ChatView: React.FC = React.memo(() => {
   // the menus opening over the greeting.
   const narrowWindow = useNarrowWindow();
   const composerCentered = blankChat && !narrowWindow;
-  // The first send (or opening a conversation) glides the composer down to the bottom edge
-  // instead of jumping there; a new chat glides it back up under the greeting.
-  const composerRef = useRef<HTMLDivElement>(null);
-  useGlideOnSwitch(composerRef, composerCentered);
 
   const handleCaptureTurnAs = useCallback(
     (format: CaptureFormat, turn: CaptureTurn) => captureExport.captureTurnAs(format, turn, quickExportZip),
@@ -834,9 +833,13 @@ export const ChatView: React.FC = React.memo(() => {
     () => chatCommands.find((command) => command.flowId === BUILTIN_AGENT_FLOW_ID) ?? null,
     [chatCommands],
   );
+  // The passage goes out quoted under an ask to check it, with the web on: sent bare, the agent
+  // would read it as a request and carry it out.
   const handleVerifySelection = useMemo(
-    () => (verifyChatCommand ? (text: string) => handleRunChatCommand(verifyChatCommand, text) : null),
-    [verifyChatCommand, handleRunChatCommand],
+    () => (verifyChatCommand
+      ? (text: string) => handleRunChatCommand(verifyChatCommand, withQuotedContext([text], t('chat.selection.verifyAsk')), undefined, true)
+      : null),
+    [verifyChatCommand, handleRunChatCommand, t],
   );
   const handleQuoteSelection = useCallback((text: string): void => {
     promptAreaRef.current?.insertQuote(text);
@@ -1020,7 +1023,6 @@ export const ChatView: React.FC = React.memo(() => {
         )}
 
         <Box
-          ref={composerRef}
           component="section"
           aria-label={t('a11y.c.composer')}
           data-region="composer"

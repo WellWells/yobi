@@ -49,6 +49,7 @@ export function describeReferenceIssue(issue: ReferenceIssue, t: T): string {
     case 'hotkeyOnly': return fillTemplate(t('flow.issue.ref.hotkeyOnly'), vars);
     case 'fileMissing': return fillTemplate(t('flow.issue.ref.fileMissing'), vars);
     case 'fileTriggerOnly': return fillTemplate(t('flow.issue.ref.fileTriggerOnly'), vars);
+    case 'messageTriggerOnly': return fillTemplate(t('flow.issue.ref.messageTriggerOnly'), vars);
     case 'botTriggerMissing': return fillTemplate(t('flow.issue.ref.botTriggerMissing'), vars);
     case 'botUnknownField': return fillTemplate(t('flow.issue.ref.botUnknownField'), vars);
   }

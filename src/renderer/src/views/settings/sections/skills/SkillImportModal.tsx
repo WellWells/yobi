@@ -6,6 +6,7 @@ import { AppButton } from '../../../../components/AppButton';
 import { AppTextInput, StatusLine } from '../../components';
 import { skillsApi } from '../../../../api/electronApi';
 import { Z_MODAL } from '../../../../config/zLayers';
+import { isComposingKey } from '../../../../utils/imeKeys';
 import { runtimeLabels, skillIssueText } from './skillText';
 import { hasFatalIssue } from '../../../../../../shared/agentSkills';
 import type { SkillImportCandidate, SkillImportResult, SkillInstallResult } from '../../../../../../shared/agentSkills';
@@ -127,7 +128,7 @@ export const SkillImportModal: React.FC<Props> = ({ start, onClose, t }) => {
               value={url}
               onChange={(event) => setUrl(event.currentTarget.value)}
               placeholder="https://github.com/anthropics/skills/tree/main/skills/pdf"
-              onKeyDown={(event) => { if (event.key === 'Enter' && url.trim() && !busy) void inspect(); }}
+              onKeyDown={(event) => { if (event.key === 'Enter' && url.trim() && !busy && !isComposingKey(event.nativeEvent)) void inspect(); }}
               data-autofocus
             />
           </Stack>

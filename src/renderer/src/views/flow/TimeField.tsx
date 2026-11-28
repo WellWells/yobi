@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { AppTextInput } from '../../components/AppTextInput';
 import { formatTimeOfDay, parseTimeOfDay } from '../../../../shared/flowSchedule';
+import { isComposingKey } from '../../utils/imeKeys';
 
 const ARROW_STEP_MINUTES = 15;
 const SHIFT_STEP_MINUTES = 1;
@@ -64,6 +65,7 @@ export const TimeField: React.FC<TimeFieldProps> = ({ hour, minute, onChange, la
       }}
       onBlur={(event) => commit(event.currentTarget.value)}
       onKeyDown={(event) => {
+        if (isComposingKey(event.nativeEvent)) return;
         if (event.key === 'Enter') {
           commit(event.currentTarget.value);
           return;

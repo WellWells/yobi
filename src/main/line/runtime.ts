@@ -23,6 +23,7 @@ import { InviteIssuers } from '../botPermissions/invites';
 import type { InviteStore } from '../botPermissions/invites';
 import type { LinePairingUserProfile } from './pairing';
 import { createBotRequestPace } from '../botRequestPace';
+import { BotRetry } from '../botChat/botRetry';
 
 type JoinedGroup = Parameters<NonNullable<LineDispatcherDeps['onGroupJoined']>>[0];
 
@@ -47,6 +48,8 @@ export interface LineRuntimeDeps extends Omit<LineDispatcherDeps, OwnedDispatche
   invites?: InviteStore;
   /** Pairs an id without a code, as `/pair <code>` would; false = it was already paired. */
   pairWithoutCode?: (user: LinePairingUserProfile) => boolean;
+  /** The bot's own user id as read from its account info; '' once it stops. */
+  onBotUserId?: (userId: string) => void;
 }
 
 const MAX_ERROR_TEXT = 4_900;
@@ -60,6 +63,10 @@ export class LineRuntime {
   private currentToken = '';
   private currentSecret = '';
   private currentPort = 0;
+  private readonly retry = new BotRetry({
+    connect: () => this.sync(true).catch(() => undefined),
+    isUp: () => this.client !== null,
+  });
   private readonly lock = new Mutex();
   private readonly dispatcher: LineDispatcher;
   private readonly postbacks: LinePostbackRouter;
@@ -159,7 +166,19 @@ export class LineRuntime {
   }
 
   async syncWithConfig(): Promise<void> {
-    await this.lock.runExclusive(async () => {
+    await this.sync(false);
+  }
+
+  /** Starts again now with the same settings (the settings page's button). */
+  async reconnect(): Promise<void> {
+    this.currentSecret = '';
+    this.retry.stop();
+    await this.sync(false);
+  }
+
+  /** `automatic` = a retry on its own: the status stays "reconnecting" until it changes. */
+  private sync(automatic: boolean): Promise<void> {
+    return this.retry.track(this.lock.runExclusive(async () => {
       const enabled = this.deps.getEnabled();
       const token = this.deps.getChannelAccessToken().trim();
       const secret = this.deps.getChannelSecret().trim();
@@ -167,6 +186,7 @@ export class LineRuntime {
       const s = this.deps.getStrings();
 
       if (!enabled || !token || !secret) {
+        this.retry.stop();
         await this.stopInternal();
         this.errorMessage = enabled && (!token || !secret)
           ? t(s, 'line.runtime.credentialsRequired')
@@ -185,12 +205,13 @@ export class LineRuntime {
         return;
       }
 
-      await this.startOrReplace(token, secret, port);
-    });
+      await this.startOrReplace(token, secret, port, automatic);
+    }));
   }
 
   async shutdown(): Promise<void> {
     await this.lock.runExclusive(async () => {
+      this.retry.stop();
       await this.stopInternal();
       this.updateStatus('idle');
     });
@@ -209,6 +230,7 @@ export class LineRuntime {
         webhookActive,
         addFriendUrl: buildLineAddFriendLink(info.basicId),
       };
+      this.deps.onBotUserId?.(info.userId ?? '');
       this.emitRuntime();
     } catch (err: unknown) {
       this.deps.onLog(`[line] failed to read account info: ${err instanceof Error ? err.message : String(err)}`);
@@ -228,38 +250,42 @@ export class LineRuntime {
   }
 
   async sendProactive(userId: string, text: string): Promise<void> {
-    const client = this.requireClient();
+    const client = await this.requireClient();
     await client.pushText(userId, formatLineText(text));
   }
 
   async sendProactiveImage(userId: string, imageUrl: string): Promise<void> {
-    const client = this.requireClient();
+    const client = await this.requireClient();
     await client.pushImage(userId, imageUrl);
   }
 
   async sendProactiveVideo(userId: string, videoUrl: string, previewUrl: string): Promise<void> {
-    const client = this.requireClient();
+    const client = await this.requireClient();
     await client.pushVideo(userId, videoUrl, previewUrl);
   }
 
   async sendProactiveCarousel(userId: string, items: readonly LineCarouselItem[], altText: string): Promise<void> {
-    const client = this.requireClient();
+    const client = await this.requireClient();
     await client.pushFlex(userId, pickCarouselMessage(items, altText));
   }
 
   async sendProactiveMenu(userId: string, menu: LineFlowMenu): Promise<void> {
-    const client = this.requireClient();
+    const client = await this.requireClient();
     await client.pushFlex(userId, lineMenuMessage({ ...menu, text: formatLineText(menu.text) }));
   }
 
-  private requireClient(): LineClient {
+  /** A flow's send; a bot that is down but retrying gets its attempt first. */
+  private async requireClient(): Promise<LineClient> {
+    await this.retry.ready();
     if (!this.client) throw new Error('LINE bot is not running');
     return this.client;
   }
 
-  private async startOrReplace(token: string, secret: string, port: number): Promise<void> {
-    this.updateStatus('starting');
-    this.errorMessage = '';
+  private async startOrReplace(token: string, secret: string, port: number, automatic: boolean): Promise<void> {
+    if (!automatic) {
+      this.errorMessage = '';
+      this.updateStatus('starting');
+    }
     await this.stopInternal();
 
     const server = new LineWebhookServer({
@@ -273,12 +299,7 @@ export class LineRuntime {
     try {
       await server.start(port);
     } catch (err: unknown) {
-      const s = this.deps.getStrings();
-      this.errorMessage = t(s, 'line.runtime.listenFailed', {
-        port: String(port),
-        error: err instanceof Error ? err.message : String(err),
-      });
-      this.updateStatus('error');
+      this.listenFailed(err, port, automatic);
       throw err;
     }
 
@@ -287,9 +308,28 @@ export class LineRuntime {
     this.currentToken = token;
     this.currentSecret = secret;
     this.currentPort = port;
+    this.errorMessage = '';
+    this.retry.connected();
     this.updateStatus('running');
     this.deps.onLog(`[line] webhook server listening on http://127.0.0.1:${port}${LINE_WEBHOOK_PATH}`);
     void this.refreshAccount();
+  }
+
+  /** A port another program holds is tried again (it may let go); any other failure needs the user. */
+  private listenFailed(err: unknown, port: number, automatic: boolean): void {
+    const s = this.deps.getStrings();
+    const error = err instanceof Error ? err.message : String(err);
+    const portTaken = (err as { code?: unknown } | null)?.code === 'EADDRINUSE';
+    if (!automatic || !portTaken) this.deps.onLog(`[line] could not start: ${error}${portTaken ? ' — trying again' : ''}`);
+    if (portTaken) this.retry.failed();
+    else this.retry.stop();
+    const message = portTaken
+      ? t(s, 'line.runtime.portTaken', { port: String(port) })
+      : t(s, 'line.runtime.listenFailed', { port: String(port), error });
+    const status = portTaken ? 'reconnecting' : 'error';
+    if (this.status === status && this.errorMessage === message) return;
+    this.errorMessage = message;
+    this.updateStatus(status);
   }
 
   private push(to: string, text: string): Promise<void> {
@@ -299,6 +339,7 @@ export class LineRuntime {
   private async stopInternal(): Promise<void> {
     this.client = null;
     this.account = undefined;
+    this.deps.onBotUserId?.('');
     this.currentToken = '';
     this.currentSecret = '';
     this.currentPort = 0;

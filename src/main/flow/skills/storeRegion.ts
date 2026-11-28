@@ -2,6 +2,7 @@ import { app } from 'electron';
 import { config } from '../../config';
 import { getLangCache, t } from '../../i18n';
 import { isTaiwanUser } from '../../userRegion';
+import { FlowUserError } from '../userError';
 import type { PlayLabels } from './playPosts';
 
 /*
@@ -28,6 +29,20 @@ export function defaultStorefrontFor(systemLanguages: readonly string[], taiwan:
 export function currentStorefront(): string {
   const languages = app.getPreferredSystemLanguages();
   return defaultStorefrontFor(languages, isTaiwanUser(languages, config));
+}
+
+/**
+ * The page address an App Store read asks for: the link's storefront, else the user's. A link with
+ * none (`apps.apple.com/app/id…`) is otherwise sent by Apple to /us/ wherever the user is.
+ */
+export function appStoreReadUrl(id: string, storefront: string): string {
+  return `https://apps.apple.com/${storefront || currentStorefront()}/app/id${id}`;
+}
+
+/** A store's 404 for one region: the app is not offered there (it may be elsewhere), not a missing post. */
+export function notSoldError(store: string, region: string, url: string): FlowUserError {
+  const where = `${store} ${region.toUpperCase()}`;
+  return new FlowUserError('flow.error.appStoreNotSold', { store: where, url }, `${store}: the app is not offered in ${region.toUpperCase()} (HTTP 404): ${url}`);
 }
 
 /** Google Play's `hl` for an interface language ("zh-TW" → zh_TW, "en-US" → en_US). */

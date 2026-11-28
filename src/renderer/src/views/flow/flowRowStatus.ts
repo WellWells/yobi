@@ -1,5 +1,5 @@
 import type { FlowLastRun } from '../../../../shared/flowMetrics';
-import { formatRunTime } from '../../../../shared/flowSchedule';
+import { formatRunTime, formatRunTimeShort } from '../../../../shared/flowSchedule';
 import { fillTemplate } from '../../../../shared/fillTemplate';
 
 export interface FlowRowStatus {
@@ -28,7 +28,10 @@ export function flowRowStatus({ last, next }: FlowRowFacts, t: (key: string) => 
   if (last?.degraded) {
     return { tone: 'warning', text: t('flow.row.lastDegraded'), detail: [...(last.message ? [last.message] : []), lastAt] };
   }
-  if (next) return { tone: 'dimmed', text: fillTemplate(t('flow.row.nextRun'), { when: formatRunTime(t, next) }), detail: [] };
-  if (last) return { tone: 'dimmed', text: fillTemplate(t('flow.row.lastRan'), { when: lastAt }), detail: [] };
+  // The line itself is short: a sidebar row has room for the date and time, not the weekday.
+  if (next) return { tone: 'dimmed', text: fillTemplate(t('flow.row.nextRun'), { when: formatRunTimeShort(t, next) }), detail: [] };
+  if (last) {
+    return { tone: 'dimmed', text: fillTemplate(t('flow.row.lastRan'), { when: formatRunTimeShort(t, new Date(last.at)) }), detail: [] };
+  }
   return null;
 }

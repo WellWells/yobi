@@ -1,6 +1,7 @@
 import { ipcMain } from 'electron';
 import { randomUUID } from 'node:crypto';
-import { BYOK_PROVIDER_TYPES, IPC, PROVIDER_URLS, byokIdFromUrl, byokGroupIdFromUrl, detectByokProviderType } from '../../shared/types';
+import { ANALYSIS_TARGET_FIELDS, BYOK_PROVIDER_TYPES, IPC, PROVIDER_URLS, byokIdFromUrl, byokGroupIdFromUrl, detectByokProviderType, resolveByokConcurrency } from '../../shared/types';
+import { storedByokConcurrency } from '../configNormalizers';
 import type { ByokConnectionProbe, ByokGroupSaveRequest, ByokInstanceSaveRequest, ByokKeyTestResult, ByokModelsResult, ByokProviderType, ByokSettingsSnapshot, ByokTestResult } from '../../shared/types';
 import { isHttpUrl } from '../../shared/webUrl';
 import { config, saveConfig } from '../config';
@@ -29,6 +30,7 @@ function buildByokSnapshot(): ByokSettingsSnapshot {
       model: instance.model,
       hasKey: Boolean(instance.apiKey.trim()),
       keyPreview: maskToken(instance.apiKey),
+      concurrency: resolveByokConcurrency(instance.concurrency, instance.providerType),
     })),
     groups: config.byokGroups.map((group) => ({
       id: group.id,
@@ -36,6 +38,22 @@ function buildByokSnapshot(): ByokSettingsSnapshot {
       memberIds: group.memberIds.filter((memberId) => existingKeyIds.has(memberId)),
     })),
   };
+}
+
+/**
+ * Sets how many requests a saved key sends at once (`ByokInstance.concurrency`) and saves the key
+ * list: stored only when it differs from the preset's default, absent keeps what is saved. The key
+ * form's save and the Yobi connector both come here; the next request on that key uses it
+ * (`byokKeySlot`). False when no saved key has that id.
+ */
+export function applyByokConcurrency(id: string, raw: unknown): boolean {
+  const instance = config.byokInstances.find((entry) => entry.id === id);
+  if (!instance) return false;
+  const stored = storedByokConcurrency(raw ?? instance.concurrency, instance.providerType);
+  delete instance.concurrency;
+  Object.assign(instance, stored);
+  saveConfig({ byokInstances: config.byokInstances });
+  return true;
 }
 
 function isDanglingByokTarget(url: string): boolean {
@@ -73,7 +91,7 @@ function resetDanglingModelTargets(): void {
     changed = true;
   }
   const linkAnalysis = { ...config.linkAnalysis };
-  for (const field of ['mapsTargetUrl', 'articleTargetUrl'] as const) {
+  for (const field of ANALYSIS_TARGET_FIELDS) {
     if (!isDanglingByokTarget(linkAnalysis[field])) continue;
     linkAnalysis[field] = '';
     changed = true;
@@ -116,12 +134,14 @@ export function registerByokHandlers(ctx: IpcContext): void {
       : undefined;
     const apiKeyInput = (req?.apiKey ?? '').trim();
 
+    let savedId: string;
     if (existing) {
       existing.name = name;
       existing.providerType = providerType;
       existing.baseUrl = baseUrl;
       existing.model = model;
       if (apiKeyInput) existing.apiKey = apiKeyInput;
+      savedId = existing.id;
     } else {
       const instance: ByokInstance = {
         id: randomUUID(),
@@ -132,9 +152,11 @@ export function registerByokHandlers(ctx: IpcContext): void {
         model,
       };
       config.byokInstances.push(instance);
+      savedId = instance.id;
     }
 
-    saveConfig({ byokInstances: config.byokInstances });
+    // Saves the whole key list, the fields above included.
+    applyByokConcurrency(savedId, req?.concurrency);
     sendLog(`🔑 BYOK instance ${existing ? 'updated' : 'added'}: ${name}`);
     refreshTelegramMenu();
     return { ok: true as const, snapshot: buildByokSnapshot() };

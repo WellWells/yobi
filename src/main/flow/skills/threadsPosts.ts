@@ -39,10 +39,14 @@ function captionOf(media: Json): string {
   return arr(obj(appInfo(media)?.text_fragments)?.fragments).map((f) => str(obj(f)?.plaintext)).join('');
 }
 
-/** The quoted (or reposted) post, whose media stands in when the post has none. */
+/**
+ * The quoted, reposted or attached post, whose media stands in when the post has none. An
+ * attached one (`quoted_attachment_post`: a text post carrying another post's video, seen on a
+ * signed-in page) is the third shape.
+ */
 function quotedPost(media: Json): Json | null {
   const share = obj(appInfo(media)?.share_info);
-  return obj(share?.quoted_post) ?? obj(share?.reposted_post) ?? null;
+  return obj(share?.quoted_post) ?? obj(share?.reposted_post) ?? obj(share?.quoted_attachment_post) ?? null;
 }
 
 function quoteBlock(quoted: Json | null): string {

@@ -10,10 +10,10 @@ import { assertPublicHttpUrl, guardedFetch } from '../net/ssrfGuard';
 import { errorText } from '../../shared/errorText';
 import { slugifyCommandName } from '../../shared/mcpCommand';
 import { connectsOnUse } from '../../shared/mcpConnectOnUse';
-import { BUILTIN_CONNECTORS, findBuiltinConnector } from '../../shared/builtinConnectors';
+import { BUILTIN_CONNECTORS, BUILTIN_LYRICS_SERVER_ID, findBuiltinConnector } from '../../shared/builtinConnectors';
 import type { McpConnectionStatus, McpServerActionResult, McpServerConfig, McpServerSaveRequest, McpServerView, McpToolInfo } from '../../shared/types';
-import { DOCUMENTS_META_KEY, PICTURES_META_KEY } from './mcpTypes';
-import type { McpTool, McpToolResult } from './mcpTypes';
+import { DISPLAY_TEXT_META_KEY, DOCUMENTS_META_KEY, PICTURES_META_KEY } from './mcpTypes';
+import type { McpCallAccess, McpTool, McpToolResult } from './mcpTypes';
 import { McpAuthProvider } from './mcpAuthProvider';
 import { startCallbackServer } from './mcpCallbackServer';
 import {
@@ -116,11 +116,16 @@ function builtinFiles(result: CallToolResult, key: string): string[] {
   return Array.isArray(files) ? files.filter((file): file is string => typeof file === 'string' && file.length > 0) : [];
 }
 
+/** A built-in's own last look at a result (`finishCall`); any other server's result is read as sent. */
+async function finished(builtin: BuiltinRuntime | undefined, name: string, result: CallToolResult): Promise<CallToolResult> {
+  return builtin?.finishCall ? builtin.finishCall(name, result) : result;
+}
+
 /**
  * A tool's answer as one text: its text parts joined, a placeholder for media, and the structured
  * result as JSON when there is no text at all. `builtin` lets a built-in connector's pictures through.
  */
-export function flattenResult(result: CallToolResult, builtin = false): McpToolResult {
+export function flattenResult(result: CallToolResult, builtin = false, allowDisplayText = false): McpToolResult {
   const parts: string[] = [];
   for (const item of result.content ?? []) {
     if (item.type === 'text') parts.push(item.text);
@@ -135,11 +140,13 @@ export function flattenResult(result: CallToolResult, builtin = false): McpToolR
   let text = parts.join('\n').trim();
   if (!text && result.structuredContent !== undefined) text = JSON.stringify(result.structuredContent);
   const ok = builtin && result.isError !== true;
+  const displayText = ok && allowDisplayText ? result._meta?.[DISPLAY_TEXT_META_KEY] : undefined;
   const pictures = ok ? builtinFiles(result, PICTURES_META_KEY) : [];
   const documents = ok ? builtinFiles(result, DOCUMENTS_META_KEY) : [];
   return {
     text,
     isError: result.isError === true,
+    ...(typeof displayText === 'string' && displayText ? { displayText } : {}),
     ...(pictures.length > 0 ? { pictures } : {}),
     ...(documents.length > 0 ? { documents } : {}),
   };
@@ -667,7 +674,8 @@ export class McpRegistry {
   /**
    * `replayable` marks a call that is safe to send twice (a read). When the server has dropped
    * its session, such a call is sent once more on a new one; any other call is not resent, since
-   * whether a change should go out again is for the user to decide.
+   * whether a change should go out again is for the user to decide. `access` is what the run
+   * behind the call may read on this computer; a built-in connector's path checks read it.
    */
   async callTool(
     serverId: string,
@@ -675,6 +683,7 @@ export class McpRegistry {
     args: Record<string, unknown>,
     signal?: AbortSignal,
     replayable = false,
+    access: McpCallAccess = {},
   ): Promise<McpToolResult> {
     // A renewal in flight shows the server as 'connecting'; wait for it instead of failing on that.
     await this.renewing.get(serverId);
@@ -683,12 +692,13 @@ export class McpRegistry {
     const client = rt.client;
     const transport = rt.transport;
     const builtin = rt.kind === 'builtin' ? this.builtinRuntime(serverId) : undefined;
-    const verdict = builtin?.prepareCall ? await builtin.prepareCall(name, args) : { args };
+    const verdict = builtin?.prepareCall ? await builtin.prepareCall(name, args, access) : { args };
     if ('denied' in verdict) return { text: verdict.denied, isError: true };
     const timeout = builtin?.callTimeoutMs ?? CALL_TIMEOUT_MS;
+    const lyrics = serverId === BUILTIN_LYRICS_SERVER_ID && name === 'lyrics_find';
     try {
       const result = await client.callTool({ name, arguments: verdict.args }, undefined, { signal, timeout });
-      return flattenResult(result as CallToolResult, rt.kind === 'builtin');
+      return flattenResult(await finished(builtin, name, result as CallToolResult), rt.kind === 'builtin', lyrics);
     } catch (err) {
       if (signal?.aborted || !isSessionLost(rt, transport, err)) throw err;
     }
@@ -701,7 +711,7 @@ export class McpRegistry {
       throw new McpCallNotSentError(`MCP server "${serverId}" had dropped its session and has been reconnected; this call was not sent. Send it again if it is still wanted.`);
     }
     const result = await fresh.client.callTool({ name, arguments: verdict.args }, undefined, { signal, timeout });
-    return flattenResult(result as CallToolResult, fresh.kind === 'builtin');
+    return flattenResult(await finished(builtin, name, result as CallToolResult), fresh.kind === 'builtin', lyrics);
   }
 
   async syncOnBoot(): Promise<void> {

@@ -69,11 +69,14 @@ export const StatsSection = React.memo<Props>(({ metrics, t, showSection, sectio
     [openLogsFiltered],
   );
 
+  // A failure several flows share is not one flow's, so the log opens on all of them.
+  const inspectAll = useCallback(() => openLogsFiltered(['error', 'warning']), [openLogsFiltered]);
+
   // Per-flow cards: shown under All and Flows only, and they are never split by scope.
   const flowCards = (
     <>
       <FlowHealthCard stats={flowStats} t={t} onInspect={inspectStep} />
-      <StepIssuesCard stats={flowStats} t={t} onInspect={inspectStep} />
+      <StepIssuesCard stats={flowStats} t={t} onInspect={inspectStep} onInspectAll={inspectAll} />
       <DownloadsCard stats={stats} t={t} onInspectFailures={inspectFailures} />
     </>
   );

@@ -40,10 +40,14 @@ export function currencyPartCode(part: 'amount' | 'base' | 'target'): string {
   ].join('\n');
 }
 
+/** How many join links one TestFlight watch reads per run. */
+export const TESTFLIGHT_MAX_LINKS = 20;
+
 /**
- * The TestFlight watch reads the join page itself, without a browser, and answers with a code:
- * "open", "closed" (full or not accepting: either way no place), "invalid" (a 404, or no join
- * button at all) or "" when the page could not be read this time (the next run tries again).
+ * The TestFlight watch reads each join page itself, without a browser, and answers with the links
+ * that have a place open, one per line. "none" = every link was read and none has a place; ""
+ * = nothing could be read this run (the next run tries again). A dead link (a 404, or no join
+ * button at all) counts as "no place" and is not reported.
  *
  * It reads structure only, never Apple's sentences: the page's wording follows a language Apple
  * picks, and matching it would work for one language's users and silently fail for the rest.
@@ -52,18 +56,27 @@ export function currencyPartCode(part: 'amount' | 'base' | 'target'): string {
  * or closed.
  */
 export const TESTFLIGHT_STATUS_CODE = [
-  "const url = String(vars['var.tfUrl'] || '').trim().split('?')[0];",
-  String.raw`if (!/^https:\/\/testflight\.apple\.com\/join\/[A-Za-z0-9]+\/?$/.test(url)) return 'invalid';`,
-  "let html = '';",
-  'try {',
-  "  const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' } });",
-  "  if (res.status === 404) return 'invalid';",
-  "  if (!res.ok) return '';",
-  '  html = await res.text();',
-  "} catch (e) { return ''; }",
-  String.raw`const button = html.match(/class="st-button"[^>]*>\s*<a\b[^>]*href="itms-beta:[^"]*"[^>]*>([\s\S]*?)<\/a>/);`,
-  "if (!button) return 'invalid';",
-  String.raw`return button[1].replace(/<[^>]+>/g, '').trim() ? 'open' : 'closed';`,
+  // Full-width comma and ideographic comma count as separators too (written as char codes: ASCII only).
+  String.raw`const text = String(vars['var.tfUrl'] || '').split(String.fromCharCode(65292)).join(',').split(String.fromCharCode(12289)).join(',');`,
+  String.raw`const links = text.split(/\s+|,/).map((u) => u.trim().split('?')[0]).filter(Boolean);`,
+  String.raw`const urls = [...new Set(links)].slice(0, ${TESTFLIGHT_MAX_LINKS});`,
+  'const open = [];',
+  'let readable = 0;',
+  'for (const url of urls) {',
+  String.raw`  if (!/^https:\/\/testflight\.apple\.com\/join\/[A-Za-z0-9]+\/?$/.test(url)) { readable++; continue; }`,
+  "  let html = '';",
+  '  try {',
+  "    const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' } });",
+  '    if (res.status === 404) { readable++; continue; }',
+  '    if (!res.ok) continue;',
+  '    html = await res.text();',
+  '  } catch (e) { continue; }',
+  '  readable++;',
+  String.raw`  const button = html.match(/class="st-button"[^>]*>\s*<a\b[^>]*href="itms-beta:[^"]*"[^>]*>([\s\S]*?)<\/a>/);`,
+  String.raw`  if (button && button[1].replace(/<[^>]+>/g, '').trim()) open.push(url);`,
+  '}',
+  "if (readable === 0) return '';",
+  String.raw`return open.length ? open.join('\n') : 'none';`,
 ].join('\n');
 
 /**

@@ -1,3 +1,4 @@
+import { BUILTIN_LYRICS_SERVER_ID } from './builtinConnectors';
 import { parseJsonLenient } from './llmJsonExtract';
 import type { McpServerView } from './types';
 
@@ -278,7 +279,8 @@ export function findStepServer<T extends Pick<McpServerView, 'id' | 'name' | 'co
   const wanted = ref.trim();
   if (!wanted) return undefined;
   const byId = servers.find((server) => server.id === wanted);
-  if (byId) return byId;
+  // The public lyrics step must not fall back to a different server using its id as a name.
+  if (byId || wanted === BUILTIN_LYRICS_SERVER_ID) return byId;
   const folded = foldServerName(wanted.replace(/^\//, ''));
   const matches = servers.filter((server) => foldServerName(server.name) === folded || foldServerName(server.commandName ?? '') === folded);
   return matches.length === 1 ? matches[0] : undefined;

@@ -35,6 +35,7 @@ import {
   takePendingAgentAnswer,
 } from '../botBuiltinCommands';
 import type { BotChatEvent, BotChatRouterDeps } from '../botChat/types';
+import { botRunKey, botRunWatch } from '../botChat/activeRuns';
 import type { FlowManager } from '../flow';
 
 type PlatformOwned = 'platform' | 'output' | 'pace' | 'ownerCommands' | 'isPairedUser' | 'consumePairingCode'
@@ -48,6 +49,11 @@ export function botChatDeps<E extends BotChatEvent>(
 ): SharedBotChatDeps<E> {
   const name = BOT_PLATFORM_NAMES[platform];
   const builtinDeps = { getFlowManager, getStrings: getLangCache };
+  // The router registered the run just before calling: its steps go to that run's status.
+  const watchOf = (chatId: string, userId: string) => {
+    const watch = botRunWatch(botRunKey(platform, chatId, userId));
+    return watch ? { watch } : {};
+  };
   return {
     onLog: (message) => sendLog(message),
     getStrings: () => getLangCache(),
@@ -57,7 +63,7 @@ export function botChatDeps<E extends BotChatEvent>(
     getBuiltinCommands: () => resolveBotCommands(getFlowManager).builtins,
     onBuiltinCommand: (key, input, targetUrl, chatId, userId, run) => runBotBuiltinCommand(
       builtinDeps,
-      { key, input, targetUrl, chatKey: botChatKey(platform, chatId, userId), ...run },
+      { key, input, targetUrl, chatKey: botChatKey(platform, chatId, userId), ...run, ...watchOf(chatId, userId) },
     ),
     canUseBuiltin: (key, chatId, userId) => botBuiltinAllowed(platform, key, userId, chatId),
     canUseDownloader: (chatId, userId) => botDownloadAllowed(platform, userId, chatId),
@@ -84,7 +90,7 @@ export function botChatDeps<E extends BotChatEvent>(
       const pending = takePendingAgentAnswer(chatKey);
       if (!pending) return null;
       // A typed "2" is the second choice only where the choices were shown numbered.
-      return resumeBotAgentAsk(builtinDeps, { runId: pending.runId, answer, chatKey, numbered: pending.numbered });
+      return resumeBotAgentAsk(builtinDeps, { runId: pending.runId, answer, chatKey, numbered: pending.numbered, ...watchOf(chatId, userId) });
     },
     hasPendingAgentAsk: (chatId, userId, sent) => hasPendingAgentAsk(botChatKey(platform, chatId, userId), sent),
     onDropAgentAsk: (chatId, userId) => clearPendingAgentAsk(botChatKey(platform, chatId, userId)),

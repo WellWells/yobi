@@ -1,10 +1,19 @@
 import {
   CHATGPT_ASSISTANT_TURN_SELECTOR, CHATGPT_IMAGE_GALLERY_SELECTOR, CHATGPT_MESSAGE_ID_JS, CHATGPT_STOP_SELECTOR,
 } from './chatgptSendScript';
-import { INJECTED_READ_IMAGES_JS, readImagesCall } from './generatedImages';
+import { INJECTED_READ_IMAGES_JS, MAX_GENERATED_IMAGE_BYTES, MAX_GENERATED_IMAGES, readImagesCall } from './generatedImages';
 
 /** A drawn picture can still be loading after the turn says it is done. */
 const IMAGE_LOAD_MS = 60_000;
+/** One request of a site-made file's download (its link, then its bytes). */
+const SANDBOX_FETCH_MS = 30_000;
+
+/**
+ * A picture ChatGPT's code runner made, as the answer links it: `[Download GIF](sandbox:/mnt/data/x.gif)`
+ * (nothing shows it in the page). Group 1 is the sandbox path. Only picture files: a document it
+ * made is not a picture to show.
+ */
+export const CHATGPT_SANDBOX_PICTURE_RE = /sandbox:(\/mnt\/data\/[^\s"'`<>()[\]]+?\.(?:gif|png|jpe?g|webp))(?![\w.-])/gi;
 
 /**
  * Waits for ChatGPT's answer and reads it back. Runs in the page via `executeJavaScript`, so
@@ -27,8 +36,126 @@ export const CHATGPT_READ_JS = `async function chatgptWaitAndRead(submitted, opt
   var EMPTY_SETTLE_MS = opts.emptySettleMs === undefined ? 2500 : opts.emptySettleMs;
   var IMAGE_LOAD_MS = opts.imageLoadMs === undefined ? ${IMAGE_LOAD_MS} : opts.imageLoadMs;
   var GALLERY_SEL = ${JSON.stringify(CHATGPT_IMAGE_GALLERY_SELECTOR)};
+  var SANDBOX_FETCH_MS = opts.sandboxFetchMs === undefined ? ${SANDBOX_FETCH_MS} : opts.sandboxFetchMs;
   ${CHATGPT_MESSAGE_ID_JS}
   ${INJECTED_READ_IMAGES_JS}
+
+  function fetchWithin(url, init) {
+    var controller = new AbortController();
+    var timer = setTimeout(function() { controller.abort(); }, SANDBOX_FETCH_MS);
+    init = init || {};
+    init.signal = controller.signal;
+    return fetch(url, init).finally(function() { clearTimeout(timer); });
+  }
+  function readAsBase64(blob) {
+    return new Promise(function(resolve) {
+      var reader = new FileReader();
+      reader.onload = function() {
+        var url = String(reader.result || '');
+        var comma = url.indexOf(',');
+        resolve(comma < 0 ? '' : url.slice(comma + 1));
+      };
+      reader.onerror = function() { resolve(''); };
+      reader.readAsDataURL(blob);
+    });
+  }
+  // Every id the turn's messages carry: the file belongs to one of them.
+  function turnMessageIds(turn) {
+    var ids = [];
+    var own = chatgptMessageId(turn);
+    if (own) ids.push(own);
+    var holder = turn && turn.closest ? turn.closest('[data-chatgpt-search-message-ids]') : null;
+    var listed = holder ? (holder.getAttribute('data-chatgpt-search-message-ids') || '').split(' ') : [];
+    var dil = turn && turn.querySelectorAll ? turn.querySelectorAll('[data-dil-message-id]') : [];
+    for (var d = 0; d < dil.length; d++) listed.push(dil[d].getAttribute('data-dil-message-id'));
+    for (var i = 0; i < listed.length; i++) if (listed[i] && ids.indexOf(listed[i]) < 0) ids.push(listed[i]);
+    return ids;
+  }
+  // Each sandbox picture the markdown links: { path, label } (label: the link's own words, '' bare).
+  function sandboxLinks(markdown, maxCount) {
+    var re = new RegExp(${JSON.stringify(CHATGPT_SANDBOX_PICTURE_RE.source)}, 'gi');
+    var found = [];
+    var seen = [];
+    var m;
+    while ((m = re.exec(markdown || '')) && found.length < maxCount) {
+      if (seen.indexOf(m[1]) >= 0) continue;
+      seen.push(m[1]);
+      var before = markdown.slice(Math.max(0, m.index - 200), m.index);
+      var label = /\\[([^\\[\\]\\n]*)\\]\\(\\s*<?$/.exec(before);
+      found.push({ path: m[1], label: label ? label[1].replace(/[*_\`]/g, '').trim() : '' });
+    }
+    return found;
+  }
+  // The turn's own markdown from the conversation: the current page renders a link
+  // as a span with no address, and its copy button drops the address too.
+  async function turnMarkdown(conversation, ids, token) {
+    try {
+      var res = await fetchWithin('/backend-api/conversation/' + conversation, { headers: { authorization: 'Bearer ' + token } });
+      if (!res.ok) return '';
+      var mapping = (await res.json()).mapping || {};
+      var parts = [];
+      for (var key in mapping) {
+        var message = mapping[key] && mapping[key].message;
+        if (!message || ids.indexOf(message.id) < 0 || !message.content || !message.author || message.author.role !== 'assistant') continue;
+        var list = message.content.parts || [];
+        for (var q = 0; q < list.length; q++) if (typeof list[q] === 'string') parts.push(list[q]);
+      }
+      return parts.join('\\n');
+    } catch (e) {
+      return '';
+    }
+  }
+  /*
+   * The pictures the answer links as sandbox files, read the way the page's own download link
+   * does: the conversation's interpreter download (with the session's bearer) hands a signed URL,
+   * then the file. Each { data, width, height, sandbox }; none when a step fails. Never throws.
+   */
+  async function readSandboxPictures(text, turn, maxCount, maxBytes) {
+    var out = [];
+    try {
+      var links = sandboxLinks(text, maxCount);
+      // Without one in the words, only an answer that names a file at all is worth asking about.
+      if (!links.length && !/\\.(?:gif|png|jpe?g|webp)(?!\\w)|GIF/i.test(text || '')) return out;
+      var conversation = (location.pathname.split('/c/')[1] || '').split('/')[0];
+      var ids = turnMessageIds(turn);
+      if (!/^[0-9a-f-]{8,}$/i.test(conversation) || !ids.length) return out;
+      var session = await (await fetchWithin('/api/auth/session')).json();
+      var token = session && session.accessToken;
+      if (!token) return out;
+      if (!links.length) links = sandboxLinks(await turnMarkdown(conversation, ids, token), maxCount);
+      for (var p = 0; p < links.length; p++) {
+        var path = links[p].path;
+        try { path = decodeURIComponent(path); } catch (e) {}
+        for (var k = 0; k < ids.length; k++) {
+          var link = null;
+          try {
+            var res = await fetchWithin('/backend-api/conversation/' + conversation + '/interpreter/download?message_id=' +
+              encodeURIComponent(ids[k]) + '&sandbox_path=' + encodeURIComponent(path), { headers: { authorization: 'Bearer ' + token } });
+            if (res.ok) link = (await res.json()).download_url || null;
+          } catch (e) {}
+          if (!link) continue;
+          try {
+            var file = await fetchWithin(link);
+            if (!file.ok) break;
+            var blob = await file.blob();
+            if (!blob.size || blob.size > maxBytes) break;
+            var width = 0;
+            var height = 0;
+            try {
+              var bitmap = await createImageBitmap(blob);
+              width = bitmap.width;
+              height = bitmap.height;
+              bitmap.close();
+            } catch (e) {}
+            var data = await readAsBase64(blob);
+            if (data) out.push({ data: data, width: width, height: height, sandbox: links[p].path, label: links[p].label });
+          } catch (e) {}
+          break;
+        }
+      }
+    } catch (e) {}
+    return out;
+  }
 
   function isPictureTurn(turn) {
     return !!turn && turn.matches(GALLERY_SEL);
@@ -171,15 +298,27 @@ export const CHATGPT_READ_JS = `async function chatgptWaitAndRead(submitted, opt
   // whatever language the page uses.
   var pendingTitle = (document.title || '').trim();
 
-  await waitFor(function() {
-    var latest = getLatestAssistantTurn();
-    return !!getTurnText(latest) || finishedEmpty() || picturesDone(latest);
-  }, 'ChatGPT response text', TIMEOUT, WAIT_MS);
+  // Thinking (a code run, a GIF built frame by frame, minutes before the first word) shows no
+  // text for long: the limit counts from the last sign of work, up to four times it.
+  var textWaitStart = Date.now();
+  var lastWorkAt = Date.now();
+  while (true) {
+    var latestTurn0 = getLatestAssistantTurn();
+    if (getTurnText(latestTurn0) || finishedEmpty() || picturesDone(latestTurn0)) break;
+    if (isGenerating()) lastWorkAt = Date.now();
+    if (Date.now() - lastWorkAt > TIMEOUT || Date.now() - textWaitStart > TIMEOUT * 4) {
+      throw new Error('Timeout waiting for: ChatGPT response text');
+    }
+    await sleep(WAIT_MS);
+  }
 
   var stableText = '';
   var stableCount = 0;
   var lastChangeAt = null;
   var copyBtn = null;
+  // Stopped waiting while the page still generates (a stall, the timeout): what was read is part
+  // of an answer, and the caller is told so.
+  var cut = false;
   while (true) {
     var turn = getLatestAssistantTurn();
     var text = getTurnText(turn);
@@ -197,9 +336,9 @@ export const CHATGPT_READ_JS = `async function chatgptWaitAndRead(submitted, opt
       stableCount += 1;
     }
     var stalled = lastChangeAt !== null && Date.now() - lastChangeAt > STUCK_MS;
-    if (stableText && stableCount >= STABLE_POLLS && (!isGenerating() || stalled)) break;
+    if (stableText && stableCount >= STABLE_POLLS && (!isGenerating() || stalled)) { cut = isGenerating(); break; }
     if (lastChangeAt !== null && Date.now() - lastChangeAt > TIMEOUT) {
-      if (stableText) break;
+      if (stableText) { cut = isGenerating(); break; }
       throw new Error('ChatGPT automation timed out: response stopped updating');
     }
     await sleep(POLL_MS);
@@ -222,9 +361,13 @@ export const CHATGPT_READ_JS = `async function chatgptWaitAndRead(submitted, opt
   }
 
   var finalAnswer = copiedText || answerText;
+  // Pictures its code runner made are links in the words, not images on the page.
+  var sandboxPictures = images.length < ${MAX_GENERATED_IMAGES}
+    ? await readSandboxPictures(finalAnswer, latestTurn, ${MAX_GENERATED_IMAGES} - images.length, ${MAX_GENERATED_IMAGE_BYTES})
+    : [];
   if (!finalAnswer && images.length === 0) throw new Error('ChatGPT response is empty');
 
-  return { response: finalAnswer, title: (document.title || '').trim(), pendingTitle: pendingTitle, images: images };
+  return { response: finalAnswer, title: (document.title || '').trim(), pendingTitle: pendingTitle, images: images, sandboxPictures: sandboxPictures, cut: cut };
 }`;
 
 const CHATGPT_TITLE_SUFFIX_RE = /\s*[-–—]\s*ChatGPT\s*$/i;

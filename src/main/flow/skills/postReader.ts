@@ -5,6 +5,7 @@ import { getSiteAccountStatus } from '../../siteAccounts';
 import type { SiteAccount } from '../../../shared/types';
 import { isAccountLink, isStoryLink, type PostSource, type XMediaInput } from '../../../shared/xMedia';
 import { rowById } from '../../../shared/linkSites/rows';
+import { parseZhihuUrl } from '../../../shared/linkSites/zhihuLinks';
 import type { PostRef, PostSiteId } from '../../../shared/linkSites/types';
 import { readDcardThread } from './dcardReader';
 import { readFacebookThread } from './facebookReader';
@@ -13,15 +14,29 @@ import { readPttThread } from './pttReader';
 import { readRedditThread } from './redditReader';
 import { readThreadsPostThread } from './threadsReader';
 import { readTikTokThread } from './tiktokReader';
+import { readTruthSocialThread } from './truthSocialReader';
 import { readWeiboThread } from './weiboReader';
-import { readAppStoreThread } from './appStoreReader';
-import { readPlayThread } from './playReader';
+import { appStoreNotFound, readAppStoreThread } from './appStoreReader';
+import { playNotFound, readPlayThread } from './playReader';
+import { readBlueskyThread } from './blueskyReader';
+import { readDoubanThread } from './doubanReader';
+import { readFourChanThread } from './fourChanReader';
+import { readLinkedInThread } from './linkedInReader';
+import { readMastodonThread } from './mastodonReader';
+import { readNineGagThread } from './nineGagReader';
+import { readOdyseeThread } from './odyseeReader';
+import { readOkRuThread } from './okRuReader';
+import { readPinterestThread } from './pinterestReader';
+import { readPx500Thread } from './px500Reader';
+import { readSnapchatThread } from './snapchatReader';
+import { readTumblrThread } from './tumblrReader';
+import { readZhihuThread } from './zhihuReader';
 import { isSignedInOnly, threadForOthers } from './readAccess';
 import type { ReadAccess, SignInUse } from './readAccess';
 import { readPostThread, type XRead } from './xReader';
 import type { XPost, XThread } from './xPosts';
 
-/* A pasted post link, whichever site it is on: `x_media` and `x_thread` read X, Threads, Instagram, Facebook, TikTok, PTT, Dcard, Reddit and Weibo alike. */
+/* A pasted post link, whichever site it is on: `x_media` and `x_thread` read every post row of the link-site table alike. */
 
 /** The parts of a post link a reader uses: a table row's `PostRef` and `parseXMediaInput`'s result both carry them. */
 export type PostLink = Pick<PostRef, 'url' | 'id' | 'author'>;
@@ -37,7 +52,7 @@ export interface SiteReadOptions {
    */
   interactive?: boolean;
   /**
-   * Whether the sign-in in Settings may be used (X, Instagram, Facebook, Threads). Without it a site reads
+   * Whether the sign-in in Settings may be used (X, Instagram, Facebook, Threads, Zhihu). Without it a site reads
    * as a visitor, never asks about the sign-in, and fails what only it shows: stories and
    * profiles with `notForOthersError`, a post with `signedInOnlyError`.
    */
@@ -67,6 +82,8 @@ export interface SiteReader {
    * handle, or the site's id when the post has none, then the post id (`postFileStem`).
    */
   fileStem?(post: XPost): string;
+  /** The error for a 404 when it does not mean a missing post (a store: not offered in that region). */
+  notFound?(link: PostLink): FlowUserError;
 }
 
 /**
@@ -116,17 +133,45 @@ export const SITE_READERS: Record<PostSiteId, SiteReader> = {
     read: (link, { comments, signal }) => readWeiboThread(link.url, { comments, signal }),
     fileStem: (post) => `weibo-${post.id}`,
   },
+  // One API request; the site shows replies to an account only, so a visitor's read has none.
+  truthsocial: {
+    read: (link, { signal }) => readTruthSocialThread(link.url, { signal }),
+  },
+  // Each reads its site as a visitor and takes the replies only when the analysis wants them; the
+  // files are named after the site where a post's account is a display name or none.
+  // The id carries the account's DID (a post key is its author's to choose); the link ends in the key.
+  bluesky: { read: readBlueskyThread, fileStem: (post) => `${post.author}-${post.link.split('/').at(-1) ?? post.id}` },
+  mastodon: { read: readMastodonThread, fileStem: (post) => `mastodon-${post.id.replace(/[^\w.-]+/g, '-')}` },
+  linkedin: { read: readLinkedInThread, fileStem: (post) => `linkedin-${post.id}` },
+  pinterest: { read: readPinterestThread, fileStem: (post) => `pinterest-${post.id}` },
+  tumblr: { read: readTumblrThread },
+  // Its sign-in (Settings) adds the comments; a post is shown to everyone or to nobody signed out.
+  zhihu: { read: readZhihuThread, account: 'zhihu', othersAsVisitor: true, fileStem: zhihuFileStem },
+  douban: { read: readDoubanThread, fileStem: (post) => `douban-${post.id}` },
+  ninegag: { read: readNineGagThread, fileStem: (post) => `9gag-${post.id}` },
+  px500: { read: readPx500Thread, fileStem: (post) => `500px-${post.id}` },
+  snapchat: { read: readSnapchatThread, fileStem: (post) => `snapchat-${post.id}` },
+  odysee: { read: readOdyseeThread, fileStem: (post) => `odysee-${post.id}` },
+  okru: { read: readOkRuThread, fileStem: (post) => `okru-${post.id}` },
+  fourchan: { read: readFourChanThread, fileStem: (post) => `4chan-${post.id}` },
   // One plain request: the card and the description are on the app's page; it has no replies.
   appstore: {
     read: (link, { signal }) => readAppStoreThread(link, signal),
     fileStem: (post) => `appstore-${post.id}`,
+    notFound: appStoreNotFound,
   },
   // The same for a Google Play page, read in the user's language and the link's region.
   googleplay: {
     read: (link, { signal }) => readPlayThread(link, signal),
     fileStem: (post) => `googleplay-${post.id}`,
+    notFound: playNotFound,
   },
 };
+
+/** Zhihu numbers each kind of post by itself, so the kind is part of the name; a post's link says which it is. */
+function zhihuFileStem(post: XPost): string {
+  return `zhihu-${parseZhihuUrl(post.link)?.kind ?? 'post'}-${post.id}`;
+}
 
 /** A saved post file's name before the item number and extension: `<author>-<id>`, or `<site>-<id>`. */
 export function postFileStem(source: PostSource, post: XPost): string {
@@ -276,12 +321,20 @@ function threadOf(input: XMediaInput, step: string, page: XRead<XThread>): XThre
   throw missingPost(input, step, page.status);
 }
 
-/** A read that held no post: missing (404), or a page the site may have changed. */
+/** The site turned the read away (999 is LinkedIn's, 418 Douban's), which says nothing about its page. */
+const REFUSED_STATUSES: ReadonlySet<number> = new Set([403, 418, 429, 999]);
+
+/** A read that held no post: missing (404), turned away, or a page the site may have changed. */
 function missingPost(input: XMediaInput, step: string, status: number): FlowUserError {
   const { url } = input;
   const what = `${siteName(input.source)} ${step}`;
   if (status === 404) {
+    const notFound = SITE_READERS[input.source].notFound;
+    if (notFound) return notFound(input);
     return new FlowUserError('flow.error.xPostMissing', { url }, `${what}: post not found (HTTP 404): ${url}`);
+  }
+  if (REFUSED_STATUSES.has(status)) {
+    return new FlowUserError('flow.error.siteThrottled', { site: siteName(input.source) }, `${what}: the site refused the read (HTTP ${status}): ${url}`);
   }
   return new FlowUserError(
     'flow.error.xPageUnreadable',

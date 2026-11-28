@@ -1,6 +1,9 @@
 import type { SkillType } from '../../../shared/types';
 import type { FlowExecutorDeps } from '../types';
-import { execBreak, execContinue, execIf, execStop } from '../runtime';
+import { execBreak, execContinue, execIf, execStop, resolveStepTimeoutMs } from '../runtime';
+import { DEFAULT_SKILL_CONFIG } from '../../../shared/flowSkillSpecs';
+import type { SkipJudge } from './feedSkip';
+import { config as appConfig } from '../../config';
 import { execRss, execScraper, execYoutube, execYoutubeSubs } from './feeds';
 import { execJs, execRandom, execRun, execText } from './compute';
 import { execHttp, execPower, execRestartApp, execSysInfo } from './system';
@@ -27,6 +30,7 @@ import { execXPosts, execXThread, execXTrends } from './x';
 import { execXMedia } from './xMedia';
 import { execPttBoard } from './pttBoard';
 import { execYoutubeDownload, execYoutubeInfo } from './ytdl';
+import { execStickerStore } from './stickerStore';
 import {
   execBot,
   execBrowser,
@@ -44,6 +48,25 @@ import {
 } from './actions';
 
 export { execTrustedCalls } from './actions';
+
+/**
+ * The rss step's skip rules ask the model the step names, as an AI step would (its lane, queue
+ * slot, timeout and key), without the AI step's outputs landing on the rss step. Like an AI step,
+ * the wait for the lane and the slot is not timed; the model's work is, once the lane is held.
+ */
+function rssSkipJudge(
+  config: Record<string, string>,
+  deps: FlowExecutorDeps,
+  signal: AbortSignal | undefined,
+): SkipJudge {
+  const judgeTimeoutMs = resolveStepTimeoutMs('llm', deps);
+  const quiet: FlowExecutorDeps = { ...deps, onStepOutput: undefined, onStepProgress: undefined };
+  const provider = (config.skipProvider ?? '').trim();
+  return {
+    ask: (prompt) => execLlm({ ...DEFAULT_SKILL_CONFIG.llm, prompt, provider }, quiet, judgeTimeoutMs, signal),
+    locale: appConfig.locale,
+  };
+}
 
 export async function executeSkill(
   type: SkillType,
@@ -89,7 +112,7 @@ export async function executeSkill(
     case 'bot':
       return execBot(config, deps);
     case 'rss':
-      return execRss(config, stepId);
+      return execRss(config, stepId, rssSkipJudge(config, deps, signal), timeoutMs, signal);
     case 'scraper':
       return execScraper(config, stepId);
     case 'search':
@@ -103,7 +126,7 @@ export async function executeSkill(
     case 'telegram_read':
       return execTelegramRead(config, deps);
     case 'mcp':
-      return execMcp(config, signal);
+      return execMcp(config, signal, undefined, deps.onDisplayText);
     case 'youtube':
       return execYoutube(config, signal);
     case 'youtube_subs':
@@ -112,6 +135,8 @@ export async function executeSkill(
       return execYoutubeInfo(config, signal, deps.onStepProgress);
     case 'youtube_download':
       return execYoutubeDownload(config, signal, deps.onStepProgress);
+    case 'sticker_store':
+      return execStickerStore(config, deps, signal, deps.onStepProgress);
     case 'x_posts':
       return execXPosts(config, stepId);
     case 'x_thread':

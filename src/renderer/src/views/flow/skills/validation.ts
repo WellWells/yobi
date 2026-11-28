@@ -1,15 +1,7 @@
 import { OUTPUT_KEY_RE } from '../../../../../shared/flowValidation';
-import { parseFacebookUrl } from '../../../../../shared/facebookLinks';
-import { parsePttUrl } from '../../../../../shared/linkSites/pttLinks';
-import { parseTikTokUrl } from '../../../../../shared/linkSites/tiktokLinks';
-import { parseDcardUrl } from '../../../../../shared/linkSites/dcardLinks';
-import { parseRedditUrl } from '../../../../../shared/linkSites/redditLinks';
-import { parseWeiboUrl } from '../../../../../shared/linkSites/weiboLinks';
 import { parseAppStoreUrl } from '../../../../../shared/linkSites/appStoreLinks';
 import { parsePlayUrl } from '../../../../../shared/linkSites/playLinks';
-import { parseInstagramUrl } from '../../../../../shared/instagramLinks';
-import { parseThreadsPostUrl } from '../../../../../shared/threadsLinks';
-import { parseXHandle, parseXPostUrl } from '../../../../../shared/xHandles';
+import { parseXHandle } from '../../../../../shared/xHandles';
 import { matchPostLink, matchVideoRef } from '../../../../../shared/linkSites/rows';
 import type { PostSiteId, VideoSiteId } from '../../../../../shared/linkSites/types';
 import { DOWNLOAD_MENU, parseQualityToken } from '../../../../../shared/ytdl';
@@ -129,16 +121,18 @@ export function firstBadXAccountLine(text: string): number {
 }
 
 /**
- * An X, Threads, Instagram, Facebook, TikTok, PTT, Dcard, Reddit or Weibo post URL, which `x_thread`
- * reads alike. An App Store or Google Play link is refused here: it has its own step (`app_store`).
+ * A post URL of any post row of the link-site table, which `x_thread` reads alike. An App Store or
+ * Google Play link is refused here: it has its own step (`app_store`).
  */
 export function isValidXPostUrlOrVar(url: string): boolean {
   const trimmed = url.trim();
   if (!trimmed || VAR_ONLY.test(trimmed)) return true;
-  return parseXPostUrl(trimmed) !== null || parseThreadsPostUrl(trimmed) !== null || parseInstagramUrl(trimmed) !== null
-    || parseFacebookUrl(trimmed) !== null || parseTikTokUrl(trimmed) !== null || parsePttUrl(trimmed) !== null
-    || parseDcardUrl(trimmed) !== null || parseRedditUrl(trimmed) !== null || parseWeiboUrl(trimmed) !== null;
+  const match = matchPostLink(trimmed);
+  return match !== null && match.prompt === '' && !STORE_SITES.has(match.ref.site);
 }
+
+/** The post rows with a step of their own. */
+const STORE_SITES: ReadonlySet<PostSiteId> = new Set(['appstore', 'googleplay']);
 
 /** An App Store or Google Play app link pasted into a post step: the editor points to the app store step. */
 export function isAppStoreLink(url: string): boolean {

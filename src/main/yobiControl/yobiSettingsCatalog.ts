@@ -4,9 +4,11 @@
  * second copy. What is left out, and why, is `SETTINGS_NOT_HERE`.
  */
 import {
-  AGENT_ASK_TTL_MAX_MINUTES, AGENT_ASK_TTL_MIN_MINUTES, MAX_CAPTURE_MARGIN, MAX_CAPTURE_WIDTH, MAX_CARD_OPACITY, MIN_CARD_OPACITY, MIN_CAPTURE_WIDTH, PROVIDERS,
+  AGENT_ASK_TTL_MAX_MINUTES, AGENT_ASK_TTL_MIN_MINUTES, BYOK_CONCURRENCY_MAX, BYOK_CONCURRENCY_MIN, DEFAULT_LINK_ANALYSIS,
+  MAPS_PHOTO_COUNT_MAX, MAPS_PHOTO_STANDARD_SIDE, MAX_CAPTURE_MARGIN, MAX_CAPTURE_WIDTH, MAX_CARD_OPACITY, MIN_CARD_OPACITY,
+  MIN_CAPTURE_WIDTH, PROVIDERS, resolveByokConcurrency,
 } from '../../shared/types';
-import type { HotkeyBindResult, NotifyEventPrefs, PromptPreferences } from '../../shared/types';
+import type { HotkeyBindResult, LinkAnalysisPreferences, NotifyEventPrefs, PromptPreferences } from '../../shared/types';
 import { THEME_DEFS } from '../../shared/themes';
 import { READING_FONTS, readingPrefsFromConfig } from '../../shared/readingPrefs';
 import { CAPTURE_BACKGROUND_STYLES, CAPTURE_DIRECTIONS, CAPTURE_PALETTES } from '../../shared/capturePalettes';
@@ -14,6 +16,7 @@ import { BOT_DOWNLOAD_CAP_CHOICES, DOWNLOADS_KEEP_CHOICES, normalizeBotDownloadC
 import { SHARE_EXPIRE_VALUES } from '../../shared/shareExpire';
 import { BUILTIN_CONNECTORS } from '../../shared/builtinConnectors';
 import { PROMPT_TEMPLATE_MAX_CHARS } from '../../shared/promptAuthor';
+import { STORY_STYLES, normalizeStoryStyle } from '../../shared/storyPrompts';
 import { config, getHiddenSources } from '../config';
 import { EDITOR_PRESET_IDS } from '../editorPresets';
 import { currentLinkRecognition } from '../linkRecognition';
@@ -22,10 +25,11 @@ import {
   applyBotByokCommands, applyBuiltinCommands, applyCaptureSettings, applyCloseToTray, applyHiddenSources, applyHotkey, applyLaunchAtStartupSetting,
   applyLayoutMode, applyLinkAnalysis, applyLinkRecognition, applyLocale, applyMarkdownZoom, applyMetricsEnabled,
   applyNotifyEvents, applyNotifyOnComplete, applyPlainFlag, applyPromptPreferences, applyProviderCommands, applyQuickExport, applyReadingPrefs,
-  applyRegionHotkey, applyResponseTimeout, applyTheme, applyYoutubePrompt,
+  applyRegionHotkey, applyResponseTimeout, applyStoryStyle, applyTheme, applyYoutubePrompt,
 } from '../ipc/settingsApply';
 import { applyEditorSettings } from '../ipc/composerEditor';
 import { applyShareSettings } from '../ipc/share';
+import { applyByokConcurrency } from '../ipc/byok';
 import { setBotDownloadCap, setDownloadsKeep } from '../ipc/ytdl';
 import { listLanguagePacks } from '../ipc/locale';
 import type { SettingSpec } from './yobiSettings';
@@ -93,6 +97,20 @@ function cardRow<K extends keyof typeof config.captureSettings>(key: K, id: stri
   };
 }
 
+/** One row per saved model key (byok:<id>): how many requests it sends at once. Never the key itself. */
+function keyConcurrencyRows(): SettingSpec[] {
+  return config.byokInstances.map((key): SettingSpec => ({
+    id: `models.requests_at_once.${key.id}`, section: 'models', kind: 'number',
+    min: BYOK_CONCURRENCY_MIN, max: BYOK_CONCURRENCY_MAX,
+    about: `Model "${key.name}" (byok:${key.id}): how many requests it sends at the same time (higher runs /agent helpers, research and flows side by side; lower it on rate-limit errors)`,
+    read: () => {
+      const current = config.byokInstances.find((entry) => entry.id === key.id);
+      return current ? resolveByokConcurrency(current.concurrency, current.providerType) : BYOK_CONCURRENCY_MIN;
+    },
+    write: (count: number) => (applyByokConcurrency(key.id, Math.round(count)) ? undefined : 'that model was removed from Settings'),
+  }));
+}
+
 function connectorRows(): SettingSpec[] {
   // Yobi Control itself is not a row: switching it off from here would cut the line it came in on.
   return BUILTIN_CONNECTORS.filter((builtin) => builtin.id !== 'builtin-yobi').map((builtin) => ({
@@ -123,7 +141,29 @@ function linkRows(): SettingSpec[] {
       read: () => currentLinkRecognition().sites.find((entry) => entry.site === site)?.on ?? false,
       write: (on: boolean) => { applyLinkRecognition(site, on); },
     })),
+    {
+      id: 'links.maps_photos', section: 'links', kind: 'boolean',
+      about: 'A Google Maps place link on its own is answered with the place\'s photos first, then the analysis',
+      read: () => linkAnalysis().mapsPhotos,
+      write: (mapsPhotos: boolean) => { applyLinkAnalysis({ ...linkAnalysis(), mapsPhotos }); },
+    },
+    {
+      id: 'links.maps_photo_count', section: 'links', kind: 'number', min: 1, max: MAPS_PHOTO_COUNT_MAX,
+      about: 'How many of the place\'s photos come with a Google Maps place link',
+      read: () => linkAnalysis().mapsPhotoCount,
+      write: (count: number) => { applyLinkAnalysis({ ...linkAnalysis(), mapsPhotoCount: Math.round(count) }); },
+    },
+    {
+      id: 'links.maps_photos_hd', section: 'links', kind: 'boolean',
+      about: `Google Maps place photos are the originals (about 2-4 MB each) instead of ${MAPS_PHOTO_STANDARD_SIDE} pixels on the longer side`,
+      read: () => linkAnalysis().mapsPhotosHd,
+      write: (mapsPhotosHd: boolean) => { applyLinkAnalysis({ ...linkAnalysis(), mapsPhotosHd }); },
+    },
   ];
+}
+
+function linkAnalysis(): LinkAnalysisPreferences {
+  return { ...DEFAULT_LINK_ANALYSIS, ...config.linkAnalysis };
 }
 
 /** Built when asked: the languages, keys and sites on offer change while Yobi runs. */
@@ -149,6 +189,7 @@ export async function buildSettingsCatalog(): Promise<SettingSpec[]> {
       read: () => config.providerFallback,
       write: (on: boolean) => applyPlainFlag('providerFallback', on),
     },
+    ...keyConcurrencyRows(),
     // AI responses
     {
       id: 'answers.tone', section: 'answers', kind: 'choice', choices: () => ['default', 'professional', 'casual', 'direct'],
@@ -179,6 +220,12 @@ export async function buildSettingsCatalog(): Promise<SettingSpec[]> {
       id: 'answers.youtube_prompt', section: 'answers', kind: 'text', maxLength: PROMPT_TEMPLATE_MAX_CHARS,
       about: 'Prompt template for YouTube video summaries', read: () => config.youtubePrompt,
       write: (prompt: string) => applyYoutubePrompt(prompt),
+    },
+    {
+      id: 'answers.story_style', section: 'answers', kind: 'choice', choices: () => STORY_STYLES,
+      about: 'How "analyze" reads a film or an episode (Netflix) from its subtitles: story = the plot in brief with causes and effects, full = the same in detail, recap = the essentials (shortest), characters = the people and their relationships, explain = motives, setups and the ending, spoilerFree = an introduction without spoilers, video = the general video summary template',
+      read: () => normalizeStoryStyle(config.storyStyle),
+      write: (style: string) => applyStoryStyle(style),
     },
     {
       id: 'answers.maps_prompt', section: 'answers', kind: 'text', maxLength: PROMPT_TEMPLATE_MAX_CHARS,

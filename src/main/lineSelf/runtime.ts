@@ -22,7 +22,9 @@ import { lineSelfChatContext } from './chatContext';
 import { defaultMediaPrompt, lineSelfMediaUnavailable, prepareLineSelfMedia } from './media';
 import { requestMedia, type LineSelfMediaRef } from './mediaRows';
 import { asksForAFile } from '../botChat/attachmentPlan';
+import { BotConnectError, type BotRetryTiming } from '../botChat/botRetry';
 import { isLineDirectChat, isLineGroupChat } from './chats';
+import { lineSelfRunStatus } from './runStatus';
 import { createLineSelfSender, type LineSelfFileOptions, type LineSelfQuote, type LineSelfSender, type LineSelfSenderDeps } from './sender';
 import { addressedText, groupRequest, isYobiReply, menuPick, numberedMenu, withReplyPrefix } from './text';
 import { LineSelfWatcher, type LineSelfStore, type LineSelfWatcherDeps } from './watcher';
@@ -44,7 +46,8 @@ export interface LineSelfTextEvent extends BotChatEvent {
 
 /** What the bot needs of LINE PC: the reader for names and members, fresh reads, and sending. */
 export interface LineSelfService {
-  getReader: () => Promise<LineReader>;
+  /** `scan: false` = the key kept from an earlier run only, never a scan of LINE's memory. */
+  getReader: (options?: { scan?: boolean }) => Promise<LineReader>;
   openFresh: LineSelfStore['openFresh'];
   databasePath: () => string | null;
   send: (req: SendRequest) => Promise<SendPlan>;
@@ -203,6 +206,12 @@ export class LineSelfRuntime extends SocketBotRuntime<LineSelfTextEvent> {
       replyRef: (event) => event.messageId,
       agentContext: (event, input) => this.agentContext(event, input),
       agentMedia: (event, targetUrl) => this.agentMedia(event, targetUrl),
+      runStatus: (event, board) => lineSelfRunStatus(board, {
+        // The owner's one-person group: the router treats it as their private chat.
+        solo: event.chatKind === 'user' && isLineGroupChat(event.lineChatId),
+        send: (text) => this.post(event.lineChatId, text),
+        getStrings: this.deps.getStrings,
+      }),
     };
   }
 
@@ -293,18 +302,24 @@ export class LineSelfRuntime extends SocketBotRuntime<LineSelfTextEvent> {
     }
   }
 
-  protected async connect(): Promise<SocketBotAccountInfo> {
+  /** Reading LINE's database anew costs far more than a request to a server. */
+  protected retryTiming(): BotRetryTiming {
+    return { firstDelayMs: 60_000, maxDelayMs: 300_000, cooldownMs: 60_000 };
+  }
+
+  protected async connect(_secrets: Record<string, string>, automatic: boolean): Promise<SocketBotAccountInfo> {
     const s = this.deps.getStrings();
-    if (!(this.selfDeps.platformSupported ?? (() => process.platform === 'win32'))()) throw new Error(t(s, 'bot.lineSelf.windowsOnly'));
-    if (!this.selfDeps.readerEnabled()) throw new Error(t(s, 'bot.lineSelf.readerOff'));
-    if (await this.selfDeps.coreProblem()) throw new Error(t(s, 'bot.lineSelf.coreMissing'));
+    if (!(this.selfDeps.platformSupported ?? (() => process.platform === 'win32'))()) throw new BotConnectError(t(s, 'bot.lineSelf.windowsOnly'), { fatal: true });
+    if (!this.selfDeps.readerEnabled()) throw new BotConnectError(t(s, 'bot.lineSelf.readerOff'), { fatal: true });
+    if (await this.selfDeps.coreProblem()) throw new BotConnectError(t(s, 'bot.lineSelf.coreMissing'), { fatal: true });
     let reader: LineReader;
     try {
-      reader = await (await this.selfDeps.service()).getReader();
+      // A scan of LINE's memory takes up to 80 seconds: a retry nobody asked for never starts one.
+      reader = await (await this.selfDeps.service()).getReader({ scan: !automatic });
       this.ownMid = reader.myMid();
     } catch (err: unknown) {
-      this.deps.onLog(`[lineSelf] could not open LINE's database: ${err instanceof Error ? err.message : String(err)}`);
-      throw new Error(t(s, 'bot.lineSelf.cannotRead'));
+      if (!automatic) this.deps.onLog(`[lineSelf] could not open LINE's database: ${err instanceof Error ? err.message : String(err)}`);
+      throw new BotConnectError(t(s, 'bot.lineSelf.cannotRead'));
     }
     const name = reader.displayNameOf(this.ownMid);
     this.ownName = name === this.ownMid ? '' : name;
@@ -347,7 +362,7 @@ export class LineSelfRuntime extends SocketBotRuntime<LineSelfTextEvent> {
     this.homes.clear();
   }
 
-  /** The watcher's look, for tests: reads what LINE stored since the last one. */
+  /** The watcher's look on demand: reads what LINE stored since the last one. */
   async poll(): Promise<void> {
     await this.watcher?.tick(true);
   }
@@ -544,18 +559,22 @@ export class LineSelfRuntime extends SocketBotRuntime<LineSelfTextEvent> {
     }
     const files = result.ok ? result.files ?? [] : [];
     const documents = result.ok ? result.documents ?? [] : [];
+    // A Maps place's photos go before the answer, as a step's pictures do: only the first message
+    // quotes the request, and one that does not go is only logged — the answer is what was asked for.
+    const leadPhotos = result.ok ? result.leadPhotos ?? [] : [];
+    const leadSent = leadPhotos.length > 0 && (await this.sender?.sendFiles(event.lineChatId, leadPhotos, quote) ?? 0) > 0;
+    const firstQuote = leadSent ? {} : quote;
     // Pictures alone need no "(empty answer)" line: every message here rings everyone's phone.
     const withText = !result.ok || Boolean(result.text.trim()) || files.length + documents.length === 0;
     if (withText) {
       const text = result.ok
         ? formatLineReply(result.text, t(s, 'bot.chat.emptyResponse'))
         : `${t(s, 'bot.chat.runFailed', { provider: result.providerLabel })}\n${result.text}`;
-      await this.post(event.lineChatId, text, quote);
+      await this.post(event.lineChatId, text, firstQuote);
     }
-    // Only the first message of the answer quotes the request.
-    await this.postFiles(event.lineChatId, files, withText ? {} : quote);
+    await this.postFiles(event.lineChatId, files, withText ? {} : firstQuote);
     // A file made for the answer goes as a file: a PNG asked for as one is wanted whole, not as a photo.
-    await this.postFiles(event.lineChatId, documents, { asFile: true, ...(withText || files.length > 0 ? {} : quote) });
+    await this.postFiles(event.lineChatId, documents, { asFile: true, ...(withText || files.length > 0 ? {} : firstQuote) });
     return true;
   }
 
@@ -587,6 +606,11 @@ export class LineSelfRuntime extends SocketBotRuntime<LineSelfTextEvent> {
    * in LINE PC's list: a variable would otherwise reach the owner's whole address book, and the
    * approval ("ask in this group") would land in a 1:1 the person never used, often with no key.
    */
+  /** A message this bot sent (by LINE's id), while it runs: never something someone said to a flow. */
+  sentByYobi(messageId: string): boolean {
+    return this.sender?.sentByBot(messageId) === true;
+  }
+
   async sendToChat(chatId: string, message: FlowBotMessage): Promise<void> {
     if (!this.sender) throw new Error('LINE PC bot is not running');
     const { picked, ...outgoing } = message;

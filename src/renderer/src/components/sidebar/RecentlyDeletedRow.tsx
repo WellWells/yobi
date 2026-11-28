@@ -1,6 +1,7 @@
 import React from 'react';
 import { Group, Text, UnstyledButton } from '@mantine/core';
 import { Trash } from 'lucide-react';
+import { SIDEBAR_ICON } from '../PanelToolbar';
 import styles from '../Sidebar.module.css';
 
 interface RecentlyDeletedRowProps {
@@ -11,7 +12,8 @@ interface RecentlyDeletedRowProps {
 
 /**
  * The last row of the conversation list, there only while Recently Deleted holds something (as in
- * Apple Notes). Opens the list of deleted conversations.
+ * Apple Notes); a short list leaves it at the bottom of the list area. Opens the list of deleted
+ * conversations.
  */
 export const RecentlyDeletedRow: React.FC<RecentlyDeletedRowProps> = ({ count, label, onOpen }) => (
   <UnstyledButton
@@ -22,7 +24,7 @@ export const RecentlyDeletedRow: React.FC<RecentlyDeletedRowProps> = ({ count, l
     data-selected="false"
   >
     <Group gap={8} wrap="nowrap">
-      <Trash size={14} color="var(--text-muted)" style={{ flexShrink: 0 }} />
+      <Trash size={SIDEBAR_ICON}color="var(--text-muted)" style={{ flexShrink: 0 }} />
       <Text fz="var(--font-size-sm)" flex={1} truncate>{label}</Text>
       <Text component="span" fz="var(--font-size-xs)" className={styles.timestamp}>{count}</Text>
     </Group>

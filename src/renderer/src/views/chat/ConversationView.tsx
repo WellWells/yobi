@@ -1,4 +1,4 @@
-import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useLayoutEffect, useMemo, useRef } from 'react';
 import { Box, Flex, Group, Stack } from '@mantine/core';
 import { useShallow } from 'zustand/react/shallow';
 import type { ConversationDoc } from '../../../../shared/conversationDoc';
@@ -15,12 +15,15 @@ import { scrollMoveFor, useStickToBottom, type ScrollSnapshot } from '../../hook
 import { UserBubble, type PromptEditSubmit } from '../../components/chat/UserBubble';
 import { AssistantTurn } from '../../components/chat/AssistantTurn';
 import { PendingTurnBubble } from '../../components/chat/PendingTurnBubble';
+import { AgentConfirmInline } from '../../components/chat/AgentConfirmInline';
 import { ShellBubble } from '../../components/chat/ShellBubble';
 import { parseShellTurnPrompt, readTurnShell } from '../../../../shared/shellBang';
 import { TokenUsageLabel } from '../../components/chat/TokenUsageLabel';
 import { ConversationTitle } from '../../components/chat/ConversationTitle';
 import type { HeaderTitleEditProps } from '../../components/chat/HeaderTitleField';
 import { readingMaxWidth, useReadingStore } from '../../store/readingStore';
+import { useConversationFindStore } from '../../store/conversationFindStore';
+import { useDeferredTurns } from './useDeferredTurns';
 import { fillTemplate } from '../../../../shared/fillTemplate';
 
 const MAX_WIDTH = 720;
@@ -60,6 +63,10 @@ function ConversationViewInner({ conversation, conversationPath, onCaptureTurnAs
   const turnCount = conversation.turns.length;
   const pendingCount = pending.length;
   const sideBySide = layoutMode === 'side-by-side' && turnCount > 0;
+  // Find in conversation searches the page text, so an open find bar needs every turn drawn.
+  const findOpen = useConversationFindStore((s) => s.open);
+  const firstDrawn = useDeferredTurns(conversationPath, turnCount, findOpen);
+  const visibleTurns = firstDrawn === 0 ? conversation.turns : conversation.turns.slice(firstDrawn);
 
   /*
    * `AssistantTurn` is memoized on its props, so building the meta object inline would hand it a
@@ -148,37 +155,11 @@ function ConversationViewInner({ conversation, conversationPath, onCaptureTurnAs
     else if (move === 'follow') follow();
   }, [conversationPath, conversation.turns, turnCount, pendingCount, follow, jump]);
 
-  /*
-   * Which turn just arrived, decided during render: an effect would paint the row once at full
-   * opacity first. Latched to one index because `display: none` replays CSS animations and keys are
-   * positional, so an unlatched class would re-animate old rows on every return to chat or
-   * conversation switch. Cleared on animationend (see `handleTurnAnimationEnd`).
-   */
-  const [seenTurns, setSeenTurns] = useState({ path: conversationPath, count: turnCount });
-  const [arrivedIndex, setArrivedIndex] = useState(-1);
-  // Moved into a folder is the same conversation: no jump to the end, no re-entrance of the last turn.
+  // Moved into a folder is the same conversation: no jump to the end.
   useConversationMoves((moves) => {
     const scrolledTo = movedPathFor(moves, seenRef.current?.path);
     if (seenRef.current && scrolledTo) seenRef.current = { ...seenRef.current, path: scrolledTo };
-    setSeenTurns((prev) => {
-      const to = movedPathFor(moves, prev.path);
-      return to ? { ...prev, path: to } : prev;
-    });
   });
-  if (seenTurns.path !== conversationPath) {
-    setSeenTurns({ path: conversationPath, count: turnCount });
-    setArrivedIndex(-1);
-  } else if (seenTurns.count !== turnCount) {
-    setSeenTurns({ path: conversationPath, count: turnCount });
-    setArrivedIndex(turnCount > seenTurns.count ? turnCount - 1 : -1);
-  }
-
-  // animationend bubbles, so a descendant finishing its own animation would clear the latch
-  // early; only the row's own entrance counts.
-  const handleTurnAnimationEnd = useCallback((event: React.AnimationEvent<HTMLDivElement>) => {
-    if (event.target === event.currentTarget) setArrivedIndex(-1);
-  }, []);
-  const turnEnterClass = (index: number): string | undefined => (index === arrivedIndex ? 'turn-enter' : undefined);
 
   const totalUsage = showTokenUsage ? sumTurnUsage(conversation.turns) : null;
 
@@ -202,8 +183,12 @@ function ConversationViewInner({ conversation, conversationPath, onCaptureTurnAs
     </Group>
   ) : null;
 
+  // A run waiting for the user's OK shows the request right under its turn.
   const pendingBubbles = pending.map((turn) => (
-    <PendingTurnBubble key={turn.sendId} turn={turn} t={t} />
+    <React.Fragment key={turn.sendId}>
+      <PendingTurnBubble turn={turn} t={t} />
+      {turn.runId ? <AgentConfirmInline runId={turn.runId} /> : null}
+    </React.Fragment>
   ));
 
   if (sideBySide) {
@@ -211,11 +196,11 @@ function ConversationViewInner({ conversation, conversationPath, onCaptureTurnAs
       <Box ref={contentRef} style={zoomStyle}>
         <Stack gap={0} w="100%" maw={readingMaxWidth(fullWidth, SIDE_MAX_WIDTH)} mx="auto" px={24} py={20}>
           {title}
-          {conversation.turns.map((turn, index) => (
+          {visibleTurns.map((turn, offset) => {
+            const index = firstDrawn + offset;
+            return (
             <Flex
               key={`turn-${index}`}
-              className={turnEnterClass(index)}
-              onAnimationEnd={handleTurnAnimationEnd}
               align="stretch"
               wrap="nowrap"
               style={{ borderTop: index > 0 ? '1px solid var(--border)' : undefined }}
@@ -252,7 +237,8 @@ function ConversationViewInner({ conversation, conversationPath, onCaptureTurnAs
                 ) : null}
               </Box>
             </Flex>
-          ))}
+            );
+          })}
           {pendingBubbles.length > 0 && <Stack gap={20} pt={20}>{pendingBubbles}</Stack>}
         </Stack>
       </Box>
@@ -265,12 +251,12 @@ function ConversationViewInner({ conversation, conversationPath, onCaptureTurnAs
         <Stack gap={28} w="100%" maw={readingMaxWidth(fullWidth, MAX_WIDTH)} mx="auto" px={28} py={20}>
           {title}
 
-          {conversation.turns.map((turn, index) => (
+          {visibleTurns.map((turn, offset) => {
+            const index = firstDrawn + offset;
+            return (
             <Stack
               gap={20}
               key={`turn-${index}`}
-              className={turnEnterClass(index)}
-              onAnimationEnd={handleTurnAnimationEnd}
             >
               {questionBubble(index, false)}
               {turn.response
@@ -290,7 +276,8 @@ function ConversationViewInner({ conversation, conversationPath, onCaptureTurnAs
                 )
                 : null}
             </Stack>
-          ))}
+            );
+          })}
 
           {pendingBubbles}
         </Stack>

@@ -46,8 +46,12 @@ export interface BotCapability {
  * - manage: control Yobi itself (settings, flows, conversations, statistics, updates, restarts)
  *   through the Yobi connector, every change asked in the chat. The owner's by the mark; anyone
  *   else only by the owner's grant. Private chats only, on every platform.
- * - connectors: the owner's own data; private chats only. A connector of public data alone
- *   (`publicDataConnector`) is the exception.
+ * - connectors: the owner's own data. An account's own grant follows the person into groups — only
+ *   they get it there, and they chose to ask where the others read the answer. A group may be given a single connector for
+ *   everyone in it; the settings page warns before that, and only the owner at the desk can do it
+ *   (the chat cards offer public-data connectors alone). Never `connector:*` for a group. Writes stay
+ *   the owner's alone, asked in whatever chat they ask from (`computeBotConnectorChanges`). A connector of public data
+ *   alone (`publicDataConnector`) is also ticked when a group is allowed.
  */
 export const BOT_CAPABILITIES: Readonly<Record<BotCapabilityKey, BotCapability>> = {
   chat: { owner: true, paired: true, inGroups: true, groupGrantable: true, groupPreselected: true },
@@ -60,7 +64,7 @@ export const BOT_CAPABILITIES: Readonly<Record<BotCapabilityKey, BotCapability>>
   shell: { owner: false, paired: false, inGroups: false, groupGrantable: false, groupPreselected: false },
   admin: { owner: false, paired: false, inGroups: false, groupGrantable: false, groupPreselected: false },
   manage: { owner: true, paired: false, inGroups: false, groupGrantable: false, groupPreselected: false },
-  connectors: { owner: true, paired: false, inGroups: false, groupGrantable: false, groupPreselected: false },
+  connectors: { owner: true, paired: false, inGroups: true, groupGrantable: true, groupPreselected: false },
 };
 
 /** A connector that reads only public data: everything a group may have of it, preselected too. */

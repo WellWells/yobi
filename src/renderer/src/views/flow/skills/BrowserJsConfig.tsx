@@ -7,7 +7,7 @@ import { FieldLabelRow } from './FieldLabelRow';
 import { TabPicker } from './TabPicker';
 import { ToggleSwitch } from '../../../components/ToggleSwitch';
 import { SettingRow } from '../../../components/SettingRow';
-import { clipboardApi } from '../../../api/electronApi';
+import { useCopyFeedback } from '../../../hooks/useCopyFeedback';
 import type { SkillConfigProps } from './types';
 import { comboLabel } from '../../../../../shared/shortcuts';
 import { useResolvedCombo } from '../../../store/shortcutStore';
@@ -65,13 +65,9 @@ export const BrowserJsConfig: React.FC<SkillConfigProps> = ({ step, onChange, t 
     : '';
   const codeId = useId();
   const [helpOpen, setHelpOpen] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const { copied, copy } = useCopyFeedback();
 
-  const handleCopy = useCallback(async () => {
-    await clipboardApi.copyText(BROWSER_JS_LLM_REFERENCE);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1_200);
-  }, []);
+  const handleCopy = useCallback(() => { void copy(BROWSER_JS_LLM_REFERENCE); }, [copy]);
 
   const code = step.config.code ?? '';
 
@@ -129,7 +125,7 @@ export const BrowserJsConfig: React.FC<SkillConfigProps> = ({ step, onChange, t 
               variant="light"
               size="xs"
               leftSection={copied ? <Check size={13} /> : <Copy size={13} />}
-              onClick={() => void handleCopy()}
+              onClick={handleCopy}
             >
               {copied ? t('flow.skill.browser_js.help.copied') : t('flow.skill.browser_js.help.copy')}
             </AppButton>

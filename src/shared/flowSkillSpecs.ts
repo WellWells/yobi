@@ -53,7 +53,7 @@ export const DEFAULT_SKILL_CONFIG: Record<SkillType, Record<string, string>> = {
     expire: '1week', burnAfterReading: 'false', emitFailFlag: 'false',
   },
   bot: { platform: 'auto', chatIds: '', message: '', attachment: '', attachmentType: 'auto', preview: '', buttons: '', emitFailFlag: 'false' },
-  rss: { url: '' },
+  rss: { url: '', skip: '', skipProvider: '' },
   stop: { value: '' },
   comment: { note: '' },
   scraper: { url: '', itemSelector: '', titleSelector: '', linkSelector: '', maxItems: '5' },
@@ -76,6 +76,7 @@ export const DEFAULT_SKILL_CONFIG: Record<SkillType, Record<string, string>> = {
   youtube_subs: { channels: '', perChannel: '3', skipShorts: 'true' },
   youtube_info: { input: '', destination: 'auto', emitFailFlag: 'false' },
   youtube_download: { url: '', quality: '', destination: 'auto', folder: '', emitFailFlag: 'false' },
+  sticker_store: { input: '', folder: '' },
   x_posts: { accounts: '', perAccount: '5' },
   x_thread: { url: '', maxReplies: '20', emitFailFlag: 'false' },
   x_trends: { maxItems: '20', postsPerTrend: '5' },
@@ -256,6 +257,8 @@ export const SKILL_SPECS: SkillSpec[] = [
     summary: 'Fetch an RSS/Atom feed and return only the NEW articles since the previous run (deduplicated across runs) as a JSON array of {title, link}. It returns titles and links only — to summarize an article you must loop over the output and fetch each one with a browser step.',
     fields: [
       { key: 'url', desc: 'the feed URL', required: true },
+      { key: 'skip', desc: 'kinds of article NOT to hand on, one per line in the user\'s words ("sponsored posts", "deal roundups"); an AI reads each new item\'s title and summary and drops the matches before the loop. "" = hand on every new article' },
+      { key: 'skipProvider', desc: `the provider that judges skip, one of [${PROVIDER_URL_LIST}] or "" for the default provider; unused when skip is ""` },
     ],
   },
   {
@@ -334,6 +337,15 @@ export const SKILL_SPECS: SkillSpec[] = [
     ],
   },
   {
+    type: 'sticker_store',
+    brief: `Use to turn a LINE STORE (stickers, emoji, theme) or Kakao emoticon link into a zip, a Telegram sticker or emoji set, or its facts.`,
+    summary: `Read one sticker shop product from its link: LINE STORE (store.line.me sticker, emoji or theme shop, or a line.me/S/ share link) or Kakao (e.kakao.com/t/<name>, or an emoticon.kakao.com/items/ share link). The input is the link plus an optional word: alone = its facts and a menu; "zip" = its pictures saved as "title.zip" ({{<outputKey>.file}} = its PATH, also the magic {{file}}, attachmentType "document"); "sticker" (any pack, not a theme) = a Telegram sticker set under the user's Telegram bot ({{<outputKey>.link}}; needs a Telegram bot and the user's own paired account; animated packs need the download tools); "emoji" (LINE emoji pack, Kakao pack) = a Telegram custom emoji set (Premium only). LINE name and message packs are not supported.`,
+    fields: [
+      { key: 'input', desc: 'the product link and optional word, e.g. {{input}}, "https://store.line.me/stickershop/product/38043 zip" or "https://e.kakao.com/t/<name> sticker"', required: true },
+      { key: 'folder', desc: 'where the zip is saved; blank = Downloads/Yobi (files there are deleted after the time set in Settings), a relative path goes inside it' },
+    ],
+  },
+  {
     type: 'youtube_subs',
     brief: "Watch a list of YouTube channels and return only NEW videos. Use to build a subscription digest.",
     summary: "Monitor a LIST of YouTube channels (a subscription list) and return only NEW videos since the previous run (see OUTPUT for the per-item shape). Resolves each channel's RSS feed from a handle/URL/channelId and de-duplicates across runs; a newly-added channel is seeded with only its latest video so adding channels never floods. Follow with a loop over the array (loopVar e.g. \"video\"), then a youtube step on {{video.link}} to fetch each transcript.",
@@ -354,18 +366,18 @@ export const SKILL_SPECS: SkillSpec[] = [
   },
   {
     type: 'x_thread',
-    brief: 'Use to analyze one X (Twitter), Threads, Instagram, Facebook, TikTok, PTT or Dcard post and how people replied to it.',
-    summary: 'Read one X (Twitter), Threads, Instagram, Facebook, TikTok, PTT or Dcard post and the replies the site shows under it (author, time, text and link for each). Signed out, X shows only about 3 top replies per post, Threads its first 10, Instagram 15, Facebook and TikTok up to 40. Usually placed inside a loop over x_posts output with url {{post.link}}, followed by an llm step that analyzes {{<outputKey>}}.',
+    brief: 'Use to analyze one X (Twitter), Threads, Facebook, TikTok, PTT, Bluesky, Zhihu or other social post and how people replied to it.',
+    summary: 'Read one social post (any site named under .platform) and the replies the site shows under it (author, time, text and link for each). Signed out, X shows only about 3 top replies per post, Threads its first 10, Instagram 15, Facebook and TikTok up to 40. Usually placed inside a loop over x_posts output with url {{post.link}}, followed by an llm step that analyzes {{<outputKey>}}.',
     fields: [
-      { key: 'url', desc: 'the post URL (https://x.com/<account>/status/<id>, https://www.threads.com/@<account>/post/<code>, or an Instagram, Facebook, TikTok, PTT or Dcard post, reel or video link); may embed {{variables}}', required: true },
+      { key: 'url', desc: 'the post URL (https://x.com/<account>/status/<id>, or a post, reel or video link of another site); may embed {{variables}}', required: true },
       { key: 'maxReplies', desc: 'at most this many replies (default "20"; "0" = the post only)' },
       { key: 'emitFailFlag', desc: '"true"|"false" — when the post cannot be read, set {{<outputKey>}}="" and {{<outputKey>.isFailed}}=1 and continue instead of aborting; essential inside a loop' },
     ],
   },
   {
     type: 'x_media',
-    brief: 'Use to forward an X (Twitter), Threads, Instagram, Facebook, TikTok, PTT or Dcard post to a chat or save its videos and photos.',
-    summary: 'Read the X, Threads, Instagram, Facebook, TikTok, PTT or Dcard post (or Instagram story, signed in) linked in the text (other words become .prompt) and fetch its videos, GIFs and photos (else the quoted post\'s). telegram: files for a bot step (attachment {{<outputKey>}}; several = one album); line: the site\'s https URLs (bot preview {{<outputKey>.previews}}), but a TikTok video is saved to the folder and LINE gets its cover; local: saved to the folder. With a .prompt nothing is fetched; with a reader too, Gemini watches the first video into .videoText.',
+    brief: 'Use to forward an X (Twitter), Threads, Instagram, TikTok, Bluesky, Pinterest or other social post to a chat or save its videos and photos.',
+    summary: 'Read the X, Threads, Instagram, Facebook, TikTok, Bluesky, Pinterest or other social post (or Instagram story, signed in) linked in the text (other words become .prompt) and fetch its videos, GIFs and photos (else the quoted post\'s). telegram: files for a bot step (attachment {{<outputKey>}}; several = one album); line: the site\'s https URLs (bot preview {{<outputKey>.previews}}), but a TikTok video is saved to the folder and LINE gets its cover; local: saved to the folder. With a .prompt nothing is fetched; with a reader too, Gemini watches the first video into .videoText.',
     fields: [
       { key: 'input', desc: 'the text holding the post link, normally the command input {{input}}', required: true },
       { key: 'destination', desc: '"auto" (default — the Telegram or LINE chat that started the flow, otherwise this computer) | "telegram" | "line" | "local"' },
@@ -825,10 +837,11 @@ export const SKILL_OUTPUT: Record<SkillType, string> = {
   youtube: '{{<outputKey>}} = the transcript ("" if no captions); {{<outputKey>.title}} = video title; {{<outputKey>.transcript}} = the transcript again (alias of the main output); {{<outputKey>.isFailed}} = "0"/"1"; {{<outputKey>.image}} = the thumbnail URL (usable as a bot attachment; still set when only captions fail, "" when the URL is not a valid YouTube link).',
   youtube_info: '{{<outputKey>}} = a short readable description (title, channel, length, available qualities, and the notice when downloads are limited) to show the user; sub-vars {{<outputKey>.url}} (canonical link), .videoId, .title, .channel, .duration ("12:34"), .image (cover URL, usable as a bot photo attachment), .quality ("" / "summary" / "best" / "mp3" / "srt" / a number such as "720"), .download (the quality only when it asks for a download, else "" — a stop step on it ends the menu and summary branches), .buttons (for a bot step\'s buttons field: "summary", each quality, "MP3", subtitles; ones only saved to the computer marked), .available (comma-separated quality numbers), .downloadReady ("1" when downloads can run now, "0" when the tools are missing or paused), .notice (one localized sentence to append when something limits the menu, else ""). With emitFailFlag="true", {{<outputKey>.isFailed}} = "0"/"1".',
   youtube_download: '{{<outputKey>}} = the downloaded file PATH, also set as the magic {{file}}; sub-vars {{<outputKey>.title}}, .kind ("video", "audio" for the MP3, "subtitles" for the .srt — branch the bot step on it), .quality (what was downloaded), .sizeMb, .fileName (the saved file\'s name), .savedLocally ("1" when it was only saved, not handed to a bot step — e.g. over what the Telegram bot can send), .summary (one localized sentence for the user, e.g. that it was saved; the folder only for an admin in a private chat or someone at the computer).',
+  sticker_store: '{{<outputKey>}} = the answer as text (the product\'s facts; after "zip" where the file is; after "sticker"/"emoji" the set\'s link); {{<outputKey>.site}} ("linesticker" or "kakaoemoticon") / {{<outputKey>.kind}} ("sticker", "emoji", "theme" or "emoticon" for Kakao) / {{<outputKey>.title}} / {{<outputKey>.author}} / {{<outputKey>.description}} / {{<outputKey>.price}} (as the shop shows it, "" if unknown) / {{<outputKey>.period}} (a theme\'s version line) / {{<outputKey>.count}} (how many stickers or emoji; "" for a theme) / {{<outputKey>.type}} (LINE: "static", "animation" or "popup"; "" for a theme and for Kakao) / {{<outputKey>.pick}} ("" for the menu, "zip", "telegram" or "emoji") / {{<outputKey>.file}} (the zip\'s PATH, "" otherwise) / {{<outputKey>.link}} (the Telegram set\'s link, "" otherwise) / {{<outputKey>.menuImage}} (the product\'s picture URL) / {{<outputKey>.summary}} (one line to send as text).',
   youtube_subs: '{{<outputKey>}} = a JSON array of {title, link, image} ("[]" if none); loop (e.g. loopVar "video") and use {{video.title}} / {{video.link}} / {{video.image}} (image = the thumbnail URL, usable as a bot attachment).',
   x_posts: '{{<outputKey>}} = a JSON array of NEW {title, link, author, name, date, text, image, replies, likes} ("[]" if none), newest first; loop (e.g. loopVar "post") and use {{post.link}} / {{post.text}} (the full post text) / {{post.author}} ("@handle") / {{post.name}} (display name) / {{post.date}} / {{post.image}} (first image, "" if none; usable as a bot attachment) / {{post.replies}} and {{post.likes}} (counts). title = the first line of the text.',
   x_trends: '{{<outputKey>}} = a JSON array of {title, link, context, volume, rank, posts} in X\'s order: title = the trend (phrase, #hashtag or name), link = the X search page for it, context = where or what it trends in ("" if X gives none), volume = X\'s count line such as "12.3K posts" ("" if none), rank = "1", "2", …, posts = the trend\'s top posts as {author, name, date, text, link, likes} ([] when none could be read); interpolate the whole array into one llm prompt.',
-  x_thread: `{{<outputKey>}} = the post and its replies as readable text (each with author, time and text; only the post keeps its link), ready to hand to an llm step; {{<outputKey>.text}} / .author / .name / .date / .link / .image = the post itself; {{<outputKey>.replyText}} = the replies only, same layout; {{<outputKey>.replies}} = a JSON array of {author, name, date, text, link, likes} (loop over it to handle replies one by one); {{<outputKey>.shown}} = how many replies were read, {{<outputKey>.replyCount}} = how many the post has in total; {{<outputKey>.platform}} = the site, one of ${POST_PLATFORM_VALUES}. An Instagram profile link reads the account instead: {{<outputKey>}} = its bio, latest posts and comments under the top ones, {{<outputKey>.subject}} = "account" (else "post"). With emitFailFlag="true", a failure sets {{<outputKey>}}="" and {{<outputKey>.isFailed}}="1" instead of aborting.`,
+  x_thread: `{{<outputKey>}} = the post and its replies as text (author, time, text; only the post keeps its link); {{<outputKey>.text}} / .author / .name / .date / .link / .image = the post itself; {{<outputKey>.replyText}} = the replies only, same layout; {{<outputKey>.replies}} = a JSON array of {author, name, date, text, link, likes} (to loop over); {{<outputKey>.shown}} = replies read, {{<outputKey>.replyCount}} = replies the post has; {{<outputKey>.platform}} = the site, one of ${POST_PLATFORM_VALUES}. An Instagram profile link reads the account instead: {{<outputKey>}} = its bio, latest posts and comments under the top ones, {{<outputKey>.subject}} = "account" (else "post"). With emitFailFlag="true", a failure sets {{<outputKey>}}="" and {{<outputKey>.isFailed}}="1" instead of aborting.`,
   x_media: '{{<outputKey>}} = the media, one per line ("" if none): file paths (telegram/local; also {{file}}) or https URLs (line); .count, .kind, .previews, .message (who + text + link), .caption (.message, or who + link when over Telegram\'s caption limit), .overflow (the full .message when .caption dropped it — send it first), .lead (or instead: who + the start of the text + link, for under the media) with .rest (the text left over, "" when none — send it after the media), .text, .author, .name, .date, .link, .prompt, .videoText, .savedLocally, .summary (where it was saved), .notice (a no-media sentence).',
   ptt_board: '{{<outputKey>}} = a JSON array of NEW {title, link, board, author, score, date} ("[]" if none), newest first; loop (e.g. loopVar "post") and use {{post.title}} / {{post.link}} / {{post.author}} (PTT id) / {{post.score}} (net score) / {{post.date}}. No article text.',
   power: '',

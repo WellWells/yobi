@@ -33,6 +33,13 @@ const RAW_FETCH_MAX_BYTES = 10 * 1_048_576;
 /** The longest a loaded page gets to finish drawing before its DOM is read. */
 const JS_SETTLE_MS = 1_500;
 
+/**
+ * The longest a loaded page still under MIN_TEXT_CHARS at JS_SETTLE_MS gets in all. Such a page is
+ * a shell more often than a short page: Disney+'s terms move to the reader's locale, and draw the
+ * article, up to 1.2 s after a load on a busy machine, against 0.5 s on an idle one.
+ */
+const THIN_SETTLE_MS = 5_000;
+
 /** How often a loaded page's text length is read. */
 const SETTLE_POLL_MS = 250;
 
@@ -89,6 +96,8 @@ export interface RawFetchOptions {
   cache?: Electron.ClientRequestConstructorOptions['cache'];
   /** Also hands back the body as it came (`bytes`), for a file that is no text (a shared shortcut). */
   keepBytes?: boolean;
+  /** The largest body kept, for a site whose honest pages outgrow RAW_FETCH_MAX_BYTES. */
+  maxBytes?: number;
 }
 
 /** What a stopped read rejects with: the signal's own reason, or a plain error when it has none. */
@@ -206,14 +215,15 @@ function requestRaw(
     request.on('response', (response) => {
       let received = 0;
       let overflowed = false;
+      const maxBytes = options?.maxBytes ?? RAW_FETCH_MAX_BYTES;
       response.on('data', (chunk: Buffer) => {
         if (overflowed) return;
         received += chunk.length;
-        if (received > RAW_FETCH_MAX_BYTES) {
+        if (received > maxBytes) {
           overflowed = true;
           settle();
           request.abort();
-          reject(new Error(`Raw fetch body exceeded ${RAW_FETCH_MAX_BYTES / 1_048_576} MB`));
+          reject(new Error(`Raw fetch body exceeded ${Math.round(maxBytes / 1_048_576)} MB`));
           return;
         }
         chunks.push(chunk);
@@ -289,6 +299,8 @@ function sniffCharset(body: Buffer): string | null {
 export interface PageLoadResult {
   html: string;
   finalUrl: string;
+  /** The HTTP status the document read was served with; absent when the window never said. */
+  status?: number;
 }
 
 export async function loadPageHtml(
@@ -299,13 +311,13 @@ export async function loadPageHtml(
   return (await loadPageResult(url, validateRedirectHost, signal)).html;
 }
 
-async function snapshotDom(win: BrowserWindow): Promise<PageLoadResult> {
+async function snapshotDom(win: BrowserWindow, status: number): Promise<PageLoadResult> {
   const html = (await withTimeout(
     win.webContents.executeJavaScript('document.documentElement.innerHTML'),
     JS_EXEC_TIMEOUT_MS,
     () => new Error(`DOM serialization timed out after ${JS_EXEC_TIMEOUT_MS / 1_000}s`),
   )) as string;
-  return { html, finalUrl: win.webContents.getURL() };
+  return { html, finalUrl: win.webContents.getURL(), ...(status > 0 ? { status } : {}) };
 }
 
 /**
@@ -346,6 +358,8 @@ function openPageWindow(
     let domReady = false;
     let settleTimer: ReturnType<typeof setTimeout> | null = null;
     let pollTimer: ReturnType<typeof setTimeout> | null = null;
+    /** The last main-frame document's HTTP status: a server's error page is drawn like any page. */
+    let documentStatus = 0;
 
     // Every way the load settles goes through here: the settle ceiling and the text poll both stop.
     let stallTimer: ReturnType<typeof setTimeout> | null = null;
@@ -374,6 +388,8 @@ function openPageWindow(
         sandbox: false,
         backgroundThrottling: false,
         disableDialogs: true,
+        // A sign-in page that offers a passkey (Discord) leaves Windows' own request open, and the app then never quits.
+        disableBlinkFeatures: 'WebAuth',
         ...SILENT_WEB_PREFERENCES,
       },
     });
@@ -420,7 +436,7 @@ function openPageWindow(
       try {
         // The page may have moved itself somewhere else since it was checked.
         if (publicOnly) await assertPublicWebUrl(win.webContents.getURL());
-        const result = await snapshotDom(win);
+        const result = await snapshotDom(win, documentStatus);
         teardown();
         resolve(result);
       } catch (err) {
@@ -487,7 +503,7 @@ function openPageWindow(
         if (settled || settleTimer) return;
         appendLogLine(`[${fileStamp(new Date())}] ⚠️ [Page] load not fired ${LOAD_STALL_MS / 1_000}s after the DOM was ready, reading it as it stands: ${url}`);
         stopLoading();
-        settleTimer = setTimeout(settleNow, JS_SETTLE_MS);
+        startCeiling();
         pollText();
       }, LOAD_STALL_MS);
     });
@@ -501,7 +517,7 @@ function openPageWindow(
     };
 
     // A page that needs JS to draw its text is read once its text length holds still across
-    // SETTLE_STABLE_READS polls, or at JS_SETTLE_MS at the latest. A failed poll (the window is
+    // SETTLE_STABLE_READS polls, or at the ceiling below at the latest. A failed poll (the window is
     // going away) leaves it to the ceiling.
     let lastLength = -1;
     let sameReads = 0;
@@ -527,11 +543,25 @@ function openPageWindow(
       }, SETTLE_POLL_MS);
     };
 
+    // A document still under MIN_TEXT_CHARS at JS_SETTLE_MS (by a poll that answered) is given
+    // until THIN_SETTLE_MS, polling on: a shell about to move itself or draw its article settles
+    // the usual way once it does. Each new document starts with the short ceiling again.
+    const startCeiling = (): void => {
+      settleTimer = setTimeout(() => {
+        if (settled) return;
+        if (lastLength < 0 || lastLength >= MIN_TEXT_CHARS) {
+          settleNow();
+          return;
+        }
+        settleTimer = setTimeout(settleNow, THIN_SETTLE_MS - JS_SETTLE_MS);
+      }, JS_SETTLE_MS);
+    };
+
     win.webContents.on('did-finish-load', () => {
       if (settled || settleTimer) return;
       if (stallTimer) clearTimeout(stallTimer);
       stallTimer = null;
-      settleTimer = setTimeout(settleNow, JS_SETTLE_MS);
+      startCeiling();
       pollText();
     });
 
@@ -551,6 +581,10 @@ function openPageWindow(
       settleTimer = null;
       lastLength = -1;
       sameReads = 0;
+    });
+
+    win.webContents.on('did-navigate', (_event, _url, httpResponseCode) => {
+      documentStatus = httpResponseCode;
     });
 
     win.webContents.on('did-fail-load', (_event, errorCode, errorDescription, _validatedURL, isMainFrame) => {

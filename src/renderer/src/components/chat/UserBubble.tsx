@@ -2,7 +2,7 @@ import React, { useCallback, useMemo, useState } from 'react';
 import { ActionIcon, Box, Group, Stack, Text, Tooltip } from '@mantine/core';
 import { Check, Copy, Pencil } from 'lucide-react';
 import { readTurnAttachments } from '../../../../shared/conversationDoc';
-import { clipboardApi } from '../../api/electronApi';
+import { useCopyFeedback } from '../../hooks/useCopyFeedback';
 import { matchesShortcut } from '../../store/shortcutStore';
 import { isComposingKey } from '../../utils/imeKeys';
 import { AppButton } from '../AppButton';
@@ -37,8 +37,6 @@ interface UserBubbleProps {
   bare?: boolean;
 }
 
-const COPIED_MS = 1_600;
-
 /** The editor opens with the caret after the question, ready to add to it (a ref callback runs once per mount). */
 function placeCaretAtEnd(field: HTMLTextAreaElement | null): void {
   if (!field) return;
@@ -53,17 +51,14 @@ export const UserBubble = React.memo<UserBubbleProps>(({
     () => readTurnAttachments({ a: attachments, af: attachmentFiles }),
     [attachments, attachmentFiles],
   );
-  const [copied, setCopied] = useState(false);
+  const { copied, copy } = useCopyFeedback();
   const [draft, setDraft] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const editable = Boolean(onEditPrompt) && turnIndex !== undefined;
 
   const handleCopy = useCallback((): void => {
-    void clipboardApi.copyText(prompt).then(() => {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), COPIED_MS);
-    });
-  }, [prompt]);
+    void copy(prompt);
+  }, [copy, prompt]);
 
   const cancelEdit = useCallback((): void => {
     if (!sending) setDraft(null);

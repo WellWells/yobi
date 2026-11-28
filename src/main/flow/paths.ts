@@ -6,8 +6,8 @@ import * as path from 'node:path';
 let testFlowDataDir: string | null = null;
 
 /**
- * In dev the flow data dir is the repo root, so tests get a temp dir instead and never overwrite
- * real flow data (bot-conversations.json is the only record of past pairings).
+ * In dev the flow data dir is the repo root; with VITEST set a temp dir stands in so real flow data
+ * (bot-conversations.json is the only record of past pairings) is never overwritten.
  */
 function getTestFlowDataDir(): string {
   testFlowDataDir ??= mkdtempSync(path.join(os.tmpdir(), 'yobi-test-flow-'));
@@ -22,6 +22,7 @@ export function getFlowDataDir(): string {
 
 export const CHECKPOINT_KINDS = [
   'rss',
+  'rss_skipped',
   'scraper',
   'youtube_subs',
   'youtube_channels',

@@ -4,10 +4,16 @@ import { fillTemplate as fill } from './fillTemplate';
 
 /**
  * Where a long flow step is, as data: the desktop chat draws a live bar from it, a Telegram status
- * message a text one. `youtube_download` reports it, and `youtube_info` while a slow video read
- * (`reading`) is still going.
+ * message a text one. `youtube_download` reports it, `youtube_info` while a slow video read
+ * (`reading`) is still going, and a built-in analysis while its model writes (`analyzing`): the
+ * answer takes that line's place.
  */
-export type StepProgressPhase = 'working' | 'preview' | 'reading' | 'starting' | 'downloading' | 'processing' | 'sending';
+export type StepProgressPhase = 'working' | 'preview' | 'reading' | 'analyzing' | 'starting' | 'downloading' | 'processing' | 'sending';
+
+/** A report of a phase that has nothing to count (`analyzing`: a built-in analysis waiting for its model). */
+export function phaseProgress(phase: StepProgressPhase, label = ''): StepProgress {
+  return { phase, label, percent: null, downloadedBytes: 0, totalBytes: null, bytesPerSecond: null, etaSeconds: null };
+}
 
 export interface StepProgress {
   phase: StepProgressPhase;
@@ -42,6 +48,7 @@ export function formatEta(seconds: number, t: (key: string) => string): string {
 export function stepProgressText(p: StepProgress, t: (key: string) => string): StepProgressText {
   if (p.phase === 'working') return { title: t('ytdl.progress.working'), detail: '' };
   if (p.phase === 'preview') return { title: t('ytdl.progress.preview'), detail: '' };
+  if (p.phase === 'analyzing') return { title: t('ytdl.progress.analyzing'), detail: '' };
   if (p.phase === 'reading') return { title: fill(t('ytdl.progress.reading'), { site: p.label }), detail: '' };
   if (p.phase === 'starting') return { title: fill(t('ytdl.progress.start'), { quality: p.label }), detail: '' };
   const audio = p.kind === 'audio';

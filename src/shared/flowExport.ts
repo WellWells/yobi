@@ -79,6 +79,11 @@ const TRIGGER_FIELD_IS_USER_DATA: Record<keyof TriggerConfig, boolean> = {
   watchFolder: true,
   watchPattern: false,
   watchSubfolders: false,
+  messagePlatform: false,
+  // Which of the user's own LINE groups and friends (or Telegram groups) are heard: the recipient
+  // has other chats, and the ids and names are people.
+  messageChats: true,
+  messageKeyword: false,
 };
 
 const USER_DATA_TRIGGER_FIELDS = (Object.keys(TRIGGER_FIELD_IS_USER_DATA) as (keyof TriggerConfig)[])

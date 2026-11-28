@@ -4,10 +4,12 @@ import {
   postAnalyzeChatFlow, postAnalyzeFlow, postAudioChatFlow, postAudioFlow, postForwardFlow, postSaveFlow, postViewFlow,
 } from '../builtin/postFlows';
 import { youtubeSummaryPrompt } from '../builtin/prompts';
+import { stickerMenuChatFlow, stickerMenuFlow } from '../builtin/stickerFlows';
 import { videoMenuChatFlow, videoMenuFlow } from '../builtin/videoFlows';
-import { postIds, videoIds } from './ids';
-import { LINK_SITE_ROWS, isListLink, matchLink, matchPostLink, rowById } from './rows';
-import type { LinkSiteId, PostRow, VideoRow } from './types';
+import { isStickerMenuMatch } from '../stickerStore';
+import { postIds, stickerIds, videoIds } from './ids';
+import { LINK_SITE_ROWS, isListLink, isSearchLink, matchLink, matchPostLink, rowById } from './rows';
+import type { LinkRef, LinkSiteId, LinkSiteRow, PostRow, StickerRow, VideoRow } from './types';
 import type { LinkSiteFilter } from '../linkRecognition';
 
 export { LINK_SITE_ROWS, matchLink, matchPostLink, rowById };
@@ -17,8 +19,11 @@ export interface BuiltinBuildContext {
   /** The app-language string for an i18n key, `{{name}}` filled from `vars`. */
   t(key: string, vars?: Record<string, string>): string;
   locale: string;
-  /** The YouTube summary template from Settings, or the app language's built-in one when empty. */
-  summaryTemplate(): string;
+  /**
+   * The YouTube summary template from Settings, or the app language's built-in one when empty. For
+   * a site of films and episodes (`story`), the template of the story style chosen in Settings.
+   */
+  summaryTemplate(story?: boolean): string;
 }
 
 export type BuiltinSurface = 'bot' | 'desktop';
@@ -78,7 +83,7 @@ function videoEntries(row: VideoRow): BuiltinEntry[] {
   const site = row.id;
   const ids = videoIds(site);
   const vars = { site: row.label };
-  const summary = (ctx: BuiltinBuildContext): string | null => (row.summary ? youtubeSummaryPrompt(ctx.summaryTemplate()) : null);
+  const summary = (ctx: BuiltinBuildContext): string | null => (row.summary ? youtubeSummaryPrompt(ctx.summaryTemplate(row.story === true)) : null);
   return [
     {
       id: ids.menu, site, action: 'menu', surface: 'bot', command: ids.cmdMenu,
@@ -91,9 +96,30 @@ function videoEntries(row: VideoRow): BuiltinEntry[] {
   ];
 }
 
+/* A sticker shop's built-ins: the two-choice menu in a bot chat and its desktop twin. */
+function stickerEntries(row: StickerRow): BuiltinEntry[] {
+  const site = row.id;
+  const ids = stickerIds(site);
+  const vars = { site: row.label };
+  return [
+    {
+      id: ids.menu, site, action: 'menu', surface: 'bot', command: ids.cmdMenu,
+      build: (ctx) => stickerMenuFlow(ids, ctx.t('flow.builtin.sticker.menu', vars)),
+    },
+    {
+      id: ids.desktopMenu, site, action: 'menuChat', surface: 'desktop', command: ids.desktopMenu,
+      build: (ctx) => stickerMenuChatFlow(ids, ctx.t('flow.builtin.sticker.menu', vars)),
+    },
+  ];
+}
+
+function entriesOf(row: LinkSiteRow): BuiltinEntry[] {
+  if (row.shape === 'post') return postEntries(row);
+  return row.shape === 'video' ? videoEntries(row) : stickerEntries(row);
+}
+
 /** Every built-in: each row its own set, ids derived from the row's site. */
-export const BUILTIN_ENTRIES: readonly BuiltinEntry[] = LINK_SITE_ROWS.flatMap((row) =>
-  row.shape === 'post' ? postEntries(row) : videoEntries(row));
+export const BUILTIN_ENTRIES: readonly BuiltinEntry[] = LINK_SITE_ROWS.flatMap(entriesOf);
 
 const BY_ID = new Map(BUILTIN_ENTRIES.map((entry) => [entry.id, entry]));
 
@@ -178,6 +204,7 @@ function linkEntryFor(text: string, surface: BuiltinSurface, allows?: LinkSiteFi
   if (allows && !allows(match.ref.site)) return null;
   const actions = ACTIONS[surface];
   if (match.ref.shape === 'video') return isVideoMenuMatch(match) ? entryFor(match.ref.site, actions.menu) : null;
+  if (match.ref.shape === 'sticker') return isStickerMenuMatch(match) ? entryFor(match.ref.site, actions.menu) : null;
   if (!match.prompt) return entryFor(match.ref.site, actions.forward);
   if (isMp3Word(match.prompt)) return entryFor(match.ref.site, actions.audio);
   return isAnalyzeWord(match.prompt) ? entryFor(match.ref.site, actions.analyze) : null;
@@ -232,6 +259,11 @@ export function linkCommandFor(text: string, allows?: LinkSiteFilter): BuiltinLi
   return { flowId: entry.id, command: entry.command, description: '', inputVariable: 'input', access: 'all', allowedUserIds: [] };
 }
 
+/** A link a built-in answers only when asked: a whole list, or a search of a site's titles. */
+function notOverheard(ref: LinkRef): boolean {
+  return isListLink(ref) || isSearchLink(ref);
+}
+
 /** How many links one overheard message may start: a pasted list must not queue a run per line. */
 export const OVERHEARD_LINKS_MAX = 5;
 
@@ -241,17 +273,18 @@ export const OVERHEARD_LINKS_MAX = 5;
  * link alone, with "analyze", with the menu's words), else each distinct link in it alone, whatever
  * is written around them. Empty when it carries no link a built-in reads. A link to a whole list
  * (`isListLink`) is never run: its menu would only answer that downloads go one at a time, a reply
- * nobody in the group asked for.
+ * nobody in the group asked for. Nor is a search of a site's titles (`isSearchLink`): "Netflix is
+ * down again" said in a group is talk, not a search.
  */
 export function overheardLinkCommands(text: string, allows?: LinkSiteFilter): Array<{ command: BuiltinLinkCommand; input: string }> {
   const whole = matchLink(text);
-  const own = whole && isListLink(whole.ref) ? null : linkCommandFor(text, allows);
+  const own = whole && notOverheard(whole.ref) ? null : linkCommandFor(text, allows);
   if (own) return [{ command: own, input: text.trim() }];
   const seen = new Set<string>();
   const runs: Array<{ command: BuiltinLinkCommand; input: string }> = [];
   for (const token of text.split(/\s+/)) {
     const ref = matchLink(token)?.ref;
-    const command = ref && !isListLink(ref) ? linkCommandFor(token, allows) : null;
+    const command = ref && !notOverheard(ref) ? linkCommandFor(token, allows) : null;
     if (!ref || !command || seen.has(ref.url)) continue;
     seen.add(ref.url);
     runs.push({ command, input: token });

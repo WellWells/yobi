@@ -33,7 +33,7 @@ import {
 import { renderCandidateIcon } from '../../config/connectorIcons';
 import { composerNoticeText, pickComposerNotice } from '../../utils/composerNotice';
 import { looksLikeFlowRequest } from '../../../../shared/flowIntent';
-import { looksLikeWebSearchRequest } from '../../../../shared/webIntent';
+import { autoEnablesWeb } from '../../../../shared/webIntent';
 import { looksLikeToolRequest } from '../../../../shared/toolIntent';
 import { IMAGE_CHAT_FLOW_ID, imageRouteFor, pictureIsWholeJob } from '../../../../shared/imageRequest';
 import { useAppStore } from '../../store/appStore';
@@ -56,6 +56,9 @@ import { shellBangCommand } from '../../../../shared/shellBang';
 import { attachmentApi, shellApi } from '../../api/electronApi';
 import { composerFrameStyle, frameClickFocusesPrompt, SHELL_COLOR } from './composerFrame';
 import { mcpCommandFlowId, parseMcpCommandFlowId } from '../../../../shared/mcpCommand';
+import { lyricsTranslationIntent } from '../../../../shared/lyricsTranslation';
+import { BUILTIN_LYRICS_SERVER_ID } from '../../../../shared/builtinConnectors';
+import { useI18nStore } from '../../store/i18nStore';
 import { composerConnectors, type KeywordCandidate } from '../../../../shared/connectorKeywords';
 import { desktopLinkFlowFor } from '../../../../shared/builtinFlows';
 import { currentLinkSiteFilter } from '../../store/linkRecognitionStore';
@@ -531,14 +534,14 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
     setAutoAttached({ ids: [], from: chatMode });
     setAutoFlow({ active: false, from: chatMode });
     setAutoWeb(false);
-    // An explicit web-search request turns web on for this conversation, undone like an auto-attached connector.
-    // The run is handed the value because state has not flushed yet.
+    // An explicit web-search request turns web on for this conversation, undone like an auto-attached connector,
+    // never in one the user switched web off in (`autoEnablesWeb`). The run is handed the value because state has not flushed yet.
     const enableWeb = (): void => {
       onSetWeb(true);
       setAutoWeb(true);
     };
     const webForAgentRun = (input: string): true | undefined => {
-      if (web || !looksLikeWebSearchRequest(input)) return undefined;
+      if (!autoEnablesWeb(input, { web, webOff })) return undefined;
       enableWeb();
       return true;
     };
@@ -607,9 +610,19 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
     const { named, attached, forThisMessage } = composerConnectors(text, connectors, activeConnectorIds, webOff);
     const messageScope = forThisMessage.length > 0 ? [...activeConnectorIds, ...forThisMessage] : undefined;
     const agentCommand = chatCommands.find((c) => c.flowId === BUILTIN_AGENT_FLOW_ID);
+    const lookup = lyricsTranslationIntent(text, useI18nStore.getState().locale);
+    if (lookup && agentCommand && !source.hasAttachments && !answering && !knowledgeOnly) {
+      const app = useAppStore.getState();
+      const doc = app.tempChatMode ? app.tempChatConversation : app.conversation;
+      if (lookup.lookup || lookup.refersToLyrics || doc?.turns.at(-1)?.meta.lyrics || (source.quoteCount && doc?.turns.some((turn) => turn.meta.lyrics))) {
+        if (onRunCommand(agentCommand, withQuotes(text), [BUILTIN_LYRICS_SERVER_ID])) clearComposer();
+        keepFocus();
+        return;
+      }
+    }
     // Decided up front but applied only on the branch that runs as an agent: a flow request below
     // is routed on its own terms.
-    const wantsWeb = !web && agentCommand !== undefined && looksLikeWebSearchRequest(text);
+    const wantsWeb = agentCommand !== undefined && autoEnablesWeb(text, { web, webOff });
     // A picture asked for ("使用 gpt 產生…"; nobody named = Gemini) is drawn on that page for this
     // message only, the mode and the model left as set — unless the chat's own model is the one
     // asked for and its ordinary send below brings the picture back, in its own thread. Only when
@@ -664,7 +677,7 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
     if (onSend(withQuotes(text))) clearComposer();
     keepFocus();
   }, [
-    chatCommands, chatMode, connectors, activeConnectorIds, web, webOff,
+    chatCommands, chatMode, connectors, activeConnectorIds, knowledgeOnly, web, webOff,
     activeModelUrl, tempChatMode,
     modeCommand, handleChangeMode, pickMode, onDiscloseConnectors, onRunCommand, onUnknownCommand,
     onSetWeb, onSend, modelStops, pickModel, onUnknownModel, onRunShell,

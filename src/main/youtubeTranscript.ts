@@ -139,15 +139,15 @@ function fetchYoutubeVideoExclusive(
       log(`▶️ YouTube: no transcript (${reason}; ${result.title ? `title="${result.title}"` : 'no title — page may not have loaded the video'})`);
     };
 
-    const attempt = async (): Promise<YoutubeVideoResult> => {
+    const attempt = async (): Promise<{ result: YoutubeVideoResult; raw: string | null }> => {
       const loaded = await waitForLoad();
-      if (settled || !loaded) return FAILED_VIDEO_RESULT;
+      if (settled || !loaded) return { result: FAILED_VIDEO_RESULT, raw: null };
       log('▶️ YouTube: watch page loaded — opening transcript panel…');
       const raw = await extract().catch(() => null);
-      if (settled) return FAILED_VIDEO_RESULT;
+      if (settled) return { result: FAILED_VIDEO_RESULT, raw: null };
       const result = parseVideoResult(raw);
       if (!result.ok) logFailure(raw, result);
-      return result;
+      return { result, raw };
     };
 
     const run = async (): Promise<void> => {
@@ -156,7 +156,7 @@ function fetchYoutubeVideoExclusive(
       win.loadURL(watchUrl).catch(() => {});
       const first = await attempt();
       if (settled) return;
-      if (first.ok) { finish(first); return; }
+      if (first.result.ok || !worthRetrying(first.raw)) { finish(first.result); return; }
 
       log('🧹 YouTube: clearing cookies + storage for this session and retrying…');
       try {
@@ -167,11 +167,24 @@ function fetchYoutubeVideoExclusive(
       // The wipe took the pass with it.
       await carryYoutubeClearance(session.fromPartition(YOUTUBE_PARTITION));
       win.loadURL(watchUrl).catch(() => {});
-      finish(await attempt());
+      finish((await attempt()).result);
     };
 
     void run();
   });
+}
+
+/**
+ * Whether a failed read is worth wiping the session and reading again: not when a playable
+ * video simply has no caption tracks — that is the answer, and a second read only says it again.
+ */
+export function worthRetrying(raw: string | null): boolean {
+  try {
+    const parsed = JSON.parse(raw ?? 'null') as { reason?: unknown; playable?: unknown } | null;
+    return !(parsed?.reason === 'no_caption_tracks' && parsed.playable === true);
+  } catch {
+    return true;
+  }
 }
 
 export async function fetchYoutubeTranscript(url: string): Promise<YoutubeTranscriptResult | null> {
@@ -198,6 +211,17 @@ function safeDestroy(win: BrowserWindow): void {
   }
 }
 
+/**
+ * The language the transcript panel is asked for in when the player names no spoken language with
+ * a track. The panel opens the track YouTube picks for the request's own language
+ * (`context.client.hl`, from the session's Accept-Language; neither the page's `hl=` nor `gl=`
+ * changes it). The .srt (`pickCaptionTrack`) takes the spoken language's track, else the track the
+ * video info picks as en-US: the panel is asked in the spoken language, else in this one. Set just
+ * before the panel is opened: the page and the title already read keep the viewer's language; the
+ * throwaway window reads nothing else afterwards.
+ */
+export const TRANSCRIPT_TRACK_LANGUAGE = 'en';
+
 export const EXTRACTION_SCRIPT = `(async () => {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   try {
@@ -211,7 +235,9 @@ export const EXTRACTION_SCRIPT = `(async () => {
       && pr.captions.playerCaptionsTracklistRenderer
       && pr.captions.playerCaptionsTracklistRenderer.captionTracks;
     if (!Array.isArray(tracks) || tracks.length === 0) {
-      return JSON.stringify({ title, transcript: '', reason: 'no_caption_tracks' });
+      // A player refused (bot check, sign-in) has no tracks either: only a playable one is final.
+      const playable = Boolean(pr && pr.playabilityStatus && pr.playabilityStatus.status === 'OK');
+      return JSON.stringify({ title, transcript: '', reason: 'no_caption_tracks', playable });
     }
 
     const expandedPanel = () => Array.from(document.querySelectorAll('ytd-engagement-panel-section-list-renderer'))
@@ -251,6 +277,18 @@ export const EXTRACTION_SCRIPT = `(async () => {
     };
 
     for (let i = 0; i < 24 && !count('ytd-watch-metadata'); i++) await sleep(500);
+
+    // Before the panel is asked for: its track follows the language of that request. Asked in the
+    // spoken language when the player names one with a track (as the .srt picks), else in English.
+    try {
+      const list = pr.captions.playerCaptionsTracklistRenderer;
+      const audio = (list.audioTracks || [])[list.defaultAudioTrackIndex || 0];
+      const base = (code) => String(code || '').toLowerCase().split('-')[0];
+      const spoken = audio && typeof audio.audioTrackId === 'string' ? audio.audioTrackId.split('.')[0] : '';
+      const lang = spoken && tracks.some((t) => base(t.languageCode) === base(spoken)) ? spoken : ${JSON.stringify(TRANSCRIPT_TRACK_LANGUAGE)};
+      const context = window.ytcfg && window.ytcfg.get && window.ytcfg.get('INNERTUBE_CONTEXT');
+      if (context && context.client) context.client.hl = lang;
+    } catch (x) {}
 
     let transcript = readSegments();
     if (transcript) return JSON.stringify({ title, transcript, reason: 'ok' });

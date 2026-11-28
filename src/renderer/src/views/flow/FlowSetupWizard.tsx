@@ -14,7 +14,12 @@ import { flowApi, telegramApi, lineApi, socketBotApi } from '../../api/electronA
 import { SOCKET_BOT_PLATFORMS } from '../../../../shared/types';
 import { isUsableWatchFolder } from '../../../../shared/flowFileTrigger';
 import { fillTemplate } from '../../../../shared/fillTemplate';
-import { WIZARD_SETUP_NEEDS, setupMissing, setupNeedsCategory, setupQuestions, watchFolderQuestion, withWatchFolder } from './setupQuestions';
+import {
+  MESSAGE_CHATS_QUESTION_KEY, WIZARD_SETUP_NEEDS, setupCheckSkills, setupMissing, setupNeedsCategory, setupQuestions,
+  watchFolderQuestion, withMessageChats, withWatchFolder,
+} from './setupQuestions';
+import { MessageChatsField, messageSourcePlatform } from './MessageTriggerFields';
+import { messageTriggerChats } from '../../../../shared/flowMessageTrigger';
 import type { FlowTemplate } from './examples';
 import type { FlowDefinition, FlowSetupNeed, SkillType } from '../../../../shared/types';
 import { Z_MODAL_NESTED } from '../../config/zLayers';
@@ -45,10 +50,7 @@ export const FlowSetupWizard: React.FC<FlowSetupWizardProps> = ({ template, t, o
   const needsBot = useMemo(() => (flow ? analyzeFlow(flow).setup.includes('bot') : false), [flow]);
   const needsYtdlTools = useMemo(() => (flow ? flow.steps.some((s) => s.type === 'youtube_download') : false), [flow]);
   // A string, so typing an answer (a new `flow` every keystroke) does not ask main again.
-  const stepTypes = useMemo(
-    () => (flow ? [...new Set(flow.steps.map((s) => s.type))].sort().join(' ') : ''),
-    [flow],
-  );
+  const stepTypes = useMemo(() => (flow ? setupCheckSkills(flow).join(' ') : ''), [flow]);
 
   useEffect(() => {
     if (!needsBot) { setBotConfigured(true); return; }
@@ -166,7 +168,17 @@ export const FlowSetupWizard: React.FC<FlowSetupWizardProps> = ({ template, t, o
           <Text fz="sm" c="var(--text-muted)">{t('flow.setup.nothingToSetUp')}</Text>
         ) : (
           <Stack gap="sm">
-            {questions.map((variable) => (
+            {questions.map((variable) => (variable.key === MESSAGE_CHATS_QUESTION_KEY ? (
+              <MessageChatsField
+                key={variable.key}
+                platform={messageSourcePlatform(flow.trigger)}
+                chats={messageTriggerChats(flow.trigger)}
+                onChange={(chats) => setFlow((f) => (f ? withMessageChats(f, chats) : f))}
+                t={t}
+                label={variable.question || variable.label}
+                variables={variables}
+              />
+            ) : (
               <VariableField
                 key={variable.key}
                 variable={variable}
@@ -179,7 +191,7 @@ export const FlowSetupWizard: React.FC<FlowSetupWizardProps> = ({ template, t, o
                 onBeforeNavigate={onNavigateAway}
                 t={t}
               />
-            ))}
+            )))}
           </Stack>
         )}
 

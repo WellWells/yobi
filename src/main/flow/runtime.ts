@@ -45,7 +45,8 @@ export function resolveStepTimeoutMs(
     return resolveDelayMs(config) + 10_000;
   }
   // Several videos of a post one after another, then Gemini watching one, can outlast five minutes.
-  if (type === 'youtube_download' || type === 'x_media') return YTDL_STEP_TIMEOUT_MS;
+  // A sticker pack is downloaded, converted sticker by sticker and uploaded to Telegram in one step.
+  if (type === 'youtube_download' || type === 'x_media' || type === 'sticker_store') return YTDL_STEP_TIMEOUT_MS;
   // A file goes up a home connection: a large upload (up to Telegram's 2000 MiB) can take as long
   // as the download did, so it gets the download's time.
   if (type === 'bot' && (config?.attachment ?? '').trim()) return YTDL_STEP_TIMEOUT_MS;

@@ -10,6 +10,7 @@ import { contextAround, startRewrite } from './writingToolsActions';
 import { useAppStore } from '../../store/appStore';
 import { usePressOutside } from '../../hooks/usePressOutside';
 import { matchesShortcut } from '../../store/shortcutStore';
+import { isComposingKey } from '../../utils/imeKeys';
 import { useWritingToolsStore } from '../../store/writingToolsStore';
 import {
   blockIndexAt, definitionsSource, splitMarkdownBlocks, type MarkdownBlock,
@@ -220,7 +221,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({ path, turnIndex, text,
                   onBlur={() => setActive(null)}
                   onKeyDown={(event) => {
                     // Esc closes the open paragraph first; the next Esc reaches the editor and cancels.
-                    if (event.nativeEvent.isComposing || !matchesShortcut(event, 'answerEditor.cancel')) return;
+                    if (isComposingKey(event.nativeEvent) || !matchesShortcut(event, 'answerEditor.cancel')) return;
                     event.preventDefault();
                     event.stopPropagation();
                     setActive(null);
@@ -292,8 +293,6 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({ path, turnIndex, text,
                       display: 'flex',
                       flexDirection: 'column',
                       overflow: 'hidden',
-                      background: 'var(--bg-tertiary)',
-                      border: '1px solid var(--border)',
                     }}
                   >
                     <Box ref={panelRef} style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>

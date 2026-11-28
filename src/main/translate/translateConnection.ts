@@ -5,16 +5,15 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { writeFileAtomic } from '../atomicWrite';
-import { getOutputDir } from '../files';
-import { agentReadPathFor } from '../flow/agent/agentSandbox';
+import { agentReadPathFor, agentWorkspaceDir } from '../flow/agent/agentSandbox';
 import { reserveName } from '../flow/skills/savedDownloads';
 import { connectInProcess, type InProcessConnection } from '../mcp/inProcessServer';
-import { createTranslateMcpServer } from './translateMcpServer';
+import { createTranslateMcpServer, type SavedSubtitle } from './translateMcpServer';
 import { createTranslator } from './translateService';
 
-/** The output folder is the one place the agent may write, under a name nothing there uses yet. */
-async function saveOutput(fileName: string, content: string): Promise<string> {
-  const dir = await getOutputDir();
+/** The workspace (Downloads/Yobi) is the one place the agent may write, under a name nothing there uses yet. */
+async function saveOutput(fileName: string, content: string): Promise<SavedSubtitle> {
+  const dir = await agentWorkspaceDir();
   await fs.mkdir(dir, { recursive: true });
   const name = await reserveName(dir, fileName);
   const file = path.join(dir, name);
@@ -24,7 +23,7 @@ async function saveOutput(fileName: string, content: string): Promise<string> {
     await fs.rm(file, { force: true }).catch(() => {});
     throw err;
   }
-  return (await agentReadPathFor(file)) ?? name;
+  return { name: (await agentReadPathFor(file)) ?? name, file };
 }
 
 export async function connectTranslateMcp(clientName: string, clientVersion: string): Promise<InProcessConnection> {

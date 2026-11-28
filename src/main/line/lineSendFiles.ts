@@ -21,6 +21,7 @@ import type { NativeSendResult } from './nativeContract';
 import { adaptMessage } from './nativeMessageAdapt';
 import type { LineReader } from './reader';
 import { tsToIso } from './schema';
+import { rememberSentId } from './sentMessages';
 
 /** The native core (SendDeps.nativeSendFile) uploads and posts, so a file send needs nothing more. */
 export type SendFilesDeps = SendDeps;
@@ -284,6 +285,7 @@ async function sendOneFile(a: OneFile): Promise<FileSend> {
     a.notify(`note: could not write the send log: ${errorParts(err).message}`);
   }
   if (error || !res) throw error;
+  rememberSentId(id);
 
   const out: FileSend = { ...j.file, status: 'sent' };
   const serverID = res.serverId && res.serverId !== id ? res.serverId : '';

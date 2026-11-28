@@ -2,6 +2,7 @@ import { stepHasOutput } from './stepOutput';
 import type { AvailableVarsInput, LoopVarHint } from './variableInsert';
 import type { FlowDefinition, TriggerConfig } from '../../../../shared/types';
 import { hasFileTrigger } from '../../../../shared/flowFileTrigger';
+import { hasMessageTrigger } from '../../../../shared/flowMessageTrigger';
 
 /** The trigger a step's Bot fields describe: the flow's first Bot trigger, else its main one. */
 export function flowBotTrigger(flow: FlowDefinition): TriggerConfig {
@@ -33,6 +34,7 @@ export function stepVarInput(flow: FlowDefinition, index: number): AvailableVars
     flowTrigger: flowBotTrigger(flow),
     hasHotkeyTrigger: triggers.some((tr) => tr.type === 'hotkey'),
     hasFileTrigger: hasFileTrigger(triggers),
+    hasMessageTrigger: hasMessageTrigger(triggers),
     loopVars,
     flowVariables: flow.variables ?? [],
   };

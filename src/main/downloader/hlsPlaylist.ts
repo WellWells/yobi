@@ -35,6 +35,8 @@ export interface HlsRendition {
   url?: string;
   /** `CHANNELS` (`2`, `6`), when given. */
   channels?: number;
+  /** Every attribute of the tag as written, a site's own included (YouTube's `YT-EXT-XTAGS`). */
+  attributes?: Readonly<Record<string, string>>;
 }
 
 export interface HlsMaster {
@@ -132,6 +134,7 @@ export function parseHlsMaster(text: string, baseUrl: string): HlsMaster {
         default: a.get('DEFAULT') === 'YES',
         ...(uri ? { url: absolute(uri, baseUrl) } : {}),
         ...(channels ? { channels } : {}),
+        attributes: Object.fromEntries(a),
       });
     } else if (line.startsWith('#EXT-X-STREAM-INF:')) {
       pending = parseAttributes(tagValue(line));

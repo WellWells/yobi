@@ -12,11 +12,16 @@ import type { ResolvedBuiltinCommand } from '../providerCommands';
 import { UNPACED, botPaceNotice, type BotPaceTicket } from '../botRequestPace';
 import { createAttemptLimiter } from './attemptLimiter';
 import { createBotChatAccess, type BotChatAccess } from './access';
+import { splitChatMessage } from './chatMarkdown';
 import { botFlowEndText } from './texts';
 import { HeldMediaStore, type HeldMedia } from './heldMedia';
+import { activeBotRun, beginBotRun, botBusyOutcome, botRunBusyReply, botRunKey, repeatsRunningRequest } from './activeRuns';
+import { createRunProgressBoard } from './runProgress';
 import {
+  BOT_HELP_COMMAND,
   isHelpCommand,
   listProviderCommands,
+  looksLikePath,
   parseBotCommand,
   parsePairCommand,
   resolveProviderAlias,
@@ -199,12 +204,38 @@ export class BotChatRouter<E extends BotChatEvent> {
       await this.reply(event, this.pairingTip());
       return;
     }
-    const command = parseBotCommand(event.text);
+    const command = this.commandIn(event.text);
     if (command) {
       await this.handleCommand(event, command);
       return;
     }
     await this.answerOrRun(event, received);
+  }
+
+  /**
+   * The command a line types, or null. The full-width slash and a name run into CJK count for
+   * this bot's own names only; a file path ("/tmp what is this folder") whose first word no command has
+   * is a question, not an unknown command.
+   */
+  private commandIn(text: string): BotCommand | null {
+    const command = parseBotCommand(text, (name) => this.knowsCommand(name));
+    if (!command) return null;
+    if (looksLikePath(text) && !this.knowsCommand(command.name)) return null;
+    return command;
+  }
+
+  /** A name `handleCommand` answers with something other than "unknown command". */
+  private knowsCommand(name: string): boolean {
+    if (name === BOT_HELP_COMMAND || name === BUILTIN_NEW_COMMAND) return true;
+    if (this.ownerCommands().some((entry) => entry.name === name)) return true;
+    const command: BotCommand = { name, argument: '' };
+    const providers = this.deps.getProviderCommands();
+    const reserved = this.reservedCommands();
+    return resolveProviderTarget(command, providers, reserved) !== null
+      || this.deps.getBuiltinCommands().some((bc) => bc.command === name)
+      || (this.deps.onFlowCommand !== undefined && (this.deps.getFlowCommands?.() ?? []).some((fc) => fc.command === name))
+      || (this.deps.getByokCommands?.() ?? []).some((bc) => bc.command === name)
+      || resolveProviderAlias(command, providers, reserved) !== null;
   }
 
   private async dispatchGroupMessage(event: E, chatKind: 'group' | 'room', received: BotMessageSent): Promise<void> {
@@ -219,12 +250,13 @@ export class BotChatRouter<E extends BotChatEvent> {
       }
       return;
     }
-    const command = this.deps.groupCommands && this.deps.isPairedUser(event.userId) ? parseBotCommand(event.text) : null;
+    const command = this.deps.groupCommands && this.deps.isPairedUser(event.userId) ? this.commandIn(event.text) : null;
     if (command) {
       await this.handleCommand(event, command);
       return;
     }
-    if (!event.text || event.text.startsWith('/')) {
+    // A command attempt here gets "how to ask"; a line opening with a path is a question.
+    if (!event.text || (event.text.startsWith('/') && !looksLikePath(event.text))) {
       await this.reply(event, t(this.deps.getStrings(), 'bot.chat.mentionUsage'));
       return;
     }
@@ -339,13 +371,20 @@ export class BotChatRouter<E extends BotChatEvent> {
 
   private async runBuiltin(event: E, key: BotRunKind, input: string, targetUrl: string, label: string, modelNamed?: { modelNamed: true }): Promise<void> {
     const s = this.deps.getStrings();
+    if (key === 'agent' && !(await this.afterRunningOne(event, input))) return;
+    // Registered in the same tick the wait ended: a second message waiting on the same run finds
+    // this one going, never starts beside it.
+    const tracked = key === 'agent' ? this.trackRun(event, input) : null;
     const ticket = await this.admitPaced(event);
-    if (!ticket) return;
-    await this.acknowledge(event);
-    // A new request replaces a question still waiting: its run's media is no longer needed.
-    await this.heldMedia.release(event.chatId, event.userId);
+    if (!ticket) {
+      tracked?.end();
+      return;
+    }
     let media: BotAgentMedia | null = null;
     try {
+      await this.acknowledge(event);
+      // A new request replaces a question still waiting: its run's media is no longer needed.
+      await this.heldMedia.release(event.chatId, event.userId);
       media = key === 'agent' ? await this.agentMedia(event, targetUrl) : null;
       if (media?.refusal) {
         await this.reply(event, media.refusal);
@@ -360,14 +399,76 @@ export class BotChatRouter<E extends BotChatEvent> {
       };
       const extras = Object.keys(run).length > 0 ? [run] as const : [];
       const result = await this.deps.onBuiltinCommand(key, input, media?.targetUrl ?? targetUrl, event.chatId, event.userId, ...extras);
+      tracked?.end();
       await this.pushResult(event, !result.ok && media?.failureText ? { ...result, text: media.failureText } : result);
     } catch (err: unknown) {
       this.deps.onLog(`${this.tag} built-in /${label} failed: ${err instanceof Error ? err.message : String(err)}`);
       await this.deps.output.push(event, t(s, 'bot.chat.queueFailed'));
     } finally {
+      tracked?.end();
       if (media) await this.keepOrDispose(event, media);
       ticket.done();
     }
+  }
+
+  /**
+   * Waits out this person's agent run still working in this chat, telling them so at once — never
+   * a second run of the same request beside it (a long run looks hung, and people send the request
+   * again). False = dropped: the message only repeats that request, or the sender
+   * is not paired and holds a pace ticket still running (the pace would refuse this one once the
+   * run ends, after it was told it would run).
+   */
+  private async afterRunningOne(event: E, input: string): Promise<boolean> {
+    const key = botRunKey(this.deps.platform, event.chatId, event.userId);
+    let told = false;
+    for (let running = activeBotRun(key); running; running = activeBotRun(key)) {
+      if (!told) {
+        told = true;
+        const outcome = botBusyOutcome(repeatsRunningRequest(input, running), this.paceRefusesNow(event.userId));
+        const reply = botRunBusyReply(running, outcome, this.deps.getStrings());
+        if (reply) await this.reply(event, reply);
+        if (outcome === 'repeat') {
+          this.deps.onLog(`${this.tag} ${event.userId} repeated the request still running — not run again`);
+          return false;
+        }
+        if (outcome === 'refused') {
+          this.deps.onLog(`${this.tag} ${event.userId} (unpaired) sent a request while the last one runs — not taken`);
+          return false;
+        }
+      }
+      await running.done;
+    }
+    return true;
+  }
+
+  /** The request pace would turn this sender's next request down: unpaired, a taken one still running. */
+  private paceRefusesNow(userId: string): boolean {
+    return !this.deps.isPairedUser(userId) && (this.deps.pace?.holdsTurn(userId) ?? false);
+  }
+
+  /**
+   * The run's entry among the runs going (its wiring reads the board from there, `botRunWatch`),
+   * and the platform's status while it works. `end` (safe to call twice) closes both; it runs
+   * before the answer goes out, so a status never follows it.
+   */
+  private trackRun(event: E, input: string): { end: () => void } {
+    const board = createRunProgressBoard();
+    const status = this.deps.output.runStatus?.(event, board) ?? null;
+    const finish = beginBotRun(botRunKey(this.deps.platform, event.chatId, event.userId), {
+      input,
+      startedAt: Date.now(),
+      board,
+      privateChat: event.chatKind === 'user',
+    });
+    let ended = false;
+    return {
+      end: () => {
+        if (ended) return;
+        ended = true;
+        status?.close();
+        finish();
+      },
+    };
   }
 
   /** A run's media once it returns: kept while its question waits for an answer, else deleted. */
@@ -444,8 +545,10 @@ export class BotChatRouter<E extends BotChatEvent> {
     await this.acknowledge(event);
     // The paused run's pictures and files: the resumed run uploads them again.
     const media = this.heldMedia.take(event.chatId, event.userId);
+    const tracked = this.trackRun(event, answer);
     try {
       const result = await this.deps.onAgentAnswer(answer, event.chatId, event.userId);
+      tracked.end();
       if (!result) {
         await this.deps.output.push(event, t(s, 'bot.builtin.notResumable'));
         return;
@@ -455,17 +558,27 @@ export class BotChatRouter<E extends BotChatEvent> {
       this.deps.onLog(`${this.tag} agent answer failed: ${err instanceof Error ? err.message : String(err)}`);
       await this.deps.output.push(event, t(s, 'bot.chat.queueFailed'));
     } finally {
+      tracked.end();
       if (media) await this.keepOrDispose(event, media);
     }
   }
 
   private async pushResult(event: E, result: Parameters<BotChatRouterDeps<E>['output']['pushResult']>[1]): Promise<void> {
+    if (result.ok && result.inlineLyrics) {
+      await this.pushDisplayText(event, result.text);
+      return;
+    }
     if (await this.deps.output.pushResult(event, result)) return;
     // Never clipped: a question the user cannot read whole is withdrawn, so no "1" can approve it.
     const s = this.deps.getStrings();
     this.deps.onLog(`${this.tag} a ${result.text.length}-character question does not fit one message — withdrawn`);
     this.deps.onDropAgentAsk(event.chatId, event.userId);
     await this.deps.output.push(event, `${t(s, 'bot.chat.runFailed', { provider: result.providerLabel })}\n${t(s, 'bot.builtin.failed')}`);
+  }
+
+  private async pushDisplayText(event: E, text: string): Promise<void> {
+    const limit = this.deps.platform === 'discord' ? 2_000 : 4_000;
+    for (const part of splitChatMessage(text, limit, 'plain')) await this.deps.output.push(event, part);
   }
 
   private async runFlowCommand(event: E, flow: Pick<BotFlowCommandDef, 'flowId' | 'inputVariable' | 'command'>, input: string): Promise<void> {
@@ -491,7 +604,10 @@ export class BotChatRouter<E extends BotChatEvent> {
     this.deps.onLog(`[${started.taskId}] ${BOT_PLATFORM_NAMES[this.deps.platform]} flow command /${flow.command} triggered by ${event.userId}`);
 
     void started.result.finally(ticket.done).then(async (flowResult) => {
-      if (flowResult.success) return;
+      if (flowResult.success) {
+        if (flowResult.displayText) await this.pushDisplayText(event, flowResult.displayText);
+        return;
+      }
       await this.deps.output.push(event, botFlowEndText(s, flowResult));
     }).catch(async (err: unknown) => {
       this.deps.onLog(`${this.tag} flow command failed: ${err instanceof Error ? err.message : String(err)}`);

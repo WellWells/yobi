@@ -18,6 +18,12 @@ export interface LineChatPickerProps {
   onChange: (value: string) => void;
   label?: string;
   hint?: string;
+  /**
+   * What the empty field says. Without it the field reads as line_read reads it: "Every chat",
+   * with a hint that nothing selected means every chat. A caller where empty means no chat (the
+   * message trigger) passes its own, and the every-chat hint is left out.
+   */
+  placeholder?: string;
   /** The flow's settings, so a `{{var.x}}` in the field shows the setting's name. */
   variables?: readonly FlowVariable[];
 }
@@ -44,7 +50,7 @@ function splitIds(value: string): string[] {
  * (the first read takes about a minute) or when it cannot be: see `savedChatOptions`. The list is
  * read once the picker is on screen, so a long flow with every card open does not read it per card.
  */
-export const LineChatPicker: React.FC<LineChatPickerProps> = ({ value, onChange, label, hint, variables }) => {
+export const LineChatPicker: React.FC<LineChatPickerProps> = ({ value, onChange, label, hint, placeholder, variables }) => {
   const t = useI18nStore((s) => s.t);
   const openSettingsCategory = useAppStore((s) => s.openSettingsCategory);
   const currentView = useAppStore((s) => s.currentView);
@@ -111,12 +117,12 @@ export const LineChatPicker: React.FC<LineChatPickerProps> = ({ value, onChange,
         searchable
         clearable
         nothingFoundMessage={t('flow.skill.line_read.chat.noMatch')}
-        placeholder={loading ? t('flow.skill.line_read.chat.loading') : t('flow.skill.line_read.chat.placeholder')}
+        placeholder={loading ? t('flow.skill.line_read.chat.loading') : placeholder ?? t('flow.skill.line_read.chat.placeholder')}
         size="sm"
       />
       {loading && <Text fz="xs" c="var(--text-muted)" fs="italic">{t('flow.skill.line_read.chat.firstLoad')}</Text>}
       {hint && !failed && !loading && <Text fz="xs" c="var(--text-muted)">{hint}</Text>}
-      {!failed && !loading && selected.length === 0 && (
+      {placeholder === undefined && !failed && !loading && selected.length === 0 && (
         <Text fz="xs" c="var(--text-muted)" fs="italic">{t('flow.skill.line_read.chat.blankHint')}</Text>
       )}
       {result !== null && !result.ok && (

@@ -1,4 +1,5 @@
 import { stepDomId } from '../StepCard';
+import { scrollBehavior } from '../../../utils/motion';
 
 /** Shows a step card in the open editor (opens folded blocks around it), opening its form when asked; the step list registers it while it is mounted. */
 type Expander = (stepId: string, expand: boolean) => void;
@@ -48,7 +49,7 @@ export function locateStep(stepId: string, options: LocateOptions = {}): void {
       if (!inView) {
         // The box's own scroll, not scrollIntoView: that also scrolls the clipped ancestors.
         const offset = card.getBoundingClientRect().top - boxRect.top - margin;
-        box.scrollTo({ top: box.scrollTop + offset, behavior: Math.abs(offset) < boxRect.height * 1.5 ? 'smooth' : 'auto' });
+        box.scrollTo({ top: box.scrollTop + offset, behavior: Math.abs(offset) < boxRect.height * 1.5 ? scrollBehavior() : 'auto' });
       }
     }
     if (options.focus) {

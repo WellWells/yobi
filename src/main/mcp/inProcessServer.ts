@@ -7,7 +7,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult, type Tool } from '@modelcontextprotocol/sdk/types.js';
-import { DOCUMENTS_META_KEY, PICTURES_META_KEY } from './mcpTypes';
+import { DISPLAY_TEXT_META_KEY, DOCUMENTS_META_KEY, PICTURES_META_KEY } from './mcpTypes';
 
 const SERVER_VERSION = '1.0.0';
 
@@ -45,6 +45,11 @@ export class ToolResultWithNotes {
  */
 export class RelayedToolResult {
   constructor(readonly result: CallToolResult, readonly documents: readonly string[] = []) {}
+}
+
+/** Literal text delivered to the user separately from tool observations. */
+export class ToolResultWithDisplayText {
+  constructor(readonly value: unknown, readonly displayText: string) {}
 }
 
 /** A thrown error whose JSON body carries more than `error` and `message` (e.g. `candidates`). */
@@ -85,6 +90,9 @@ export function createToolServer(spec: ToolServerSpec): ToolServer {
           content: [{ type: 'text', text: JSON.stringify(result.value) }],
           ...(result.files.length > 0 ? { _meta: { [PICTURES_META_KEY]: [...result.files] } } : {}),
         };
+      }
+      if (result instanceof ToolResultWithDisplayText) {
+        return { content: [{ type: 'text', text: JSON.stringify(result.value) }], _meta: { [DISPLAY_TEXT_META_KEY]: result.displayText } };
       }
       if (result instanceof ToolResultWithNotes) {
         return { content: [...notesBlock(result.notes), { type: 'text', text: JSON.stringify(result.value) }] };

@@ -8,8 +8,7 @@ import type { PageLoadResult } from './pageLoader';
 import { runParserBlocks, runCssSelector, parseRssFeed, extractFeedLinks } from './parserBlocks';
 import type { ParserBlock, ParserBlockType, RssFeedItem } from './parserBlocks';
 import { isYoutubeUrl, fetchYoutubeVideo } from './youtubeTranscript';
-import { isMapsUrl } from './mapReviews';
-import { splitMapsQuestion } from './mapQuestion';
+import { isPlaceLink, splitMapsQuestion } from './mapQuestion';
 import { resolveMapsPrompt } from './mapUrlPrompt';
 import { resolveAgodaPrompt, splitAgodaQuestion } from './agodaUrlPrompt';
 import { isAgodaHotelUrl } from './agodaReviews';
@@ -307,6 +306,8 @@ export interface ResolvedPrompt {
   displayPrompt?: string;
   /** The Maps place the prompt carries reviews of. */
   map?: MapPlaceRef;
+  /** A bare Maps link's place photos (no size suffix), downloaded by `startPlacePhotos` while the model answers. */
+  placePhotos?: string[];
   /** The picture a picture link was, saved in the bots' scratch folder for the prompt to carry. */
   picture?: string;
 }
@@ -334,7 +335,7 @@ export async function resolveUrlPrompt(text: string, ctx: UrlPromptContext): Pro
 
   if (isYoutubeUrl(text)) return resolveYoutubePrompt(text, ctx);
 
-  if (maps && isMapsUrl(text)) {
+  if (maps && isPlaceLink(text)) {
     const maps = await resolveMapsPrompt(text.trim(), '', ctx);
     if (maps) return maps;
   }

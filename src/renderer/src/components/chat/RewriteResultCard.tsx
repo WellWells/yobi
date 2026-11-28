@@ -4,6 +4,7 @@ import { Check, Copy, Quote, RotateCcw, Sparkles, TriangleExclamationPoint, X } 
 import { AppButton } from '../AppButton';
 import { MessageMarkdown } from './MessageMarkdown';
 import { findModelOption } from '../../config/models';
+import { useCopyFeedback } from '../../hooks/useCopyFeedback';
 import { useProviderModels } from '../../hooks/useProviderModels';
 import { useAppStore } from '../../store/appStore';
 import { draftKey, useAnswerEditStore } from '../../store/answerEditStore';
@@ -17,7 +18,7 @@ import { touchesLockedBlock } from '../../utils/notionEditorBlocks';
 import { DiffLine } from './DiffLine';
 import { rewriteBusy, useWritingToolsStore } from '../../store/writingToolsStore';
 import {
-  cancelRewrite, copyRewrite, discardRewrite, putBlockReason, putRewrite, quoteRewrite, retryRewrite,
+  cancelRewrite, discardRewrite, putBlockReason, putRewrite, quoteRewrite, retryRewrite,
   type PutMode,
 } from './writingToolsActions';
 
@@ -57,7 +58,7 @@ export const RewriteResultCard: React.FC<RewriteResultCardProps> = ({ job, t }) 
     if (target.kind === 'file') return target.range ? touchesLockedBlock(target.response, target.range) : false;
     return touchesLockedBlock(target.original, target.range);
   }, [notionDoc, job]);
-  const [copied, setCopied] = useState(false);
+  const { copied, copy: copyResult } = useCopyFeedback();
   const [putting, setPutting] = useState<PutMode | null>(null);
 
   const busy = rewriteBusy(job);
@@ -87,11 +88,7 @@ export const RewriteResultCard: React.FC<RewriteResultCardProps> = ({ job, t }) 
     void putRewrite(mode).finally(() => setPutting(null));
   };
   const copy = (): void => {
-    void copyRewrite().then((ok) => {
-      if (!ok) return;
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1_600);
-    });
+    if (job.result) void copyResult(job.result);
   };
 
   const putButton = (mode: PutMode, label: string, blocked: string | null, primary: boolean): React.ReactNode => (

@@ -15,6 +15,7 @@ import { config } from '../config';
 import { currentTurnLabels, loadConversation, setTurnTranslation } from '../chat/conversationStore';
 import { assembleTranslatedConversation, translateConversationTurns } from '../chat/conversationTranslation';
 import { oneShotIo, rememberQuickActionModel } from '../chat/oneShotRequest';
+import { MICROSOFT_TRANSLATOR } from '../../shared/lyricsTranslation';
 import { runTranslate } from '../chat/translateRun';
 import { buildSafeFileNameFromTitle, getUniquePath, listOutputFiles } from '../files';
 import { sendLog, sendToRenderer } from '../helpers';
@@ -49,13 +50,23 @@ export async function handleTranslateRun(raw: unknown): Promise<TranslateResult>
   const request = parseTranslateRequest(raw);
   if (!request) return { ok: false, reason: 'invalid' };
   if (request.filePath && !await isAllowedFilePath(request.filePath)) return { ok: false, reason: 'invalid' };
-  rememberQuickActionModel(request.providerUrl);
+  if (request.providerUrl !== MICROSOFT_TRANSLATOR) rememberQuickActionModel(request.providerUrl);
 
   running?.controller.abort();
   const controller = new AbortController();
   running = { id: request.id, controller };
   sendLog(`🌐 [Translate] ${request.text.length} chars into ${request.to}`);
   try {
+    if (request.providerUrl === MICROSOFT_TRANSLATOR) {
+      const { translateLyricsText } = await import('../lyrics/lyricsTranslation');
+      sendToRenderer(IPC.TRANSLATE_PROGRESS, { id: request.id, phase: 'running' } satisfies TranslateProgress);
+      try {
+        const text = await busyUntilSettled(request.filePath, 'translating', translateLyricsText(request.text, request.to, controller.signal));
+        return { ok: true, text, providerUrl: MICROSOFT_TRANSLATOR };
+      } catch (err) {
+        return controller.signal.aborted ? { ok: false, reason: 'cancelled' } : { ok: false, reason: 'failed', error: (err as Error).message };
+      }
+    }
     const io = oneShotIo(controller.signal, (phase) => {
       sendToRenderer(IPC.TRANSLATE_PROGRESS, { id: request.id, phase } satisfies TranslateProgress);
     });

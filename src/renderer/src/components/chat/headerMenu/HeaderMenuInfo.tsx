@@ -66,11 +66,7 @@ export const HeaderMenuInfo: React.FC<HeaderMenuInfoProps> = ({ t, conversation,
           </Stack>
         </MMenu.Item>
       </HoverCard.Target>
-      <HoverCard.Dropdown
-        bg="var(--bg-secondary)"
-        p={12}
-        style={{ border: '1px solid var(--border)', boxShadow: 'var(--shadow-md)' }}
-      >
+      <HoverCard.Dropdown p={12}>
         <Stack gap={8}>
           {rows.map((row) => (
             <Stack key={row.key} gap={2}>

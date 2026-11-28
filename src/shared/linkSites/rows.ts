@@ -2,22 +2,29 @@ import { parseAppStoreUrl } from './appStoreLinks';
 import { parsePlayUrl } from './playLinks';
 import { parseFacebookUrl } from '../facebookLinks';
 import { BILIBILI_SHARE_TITLE, bilibiliListVideoId, bilibiliVideoUrl, parseBilibiliListUrl, parseBilibiliUrl } from './bilibiliLinks';
+import { COMMUNITY_ROWS } from './communityRows';
 import { parseDcardUrl } from './dcardLinks';
+import { parseKakaoStickerUrl } from './kakaoStickerLinks';
+import { parseLineStickerUrl } from './lineStickerLinks';
 import { INSTAGRAM_HOST_HINT, parseInstagramUrl } from '../instagramLinks';
 import { parseM3u8Url } from './m3u8Links';
+import { netflixSearchPhrase, parseNetflixSearchUrl, parseNetflixUrl } from './netflixLinks';
 import { THREADS_HOST_HINT, parseThreadsPostUrl } from '../threadsLinks';
 import { parsePttUrl } from './pttLinks';
 import { parseRedditUrl } from './redditLinks';
 import { parseSoundcloudUrl } from './soundcloudLinks';
 import { parseTikTokUrl } from './tiktokLinks';
+import { parseTruthSocialUrl } from './truthSocialLinks';
 import { parseVimeoListUrl, parseVimeoUrl } from './vimeoLinks';
 import { parseWeiboUrl } from './weiboLinks';
 import { X_POST_HOST_HINT, parseXPostUrl } from '../xHandles';
 import {
   isYoutubeMusicUrl, strictYoutubeListId, strictYoutubePlaylistId, strictYoutubeVideoId, youtubePlaylistUrl, youtubeWatchUrl,
 } from '../youtubeUrl';
-import { PLAYLIST_KIND } from './types';
-import type { LinkMatch, LinkRef, LinkSiteRow, PostRef, PostRow, PostSiteId, VideoRef, VideoRow, VideoSiteId } from './types';
+import { PLAYLIST_KIND, SEARCH_KIND } from './types';
+import type {
+  LinkMatch, LinkRef, LinkSiteRow, PostRef, PostRow, PostSiteId, StickerRef, StickerRow, VideoRef, VideoRow, VideoSiteId,
+} from './types';
 
 function postRef(site: PostSiteId, ref: { url: string; id: string; author: string; kind?: string }): PostRef {
   return { site, shape: 'post', url: ref.url, id: ref.id, author: ref.author, ...(ref.kind ? { kind: ref.kind } : {}) };
@@ -47,6 +54,18 @@ const LIST_KINDS: ReadonlySet<string> = new Set([PLAYLIST_KIND, 'set']);
 export function isListLink(ref: LinkRef): boolean {
   return ref.shape === 'video' && LIST_KINDS.has(ref.kind ?? '');
 }
+
+/** Whether a link is a search of its site's titles (`SEARCH_KIND`): a list to pick from, never a video. */
+export function isSearchLink(ref: LinkRef | undefined): boolean {
+  return ref?.shape === 'video' && ref.kind === SEARCH_KIND;
+}
+
+/** What a search link searches for; "" for any other link. */
+export function searchQueryOf(ref: LinkRef): string {
+  return isSearchLink(ref) ? ref.id.slice(SEARCH_ID_PREFIX.length) : '';
+}
+
+const SEARCH_ID_PREFIX = 'search:';
 
 /*
  * Each post row checks the host by pattern before its parser runs, so a token naming another
@@ -83,8 +102,9 @@ const INSTAGRAM_ROW: PostRow = {
     const ref = parseInstagramUrl(token);
     return ref ? postRef('instagram', ref) : null;
   },
-  // A story, an account's stories or a highlight: media only, no caption or comments.
-  mediaOnly: (ref) => ref.kind !== 'post' && ref.kind !== 'profile',
+  // A story, an account's stories or a highlight: media only, no caption or comments. A share
+  // link leads to a post.
+  mediaOnly: (ref) => ref.kind !== 'post' && ref.kind !== 'share' && ref.kind !== 'profile',
   account: (ref) => ref.kind === 'profile',
 };
 
@@ -183,6 +203,21 @@ const WEIBO_ROW: PostRow = {
     if (!/(?:^|[./])weibo\.(?:com|cn)\//i.test(token)) return null;
     const ref = parseWeiboUrl(token);
     return ref ? postRef('weibo', ref) : null;
+  },
+};
+
+/*
+ * A Truth Social post: its text, pictures and video forwarded and analyzed. The site shows its
+ * replies to an account only, so a visitor's analysis reads the post alone.
+ */
+const TRUTH_SOCIAL_ROW: PostRow = {
+  id: 'truthsocial',
+  label: 'Truth Social',
+  shape: 'post',
+  match(token) {
+    if (!/(?:^|[./])truthsocial\.com\//i.test(token)) return null;
+    const ref = parseTruthSocialUrl(token);
+    return ref ? postRef('truthsocial', ref) : null;
   },
 };
 
@@ -324,6 +359,39 @@ const VIMEO_ROW: VideoRow = {
   match: vimeoVideoRef,
 };
 
+/** A Netflix title by its link, rebuilt as `https://www.netflix.com/watch/<id>`. */
+export function netflixVideoRef(token: string): VideoRef | null {
+  const link = parseNetflixUrl(token);
+  return link ? { site: 'netflix', shape: 'video', url: link.url, id: link.id, author: '' } : null;
+}
+
+/** What the Netflix row takes: a title's link, or a link to Netflix's search page (`SEARCH_KIND`). */
+function netflixRowRef(token: string): VideoRef | null {
+  const title = netflixVideoRef(token);
+  if (title) return title;
+  const search = parseNetflixSearchUrl(token);
+  return search ? { site: 'netflix', shape: 'video', url: search.url, id: `${SEARCH_ID_PREFIX}${search.query}`, author: '', kind: SEARCH_KIND } : null;
+}
+
+/*
+ * The title's words only: "analyze" and the subtitles in each language Netflix has for it, read
+ * with the account signed in under Settings. No qualities and no MP3: its streams are protected,
+ * and Yobi does not download them.
+ */
+const NETFLIX_ROW: VideoRow = {
+  id: 'netflix',
+  label: 'Netflix',
+  shape: 'video',
+  summary: true,
+  story: true,
+  subtitles: true,
+  wordsOnly: true,
+  episodes: true,
+  opens: true,
+  match: netflixRowRef,
+  searchPhrase: netflixSearchPhrase,
+};
+
 /** A bare `.m3u8` playlist link on any host, its id a hash of the link (`m3u8Links.ts`). */
 export function m3u8VideoRef(token: string): VideoRef | null {
   const link = parseM3u8Url(token);
@@ -343,13 +411,46 @@ const M3U8_ROW: VideoRow = {
   match: m3u8VideoRef,
 };
 
+/** A LINE sticker pack, emoji pack or theme by its shop or share link, rebuilt as its shop page. */
+export function lineStickerRef(token: string): StickerRef | null {
+  const link = parseLineStickerUrl(token);
+  return link ? { site: 'linesticker', shape: 'sticker', kind: link.kind, url: link.url, id: link.id, author: '' } : null;
+}
+
+/*
+ * Neither a post nor a video: a sticker shop product, answered with a menu — here a LINE sticker or
+ * emoji pack's zip and the Telegram sets made from it, a theme's previews and its unpacked pictures.
+ * The id stays `linesticker`: the built-in flows, the use count and the recognition switch hang on it.
+ */
+const LINE_STICKER_ROW: StickerRow = {
+  id: 'linesticker',
+  label: 'LINE STORE',
+  shape: 'sticker',
+  match: lineStickerRef,
+};
+
+/** A Kakao emoticon pack by its shop or share link; a share link keeps its own form until it is read. */
+export function kakaoStickerRef(token: string): StickerRef | null {
+  const link = parseKakaoStickerUrl(token);
+  return link ? { site: 'kakaoemoticon', shape: 'sticker', kind: link.kind, url: link.url, id: link.id, author: '' } : null;
+}
+
+/* A Kakao emoticon pack, answered with the same menu as a LINE pack: its zip and the Telegram sets made from it. */
+const KAKAO_STICKER_ROW: StickerRow = {
+  id: 'kakaoemoticon',
+  label: 'Kakao',
+  shape: 'sticker',
+  match: kakaoStickerRef,
+};
+
 /** Every link site, in the order a token is tried against them. The order is behaviour. */
 export const LINK_SITE_ROWS: readonly LinkSiteRow[] = [
-  X_ROW, THREADS_ROW, INSTAGRAM_ROW, FACEBOOK_ROW, TIKTOK_ROW, PTT_ROW, DCARD_ROW, REDDIT_ROW, WEIBO_ROW, APP_STORE_ROW, GOOGLE_PLAY_ROW, YOUTUBE_ROW, BILIBILI_ROW, SOUNDCLOUD_ROW, VIMEO_ROW, M3U8_ROW,
+  X_ROW, THREADS_ROW, INSTAGRAM_ROW, FACEBOOK_ROW, TIKTOK_ROW, PTT_ROW, DCARD_ROW, REDDIT_ROW, WEIBO_ROW, TRUTH_SOCIAL_ROW, ...COMMUNITY_ROWS, APP_STORE_ROW, GOOGLE_PLAY_ROW, LINE_STICKER_ROW, KAKAO_STICKER_ROW, YOUTUBE_ROW, BILIBILI_ROW, SOUNDCLOUD_ROW, VIMEO_ROW, NETFLIX_ROW, M3U8_ROW,
 ];
 
 const POST_ROWS = LINK_SITE_ROWS.filter((row): row is PostRow => row.shape === 'post');
 const VIDEO_ROWS = LINK_SITE_ROWS.filter((row): row is VideoRow => row.shape === 'video');
+const STICKER_ROWS = LINK_SITE_ROWS.filter((row): row is StickerRow => row.shape === 'sticker');
 
 /** The first token any row takes, and the other tokens as the prompt. */
 function scan<R extends LinkRef>(text: string, take: (token: string) => R | null): LinkMatch<R> | null {
@@ -384,6 +485,11 @@ export function matchVideoRef(token: string): VideoRef | null {
   return firstMatch(VIDEO_ROWS, token);
 }
 
+/** The sticker pack a single token links to; null when no sticker row takes it. */
+export function matchStickerRef(token: string): StickerRef | null {
+  return firstMatch(STICKER_ROWS, token);
+}
+
 /** Whether `site`'s menu offers "summary" (its row's `summary`). */
 export function videoHasSummary(site: VideoSiteId): boolean {
   return VIDEO_ROWS.some((row) => row.id === site && row.summary);
@@ -399,14 +505,36 @@ export function videoIsAudioOnly(site: VideoSiteId): boolean {
   return VIDEO_ROWS.some((row) => row.id === site && row.audioOnly === true);
 }
 
+/** Whether `site`'s titles can be episodes of a series (its row's `episodes`): the menu offers the series' other episodes. */
+export function videoHasEpisodes(site: VideoSiteId): boolean {
+  return VIDEO_ROWS.some((row) => row.id === site && row.episodes === true);
+}
+
+/** Whether `site`'s menu offers "open" (its row's `opens`): the title opened to watch, in Yobi's browser for the site or the site's app. */
+export function videoOpens(site: VideoSiteId): boolean {
+  return VIDEO_ROWS.some((row) => row.id === site && row.opens === true);
+}
+
+/** Whether `site` gives a video's words only (its row's `wordsOnly`): no qualities, no MP3. */
+export function videoIsWordsOnly(site: VideoSiteId): boolean {
+  return VIDEO_ROWS.some((row) => row.id === site && row.wordsOnly === true);
+}
+
 /**
  * `text` with a video row's own share title taken out (the bracketed title a site's share button
  * puts before a `b23.tv` link, the row's `shareTitle`): the first such block that stands directly
  * before — whitespace at most between — a link that row takes. This is the one exception to
  * "anything beside a link is a question for the agent": any other block, one after the link, or
- * one before another site's link stays as written, words beside the link.
+ * one before another site's link stays as written, words beside the link. A whole message that
+ * searches a site by words (a row's `searchPhrase`: "Netflix JOJO") comes back as the search link
+ * it stands for.
  */
 export function withoutShareTitle(text: string): string {
+  // A message that searches a site by words is read as the search link it stands for.
+  for (const row of VIDEO_ROWS) {
+    const link = row.searchPhrase?.(text);
+    if (link) return link;
+  }
   for (const row of VIDEO_ROWS) {
     if (!row.shareTitle) continue;
     const flags = row.shareTitle.flags.includes('g') ? row.shareTitle.flags : `${row.shareTitle.flags}g`;
@@ -423,10 +551,11 @@ export function withoutShareTitle(text: string): string {
  * The link a message is about: a post link anywhere in it wins over a video link ("YouTube link +
  * X link" is an X post with words); only a message with no post link is looked at for a video,
  * its site's share title read as part of the link (`withoutShareTitle`). A second link is just a
- * word beside the first, which makes the message the agent's.
+ * word beside the first, which makes the message the agent's. A sticker pack link is looked for
+ * last.
  */
 export function matchLink(text: string): LinkMatch | null {
-  return matchPostLink(text) ?? scan(withoutShareTitle(text), matchVideoRef);
+  return matchPostLink(text) ?? scan(withoutShareTitle(text), matchVideoRef) ?? scan(text, matchStickerRef);
 }
 
 export function rowById(id: string): LinkSiteRow | undefined {
@@ -446,6 +575,16 @@ export function isMediaOnlyPost(site: PostSiteId, url: string): boolean {
   const row = rowById(site);
   if (row?.shape !== 'post' || !row.mediaOnly) return false;
   return row.mediaOnly(row.match(url) ?? postRef(site, { url, id: '', author: '' }));
+}
+
+/** Whether the page reader reads this post site too (its row's `readsAsPage`). */
+export function postReadsAsPage(site: PostSiteId): boolean {
+  return POST_ROWS.some((row) => row.id === site && row.readsAsPage === true);
+}
+
+/** The post sites' names as a list, for an error that says which links a step takes. */
+export function postSiteNames(): string {
+  return POST_ROWS.map((row) => row.label).join(', ');
 }
 
 /** Whether a post link names a whole account (an Instagram profile): its "analyze" sums up the account. */

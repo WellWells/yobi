@@ -1,5 +1,5 @@
 import type { WritingAction, WritingContext, WritingToolsResult } from '../../../../shared/writingTools';
-import { clipboardApi, writingToolsApi } from '../../api/electronApi';
+import { writingToolsApi } from '../../api/electronApi';
 import { reloadOpenConversation } from '../../hooks/useReloadOpenConversation';
 import { NEW_CONVERSATION_KEY, useAppStore } from '../../store/appStore';
 import { draftKey, useAnswerEditStore } from '../../store/answerEditStore';
@@ -197,11 +197,6 @@ export function retryRewrite(): void {
   void startRewrite({
     action: job.action, instruction: job.instruction, text: job.text, context: job.context, target: job.target, anchor,
   });
-}
-
-export function copyRewrite(): Promise<boolean> {
-  const job = useWritingToolsStore.getState().job;
-  return job?.result ? clipboardApi.copyText(job.result) : Promise.resolve(false);
 }
 
 export function quoteRewrite(): void {

@@ -4,6 +4,7 @@ import type { SystemEvent } from './types';
 import { parseCronToScheduleFields } from './flowSchedule';
 import { isUsableWatchFolder, parseWatchPatterns } from './flowFileTrigger';
 import { oneTimeTriggerFromRunAt } from './flowRunAt';
+import { MAX_MESSAGE_CHATS, isMessageSourcePlatform, messageKeywords, messageTriggerChats } from './flowMessageTrigger';
 
 export type TriggerValidationResult =
   | { ok: true; trigger: TriggerConfig }
@@ -51,6 +52,32 @@ function validateFileTrigger(tr: Record<string, unknown>): TriggerValidationResu
       ...(watchPattern ? { watchPattern } : {}),
       ...(watchSubfolders ? { watchSubfolders } : {}),
     },
+  };
+}
+
+/**
+ * The app and at least one chat are required; chats come as a list or, written by hand, as one
+ * line separated by commas or new lines. A blank keyword means every message.
+ */
+function validateMessageTrigger(tr: Record<string, unknown>): TriggerValidationResult {
+  const platform = typeof tr.messagePlatform === 'string' ? tr.messagePlatform.trim() : '';
+  if (!isMessageSourcePlatform(platform)) {
+    return { ok: false, error: 'Message trigger needs "messagePlatform": "lineSelf" (LINE on this computer) or "telegram" (a Telegram group the bot is in)' };
+  }
+  const rawChats = Array.isArray(tr.messageChats)
+    ? tr.messageChats.filter((chat): chat is string => typeof chat === 'string')
+    : typeof tr.messageChats === 'string' ? tr.messageChats.split(/[\n,，、]+/) : [];
+  const messageChats = messageTriggerChats({ messageChats: rawChats });
+  if (messageChats.length === 0) {
+    return { ok: false, error: 'Message trigger is missing "messageChats" — list the chats to listen to, by name' };
+  }
+  if (messageChats.length > MAX_MESSAGE_CHATS) {
+    return { ok: false, error: `Message trigger lists ${messageChats.length} chats — at most ${MAX_MESSAGE_CHATS}` };
+  }
+  const messageKeyword = messageKeywords(typeof tr.messageKeyword === 'string' ? tr.messageKeyword : '').join(', ');
+  return {
+    ok: true,
+    trigger: { type: 'message', messagePlatform: platform, messageChats, ...(messageKeyword ? { messageKeyword } : {}) },
   };
 }
 
@@ -115,5 +142,6 @@ export function validateTrigger(raw: unknown): TriggerValidationResult {
     return { ok: true, trigger: { type: 'system', systemEvent: event as SystemEvent } };
   }
   if (tr.type === 'file') return validateFileTrigger(tr);
-  return { ok: false, error: `Unknown trigger type "${String(tr.type)}" — use "manual", "hotkey", "cron", "bot", "chat", "system" or "file"` };
+  if (tr.type === 'message') return validateMessageTrigger(tr);
+  return { ok: false, error: `Unknown trigger type "${String(tr.type)}" — use "manual", "hotkey", "cron", "bot", "chat", "system", "file" or "message"` };
 }

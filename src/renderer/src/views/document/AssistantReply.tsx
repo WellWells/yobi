@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { ActionIcon, Badge, Box, Group, Stack, Text, Tooltip } from '@mantine/core';
 import { Check, ChevronDown, ChevronRight, Copy, Undo2, X } from 'lucide-react';
 import { dedentPair } from '../../../../shared/docAssistant';
-import { clipboardApi } from '../../api/electronApi';
+import { copyToClipboard } from '../../hooks/useCopyFeedback';
 import { ASSISTANT_TEXT } from '../../components/AssistantPanel';
 import { AppButton } from '../../components/AppButton';
 import { MessageMarkdown } from '../../components/chat/MessageMarkdown';
@@ -250,7 +250,7 @@ export const AssistantReply: React.FC<AssistantReplyProps> = ({
                   size="sm"
                   c="dimmed"
                   aria-label={t('notion.assistant.unplaced.copy')}
-                  onClick={() => { void clipboardApi.copyText(edit.replace); }}
+                  onClick={() => { void copyToClipboard(edit.replace); }}
                 >
                   <Copy size={13} />
                 </ActionIcon>

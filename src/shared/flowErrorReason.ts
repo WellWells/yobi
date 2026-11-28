@@ -24,6 +24,9 @@ export type FlowErrorReason = (typeof FLOW_ERROR_REASONS)[number];
 /** Steps whose own code is the likely culprit, so an unrecognised message lands on `script`. */
 const SCRIPT_SKILLS = new Set<SkillType>(['js', 'browser_js', 'shell', 'run']);
 
+/** Steps that read a public feed or board and have no account to sign in to. */
+const NO_SIGN_IN_SKILLS = new Set<SkillType>(['rss', 'ptt_board']);
+
 /**
  * Matched top to bottom, first hit wins, so the order IS the classification policy:
  *
@@ -72,7 +75,9 @@ export function classifyFlowError(type: SkillType, message: string | undefined):
   const text = (message ?? '').trim();
   if (!text) return SCRIPT_SKILLS.has(type) ? 'script' : 'other';
   for (const [reason, pattern] of REASON_PATTERNS) {
-    if (pattern.test(text)) return reason;
+    if (!pattern.test(text)) continue;
+    // A feed answering 403 is the site turning Yobi away; "sign in" would send the user nowhere.
+    return reason === 'auth' && NO_SIGN_IN_SKILLS.has(type) ? 'blocked' : reason;
   }
   return SCRIPT_SKILLS.has(type) ? 'script' : 'other';
 }

@@ -4,8 +4,10 @@
  * the same way it loads the LINE connection.
  */
 import * as path from 'node:path';
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { app } from 'electron';
 import { prepareAttachmentCall } from '../mcp/agentAttachmentGuard';
+import type { McpCallAccess } from '../mcp/mcpTypes';
 import type { CallVerdict } from './attachmentPolicy';
 import { bridgeScriptPath, CONNECTION_FILE_ENV, connectBridge, type BridgeConnection } from './bridge';
 
@@ -38,6 +40,19 @@ export function connectThunderbirdMcp(clientName: string, clientVersion: string)
 }
 
 /** The same rule `file_read` follows, so mailing a file is never a way around the read sandbox. */
-export function prepareThunderbirdCall(args: Record<string, unknown>): Promise<CallVerdict> {
-  return prepareAttachmentCall(args);
+export function prepareThunderbirdCall(args: Record<string, unknown>, access: McpCallAccess = {}): Promise<CallVerdict> {
+  return prepareAttachmentCall(args, 'attachments', access);
+}
+
+/**
+ * Attachments Thunderbird saved for a read are moved into the workspace folder under the Mail
+ * connector's own rules, so the next tool can open them and the answer can send them.
+ */
+export async function finishThunderbirdResult(toolName: string, result: CallToolResult): Promise<CallToolResult> {
+  const [{ finishThunderbirdCall }, { ATTACHMENT_SAVE_MAX_BYTES, saveMailAttachment }, { agentReadPathFor }] = await Promise.all([
+    import('./thunderbirdAttachments'),
+    import('../mail/mailConnection'),
+    import('../flow/agent/agentSandbox'),
+  ]);
+  return finishThunderbirdCall(toolName, result, { save: saveMailAttachment, readPathFor: agentReadPathFor, maxBytes: ATTACHMENT_SAVE_MAX_BYTES });
 }

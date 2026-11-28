@@ -8,15 +8,18 @@
  * gets a `PageReadError` that says so. Nothing that goes wrong on a page may end the run. Only the
  * user's Stop travels through unchanged.
  */
-import { matchLink, siteLabel } from '../../shared/linkSites/rows';
+import { matchLink, postReadsAsPage, siteLabel } from '../../shared/linkSites/rows';
 import { findPageSite, googleNewsArticleId, isWebLink, type PageSite } from '../../shared/pageSites';
 import { PrivateAddressRefusedError } from '../net/publicWebScope';
 import { isVerificationWall, verificationWallMessage } from '../net/verificationWall';
 import { MIN_ARTICLE_CHARS } from '../search/pageText';
 import { GoogleNewsLinkError } from './googleNewsLink';
 import { readBySite } from './readers';
-import { apiReaderFor, attachmentAddress, isApiFailure, pageOfApiAnswer, pageOfAttachment, type PageApiReader } from './readers/api';
+import { apiReaderFor, attachmentAddress, isApiFailure, isUsableMore, moreAddresses, pageOfApiAnswer, pageOfAttachment, pageOfMoreAnswers, type PageApiReader } from './readers/api';
 import { extractPageText, extractPlainText, type PageText } from './pageExtract';
+import { readPdfText } from '../flow/skills/pdfText';
+import { FlowUserError } from '../flow/userError';
+import { MAX_CONTENT_CHARS } from '../urlParser';
 import { archivedCopyOf, archiveLookupAddress, rawSnapshotAddress, snapshotAddress, snapshotDay, type ArchivedCopy } from './webArchive';
 
 export type PageFailure = 'not-a-page' | 'video' | 'private' | 'missing' | 'walled' | 'sign-in' | 'refused' | 'no-text' | 'unreachable' | 'post' | 'subscribers';
@@ -55,17 +58,20 @@ interface RawAnswer {
 
 export interface PageReaderDeps {
   fetchPage: (url: string, signal?: AbortSignal) => Promise<RawAnswer>;
-  renderPage: (url: string, signal?: AbortSignal) => Promise<string>;
+  /** The page as a window draws it, the address the window ended on, and its document's HTTP status when known. */
+  renderPage: (url: string, signal?: AbortSignal) => Promise<{ html: string; finalUrl: string; status?: number }>;
   resolveGoogleNews: (id: string, signal?: AbortSignal) => Promise<string>;
   /** A post site's own reader, signed out; null when the link is no post of one. */
   readPost: (url: string, signal?: AbortSignal) => Promise<PageRead | null>;
   /** A file as bytes, for an API reader whose answer links one; without it the answer's page stands. */
   fetchFile?: (url: string, signal?: AbortSignal) => Promise<{ status: number; bytes: Uint8Array }>;
+  /** The interface language (`zh-TW`), for a reader that also asks for what is written in it. */
+  locale?: () => string;
   log: (line: string) => void;
 }
 
-/** A redirect here means the page is for signed-in people. Only a redirect: a page may be about signing in. */
-const SIGN_IN_ADDRESS = /\/\/[^\s'"]*\/(?:sign[-_]?in|log[-_]?in|authwall)\b/i;
+/** A whole path segment: a story about it is `/sign-in-with-apple`. */
+const SIGN_IN_SEGMENT = /\/(?:sign[-_]?in|(?:qr)?log[-_]?in|authwall)(?:\.[a-z]{2,5})?(?=[/;]|$)/i;
 /** The site's name does not resolve, in Node's words or Chromium's: the request never left. */
 const NAME_NOT_FOUND = /\bENOTFOUND\b|ERR_NAME_NOT_RESOLVED|could not resolve host/i;
 const HTML_TYPE = /^(?:text\/html|application\/xhtml\+xml)\b/i;
@@ -96,6 +102,27 @@ function signInFailure(url: string): PageReadError {
   return new PageReadError('sign-in', `${nameOf(url)} shows this page to signed-in people only, and this tool reads signed out. Use another source.`);
 }
 
+/**
+ * A sign-in page, by its address alone: a page may be about signing in. The query does not count
+ * (`?ref=/login`, `?back=https://site/login`); an app's own route after the `#` does.
+ */
+function isSignInAddress(address: string): boolean {
+  if (!URL.canParse(address)) return false;
+  const { pathname, hash } = new URL(address);
+  const route = /^#!?(\/[^?]*)/.exec(hash)?.[1] ?? '';
+  return SIGN_IN_SEGMENT.test(pathname) || SIGN_IN_SEGMENT.test(route);
+}
+
+/** Sent to sign in: where it ended is a sign-in page and what was asked for is not. */
+function sentToSignIn(asked: string, landed: string): boolean {
+  return isSignInAddress(landed) && !isSignInAddress(asked);
+}
+
+/** The address a failed load names (`ERR_ABORTED (-3) loading 'https://…'`). */
+function addressIn(reason: string): string {
+  return /https?:\/\/[^\s'"]+/i.exec(reason)?.[0] ?? '';
+}
+
 async function articleAddress(url: string, deps: PageReaderDeps, signal?: AbortSignal): Promise<string> {
   const id = googleNewsArticleId(url);
   if (!id) return url;
@@ -122,6 +149,15 @@ interface WindowRead {
   page: PageText | null;
   walled: boolean;
   signIn: boolean;
+  /** The window's document answered a server error: what it drew is the site's error page. */
+  serverError?: number;
+  /** The HTTP status the window's document answered, when known. */
+  status?: number;
+}
+
+/** A server error: its page says the site failed, not what the link holds. */
+function isServerError(status: number | undefined): status is number {
+  return status !== undefined && status >= 500 && status < 600;
 }
 
 interface FirstRead {
@@ -134,6 +170,51 @@ interface FirstRead {
   status: number;
   /** The request failed because the site's name does not resolve: a window would fail the same way. */
   nameGone?: boolean;
+}
+
+const PDF_TYPE = /^application\/pdf\b/i;
+/** A PDF link's pages read at most: pdf.js runs on the main thread, and a link can be anyone's file. */
+const LINK_PDF_MAX_PAGES = 200;
+
+/** A PDF served as one (or as bytes that say so): its text is the page, read from the file. */
+function isPdfAnswer(answer: RawAnswer): boolean {
+  const type = answer.headers?.['content-type']?.trim() ?? '';
+  return PDF_TYPE.test(type) || (/^application\/octet-stream\b/i.test(type) && answer.text.startsWith('%PDF-'));
+}
+
+/** A file name from a URL, as written when its percent-encoding is broken (`%E0%A4%A`). */
+function decodedName(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+/**
+ * A linked PDF's text, page by page. The bytes come again through `fetchFile` (the page request
+ * decoded them as text) under the same public-web scope; nothing is written to disk. pdf.js errors
+ * become this tool's own failures.
+ */
+async function readPdfLink(url: string, deps: PageReaderDeps, signal?: AbortSignal): Promise<PageRead> {
+  if (!deps.fetchFile) throw new PageReadError('not-a-page', 'This link is a file (application/pdf), not a web page, so this tool cannot read it.');
+  const file = await deps.fetchFile(url, signal);
+  const name = nameOf(url);
+  if (file.status >= 400) throw new PageReadError('refused', `${name} answered ${file.status} instead of the PDF. Try again later or use another source.`);
+  const title = decodedName(new URL(url).pathname.split('/').pop() ?? '') || name;
+  let text: string;
+  try {
+    text = await readPdfText(file.bytes, title, { maxPages: LINK_PDF_MAX_PAGES, maxChars: MAX_CONTENT_CHARS });
+  } catch (err) {
+    if (!(err instanceof FlowUserError)) throw err;
+    const unreadable = err.key === 'flow.error.pdfNoText' || err.key === 'flow.error.pdfFontUnreadable';
+    throw new PageReadError(unreadable ? 'no-text' : 'not-a-page', err.message.replace(/^file_read: /, ''));
+  }
+  const truncated = /\n--- truncated: [^\n]*---$/.test(text);
+  return {
+    title, author: '', publishedAt: '', text, preview: false, method: 'plain text', siteName: '', truncated,
+    selfDeclared: true, site: name, url, complete: !truncated, images: [],
+  };
 }
 
 function readBody(answer: RawAnswer, url: string, deps: PageReaderDeps): PageText | null {
@@ -157,14 +238,45 @@ async function readThroughApi(url: string, deps: PageReaderDeps, signal?: AbortS
   try {
     const answer = await deps.fetchPage(api.address, signal);
     body = answer.text;
-    read = answer.status < 400 ? pageOfApiAnswer(api.reader, body, url) : null;
+    if (answer.status >= 400) read = null;
+    else if (api.reader.more) {
+      const locale = deps.locale?.() ?? '';
+      read = pageOfMoreAnswers(api.reader, body, await askMore(api.reader, url, locale, deps, signal), url, locale);
+    }
+    else read = pageOfApiAnswer(api.reader, body, url);
   } catch (err) {
     rethrowFinal(err, signal);
     deps.log(`📄 [PageRead] API read failed, ${reasonText(err)}`);
     return null;
   }
+  if (!read) deps.log(`📄 [PageRead] ${nameOf(url)}'s own reader had nothing to read: reading the page as it is`);
   if (read && isApiFailure(read)) throw new PageReadError(read.failure, read.message);
   return read && (await withAttachment(api.reader, body, read, url, deps, signal));
+}
+
+/**
+ * The reader's further answers, null for each that failed or that it cannot use: one missing is
+ * the reader's to weigh, not the read's end. An answer it turns down is how a site's change shows,
+ * so that one is logged as a warning naming the reader.
+ */
+async function askMore(reader: PageApiReader, url: string, locale: string, deps: PageReaderDeps, signal?: AbortSignal): Promise<Array<string | null>> {
+  const name = nameOf(url);
+  return Promise.all(moreAddresses(reader, url, locale).map(async (address) => {
+    try {
+      const answer = await deps.fetchPage(address, signal);
+      if (answer.status >= 400) {
+        deps.log(`📄 [PageRead] ${name}: ${address} answered ${answer.status}`);
+        return null;
+      }
+      if (isUsableMore(reader, answer.text)) return answer.text;
+      deps.log(`⚠️ [PageRead] ${name}: ${address} answered something its reader cannot use — the site's API may have changed (src/main/pageRead/readers/)`);
+      return null;
+    } catch (err) {
+      rethrowFinal(err, signal);
+      deps.log(`📄 [PageRead] ${name}: ${address} failed, ${reasonText(err)}`);
+      return null;
+    }
+  }));
 }
 
 /** The page the answer's file makes, else the answer's own: a file that fails to come leaves it. */
@@ -195,7 +307,8 @@ async function readPlain(url: string, deps: PageReaderDeps, signal?: AbortSignal
   }
   if (answer.status === 404 || answer.status === 410) throw new PageReadError('missing', 'This page no longer exists on the site.', true);
   const finalUrl = answer.finalUrl || url;
-  if (SIGN_IN_ADDRESS.test(finalUrl) && !SIGN_IN_ADDRESS.test(url)) throw signInFailure(url);
+  if (sentToSignIn(url, finalUrl)) throw signInFailure(url);
+  if (answer.status < 400 && isPdfAnswer(answer)) return { page: null, own: await readPdfLink(finalUrl, deps, signal), url: finalUrl, walled: false, status: answer.status };
   const own = answer.status < 400 ? readBySite(answer.text, finalUrl) : null;
   if (own) return { page: null, own, url: finalUrl, walled: false, status: answer.status };
   const page = answer.status < 400 ? readBody(answer, finalUrl, deps) : null;
@@ -207,15 +320,21 @@ async function readPlain(url: string, deps: PageReaderDeps, signal?: AbortSignal
 
 async function readRendered(url: string, deps: PageReaderDeps, signal?: AbortSignal): Promise<WindowRead> {
   try {
-    const html = await deps.renderPage(url, signal);
+    const { html, finalUrl, status } = await deps.renderPage(url, signal);
+    // An app can move itself to its sign-in page after it loads (Discord): its form is not the page.
+    if (sentToSignIn(url, finalUrl)) return { page: null, walled: false, signIn: true };
+    if (isServerError(status)) {
+      deps.log(`📄 [PageRead] window read of ${finalUrl} answered ${status}`);
+      return { page: null, walled: false, signIn: false, serverError: status };
+    }
     const page = tryExtract(html, url, findPageSite(url), deps);
     const walled = isVerificationWall(html, page?.text.length ?? 0);
-    return { page: walled ? null : page, walled, signIn: false };
+    return { page: walled ? null : page, walled, signIn: false, status };
   } catch (err) {
     rethrowFinal(err, signal);
     const reason = reasonText(err);
     deps.log(`📄 [PageRead] window read failed, ${reason}`);
-    return { page: null, walled: false, signIn: SIGN_IN_ADDRESS.test(reason) };
+    return { page: null, walled: false, signIn: sentToSignIn(url, addressIn(reason)) };
   }
 }
 
@@ -235,7 +354,8 @@ function readFailure(plain: FirstRead, rendered: WindowRead | null): PageReadErr
   const name = nameOf(plain.url);
   if (plain.walled || rendered?.walled) return new PageReadError('walled', verificationWallMessage(name));
   if (rendered?.signIn) return signInFailure(plain.url);
-  if (plain.status >= 400) return new PageReadError('refused', `${name} answered ${plain.status} instead of the page. Try again later or use another source.`);
+  const refusedWith = plain.status >= 400 ? plain.status : rendered?.serverError;
+  if (refusedWith) return new PageReadError('refused', `${name} answered ${refusedWith} instead of the page. Try again later or use another source.`);
   if (plain.nameGone) return new PageReadError('unreachable', `${name} no longer answers: its name does not resolve, so the site may have closed. Use another source.`, true);
   if (plain.status === 0) return new PageReadError('unreachable', `${name} could not be reached just now. Try again later or use another source.`);
   return new PageReadError('no-text', `No text found at ${plain.url}. It may be an app that needs a browser, or the site's layout may have changed. Try the browser tool or another source.`);
@@ -247,12 +367,40 @@ function refuseVideo(url: string): void {
   throw new PageReadError('video', `${siteLabel(match.ref.site)} is a video or audio link with no page text: read it with the youtube tool instead.`);
 }
 
-async function readPost(url: string, deps: PageReaderDeps, signal?: AbortSignal): Promise<PageRead | null> {
+/** What a post reader says of a post its site keeps for signed-in people; this tool reads signed out. */
+const POST_SIGN_IN_KEYS: ReadonlySet<string> = new Set([
+  'flow.error.othersSignedInOnly',
+  'flow.error.blueskySignedInOnly',
+  'flow.error.linkedInSignIn',
+  'flow.error.redditSignIn',
+]);
+
+/** Why a post was not read, in this reader's own terms: only `sign-in`, `refused` and `missing` mean the site answered. */
+function postFailure(err: unknown, asPage: boolean): PageReadError {
+  const key = err instanceof FlowUserError ? err.key : '';
+  const message = reasonText(err);
+  if (POST_SIGN_IN_KEYS.has(key)) return new PageReadError('sign-in', message);
+  if (key === 'flow.error.siteThrottled') return new PageReadError('refused', message);
+  if (key === 'flow.error.xPostMissing' && asPage) return new PageReadError('missing', message, true);
+  return new PageReadError('post', message);
+}
+
+interface PostRead {
+  post: PageRead | null;
+  /** The post reader was turned away on a site that also has a page to read: what to say if that fails too. */
+  refused?: PageReadError;
+}
+
+async function readPost(url: string, deps: PageReaderDeps, signal?: AbortSignal): Promise<PostRead> {
   try {
-    return await deps.readPost(url, signal);
+    return { post: await deps.readPost(url, signal) };
   } catch (err) {
     rethrowFinal(err, signal);
-    throw new PageReadError('post', reasonText(err));
+    const ref = matchLink(url)?.ref;
+    const asPage = ref?.shape === 'post' && postReadsAsPage(ref.site);
+    const failure = postFailure(err, asPage);
+    if (failure.reason === 'refused' && asPage) return { post: null, refused: failure };
+    throw failure;
   }
 }
 
@@ -266,11 +414,31 @@ function isSubscribePrompt(page: PageText): boolean {
   return page.preview && page.method === 'whole page' && page.text.length < MIN_ARTICLE_CHARS;
 }
 
+/**
+ * After the plain read got a server error, a window that drew less than an article, and not in
+ * the row's own container, drew the same error page (GitHub's 503: 193 characters) when the
+ * window could not say its own status. A window whose document answered below 500 drew the page
+ * itself (a challenge passed, a site that turns non-browser requests away), however short.
+ */
+function isErrorPageAfter(plain: FirstRead, rendered: WindowRead | null, page: PageText): boolean {
+  if (rendered?.status !== undefined && !isServerError(rendered.status)) return false;
+  return isServerError(plain.status) && page.method !== 'site' && page.text.length < MIN_ARTICLE_CHARS;
+}
+
 /** A page the site has, or had: everything but the archive. */
 async function readLive(url: string, deps: PageReaderDeps, signal?: AbortSignal): Promise<PageRead> {
   refuseVideo(url);
-  const post = await readPost(url, deps, signal);
+  const { post, refused } = await readPost(url, deps, signal);
   if (post) return post;
+  try {
+    return await readAsPage(url, deps, signal);
+  } catch (err) {
+    throw refused && err instanceof PageReadError ? refused : err;
+  }
+}
+
+/** A page through its site's API, the plain request or a hidden window. */
+async function readAsPage(url: string, deps: PageReaderDeps, signal?: AbortSignal): Promise<PageRead> {
   const viaApi = await readThroughApi(url, deps, signal);
   if (viaApi) return viaApi;
   const plain = await readPlain(url, deps, signal);
@@ -284,7 +452,7 @@ async function readLive(url: string, deps: PageReaderDeps, signal?: AbortSignal)
   const rendered = (!plain.page || thin) && !plain.nameGone ? await readRendered(plain.url, deps, signal) : null;
   const shut = rendered?.walled === true || rendered?.signIn === true;
   const page = shut ? null : [plain.page, rendered?.page].reduce((best, next) => (next && next.text.length > (best?.text.length ?? 0) ? next : best), null);
-  if (!page) throw readFailure(plain, rendered);
+  if (!page || isErrorPageAfter(plain, rendered, page)) throw readFailure(plain, rendered);
   const name = site?.name || page.siteName || new URL(plain.url).hostname;
   if (isSubscribePrompt(page)) throw new PageReadError('subscribers', `${name} shows this page to subscribers only, and this tool reads signed out. Use another source.`);
   noteStaleLayout(site, page, plain.url, deps);

@@ -3,6 +3,8 @@ import * as fs from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import { toIsoDate } from '../shared/localTime';
+import type { LogHistoryRequest, LogHistoryResult } from '../shared/logLine';
+import { readLogHistory } from './logHistory';
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const KEEP_ROTATIONS = 2;
@@ -28,6 +30,8 @@ export interface LogFileSink {
   flushSync(): void;
   readonly dir: string;
   readonly file: string;
+  /** The live file and its rotations, newest first. */
+  readonly files: readonly string[];
 }
 
 export interface LogFileSinkOptions {
@@ -108,6 +112,7 @@ export function createLogFileSink({
   return {
     dir,
     file,
+    files: [file, ...Array.from({ length: keep }, (_, i) => `${file}.${i + 1}`)],
     append(line) {
       if (disabled) return;
       pending.push(line);
@@ -153,6 +158,13 @@ export function appendLogLine(line: string): void {
   if (IS_TEST) return;
   if (!sink) initLogFile();
   sink?.append(line);
+}
+
+/** Earlier lines from the log files, everything written so far included. */
+export async function queryLogHistory(request: LogHistoryRequest): Promise<LogHistoryResult> {
+  if (!sink) return { lines: [], truncated: false, since: '' };
+  await sink.flush();
+  return readLogHistory(sink.files, request);
 }
 
 export function flushLogFileSync(): void {

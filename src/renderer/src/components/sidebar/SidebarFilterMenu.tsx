@@ -4,7 +4,7 @@ import { CalendarDays, ListFilter } from 'lucide-react';
 import { CONVERSATION_SORTS, isConversationSort } from '../../../../shared/sidebarView';
 import type { ModelIcon } from '../../config/models';
 import { useSidebarViewStore } from '../../store/sidebarViewStore';
-import { ToggleSwitch } from '../ToggleSwitch';
+import { MenuSwitchItem } from '../chat/MenuChoiceItem';
 import { SectionActionButton } from './SectionActionButton';
 
 /** The value of the "all models" choice; a provider name is never empty. */
@@ -52,25 +52,12 @@ export const SidebarFilterMenu: React.FC<SidebarFilterMenuProps> = ({
             <MMenu.RadioItem key={sort} value={sort}>{t(`sidebar.view.sort.${sort}`)}</MMenu.RadioItem>
           ))}
         </MMenu.RadioGroup>
-        {/* The same switch as the settings page; the whole row toggles it and the menu stays open. */}
-        <MMenu.Item
-          closeMenuOnClick={false}
-          leftSection={<CalendarDays size={14} />}
-          rightSection={(
-            <Box style={{ pointerEvents: 'none' }}>
-              <ToggleSwitch
-                size="sm"
-                checked={view.groupByDate}
-                onChange={() => {}}
-                tabIndex={-1}
-                aria-label={t('sidebar.view.groupByDate')}
-              />
-            </Box>
-          )}
+        <MenuSwitchItem
+          checked={view.groupByDate}
           onClick={() => setSidebarView({ groupByDate: !view.groupByDate })}
-        >
-          {t('sidebar.view.groupByDate')}
-        </MMenu.Item>
+          icon={<CalendarDays size={14} />}
+          label={t('sidebar.view.groupByDate')}
+        />
         {providers.length > 1 && (
           <>
             <MMenu.Divider />

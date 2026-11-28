@@ -18,6 +18,9 @@ export interface FlowErrorSample {
   message: string;
 }
 
+/** Failures by reason, then by the local hour (`0`–`23`) they happened in. */
+export type FlowFailHours = Partial<Record<FlowErrorReason, Record<string, number>>>;
+
 export interface FlowStepMetrics {
   type: SkillType;
   ok: number;
@@ -30,6 +33,13 @@ export interface FlowStepMetrics {
   durationMsTotal: number;
   durationRuns: number;
   samples: FlowErrorSample[];
+  /**
+   * ISO timestamp of the latest success, so a step that failed last night and works again reads
+   * differently from one still failing. Only on daily entries, like `hours`.
+   */
+  lastOkAt?: string;
+  /** When the day's failures happened: flows failing in the same hour usually share one cause. */
+  hours?: FlowFailHours;
 }
 
 /** How a flow's latest run ended, for the flow list. */

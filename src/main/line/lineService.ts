@@ -18,8 +18,11 @@ import { checkSendInput, sendText, type SendDeps } from './lineSend';
 import { prepareFiles } from './lineSendFilePrep';
 import { sendFiles, type SendFilesPlan } from './lineSendFiles';
 import { checkReplyId } from './lineSendReply';
+import { trackLineSend } from './sentMessages';
 import type { SendPlan } from './lineSendText';
-import { nativeAction, nativeDownloadFile, nativeSend, nativeSendFile, nativeSendKeys, nativeSquareFetch } from './nativeLineCore';
+import { nativeAction, nativeDownloadFile, nativeSend, nativeSendFile, nativeSendKeys, nativeSquareFetch, nativeTimeline } from './nativeLineCore';
+import { runTimeline, timelineChat, type TimelineCall, type TimelineReply } from './lineTimeline';
+import type { TimelineHost } from './lineTimelineRun';
 import type { NativeClientEnv } from './nativeContract';
 import { reactToMessage, unsendMessage, type ActionPlan, type ReactOptions, type UnsendOptions } from './lineAction';
 import { runDownload } from './lineDownload';
@@ -69,7 +72,8 @@ export interface SendFilesRequest {
 export interface LineServiceLike {
   locate(): Promise<LocateResult>;
   inspect(): Promise<InspectResult>;
-  getReader(): Promise<LineReader>;
+  /** `scan: false` = the key kept from an earlier run only: an error rather than a scan of LINE's memory. */
+  getReader(options?: { scan?: boolean }): Promise<LineReader>;
   send(req: SendRequest): Promise<SendPlan>;
   /** Sends files (absent = this service cannot). */
   sendFiles?(req: SendFilesRequest): Promise<SendFilesPlan>;
@@ -85,6 +89,8 @@ export interface LineServiceLike {
   status(): Promise<LineStatusReport>;
   /** "note: LINE is not running; data is as of …" when LINE is known to be stopped, else none (absent = none). */
   stoppedNotes?(): Promise<string[]>;
+  /** A group's notes and albums on LINE's server: the ops and what the tools keep (absent = this service cannot). */
+  timelineHost?(): TimelineHost;
 }
 
 /** How long one LINE-running answer is reused: listing processes costs a PowerShell start. */
@@ -118,9 +124,14 @@ export class LineService implements LineServiceLike {
     return inspectStorage(loc.dataDir);
   }
 
-  async getReader(): Promise<LineReader> {
+  async getReader(options: { scan?: boolean } = {}): Promise<LineReader> {
     if (this.reader) return this.reader;
     const mainEdb = await this.locateDb();
+    if (options.scan === false && !this.cachedKey) {
+      const reader = this.openCached(mainEdb);
+      if (!reader) throw new LineError('NO_KEY_DECRYPTED', 'No key kept from an earlier run opens the LINE database.');
+      return reader;
+    }
     return this.open(mainEdb, this.cachedKey ?? (await this.resolveKey(mainEdb)));
   }
 
@@ -191,9 +202,9 @@ export class LineService implements LineServiceLike {
     const reader = await this.getReader();
     const { deps, close } = await this.sendDeps(req.tokens);
     try {
-      return await sendText(reader, req.to, req.text, {
+      return await trackLineSend(() => sendText(reader, req.to, req.text, {
         dryRun: req.dryRun, allowDuplicate: req.allowDuplicate, replyTo: req.replyTo, mention: req.mention, mentionAll: req.mentionAll, notify: req.notify,
-      }, deps);
+      }, deps));
     } finally {
       close();
     }
@@ -239,9 +250,9 @@ export class LineService implements LineServiceLike {
     const reader = await this.getReader();
     const { deps, close } = await this.sendDeps(req.tokens);
     try {
-      return await sendFiles(reader, req.to, {
+      return await trackLineSend(() => sendFiles(reader, req.to, {
         files, dryRun: req.dryRun, allowDuplicate: req.allowDuplicate, text: req.text, replyTo: req.replyTo, album: req.album, notify: req.notify,
-      }, deps);
+      }, deps));
     } finally {
       close();
     }
@@ -278,13 +289,35 @@ export class LineService implements LineServiceLike {
    * A new read-only handle on the database, for a reader that must see what LINE wrote since the
    * shared handle opened (the same as a send's verify reads). The caller closes it.
    */
-  async openFresh(): Promise<{ reader: LineReader; close: () => void }> {
-    await this.getReader();
+  async openFresh(options: { scan?: boolean } = {}): Promise<{ reader: LineReader; close: () => void }> {
+    await this.getReader(options);
     const dbPath = this.dbPath;
     const key = this.cachedKey;
     if (!dbPath || !key) throw new LineError('DB_UNREADABLE', 'the LINE database is not open');
     const handle = openEncryptedQueryable(dbPath, key);
     return { reader: new LineReader(handle.queryable), close: () => handle.close() };
+  }
+
+  /**
+   * One op on a group's notes or albums (one page, one item or one write). The user's id and the
+   * channel tokens come from a fresh handle each call: LINE PC renews the tokens while it runs.
+   */
+  async timeline(call: TimelineCall): Promise<TimelineReply> {
+    const reader = await this.getReader();
+    return runTimeline(reader, call, { nativeTimeline, clientEnv: () => this.clientEnv(), fresh: () => this.openFresh() });
+  }
+
+  /** What the notes and albums tools run on: one op at a time, the send log, Downloads/Yobi, the clock. */
+  timelineHost(): TimelineHost {
+    return {
+      run: (call) => this.timeline(call),
+      chat: async (arg, write, tool) => timelineChat(await this.getReader(), arg, write, tool),
+      storeDir: () => sendStoreDir(),
+      downloads: () => downloadsFolder(),
+      exePath: process.execPath,
+      now: () => Date.now(),
+      pause: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    };
   }
 
   /** The database file once located (the files whose write times say LINE stored something). */
