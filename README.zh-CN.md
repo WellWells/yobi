@@ -214,8 +214,10 @@ Telegram  发送 {{summary}}
 
 **1. 安装：**
 
+macOS（Intel 与 Apple Silicon），粘贴到“终端”；之后用 `brew update && brew upgrade --cask yobi` 更新：
+
 ```bash
-brew install --cask wellwells/tap/yobi   # macOS（Intel 与 Apple Silicon）
+brew install --cask wellwells/tap/yobi
 ```
 
 ```powershell

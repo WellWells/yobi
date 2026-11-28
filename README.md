@@ -221,8 +221,10 @@ The app can install yt-dlp and FFmpeg for the downloader. Downloads go to `Downl
 
 **1. Install:**
 
+macOS (Intel & Apple Silicon), paste into Terminal; update later with `brew update && brew upgrade --cask yobi`:
+
 ```bash
-brew install --cask wellwells/tap/yobi   # macOS (Intel & Apple Silicon)
+brew install --cask wellwells/tap/yobi
 ```
 
 ```powershell
