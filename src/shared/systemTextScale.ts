@@ -1,4 +1,3 @@
-/** Windows accessibility text size is independent of the display's DPI. */
 export function normalizeSystemTextScale(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 100 && value <= 225
     ? value

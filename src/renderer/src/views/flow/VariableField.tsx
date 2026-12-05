@@ -26,9 +26,7 @@ export interface VariableFieldProps {
   onBeforeNavigate?: () => void;
   allVariables?: FlowVariable[];
   onChangeMany?: (patch: Record<string, string>) => void;
-  /** The flow's steps. Given, a feed address (and a URL an rss step reads as is) shows its latest items. */
   steps?: readonly SkillInstance[];
-  /** Replaces the "required" error, for a value that is filled in but unusable (a relative folder). */
   error?: string;
 }
 

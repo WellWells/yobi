@@ -23,7 +23,6 @@ import { GEMINI_MODE_BUTTON_SELECTOR, buildGeminiModelPickerScript, namedGeminiP
 import type { GeminiPickerResult } from './geminiModelScript';
 import { GEMINI_SIGNED_OUT_PROMPT_CAP, geminiPromptCap, noteGeminiPageSignIn } from './geminiSignInState';
 
-/** Opening, switching twice and re-reading takes well under two seconds; this only stops a hang. */
 const PICKER_TIMEOUT_MS = 15_000;
 
 export function getGeminiModelState(): GeminiModelState {
@@ -51,15 +50,12 @@ async function runPicker(wc: WebContents, target: GeminiPickerTarget | null): Pr
   );
 }
 
-/** Keeps the catalog and the setting in step with what the page just showed. */
 function remember(snapshot: GeminiPickerSnapshot, choice: GeminiModelChoice): void {
-  // An empty read keeps the last good list: a menu that briefly renders nothing is not news.
   const catalog = snapshot.models.length > 0
     ? snapshotToCatalog(snapshot, new Date().toISOString())
     : config.geminiModelCatalog;
   const catalogChanged = !sameCatalogContent(config.geminiModelCatalog, catalog);
   const choiceChanged = !sameGeminiChoice(config.geminiModel, choice);
-  // Only a read that found models counts as "checked"; see MODEL_CATALOG_RESTAMP_MS.
   const restamp = snapshot.models.length > 0 && needsModelCatalogRestamp(config.geminiModelCatalog);
   if (!catalogChanged && !choiceChanged && !restamp) return;
   config.geminiModelCatalog = catalog;
@@ -81,7 +77,6 @@ function matches(snapshot: GeminiPickerSnapshot, target: GeminiPickerTarget): bo
   return modelOk && thinkingOk;
 }
 
-/** The picker shows whether Gemini is signed in; that decides how long a prompt the page keeps. */
 function notePageSignIn(snapshot: GeminiPickerSnapshot): void {
   if (typeof snapshot.signedIn !== 'boolean' || !noteGeminiPageSignIn(snapshot.signedIn)) return;
   sendLog(geminiPromptCap() > GEMINI_SIGNED_OUT_PROMPT_CAP
@@ -89,12 +84,6 @@ function notePageSignIn(snapshot: GeminiPickerSnapshot): void {
     : `Gemini looks signed out on the page; prompts are capped at ${geminiPromptCap().toLocaleString('en-US')}`);
 }
 
-/**
- * Makes Gemini's picker match Yobi's Gemini setting, refreshing the cached model list on the way.
- *
- * Never throws: a picker that has moved or cannot be read must not cost the user their answer, so
- * the send goes ahead on whatever the page has selected and the log says so.
- */
 export async function syncGeminiModel(wc: WebContents): Promise<void> {
   try {
     const read = await runPicker(wc, null);
@@ -104,7 +93,6 @@ export async function syncGeminiModel(wc: WebContents): Promise<void> {
     }
     notePageSignIn(read.snapshot);
     if (read.snapshot.models.length === 0) {
-      // The menu opened and listed nothing: a page change, not an account without models.
       sendLog('⚠️ Gemini\'s model menu listed no models — Gemini may have changed it; keeping the cached list');
     }
     const decision = resolveGeminiTarget(config.geminiModel, read.snapshot);
@@ -142,13 +130,8 @@ async function waitForPicker(wc: WebContents, timeoutMs: number): Promise<void> 
   }
 }
 
-/**
- * For a list that is missing or stale: loads Gemini just far enough to read its picker. Leaving
- * the worker on Gemini afterwards costs the next other-provider send one reload at most.
- */
 export async function refreshGeminiModels(workerWin: BrowserWindow, reload = false): Promise<void> {
   const wc = workerWin.webContents;
-  // A separate sign-in window updates shared cookies, but not the worker's loaded document.
   if (reload || !isProviderHost(wc.getURL(), 'gemini') || wc.isLoading()) {
     applyWorkerUserAgent(wc, WORKER_USER_AGENTS.gemini);
     await navigateAndWait(wc, PROVIDER_URLS.gemini);
@@ -157,11 +140,6 @@ export async function refreshGeminiModels(workerWin: BrowserWindow, reload = fal
   await syncGeminiModel(wc);
 }
 
-/**
- * A pick made in the menu reaches the page right away when the worker is already sitting on
- * Gemini, so the account (and the user's own browser) shows it too. Anywhere else it waits for the
- * next Gemini send, which syncs first anyway — a page load just to flip a setting is not worth it.
- */
 export async function syncGeminiModelIfParked(workerWin: BrowserWindow | null): Promise<void> {
   if (!workerWin || workerWin.isDestroyed()) return;
   const wc = workerWin.webContents;

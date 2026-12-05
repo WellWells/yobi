@@ -8,24 +8,15 @@ import { sendLog } from '../../helpers';
 import { describeSavedEdit, holdingSave, ownerOnlyReason, sensitiveTypesOf } from './agentFlowShared';
 import type { FlowHold, FlowSaveRequest, FlowWriteConfirmRequest } from './agentFlowShared';
 
-/**
- * `/agent`'s `edit_flow`: change a flow the user already has instead of building a second copy
- * of it. Which flow, what changed, and the confirmation are all decided here; the model only
- * says what the user asked for.
- */
-
 export interface FlowEditToolContext {
   deps: FlowExecutorDeps;
   providerUrl: string;
   listFlows?: () => readonly FlowDefinition[];
   replaceFlow?: (flow: FlowDefinition) => Promise<FlowDefinition>;
-  /** The flows this conversation made or changed, oldest first; appended to on success. */
   recentFlows: FlowRef[];
-  /** The user's own words in this run, read for "send it to me" — never the model's "change". */
   words: string;
   recipients?: RecipientDirectory;
   confirm?: (request: FlowWriteConfirmRequest) => Promise<boolean>;
-  /** A bot admin's run: the revised flow is held for their answer in the chat instead of saved. */
   hold?: FlowHold;
   onStage?: (label: AgentStageLabel) => void;
 }
@@ -33,7 +24,6 @@ export interface FlowEditToolContext {
 export interface FlowToolOutcome {
   observation: string;
   status: 'ok' | 'error';
-  /** Nothing was saved: the revised flow waits for the user's answer in the chat. */
   deferred?: FlowSaveRequest;
 }
 
@@ -53,14 +43,6 @@ export function targetError(query: string, target: Exclude<EditTarget, { kind: '
   return `ERROR: ${lead} Ask the user which one with "ask_user", offering these as choices: ${quoted(target.candidates.map((flow) => flow.name))}. Then call "${tool}" again with its name in "flow".`;
 }
 
-/**
- * A held change as the engine puts it to the user. An admin who is not the owner gets an enabled
- * flow switched off whenever the flow reads the owner's data or acts as the owner (`ownerOnlyReason`)
- * — judged on the whole revised flow, triggers included, not on what the change touches: pointing an
- * existing LINE digest's bot step at themselves changes only the bot step, and turning a flow's
- * trigger into a watched folder changes no step at all, yet either hands them the owner's data from
- * the next run. The owner switches it back on.
- */
 function heldEdit(original: FlowDefinition, outcome: Extract<FlowEditOutcome, { status: 'saved' }>, hold: FlowHold, recipients: AgentFlowRecipient[]): FlowSaveRequest {
   const { diff } = outcome;
   const ownerPause = !outcome.paused && outcome.flow.enabled ? ownerOnlyReason(outcome.flow, hold) : undefined;
@@ -108,7 +90,6 @@ export async function runEditFlowTool(config: Record<string, string>, ctx: FlowE
     ...(ctx.recipients ? { recipients: ctx.recipients } : {}),
     onPhase: (phase) => ctx.onStage?.(PHASE_STAGE[phase]),
     confirm: async (next, diff, recipients, paused) => {
-      // Held, not confirmed: the question in the chat is the confirmation, asked after the run pauses.
       if (holding) {
         heldRecipients = recipients;
         return true;
@@ -120,7 +101,6 @@ export async function runEditFlowTool(config: Record<string, string>, ctx: FlowE
         flowName: next.name,
         stepTypes: next.steps.map((step) => String(step.type)),
         ...(recipients.length > 0 ? { recipients } : {}),
-        // Only what this change adds or rewrites: the steps it leaves alone were approved before.
         sensitiveTypes: sensitiveTypesOf([...diff.added, ...diff.changed].map((ref) => ref.type)),
         edit: {
           added: diff.added,

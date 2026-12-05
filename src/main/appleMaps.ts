@@ -1,20 +1,10 @@
-/**
- * An Apple Maps place link, read without a browser: the place page carries the whole listing as
- * JSON (`<script id="shell-props">`, the page's own server-rendered state), so one plain GET gives
- * the name, address, coordinate, phone, website and weekly hours. Apple Maps carries almost no
- * reviews (three Tripadvisor snippets at most), so the review analysis runs on the same place found
- * on Google Maps (`mapGoogleMatch.ts`); this listing only finds it and is compared with it.
- * Read by the JSON's shape only, never by its words.
- */
 import { userAgentForUrl } from './userAgent';
 import { listingLines } from './mapPlaceFacts';
 
 const MAX_REDIRECT_HOPS = 4;
 const FETCH_TIMEOUT_MS = 20_000;
-/** A place page is about 50–90 KB; anything far larger is not one. */
 const PAGE_MAX_CHARS = 3_000_000;
 
-/** Apple's weekday names in its hours JSON, Monday first, with the names the model is given. */
 const WEEKDAYS = [
   ['MONDAY', 'Monday'], ['TUESDAY', 'Tuesday'], ['WEDNESDAY', 'Wednesday'], ['THURSDAY', 'Thursday'],
   ['FRIDAY', 'Friday'], ['SATURDAY', 'Saturday'], ['SUNDAY', 'Sunday'],
@@ -32,9 +22,7 @@ export interface ApplePlace {
   phone: string;
   website: string;
   category: string;
-  /** One line per weekday, Monday first ("Tuesday: 11:00–16:00"); empty when Apple lists no hours. */
   hours: string[];
-  /** The place page the link ended on. */
   placeUrl: string;
 }
 
@@ -52,14 +40,8 @@ export function isAllowedAppleMapsHost(hostname: string): boolean {
   return host === 'maps.apple' || host === 'maps.apple.com' || host === 'beta.maps.apple.com';
 }
 
-/** Query keys that make a root `maps.apple.com/?…` link one place rather than a search. */
 const PLACE_KEYS = ['place-id', 'auid', 'address', 'll', 'coordinate'];
 
-/**
- * A link to one Apple Maps place: the share button's short link (`maps.apple/p/…`), the place
- * page (`/place?place-id=…`, `?address=…&coordinate=…&name=…`) and the older `?auid=…`/`?ll=…`
- * form. A search or a guide is not a place.
- */
 export function isAppleMapsUrl(url: string): boolean {
   const parsed = parseUrl(url);
   if (!parsed || !isAllowedAppleMapsHost(parsed.hostname)) return false;
@@ -98,7 +80,6 @@ function coordinateParam(value: string | null): Coordinate | null {
   return Number.isFinite(lat) && Number.isFinite(lng) && (value ?? '').includes(',') ? { lat, lng } : null;
 }
 
-/** The first string of a list of `{ locale, stringValue }`. */
 function localized(value: unknown): string {
   for (const item of asArray(value)) {
     const found = text(asRecord(item)?.stringValue);
@@ -114,7 +95,6 @@ function clock(seconds: number): string {
   return `${String(hh).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
 }
 
-/** `weeklyHours` lists the open days with their ranges in seconds after midnight; a missing day is closed. */
 export function appleWeeklyHours(businessHours: unknown): string[] {
   const weekly = asArray(asRecord(businessHours)?.weeklyHours).map(asRecord).filter(isRecord);
   if (weekly.length === 0) return [];
@@ -133,7 +113,6 @@ export function appleWeeklyHours(businessHours: unknown): string[] {
   });
 }
 
-/** The page's own state: the JSON in `<script id="shell-props">`, or null. */
 function shellState(html: string): Record<string, unknown> | null {
   const match = /<script\b[^>]*\bid=["']shell-props["'][^>]*>([\s\S]*?)<\/script>/i.exec(html);
   if (!match) return null;
@@ -144,7 +123,6 @@ function shellState(html: string): Record<string, unknown> | null {
   }
 }
 
-/** The selected place's components by type (`COMPONENT_TYPE_ENTITY` → its first value). */
 function placeComponents(state: Record<string, unknown> | null): { values: Map<string, Record<string, unknown>>; center: Coordinate | null } {
   const values = new Map<string, Record<string, unknown>>();
   const cache = asRecord(state?.placeCache);
@@ -160,11 +138,6 @@ function placeComponents(state: Record<string, unknown> | null): { values: Map<s
   return { values, center: coordinateOf(sharded?.center) };
 }
 
-/**
- * The listing on an Apple Maps place page. The link's own `name`, `address` and `coordinate` fill
- * in whatever the page lacks (a dropped pin has no business entity); null when there is no name
- * and no address to look the place up by.
- */
 export function parseApplePlace(html: string, pageUrl: string): ApplePlace | null {
   const { values, center } = placeComponents(shellState(html));
   const entity = asRecord(values.get('ENTITY')?.entity);
@@ -188,13 +161,11 @@ export function parseApplePlace(html: string, pageUrl: string): ApplePlace | nul
   };
 }
 
-/** The listing as the lines the report is given. */
 export function appleListingLines(place: ApplePlace): string[] {
   const { name, category, address, phone, website, hours } = place;
   return listingLines({ name, category, address, phone, website, hours });
 }
 
-/** Follows the link's redirects (short links and old forms all 301 to `/place`) and returns the page. */
 async function fetchPlacePage(url: string, hl: string): Promise<{ url: string; html: string }> {
   let current = new URL(url.trim());
   for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
@@ -219,7 +190,6 @@ async function fetchPlacePage(url: string, hl: string): Promise<{ url: string; h
   throw new Error('Apple Maps link redirected too many times');
 }
 
-/** The Apple Maps listing behind `url`, in the `hl` language where Apple has one. */
 export async function fetchApplePlace(url: string, hl: string): Promise<ApplePlace> {
   const page = await fetchPlacePage(url, hl);
   const place = parseApplePlace(page.html, page.url);

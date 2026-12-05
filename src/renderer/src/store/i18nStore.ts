@@ -102,8 +102,6 @@ export const useI18nStore = create<I18nState>((set, get) => ({
       }
     }
 
-    // Only the packs the first paint needs; the rest load on idle below, early enough for the
-    // language picker and parseMarkdownBlocks' heading aliases.
     const essentialLocales = [...new Set([FALLBACK_LOCALE, resolvedLocale])];
     const localeEntries = await Promise.all(
       essentialLocales.map(async (locale) => {
@@ -137,8 +135,6 @@ export const useI18nStore = create<I18nState>((set, get) => ({
         return [locale, content as Translations | null] as const;
       }),
     );
-    // Opening Settings asks every time. Nothing new must leave the store alone: a fresh list and
-    // map would re-render everything that reads them, while the answer is almost always the same.
     if (!loaded.some(([, content]) => content) && sameLocales(list, get().availableLocales)) return;
     set((state) => {
       const localeTranslations = { ...state.localeTranslations };
@@ -150,7 +146,6 @@ export const useI18nStore = create<I18nState>((set, get) => ({
   },
 
   setLocale: async (locale: string, options?: { persist?: boolean }) => {
-    // The HTML entry points ship a static `lang`; keep it in sync for screen readers, spell check and CSS `:lang()`.
     document.documentElement.lang = locale;
 
     const cachedTranslations = get().localeTranslations[locale];

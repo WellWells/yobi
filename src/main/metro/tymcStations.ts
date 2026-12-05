@@ -1,13 +1,3 @@
-/**
- * Taoyuan Airport MRT (機場捷運) stations in revenue service, as TYMC's timetable search lists them
- * (2026-10-22): A1…A13, A14a, A15…A22. A14 (機場第三航廈) is not open — the search does not offer
- * it, although its internal id 14 still returns rows. `ref` is the search form's station id;
- * A14a takes 15, so from A15 on the id is the number plus one.
- *
- * The form prints names with 站 ("A2 三重站", "A1 台北車站"); `zh` drops that suffix except where
- * it is part of the name (台北車站), and `en` drops " Station" except in "Taipei Main Station" —
- * the English site's own labels otherwise.
- */
 import type { MetroStation } from './metroTypes';
 
 function station(code: string, ref: number, zh: string, en: string): MetroStation {
@@ -39,7 +29,6 @@ export const TYMC_STATIONS: readonly MetroStation[] = [
   station('A22', 23, '老街溪', 'Laojie River'),
 ];
 
-/** The search form's option label for a station ("A2 三重站", "A1 台北車站"). */
 export function tymcOptionLabel(s: MetroStation): string {
   return `${s.codes[0]} ${s.zh.endsWith('站') ? s.zh : `${s.zh}站`}`;
 }

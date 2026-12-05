@@ -1,9 +1,3 @@
-/**
- * In-process MCP server exposing Zhihu reading as tools for `/agent`.
- *
- * Takes an injected reader; the real one, which reads zhihu.com with the user's sign-in, is wired
- * in zhihuConnection.ts. Zhihu's search is not one of them: its request is signed by the page.
- */
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { parseZhihuUrl, type ZhihuLink } from '../../shared/linkSites/zhihuLinks';
 import { createToolServer, type ToolServer } from '../mcp/inProcessServer';
@@ -15,27 +9,18 @@ export const ZHIHU_SERVER_NAME = 'Zhihu';
 
 export interface ZhihuRead {
   thread: XThread;
-  /** Whether Yobi holds a Zhihu sign-in, which is what shows more than a visitor gets. */
   signedIn: boolean;
 }
 
 export interface ZhihuServiceLike {
-  /** The item at a Zhihu link with its comments (a question's: its answers); throws what the person can act on. */
   read: (link: ZhihuLink, signal?: AbortSignal) => Promise<ZhihuRead>;
-  /**
-   * A question and up to `limit` of its answers, whole when signed in. `pages`: how many pages the
-   * call still has time for (2, the sign-in's then a visitor's; 1 after an answer's page was read).
-   */
   answers: (question: ZhihuLink, limit: number, signal?: AbortSignal, pages?: 1 | 2) => Promise<ZhihuRead>;
-  /** An answer's link with its question (`/question/<q>/answer/<a>`), for an `/answer/<a>` link that names none. */
   answerLink: (answer: ZhihuLink, signal?: AbortSignal) => Promise<string>;
-  /** The hot list in Zhihu's order, the same signed in or out. */
   hot: (signal?: AbortSignal) => Promise<ZhihuHotQuestion[]>;
 }
 
 const COMMENTS_MAX = 60;
 const COMMENTS_DEFAULT = 30;
-/** Answers run to thousands of characters each. */
 const ANSWERS_MAX = 20;
 const ANSWERS_DEFAULT = 5;
 const HOT_MAX = 50;
@@ -116,20 +101,17 @@ function limitOf(value: unknown, fallback: number, min: number, max: number): nu
   return typeof value === 'number' && Number.isFinite(value) ? Math.max(min, Math.min(Math.floor(value), max)) : fallback;
 }
 
-/** Why fewer comments than there are were read, when the sign-in is the reason; "" otherwise. */
 function commentsNote(read: number, total: number, signedIn: boolean): string {
   if (read >= total) return '';
   if (!signedIn) return 'Zhihu shows visitors only some comments, and none under an answer; the user can sign in under Settings › Connectors › Zhihu.';
   return read === 0 ? 'Zhihu gave no comments this time. If it keeps happening the sign-in may have ended: the user can sign in again under Settings › Connectors › Zhihu.' : '';
 }
 
-/** The question a question's or an answer's link names; null for an answer link without one (`/answer/<id>`). */
 function questionOf(link: ZhihuLink | null): ZhihuLink | null {
   if (link?.kind === 'question') return link;
   return link?.kind === 'answer' && link.url.includes('/question/') ? parseZhihuUrl(link.url.replace(/\/answer\/.*$/, '')) : null;
 }
 
-/** The question of an answer whose link (`/answer/<id>`) does not name it, off the answer's page. */
 async function questionFor(service: ZhihuServiceLike, link: ZhihuLink | null, signal?: AbortSignal): Promise<ZhihuLink | null> {
   if (link?.kind !== 'answer') return null;
   return questionOf(parseZhihuUrl(await service.answerLink(link, signal)));
@@ -159,7 +141,6 @@ async function dispatch(service: ZhihuServiceLike, name: string, args: Record<st
     const question = named ?? await questionFor(service, link, signal);
     if (!question) throw new Error(`Not a Zhihu question URL: '${raw}'. Expected https://www.zhihu.com/question/<id> or an answer under it.`);
     const limit = limitOf(args.limit, ANSWERS_DEFAULT, 1, ANSWERS_MAX);
-    // An answer's page read for its question took one of the call's two pages.
     return answersView(await service.answers(question, limit, signal, named ? 2 : 1), limit);
   }
   if (name !== 'zhihu_read_post') throw new Error(`Unknown tool: ${name}`);

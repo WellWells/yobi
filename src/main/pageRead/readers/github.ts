@@ -6,7 +6,6 @@ import type { PageRead } from '../pageReader';
 import type { PageSiteReader } from './index';
 import { jsonLdNodes, readerPage, type ReaderReply } from './readerPage';
 
-/** `/<owner>/<repo>` and what follows; GitHub's own first segments are never an owner. */
 const REPO_PATH = /^\/([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100})(\/.*)?$/;
 const NOT_OWNERS = new Set([
   'orgs', 'settings', 'topics', 'marketplace', 'features', 'explore', 'sponsors', 'login', 'apps', 'collections',
@@ -31,7 +30,6 @@ function textIn($: CheerioAPI, node: Cheerio<Element>): string {
   return element ? textOf($, element).trim() : '';
 }
 
-/** The page's own title without the site's name after it. */
 function pageTitle($: CheerioAPI): string {
   return $('title').first().text().trim().replace(/^GitHub - /, '').replace(/ · GitHub$/, '');
 }
@@ -48,7 +46,6 @@ interface Found {
   replies?: readonly ReaderReply[];
 }
 
-/** A repository's front page: what it says it is, then its README. A repository without one is the general reader's. */
 function readRepo($: CheerioAPI, repo: Repo): Found | null {
   const readme = textIn($, $('article.markdown-body').first());
   if (!readme) return null;
@@ -57,7 +54,6 @@ function readRepo($: CheerioAPI, repo: Repo): Found | null {
   return { title: slug, author: repo.owner, text: [about, readme].filter(Boolean).join('\n\n') };
 }
 
-/** A release, or the newest one on the releases page: its name, its date and its notes. */
 function readRelease($: CheerioAPI, repo: Repo, listing: boolean): Found | null {
   const body = $('[data-test-selector="body-content"]').first();
   const notes = textIn($, body);
@@ -72,7 +68,6 @@ function readRelease($: CheerioAPI, repo: Repo, listing: boolean): Found | null 
   };
 }
 
-/** An issue: its own words, who opened it, and the comments under it. */
 function readIssue($: CheerioAPI, html: string): Found | null {
   const text = textIn($, $('[data-testid="issue-body-viewer"] [data-testid="markdown-body"]').first());
   if (!text) return null;
@@ -94,7 +89,6 @@ function readIssue($: CheerioAPI, html: string): Found | null {
   };
 }
 
-/** A pull request: the first comment is what it says it does, the rest its review talk. */
 function readPull($: CheerioAPI): Found | null {
   const comments = $('.js-comment-container').toArray().map((node) => {
     const comment = $(node);
@@ -111,13 +105,11 @@ function readPull($: CheerioAPI): Found | null {
   };
 }
 
-/** A Markdown file or a wiki page, as GitHub renders it; a wiki page says when it was last edited. */
 function readDocument($: CheerioAPI, repo: Repo): Found | null {
   const text = textIn($, $('#wiki-body .markdown-body, article.markdown-body').first());
   return text ? { title: pageTitle($), author: repo.owner, publishedAt: dateOf($('.gh-header-meta')), text } : null;
 }
 
-/** The first list of lines anywhere in the page's data, however deep its route keeps it. */
 function rawLinesIn(value: unknown, depth = 0): string[] | null {
   if (!value || typeof value !== 'object' || depth > 6) return null;
   const lines = (value as Record<string, unknown>).rawLines;
@@ -129,7 +121,6 @@ function rawLinesIn(value: unknown, depth = 0): string[] | null {
   return null;
 }
 
-/** A code file: its page draws the code from the lines in the page's data, not from its HTML. */
 function readCode($: CheerioAPI, repo: Repo): Found | null {
   let data: unknown;
   try {
@@ -152,13 +143,6 @@ function found($: CheerioAPI, html: string, repo: Repo): Found | null {
   return null;
 }
 
-/**
- * A GitHub page whose words are one body: a repository's README, a release's notes, an issue or a
- * pull request with its comments, a rendered Markdown file, a wiki page, a code file. Everything is
- * read from the page as GitHub serves it to a visitor, by its own hooks (`data-testid`,
- * `data-test-selector`, `itemprop`, the page data's `rawLines`); a page they are missing from is
- * the general reader's.
- */
 export const githubReader: PageSiteReader = {
   matches: (url) => repoOf(url) !== null,
   read(html, url): PageRead | null {
@@ -168,7 +152,6 @@ export const githubReader: PageSiteReader = {
     const page = found($, html, repo);
     if (!page) return null;
     const read = readerPage({ author: '', publishedAt: '', ...page, siteName: 'GitHub', url });
-    // A README past the length cap is not whole; comments past it only shorten the analysis.
     return page.text.length > MAX_CONTENT_CHARS ? { ...read, complete: false } : read;
   },
 };

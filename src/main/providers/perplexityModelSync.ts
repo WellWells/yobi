@@ -24,7 +24,6 @@ import { PERPLEXITY_MODEL_TRIGGER_SELECTOR, buildPerplexityModelPickerScript } f
 import type { PerplexityPickerResult } from './perplexityModelScript';
 import { isPerplexitySignedIn } from './perplexitySession';
 
-/** Opening, choosing and re-reading takes about a second; this only stops a hang. */
 const PICKER_TIMEOUT_MS = 15_000;
 
 export function getPerplexityModelState(): PerplexityModelState {
@@ -45,7 +44,6 @@ export function setPerplexityModelChoice(patch: Partial<PerplexityModelChoice>):
   return getPerplexityModelState();
 }
 
-/** Signed out, or a different account: the cached rows belong to someone else's plan. */
 export function clearPerplexityModels(): void {
   if (!config.perplexityModelCatalog && samePerplexityChoice(config.perplexityModel, EMPTY_PERPLEXITY_CHOICE)) return;
   config.perplexityModel = EMPTY_PERPLEXITY_CHOICE;
@@ -58,9 +56,7 @@ async function runPicker(wc: WebContents, target: PerplexityPickerTarget | null)
   return executeWithTimeout<PerplexityPickerResult>(wc, buildPerplexityModelPickerScript(target), PICKER_TIMEOUT_MS);
 }
 
-/** Keeps the cached list and the setting in step with what the page just showed. */
 function remember(snapshot: PerplexityPickerSnapshot, choice: PerplexityModelChoice): void {
-  // A read without rows keeps the last good list: a menu that renders nothing is not news.
   const catalog = snapshot.models.length > 0
     ? perplexitySnapshotToCatalog(snapshot, new Date().toISOString())
     : config.perplexityModelCatalog;
@@ -79,14 +75,6 @@ function selectedLabel(snapshot: PerplexityPickerSnapshot): string {
   return snapshot.models.find((m) => m.selected)?.label ?? 'its own choice';
 }
 
-/**
- * Makes Perplexity's menu match Yobi's Perplexity setting, refreshing the cached list on the way.
- * A visitor has no model to choose, so nothing is opened for one.
- *
- * Never throws, and never forces a choice the page does not show: a menu that moved, lists
- * nothing or no longer has the chosen model leaves the page on its own selection, the send goes
- * ahead on it and the log says so.
- */
 export async function syncPerplexityModel(wc: WebContents): Promise<void> {
   try {
     if (!(await isPerplexitySignedIn(wc.session))) return;
@@ -131,13 +119,8 @@ async function waitForPicker(wc: WebContents, timeoutMs: number): Promise<void> 
   }
 }
 
-/**
- * For a list that is missing or stale: loads Perplexity just far enough to read its menu. Only a
- * signed-in account is read (the caller checks); a visitor's menu holds nothing to choose.
- */
 export async function refreshPerplexityModels(workerWin: BrowserWindow, reload = false): Promise<void> {
   const wc = workerWin.webContents;
-  // A separate sign-in window updates shared cookies, but not the worker's loaded document.
   if (reload || !isProviderHost(wc.getURL(), 'perplexity') || wc.isLoading()) {
     applyWorkerUserAgent(wc, WORKER_USER_AGENTS.perplexity);
     await navigateAndWait(wc, PROVIDER_URLS.perplexity);
@@ -146,10 +129,6 @@ export async function refreshPerplexityModels(workerWin: BrowserWindow, reload =
   await syncPerplexityModel(wc);
 }
 
-/**
- * A pick made in the menu reaches the page right away when the worker is already sitting on
- * Perplexity; anywhere else it waits for the next Perplexity send, which syncs first anyway.
- */
 export async function syncPerplexityModelIfParked(workerWin: BrowserWindow | null): Promise<void> {
   if (!workerWin || workerWin.isDestroyed()) return;
   const wc = workerWin.webContents;

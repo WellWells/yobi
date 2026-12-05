@@ -4,26 +4,15 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { BROWSER_CATALOG, catalogEntry, entryForBundleId, entryForWindowsExe, type BrowserDrm, type BrowserEntry } from './browserCatalog';
 
-/*
- * Finds the Chromium browsers on this computer without asking the user for a path. Windows reads
- * the browsers the system registered for "Default apps" (StartMenuInternet), then the standard
- * install folders; macOS asks Spotlight by bundle id, then /Applications; Linux looks in the usual
- * bin folders and on PATH. The result is cached until Yobi restarts or the menu asks again.
- */
-
 export interface FoundBrowser {
-  /** Catalog id, or 'custom' for one the user picked with the file picker. */
   id: string;
   label: string;
-  /** What is started. */
   exe: string;
-  /** What the menu takes the icon from: the .app on macOS, the executable elsewhere. */
   iconPath: string;
   drm: BrowserDrm;
   custom: boolean;
 }
 
-/** The stored choice: '' = automatic, `id:<catalog id>`, or `path:<exe or .app>` for a custom pick. */
 export type BrowserChoice = '' | `id:${string}` | `path:${string}`;
 
 export interface DetectDeps {
@@ -31,7 +20,6 @@ export interface DetectDeps {
   env: NodeJS.ProcessEnv;
   home: string;
   exists: (file: string) => boolean;
-  /** Runs a program and returns its stdout, or '' when it fails. */
   run: (command: string, args: readonly string[]) => Promise<string>;
 }
 
@@ -55,11 +43,6 @@ export function defaultDetectDeps(): DetectDeps {
   return { platform: process.platform, env: process.env, home: os.homedir(), exists: existsSync, run: runQuiet };
 }
 
-/**
- * `reg query <StartMenuInternet> /s` → the executable of every registered browser. The value name
- * of a key's default value is localized ("(Default)" in English), so it is not matched: the first
- * string value under each `shell\open\command` key is the command line.
- */
 export function parseStartMenuInternet(stdout: string): string[] {
   const exes: string[] = [];
   let inCommand = false;
@@ -106,7 +89,6 @@ async function detectWindows(deps: DetectDeps): Promise<FoundBrowser[]> {
 
 interface MacBundle { executable: string; bundleId: string; name: string }
 
-/** The executable, bundle id and display name of a macOS .app, from its Info.plist. */
 export async function macBundleInfo(appPath: string, deps: Pick<DetectDeps, 'run' | 'exists'>): Promise<MacBundle | null> {
   const json = await deps.run('plutil', ['-convert', 'json', '-o', '-', path.posix.join(appPath, 'Contents', 'Info.plist')]);
   let info: Record<string, unknown> = {};
@@ -119,7 +101,6 @@ export async function macBundleInfo(appPath: string, deps: Pick<DetectDeps, 'run
   return { executable, bundleId: typeof info.CFBundleIdentifier === 'string' ? info.CFBundleIdentifier : '', name: display ?? fallback };
 }
 
-/** Spotlight hits for a bundle id: installed copies first, never the Trash. */
 export function pickMdfindHit(stdout: string, home: string): string | null {
   const hits = stdout.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.endsWith('.app') && !line.includes('/.Trash/'));
   const installed = hits.find((hit) => hit.startsWith('/Applications/') || hit.startsWith(`${home}/Applications/`));
@@ -163,13 +144,11 @@ export async function detectBrowsersWith(deps: DetectDeps): Promise<FoundBrowser
 
 let cached: Promise<FoundBrowser[]> | null = null;
 
-/** The browsers on this computer; `refresh` looks again (the settings menu does when it opens). */
 export function detectBrowsers(opts: { refresh?: boolean } = {}): Promise<FoundBrowser[]> {
   if (!cached || opts.refresh) cached = detectBrowsersWith(defaultDetectDeps()).catch(() => []);
   return cached;
 }
 
-/** macOS: the catalog id of the system's default web browser, or ''. */
 export async function macDefaultBrowserId(deps: Pick<DetectDeps, 'run' | 'home'>): Promise<string> {
   const plist = path.posix.join(deps.home, 'Library', 'Preferences', 'com.apple.LaunchServices', 'com.apple.launchservices.secure.plist');
   const json = await deps.run('plutil', ['-convert', 'json', '-o', '-', plist]);
@@ -183,11 +162,6 @@ export async function macDefaultBrowserId(deps: Pick<DetectDeps, 'run' | 'home'>
   }
 }
 
-/**
- * The browser used when the user has not picked one. Windows always has Edge. Elsewhere the system's
- * default browser wins when it can play Netflix, then Chrome, then Edge. One that needs Widevine
- * switched on comes last; one that cannot play Netflix is never picked.
- */
 export function pickDefaultBrowser(list: readonly FoundBrowser[], platform: NodeJS.Platform, systemDefaultId = ''): FoundBrowser | null {
   const byId = (id: string): FoundBrowser | undefined => list.find((b) => b.id === id && b.drm === 'yes');
   const order = platform === 'win32' ? ['edge', 'chrome'] : [systemDefaultId, 'chrome', 'edge'];
@@ -202,7 +176,6 @@ function titleCase(name: string): string {
   return name ? `${name[0].toUpperCase()}${name.slice(1)}` : name;
 }
 
-/** A browser the user picked with the file picker: an .exe (or a Linux binary) or a macOS .app. */
 export async function customBrowser(file: string, deps: DetectDeps): Promise<FoundBrowser | null> {
   if (!deps.exists(file)) return null;
   if (deps.platform === 'darwin' && /\.app\/?$/i.test(file)) {
@@ -214,17 +187,14 @@ export async function customBrowser(file: string, deps: DetectDeps): Promise<Fou
   }
   const entry = deps.platform === 'win32' ? entryForWindowsExe(file) : null;
   const base = (deps.platform === 'win32' ? path.win32 : path.posix).basename(file).replace(/\.exe$/i, '');
-  // Whether an unknown browser can play Netflix is asked at sign-in, so it is not ruled out here.
   return { id: 'custom', label: entry?.label ?? titleCase(base), exe: file, iconPath: file, drm: entry?.drm ?? 'yes', custom: true };
 }
 
 export interface ResolvedBrowser {
   browser: FoundBrowser | null;
-  /** The stored choice is gone (uninstalled, the custom file deleted) and the default stood in. */
   fellBack: boolean;
 }
 
-/** The browser a stored choice names, or the default when there is no choice or it is gone. */
 export async function resolveBrowserChoice(
   choice: BrowserChoice,
   list: readonly FoundBrowser[],
@@ -244,7 +214,6 @@ export async function resolveBrowserChoice(
   return { browser: fallback(), fellBack: false };
 }
 
-/** A stored value this version understands, or '' (automatic). */
 export function normalizeBrowserChoice(value: unknown): BrowserChoice {
   if (typeof value !== 'string') return '';
   if (value.startsWith('id:') && catalogEntry(value.slice(3))) return value as BrowserChoice;

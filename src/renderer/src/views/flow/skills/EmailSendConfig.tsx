@@ -12,13 +12,12 @@ import { fillTemplate } from '../../../../../shared/fillTemplate';
 
 export const EmailSendConfig: React.FC<SkillConfigProps> = ({ step, onChange, t, draftButton }) => {
   const bodyId = useId();
-  // Checked once the field is left, so an address half typed is not called wrong.
   const [toChecked, setToChecked] = useState(false);
   const badRecipients = toChecked ? invalidMailRecipients(step.config.to ?? '') : [];
   return (
     <Stack gap="xs">
       <SecretHealthAlert scopes={['smtp']} />
-      {/* The mailboxes are entered once, on the Mail connector card. */}
+      {}
       <MailAccountField
         purpose="send"
         value={step.config.account ?? ''}
@@ -60,7 +59,7 @@ export const EmailSendConfig: React.FC<SkillConfigProps> = ({ step, onChange, t,
         autosize
         size="sm"
       />
-      {/* One file per line or comma, as the placeholder says: a single-line box drops the breaks. */}
+      {}
       <AppTextarea
         label={t('flow.skill.email_send.attachments')}
         placeholder={t('flow.skill.email_send.attachments.placeholder')}

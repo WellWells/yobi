@@ -6,11 +6,6 @@ export interface ChatUploadFile {
   data: Uint8Array;
 }
 
-/**
- * The files a chat app will take, read into memory: at most `max` of them, each within `maxBytes`.
- * The rest are logged and left out rather than failing the whole message. Paths come from the
- * flow's attachment guard or the agent's own drawn pictures, never from the chat.
- */
 export async function readUploadFiles(
   paths: readonly string[],
   limits: { max: number; maxBytes: number },

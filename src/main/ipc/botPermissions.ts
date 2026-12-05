@@ -22,11 +22,6 @@ import { announceSocketBotRuntime } from '../socketBotBridge';
 import { getTelegramRuntimeSnapshot } from '../telegramBridge';
 import type { IpcContext } from './context';
 
-/**
- * After any grant change: the settings page refetches its platform snapshot on the runtime
- * broadcast it already listens to, and the Telegram "/" menus are rebuilt, since which commands
- * an account sees depends on what it may run.
- */
 export function announceBotPermissionsChanged(ctx: Pick<IpcContext, 'telegramRuntime'>, platform: BotPlatform): void {
   RUNTIME_BROADCASTS[platform]();
   if (platform !== 'telegram') return;
@@ -35,7 +30,6 @@ export function announceBotPermissionsChanged(ctx: Pick<IpcContext, 'telegramRun
   });
 }
 
-/** Each platform's runtime snapshot, sent where its settings section listens. */
 const RUNTIME_BROADCASTS: Readonly<Record<BotPlatform, () => void>> = {
   telegram: () => sendToRenderer(IPC.TELEGRAM_RUNTIME, getTelegramRuntimeSnapshot()),
   line: () => sendToRenderer(IPC.LINE_RUNTIME, getLineRuntimeSnapshot()),
@@ -86,7 +80,6 @@ export function registerBotPermissionsHandlers(ctx: IpcContext): void {
   ));
 
   ipcMain.handle(IPC.BOT_APPROVE_PAIRING_REQUEST, async (_event, request: unknown): Promise<BotApprovePairingResult> => {
-    // On this computer the owner may let in anyone the bot has seen, asked or not.
     const result = await approveBotPairingRequest(request, { anyoneOnFile: true });
     if (!result.ok) {
       sendLog(`[bot] pairing request approval refused: ${result.reason}`);

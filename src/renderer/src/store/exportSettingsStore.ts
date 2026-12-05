@@ -53,12 +53,10 @@ export const useExportSettingsStore = create<ExportSettingsState>((set, get) => 
       .then(([capture, quick]) => {
         set({ capture, quick });
       })
-      // A failed read keeps the fallbacks; callers that await load() must not see a rejection.
       .catch(() => {});
     return loadPromise;
   },
 
-  // A restored backup rewrites both halves in main; load() alone would keep serving the first read.
   reload: () => {
     loadPromise = null;
     return get().load();

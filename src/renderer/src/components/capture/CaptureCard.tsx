@@ -12,7 +12,6 @@ import {
 import { captureCardCssVars, cardReadingVars } from '../../hooks/captureTheme';
 import { CaptureContentThemeContext, captureContentTheme } from '../../utils/forcedCodeTheme';
 
-/** An image or PDF cannot be clicked open, so a collapsible section is exported expanded. */
 const ExpandedDetails: React.FC<React.ComponentPropsWithoutRef<'details'> & ExtraProps> = ({ node: _node, ...props }) => (
   <details {...props} open />
 );
@@ -20,9 +19,6 @@ const ExpandedDetails: React.FC<React.ComponentPropsWithoutRef<'details'> & Extr
 const mdComponents = { pre: SharedPreBlock, code: SharedCodeBlock, img: MarkdownImage, details: ExpandedDetails };
 
 const MarkdownBlock: React.FC<{ children: string }> = ({ children }) => (
-  // In the capture window `capture-main` has already awaited loadKatex(), so the
-  // hook inside BaseMarkdown resolves synchronously and the screenshot never
-  // catches a pre-KaTeX frame.
   <div className="capture-md-content">
     <BaseMarkdown components={mdComponents}>{children}</BaseMarkdown>
   </div>
@@ -89,7 +85,6 @@ const BubbleBody: React.FC<{ request: MarkdownCaptureRequest }> = ({ request: { 
   </div>
 );
 
-/** Only what changes the words on the card; the look (background, opacity, margin, width) does not. */
 function sameContent(prev: { request: MarkdownCaptureRequest }, next: { request: MarkdownCaptureRequest }): boolean {
   const [a, b] = [prev.request, next.request];
   return a.payload === b.payload
@@ -100,11 +95,6 @@ function sameContent(prev: { request: MarkdownCaptureRequest }, next: { request:
     && a.options.showTokens === b.options.showTokens;
 }
 
-/**
- * The markdown, parsed and highlighted, kept across look changes: a preview re-renders on every
- * swatch hover and slider step, and re-parsing a long document each time is what made it lag.
- * The code theme still follows the card through its context.
- */
 const CardContent = React.memo<{ request: MarkdownCaptureRequest }>(({ request }) => (
   request.options.cardLayout === 'bubble' ? <BubbleBody request={request} /> : <DocumentBody request={request} />
 ), sameContent);
@@ -117,7 +107,6 @@ interface CaptureCardProps {
 export const CaptureCard: React.FC<CaptureCardProps> = ({ request, rootId }) => {
   const { payload, options } = request;
   const bubble = options.cardLayout === 'bubble';
-  // The export preview sits inside the app and inherits its labels; the capture window gets them from main.
   const inheritedLabels = useContext(MarkdownLabelsContext);
 
   return (

@@ -1,16 +1,5 @@
 import { isLoopbackHost } from '../../../shared/calDav';
 
-/**
- * CalDAV through `tsdav` (discovery, calendar list, time-range query, conditional PUT/DELETE).
- * Yobi keeps the transport: every request goes through `davFetch`, which signs it, refuses
- * anything but https (or plain http to this computer), follows redirects itself so the
- * Authorization header goes along, sends `Accept-Language: en` (fetch's default "*" makes iCloud
- * answer 500), and caps time and size. Recurrences are expanded on this side (`icsEvents.ts`);
- * server-side `<expand>` differs from server to server.
- *
- * No error carries a URL, the user name or the password, so an error message is safe for the log.
- */
-
 export type DavErrorKind =
   | 'auth' | 'forbidden' | 'notFound' | 'conflict' | 'unreachable' | 'tls' | 'notCalDav' | 'insecure' | 'tooLarge' | 'http';
 
@@ -26,9 +15,7 @@ export type DavFetch = (url: string, init: RequestInit) => Promise<Response>;
 export interface DavClientOptions {
   username: string;
   password: string;
-  /** The network itself; `fetch` unless a test stands in. */
   fetch?: DavFetch;
-  /** Per request; the caller's signal still aborts sooner. */
   timeoutMs?: number;
 }
 
@@ -39,10 +26,6 @@ export interface DiscoveredCalendar {
   color: string;
 }
 
-/**
- * Where discovery led (RFC 6764 §6: a client SHOULD cache the service details that worked and
- * discover again only when they stop working). Listing the calendars again is then one PROPFIND.
- */
 export interface DavHome {
   rootUrl: string;
   principalUrl: string;
@@ -64,7 +47,6 @@ const MAX_REDIRECTS = 5;
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 30_000;
 const TLS_CODES = /CERT|SELF_SIGNED|UNABLE_TO_VERIFY|ERR_TLS|SSL/i;
-/** Statuses whose Response may not carry a body at all. */
 const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
 
 function errorCode(err: unknown): string {
@@ -73,7 +55,6 @@ function errorCode(err: unknown): string {
   return typeof code === 'string' ? code : '';
 }
 
-/** Only https, or plain http to this computer; anything else would send the password in the clear. */
 export function assertSafeUrl(url: string): URL {
   let parsed: URL;
   try {
@@ -110,13 +91,8 @@ function headerRecord(headers: HeadersInit | undefined): Record<string, string> 
   return Object.fromEntries(new Headers(headers).entries());
 }
 
-/**
- * Providers whose CalDAV spans several hosts of their own (iCloud's caldav → pNN-caldav). A
- * suffix rule ("same last two labels") would also join co.uk, com.tw and github.io neighbours.
- */
 const PROVIDER_DOMAINS = ['icloud.com', 'fastmail.com', 'yahoo.com'] as const;
 
-/** The same host, or two hosts of one provider in `PROVIDER_DOMAINS`. */
 export function sameProvider(a: string, b: string): boolean {
   const left = a.toLowerCase();
   const right = b.toLowerCase();
@@ -125,12 +101,6 @@ export function sameProvider(a: string, b: string): boolean {
   return PROVIDER_DOMAINS.some((domain) => under(left, domain) && under(right, domain));
 }
 
-/**
- * The fetch tsdav is handed. A request that asks for `redirect: 'manual'` (tsdav's own
- * /.well-known lookup reads the Location) gets the redirect as is; every other one is followed
- * here, to safe addresses only, with the same method and body (303: GET); the sign-in goes along
- * only while the redirects stay with the same host or provider.
- */
 export function createDavFetch(options: DavClientOptions, signal?: AbortSignal): DavFetch {
   const network: DavFetch = options.fetch ?? ((url, init) => fetch(url, init));
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -140,7 +110,6 @@ export function createDavFetch(options: DavClientOptions, signal?: AbortSignal):
     let target = assertSafeUrl(url).toString();
     let signedIn = true;
     let request: RequestInit = init;
-    // The sign-in is ours to add: one the caller set never goes past a redirect that drops ours.
     const callerHeaders = headerRecord(init.headers);
     delete callerHeaders.authorization;
     for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
@@ -164,7 +133,6 @@ export function createDavFetch(options: DavClientOptions, signal?: AbortSignal):
       if (!manual && response.status >= 300 && response.status < 400 && location) {
         await response.body?.cancel();
         const next = assertSafeUrl(new URL(location, target).toString());
-        // The password follows a redirect to the same host or provider only (caldav.icloud.com → p12-caldav.icloud.com).
         signedIn = signedIn && sameProvider(new URL(target).hostname, next.hostname);
         if (response.status === 303) request = { ...request, method: 'GET', body: undefined };
         target = next.toString();
@@ -174,7 +142,6 @@ export function createDavFetch(options: DavClientOptions, signal?: AbortSignal):
       const copy = new Response(NULL_BODY_STATUSES.has(response.status) ? null : text, {
         status: response.status, statusText: response.statusText, headers: response.headers,
       });
-      // tsdav reports a failed request against `response.url`; a constructed Response has none.
       Object.defineProperty(copy, 'url', { value: target });
       return copy;
     }
@@ -190,7 +157,6 @@ function statusError(status: number, what: string): DavError {
   return new DavError('http', status, `The calendar server answered HTTP ${status} (${what})`);
 }
 
-/** tsdav's own failures are plain Errors; turn the ones discovery meets into kinds the card can name. */
 function discoveryError(err: unknown): unknown {
   if (err instanceof DavError || (err instanceof Error && err.name === 'AbortError')) return err;
   const message = err instanceof Error ? err.message : String(err);
@@ -199,7 +165,6 @@ function discoveryError(err: unknown): unknown {
   return new DavError('notCalDav', 0, `The address is not a CalDAV server (${message.slice(0, 120)})`);
 }
 
-/** Every privilege name granted, from tsdav's parsed `current-user-privilege-set`. */
 function grantedPrivileges(value: unknown): string[] {
   const names: string[] = [];
   const walk = (node: unknown): void => {
@@ -228,7 +193,6 @@ function textOf(value: unknown): string {
   return '';
 }
 
-/** tsdav's parsed `supported-calendar-component-set`: one `comp` or a list of them. */
 function componentNames(compSet: unknown): string[] {
   const items = Array.isArray(compSet) ? compSet : compSet && typeof compSet === 'object' ? [compSet] : [];
   return items
@@ -244,16 +208,10 @@ interface ListedResponse {
   propStats?: unknown[];
 }
 
-/**
- * One listed collection as a calendar, or null for anything else (the home itself, a Reminders
- * list). The href is resolved against the home that listed it: iCloud's home sits on another host
- * (caldav.icloud.com → pNN-caldav.icloud.com), and a bare path belongs on the home's host.
- */
 function calendarOf(response: ListedResponse, homeUrl: string): DiscoveredCalendar | null {
   const props = response.props ?? {};
   if (!response.ok || !response.href || !Object.keys((props.resourcetype as object | undefined) ?? {}).includes('calendar')) return null;
   const components = componentNames((props.supportedCalendarComponentSet as { comp?: unknown } | undefined)?.comp);
-  // A list with no component set holds anything (RFC 4791 §5.2.3); a Reminders list holds VTODO only.
   if (components.length > 0 && !components.includes('VEVENT')) return null;
   const privileges = props.currentUserPrivilegeSet;
   const granted = grantedPrivileges(privileges);
@@ -264,7 +222,6 @@ function calendarOf(response: ListedResponse, homeUrl: string): DiscoveredCalend
   return { url, name: textOf(props.displayname).trim() || segment, writable, color };
 }
 
-/** When a cached home stops answering as one, discovery runs again (RFC 6764 §6); a refused sign-in or a dead network does not. */
 export function homeMoved(err: unknown): boolean {
   if (!(err instanceof DavError)) return false;
   return err.kind === 'notFound' || err.kind === 'notCalDav' || (err.kind === 'http' && err.status < 500);
@@ -282,15 +239,11 @@ function sameCollection(url: string, collection: string): boolean {
 }
 
 export interface DavClient {
-  /** The whole discovery from the server's address: well-known, principal, home, then the list. */
   discover: (server: string, signal?: AbortSignal) => Promise<DiscoveredAccount>;
-  /** The calendars of a home discovery found before: one PROPFIND (Depth: 1). */
   listCalendars: (home: DavHome, signal?: AbortSignal) => Promise<DiscoveredCalendar[]>;
   queryEvents: (collectionUrl: string, start: Date, end: Date, signal?: AbortSignal) => Promise<DavResource[]>;
   getResource: (url: string, signal?: AbortSignal) => Promise<DavResource>;
-  /** PUT a new resource; refuses to overwrite one that exists. */
   createResource: (collectionUrl: string, name: string, ics: string, signal?: AbortSignal) => Promise<{ url: string }>;
-  /** PUT over the resource only if it is still the version read (`etag`). */
   updateResource: (url: string, ics: string, etag: string, signal?: AbortSignal) => Promise<void>;
   deleteResource: (url: string, etag: string, signal?: AbortSignal) => Promise<void>;
 }
@@ -304,11 +257,8 @@ const CALENDAR_PROPS = {
 } as const;
 
 export function createDavClient(options: DavClientOptions): DavClient {
-  // Loaded on first use: the flow step and the connector reach this module, the boot path does not.
   const tsdav = (): Promise<typeof import('tsdav')> => import('tsdav');
 
-  // tsdav's fetchCalendars also sends one supported-report-set PROPFIND per calendar, which Yobi
-  // never reads; the list is this one request.
   async function listCalendars(home: DavHome, signal?: AbortSignal): Promise<DiscoveredCalendar[]> {
     const dav = await tsdav();
     const homeUrl = assertSafeUrl(home.homeUrl).toString();
@@ -318,7 +268,6 @@ export function createDavClient(options: DavClientOptions): DavClient {
     } catch (err) {
       throw discoveryError(err);
     }
-    // A request that failed as a whole comes back as one entry without propstats.
     const whole = responses.find((response) => !response.propStats);
     if (whole) {
       if ((whole.status ?? 0) >= 200 && (whole.status ?? 0) < 300) throw new DavError('notCalDav', whole.status ?? 0, 'The calendar home did not answer with a calendar list');
@@ -352,7 +301,6 @@ export function createDavClient(options: DavClientOptions): DavClient {
     const objects = await dav.fetchCalendarObjects({
       calendar: { url: collectionUrl },
       timeRange: { start: start.toISOString(), end: end.toISOString() },
-      // Every member but the collection: some servers name events without ".ics".
       urlFilter: (url) => !sameCollection(url, collectionUrl),
       fetch: createDavFetch(options, signal) as typeof fetch,
     });

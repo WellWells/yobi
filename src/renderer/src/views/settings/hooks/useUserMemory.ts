@@ -3,7 +3,6 @@ import { userMemoryApi } from '../../../api/electronApi';
 import { useUserMemoryStore } from '../../../store/userMemoryStore';
 import type { MemoryEditFailure, MemoryEditResult, BotSelfChange } from '../../../../../shared/userMemory';
 
-/** Which entry an edit form is open for: an id, `'new'` for the add form, or nothing. */
 export type MemoryFormTarget = string | 'new' | null;
 
 export function useUserMemory() {

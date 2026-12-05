@@ -5,7 +5,6 @@ import type {
   VerificationResult,
 } from '../toolContracts';
 
-/** What each Calendar connector tool does; the server is Yobi's own, so this table is exact. */
 export const CALENDAR_TOOL_RISKS: Readonly<Record<string, ToolRisk>> = {
   calendar_list: 'read',
   calendar_events: 'read',
@@ -42,7 +41,6 @@ function eventFact(row: Record<string, unknown>): Fact {
   };
 }
 
-/** Events the model has seen (read rows, the event it just added), so an event_id can be checked and named. */
 export function extractCalendarFacts(tool: string, text: string): Fact[] {
   const obj = asRecord(parseJsonValue(text));
   if (!obj) return [];
@@ -56,7 +54,6 @@ function eventLabel(ledger: LedgerView, eventId: string): string {
   return [fact.fields.title, fact.fields.start].filter(Boolean).join(' — ') || eventId;
 }
 
-/** "2026-10-29T15:00 → 16:00": what the arguments ask for, as written. */
 function whenOf(args: Args): string {
   const start = str(args.start);
   const end = str(args.end);
@@ -92,12 +89,10 @@ function interpretFor(tool: string) {
   };
 }
 
-/** The day part of a start/end argument, for a read window around the new event. */
 function dayOf(value: string): string {
   return /^\d{4}-\d{2}-\d{2}/.exec(value.trim())?.[0] ?? '';
 }
 
-/** Reads the event's day back and looks for the title, the way the user would check. */
 async function verifyCreated(args: Args, read: ReadCaller): Promise<VerificationResult> {
   const title = str(args.title).trim();
   const from = dayOf(str(args.start));
@@ -158,7 +153,6 @@ function contractFor(tool: string, risk: ToolRisk): ToolContract {
   return {
     risk: () => risk,
     boundary: () => boundaryForRisk(risk),
-    // A moved event is easy to miss afterwards (the old slot just looks free), so a change is asked every time.
     confirm: () => (tool === 'calendar_update_event' ? 'always' : confirmForRisk(risk)),
     interpret: interpretFor(tool),
     extractFacts: (_args, text) => extractCalendarFacts(tool, text),

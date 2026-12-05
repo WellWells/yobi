@@ -65,7 +65,6 @@ function normalizeTokens(raw: unknown): TokenCounts {
   return { input: toCount(obj.input), output: toCount(obj.output) };
 }
 
-/** A store without Downloader counts reads as no downloads. */
 function normalizeDownloads(raw: unknown): Record<string, DownloadCounts> {
   const downloads: Record<string, DownloadCounts> = {};
   for (const [site, entry] of Object.entries(asObject(raw))) {
@@ -83,11 +82,6 @@ function normalizeKeys(raw: unknown): Record<string, KeyMetrics> {
   return keys;
 }
 
-/**
- * Stores written before the run/request split held a bare `{success, failure, timeout}` per
- * domain. Those counts were run-level, so they migrate into `runs` and leave `requests` at
- * zero rather than being double-counted or dropped.
- */
 function normalizeDomain(raw: unknown): DomainMetrics {
   const obj = asObject(raw);
   const legacy = obj.runs === undefined
@@ -117,7 +111,6 @@ function normalizeSince(raw: unknown, daily: Record<string, DailyMetricCounts>):
   return dates[0] ?? '';
 }
 
-/** A legacy store without an `agent` key reads as zero agent runs rather than failing to load. */
 export function normalizeSnapshot(raw: unknown): MetricsSnapshot {
   const obj = asObject(raw);
   const daily: Record<string, DailyMetricCounts> = {};

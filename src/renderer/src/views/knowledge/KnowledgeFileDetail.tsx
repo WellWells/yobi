@@ -20,8 +20,6 @@ import type { KnowledgeRowAnalysis } from './knowledgeFileRows';
 
 const TEXT_STYLE: React.CSSProperties = { whiteSpace: 'pre-wrap', wordBreak: 'break-word', lineHeight: 1.6 };
 
-/** A key fact as the model writes it ("label: value"): the label muted, the value as printed. */
-/** Where reading stopped (or what a summary was written from), said only when it was not the whole file. */
 function CutLine({ cut, summary = false, t }: { cut: KnowledgeCut; summary?: boolean; t: (key: string) => string }): React.ReactElement {
   const { key, vars } = knowledgeCutLabel(cut, summary);
   return (
@@ -50,7 +48,6 @@ interface KnowledgeFileDetailProps {
   onAnalyze: (rels: string[], model: string) => void;
   onClear: (rels: string[]) => void;
   onClose: () => void;
-  /** The panel's width, dragged on its left edge (`knowledgeColumns`, remembered). */
   width: number;
   onResize: (width: number, done: boolean) => void;
   t: (key: string) => string;
@@ -58,12 +55,6 @@ interface KnowledgeFileDetailProps {
 
 type PanelTab = 'preview' | 'guide';
 
-/**
- * The side panel for one file, in two views, as a file manager's preview pane: the read-only preview first — the picture, a PDF's pages, other types' text — and
- * the source guide, as NotebookLM's source view (the content analysis — a summary, key topics, key
- * facts; marked when the file changed after it — then the text extracted from the file or by OCR,
- * which is what a search finds). The user can analyse the file again, clear the summary, or open it.
- */
 export const KnowledgeFileDetailPanel: React.FC<KnowledgeFileDetailProps> = ({
   kbId, file, analysis, onAnalyze, onClear, onClose, width, onResize, t,
 }) => {
@@ -76,7 +67,6 @@ export const KnowledgeFileDetailPanel: React.FC<KnowledgeFileDetailProps> = ({
   const { name } = splitKnowledgePath(file.path);
   const note = useMemo(() => (detail?.ai ? parseKbNote(detail.ai) : null), [detail?.ai]);
 
-  // Read again whenever the file's row changes: a new summary, a re-read after an edit.
   useEffect(() => {
     let live = true;
     void knowledgeApi.fileDetail(kbId, file.path).then((result) => { if (live) setDetail(result); }, () => undefined);
@@ -94,8 +84,6 @@ export const KnowledgeFileDetailPanel: React.FC<KnowledgeFileDetailProps> = ({
 
   return (
     <Stack
-      // A region inside the main landmark (a complementary one may not nest there: axe
-      // landmark-complementary-is-top-level) and an F6 stop (WCAG 2.4.1).
       component="section"
       aria-label={t('a11y.c.fileDetail')}
       data-region="panel"
@@ -105,7 +93,7 @@ export const KnowledgeFileDetailPanel: React.FC<KnowledgeFileDetailProps> = ({
       pos="relative"
       style={{ borderLeft: '1px solid var(--mantine-color-default-border)', flexShrink: 0, overflow: 'hidden' }}
     >
-      {/* The left edge drags the panel's width, as a file manager's preview pane. */}
+      {}
       <Box
         role="separator"
         aria-orientation="vertical"
@@ -206,7 +194,7 @@ export const KnowledgeFileDetailPanel: React.FC<KnowledgeFileDetailProps> = ({
               {modelLabel && detail.ai && (
                 <Text fz="var(--font-size-xs)" c="var(--text-muted)">{fillTemplate(t('kb.page.guideBy'), { model: modelLabel })}</Text>
               )}
-              {/* Only when it happened: a summary of the first pages must not read as one of the whole file. */}
+              {}
               {detail.ai && detail.aiCut && <CutLine cut={detail.aiCut} summary t={t} />}
             </Stack>
 

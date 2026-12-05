@@ -57,7 +57,6 @@ function parseRequest(raw: unknown): PromptAuthorRequest | null {
   };
 }
 
-/** undefined when absent; null when malformed. */
 function parseVariables(raw: unknown): PromptDraftVariable[] | undefined | null {
   if (raw === undefined) return undefined;
   if (!Array.isArray(raw) || raw.length > MAX_VARIABLES) return null;
@@ -150,7 +149,6 @@ function buildTemplatePrompt(request: PromptAuthorRequest & { kind: TemplateKind
 export async function handlePromptAuthorGenerate(raw: unknown): Promise<PromptAuthorResult> {
   const request = parseRequest(raw);
   if (!request) return failure('invalid');
-  // The same id while it still runs is a repeated click, not an empty request.
   if (running.has(request.id)) return failure('busy');
   if (request.instructions.length > MAX_INSTRUCTIONS || request.currentPrompt.length > MAX_TEMPLATE) return failure('tooLong');
   const targetUrl = request.targetUrl || config.targetUrl;

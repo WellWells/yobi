@@ -50,7 +50,6 @@ export function mimeTypeForName(name: string): string {
 }
 
 // SECURITY: the result is joined onto the stash directory, so it must stay a leaf name —
-// no separators, no traversal, no control characters, no reserved punctuation, never empty.
 export function sanitizeStashName(raw: string, mimeType: string): string {
   const leaf = (raw ?? '').split(/[\\/]/).pop() ?? '';
   const cleaned = leaf
@@ -147,18 +146,11 @@ export function thumbnail(filePath: string, mimeType: string): string | undefine
   }
 }
 
-// macOS carries a copied file as its own pasteboard type, which has no MIME spelling and
-// so arrives through the raw-format escape hatch. It holds the same file:// URL.
 const FILE_URL_TYPES = [
   'text/uri-list',
   'electron application/osclipboard;format="public.file-url"',
 ];
 
-/**
- * Every file and folder a file manager copied, in the order it listed them. One copy of several
- * files is a single uri-list on Windows; the macOS fallback type holds one URL per item, so the
- * items are walked and the same path met twice is kept once.
- */
 export async function clipboardFilePaths(): Promise<string[]> {
   const paths: string[] = [];
   for (const item of await readClipboardItems()) {
@@ -179,12 +171,6 @@ async function clipboardFilePath(): Promise<string> {
   return (await clipboardFilePaths())[0] ?? '';
 }
 
-/**
- * The message box's paste-the-path key. A copied file comes back as its path for the box to
- * insert; anything else is pasted here the ordinary way, because the page cannot start a paste
- * itself and nothing on macOS binds that key to one (the Edit menu pastes on Cmd+V and
- * Cmd+Option+Shift+V).
- */
 export async function copiedPathsOrPaste(
   sender: Pick<Electron.WebContents, 'isDestroyed' | 'paste'>,
 ): Promise<string[]> {
@@ -193,8 +179,6 @@ export async function copiedPathsOrPaste(
   return paths;
 }
 
-// A copied file arrives as a percent-encoded file:// URL, which keeps non-ASCII names intact.
-// Anything that is not a file:// URL (a link copied from a browser) is ignored.
 export function filePathsFromUriList(text: string): string[] {
   const paths: string[] = [];
   for (const line of text.split(/\r?\n/)) {

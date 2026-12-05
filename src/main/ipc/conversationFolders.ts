@@ -12,11 +12,6 @@ import { sendToRenderer } from '../helpers';
 import { broadcastTrashChanged } from './conversationTrash';
 import { cancelConversationTranslationFor } from './translate';
 
-/*
- * Folders are addressed by name only — never a path from the renderer — and main finds the folder
- * in outputs itself. Every change broadcasts the folder list, so an empty folder shows too.
- */
-
 export async function broadcastFolderList(): Promise<void> {
   sendToRenderer(IPC.FOLDER_LIST_CHANGED, await listConversationFolders());
 }

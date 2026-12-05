@@ -19,7 +19,7 @@ export const ActivityCard: React.FC<Props> = ({ stats, scope, t, onInspectFailur
   const failed = stats.runs.failure + stats.runs.timeout;
   return (
     <SectionCard>
-      {/* Titled like every other card on the page, so the first figure is not the one unnamed number. */}
+      {}
       <Group gap={7} align="center" mb={10} wrap="nowrap">
         <SectionTitle icon={<Activity size={15} />} label={t('settings.stats.runs.title')} mb={0} />
         <HelpDot hint={t('settings.stats.runs.hint')} />

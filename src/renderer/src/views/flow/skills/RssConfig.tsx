@@ -18,7 +18,6 @@ import type { FlowVariable } from '../../../../../shared/types';
 
 const WHOLE_SETTING = new RegExp(`^\\{\\{\\s*${FLOW_VAR_PREFIX}\\.([^}\\s]+)\\s*\\}\\}$`);
 
-/** The flow setting an address that is exactly `{{var.key}}` names, by its label. */
 export function feedSettingName(address: string, variables: readonly FlowVariable[] | undefined): string | null {
   const key = WHOLE_SETTING.exec(address.trim())?.[1];
   if (!key) return null;
@@ -30,7 +29,6 @@ export const RssConfig: React.FC<SkillConfigProps> = ({ step, onChange, t, flowV
   const address = url.trim();
   const [boxRef, onScreen] = useSeenOnScreen();
   const [hasRecord, clearRecord] = useSeenRecord(step.id, rssApi);
-  // The address the card opened with: another one starts the record over on the next run.
   const [openedWith] = useState(address);
   const [touched, setTouched] = useState(false);
   const setting = feedSettingName(address, flowVariables);

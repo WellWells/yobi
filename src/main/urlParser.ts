@@ -120,13 +120,10 @@ export async function fetchAndParse(url: string, options?: FetchAndParseOptions)
   }
 
   const parsed = options?.bodyText ? bodyTextOf(html, url) : parseHtml(html, url);
-  // A wall's text is not the page: the reader skips it (`net/verificationWall.ts`).
   if (isVerificationWall(html, parsed.cleanedText.length)) throw new VerificationWallError(url);
   return parsed;
 }
 
-// `url` is the address the page was served from (after redirects), so callers can
-// resolve the page's relative links against the right document.
 function rawHtmlOf({ html, finalUrl }: PageLoadResult, requestedUrl: string, maxChars?: number): UrlParseResult {
   const served = finalUrl || requestedUrl;
   const limit = maxChars ?? MAX_CONTENT_CHARS;
@@ -221,11 +218,6 @@ function bodyTextOf(html: string, sourceUrl: string): UrlParseResult {
 
 export interface ParseHtmlOptions {
   blockBreaks?: boolean;
-  /**
-   * A thread: its replies are content, so the text comes from `<main>` or the body, never the
-   * first `<article>` — on forums that mark each post up as one (Discourse, XenForo) that is the
-   * opening post alone.
-   */
   discussion?: boolean;
 }
 
@@ -256,8 +248,6 @@ export function parseHtml(html: string, sourceUrl: string, options?: ParseHtmlOp
   const contentEl = $(options?.discussion ? '[role="main"], main' : 'article, [role="main"], main').first();
   const rawText = (contentEl.length ? contentEl : $('body')).text();
 
-  // Indented markup leaves lines holding one space; left in, they kept `\n{3,}` from collapsing
-  // and a long thread would spend hundreds of its characters on blank lines.
   const cleanedText = rawText
     .replace(/[ \t]+/g, ' ')
     .replace(/ ?\n ?/g, '\n')
@@ -280,22 +270,11 @@ export function parseHtml(html: string, sourceUrl: string, options?: ParseHtmlOp
 interface UrlPromptContext {
   langData: Record<string, string>;
   youtubePrompt: string;
-  /** Where the prompt will be sent; fetched content is fitted to this model's input limit. */
   targetUrl: string;
-  /** A provider explicitly named for this request wins over link analysis settings. */
   preserveTarget?: boolean;
   onLog: (msg: string) => void;
-  /**
-   * Reads an Agoda hotel link's reviews (alone or with a question) instead of its page. Desktop
-   * chat and the hotkey only: a bot or /agent run leaves it off and gets today's page read.
-   */
   hotelReviews?: boolean;
-  /** A run's Stop, for the page read: it can take half a minute. */
   signal?: AbortSignal;
-  /**
-   * The caller sends a picture with the prompt (its model takes one more): a link that is a
-   * picture comes back as `picture`, the caller's file to send and then delete.
-   */
   pictures?: boolean;
 }
 
@@ -304,26 +283,16 @@ export interface ResolvedPrompt {
   forceProviderUrl?: string;
   title?: string;
   displayPrompt?: string;
-  /** The Maps place the prompt carries reviews of. */
   map?: MapPlaceRef;
-  /** A bare Maps link's place photos (no size suffix), downloaded by `startPlacePhotos` while the model answers. */
   placePhotos?: string[];
-  /** The picture a picture link was, saved in the bots' scratch folder for the prompt to carry. */
   picture?: string;
 }
 
-/**
- * Whether the provider `resolveUrlPrompt` chose is the only one that can take this prompt: a video
- * without captions needs Gemini to watch it. A Maps analysis model is a preference, so a send that
- * gets no answer there may still move on to another provider like any other.
- */
 export function pinsProvider(resolved: ResolvedPrompt): boolean {
   return Boolean(resolved.forceProviderUrl) && !resolved.map;
 }
 
 export async function resolveUrlPrompt(text: string, ctx: UrlPromptContext): Promise<ResolvedPrompt> {
-  // Maps switched off in Settings: its link is any other link, fetched as a page, and a question
-  // around it is just words. Every caller (chat, hotkey, agent, bots) comes through here.
   const maps = mapsLinksRecognized();
   if (!isSingleUrl(text)) {
     const asked = maps ? splitMapsQuestion(text) : null;
@@ -357,14 +326,11 @@ export async function resolveUrlPrompt(text: string, ctx: UrlPromptContext): Pro
   try {
     const parsed = await readLinkedPage(text.trim(), ctx.signal) ?? await fetchAndParse(text);
     const promptTemplate = ctx.langData['urlParser.prompt'] ?? '';
-    // Only a truncated page carries the "say it is incomplete" request. Asking the model to judge
-    // truncation on every page made it add "no truncation found" notes to complete summaries.
     const truncatedLabel = ctx.langData['urlParser.truncated']
       ?? '(The page was too long and the rest was not sent. End the summary with a note that it is incomplete.)';
     const prompt = buildUrlAnalysisPrompt(parsed, promptTemplate, truncatedLabel);
     const logDone = fillTemplate(ctx.langData['urlParser.log.done'] ?? '🔗 Fetched {{chars}} chars — wrapping analysis prompt...', { chars: String(parsed.cleanedText.length) });
     ctx.onLog(logDone);
-    // The record shows the link as typed; the summary template and page text go to the model only.
     return { prompt, displayPrompt: text.trim() };
   } catch (err) {
     if (ctx.signal?.aborted) throw err;
@@ -375,14 +341,12 @@ export async function resolveUrlPrompt(text: string, ctx: UrlPromptContext): Pro
   }
 }
 
-/** The picture a link names, for the model to see; null to read the link as a page. Loaded on the first picture link. */
 async function resolvePictureLink(link: string, ctx: UrlPromptContext): Promise<ResolvedPrompt | null> {
   const { buildPictureLinkPrompt, fetchLinkedPicture } = await import('./pageRead/linkedPicture');
   const picture = await fetchLinkedPicture(link, ctx.signal, ctx.onLog);
   return picture ? { prompt: buildPictureLinkPrompt(link, config.locale), displayPrompt: link, picture } : null;
 }
 
-/** The text alone, or null to read the page the usual way. Loaded on the first pasted link. */
 async function readLinkedPage(link: string, signal?: AbortSignal): Promise<UrlParseResult | null> {
   return (await import('./pageRead/pageUrlPrompt')).pagePromptFor(link, signal);
 }

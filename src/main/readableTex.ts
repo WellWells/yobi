@@ -1,12 +1,3 @@
-/**
- * A formula as plain Unicode text, for a message that cannot typeset math (Telegram, LINE).
- *
- * A model's everyday arithmetic — `60.97 \times 11.3 = 688.96 \text{ 元}` — read as raw TeX in a
- * chat bubble. This covers what such answers write: operators and relations, Greek letters,
- * `\frac`, `\sqrt`, `\text{…}`, function names and scripts. Anything else (a matrix, `\\`, `&`,
- * an accent, a command not listed here) gives null, and the caller sends the TeX as written.
- */
-
 const SYMBOLS: Readonly<Record<string, string>> = {
   times: '×', cdot: '·', div: '÷', pm: '±', mp: '∓', ast: '∗', star: '⋆', circ: '∘', bullet: '•',
   approx: '≈', neq: '≠', ne: '≠', le: '≤', leq: '≤', ge: '≥', geq: '≥', ll: '≪', gg: '≫',
@@ -28,19 +19,15 @@ const SYMBOLS: Readonly<Record<string, string>> = {
   Pi: 'Π', Sigma: 'Σ', Upsilon: 'Υ', Phi: 'Φ', Psi: 'Ψ', Omega: 'Ω',
 };
 
-/** `\sin x` reads as `sin x`. */
 const FUNCTION_NAMES = new Set([
   'sin', 'cos', 'tan', 'cot', 'sec', 'csc', 'arcsin', 'arccos', 'arctan', 'sinh', 'cosh', 'tanh',
   'log', 'ln', 'lg', 'exp', 'lim', 'max', 'min', 'sup', 'inf', 'det', 'gcd', 'deg', 'mod', 'bmod',
 ]);
 
-/** Read as math inside. */
 const WRAPPERS = new Set(['mathrm', 'mathbf', 'mathit', 'mathsf', 'boldsymbol', 'operatorname', 'boxed']);
-/** Read as words inside. */
 const TEXT_WRAPPERS = new Set(['text', 'textrm', 'textbf', 'textit', 'mbox']);
 const FRACTIONS = new Set(['frac', 'dfrac', 'tfrac']);
 
-/** One-character commands. `\\` (a new row) is not here: it means layout this cannot show. */
 const ESCAPES: Readonly<Record<string, string>> = {
   ',': ' ', ';': ' ', ':': ' ', '>': ' ', ' ': ' ', '!': '',
   '{': '{', '}': '}', '%': '%', '$': '$', '#': '#', '&': '&', '_': '_', '|': '‖',
@@ -61,26 +48,18 @@ const SUBSCRIPT: Readonly<Record<string, string>> = {
   r: 'ᵣ', s: 'ₛ', t: 'ₜ', u: 'ᵤ', v: 'ᵥ', x: 'ₓ',
 };
 
-/** Roots Unicode has a sign for. */
 const ROOTS: Readonly<Record<string, string>> = { 2: '√', 3: '∛', 4: '∜' };
 
 interface Reader {
   src: string;
   at: number;
-  /** The atom just read must not run into a word before it (`2\frac12`, `n\log n`). */
   lead: boolean;
-  /** …nor into a word, bracket or root after it (`\frac{1}{2}mv^2`, `\sqrt{2}x`). */
   trail: boolean;
 }
 
-/** What a word written right before a fraction or operator would merge with. */
 const WORD_END = /[\p{L}\p{N}.′°)]$/u;
 const WORD_START = /^[\p{L}\p{N}.]/u;
 const ONE_TERM = /^(?:[\p{L}\p{N}.′°]+|∞)$/u;
-/**
- * What would read as part of a fraction's denominator or a root's radicand. A period only when a
- * digit follows (`.5`): one closing the sentence (`= \frac{a}{b}.`) stays on the formula.
- */
 const OPERAND_FOLLOWER = /^(?:[\p{L}\p{N}([√∛∜]|\.\d)/u;
 
 export function readableTex(tex: string): string | null {
@@ -89,7 +68,6 @@ export function readableTex(tex: string): string | null {
     const text = readSequence(reader, null).replace(/\s+/g, ' ').trim();
     return text || null;
   } catch {
-    // Unreadable, or nested deeper than the stack: either way the TeX goes out as written.
     return null;
   }
 }
@@ -98,27 +76,12 @@ function giveUp(): never {
   throw new Error('unreadable TeX');
 }
 
-/**
- * Atoms up to `closer` (consumed), or to the end when `closer` is null. A space goes between a
- * fraction, root or operator and a neighbour it would otherwise read as part of: TeX sets them
- * apart without the source writing a space. The sequence's own `lead`/`trail` are those of its
- * first and last atoms, so `{\frac12}m` is kept apart as well.
- *
- * A script is TeX's script on the whole atom before it, so that atom is bracketed first when it
- * is more than one term: a fraction or root (`\frac{a}{b}^2` is `(a/b)²`, not `a/b²`), or a
- * braced group (`{\frac{a}{b}}^2`, `{x+y}^2`). Spaces between the two are skipped, as TeX skips
- * them. An empty group is TeX's empty base, not nothing: `a = {}^{14}C` is a prescript on C, so a
- * script after it neither brackets nor joins the atom before it, and a fraction or root before it
- * stays apart (`\frac{a}{b}{}^2` is `a/b ²`, not `a/b²`).
- */
 function readSequence(reader: Reader, closer: '}' | ']' | null): string {
   let out = '';
   let lead: boolean | null = null;
   let trail = false;
-  /** Where the last atom that is not blank starts in `out`, and what opened it. */
   let last = -1;
   let lastOpener = '';
-  /** Where an empty group (`{}`) ends in `out` while no atom has followed it yet, else -1. */
   let emptyBase = -1;
   while (reader.at < reader.src.length) {
     if (reader.src[reader.at] === closer) {
@@ -159,7 +122,6 @@ function readSequence(reader: Reader, closer: '}' | ']' | null): string {
   return closer === null ? endSequence(reader, out, lead, trail) : giveUp();
 }
 
-/** One term, or already bracketed as a whole: a script on it needs no brackets of its own. */
 function isOneTerm(text: string): boolean {
   if (ONE_TERM.test(text)) return true;
   if (!text.startsWith('(') || !text.endsWith(')')) return false;
@@ -205,7 +167,6 @@ function readAtom(reader: Reader): string {
   }
 }
 
-/** A command's argument: a `{…}` group, a command, or one character. Never empty. */
 function readArgument(reader: Reader): string {
   skipSpaces(reader);
   if (reader.at >= reader.src.length) giveUp();
@@ -224,7 +185,6 @@ function readCommand(reader: Reader): string {
   if (FUNCTION_NAMES.has(name)) return name === 'bmod' ? ' mod ' : operator(reader, name);
   if (WRAPPERS.has(name)) {
     skipSpaces(reader);
-    // `\operatorname*` only moves the limits; a star after any other wrapper is not the argument.
     if (reader.src[reader.at] === '*') {
       if (name !== 'operatorname') giveUp();
       reader.at += 1;
@@ -241,7 +201,6 @@ function readCommand(reader: Reader): string {
   if (name === 'sqrt') return readRoot(reader);
   if (name === 'left' || name === 'right') {
     skipSpaces(reader);
-    // `\left.` is an invisible delimiter; any other is read as the next atom.
     if (reader.src[reader.at] === '.') reader.at += 1;
     return '';
   }
@@ -256,18 +215,12 @@ function readRoot(reader: Reader): string {
     degree = readSequence(reader, ']').trim();
   }
   const sign = lookup(ROOTS, degree) ?? giveUp();
-  // A sign covers only what is bracketed after it: `√2x` reads as √2·x, so `\sqrt{2x}` is `√(2x)`.
   const radicand = readArgument(reader);
   return operand(reader, `${sign}${/^(?:\d+(?:\.\d+)?|\p{L})$/u.test(radicand) ? radicand : `(${radicand})`}`);
 }
 
 const LIMITS = /\\(?:no)?limits(?![a-zA-Z])/y;
 
-/**
- * A function or operator name with the scripts written on it (`\log_2`, `\sin^2`, `\lim\limits_x`),
- * then a space before an argument that would otherwise run into it: `\log_2{n}` is `log₂ n`,
- * `\operatorname{sgn}{x}` is `sgn x`, while `\sin(x)` stays together.
- */
 function operator(reader: Reader, name: string): string {
   let text = name;
   for (;;) {
@@ -288,25 +241,18 @@ function operator(reader: Reader, name: string): string {
   return /[\\{\p{L}\p{N}]/u.test(reader.src[reader.at] ?? '') ? `${text} ` : text;
 }
 
-/**
- * A fraction or root takes exactly its own arguments: `readSequence` keeps what comes next apart
- * (`\frac{1}{2}mv^2` is `1/2 mv²`, not `1/2mv²`) and brackets it under a script written after it
- * (`\frac{a}{b}^2` is `(a/b)²`, not `a/b²`).
- */
 function operand(reader: Reader, text: string): string {
   reader.lead = true;
   reader.trail = true;
   return text;
 }
 
-/** An atom nothing needs to be kept apart from. */
 function plain(reader: Reader, text: string): string {
   reader.lead = false;
   reader.trail = false;
   return text;
 }
 
-/** `\text{…}`'s words, which are not math: only TeX's escaped specials are undone. */
 function readWords(reader: Reader): string {
   skipSpaces(reader);
   if (reader.src[reader.at] !== '{') return giveUp();
@@ -317,7 +263,6 @@ function readWords(reader: Reader): string {
   return /[\\{$]/.test(words) ? giveUp() : words;
 }
 
-/** Unicode scripts where every character has one, else `^(…)` as plain text writes it. */
 function script(text: string, table: Readonly<Record<string, string>>, mark: '^' | '_'): string {
   if (mark === '^' && text === SYMBOLS.circ) return '°';
   const compact = text.replace(/\s+/g, '');
@@ -326,12 +271,10 @@ function script(text: string, table: Readonly<Record<string, string>>, mark: '^'
   return chars.length === 1 ? `${mark}${compact}` : `${mark}(${text})`;
 }
 
-/** A fraction's operand, in parentheses unless it is one term. */
 function group(text: string): string {
   return ONE_TERM.test(text) ? text : `(${text})`;
 }
 
-/** Own keys only: `\constructor` must not find `Object.prototype.constructor`. */
 function lookup(table: Readonly<Record<string, string>>, key: string): string | undefined {
   return Object.hasOwn(table, key) ? table[key] : undefined;
 }

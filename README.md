@@ -32,8 +32,8 @@ Flows run on your computer; AI answers usually come from an external service. **
 
 - **Chat and writing**: switch providers and models, rewrite a selected passage, translate an answer or a whole conversation, and export Markdown, PDF or images.
 - **Agent**: describe a task and let AI search, read data and call tools, including skills you install. See [Security & Privacy](#security--privacy) for what needs approval.
-- **Flows**: 64 kinds of step, chained with `{{variables}}`. Add steps from a menu, or describe the task and let AI build a flow you can edit.
-- **Connectors**: use LINE on this PC (Windows), Thunderbird, mail, calendars, Notion, GitHub and other MCP services.
+- **Flows**: 65 kinds of step, chained with `{{variables}}`. Add steps from a menu, or describe the task and let AI build a flow you can edit.
+- **Connectors**: LINE (Windows, several accounts), Thunderbird, mail, calendars, Notion, GitHub and other MCP services.
 - **Links and media**: read articles and posts, analyze comments or Google Maps reviews, download supported videos, MP3s and subtitles, or ask Gemini or ChatGPT to make pictures.
 - **Taiwan services**: PTT, TRA, THSR, seven metro systems and uniform invoice prize checking.
 - **Interface languages**: English, 繁體中文 and 简体中文, plus [language packs](language/README.md).
@@ -123,6 +123,8 @@ There are 37 templates to start from, run on a schedule, by a hotkey on selected
 
 Flows are plain `.json` files. An export leaves out your variable values and bot account IDs; an import shows what the flow will access first.
 
+Search finds text anywhere in a flow, step settings included, and opens the flow at the matching field.
+
 Edits take effect when you save. Enabled flows run on their triggers, and version history lets you inspect and restore earlier versions. **A configured flow does not ask again before each action**: review sending, file changes, deletion and system commands before enabling it. Connector steps triggered by a bot may read data but cannot change remote data.
 
 ---
@@ -131,7 +133,7 @@ Edits take effect when you save. Enabled flows run on their triggers, and versio
 
 **On this PC:**
 
-- **LINE** (Windows) — list chats, search messages and read conversations from the running LINE desktop app, and send as you, asking first every time. It marks nothing as read. Flows use the **LINE Messages** step.
+- **LINE** (Windows) — use the running LINE desktop app, or sign in to one or more accounts in **Settings → Connectors → LINE**; the desktop app can be turned off there. The agent picks the account you mean, lists chats, searches and reads conversations, works with group notes, albums and polls, and sends as you, asking first every time. It marks nothing as read. Flows use **Read LINE messages** and **Send LINE message**, each set to an account.
 - **Thunderbird** — search, read, write, reply, forward and file mail, plus calendar, tasks and contacts. Needs the Thunderbird MCP add-on (linked in **Settings → Connectors**). Flows send mail with the **Send Email** step.
 
 **Mail.** Add mailboxes in **Settings → Connectors → Mail**: Gmail, Yahoo or iCloud with an app password, Outlook, Hotmail or Microsoft 365 with **Sign in with Microsoft**, or any IMAP/SMTP server. The agent searches all of them and can read, save attachments, draft, reply, send, file and trash mail; sending and trashing ask every time. Flows use **Read new mail** and **Send Email**.
@@ -140,7 +142,7 @@ Edits take effect when you save. Enabled flows run on their triggers, and versio
 
 **Free Translate.** On by default. The agent can use Microsoft to translate text and subtitle files without a translation API key. Supported formats are SRT, VTT, SBV, ASS, SSA and LRC; subtitles keep their timing and are saved as a new file. Provide a file path on this computer: attaching a file does not pass it directly to this tool. Content goes to Microsoft, and translation does not consider surrounding lines, so treat it as a draft. The agent itself still uses your selected model's quota.
 
-**Page Reader.** On by default. Give the agent a link and it reads the text itself, without the menus and related stories: news, blogs, documentation, forums and posts on sites like Reddit, X and LinkedIn. Paste a link in chat or send it to a bot; a Google News link is followed to the article. Send a bot a link alone and a complete page comes straight back as its main text, with no model involved and an Analyze button under it; a link with words around it, or a page that reads incomplete, goes to the agent. Public pages only: what needs a sign-in stays shut, and subscriber articles give only their public opening.
+**Page Reader.** On by default. Give the agent a link and it reads the text itself, without the menus and related stories: news, blogs, documentation, forums and posts on sites like Reddit, X and LinkedIn. WordPress and Blogger posts come with their pictures and comments. Paste a link in chat or send it to a bot; a Google News link is followed to the article. Send a bot a link alone and a complete page comes straight back as its main text, with no model involved and an Analyze button under it; a link with words around it, or a page that reads incomplete, goes to the agent. Public pages only: what needs a sign-in stays shut, and subscriber articles give only their public opening.
 
 **X (Twitter).** Search posts, see trends, read an account's latest posts and the replies to a post. Turn it on and sign in under **Settings → Connectors**; search and trends need the sign-in. Mention X or Twitter in a message and the agent looks there. Flows use **X Accounts**, **X Post & Replies** and **X Trends**. Signed out, you get each account's newest few posts and top replies, and no trends.
 
@@ -208,8 +210,8 @@ Export skills as `.zip` files. A shared format does not make every skill work un
 
 Paste a supported link to show its content or download menu; add a question to send it to the agent. Turn automatic recognition on or off per site in **Settings → Links & downloads**. Defaults depend on interface language and region.
 
-- **Posts**: X, Threads, Instagram, Facebook, TikTok, Reddit, Weibo, Truth Social, Bluesky, Mastodon, LinkedIn, Pinterest, Tumblr, Zhihu, Douban, 9GAG, 500px, Snapchat Spotlight, Odysee and OK.ru, plus PTT and Dcard for Taiwan users. Read text, get available media and analyze retrieved comments. Comments may be a sample; stories have no comment analysis.
-- **Video and audio**: YouTube, bilibili, Vimeo, SoundCloud and unencrypted `.m3u8` streams. Qualities, MP3, subtitles and analysis depend on the site and the individual item. SoundCloud is audio-focused. Downloads handle one item at a time; whole playlists and live streams are unsupported.
+- **Posts**: X, Threads, Instagram, Facebook, TikTok, Reddit, Weibo, Truth Social, Bluesky, Mastodon, LinkedIn, Pinterest, Tumblr, Zhihu, Douban, 9GAG, 500px, Snapchat Spotlight, Odysee, OK.ru, Matters and HackMD, plus PTT, Dcard, PIXNET, vocus, udn blog, WalkerLand, 巴哈姆特小屋, iT 邦幫忙 and iFoodie for Taiwan users. Read text, get available media and analyze retrieved comments. Comments may be a sample; stories have no comment analysis.
+- **Video and audio**: YouTube, bilibili, Vimeo, SoundCloud and unencrypted `.m3u8` streams. Qualities, MP3, subtitles and analysis depend on the site and the individual item; a bilibili video without readable subtitles is analyzed from its comments and danmaku. SoundCloud is audio-focused. Downloads handle one item at a time; whole playlists and live streams are unsupported.
 - **Place reviews**: paste a Google Maps link for review analysis, or ask the agent to read Agoda hotel reviews. Results cover only the reviews it can retrieve.
 - **Pictures**: describe what to draw, optionally naming Gemini or ChatGPT; Gemini is the default. The agent can also ask a web provider to draw from information it found. BYOK does not generate pictures directly: an available web service and its quota are still needed.
 
@@ -287,7 +289,7 @@ Connect a Telegram, LINE, Discord or Slack bot to use your AI and flows from you
 2. In **Settings → Bot Integrations**, turn on **Enable Telegram Bot**, paste the token into **Bot Token** and click **Save token**.
 3. Click **Generate Code** and send `/start <code>` to your bot, or click **Open Telegram**.
 
-**LINE PC (Windows):** use your own LINE account, without an official account or webhook. Enable local LINE in **Settings → Connectors**, then enable LINE PC in **Bot Integrations**. LINE desktop must be running and signed in. Start a group message, or a message you send in a direct chat, with "Yobi", such as "Yobi will it rain tomorrow?" Replies come from your account, prefixed `[Yobi]`. Other group members need your permission to start using it; the other person's direct messages do not trigger it. Pictures, videos and files can be sent back.
+**LINE PC (Windows):** use your own LINE account, without an official account or webhook. Enable LINE in **Settings → Connectors**, then enable LINE PC in **Bot Integrations** for each account that should answer: LINE desktop (running and signed in) or an account signed in to Yobi. Start a group message, or a message you send in a direct chat, with "Yobi", such as "Yobi will it rain tomorrow?" Replies come from the account that got the message, prefixed `[Yobi]`. Other group members need your permission to start using it; the other person's direct messages do not trigger it. Pictures, videos and files can be sent back.
 
 **LINE official account:** create a Messaging API channel in the LINE Developers Console, paste its **Channel access token** and **Channel secret** into the LINE card, and open a tunnel to Yobi's local webhook (the card shows the `cloudflared` command). To pair, click **Generate pairing code** and send the person the link. This mode cannot upload local files directly, so a download may stay on the computer.
 

@@ -14,11 +14,6 @@ type Kind = 'read' | 'draft' | 'compose' | 'dialog' | 'mutate' | 'destroy';
 
 const COMPOSING_TOOLS = new Set(['saveDraft', 'sendMail', 'replyToMessage', 'forwardMessage']);
 
-/**
- * Every tool the pinned add-on lists, by what it does. `tools/list` strips the add-on's own `crud`
- * field, so this table is the only place the difference between opening a window and sending mail
- * is written down.
- */
 export const THUNDERBIRD_TOOL_KINDS: Readonly<Record<string, Kind>> = {
   listAccounts: 'read', listFolders: 'read', searchMessages: 'read', getMessage: 'read', getMessages: 'read',
   getRecentMessages: 'read', listCalendars: 'read', listEvents: 'read', listTasks: 'read', listCategories: 'read',
@@ -33,10 +28,6 @@ export const THUNDERBIRD_TOOL_KINDS: Readonly<Record<string, Kind>> = {
   deleteEvent: 'destroy', deleteContact: 'destroy', deleteFilter: 'destroy',
 };
 
-/**
- * Translated names for the result line of each tool that can change something; `tools/list` strips
- * the add-on's own titles. Reads never get a result line.
- */
 export const THUNDERBIRD_TOOL_TITLES: Readonly<Record<string, string>> = {
   saveDraft: 'agent.tool.thunderbird.saveDraft',
   sendMail: 'agent.tool.thunderbird.sendMail',
@@ -75,14 +66,9 @@ export const THUNDERBIRD_NOTES = [
 const OVERLAP_CHARS = 80;
 const VERIFY_SKEW_MS = 120_000;
 
-/**
- * Waits before looking a just-saved message up again: Thunderbird's search can miss an IMAP draft
- * right after it is saved. Only a miss pays these delays.
- */
 const VERIFY_RETRY_DELAYS_MS: readonly number[] = [2_000, 4_000];
 let retryDelays = VERIFY_RETRY_DELAYS_MS;
 
-/** Overrides the verify retry delays; the defaults add six seconds to every not-found case. */
 export function setVerifyRetryDelays(delays: readonly number[] = VERIFY_RETRY_DELAYS_MS): void {
   retryDelays = delays;
 }
@@ -116,7 +102,6 @@ const BOUNDARY: Record<ToolRisk, ActionBoundary | null> = {
   read: null, reversible: 'draft', mutating: 'modify', external: 'send', destructive: 'delete',
 };
 
-/** A window the user reviews needs no dialog of its own: the window IS the review. */
 function confirmOf(risk: ToolRisk): ConfirmPolicy {
   if (risk === 'read' || risk === 'reversible') return 'never';
   return risk === 'mutating' ? 'ask' : 'always';
@@ -168,11 +153,6 @@ function newest(facts: readonly Fact[]): Fact[] {
   return [...facts].sort((a, b) => (Date.parse(b.fields.date ?? '') || 0) - (Date.parse(a.fields.date ?? '') || 0));
 }
 
-/**
- * A reply target the user did not point at is a guess, however plausible. Allowed without a question
- * when the user's words name it, or when it is the only message the model has seen that is not the
- * user's own — and a newer message in the same thread is surfaced rather than silently skipped.
- */
 function checkAmbiguity(chosen: Fact, ledger: LedgerView, reasons: GateReason[]): void {
   const candidates = ledger.facts(TB_MESSAGE).filter((fact) => fact === chosen || !isOwnAuthor(ledger, fact.fields.author ?? ''));
   const matched = candidates.filter((fact) => mentionedByUser(ledger, fact));
@@ -366,11 +346,6 @@ function actingIdentity(tool: string, args: Args, ledger: LedgerView): MailIdent
   return all.length === 1 ? all[0] : undefined;
 }
 
-/**
- * Looks the saved message up by subject instead of trusting "Draft saved". Searching across folders
- * rather than one Drafts path is what lets it also answer "where did the earlier one go" when the
- * earlier call never said which account it used.
- */
 async function verifyStored(tool: string, args: Args, at: string, ledger: LedgerView, read: ReadCaller): Promise<VerificationResult> {
   const drafts = tool === 'saveDraft';
   const original = targetFact(ledger, args);
@@ -398,7 +373,6 @@ async function verifyStored(tool: string, args: Args, at: string, ledger: Ledger
   const where = drafts ? 'Drafts' : 'Sent';
   if (!match) {
     const account = expected ? identityLabel(expected) : '';
-    // No acting account known: the user's line gets its own wording rather than our English "any account".
     const key = drafts
       ? (account ? 'agent.outcome.draftNotFound' : 'agent.outcome.draftNotFoundAnyAccount')
       : (account ? 'agent.outcome.sentNotFound' : 'agent.outcome.sentNotFoundAnyAccount');
@@ -409,8 +383,6 @@ async function verifyStored(tool: string, args: Args, at: string, ledger: Ledger
     };
   }
   const locations = [str(match.folderPath), ...(Array.isArray(match.dupLocations) ? match.dupLocations.map(str) : [])].filter(Boolean);
-  // Which copy to name goes by the folder's type as the add-on reports it, never by its name: a
-  // Drafts folder is "草稿", "Entwürfe" or "下書き" depending on the mail server's language.
   const wanted = drafts ? 'drafts' : 'sent';
   const folder = locations.find((path) => ledger.fact(TB_FOLDER, path)?.fields.type === wanted) ?? locations[0] ?? '';
   const folderName = decodeURIComponent(folder.split('/').pop() ?? folder);
@@ -459,8 +431,6 @@ function describeFor(tool: string) {
     const target = targetFact(ledger, args);
     if (target) rows.push({ key: 'target', value: messageLabel(target) });
     if (tool === 'replyToMessage' && target) {
-      // Everyone on the original except the user; the sender is not among them, so a plain reply
-      // leaves all of them out and a reply-all reaches them plus the sender.
       const others = recipientCount(target, ledger);
       if (args.replyAll === true) rows.push({ key: 'recipients', value: '', valueKey: 'agent.mcp.confirm.recipientsAll', vars: { count: String(others + 1) } });
       else if (others > 0) rows.push({ key: 'recipients', value: '', valueKey: 'agent.mcp.confirm.recipientsDropped', vars: { count: String(others) } });

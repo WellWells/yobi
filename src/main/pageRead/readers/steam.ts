@@ -5,33 +5,15 @@ import type { PageApiReader } from './api';
 import { readerPage, type ReaderReply } from './readerPage';
 import { detailsAddress, steamDetailsOf } from './steamDetails';
 
-/**
- * A Steam store page, read for what its players say. The page's text is the publisher's pitch, and
- * the one score it shows is for the language it is shown in, which can differ widely from the
- * English one. Its review widget carries every language's score in its props, and the reviews come
- * from the store's own `ajaxappreviews` (the `appreviews?json=1` address answers 302 to the home
- * page).
- *
- * The reviews asked for are those written after the refund window, in English and in the interface
- * language: the most helpful positive ones first, then the most helpful negative ones. Steam's own
- * "most helpful" list leans negative, so the two kinds are asked for apart, in a fixed ratio the text states
- * next to the real split. The store's `api/appdetails` adds what a buyer looks for: price, release
- * date, who made it, genres, languages and the publisher's own description. A store page is read
- * for what all this adds up to, which is a model's to say, so the read is never forwarded as it stands.
- */
 const STORE_HOST = 'store.steampowered.com';
 const APP_PATH = /^\/app\/(\d{1,10})(?:\/|$)/;
-/** Steam refunds a game played under two hours: a review written later is from someone who kept it. */
 export const MIN_HOURS_PLAYED = 2;
 export const MOST_HELPFUL_POSITIVE = 8;
 export const MOST_HELPFUL_NEGATIVE = 3;
-/** The fewest reviews a request can ask for, to have its counts: 0 means Steam's default of 20. */
 const COUNTS_ONLY = 1;
 const REVIEW_MAX_CHARS = 1_500;
-/** Steam's own formatting tags; the words between them are the review's. */
 const BBCODE = /\[\/?(?:h[1-6]|b|i|u|s|strike|spoiler|noparse|hr|list|olist|\*|quote|code|table|tr|th|td|url|img|previewyoutube)(?:=[^\]]*)?\]/gi;
 
-/** Steam's review language for the languages it names differently from their code. */
 const STEAM_LANGUAGES: Readonly<Record<string, string>> = {
   en: 'english', ja: 'japanese', ko: 'koreana', th: 'thai', bg: 'bulgarian', cs: 'czech', da: 'danish', de: 'german',
   el: 'greek', es: 'spanish', fr: 'french', it: 'italian', id: 'indonesian', hu: 'hungarian', nl: 'dutch', no: 'norwegian',
@@ -39,7 +21,6 @@ const STEAM_LANGUAGES: Readonly<Record<string, string>> = {
   vi: 'vietnamese', uk: 'ukrainian', ar: 'arabic',
 };
 
-/** Steam's name for the language of an interface locale (`zh-TW` → `tchinese`); null for one it has no reviews in. */
 export function steamLanguageOf(locale: string): string | null {
   let tag: Intl.Locale;
   try {
@@ -57,13 +38,11 @@ function appIdOf(url: URL): string | null {
   return url.hostname.toLowerCase() === STORE_HOST ? APP_PATH.exec(url.pathname)?.[1] ?? null : null;
 }
 
-/** English first, the mainstream, then the reader's own language when it is another. */
 function reviewLanguages(locale: string): string[] {
   const own = steamLanguageOf(locale);
   return own && own !== 'english' ? ['english', own] : ['english'];
 }
 
-/** The store's own review request, as its review widget sends it. */
 export function reviewAddress(appId: string, language: string, reviewType: 'all' | 'positive' | 'negative', count: number): string {
   const query = new URLSearchParams({
     filter: 'all', language, review_type: reviewType, purchase_type: 'steam',
@@ -100,7 +79,6 @@ function scoreOf(positive: unknown, total: unknown): Score | null {
   return Number.isInteger(shown.positive) && Number.isInteger(shown.total) && shown.total > 0 && shown.positive <= shown.total ? shown : null;
 }
 
-/** What one review request answered; null for anything else (a redirect to the home page, a changed shape). */
 export function reviewAnswerOf(body: string): ReviewAnswer | null {
   let parsed: Record<string, unknown>;
   try {
@@ -117,13 +95,11 @@ export function reviewAnswerOf(body: string): ReviewAnswer | null {
 interface StoreFacts {
   name: string;
   pitch: string;
-  /** Steam purchases, every language. */
   overall: Score | null;
   recent: Score | null;
   languages: ReadonlyArray<{ language: string; score: Score }>;
 }
 
-/** What the store page's review widget and header say; null for a page without the widget (moved, age check). */
 export function storeFactsOf(html: string): StoreFacts | null {
   const $ = load(html);
   const raw = $('[data-featuretarget="appreviews"]').first().attr('data-props');
@@ -175,11 +151,6 @@ function replyOf(review: SteamReview): ReaderReply {
   };
 }
 
-/**
- * The reviews worth reading, once each and each where it belongs (a negative request is no place
- * for a positive one): every positive one first, then every negative one. A key handed out or a
- * refunded copy says little of the game.
- */
 function chosenReviews(positive: ReadonlyArray<ReviewAnswer | null>, negative: ReadonlyArray<ReviewAnswer | null>): SteamReview[] {
   const seen = new Set<string>();
   const kept = (answers: ReadonlyArray<ReviewAnswer | null>, up: boolean): SteamReview[] => answers.flatMap((answer) => answer?.reviews ?? []).filter((review) => {
@@ -190,12 +161,10 @@ function chosenReviews(positive: ReadonlyArray<ReviewAnswer | null>, negative: R
   return [...kept(positive, true), ...kept(negative, false)];
 }
 
-/** How the reviews below were picked, so the model weighs them against the real split and not by their count. */
 function samplingLine(languages: readonly string[]): string {
   return `Reviews below: up to the ${MOST_HELPFUL_POSITIVE} most helpful positive and the ${MOST_HELPFUL_NEGATIVE} most helpful negative reviews per language (${languages.join(', ')}), written after at least ${MIN_HOURS_PLAYED} hours played and ranked by Steam's helpfulness votes. They are picked by kind, not in proportion: the percentages above are the real split.`;
 }
 
-/** The numbers, in plain lines a model reads: no wording of Yobi's reaches a person, the read is never forwarded. */
 function scoreLines(facts: StoreFacts | null, played: ReadonlyArray<{ language: string; score: Score }>): string {
   const lines: string[] = [];
   if (facts?.overall) lines.push(`Steam user reviews, every language (Steam purchases): ${shownScore(facts.overall)}`);
@@ -209,15 +178,8 @@ function scoreLines(facts: StoreFacts | null, played: ReadonlyArray<{ language: 
   return lines.join('\n');
 }
 
-/** The requests each language makes, in order: its counts alone, its positive reviews, its negative ones. */
 const PER_LANGUAGE = 3;
 
-/**
- * The page the store, its details and its reviews make; `more` is in `moreAddresses` order. Each
- * part that did not come is left out: without reviews it is the facts, the scores and the
- * publisher's description (or the page's own text); with nothing but the page, null, and the link
- * is read as a page like any other.
- */
 export function steamPage(html: string, more: ReadonlyArray<string | null>, url: string, locale = ''): PageRead | null {
   const facts = storeFactsOf(html);
   const details = more[0] ? steamDetailsOf(more[0]) : null;
@@ -251,7 +213,6 @@ export function steamPage(html: string, more: ReadonlyArray<string | null>, url:
   return { ...read, complete: false };
 }
 
-/** The store's details, then for each language its counts, its positive reviews and its negative ones. */
 function moreAddresses(url: URL, locale: string): string[] {
   const appId = appIdOf(url);
   if (!appId) return [];
@@ -266,7 +227,6 @@ function moreAddresses(url: URL, locale: string): string[] {
   ];
 }
 
-/** A Steam store page (`store.steampowered.com/app/<id>`): its review widget's scores and the reviews behind them. */
 export const steamReader: PageApiReader = {
   answer: 'html',
   address(url) {

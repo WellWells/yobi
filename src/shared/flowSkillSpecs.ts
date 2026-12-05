@@ -6,17 +6,12 @@ import { DEFAULT_CAPTURE_PALETTE } from './capturePalettes';
 import { LINK_SITE_ROWS } from './linkSites/rows';
 import { SYSINFO_DEFAULT_FIELDS } from './sysinfoFields';
 
-/**
- * The sites the video skills take, by their row labels ("YouTube, bilibili, SoundCloud or Vimeo"). Named once
- * per skill (its summary): every row added grows the AI flow builder's prompt, whose budget is tight.
- */
 const VIDEO_SITE_LABELS = LINK_SITE_ROWS.filter((row) => row.shape === 'video').map((row) => row.label);
 const VIDEO_SITE_NAMES = VIDEO_SITE_LABELS.length > 1
   ? `${VIDEO_SITE_LABELS.slice(0, -1).join(', ')} or ${VIDEO_SITE_LABELS.at(-1)}`
   : VIDEO_SITE_LABELS.join('');
 
-/** What `x_thread` writes into `.platform`: a post row's label, quoted as a condition compares it. */
-const POST_PLATFORM_VALUES = LINK_SITE_ROWS.filter((row) => row.shape === 'post').map((row) => `"${row.label}"`).join(', ');
+const POST_PLATFORM_VALUES = LINK_SITE_ROWS.filter((row) => row.shape === 'post').map((row) => `"${row.label}"`).join(',');
 
 export const DEFAULT_SKILL_CONFIG: Record<SkillType, Record<string, string>> = {
   shell: { command: '', shell: '' },
@@ -36,7 +31,6 @@ export const DEFAULT_SKILL_CONFIG: Record<SkillType, Record<string, string>> = {
     exportWidth: '',
     exportTitle: '',
     exportFileName: '',
-    // On, as the form, the runner and the spec read a step without the key (AI-built, imported).
     exportShowProvider: 'true',
     exportShowTimestamp: 'true',
     palette: '',
@@ -52,7 +46,7 @@ export const DEFAULT_SKILL_CONFIG: Record<SkillType, Record<string, string>> = {
     title: '', filename: '', palette: 'linen', backgroundStyle: 'gradient',
     expire: '1week', burnAfterReading: 'false', emitFailFlag: 'false',
   },
-  bot: { platform: 'auto', chatIds: '', message: '', attachment: '', attachmentType: 'auto', preview: '', buttons: '', emitFailFlag: 'false' },
+  bot: { platform: 'auto', account: '', chatIds: '', message: '', attachment: '', attachmentType: 'auto', preview: '', buttons: '', emitFailFlag: 'false' },
   rss: { url: '', skip: '', skipProvider: '' },
   stop: { value: '' },
   comment: { note: '' },
@@ -60,7 +54,8 @@ export const DEFAULT_SKILL_CONFIG: Record<SkillType, Record<string, string>> = {
   search: { query: '', limit: '10' },
   research: { query: '', urls: '', depth: 'standard', sources: '', emitFailFlag: 'false' },
   gmap_reviews: { url: '', sort: 'mixed', count: '100' },
-  line_read: { chat: '', limit: '200', query: '', range: 'all', since: '', until: '', sinceLastRun: 'false' },
+  line_read: { account: '', chat: '', limit: '200', query: '', range: 'all', since: '', until: '', sinceLastRun: 'false' },
+  line_send: { account: '', to: '', message: '', attachment: '', emitFailFlag: 'false' },
   telegram_read: { chat: '', range: 'last24h' },
   mcp: { server: '', tool: '', arguments: '', access: '', emitFailFlag: 'false' },
   loop: { input: '', loopVar: 'item', limitIterations: 'true', maxIterations: '5' },
@@ -125,17 +120,11 @@ export interface SkillSpec {
   brief: string;
   summary: string;
   fields: SkillConfigField[];
-  /**
-   * This skill's output is already a finished, user-facing answer, so `/agent` may hand it over
-   * verbatim with the `deliver` action instead of paying a round trip to reword it. Only set it
-   * where that is true: delivering a skill that returns JSON or a handle shows the user plumbing.
-   */
   deliverable?: boolean;
 }
 
 const PROVIDER_URL_LIST = Object.values(PROVIDER_URLS).join(', ');
 
-/** Whether `/agent` may hand this skill's output to the user verbatim (the spec's `deliverable` flag). */
 export function isDeliverableSkill(type: string): boolean {
   return SKILL_SPECS.some((spec) => spec.type === type && spec.deliverable === true);
 }
@@ -433,6 +422,7 @@ export const SKILL_SPECS: SkillSpec[] = [
     fields: [
       { key: 'message', desc: 'the message text (the caption when attachment is set); may embed {{variables}}', required: true },
       { key: 'platform', desc: '"telegram"|"line"|"lineSelf"|"discord"|"slack"|"auto" — which bot sends it; set it whenever the request names one ("lineSelf" = LINE PC, sent as the user themself). "auto" (default) answers on the bot that triggered the flow and uses Telegram otherwise' },
+      { key: 'account', desc: 'lineSelf only: account to send as (label or email); "" = LINE for PC' },
       { key: 'chatIds', desc: 'who receives it: "me" (the user), a recipient\'s name as the request gives it (Yobi looks it up among the paired chats — never invent an ID), "all" (everyone paired), or {{bot.triggerChatId}} (whoever sent the bot command); comma-separate several; "" when the request does not say' },
       { key: 'attachment', desc: 'optional file — a local path in the app output folder (e.g. {{file}}) or an http(s) URL (e.g. {{browser_1.image}}); empty = text only' },
       { key: 'attachmentType', desc: '"auto"|"photo"|"document"|"video"|"audio"; "auto" (default) sends an image URL as a photo, else a document, judging local files by extension/content; "video" plays an .mp4 in Telegram, "audio" an .mp3/.m4a. Telegram takes local files up to 50 MB, or 2 GB once large uploads are set up' },
@@ -756,10 +746,23 @@ export const SKILL_SPECS: SkillSpec[] = [
     ],
   },
   {
+    type: 'line_send',
+    brief: "Use to post into the user's own LINE chats as the user (a group or a friend), e.g. a daily summary to the family group.",
+    summary: "Send a message from the user's own LINE account (LINE connector must be on) — no bot, no prefix: it reads as if the user typed it. For a reply from Yobi's bot use the bot step instead.",
+    fields: [
+      { key: 'account', desc: 'account to send as (label or email); "" = LINE for PC' },
+      { key: 'to', desc: 'the chats, SEPARATED BY COMMAS: group or friend names as in LINE, or chat ids; at most 20. Written here only — never a {{variable}}', required: true },
+      { key: 'message', desc: 'the text; may embed {{variables}}', required: true },
+      { key: 'attachment', desc: 'optional, one per line: a file this run made (e.g. {{file}}) or an http(s) link (goes under the text)' },
+      { key: 'emitFailFlag', desc: '"true"|"false" — on send failure set {{<outputKey>.isFailed}}=1 and continue instead of aborting the flow' },
+    ],
+  },
+  {
     type: 'line_read',
     brief: 'Use to summarize or track a LINE group: reads your own LINE messages — one chat, several, or a keyword across all.',
-    summary: 'Read messages from the LINE desktop app\'s local store (Windows only; the user must switch the LINE connector on in Settings). Nothing is sent to LINE or marked as read. The transcript is OLDEST first, one line per message ("HH:MM name: text") under a date header; attachments appear as a placeholder. Each chat gets its own section and "limit"; a chat with nothing to show is left out. A chat name matching nothing, or several chats, ABORTS the run with the candidate names. Typical shape: line_read -> stop -> llm -> bot.',
+    summary: 'Read the user\'s LINE messages on this computer (LINE connector must be on); nothing is sent or marked read. OLDEST first, one line per message ("HH:MM name: text") under a date header; attachments are placeholders. Each chat gets its own section and "limit"; a chat with nothing to show is left out. A chat name matching nothing, or several, ABORTS the run with the candidates. Typical shape: line_read -> stop -> llm -> bot.',
     fields: [
+      { key: 'account', desc: 'account to read (label or email); "" = LINE for PC' },
       { key: 'chat', desc: 'the chats to read, SEPARATED BY COMMAS: group / open-chat / person names as in LINE, or chat ids; each is read into its own section. BLANK = search every chat as one combined list (what you want with "query")' },
       { key: 'limit', desc: 'most messages PER selected chat (default "200"); with "chat" blank, the total for the whole-account search' },
       { key: 'query', desc: 'optional keyword; keeps only messages containing it, in the text or attachment details (filename, link title)' },
@@ -823,7 +826,8 @@ export const SKILL_OUTPUT: Record<SkillType, string> = {
   research: '{{<outputKey>}} = the written, cited answer (prose with [n] markers — NOT a list, do not loop over it); {{<outputKey>.sources}} = a JSON array of the {title, link} pages that were read (loop over THIS to walk the sources, using {{item.title}} / {{item.link}}); {{<outputKey>.count}} = how many were read. With emitFailFlag="true", a failure sets {{<outputKey>}}="" and {{<outputKey>.isFailed}} = "0"/"1" instead of aborting the flow.',
   search: '{{<outputKey>}} = a JSON array of {title, link, snippet} ranked by relevance ("[]" when nothing matched or on an ordinary, logged failure; a fully blocked search fails the step); loop over it and use {{item.title}} / {{item.link}} / {{item.snippet}} (snippet = the result-page summary, may be "").',
   gmap_reviews: '{{<outputKey>}} = a JSON array of {author, rating, date, text, reply} sorted newest-first ("[]" when the place has no reviews OR the fetch failed — failures are logged and never abort the flow); {{<outputKey>.place}} = the place name; {{<outputKey>.rating}} = the place\'s overall Google star rating (e.g. "4.2"), {{<outputKey>.total}} = its total review count (e.g. "2953"), {{<outputKey>.distribution}} = the star breakdown "5★=… 4★=… … 1★=…", {{<outputKey>.positive}} = the positive share as a whole percent (4-5★ over total, e.g. "91"), {{<outputKey>.verdict}} = a Steam-style overall verdict label computed deterministically from the rating + count (e.g. "Very Positive" / "極度好評", localized), {{<outputKey>.tier}} = its tier number "0"–"9" (9 best, 0 = not enough reviews). These are read from the rendered place page (verdict derived from them) and are "" if it could not be read. Loop items: {{item.author}} / .rating / .date / .text / .reply.',
-  line_read: '{{<outputKey>}} = the transcript text, one "## <chat name>" section per chat when several were picked and no heading at all when one was ("" when nothing matched, or when sinceLastRun found no new messages in ANY of them — follow with a stop step to halt the flow); {{<outputKey>.count}} = how many messages the transcript holds in total, {{<outputKey>.dropped}} = how many were cut to fit the provider input limit (oldest first; with sinceLastRun the newest wait for the next run; "0" when nothing was cut), {{<outputKey>.chatName}} = the resolved chat name, or the names that actually had something to show, comma-separated ("" in a whole-account search), {{<outputKey>.chatCount}} = how many chats contributed, {{<outputKey>.firstAt}} / {{<outputKey>.lastAt}} = the timestamps the transcript spans, {{<outputKey>.isFirstRun}} = "1" when sinceLastRun had no memory yet. There is no failure flag: an unreadable chat or an impossible date range aborts the run instead, so an empty output unambiguously means there were no messages.',
+  line_send: '{{<outputKey>}} = the sent text (rarely chained). With emitFailFlag="true", {{<outputKey>.isFailed}} = "0"/"1" and a send failure does not abort.',
+  line_read: '{{<outputKey>}} = the transcript text, one "## <chat name>" section per chat when several were picked and no heading at all when one was ("" when nothing matched, or when sinceLastRun found no new messages in ANY of them — follow with a stop step to halt the flow); {{<outputKey>.count}} = how many messages the transcript holds in total, {{<outputKey>.dropped}} = how many were cut to fit the provider input limit (oldest first; with sinceLastRun the newest wait for the next run; "0" when nothing was cut), {{<outputKey>.chatName}} = the names of the chats that had something to show, comma-separated ("" in a whole-account search), {{<outputKey>.chatCount}} = how many chats contributed, {{<outputKey>.firstAt}} / {{<outputKey>.lastAt}} = the timestamps the transcript spans, {{<outputKey>.isFirstRun}} = "1" when sinceLastRun had no memory yet. No failure flag: an unreadable chat or impossible date range aborts the run, so "" always means no messages.',
   telegram_read: '{{<outputKey>}} = the transcript text ("" when every group was quiet in the window — follow with a stop step to halt the flow); {{<outputKey>.count}} = how many messages it holds, {{<outputKey>.dropped}} = how many were cut to fit the provider input limit (oldest first; "0" when none), {{<outputKey>.groupNames}} = the groups that had something, comma-separated, {{<outputKey>.groupCount}} = how many, {{<outputKey>.firstAt}} / {{<outputKey>.lastAt}} = "YYYY-MM-DD HH:MM" of the first and last message shown, {{<outputKey>.messageLinks}} = "<group name>: <link prefix>" per supergroup (prefix + id = that message).',
   mcp: '{{<outputKey>}} = the tool\'s text result (a structured result as JSON text), cut at 30000 characters with a closing note; {{<outputKey>.truncated}} = "1" when cut, else "0". A tool error fails the step; with emitFailFlag="true", {{<outputKey>.isFailed}} = "0"/"1" and the flow goes on.',
   loop: 'Inside the block each iteration sets {{<loopVar>}} (the string item, or the item JSON for an object item) and {{<loopVar>.<field>}} for EVERY field of an object item (e.g. {{item.title}} / {{item.link}}); inside the block the loop step\'s own {{<outputKey>}}/{{<outputKey>.<field>}} are re-bound to the current item as well.',
@@ -841,7 +845,7 @@ export const SKILL_OUTPUT: Record<SkillType, string> = {
   youtube_subs: '{{<outputKey>}} = a JSON array of {title, link, image} ("[]" if none); loop (e.g. loopVar "video") and use {{video.title}} / {{video.link}} / {{video.image}} (image = the thumbnail URL, usable as a bot attachment).',
   x_posts: '{{<outputKey>}} = a JSON array of NEW {title, link, author, name, date, text, image, replies, likes} ("[]" if none), newest first; loop (e.g. loopVar "post") and use {{post.link}} / {{post.text}} (the full post text) / {{post.author}} ("@handle") / {{post.name}} (display name) / {{post.date}} / {{post.image}} (first image, "" if none; usable as a bot attachment) / {{post.replies}} and {{post.likes}} (counts). title = the first line of the text.',
   x_trends: '{{<outputKey>}} = a JSON array of {title, link, context, volume, rank, posts} in X\'s order: title = the trend (phrase, #hashtag or name), link = the X search page for it, context = where or what it trends in ("" if X gives none), volume = X\'s count line such as "12.3K posts" ("" if none), rank = "1", "2", …, posts = the trend\'s top posts as {author, name, date, text, link, likes} ([] when none could be read); interpolate the whole array into one llm prompt.',
-  x_thread: `{{<outputKey>}} = the post and its replies as text (author, time, text; only the post keeps its link); {{<outputKey>.text}} / .author / .name / .date / .link / .image = the post itself; {{<outputKey>.replyText}} = the replies only, same layout; {{<outputKey>.replies}} = a JSON array of {author, name, date, text, link, likes} (to loop over); {{<outputKey>.shown}} = replies read, {{<outputKey>.replyCount}} = replies the post has; {{<outputKey>.platform}} = the site, one of ${POST_PLATFORM_VALUES}. An Instagram profile link reads the account instead: {{<outputKey>}} = its bio, latest posts and comments under the top ones, {{<outputKey>.subject}} = "account" (else "post"). With emitFailFlag="true", a failure sets {{<outputKey>}}="" and {{<outputKey>.isFailed}}="1" instead of aborting.`,
+  x_thread: `{{<outputKey>}} = the post and its replies as text (author, time, text; only the post keeps its link); {{<outputKey>.text}} / .author / .name / .date / .link / .image = the post itself; {{<outputKey>.replyText}} = the replies only, same layout; {{<outputKey>.replies}} = a JSON array of {author, name, date, text, link, likes}; {{<outputKey>.shown}} = replies read, {{<outputKey>.replyCount}} = replies the post has; {{<outputKey>.platform}} = the site, one of ${POST_PLATFORM_VALUES}. An Instagram profile link reads the account instead: {{<outputKey>}} = its bio, latest posts and comments under the top ones, {{<outputKey>.subject}} = "account" (else "post"). With emitFailFlag="true", a failure sets {{<outputKey>}}="" and {{<outputKey>.isFailed}}="1" instead of aborting.`,
   x_media: '{{<outputKey>}} = the media, one per line ("" if none): file paths (telegram/local; also {{file}}) or https URLs (line); .count, .kind, .previews, .message (who + text + link), .caption (.message, or who + link when over Telegram\'s caption limit), .overflow (the full .message when .caption dropped it — send it first), .lead (or instead: who + the start of the text + link, for under the media) with .rest (the text left over, "" when none — send it after the media), .text, .author, .name, .date, .link, .prompt, .videoText, .savedLocally, .summary (where it was saved), .notice (a no-media sentence).',
   ptt_board: '{{<outputKey>}} = a JSON array of NEW {title, link, board, author, score, date} ("[]" if none), newest first; loop (e.g. loopVar "post") and use {{post.title}} / {{post.link}} / {{post.author}} (PTT id) / {{post.score}} (net score) / {{post.date}}. No article text.',
   power: '',

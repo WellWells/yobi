@@ -4,19 +4,10 @@ import type { SkillOrigin } from '../../shared/agentSkills';
 import { readState, updateState } from './skillStore';
 import type { StateFile } from './skillStore';
 
-/*
- * "Is there a newer version?" for skills imported from GitHub. A folder's git tree hash changes
- * exactly when a file in it changes, and one request per repository returns every folder's hash.
- * A check never installs anything: it marks the skill, and the user opens the import preview from
- * there and decides, the same trust gate as the first import.
- */
-
 const CHECK_TIMEOUT_MS = 30_000;
-/** The first check waits for start-up to settle; then one a day while the app runs. */
 const FIRST_CHECK_DELAY_MS = 5 * 60_000;
 const CHECK_INTERVAL_MS = 24 * 60 * 60_000;
 
-/** One repository at one ref: what a single tree request answers for. */
 function repoKey(origin: SkillOrigin): string {
   return `${origin.owner}/${origin.repo}@${origin.ref}`;
 }
@@ -26,7 +17,6 @@ export function githubTreeUrl(origin: SkillOrigin): string {
   return `https://api.github.com/repos/${part(origin.owner)}/${part(origin.repo)}/git/trees/${origin.ref.split('/').map(part).join('/')}?recursive=1`;
 }
 
-/** Every folder's tree hash in one repository, '' keyed to the root. Null when it cannot be read. */
 async function fetchTreeHashes(origin: SkillOrigin, fetchImpl: typeof guardedFetch): Promise<Map<string, string> | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), CHECK_TIMEOUT_MS);
@@ -55,10 +45,6 @@ async function fetchTreeHashes(origin: SkillOrigin, fetchImpl: typeof guardedFet
   }
 }
 
-/**
- * Applies what the check saw. A skill with no baseline takes the hash as it (the check right after
- * an install); one with a baseline records the latest, and the two differing is "update available".
- */
 export function applyTreeHashes(state: StateFile, seen: ReadonlyMap<string, ReadonlyMap<string, string>>): string[] {
   const changed: string[] = [];
   for (const [name, entry] of Object.entries(state)) {
@@ -76,7 +62,6 @@ export function applyTreeHashes(state: StateFile, seen: ReadonlyMap<string, Read
   return changed;
 }
 
-/** Checks every GitHub-imported skill; resolves the names that just turned "update available". */
 export async function checkSkillUpdates(fetchImpl: typeof guardedFetch = guardedFetch): Promise<string[]> {
   const state = await readState();
   const repos = new Map<string, SkillOrigin>();
@@ -100,7 +85,6 @@ export async function checkSkillUpdates(fetchImpl: typeof guardedFetch = guarded
 
 let scheduled: ReturnType<typeof setTimeout> | null = null;
 
-/** Starts the daily check; `onChange` hears when a skill turned "update available". */
 export function scheduleSkillUpdateChecks(onChange: () => void): void {
   if (scheduled) return;
   const run = (): void => {

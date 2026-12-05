@@ -1,19 +1,20 @@
-/**
- * line_status and the "LINE is not running" note. Status uses only a cached key: it never scans LINE's memory or contacts
- * LINE, so it works while LINE is closed and says how stale the stored data is.
- */
 import { statSync } from 'node:fs';
 import { tsToIso } from './schema';
 
-/** The stored-message span and stale chats, as the reader reports them. */
 export interface StatusSpan {
   newest_message_at?: string | null;
   oldest_message_at?: string | null;
   stale_chats?: { count: number; chat_ids: string[] };
 }
 
-/** The status report, in line-cli's field order; database fields are left out without a usable key. */
 export interface LineStatusReport {
+  source: 'pc' | 'native';
+  me?: string;
+  name?: string;
+  email?: string;
+  login?: string;
+  signed_out?: boolean;
+  ended?: boolean;
   line_running: boolean;
   db_path: string;
   db_size: number;
@@ -46,12 +47,10 @@ export function statDbFiles(mainEdb: string): DbFiles {
   return { size: main.size, modMs: main.ms, walMs: mtimeMs(`${mainEdb}-wal`).ms };
 }
 
-/** The newer of the database and WAL write times: the local data changes only while LINE runs. */
 export function dataAsOf(files: DbFiles): string {
   return tsToIso(Math.max(files.modMs, files.walMs)) || 'unknown';
 }
 
-/** The LINE-stopped note, printed first by every database command. */
 export function stoppedNote(running: boolean | null, files: () => DbFiles | null): string[] {
   if (running !== false) return [];
   const f = files();
@@ -66,7 +65,6 @@ export function buildStatus(input: {
   dbPath: string;
   files: DbFiles;
   running: boolean | null;
-  /** The reader's span, or null when no cached key opens the database. */
   span: StatusSpan | null;
 }): LineStatusReport {
   const { files, running, span } = input;
@@ -75,6 +73,7 @@ export function buildStatus(input: {
   const dbModified = tsToIso(files.modMs);
   const walModified = tsToIso(files.walMs);
   return {
+    source: 'pc',
     line_running: running === true,
     db_path: input.dbPath,
     db_size: files.size,

@@ -1,5 +1,3 @@
-/** My own reaction in a stored message's reaction columns. */
-
 function isCancelled(cancel: unknown): boolean {
   if (cancel === true) return true;
   if (typeof cancel === 'number') return Math.trunc(cancel) !== 0;
@@ -14,10 +12,6 @@ function parsed(raw: string): unknown {
   }
 }
 
-/**
- * The predefined code of my reaction, 0 for none. The list is the newer record: when it mentions me,
- * a leftover legacy entry does not count.
- */
 export function ownReaction(status: string, legacy: string, own: ReadonlySet<string>): number {
   const list = (parsed(status) as { reactionList?: unknown } | null)?.reactionList;
   if (Array.isArray(list)) {

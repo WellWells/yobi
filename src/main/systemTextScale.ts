@@ -6,7 +6,6 @@ import { parseWindowsTextScale } from '../shared/systemTextScale';
 const WM_SETTINGCHANGE = 0x001a;
 const TEXT_SCALE_KEY = 'HKCU\\Software\\Microsoft\\Accessibility';
 
-/** Read the current session every time; a remote session must not inherit an app-stored scale. */
 export function readSystemTextScale(): Promise<number> {
   if (process.platform !== 'win32') return Promise.resolve(100);
   return new Promise((resolve) => {
@@ -19,16 +18,11 @@ export function readSystemTextScale(): Promise<number> {
   });
 }
 
-/**
- * Re-read on settings changes and after a display/session transition. Reads are serialized:
- * a change arriving during a read schedules another read instead of publishing an older result.
- */
 export function watchSystemTextScale(
   win: BrowserWindow,
   publish: (percent: number) => void | Promise<void> = (percent) => win.webContents.send(IPC.SYSTEM_TEXT_SCALE_CHANGED, percent),
 ): () => void {
   if (process.platform !== 'win32') return () => {};
-  // Held here because 'closed' fires after destruction, when reading win.webContents throws.
   const contents = win.webContents;
   let disposed = false;
   let reading = false;
@@ -44,7 +38,7 @@ export function watchSystemTextScale(
         pending = false;
         const percent = await readSystemTextScale();
         if (!pending && !disposed && !win.isDestroyed() && !contents.isDestroyed()) {
-          try { await publish(percent); } catch { /* The document may be navigating or closing. */ }
+          try { await publish(percent); } catch { }
         }
       }
     } finally {

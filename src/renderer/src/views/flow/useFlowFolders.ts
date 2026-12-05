@@ -14,12 +14,6 @@ import { folderOfFlow } from './flowSidebarRows';
 
 type Translate = (key: string) => string;
 
-/**
- * The flow list's folders: the list from main, renaming in place, the folder menu, and filing
- * flows. A new folder is made under a free default name and renamed in place right away, as the
- * chat sidebar does. Nothing here touches a flow itself: membership lives in main's own file, and a
- * move that needs a new order gets the saved flows back to adopt (unsaved edits stay).
- */
 export function useFlowFolders(selectedFlowId: string | null, t: Translate) {
   const folders = useFlowFolderStore((s) => s.folders);
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -27,14 +21,11 @@ export function useFlowFolders(selectedFlowId: string | null, t: Translate) {
   const [folderMenu, setFolderMenu] = useState<FlowFolderMenuState | null>(null);
   const foldersRef = useRef(folders);
   foldersRef.current = folders;
-  // Enter commits and the input's blur commits again as it goes: only the first one counts.
   const renamingRef = useRef(renaming);
   renamingRef.current = renaming;
 
   useEffect(() => initFlowFolderStore(), []);
 
-  // The open flow is never hidden in a closed folder or section: opening it, or moving it, opens
-  // what it is in. Closing them afterwards is left alone.
   const selectedFolder = selectedFlowId ? folderOfFlow(folders, selectedFlowId) : null;
   useEffect(() => {
     if (selectedFolder === null) return;
@@ -72,7 +63,6 @@ export function useFlowFolders(selectedFlowId: string | null, t: Translate) {
     }, () => showAppNotice({ level: 'error', message: folderErrorMessage('failed', t) }));
   }, [renameText, t]);
 
-  /** Files the flows into `folder` ('' = the top level), before `before` when given. */
   const moveTo = useCallback(async (flowIds: readonly string[], folder: string, before?: string): Promise<void> => {
     if (flowIds.length === 0) return;
     const result = await flowFolderApi.move([...flowIds], folder, before).catch(() => null);
@@ -84,7 +74,6 @@ export function useFlowFolders(selectedFlowId: string | null, t: Translate) {
     if (result.flows) useFlowStore.getState().adoptSavedOrder(result.flows);
   }, [t]);
 
-  /** Makes a folder under a free default name, files `flowIds` into it, and starts renaming it. */
   const createFolder = useCallback(async (flowIds: readonly string[] = []): Promise<void> => {
     const name = uniqueFolderName(t('sidebar.folder.defaultName'), foldersRef.current.map((folder) => folder.name));
     const result = await flowFolderApi.create(name).catch(() => null);
@@ -100,10 +89,6 @@ export function useFlowFolders(selectedFlowId: string | null, t: Translate) {
     startRename(created);
   }, [moveTo, startRename, t]);
 
-  /**
-   * Deletes a folder without asking: its flows go back to the top level, where they already are in
-   * the order. The notice's undo makes it again with those of them still at the top level.
-   */
   const deleteFolder = useCallback((name: string): void => {
     setFolderMenu(null);
     void (async () => {
@@ -135,7 +120,6 @@ export function useFlowFolders(selectedFlowId: string | null, t: Translate) {
     setFolderMenu({ x: e.clientX, y: e.clientY, name: folder.name, flowIds });
   }, []);
 
-  // The "⋯" opens the same menu under the button; again closes it.
   const openFolderMenuAt = useCallback((folder: FlowFolder, flowIds: string[], at: MenuAnchor) => {
     setFolderMenu((current) => (current?.name === folder.name ? null : { ...at, name: folder.name, flowIds }));
   }, []);

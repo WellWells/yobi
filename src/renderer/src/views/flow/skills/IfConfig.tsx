@@ -9,13 +9,10 @@ import { ifFacts, useStepFacts, type IfFacts } from './controlFacts';
 
 const IF_OPERATORS = ['is_true', 'is_false', 'equals', 'not_equals', 'contains', 'is_empty'] as const;
 const OPERATORS_WITHOUT_RIGHT = new Set<string>(['is_true', 'is_false', 'is_empty']);
-/** `[]` is content to these: the runner only calls "" empty (a stop step calls `[]` empty too). */
 const LIST_AWARE_OPERATORS = new Set<string>(['is_true', 'is_false', 'is_empty']);
-/** Side by side from this card width; the 560px column of today keeps them stacked. */
 const SIDE_BY_SIDE_FROM = '640px';
 const NO_FACTS: IfFacts = { from: 0, to: 0, count: -1 };
 
-/** What the form says the condition decides: which steps run when it holds. */
 function rangeHint(facts: IfFacts, t: (k: string) => string): string {
   if (facts.count < 0) return t('flow.skill.if.hint');
   if (facts.count === 0) return t('flow.skill.if.range.empty');
@@ -55,7 +52,7 @@ export const IfConfig: React.FC<SkillConfigProps> = ({ step, onChange, t, flowId
           onChange={(value) => onChange({ ...step.config, operator: value })}
           size="sm"
         />
-        {/* Hidden, the value stays in the config: switching back shows it again. */}
+        {}
         {showRight && (
           <Stack gap={4}>
             <AppTextInput

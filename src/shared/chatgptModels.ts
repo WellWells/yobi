@@ -1,17 +1,10 @@
-/**
- * The ChatGPT model setting: a thinking toggle on plans without a model choice, otherwise a model
- * and an effort step. Yobi keeps one setting and makes the page match it before every send.
- */
-
 export interface ChatgptOptionInfo {
-  /** A version id ("5.6") or a preset key ("instant", "thinking:extended") — language independent. */
   id: string;
   label: string;
   sublabel: string;
 }
 
 export interface ChatgptModelInfo extends ChatgptOptionInfo {
-  /** The effort steps this model offers, in the slider's order. */
   efforts: ChatgptOptionInfo[];
 }
 
@@ -21,17 +14,11 @@ export interface ChatgptThinkingInfo {
 }
 
 export interface ChatgptModelCatalog {
-  /** Empty on a plan with no model choice (Free). */
   models: ChatgptModelInfo[];
-  /** The Free plan's toggle; `null` where the slider replaces it. */
   thinking: ChatgptThinkingInfo | null;
   updatedAt: string;
 }
 
-/**
- * The one ChatGPT setting every path shares. Empty / `null` fields mean "whatever the page has":
- * the next read adopts them, so the account's own defaults become Yobi's.
- */
 export interface ChatgptModelChoice {
   modelId: string;
   effort: string;
@@ -49,13 +36,11 @@ type Selectable<T> = T & { selected: boolean };
 
 export type ChatgptSnapshotModel = Selectable<ChatgptOptionInfo> & { efforts: Selectable<ChatgptOptionInfo>[] };
 
-/** The picker as read. Only the selected model can have a selected effort. */
 export interface ChatgptPickerSnapshot {
   models: ChatgptSnapshotModel[];
   thinking: Selectable<ChatgptThinkingInfo> | null;
 }
 
-/** What the page must be switched to; `null` fields are left alone. */
 export interface ChatgptPickerTarget {
   modelId: string | null;
   effort: string | null;
@@ -64,16 +49,10 @@ export interface ChatgptPickerTarget {
 
 export interface ChatgptTargetDecision {
   target: ChatgptPickerTarget;
-  /** The model to keep; differs from the setting when it was adopted or is not on this account. */
   modelId: string;
-  /** Set when the chosen model is not offered on this account (another plan, or retired). */
   unavailable: string | null;
 }
 
-/**
- * Decide what to ask of the page. A model this account does not offer falls back to the page's own
- * selection; an effort the (resulting) model does not offer is left to the page.
- */
 export function resolveChatgptTarget(choice: ChatgptModelChoice, snapshot: ChatgptPickerSnapshot): ChatgptTargetDecision {
   const selectedId = snapshot.models.find((model) => model.selected)?.id ?? null;
   let modelId = choice.modelId;
@@ -101,10 +80,6 @@ export function resolveChatgptTarget(choice: ChatgptModelChoice, snapshot: Chatg
   };
 }
 
-/**
- * The setting after the page has been read (and switched). Anything the page does not offer is
- * replaced by what the page shows, so the menu never claims a state that is not live.
- */
 export function reconcileChatgptChoice(modelId: string, wanted: ChatgptModelChoice, snapshot: ChatgptPickerSnapshot): ChatgptModelChoice {
   const model = snapshot.models.find((entry) => entry.id === modelId);
   const live = model?.efforts.find((effort) => effort.selected)?.id ?? '';
@@ -122,11 +97,6 @@ function stripSelection<T extends { selected: boolean }>(entry: T): Omit<T, 'sel
   return rest;
 }
 
-/**
- * The cached list after a read. Every read sees the whole list (the model API returns every version
- * with its steps), so it replaces the previous one; an empty read keeps it — a picker that renders
- * nothing for a moment is not news.
- */
 export function chatgptCatalogFromSnapshot(
   previous: ChatgptModelCatalog | null,
   snapshot: ChatgptPickerSnapshot,
@@ -145,7 +115,11 @@ export function chatgptCatalogFromSnapshot(
   };
 }
 
-/** Same models, steps and toggle — `updatedAt` aside, which changes on every read. */
+export function trustedChatgptCatalog(catalog: ChatgptModelCatalog | null): ChatgptModelCatalog | null {
+  if (!catalog || catalog.thinking || catalog.models.length !== 1) return catalog;
+  return catalog.models[0].efforts.length > 1 ? catalog : null;
+}
+
 export function sameChatgptCatalogContent(a: ChatgptModelCatalog | null, b: ChatgptModelCatalog | null): boolean {
   if (!a || !b) return a === b;
   return JSON.stringify([a.models, a.thinking]) === JSON.stringify([b.models, b.thinking]);
@@ -155,13 +129,11 @@ export function sameChatgptChoice(a: ChatgptModelChoice, b: ChatgptModelChoice):
   return a.modelId === b.modelId && a.effort === b.effort && a.thinking === b.thinking;
 }
 
-/** The chosen model's catalog entry, or `null` on a plan without models or before the first read. */
 export function selectedChatgptModel(state: ChatgptModelState | null): ChatgptModelInfo | null {
   if (!state?.catalog) return null;
   return state.catalog.models.find((model) => model.id === state.choice.modelId) ?? null;
 }
 
-/** The chosen effort step of the chosen model, as the page labels it. */
 export function selectedChatgptEffort(state: ChatgptModelState | null): ChatgptOptionInfo | null {
   const model = selectedChatgptModel(state);
   if (!model || !state) return null;

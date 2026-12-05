@@ -7,36 +7,27 @@ import { useI18nStore } from '../../store/i18nStore';
 
 const PLAYER_MAX_WIDTH = 480;
 
-/** The one player sounding: starting another pauses it, as a music app does. */
 let sounding: HTMLAudioElement | null = null;
 
-/** `0:00` at the start, where `formatDuration` gives nothing. */
 export function playerClock(seconds: number): string {
   return formatDuration(seconds) || '0:00';
 }
 
-/** The file's name without its folder or extension — what Yobi named the download (`Title.mp3`). */
 export function audioTitle(file: string): string {
   const name = file.split(/[\\/]/).pop() ?? file;
   const dot = name.lastIndexOf('.');
   return dot > 0 ? name.slice(0, dot) : name;
 }
 
-/**
- * A downloaded MP3 or M4A, played right in the conversation: play/pause, the title, a seek bar
- * and the time. `onError` fires when the file is gone (moved or deleted), so the turn drops it.
- */
 export const TurnAudio: React.FC<{ file: string; onError: () => void }> = ({ file, onError }) => {
   const t = useI18nStore((s) => s.t);
   const audioRef = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState(false);
   const [duration, setDuration] = useState(0);
   const [position, setPosition] = useState(0);
-  // The slider's value while it is dragged; the audio seeks once it is let go.
   const [dragging, setDragging] = useState<number | null>(null);
 
   useEffect(() => {
-    // Held here: React has cleared the ref by the time the cleanup runs.
     const audio = audioRef.current;
     return () => {
       audio?.pause();

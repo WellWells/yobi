@@ -21,20 +21,10 @@ export interface BotUserAllowlistProps {
   onChange: (next: string[]) => void;
 }
 
-/**
- * Which paired users may run one flow's bot command, shown only when the command is limited to
- * selected people (`botAccess: 'users'`), where an empty list is nobody.
- *
- * Both platforms are listed together because a command is registered on whichever bots are
- * running, not on one of them. An id already on the list that no longer belongs to a paired user
- * is kept as an option of its own: dropping it would silently widen the command's access the
- * first time its author opened the editor.
- */
 export const BotUserAllowlist: React.FC<BotUserAllowlistProps> = ({ value, onChange }) => {
   const t = useI18nStore((s) => s.t);
   const currentView = useAppStore((s) => s.currentView);
   const [telegramUsers, setTelegramUsers] = useState<TelegramPairedUser[]>([]);
-  /** Paired people on the platforms with string ids, in `STRING_ID_PLATFORMS` order. */
   const [stringIdUsers, setStringIdUsers] = useState<Partial<Record<StringIdPlatform, LinePairedUser[]>>>({});
 
   useEffect(() => {

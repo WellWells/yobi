@@ -1,8 +1,3 @@
-/**
- * The few Discord HTTP API calls the bot makes (v10), over plain `fetch`: no SDK, so nothing is
- * added to the bundle and the token goes nowhere but `discord.com`. A 429 waits the time Discord
- * names and tries again, a few times at most.
- */
 const API_BASE = 'https://discord.com/api/v10';
 const USER_AGENT = 'DiscordBot (https://github.com/WellWells/yobi, 1)';
 const MAX_RATE_LIMIT_RETRIES = 3;
@@ -29,10 +24,8 @@ export interface DiscordChannel {
   guild_id?: string;
 }
 
-/** A row of buttons (component type 1) holding buttons (type 2). */
 export interface DiscordButton {
   type: 2;
-  /** 1 primary, 2 secondary, 5 link. */
   style: 1 | 2 | 5;
   label: string;
   custom_id?: string;
@@ -49,7 +42,6 @@ export interface DiscordMessagePayload {
   content?: string;
   components?: DiscordActionRow[];
   message_reference?: { message_id: string; fail_if_not_exists: false };
-  /** Never ping anyone the text happens to name: the answer quotes what people wrote. */
   allowed_mentions?: { parse: never[]; replied_user?: boolean };
 }
 
@@ -68,17 +60,12 @@ export interface DiscordRest {
   getMe(): Promise<DiscordUser>;
   getChannel(channelId: string): Promise<DiscordChannel>;
   getGuildName(guildId: string): Promise<string>;
-  /** The DM channel with this person (opened if need be). */
   openDm(userId: string): Promise<string>;
   sendMessage(channelId: string, payload: DiscordMessagePayload): Promise<{ id: string }>;
   sendFiles(channelId: string, payload: DiscordMessagePayload, files: readonly DiscordFile[]): Promise<{ id: string }>;
   editMessage(channelId: string, messageId: string, payload: DiscordMessagePayload): Promise<void>;
   deleteMessage(channelId: string, messageId: string): Promise<void>;
   triggerTyping(channelId: string): Promise<void>;
-  /**
-   * Answers a button press (`type` 6: acknowledged, the message stays; 7: the message is replaced;
-   * 4 with `flags: 64`: a line only the presser sees).
-   */
   answerInteraction(
     id: string,
     token: string,

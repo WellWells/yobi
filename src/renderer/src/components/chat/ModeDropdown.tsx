@@ -10,22 +10,16 @@ import { composerMenuPosition, type MenuDirection } from './composerMenuDirectio
 import { fillTemplate } from '../../../../shared/fillTemplate';
 
 interface ModeDropdownProps {
-  /** Agent when switched on by itself or implied by the web or a connector; otherwise chat. */
   value: ChatMode;
-  /** The Agent row: on switches Agent on by itself; off returns to chat and clears the capabilities. */
   onChangeMode: (mode: ChatMode) => void;
   web: boolean;
   onToggleWeb: () => void;
-  /** Every connector the user could disclose, already filtered to the agent-enabled ones. */
   connectors: KeywordCandidate[];
   activeConnectorIds: readonly string[];
   onToggleConnector: (id: string) => void;
-  /** Answers from the attached knowledge bases alone; the row shows only while one is attached. */
   knowledgeOnly?: boolean;
   onSetKnowledgeOnly?: (on: boolean) => void;
-  /** Within it, how many documents the user limited it to (picked on the base's page); 0 = whole bases. */
   knowledgeFileCount?: number;
-  /** Lifts that limit: the whole bases again, still knowledge base only. */
   onWholeKnowledge?: () => void;
   t: (key: string) => string;
   menuDirection: MenuDirection;
@@ -33,7 +27,6 @@ interface ModeDropdownProps {
 
 const MENU_WIDTH = 300;
 const CONNECTOR_LIST_STYLE = { width: 220, maxHeight: 320, overflowY: 'auto' } as const;
-/** Past this the pill would out-grow the composer footer, so the rest become a count. */
 const NAMES_IN_PILL = 2;
 
 function pillLabel(
@@ -55,11 +48,9 @@ interface CandidateSubmenuProps {
   activeIds: readonly string[];
   onToggle: (id: string) => void;
   menuDirection: MenuDirection;
-  /** A row of the list's own, under the items and above "remove all" (the knowledge bases' "only"). */
   extra?: React.ReactNode;
 }
 
-/** One list one level down (connectors, knowledge bases): its count when any is picked, and "remove all" last. */
 const CandidateSubmenu: React.FC<CandidateSubmenuProps> = ({ icon, title, clearLabel, items, activeIds, onToggle, menuDirection, extra }) => {
   if (items.length === 0) return null;
   const active = items.filter((item) => activeIds.includes(item.id));
@@ -142,7 +133,6 @@ export const ModeDropdown: React.FC<ModeDropdownProps> = ({
   );
   const servers = useMemo(() => connectors.filter((connector) => !connector.knowledge), [connectors]);
   const bases = useMemo(() => connectors.filter((connector) => connector.knowledge), [connectors]);
-  // Knowledge base only: the bases are all the run reaches, so they are all the pill names.
   const activeNames = useMemo(
     () => (knowledgeOnly
       ? [
@@ -153,9 +143,6 @@ export const ModeDropdown: React.FC<ModeDropdownProps> = ({
     [knowledgeOnly, knowledgeFileCount, web, active, t],
   );
   const CurrentIcon = knowledgeOnly ? Library : value === 'agent' ? Waypoints : MessageSquare;
-  // The pill names the form the send will take, because that is the part with consequences: an
-  // agent send cannot continue the provider's own thread, and the user should see which one
-  // they are about to get without opening the menu.
   const label = pillLabel(
     t(knowledgeOnly ? 'chat.mode.knowledgeOnly.label' : value === 'agent' ? 'chat.mode.agent.label' : 'chat.mode.chat.label'),
     activeNames,
@@ -178,7 +165,6 @@ export const ModeDropdown: React.FC<ModeDropdownProps> = ({
       </Text>
     </MenuChoiceItem>
   ) : null;
-  // Picked documents on the base's page narrowed it further: one row lifts that, nothing else.
   const wholeRow = knowledgeOnly && knowledgeFileCount > 0 && onWholeKnowledge ? (
     <Menu.Item onClick={onWholeKnowledge} leftSection={<Files size={15} />}>
       <Text fz="var(--font-size-md)" lh={1.3}>{t('chat.mode.knowledgeFiles.whole')}</Text>
@@ -223,8 +209,7 @@ export const ModeDropdown: React.FC<ModeDropdownProps> = ({
       </Menu.Target>
 
       <Menu.Dropdown>
-        {/* Agent stands on its own: it has tools without the web, and picks among every connected
-            connector by itself. The rows below are optional — choosing one brings it in for sure. */}
+        {}
         <MenuChoiceItem
           kind="checkbox"
           checked={agentOn}
@@ -256,8 +241,7 @@ export const ModeDropdown: React.FC<ModeDropdownProps> = ({
           </Text>
         </MenuChoiceItem>
 
-        {/* Both lists grow with every one the user adds, so they live one level down and scroll
-            there instead of pushing the menu past the window. */}
+        {}
         <CandidateSubmenu
           icon={<Plug size={15} />}
           title={t('chat.mode.connectors.title')}

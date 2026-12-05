@@ -1,8 +1,3 @@
-/**
- * Monospace-cell width of a string: East Asian wide characters (CJK, Hangul,
- * fullwidth forms, most emoji) count 2, everything else 1. A rough stand-in for
- * rendered width that needs no canvas, so it also runs outside the DOM.
- */
 export function charWidth(char: string): number {
   const code = char.codePointAt(0) ?? 0;
   if (code < 0x1100) return 1;

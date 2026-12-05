@@ -20,7 +20,6 @@ interface Props {
   sectionGap: number;
 }
 
-/** The status line under a base's folder: what the index holds, or what it is doing. */
 function statusText(status: KnowledgeStatus | undefined, t: (key: string) => string, formatTime: (ts: string) => string): string {
   if (!status || (status.syncedAt === 0 && status.state === 'idle')) return t('settings.knowledge.status.never');
   if (status.state === 'indexing') {
@@ -81,14 +80,8 @@ function BaseRow({ base, status, onEdit, t }: { base: KnowledgeBase; status: Kno
   );
 }
 
-/**
- * The knowledge bases: folders of the user's own documents the agent searches (`kb_search`). Each
- * row starts a chat with that base attached, re-reads the folder, or edits it in place; removing a
- * base drops its index, never the folder.
- */
 export const KnowledgeSection: React.FC<Props> = ({ t, visible, sectionGap }) => {
   const { bases, statuses } = useKnowledgeStore(useShallow((s) => ({ bases: s.bases, statuses: s.statuses })));
-  // The base being edited, or 'new' while adding one.
   const [editing, setEditing] = useState<string | null>(null);
 
   return (

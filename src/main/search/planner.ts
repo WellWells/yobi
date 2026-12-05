@@ -8,27 +8,10 @@ import { MAX_PLAN_QUERIES } from './types';
 import { languageForLocale, runWorkerCompletion } from './synthesize';
 import type { QueryPlan, TemporalFilter } from './types';
 
-/*
- * One deadline for the whole planner across every key of a group; past it the regex plan is used.
- * Keys that fail fast (429, 503) still hand over inside the deadline.
- */
 export const PLANNER_DEADLINE_MS = 6_000;
-/*
- * Quick mode's own, shorter deadline: a plan normally takes ~1 s, and waiting the whole 6 s for one
- * that never comes only delays searching the sentence as typed.
- */
 export const QUICK_PLANNER_DEADLINE_MS = 3_000;
-/*
- * A browser provider answers on its own schedule and the whole search waits behind it, so the
- * planner gets a fraction of the answer's 300 s: past this the follow-up is better searched
- * verbatim than not at all.
- */
 const WEB_PLANNER_TIMEOUT_MS = 90_000;
 
-/**
- * The planner never fails a search: a plan that could not be read, or a call that never came
- * back, falls through to the regex plan.
- */
 async function runPlanner(
   query: string,
   locale: string,
@@ -40,16 +23,12 @@ async function runPlanner(
     const response = await complete(buildPlannerPrompt(query, locale, history));
     const parsed = parsePlan(response);
     if (parsed) {
-      // A browser model keeps to the schema only most of the time, and the half it drops is the
-      // silent one: the queries improve, the question everything downstream reads does not.
       if (history && !parsed.resolved) {
         sendLog('🔎 [Search] planner returned no rewrite — ranking against the sentence as typed');
       }
       return {
         temporal: parsed.temporal ?? heuristic.temporal,
         queries: parsed.queries,
-        // Only asked for, and only trusted, when there was a conversation to resolve against —
-        // otherwise a volunteered rewrite would silently replace a question nothing was wrong with.
         ...(history && parsed.resolved ? { resolved: parsed.resolved } : {}),
       };
     }
@@ -76,11 +55,6 @@ export function planQueryLlm(
   });
 }
 
-/**
- * The same plan, asked for through the only channel a browser provider has: the worker window.
- * The prompt is identical — what differs is the price (a whole extra round trip on the lane the
- * answer also needs) and the answer's cleanliness, which `parsePlan` absorbs.
- */
 export function planQueryWeb(
   query: string,
   targetUrl: string,
@@ -91,11 +65,6 @@ export function planQueryWeb(
     runWorkerCompletion(prompt, targetUrl, WEB_PLANNER_TIMEOUT_MS, 'planner'));
 }
 
-/*
- * The conversation is what turns a bare follow-up back into a searchable question, so the
- * planner gets it and answers with both halves: the queries an engine can match, and the
- * request rewritten to name its own subject for everything downstream.
- */
 export function historySection(history: string): string[] {
   if (!history) return [];
   return [
@@ -108,7 +77,6 @@ export function historySection(history: string): string[] {
   ];
 }
 
-/** How the planners choose `temporal`; the deep-research plan uses the same words. */
 export const TEMPORAL_RULE: readonly string[] = [
   '- temporal: a filter that hides every page older than the period. Use "day"/"week"/"month" only',
   '  for news or events of a period (today, this week, recent announcements). Products, specs,',
@@ -145,11 +113,6 @@ interface ParsedPlan {
   resolved?: string;
 }
 
-/*
- * A browser provider's reply is read back as Markdown, and its renderer turns every bare URL
- * into `[url](url)` on the way out. A search query is not Markdown, so a link that points at
- * its own label is undone; anything else is left alone, being text the user may have written.
- */
 function stripAutoLinks(text: string): string {
   return text.replace(/\[([^\]\n]+)\]\((\S+?)\)/g, (match, label: string, href: string) =>
     (label === href || label === href.replace(/\/$/, '') ? href : match));

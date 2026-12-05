@@ -1,11 +1,3 @@
-/**
- * Extracts the LINE PC database passphrase from the running LINE.exe (Windows only).
- *
- * SECURITY: nothing here logs the key or puts it in an error message. It is handed back to
- * LineService, which stores it through lineKeyStore (safeStorage-encrypted, in a file the
- * backup archive does not collect) so this ~80s scan is paid once per install rather than
- * once per launch.
- */
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { LineError } from './errors';
@@ -13,12 +5,9 @@ import { FIND_LINE_PROCESS_PS } from './lineProcess';
 
 const execFileAsync = promisify(execFile);
 
-// Cap region size aggressively: the key is a small heap string, so scanning multi-GB
-// regions only wastes time. 128MB keeps coverage while holding the scan under a minute.
 const MAX_REGION_BYTES = 128 * 1024 * 1024;
 const SCAN_TIMEOUT_MS = 150_000;
 const SCAN_MAX_BUFFER = 64 * 1024 * 1024;
-// Every candidate is emitted, frequency-ordered: the key is not always among the most frequent.
 const MAX_CANDIDATES = 100_000;
 
 export function validateKeyFormat(candidate: string): boolean {
@@ -26,11 +15,6 @@ export function validateKeyFormat(candidate: string): boolean {
   return /^[0-9a-f]+$/.test(candidate);
 }
 
-/**
- * Parses the PowerShell scanner output: "<count> <hex>" lines, most-frequent first.
- * Malformed lines, blanks, and "ERR:*" markers are dropped; hex is lowercased and
- * format-validated; the result is deduped, ordered by descending frequency.
- */
 export function parseKeyCandidates(stdout: string): string[] {
   const ranked: { hex: string; count: number }[] = [];
   for (const line of stdout.split(/\r?\n/)) {
@@ -53,7 +37,6 @@ export function parseKeyCandidates(stdout: string): string[] {
   return out;
 }
 
-// PowerShell scanner: prints "<count> <hex>" for each distinct 32-char hex token in LINE.exe's private memory.
 const SCAN_SCRIPT = `
 $ErrorActionPreference = 'Stop'
 ${FIND_LINE_PROCESS_PS}
@@ -126,11 +109,6 @@ export interface ExtractKeyDeps {
   scan?: () => Promise<string>;
 }
 
-/**
- * Scan LINE's memory and return the first candidate that decrypts `dbPath`.
- * `probe` is injected by the reader so this module never loads the native SQLite
- * driver itself.
- */
 export async function extractLineKey(
   dbPath: string,
   probe: (dbPath: string, key: string) => boolean,

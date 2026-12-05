@@ -7,10 +7,6 @@ import { isValidVideoUrlOrVar, videoSiteOf } from './validation';
 import type { SkillConfigProps } from './types';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
 
-/**
- * Where the "no captions" choice applies: Gemini watches YouTube videos only, so a fixed link to
- * another site hides it (its value stays saved); a variable shows it, the run decides the site.
- */
 export function youtubeFallbackShown(url: string): 'yes' | 'variable' | 'no' {
   const trimmed = url.trim();
   if (trimmed.includes('{{')) return 'variable';

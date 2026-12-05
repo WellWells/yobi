@@ -1,5 +1,3 @@
-/* One grid shape behind every date choice in the schedule editor: month days, months, and the
-   one-off calendar. Hover lightens (never darkens) so it still reads as a lift on dark themes. */
 .grid {
   display: grid;
   gap: 4px;
@@ -38,7 +36,6 @@
   font-weight: 600;
 }
 
-/* Today is marked with a ring, not a fill, so it never competes with the selected state. */
 .cell[data-today='true']:not([data-selected='true']) {
   border-color: var(--mantine-color-default-border);
 }

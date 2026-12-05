@@ -10,7 +10,6 @@ import { localizeServerViews } from '../mcp/mcpServerViews';
 import { decidePttConnectorDefault } from '../ptt/pttDefault';
 import { decideTaiwanRailDefault } from '../rail/railDefault';
 
-/** Connectors whose default depends on where the user is; decided once, before the registry reads the flags. */
 function applyLocaleConnectorDefaults(): void {
   const languages = app.getPreferredSystemLanguages();
   const rail = decideTaiwanRailDefault(config, languages);
@@ -31,7 +30,6 @@ export function initMcp(): void {
     broadcast: (servers: McpServerView[]) => sendToRenderer(IPC.MCP_SERVER_STATUS, localizeServerViews(servers)),
     openExternal: (url: string) => shell.openExternal(url),
     log: sendLog,
-    // Read when the browser arrives, not at boot, so a language changed since then applies.
     authPageText: (key, vars) => t(getLangCache(), key, vars),
   });
   void registry.syncOnBoot();

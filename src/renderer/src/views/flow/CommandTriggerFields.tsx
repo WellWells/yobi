@@ -14,11 +14,9 @@ interface CommandTriggerFieldsProps {
   value: TriggerConfig;
   patch: (p: Partial<TriggerConfig>) => void;
   t: (k: string) => string;
-  /** Another enabled flow also claims this command, or a connector lost it to this flow. */
   conflicts?: FlowIssue[];
   showBotCompoundHint?: boolean;
   cardStyle?: React.CSSProperties;
-  /** The flow reads the owner's own data (decides how a bot command without a mode reads). */
   ownerData?: boolean;
 }
 

@@ -9,10 +9,6 @@ interface Props {
   t: (key: string) => string;
 }
 
-/**
- * Says that another AI answered, and why the chosen one could not: the message went to a
- * different service than the one the user picked, so this is never left to the provider name alone.
- */
 export const ProviderSwitchNote: React.FC<Props> = ({ meta, t }) => {
   const sw = readTurnSwitch(meta);
   if (!sw || !meta.p) return null;

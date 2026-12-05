@@ -12,19 +12,11 @@ import { readTikTokComments, readTikTokPage, solveTikTokChallenge, tiktokPost, t
 import type { XPost, XThread } from './xPosts';
 import type { XRead } from './xReader';
 
-/*
- * Reads a TikTok link signed out, from the page itself rather than through yt-dlp, so the session
- * that read the page is the one that fetches the video. Its cookies live in an in-memory session
- * (`tiktok-reader`) and go with the download (`XVideoVariant.headers`); no sign-in partition is used.
- */
-
 const PARTITION = 'tiktok-reader';
 const ORIGIN = 'https://www.tiktok.com';
 const COOKIE_URL = `${ORIGIN}/`;
-/** The challenge cookie lives a second on the site; two minutes covers the second request. */
 const CHALLENGE_COOKIE_S = 120;
 
-/** Comments read for the analysis: two pages of 20. */
 const MAX_COMMENT_PAGES = 2;
 const MAX_COMMENTS = 40;
 
@@ -43,7 +35,6 @@ async function getPage(url: string, signal: AbortSignal | undefined): Promise<{ 
   });
 }
 
-/** The post page, through the challenge when there is one; `page` null when it carried no post data. */
 async function readPage(url: string, signal: AbortSignal | undefined): Promise<{ status: number; page: TikTokPage | null }> {
   const first = await getPage(url, signal);
   const page = readTikTokPage(first.text);
@@ -60,18 +51,15 @@ async function readPage(url: string, signal: AbortSignal | undefined): Promise<{
     sendLog(`🎵 [TikTok] Answered the page's challenge (HTTP ${second.status})`);
     return { status: second.status, page: readTikTokPage(second.text) };
   } finally {
-    // The page's own script lets them expire at once: they answer this one request only.
     for (const { name } of answer) await cookies.remove(COOKIE_URL, name).catch(() => {});
   }
 }
 
-/** The cookie header a video URL is fetched with: the reading session's own cookies for that host. */
 async function cookieHeader(url: string): Promise<string> {
   const cookies = await readerSession().cookies.get({ url });
   return cookies.map((c) => `${c.name}=${c.value}`).join('; ');
 }
 
-/** The video versions, made fetchable: the session's cookies and a TikTok `Referer` (both needed). */
 async function withFetchHeaders(post: XPost, url: string): Promise<void> {
   for (const media of post.media) {
     for (const variant of media.variants) {
@@ -105,8 +93,6 @@ async function readComments(id: string, link: string, signal: AbortSignal | unde
       break;
     }
     const page = readTikTokComments(body, link);
-    // The list's order changes per request, so the next cursor's page often repeats comments from
-    // the one before: each comment is kept once.
     for (const comment of page.comments) {
       if (seen.has(comment.id)) continue;
       seen.add(comment.id);
@@ -118,7 +104,6 @@ async function readComments(id: string, link: string, signal: AbortSignal | unde
   return out.slice(0, MAX_COMMENTS);
 }
 
-/** Where a share link leads, as a post: its own errors when it has expired or leads elsewhere. */
 async function resolveShare(link: TikTokLink, signal: AbortSignal | undefined): Promise<TikTokLink> {
   const site = siteLabel('tiktok');
   let location: string | null;
@@ -130,7 +115,6 @@ async function resolveShare(link: TikTokLink, signal: AbortSignal | undefined): 
   }
   const target = location ? parseResolvedTikTokUrl(new URL(location, link.url).toString()) : null;
   if (target) return target;
-  // An unknown or expired code leads to the home page.
   const home = location !== null && /^\/?$/.test(new URL(location, link.url).pathname);
   if (location === null || home) {
     throw new FlowUserError('flow.error.shortLinkExpired', { site }, `TikTok share link expired or unknown: ${link.url}`);
@@ -138,11 +122,6 @@ async function resolveShare(link: TikTokLink, signal: AbortSignal | undefined): 
   throw new FlowUserError('flow.error.xPostUrl', { url: location }, `TikTok share link led to a page that is not a post: ${location}`);
 }
 
-/**
- * The post and, when `comments`, up to 40 comments; `value` null when the page held none (404 for
- * one TikTok says does not exist, or is private or removed). `signal` (a flow's Stop) aborts the
- * request in flight and ends the read.
- */
 export async function readTikTokThread(
   url: string,
   { comments, signal }: { comments: boolean; signal?: AbortSignal },
@@ -161,7 +140,6 @@ export async function readTikTokThread(
   await withFetchHeaders(focal, pageUrl);
   const replies = comments
     ? await readComments(focal.id, focal.link, signal).catch((err: unknown) => {
-      // A Stop is not an unreadable comment list: it ends the read.
       signal?.throwIfAborted();
       sendLog(`🎵 [TikTok] Comments unreadable: ${err instanceof Error ? err.message : String(err)}`);
       return [];

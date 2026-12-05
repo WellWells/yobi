@@ -1,12 +1,7 @@
-/**
- * Translates a list of lines in batches. Every line comes back in its place, or the call fails and
- * says how far it got; nothing is ever filled in by position or left blank.
- */
 import type { EngineLanguage } from './engineLanguages';
 import { EngineFailure, MAX_BATCH_CHARS, MAX_BATCH_LINES, translateBatch, type TranslateFetch } from './microsoftEngine';
 
 const RETRY_WAIT_MS = 1_500;
-/** A call has a person waiting on it: past this, tell them rather than sit it out. */
 const RETRY_WAIT_MAX_MS = 15_000;
 
 export interface TranslateInput {
@@ -18,7 +13,6 @@ export interface TranslateInput {
 
 export interface TranslateOutput {
   lines: string[];
-  /** Lines that came back different. */
   changed: number;
 }
 
@@ -46,14 +40,12 @@ function waitFor(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-/** One line: a line break would end a subtitle cue, and an empty line would erase one. */
 function oneLine(text: string): string {
   const line = text.replace(/\s*[\r\n]+\s*/g, ' ').trim();
   if (!line) throw new EngineFailure('Microsoft answered a blank line');
   return line;
 }
 
-/** The next run of waiting lines one request takes; a line longer than the limit goes alone. */
 function nextBatch(waiting: readonly number[], at: number, lines: readonly string[]): number[] {
   const batch: number[] = [];
   let chars = 0;

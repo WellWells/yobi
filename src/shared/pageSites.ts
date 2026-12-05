@@ -1,23 +1,10 @@
-/**
- * The sites `page_read` knows by name, one row per outlet: where its article text sits. Any other
- * page is read too, by what it says about itself. A row is for a site that generic reading gets
- * wrong: a row without `body` is one whose structured data (JSON-LD `articleBody`) or reader view
- * already gets the article alone, kept so it is read as an article and named properly. A stale
- * selector degrades to those two instead of failing, so the release self-test is what notices one.
- */
 export interface PageSite {
-  /** A domain; its subdomains belong to the row too, unless a longer domain has its own row. */
   hosts: readonly string[];
   name: string;
-  /** The article text's container. Tried in order; the longest match of the first that holds enough text wins. */
   body?: readonly string[];
-  /** What sits inside that container but is not the article. */
   drop?: string;
-  /** The block the outlet shows where the rest of a subscribers' story would be, when it marks none in JSON-LD. */
   paywall?: string;
-  /** Refuses everyone signed out: a refusal here is that, and a hidden window only waits for the same answer. */
   signedInOnly?: boolean;
-  /** Where on the host the outlet's articles are; its other pages (documentation, downloads) are read as if it had no row. */
   paths?: RegExp;
 }
 
@@ -86,9 +73,11 @@ export const PAGE_SITES: readonly PageSite[] = [
   { hosts: ['ithome.com'], name: 'IT之家', body: ['#paragraph', 'div.news-content'] },
   { hosts: ['solidot.org'], name: 'Solidot', body: ['div.p_mainnew'] },
   { hosts: ['chongdiantou.com'], name: '充电头网', body: ['div.post-content'] },
-  { hosts: ['developer.apple.com'], name: 'Apple Developer', paths: /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?news\//, body: ['div.article-text'] },
-  // A project's story; its JSON-LD is one Product per reward, which is no one product.
+  { hosts: ['developer.apple.com'], name: 'Apple Developer', paths: /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?news\//, body: ['article.news-article'], drop: '.cp-category, .news-dateline, .cp-title' },
   { hosts: ['zeczec.com'], name: '嘖嘖', paths: /^\/projects\/[^/]+\/?$/, body: ['#project_content'] },
+  { hosts: ['pixnet.net'], name: '痞客邦', paths: /^\/blog\/posts?\/\d+/, body: ['#article-content-inner'] },
+  { hosts: ['blog.udn.com'], name: 'udn 部落格', paths: /^\/[A-Za-z0-9][\w-]*\/\d+\/?$/, body: ['#article_show_content'] },
+  { hosts: ['walkerland.com.tw'], name: '窩客島', paths: /^\/(?:article|subject)\/view\/\d+/, body: ['article .edit-block'], drop: '.adGeek-ad, .author-profile' },
 ];
 
 const SITE_BY_HOST: ReadonlyMap<string, PageSite> = new Map(
@@ -104,7 +93,6 @@ function hostOf(url: string): string | null {
   }
 }
 
-/** The row for a link's host: the longest domain that matches, so `money.udn.com` is not `udn.com`. */
 export function findPageSite(url: string): PageSite | null {
   const host = hostOf(url);
   if (!host) return null;
@@ -117,13 +105,11 @@ export function findPageSite(url: string): PageSite | null {
 
 const GOOGLE_NEWS_ARTICLE = /^\/(?:rss\/)?(?:articles|read)\/([\w-]{20,})\/?$/;
 
-/** The article id in a Google News link, or null: its other pages (topics, stories) are lists. */
 export function googleNewsArticleId(url: string): string | null {
   if (hostOf(url) !== 'news.google.com') return null;
   return GOOGLE_NEWS_ARTICLE.exec(new URL(url).pathname)?.[1] ?? null;
 }
 
-/** Whether this is a link to a web page at all: nothing else is a page to read. */
 export function isWebLink(url: string): boolean {
   return hostOf(url) !== null;
 }

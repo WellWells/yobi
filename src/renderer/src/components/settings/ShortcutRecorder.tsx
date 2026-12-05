@@ -24,10 +24,6 @@ export interface ShortcutNote {
 
 type Translate = (key: string, fallback?: string) => string;
 
-/**
- * The recorder every rebindable shortcut uses, on Keyboard shortcuts and on Export alike. There is
- * no on/off switch: Backspace or Delete alone records an empty combo, which is "off".
- */
 export function useShortcutRecorder(onCommit?: (combo: string) => void): ComboRecorder {
   return useComboRecorder({
     onCommit: (combo) => onCommit?.(combo),
@@ -36,7 +32,6 @@ export function useShortcutRecorder(onCommit?: (combo: string) => void): ComboRe
   });
 }
 
-/** What the line under a rebindable row says: a refused key, the recording cue, or the row's message. */
 export function shortcutNote(
   recorder: Pick<ComboRecorder, 'recording' | 'rejected'>,
   message: ShortcutNote | null,
@@ -54,7 +49,6 @@ interface CombosProps {
   t: Translate;
 }
 
-/** A row's keycaps, with "or" / "／" between combos as the registry says. */
 export const ShortcutCombos: React.FC<CombosProps> = ({ def, combos, primaryMuted, t }) => {
   const separator = t(comboRelation(def) === 'each' ? 'settings.shortcut.separator.each' : 'settings.shortcut.separator.or');
   return (
@@ -77,7 +71,6 @@ interface ControlProps {
   def: ShortcutDef;
   label: string;
   combos: readonly string[];
-  /** The combo differs from the default, an empty one included: ↺ puts the default back. */
   modified?: boolean;
   recorder: ComboRecorder;
   t: Translate;
@@ -85,14 +78,10 @@ interface ControlProps {
   onReset?: () => void;
 }
 
-/** ↺ and the clickable capsule; an empty combo reads "Not set" and records on click like any other. */
 export const ShortcutRecorderControl: React.FC<ControlProps> = ({
   def, label, combos, modified, recorder, t, onStartRecording, onReset,
 }) => {
   const resetLabel = t('settings.shortcut.resetRow');
-  // The capsule's name starts with what it shows (the keys, or "Not set"), then says what the row
-  // is and that a click records: its own content first, then a hidden sentence (WCAG 2.5.3 Label
-  // in Name: the action alone, with no keys in it, would not match what is shown).
   const capsuleId = React.useId();
   const actionId = React.useId();
   return (
@@ -153,7 +142,6 @@ const NOTE_COLOR: Record<ShortcutNote['level'], string> = {
   info: 'var(--text-muted)',
 };
 
-/** The line that opens under a row while recording, or for a refused or doubtful combo. */
 export const ShortcutNoteLine: React.FC<{ note: ShortcutNote | null }> = ({ note }) => (
   <Box
     style={{

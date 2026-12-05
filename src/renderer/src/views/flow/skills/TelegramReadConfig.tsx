@@ -10,10 +10,6 @@ function splitIds(value: string): string[] {
   return value.split(',').map((id) => id.trim()).filter(Boolean);
 }
 
-/**
- * The `telegram_read` step: which groups, which window. Selecting no group reads every group the
- * bot kept messages from.
- */
 export const TelegramReadConfig: React.FC<SkillConfigProps> = ({ step, onChange, t, flowVariables }) => {
   const selected = useMemo(() => splitIds(step.config.chat ?? ''), [step.config.chat]);
 

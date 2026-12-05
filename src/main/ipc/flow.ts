@@ -1,4 +1,5 @@
 import { ipcMain, app } from 'electron';
+import { randomUUID } from 'node:crypto';
 import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
 import { IPC } from '../../shared/types';
@@ -13,9 +14,12 @@ import { compactPreview } from '../../shared/textBudget';
 import { config, saveConfig } from '../config';
 import { buildSafeFileNameFromTitle, listOutputFiles } from '../files';
 import { deliverCommandResultToTempChat, saveCommandOutput } from '../chat/commandOutput';
+import { keepFailedTurn } from '../chat/failedTurns';
+import { keepQuestionAtQuit } from '../chat/unansweredAtQuit';
+import { discardEmptyConversation } from '../output';
 import { isTempChatMode } from '../tempChat';
 import { sendLog, sendToRenderer, sendWebNotification } from '../helpers';
-import { loadLanguageData, t } from '../i18n';
+import { loadLanguageData, localizeUserFacingError, t } from '../i18n';
 import { getCheckpointPath } from '../flow';
 import { buildFailureText } from '../flow/flowBuildBroadcast';
 import { previewSchedule } from '../flow/schedulePreview';
@@ -33,8 +37,29 @@ import { whileConversationBusy } from '../conversationBusy';
 import { IMAGE_CHAT_FLOW_ID } from '../../shared/imageRequest';
 import { runImageCommand, type ImageRunOutcome } from '../chat/imageCommand';
 
-/** Chat commands running from the composer, by the progress id their bubble shows (its send id). */
 const chatCommandStops = new Map<string, AbortController>();
+const stoppedChatCommands = new Set<string>();
+
+interface CommandEnding {
+  own: () => boolean;
+  quit: () => boolean;
+}
+
+function commandEnding(): CommandEnding {
+  let began: 'own' | 'quit' | null = null;
+  return {
+    own: () => {
+      if (began === 'quit') return false;
+      began = 'own';
+      return true;
+    },
+    quit: () => {
+      if (began !== null) return false;
+      began = 'quit';
+      return true;
+    },
+  };
+}
 
 function registerCheckpointHandlers(
   kind: 'rss' | 'scraper' | 'youtube_subs' | 'x_posts' | 'ptt_board' | 'line_read',
@@ -71,9 +96,6 @@ export function registerFlowHandlers(ctx: IpcContext): void {
 
   ipcMain.handle(IPC.FLOW_SAVE, async (_event, flow: FlowDefinition, source?: unknown, reviewed?: unknown) => {
     if (!flowManager) return null;
-    // A chat-made flow's public-web-only mark is lifted only by the editor's own Save (the button or
-    // its shortcut), with the flow in front of the owner. Run, the switch and rename save too, and
-    // keep the mark the stored flow has; the renderer's copy is never trusted for it.
     const { publicWebOnly: _publicWebOnly, ...owned } = flow;
     const marked = reviewed !== true && flowManager.getAll().some((stored) => stored.id === flow.id && stored.publicWebOnly === true);
     return flowManager.save(marked ? { ...owned, publicWebOnly: true } : owned, { source: parseFlowSaveSource(source) });
@@ -105,7 +127,6 @@ export function registerFlowHandlers(ctx: IpcContext): void {
   ipcMain.handle(IPC.FLOW_DUPLICATE, async (_event, flowId: string) => {
     if (!flowManager) return null;
     const duplicated = await flowManager.duplicate(flowId);
-    // The copy sits right under its original, so it belongs in the same folder.
     if (duplicated) {
       await flowFolders.adoptDuplicate(flowId, duplicated.id).catch((err: unknown) => {
         sendLog(`⚠️ [Flow] Could not file the copy into its folder: ${err instanceof Error ? err.message : String(err)}`);
@@ -124,6 +145,48 @@ export function registerFlowHandlers(ctx: IpcContext): void {
     return flowManager.queueExecution(flowId);
   });
 
+  const commandTurnFor = (flowId: string, command: string, input: string): { prompt: string; command: string } => {
+    if (flowId === IMAGE_CHAT_FLOW_ID) return { prompt: input.trim(), command: flowId };
+    const builtin = isDesktopBuiltinFlowId(flowId);
+    const resolved = builtin ? flowId : flowManager?.getChatCommandInfo(flowId, command)?.command || command || '';
+    return { prompt: builtin ? input.trim() : `/${resolved}${input ? ` ${input}` : ''}`.trim(), command: resolved };
+  };
+
+  const keepCommandLine = (
+    sent: { storedFlowId: string; command: string; input: string; conversationPath: string },
+    error: string,
+  ): Promise<string | null> => {
+    const flowId = typeof sent.storedFlowId === 'string' ? canonicalBuiltin(sent.storedFlowId, sent.input) : sent.storedFlowId;
+    const turn = commandTurnFor(flowId, sent.command, sent.input);
+    return keepFailedTurn({
+      conversationPath: sent.conversationPath,
+      prompt: turn.prompt,
+      error,
+      ...(turn.command ? { command: turn.command } : {}),
+    });
+  };
+
+  const settleChatCommand = async (
+    outcome: ChatCommandResult,
+    sent: {
+      storedFlowId: string; command: string; input: string; conversationPath?: string | undefined;
+      stopped: boolean; owner: string; ending: CommandEnding;
+    },
+  ): Promise<ChatCommandResult> => {
+    const { conversationPath } = sent;
+    if (outcome.filePath || !conversationPath || isTempChatMode()) return outcome;
+    if (!sent.ending.own()) return outcome;
+    const { result } = outcome;
+    let kept: string | null = null;
+    if (!result.success && !sent.stopped) {
+      const error = result.displayError ?? localizeUserFacingError(result.error ?? '', (await loadLanguageData(config.locale)) ?? {});
+      kept = await keepCommandLine({ ...sent, conversationPath }, error);
+    }
+    if (!kept && !await discardEmptyConversation(conversationPath, sent.owner)) return outcome;
+    sendToRenderer(IPC.FILE_LIST, await listOutputFiles());
+    return kept ? { ...outcome, filePath: kept } : outcome;
+  };
+
   const runFlowChatCommand = async (
     storedFlowId: string,
     command: string,
@@ -131,19 +194,15 @@ export function registerFlowHandlers(ctx: IpcContext): void {
     conversationPath?: string,
     progressId?: string,
     modelUrl?: string,
+    owner?: string,
+    ending?: CommandEnding,
   ): Promise<ChatCommandResult> => {
     const startedAt = Date.now();
-    // A button from an older conversation may name X's built-in over a Threads, Instagram or
-    // Facebook link: it runs that site's own.
     const flowId = typeof storedFlowId === 'string' ? canonicalBuiltin(storedFlowId, input ?? '') : storedFlowId;
     const failed = (error: string): ChatCommandResult => ({
       result: { flowId, success: false, outputs: {}, error, completedSteps: 0, totalSteps: 0, completedAt: new Date().toISOString() },
     });
-    // A picture asked for that the chat's own send would not bring back: not a flow, one send that
-    // draws, on the page the words name (Gemini when none).
     if (flowId === IMAGE_CHAT_FLOW_ID) {
-      // The composer's Stop finds it like a flow command's: the turn ends at once, and the picture
-      // (queued: never drawn; being drawn: let finish) is not written into the conversation.
       const stop = typeof progressId === 'string' && progressId ? new AbortController() : null;
       if (stop) chatCommandStops.set(progressId as string, stop);
       let outcome: ImageRunOutcome;
@@ -154,6 +213,8 @@ export function registerFlowHandlers(ctx: IpcContext): void {
           origin: 'app',
           ...(conversationPath ? { conversationPath } : {}),
           ...(stop ? { signal: stop.signal } : {}),
+          ...(owner ? { sendId: owner } : {}),
+          ...(ending ? { claimWrite: ending.own } : {}),
         });
         const stoppedNow = stop
           ? new Promise<ImageRunOutcome>((resolve) => stop.signal.addEventListener('abort', () => resolve({ success: false, error: '', providerLabel: '' }), { once: true }))
@@ -184,10 +245,8 @@ export function registerFlowHandlers(ctx: IpcContext): void {
       ? (progress: StepProgress) => sendToRenderer(IPC.FLOW_CHAT_COMMAND_PROGRESS, { progressId, progress })
       : undefined;
     const vars: Record<string, string> = { [inputVariable]: input ?? '' };
-    // A built-in's model call follows the model the chat has picked; a flow's own steps name theirs.
     const chatModel = typeof modelUrl === 'string' ? modelUrl.trim() : '';
     if (isDesktopBuiltinFlowId(flowId) && chatModel) vars[CHAT_MODEL_VARIABLE] = chatModel;
-    // The composer's Stop finds the run by the id its bubble shows progress under.
     const stop = typeof progressId === 'string' && progressId ? new AbortController() : null;
     if (stop) chatCommandStops.set(progressId as string, stop);
     let flowResult: FlowExecutionResult;
@@ -209,17 +268,13 @@ export function registerFlowHandlers(ctx: IpcContext): void {
     try {
       const langData = await loadLanguageData(config.locale);
       const flow = flowManager.flowById(flowId);
-      // A built-in's command is its id, which is what its turn's buttons send back.
-      const builtin = isDesktopBuiltinFlowId(flowId);
-      const resolvedCommand = builtin ? flowId : info?.command || command || '';
-      // A pasted link (or a button under one) is shown as the user typed it — no command was
-      // typed — and a shown post is kept so its "analyze" button can run the analysis of it.
+      const { prompt: turnPrompt, command: resolvedCommand } = commandTurnFor(flowId, command, input ?? '');
       const shown = builtinById(flowId);
       const xPost = shown?.action === 'post' ? parseXMediaInput(input ?? '')?.url : undefined;
       const saveId = shown?.action === 'post' ? siteActionId(shown.site, 'save') : null;
       const audioId = shown?.action === 'post' ? siteActionId(shown.site, 'audioChat') : null;
       const markdownOptions = {
-        prompt: builtin ? (input ?? '').trim() : `/${resolvedCommand}${input ? ` ${input}` : ''}`.trim(),
+        prompt: turnPrompt,
         response: finalOutput,
         title: cleanTitle(flowResult.titleHint ?? '')
           || cleanTitle(flow?.name ?? '')
@@ -231,15 +286,10 @@ export function registerFlowHandlers(ctx: IpcContext): void {
         timestampLabel: langData?.['md.timestamp'] ?? 'Time',
       };
 
-      // A button sends the command again: its whole line is stored, so pressing it later still
-      // names the command even if the flow has been renamed since.
       const chatMedia = flowResult.chatMedia ?? [];
       const buttons = resolvedCommand
         ? (flowResult.buttons ?? []).map((b) => ({ l: b.label, i: `/${resolvedCommand} ${b.input}`, ...(b.image ? { p: b.image } : {}) }))
         : [];
-      // The post's media is only in the chat's cache: "download" saves it where downloads go, and
-      // a video's "MP3" its sound. A menu (a person's stories) shows a picture only, and its own
-      // buttons are the downloads.
       if (xPost && saveId && chatMedia.length > 0 && buttons.length === 0) {
         buttons.push({ l: t(langData ?? {}, 'x.download.button'), i: `/${saveId} ${xPost}` });
         if (audioId && chatMedia.some((file) => /\.mp4$/i.test(file))) buttons.push({ l: MP3_LABEL, i: `/${audioId} ${xPost}` });
@@ -265,14 +315,15 @@ export function registerFlowHandlers(ctx: IpcContext): void {
         return { result: flowResult };
       }
 
+      if (ending && !ending.own()) return { result: flowResult };
       const filePath = await saveCommandOutput({
         conversationPath,
         markdownOptions,
         prompt: markdownOptions.prompt,
+        asked: (input ?? '').trim(),
         response: markdownOptions.response,
         ...(flowResult.displayText ? { displayText: flowResult.displayText } : {}),
         providerLabel: markdownOptions.provider,
-        // Badged like the temporary-chat path: the recap reads `c` to pass over a flow's turn.
         ...(resolvedCommand ? { command: resolvedCommand } : {}),
         usage: flowResult.tokenUsage,
         ...(buttons.length > 0 ? { buttons } : {}),
@@ -290,7 +341,6 @@ export function registerFlowHandlers(ctx: IpcContext): void {
     }
   };
 
-  // Busy until the result is written: it lands in this conversation.
   ipcMain.handle(IPC.FLOW_RUN_CHAT_COMMAND, (
     _event,
     storedFlowId: string,
@@ -299,16 +349,39 @@ export function registerFlowHandlers(ctx: IpcContext): void {
     conversationPath?: string,
     progressId?: string,
     modelUrl?: string,
-  ): Promise<ChatCommandResult> => whileConversationBusy(
-    conversationPath,
-    'flowCommand',
-    () => runFlowChatCommand(storedFlowId, command, input, conversationPath, progressId, modelUrl),
-  ));
+  ): Promise<ChatCommandResult> => {
+    const owner = typeof progressId === 'string' && progressId ? progressId : randomUUID();
+    const ending = commandEnding();
+    let settling: Promise<unknown> | null = null;
+    const releaseQuit = keepQuestionAtQuit((reason) => {
+      if (!conversationPath || isTempChatMode()) return null;
+      if (stoppedChatCommands.has(owner) || !ending.quit()) return settling;
+      chatCommandStops.get(owner)?.abort();
+      return keepCommandLine({ storedFlowId, command, input: input ?? '', conversationPath }, reason);
+    });
+    const running = whileConversationBusy(
+      conversationPath,
+      'flowCommand',
+      async () => {
+        try {
+          const outcome = await runFlowChatCommand(storedFlowId, command, input, conversationPath, progressId, modelUrl, owner, ending);
+          const stopped = typeof progressId === 'string' && stoppedChatCommands.delete(progressId);
+          return await settleChatCommand(outcome, { storedFlowId, command, input: input ?? '', conversationPath, stopped, owner, ending });
+        } finally {
+          releaseQuit();
+        }
+      },
+      owner,
+    );
+    settling = running;
+    return running;
+  });
 
   ipcMain.handle(IPC.FLOW_STOP_CHAT_COMMAND, (_event, progressId: unknown) => {
     if (typeof progressId !== 'string') return false;
     const stop = chatCommandStops.get(progressId);
     if (!stop || stop.signal.aborted) return false;
+    stoppedChatCommands.add(progressId);
     stop.abort();
     sendLog('⏹️ [Flow] Chat command stopped from the composer');
     return true;
@@ -324,7 +397,6 @@ export function registerFlowHandlers(ctx: IpcContext): void {
     const desc = (request?.description ?? '').trim();
     if (!desc) return { status: 'failed', phase: 'understand', error: 'Empty description' };
 
-    // Remembered before the build runs, so the choice sticks even if this one fails.
     const providerUrl = (request.providerUrl ?? '').trim();
     if (providerUrl !== config.flowGenerateUrl) {
       config.flowGenerateUrl = providerUrl;
@@ -340,9 +412,6 @@ export function registerFlowHandlers(ctx: IpcContext): void {
       ...(request.answers?.length ? { answers: request.answers } : {}),
     });
 
-    // A question is the build working as intended and the panel is already showing it, so it
-    // gets no notification — only an outcome the user has stopped watching for does. A failure
-    // says where it stopped and why, in the same words as the build panel.
     if (result.status === 'failed') {
       const strings = langData ?? {};
       const displayError = compactPreview(buildFailureText(result, strings), 140);

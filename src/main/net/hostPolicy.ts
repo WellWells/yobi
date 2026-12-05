@@ -1,19 +1,10 @@
-/**
- * What Yobi has learned about each site's patience with its page reads: a site whose bot wall
- * refused a markdown-first request is asked for plain HTML, a site that walls off plain requests
- * is read in a window, and a site that refused is read more slowly until it has answered calmly
- * for a while. Nothing is known about a site until it refuses once.
- */
-
 export type BlockKind = 'rate' | 'wall';
 
-/** One answer, as `record` hears it. */
 export type ReadOutcome =
   | { kind: 'ok' }
   | {
       kind: 'blocked';
       block: BlockKind;
-      /** Only the markdown-first request was refused: the plain retry got through. */
       markdownOnly: boolean;
       retryAfterMs?: number;
     };
@@ -29,24 +20,17 @@ export interface HostState {
 
 const DAY_MS = 86_400_000;
 
-/** Long enough to stop asking a site that refuses markdown; short enough to notice it changed. */
 export const MARKDOWN_OFF_MS = 30 * DAY_MS;
-/** A bot wall that refused a plain request is read in a window for a day, then tried again. */
 export const RAW_OFF_MS = DAY_MS;
 export const FIRST_GAP_MS = 2_000;
-/** Under harvest's 35 s per-page ceiling even with two reads of a host queued. */
 export const MAX_GAP_MS = 10_000;
-/** A gap halved below this is gone. */
 const MIN_GAP_MS = 1_000;
 export const CALM_READS_TO_RELAX = 5;
-/** A 429 without Retry-After. */
 export const RATE_PAUSE_MS = 60_000;
 export const MAX_PAUSE_MS = 15 * 60_000;
-/** A site not heard from in this long starts over as unknown. */
 export const FORGET_AFTER_MS = 30 * DAY_MS;
 export const MAX_HOSTS = 500;
 
-/** 503 counts only with Cloudflare's own mark: an origin that is down answers 503 through it too. */
 export function blockSignal(status: number, headers: Readonly<Record<string, string>> = {}): BlockKind | null {
   if (status === 429) return 'rate';
   if (headers['cf-mitigated']) return 'wall';
@@ -57,7 +41,6 @@ export function blockSignal(status: number, headers: Readonly<Record<string, str
   return null;
 }
 
-/** Retry-After in seconds or as an HTTP date; undefined when absent or unreadable. */
 export function retryAfterMs(headers: Readonly<Record<string, string>> = {}, now: number = Date.now()): number | undefined {
   const raw = headers['retry-after']?.trim();
   if (!raw) return undefined;
@@ -101,14 +84,12 @@ function abortableSleep(ms: number, signal: AbortSignal | undefined): Promise<vo
 
 export interface HostPolicyDeps {
   now?: () => number;
-  /** Called after every change worth keeping. */
   onChange?: () => void;
   log?: (line: string) => void;
 }
 
 export class HostPolicy {
   private readonly hosts = new Map<string, HostState>();
-  /** When the next read of a paced host may start; memory only. */
   private readonly nextStart = new Map<string, number>();
   private readonly now: () => number;
 
@@ -116,7 +97,6 @@ export class HostPolicy {
     this.now = deps.now ?? Date.now;
   }
 
-  /** Takes a saved snapshot, which is untrusted: bad entries and long-silent sites are dropped. */
   load(saved: unknown): void {
     this.hosts.clear();
     if (!saved || typeof saved !== 'object') return;
@@ -146,13 +126,11 @@ export class HostPolicy {
     return !this.active(this.hosts.get(host)?.rawOffUntil);
   }
 
-  /** How long the site asked to be left alone; 0 when it did not. */
   pausedFor(host: string): number {
     const until = this.hosts.get(host)?.pauseUntil ?? 0;
     return Math.max(0, until - this.now());
   }
 
-  /** Waits for this host's turn when it is paced; reads of other hosts never wait. */
   async waitTurn(host: string, signal?: AbortSignal): Promise<void> {
     const gap = this.hosts.get(host)?.gapMs ?? 0;
     if (gap <= 0) return;
@@ -201,7 +179,6 @@ export class HostPolicy {
     }
     if (!this.active(state.pauseUntil)) delete state.pauseUntil;
     if (!state.gapMs) delete state.gapMs;
-    // A site with nothing left to remember is unknown again; only a change is saved, not each calm read.
     const remembers = state.gapMs || this.active(state.markdownOffUntil) || this.active(state.rawOffUntil) || state.pauseUntil;
     if (!remembers) {
       this.hosts.delete(host);

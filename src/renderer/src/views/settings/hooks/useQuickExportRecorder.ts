@@ -5,10 +5,6 @@ import { useAppStore } from '../../../store/appStore';
 import { defaultQuickExportHotkey } from '../../../../../shared/types';
 import type { QuickExportFormat } from '../../../../../shared/types';
 
-/**
- * The quick-export hotkey and the export panel's defaults. The hotkey is read from the export
- * settings store, so Keyboard shortcuts and Export show and change the same value.
- */
 export function useQuickExportRecorder() {
   const quick = useExportSettingsStore((s) => s.quick);
   const patchQuick = useExportSettingsStore((s) => s.patchQuick);

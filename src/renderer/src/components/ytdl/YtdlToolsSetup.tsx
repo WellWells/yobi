@@ -9,9 +9,7 @@ import type { YtdlToolsState } from '../../../../shared/ytdl';
 import { fillTemplate } from '../../../../shared/fillTemplate';
 
 interface Props {
-  /** Shown as a secondary button (the dialog's "Later"); omitted where there is nothing to close. */
   onLater?: () => void;
-  /** Called once the tools have become usable while this was on screen. */
   onReady?: () => void;
 }
 
@@ -21,11 +19,6 @@ function progressPercent(state: YtdlToolsState): number {
   return Math.min(100, Math.round((p.receivedBytes / p.totalBytes) * 100));
 }
 
-/**
- * What preparing the download tools means — what gets downloaded, how big, where it goes — and
- * the one button that does it. The dialog, the template wizard and Settings all show this, so the
- * three never describe the tools differently.
- */
 export const YtdlToolsSetup: React.FC<Props> = ({ onLater, onReady }) => {
   const t = useI18nStore((s) => s.t);
   const state = useYtdlToolsState();
@@ -84,7 +77,7 @@ export const YtdlToolsSetup: React.FC<Props> = ({ onLater, onReady }) => {
       )}
       {state.installError && !installing && (
         <Alert color="var(--mantine-color-error)" icon={<Info size={14} />} p="xs">
-          {/* The English detail is in the log; this line says what to do about it. */}
+          {}
           <Text fz="xs">{t('ytdl.tools.failed')}</Text>
         </Alert>
       )}

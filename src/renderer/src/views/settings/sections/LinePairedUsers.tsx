@@ -6,7 +6,6 @@ import { BotUserPermissions, UnpairButton } from './BotUserPermissions';
 import type { BotAccessControls } from '../hooks/useBotAccessControls';
 import type { LinePairedUser } from '../../../../../shared/types';
 
-/** The list's words, already translated: each platform with string ids says them its own way. */
 export interface PairedUsersCopy {
   empty: string;
   unknownName: string;
@@ -19,15 +18,11 @@ interface Props {
   access: BotAccessControls;
   onUnpair: (userId: string) => void;
   t: (key: string) => string;
-  /** Absent = LINE's wording. */
   copy?: PairedUsersCopy;
-  /** The account the bot runs as (LINE PC: the user's own), listed with no unpair button. */
   fixedUserId?: string;
 }
 
-/** The paired accounts of a platform with string ids (LINE, Discord, Slack), each with its grants. */
 export const LinePairedUsers: React.FC<Props> = ({ pairedUsers, access, onUnpair, t, copy, fixedUserId }) => {
-  // Confirmed like other permanent removals: unpairing revokes the account's bot access.
   const [pending, setPending] = useState<LinePairedUser | null>(null);
   const words: PairedUsersCopy = copy ?? {
     empty: t('settings.line.paired.empty'),

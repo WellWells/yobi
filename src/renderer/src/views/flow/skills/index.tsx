@@ -1,6 +1,6 @@
 import React from 'react';
 import {
-  MoonStar, ReceiptText, TabletSmartphone, Tags, Terminal, Globe, MessageSquare, Clipboard, Timer, Bell, Camera, Bot, Rss, OctagonX, StickyNote, ListTree, Repeat, IterationCcw, Split, Merge, Cpu, Webhook, MonitorPlay, ListVideo, Film, MonitorDown, Rocket, Braces, Power, RotateCcw, AppWindow, SquareCode, SquareX, FilePen, FileText, Share2, FolderOpen, Inbox, Mail, Trash, Type, TrendingUp, ArrowRightLeft, Cloud, Wind, CalendarDays, Download, Dices, ArrowRightFromLine, SkipForward, Search, MapPin, Microscope, GitCompare, MessagesSquare, MessageSquareQuote, MessageSquareText, Flame, SquarePlay, Plug, Newspaper,
+  MoonStar, ReceiptText, TabletSmartphone, Tags, Terminal, Globe, MessageSquare, Clipboard, Timer, Bell, Camera, Bot, Rss, OctagonX, StickyNote, ListTree, Repeat, IterationCcw, Split, Merge, Cpu, Webhook, MonitorPlay, ListVideo, Film, MonitorDown, Rocket, Braces, Power, RotateCcw, AppWindow, SquareCode, SquareX, FilePen, FileText, Share2, FolderOpen, Inbox, Mail, Trash, Type, TrendingUp, ArrowRightLeft, Cloud, Wind, CalendarDays, Download, Dices, ArrowRightFromLine, SkipForward, Search, MapPin, Microscope, GitCompare, MessagesSquare, MessageSquareQuote, MessageSquareText, MessageCircle, Flame, SquarePlay, Plug, Newspaper,
 } from 'lucide-react';
 import { XIcon } from '../../../config/brandIcons';
 import type { SkillType } from '../../../../../shared/types';
@@ -26,6 +26,7 @@ import { SearchConfig } from './SearchConfig';
 import { ResearchConfig } from './ResearchConfig';
 import { GmapReviewsConfig } from './GmapReviewsConfig';
 import { LineReadConfig } from './LineReadConfig';
+import { LineSendConfig } from './LineSendConfig';
 import { TelegramReadConfig } from './TelegramReadConfig';
 import { McpConfig } from './McpConfig';
 import { LoopConfig } from './LoopConfig';
@@ -92,6 +93,7 @@ export const STEP_CONFIG_EDITOR: SkillConfigEditorMap = {
   research: ResearchConfig,
   gmap_reviews: GmapReviewsConfig,
   line_read: LineReadConfig,
+  line_send: LineSendConfig,
   telegram_read: TelegramReadConfig,
   mcp: McpConfig,
   loop: LoopConfig,
@@ -159,6 +161,7 @@ export const SKILL_ICON: Record<SkillType, React.ReactNode> = {
   research: <Microscope size={14} />,
   gmap_reviews: <MapPin size={14} />,
   line_read: <MessagesSquare size={14} />,
+  line_send: <MessageCircle size={14} />,
   telegram_read: <MessageSquareText size={14} />,
   mcp: <Plug size={14} />,
   loop: <Repeat size={14} />,

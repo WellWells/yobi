@@ -6,15 +6,9 @@ import { fetchIcs, readFeedEvents } from './calendarFetch';
 import type { CalendarEvent, CalendarWindow } from './calendarFormat';
 import type { ResolvedCalendar } from './calendarStore';
 
-/**
- * Events of one calendar in a window, whatever kind it is: an .ics feed read whole, or a CalDAV
- * calendar asked for the window (the server picks the resources, ical.js expands them here).
- */
-
 export interface CalendarEventRead extends CalendarEvent {
   calendarId: string;
   calendarName: string;
-  /** CalDAV only: the resource that holds the event and the version that was read. */
   resource?: { url: string; etag: string };
 }
 
@@ -30,7 +24,6 @@ export const DEFAULT_READ_DEPS: CalendarReadDeps = {
   davClient: (accountId) => davClientFor(accountId),
 };
 
-/** A CalDAV failure in the user's words, naming the calendar (never its address or account). */
 export function calendarFailure(err: unknown, name: string): unknown {
   if (!(err instanceof DavError)) return err;
   switch (err.kind) {
@@ -75,7 +68,6 @@ export async function readCalendarEvents(
       try {
         events = await deps.readIcs(resource.ics, window);
       } catch (err) {
-        // One unreadable event does not hide the rest of the day.
         if (err instanceof FlowUserError) continue;
         throw err;
       }
@@ -87,7 +79,6 @@ export async function readCalendarEvents(
   }
 }
 
-/** Several calendars into one list, by start; any failure fails the whole read (no silent gaps). */
 export async function readManyCalendars(
   calendars: ResolvedCalendar[],
   window: CalendarWindow,

@@ -10,19 +10,8 @@ import { NAVIGATION_HEADERS, stayOnHosts } from './siteFetch';
 import type { XMedia, XPost, XThread } from './xPosts';
 import type { XRead } from './xReader';
 
-/*
- * Reads an OK.ru topic, note or video signed out, by plain requests for its page. A topic's page
- * has the post whole and its twenty newest comments; a video's shows a visitor no comments. A
- * reshare's has the shared post cut short, so that one is read from its own page.
- *
- * Now and then the site sends a visitor through VK's automatic
- * sign-in instead of answering. That redirect is never followed: the same page is asked for again,
- * and answers.
- */
-
 const stayOnOkRu = stayOnHosts('OK.ru', isOkRuHost);
 
-/** The pauses before a page that redirected off the site is asked for again. */
 const ASK_AGAIN_MS = [1_000, 2_000] as const;
 
 function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
@@ -66,14 +55,12 @@ function unreadable(link: OkRuLink): FlowUserError {
   return new FlowUserError('flow.error.xPageUnreadable', { url: link.url }, 'OK.ru answered a page without the post (the site may have changed it, or shows it to its members only)');
 }
 
-/** The small page that plays a video. */
 async function readEmbed(videoId: string, signal: AbortSignal | undefined): Promise<{ status: number; html: string; video: OkRuVideo | 'missing' | null }> {
   const url = `https://ok.ru/videoembed/${videoId}`;
   const { status, text } = await fetchPage(url, signal);
   return { status, html: text, video: status === 200 ? readOkRuVideo(text, videoId, userAgentForUrl(url)) : null };
 }
 
-/** The videos a topic shows, one request each; one that cannot be read is left out, the post stays. */
 async function readVideos(videoIds: readonly string[], signal: AbortSignal | undefined): Promise<XMedia[]> {
   const media: XMedia[] = [];
   for (const videoId of videoIds) {
@@ -98,7 +85,6 @@ function readReplies(html: string, post: XPost): XPost[] {
   }
 }
 
-/** The post on a topic's page with its videos, and the post it shares, unread; null when the page holds none. */
 async function topicPost(html: string, link: OkRuLink, signal: AbortSignal | undefined): Promise<{ post: XPost; shared: OkRuShared | null } | null> {
   const topic = okRuTopic(html, link);
   if (!topic) return null;
@@ -107,7 +93,6 @@ async function topicPost(html: string, link: OkRuLink, signal: AbortSignal | und
   return { post: { ...post, media: [...post.media, ...videos], image: post.image || videos[0]?.image || '' }, shared };
 }
 
-/** The post a reshare shares, from its own page; null when it cannot be read, and the reshare stays. */
 async function readShared(link: OkRuLink | null, signal: AbortSignal | undefined): Promise<XPost | null> {
   if (!link) return null;
   try {
@@ -136,7 +121,6 @@ async function readTopic(link: OkRuLink, { comments, signal }: SiteReadOptions):
   return { status: 200, value: { focal, replies } };
 }
 
-/** The video's page, which also has its description; its embed when the site shows something else. */
 async function readVideo(link: OkRuLink, signal: AbortSignal | undefined): Promise<XRead<XThread>> {
   const videoId = link.id.replace(/^\D+/, '');
   let page: RawFetchResponse | null = null;
@@ -165,10 +149,6 @@ async function readVideo(link: OkRuLink, signal: AbortSignal | undefined): Promi
   return { status: 200, value: { focal, replies: [] } };
 }
 
-/**
- * The post and, when asked, the comments its page shows; `value` null when the site shows none
- * (404 for one it says does not exist). `signal` (a flow's Stop) aborts the request in flight.
- */
 export async function readOkRuThread(postLink: PostLink, options: SiteReadOptions): Promise<XRead<XThread>> {
   const link = parseOkRuUrl(postLink.url);
   if (!link) return { status: 400, value: null };

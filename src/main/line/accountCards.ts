@@ -1,11 +1,3 @@
-/**
- * The owner's account cards on LINE as Flex messages, and the postback data of their buttons: the
- * list (paired accounts, then waiting requests, one button each), one account's card (a request:
- * "Allow" / "Block"; paired: ☑/☐ toggles and "Unpair") and the unpair confirmation. A button's
- * data names an account and a grant index, never a right; the decisions are the shared ones in
- * `botPermissions/accountAdminPlan.ts`. LINE cannot edit a tapped card, so what a tap did is the
- * first line of the card sent back.
- */
 import type { messagingApi } from '@line/bot-sdk';
 import { t } from '../i18n';
 import { accountGrantLabel, accountListItemKey, accountListMoreLines } from '../botPermissions/accountAdminLabels';
@@ -21,13 +13,10 @@ import type { AccountActor, AccountAdminAction, ManagedAccount } from '../botPer
 import { linePostbackData } from './postbackRouter';
 import { CHECKED, UNCHECKED, clip, flexBubble, flexButton, flexText } from './flexParts';
 
-/** Prefix of an account-management button's postback data; groups use `gm`. */
 export const LINE_ACCOUNT_ADMIN_PREFIX = 'ua';
 
-/** LINE ids are `U` + 32 hex characters; anything else id-shaped is refused by the writes anyway. */
 const LINE_USER_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
-/** How many of each kind one bubble lists; the rest are left to the settings page. */
 const LISTED = { paired: 30, requests: 20 } as const;
 const MAX_NAME_CHARS = 30;
 
@@ -37,10 +26,6 @@ export function lineAccountActionData(action: AccountAdminAction): string {
   return linePostbackData(LINE_ACCOUNT_ADMIN_PREFIX, accountActionPayload(action));
 }
 
-/**
- * The payload after `ua:`; null for anything this module did not write. The admin toggle parses
- * for anyone: only the owner's press of it writes (`applyAccountPress`).
- */
 export function parseLineAccountAction(payload: string): AccountAdminAction | null {
   return parseAccountActionPayload(payload, { userIdPattern: LINE_USER_ID, adminGrant: true });
 }
@@ -48,7 +33,6 @@ export function parseLineAccountAction(payload: string): AccountAdminAction | nu
 export interface LineAccountCardEnv {
   strings: Record<string, string>;
   actor: AccountActor;
-  /** Whether a built-in connector is switched on; an off one is offered only to take it away. */
   isConnectorOn: (serverId: string) => boolean;
 }
 
@@ -58,7 +42,6 @@ const backButton = (strings: Record<string, string>): messagingApi.FlexButton =>
   flexButton(t(strings, 'telegram.users.btn.back'), lineAccountActionData({ op: 'list' }), 'link')
 );
 
-/** The accounts, one button each; null when there are none (answered as plain text). */
 export function lineAccountListMessage(
   accounts: readonly ManagedAccount[],
   strings: Record<string, string>,
@@ -80,10 +63,6 @@ export function lineAccountListMessage(
   return flexBubble(lines, buttons, title);
 }
 
-/**
- * One account's card. `heading` replaces the first line (a request just made, a pairing made with
- * the owner's invite); `notice` is what the last tap did, shown on top.
- */
 export function lineAccountCardMessage(
   account: ManagedAccount,
   env: LineAccountCardEnv,
@@ -134,7 +113,6 @@ export function lineAccountCardMessage(
   return flexBubble(lines, buttons, heading);
 }
 
-/** The second step of "Unpair": nothing is removed until "Unpair" is tapped here. */
 export function lineUnpairConfirmMessage(account: ManagedAccount, strings: Record<string, string>): messagingApi.FlexMessage {
   const question = t(strings, 'telegram.users.confirm.unpair', { name: name(account) });
   return flexBubble([flexText(question)], [

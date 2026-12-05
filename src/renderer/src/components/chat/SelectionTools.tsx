@@ -23,18 +23,12 @@ import { SELECTION_TRANSLATE_HEIGHT, SelectionTranslatePanel } from './translate
 import { takeSelectedText, useSelectionTranslate, type SelectedText } from './translate/useSelectionTranslate';
 
 interface SelectionToolsProps {
-  /** The chat's scroll area: selections outside it are not the conversation's. */
   contentAreaRef: React.RefObject<HTMLDivElement | null>;
   conversation: ConversationDoc | null;
-  /** The conversation file, or the temporary chat's key. */
   path: string;
-  /** Answers here can be edited and rewritten in place (a saved conversation with nothing sending). */
   canEdit: boolean;
-  /** A Notion document: the page shows its text through the Notion display. */
   notion: boolean;
-  /** Quotes the selection into the composer; null where there is none (a Notion document). */
   onQuote: ((text: string) => void) | null;
-  /** Hands the selected claim to the agent to check; null when there is no agent to ask. */
   onVerify: ((text: string) => boolean) | null;
   onOpenSource: (url: string) => void;
   t: (key: string) => string;
@@ -46,18 +40,11 @@ function rectOf(range: Range): SelectionRect | null {
   return { top: rect.top, bottom: rect.bottom, left: rect.left, width: rect.width };
 }
 
-/**
- * Everything that happens to a selection in the conversation: the contextual bar (rewrite, edit,
- * copy, quote, sources or verify) and the writing tools it unfolds. The writing tools keep a
- * snapshot of the selection, since typing a request moves focus away and the selection with it.
- */
 export const SelectionTools: React.FC<SelectionToolsProps> = ({
   contentAreaRef, conversation, path, canEdit, notion, onQuote, onVerify, onOpenSource, t,
 }) => {
   const locate = useMemo(() => selectionLocator(notion, t), [notion, t]);
   const { selection: liveSelection, clear: clearSelection } = useChatSelection(contentAreaRef);
-  // The selection as it was when the translate button's language menu opened: typing in the
-  // menu's search takes the page's selection away, and the bar (and the menu with it) must stay.
   const [held, setHeld] = useState<{ state: ChatSelectionState; taken: SelectedText } | null>(null);
   const selection = liveSelection ?? held?.state ?? null;
   const locale = useI18nStore((s) => s.locale);
@@ -80,7 +67,6 @@ export const SelectionTools: React.FC<SelectionToolsProps> = ({
     return () => setQuote(null);
   }, [onQuote, setQuote]);
 
-  /** Closing without starting a rewrite also drops the stand-in highlight; a started one keeps it. */
   const closePanel = useCallback((keepMark = false): void => {
     setPanel(null);
     if (!keepMark && useWritingToolsStore.getState().job === null) markRewriteSource(null);
@@ -98,13 +84,9 @@ export const SelectionTools: React.FC<SelectionToolsProps> = ({
     closeTranslation();
   }, [path, clearSelection, closePanel, closeTranslation]);
 
-  // The open panel follows its passage as the conversation scrolls, and closes on a press elsewhere.
   usePressOutside([toolbarRef], () => closePanel(), panel !== null);
   usePressOutside([toolbarRef], () => closeTranslation(), translation.current !== null);
   const unfolded = panel !== null || translation.current !== null;
-  // A press outside the conversation (the header's ⋮, the sidebar) dismisses the bar and the
-  // selection with it: a button press keeps the selection, so the bar would stay over the menu
-  // that press opened.
   usePressOutside([toolbarRef, contentAreaRef], () => {
     closePanel();
     closeTranslation();
@@ -147,9 +129,6 @@ export const SelectionTools: React.FC<SelectionToolsProps> = ({
     const turn = snapshot ? conversation?.turns[snapshot.turnIndex] : undefined;
     if (!snapshot || !turn) return;
     const range = locate(turn.response, snapshot.text, snapshot.hint);
-    // Not traced (a formula, a diagram): the visible text is rewritten, and only "insert below" works,
-    // after the block the selection ended in — found by its place among the rendered blocks, which
-    // holds as long as the page and the source agree on how many blocks there are.
     let insertAt: number | null = null;
     if (!range) {
       const blocks = splitMarkdownBlocks(turn.response).filter((block) => block.kind !== 'definition');
@@ -163,8 +142,6 @@ export const SelectionTools: React.FC<SelectionToolsProps> = ({
       action,
       ...(instruction ? { instruction } : {}),
       text: range ? turn.response.slice(range.start, range.end) : snapshot.text.trim(),
-      // The whole answer with the passage marked in place, or (untraced) the whole answer beside
-      // it: without it a "concise" rewrite of half a sentence drops whatever tied it to the rest.
       context: range
         ? contextAround(turn.response, range, turn.prompt)
         : { question: turn.prompt, around: turn.response },
@@ -226,8 +203,6 @@ export const SelectionTools: React.FC<SelectionToolsProps> = ({
     const list: SelectionAction[] = [];
     if (inAnswer) {
       list.push({ id: 'rewrite', label: t('chat.selection.rewrite'), Icon: Sparkles, run: openPanel, expands: true, active: panel !== null });
-      // Same lock as the answer's own pencil: an answer whose agent waits for a reply, or that is
-      // being translated, stays as it is.
       const turnIndex = panel?.turnIndex ?? selection?.turnIndex ?? null;
       const runId = turnIndex === null ? undefined : conversation?.turns[turnIndex]?.meta.r;
       const awaiting = Boolean(runId) && runId === awaitingRun;
@@ -241,7 +216,6 @@ export const SelectionTools: React.FC<SelectionToolsProps> = ({
       label: t('chat.selection.copy'),
       Icon: Copy,
       run: () => {
-        // The whole selection: the bar's copy of it is cut short for the quote and the lookup.
         void copyToClipboard(window.getSelection()?.toString() || text);
         clearSelection();
       },
@@ -261,7 +235,6 @@ export const SelectionTools: React.FC<SelectionToolsProps> = ({
     if (sources.length > 0) {
       list.push({ id: 'sources', label: t('chat.selection.sources'), Icon: Library, run: () => setSourcesOpen((open) => !open) });
     } else if (onVerify && inAnswer) {
-      // Only an answer makes claims to check: a question selected here is the user's own words.
       list.push({
         id: 'verify',
         label: t('chat.selection.verify'),

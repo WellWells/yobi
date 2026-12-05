@@ -10,15 +10,14 @@ import { exportConversationMarkdown } from '../../utils/conversationMarkdownExpo
 import { hostPlatform } from '../../utils/hostPlatform';
 import { isMac } from '../../utils/keyLabels';
 import { ContextMenuPortal } from '../ContextMenuPortal';
+import type { MenuAnchor } from '../ContextMenuPortal';
 import { DangerMenuItem } from '../DangerMenuItem';
 import { ShortcutHint } from '../ShortcutHint';
 import { copyFilesWithNotice, copyFullTextWithNotice, copyPathWithNotice } from './fileMenuActions';
 import { MoveToFolderSub } from './FolderMenus';
 import type { ConversationFolder } from '../../../../shared/conversationFolders';
 
-export interface FileContextMenuState {
-  x: number;
-  y: number;
+export interface FileContextMenuState extends MenuAnchor {
   file: OutputFile;
 }
 
@@ -26,26 +25,20 @@ interface FileContextMenuProps {
   menu: FileContextMenuState | null;
   onClose: () => void;
   t: (key: string) => string;
-  /** "Select multiple" needs at least two rows to be worth entering. */
   canSelectMultiple: boolean;
-  /** A batch export is running; PDF and image wait for it (one capture at a time). */
   exportBusy: boolean;
   onEditH1: (file: OutputFile) => void;
   onTogglePin: (file: OutputFile) => void;
   onStartSelection: (file: OutputFile) => void;
   onDelete: (file: OutputFile) => void;
   onExportCards: (format: BatchCaptureFormat, file: OutputFile) => void;
-  /** The folders 「移至資料夾 ▸」 offers; without a mover the submenu is not drawn. */
   folders?: readonly ConversationFolder[];
-  /** `''` moves it out to the top level. */
   onMoveTo?: (file: OutputFile, folder: string) => void;
   onMoveToNewFolder?: (file: OutputFile) => void;
 }
 
-/** The sidebar sits at the window's left edge, so its submenu opens to the right. */
 const SUB_POSITION = 'right-start' as const;
 
-/** Right-click on one conversation row, or its hover "⋯" button (outside select mode). */
 export const FileContextMenu: React.FC<FileContextMenuProps> = ({
   menu, onClose, t, canSelectMultiple, exportBusy, onEditH1, onTogglePin, onStartSelection, onDelete, onExportCards,
   folders = [], onMoveTo, onMoveToNewFolder,
@@ -64,7 +57,7 @@ export const FileContextMenu: React.FC<FileContextMenuProps> = ({
   };
 
   return (
-    <ContextMenuPortal position={{ x: menu.x, y: menu.y }} onClose={onClose}>
+    <ContextMenuPortal position={menu} onClose={onClose}>
       <MMenu.Item
         leftSection={file.pinned ? <PinOff size={13} /> : <Pin size={13} />}
         rightSection={<ShortcutHint combo={pinCombo} />}
@@ -89,8 +82,7 @@ export const FileContextMenu: React.FC<FileContextMenuProps> = ({
         />
       )}
       <MMenu.Divider />
-      {/* Three groups, as Apple's HIG asks: the file's own places (Finder, Open With ▸, Copy ▸,
-          Export ▸) share one, their variants live one level down. */}
+      {}
       <MMenu.Item
         leftSection={<FolderOpen size={13} />}
         rightSection={<ShortcutHint combo={revealCombo} />}
@@ -134,7 +126,7 @@ export const FileContextMenu: React.FC<FileContextMenuProps> = ({
           <MMenu.Sub.Item leftSection={<Upload size={13} />}>{t('header.menu.export')}</MMenu.Sub.Item>
         </MMenu.Sub.Target>
         <MMenu.Sub.Dropdown>
-          {/* Under "Export ▸" the rows name only the format; the flat select-mode menu keeps "Export as …". */}
+          {}
           <MMenu.Item
             leftSection={<FileText size={13} />}
             disabled={exportBusy}

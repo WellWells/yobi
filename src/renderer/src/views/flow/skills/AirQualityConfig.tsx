@@ -20,16 +20,10 @@ const MOENV_REGISTER_URL = 'https://data.moenv.gov.tw/paradigm';
 const SOURCES = ['auto', 'global', 'taiwan'] as const;
 type Source = typeof SOURCES[number];
 
-/** Any other value runs as `auto` (the executor's fallback), so it shows as that. */
 export function airQualitySource(raw: string | undefined): Source {
   return SOURCES.find((source) => source === raw) ?? 'auto';
 }
 
-/**
- * Where the MOENV key is entered. The key is an app-wide setting (every air-quality step reads
- * it), so it is saved here at once and never into the flow; a dialog keeps that apart from the
- * step's own fields, and a failed save stays visible in it.
- */
 const MoenvKeyDialog: React.FC<{
   opened: boolean;
   onClose: () => void;

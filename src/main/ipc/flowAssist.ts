@@ -16,17 +16,10 @@ import type { FlowManager } from '../flow/flowManager';
 import { sendLog } from '../helpers';
 import { getLangCache, localizeUserFacingError, t } from '../i18n';
 
-/*
- * The flow editor's AI assistant. Every request carries the editor's draft and answers with a
- * proposal; nothing here saves a flow. The model is the one AI flow building uses
- * (`config.flowGenerateUrl`), remembered on every pick the way that one is.
- */
-
 export interface FlowAssistDeps {
   flowManager: () => FlowManager | null;
 }
 
-/** Each request by the id the window gave it, so a cancel finds it. */
 const running = new Map<string, AbortController>();
 
 function rememberModel(providerUrl: string): void {
@@ -63,7 +56,6 @@ export async function handleAssistEdit(raw: unknown, deps: FlowAssistDeps): Prom
       queueLabel: t(strings, 'flow.assist.queueLabel'),
       ...(request.providerUrl ? { providerUrl: request.providerUrl } : {}),
     });
-    // A running edit cannot be stopped part-way; a cancelled one's answer is dropped.
     if (signal.aborted) return { ok: false, reason: 'cancelled' };
     switch (outcome.status) {
       case 'saved':
@@ -76,7 +68,6 @@ export async function handleAssistEdit(raw: unknown, deps: FlowAssistDeps): Prom
         return { ok: false, reason: 'cancelled' };
       case 'failed': {
         sendLog(`⚠️ [Flow assist] no change: ${outcome.error}`);
-        // "Change it in the flow editor" is no help to someone who is in it.
         if (parseFlowTooLongToRevise(outcome.error) !== null) return failed(t(strings, 'flow.assist.error.tooLong'));
         return failed(localizeUserFacingError(outcome.error, strings));
       }
@@ -91,7 +82,6 @@ export async function handleAssistExplain(raw: unknown): Promise<FlowAssistExpla
   rememberModel(request.providerUrl);
   sendLog(`🧩 [Flow assist] explaining "${request.flow.name}"`);
   return track(request.id, async (signal) => {
-    // The desktop editor is the user's own: every chat this computer can name, LINE PC's included.
     const names = await loadChatNames();
     const result = await explainFlow(request, oneShotIo(signal, () => undefined), {
       locale: config.locale,

@@ -4,27 +4,17 @@ import { sendLog } from '../helpers';
 import { anthropicModelInputTokens, isAnthropicApiUrl } from './byokAnthropic';
 import { byokInstancesForUrl, fetchWithByokTimeout } from './byokClient';
 
-/**
- * How many input tokens a BYOK key's model takes, as its provider reports it. Only three
- * providers say so: the Gemini API (`inputTokenLimit`), Anthropic (`max_input_tokens`) and
- * OpenRouter (`context_length`). Every other endpoint is "unknown", never a guess from the model
- * name: an unknown window keeps `/agent` on the budget it always had.
- */
-
 export const MODEL_LIMIT_TIMEOUT_MS = 5_000;
 
-/** A lookup that failed (network, HTTP, timeout) is asked again after this long. */
 export const MODEL_LIMIT_RETRY_MS = 10 * 60_000;
 
 export type ByokModelRef = Pick<ByokInstance, 'baseUrl' | 'apiKey' | 'model'> & { name?: string };
 
 interface LimitLookup {
-  /** For the log line. */
   host: string;
   tokens: () => Promise<number | undefined>;
 }
 
-/** A plain GET whose JSON reply `read` turns into the window. */
 function jsonLookup(url: string, headers: Record<string, string>, read: (body: unknown) => number | undefined): LimitLookup {
   return {
     host: new URL(url).hostname,
@@ -43,7 +33,6 @@ function jsonLookup(url: string, headers: Record<string, string>, read: (body: u
 
 interface CacheEntry {
   tokens: number | undefined;
-  /** Set when the lookup failed: the time it may be tried again. */
   retryAt?: number;
 }
 
@@ -67,7 +56,6 @@ function hostOf(url: URL): string {
   return url.hostname.toLowerCase();
 }
 
-/** The request that reports the model's window, or null for a provider that reports none. */
 export function modelLimitLookup(ref: ByokModelRef): LimitLookup | null {
   const model = ref.model.trim();
   let base: URL;
@@ -77,7 +65,6 @@ export function modelLimitLookup(ref: ByokModelRef): LimitLookup | null {
     return null;
   }
   if (isGeminiApiBaseUrl(ref.baseUrl)) {
-    // The compat base is `<origin>/v1beta/openai`; the native model resource sits beside it.
     const id = model.replace(/^models\//, '');
     return jsonLookup(
       `${base.origin}/v1beta/models/${encodeURIComponent(id)}`,
@@ -86,7 +73,6 @@ export function modelLimitLookup(ref: ByokModelRef): LimitLookup | null {
     );
   }
   if (isAnthropicApiUrl(ref.baseUrl)) {
-    // Through the official SDK, as every Anthropic request (`GET /v1/models/{id}`).
     return {
       host: hostOf(base),
       tokens: () => anthropicModelInputTokens(ref.apiKey, ref.baseUrl, model, MODEL_LIMIT_TIMEOUT_MS),
@@ -118,7 +104,6 @@ function withoutSecret(text: string, secret: string): string {
 
 async function lookUp(ref: ByokModelRef, lookup: LimitLookup, key: string): Promise<number | undefined> {
   try {
-    // A reply without the number is an answer too: this model's window is not reported.
     const tokens = await lookup.tokens();
     cache.set(key, { tokens });
     return tokens;
@@ -132,7 +117,6 @@ async function lookUp(ref: ByokModelRef, lookup: LimitLookup, key: string): Prom
   }
 }
 
-/** The model's input window in tokens, or undefined when its provider does not say. */
 export async function getByokContextTokens(ref: ByokModelRef): Promise<number | undefined> {
   if (!ref.apiKey || !ref.model.trim()) return undefined;
   const lookup = modelLimitLookup(ref);
@@ -147,11 +131,6 @@ export async function getByokContextTokens(ref: ByokModelRef): Promise<number | 
   return request;
 }
 
-/**
- * The window behind a BYOK target: the key's for `byok://`, the smallest of the members' for
- * `byokgroup://` — and unknown when any member is, because a group request can land on that
- * member and must fit it.
- */
 export async function getByokContextTokensForUrl(targetUrl: string): Promise<number | undefined> {
   let instances: ByokInstance[];
   try {

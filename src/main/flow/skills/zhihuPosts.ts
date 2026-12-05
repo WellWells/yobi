@@ -6,41 +6,25 @@ import { audienceFromFlag, combineAudience, type PostAudience } from './postAudi
 import { httpsUrlOn, imageKey, isGifAddress, readZhihuHtml, sizedZhihuImage, unwrapZhihuLink, zhihuImageUrl, type ZhihuImage } from './zhihuHtml';
 import type { XMedia, XPost, XVideoVariant } from './xPosts';
 
-/*
- * A Zhihu item from the data its own page carries (`script#js-initialData`), which holds the whole
- * text for a visitor too. A pin's and a video's author is only a key into the page's users.
- */
-
-/** What the page script hands back of the page's data: the item, and what it points at. */
 export interface ZhihuPageData {
   entity: Json;
-  /** The question an answer is under. */
   question?: Json;
-  /** A question's answers on its page, in page order. */
   answers: Json[];
-  /** The authors named by key, by that key. */
   users: Json;
-  /** The pin a repin shares. */
   origin?: Json;
 }
 
-/** Where Zhihu's videos are streamed from, as plain mp4 files. */
 export function isZhihuVideoHost(host: string): boolean {
   return /(?:^|\.)vzuu\.com$/i.test(host);
 }
 
-/** One answer's text under a question is cut here: a question carries a score of them. */
 const ANSWER_MAX_CHARS = 4_000;
 const VIDEO_QUALITIES = ['fhd', 'hd', 'sd', 'ld'] as const;
 
-/** Zhihu's two sizes of a picture that an original is wide enough for. */
 const COPY_WIDTHS = [720, 1_440] as const;
-/** Marks an animated GIF as the widest copy that still fits a chat: LINE and an analysis get its still. */
 const GIF_WIDTH = 2_560;
-/** An original of unknown width: only a download on the computer asks for it. */
 const UNKNOWN_WIDTH = 2_561;
 
-/** A picture at Zhihu's sizes of it, its original the widest. One named without its hash has only its own address. */
 export function zhihuPhoto({ url, width, height }: Pick<ZhihuImage, 'url' | 'width' | 'height'>): XMedia {
   const photo: XMedia = { kind: 'photo', image: url, width, height, durationMs: 0, variants: [] };
   const still = sizedZhihuImage(url, 'r', true);
@@ -61,7 +45,6 @@ function isLockedVideo(info: Json | undefined): boolean {
   return info?.isPaid === true || info?.isTrial === true;
 }
 
-/** A video's mp4 versions, highest first; none for one that has to be paid for or is a preview. */
 function video(raw: unknown): XMedia | null {
   const info = obj(raw);
   if (!info || isLockedVideo(info)) return null;
@@ -70,7 +53,6 @@ function video(raw: unknown): XMedia | null {
   const variants = new Map<string, XVideoVariant>();
   for (const version of versions.map(obj)) {
     const url = httpsUrlOn(version?.playUrl, isZhihuVideoHost) || httpsUrlOn(version?.url, isZhihuVideoHost);
-    // The two lowest qualities are the same file.
     const file = url.split('?')[0];
     if (!url || variants.has(file)) continue;
     const size = num(version?.size);
@@ -98,7 +80,6 @@ interface Content {
   media: XMedia[];
 }
 
-/** A pin's parts: words, pictures, videos and links, in order. */
 function pinContent(pin: Json): Content {
   const texts: string[] = [];
   const media: XMedia[] = [];
@@ -113,7 +94,6 @@ function pinContent(pin: Json): Content {
       const url = zhihuImageUrl(part.originalUrl) || zhihuImageUrl(part.url);
       if (url) media.push(zhihuPhoto({ url, width: num(part.width), height: num(part.height) }));
     } else if (type === 'video') {
-      // Only one of the two may carry the mark of a paid one: it stands for both.
       const locked = pin.isPaidVideo === true || isLockedVideo(part) || isLockedVideo(obj(part.videoInfo));
       const item = locked ? null : video(part.videoInfo) ?? video(part);
       if (item) media.push(item);
@@ -124,7 +104,6 @@ function pinContent(pin: Json): Content {
   return { text: texts.filter(Boolean).join('\n\n'), media };
 }
 
-/** A column only its buyers read whole: what the page carries is a part of it. */
 function isPartial(entity: Json): boolean {
   if (obj(entity.paidInfo)?.hasPurchased === true) return false;
   return str(entity.answerType) === 'paid' || str(entity.articleType) === 'paid' || obj(entity.paidInfo)?.hasPurchased === false;
@@ -138,7 +117,6 @@ function htmlContent(entity: Json, html: string): Content {
   return { text: isPartial(entity) ? `${text} …` : text, media: attached ? [attached, ...media] : media };
 }
 
-/** An article's cover goes first, unless the body shows the same picture. */
 function withCover(article: Json, content: Content): Content {
   const url = zhihuImageUrl(article.titleImage);
   if (!url || content.media.some((item) => item.kind === 'photo' && imageKey(item.image) === imageKey(url))) return content;
@@ -173,7 +151,6 @@ function createdAt(entity: Json): number {
   return (num(entity.createdTime) || num(entity.created) || num(entity.publishedAt)) * 1_000;
 }
 
-/** Who a pin, and the pin it shares, are shown to: the one marker; the rest of Zhihu marks no audience. */
 function audienceOf(kind: ZhihuKind, pins: readonly Json[]): PostAudience {
   if (kind !== 'pin') return 'unknown';
   return combineAudience(pins.map((pin) => {
@@ -187,7 +164,6 @@ function cover(media: readonly XMedia[]): string {
   return first ? (first.copies?.[0]?.url ?? first.image) : '';
 }
 
-/** The item itself. A repin quotes the pin it shares, whose media go in `quoteMedia`. */
 export function zhihuPost(kind: ZhihuKind, id: string, data: ZhihuPageData): XPost {
   const { entity, users, origin } = data;
   const { text, media } = contentOf(kind, data);
@@ -217,7 +193,6 @@ function quoted(name: string, text: string): string {
   return `${name ? `${name}: ` : ''}${text}`.split('\n').map((line) => `> ${line}`).join('\n');
 }
 
-/** A question's answers as replies to it, in the order given; `short` cuts each to fit a prompt of many. */
 export function zhihuAnswers(answers: readonly Json[], questionId: string, users: Json = {}, short = true): XPost[] {
   return answers.flatMap((answer): XPost[] => {
     const id = String(answer.id ?? '');
@@ -243,7 +218,6 @@ export function zhihuAnswers(answers: readonly Json[], questionId: string, users
   });
 }
 
-/** An answer's id in that list: a number there may be past 2^53, so its own address comes first. */
 function feedId(target: Json): string {
   const named = /\/answers\/(\d+)(?:[/?]|$)/.exec(str(target.url))?.[1];
   if (named) return named;
@@ -251,10 +225,8 @@ function feedId(target: Json): string {
   return str(target.id);
 }
 
-/** An answer as `/api/v4/questions/<id>/feeds` lists it, under the names the page's own data uses. */
 export function answerFromFeed(raw: unknown): Json | null {
   const target = obj(obj(raw)?.target);
-  // The account's own answer kept to itself is not part of the question.
   if (!target || str(target.type) !== 'answer' || target.visible_only_to_author === true) return null;
   const paid = obj(target.paid_info);
   return {

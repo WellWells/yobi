@@ -3,29 +3,16 @@ import { nativeImage } from 'electron';
 import { spawnTool, toolEnv } from '../youtubeDownload/processTree';
 import { resolveYtdlTools } from '../youtubeDownload/toolState';
 
-/*
- * A shop's sticker made into what Telegram takes: a still one as a PNG with its longer side at
- * exactly 512 px, an animated one (a LINE APNG, or a Kakao animated WebP taken apart into frames by
- * `webpFrames.ts`) as a VP9 WEBM with alpha — one side 512, at most 3 seconds, at most 30 FPS, at
- * most 256 KB, no sound. A custom emoji is the same at exactly 100 × 100, whatever the picture's
- * shape: fitted inside and centred on transparency.
- */
-
-/** What a picture is made into: a sticker, or a custom emoji. */
 export type StickerShape = 'sticker' | 'emoji';
 
 export const STICKER_SIDE = 512;
 export const EMOJI_SIDE = 100;
-/** What Telegram takes for a still sticker. */
 export const STATIC_MAX_BYTES = 512 * 1_024;
 export const VIDEO_MAX_BYTES = 256 * 1_024;
 export const VIDEO_MAX_SECONDS = 3;
-/** The quality steps tried in turn while the result is over `VIDEO_MAX_BYTES`; the last is the worst worth sending. */
 export const CRF_LADDER = [32, 38, 44, 50] as const;
-/** One sticker converts in about half a second; this only stops a stuck FFmpeg. */
 const CONVERT_TIMEOUT_MS = 120_000;
 
-/** The size with the longer side at exactly `side` px and the other in proportion, never under 1. */
 export function fitToSide(width: number, height: number, side: number = STICKER_SIDE): { width: number; height: number } {
   if (!(width > 0) || !(height > 0)) throw new Error(`Not a picture size: ${width}x${height}`);
   const scale = side / Math.max(width, height);
@@ -33,7 +20,6 @@ export function fitToSide(width: number, height: number, side: number = STICKER_
   return width >= height ? { width: side, height: other } : { width: other, height: side };
 }
 
-/** A `width` × `height` BGRA bitmap centred on a transparent `side` × `side` one. */
 export function centredOn(bitmap: Buffer, width: number, height: number, side: number): Buffer {
   if (bitmap.length !== width * height * 4 || width > side || height > side) throw new Error(`A ${width}x${height} bitmap does not fit ${side}x${side}`);
   const out = Buffer.alloc(side * side * 4);
@@ -43,10 +29,6 @@ export function centredOn(bitmap: Buffer, width: number, height: number, side: n
   return out;
 }
 
-/**
- * A still picture as Telegram takes it: a PNG, transparency kept — a sticker with its longer side
- * at 512 px, a custom emoji at exactly 100 × 100.
- */
 export function staticStickerPng(data: Buffer, shape: StickerShape = 'sticker'): Buffer {
   const image = nativeImage.createFromBuffer(data);
   const size = image.getSize();
@@ -59,26 +41,15 @@ export function staticStickerPng(data: Buffer, shape: StickerShape = 'sticker'):
 }
 
 const SCALE_FILTER = `scale='if(gte(iw,ih),${STICKER_SIDE},-2)':'if(gte(iw,ih),-2,${STICKER_SIDE})':flags=lanczos,fps=30`;
-/* `pad` needs a size that fits: the scale first fits the picture inside, the pad centres it on transparency. */
 const EMOJI_FILTER = `scale=${EMOJI_SIDE}:${EMOJI_SIDE}:force_original_aspect_ratio=decrease:flags=lanczos,`
   + `pad=${EMOJI_SIDE}:${EMOJI_SIDE}:(ow-iw)/2:(oh-ih)/2:color=black@0,fps=30`;
 
-/**
- * What FFmpeg reads an animation from: a file it decodes itself (an APNG), or a concat list of
- * still frames, each with its duration, whose whole length is already known (an animated WebP,
- * which the app's FFmpeg cannot decode: see `webpFrames.ts`).
- */
 export type VideoSource = string | { concat: string; durationS: number };
 
 function inputArgs(source: VideoSource): string[] {
   return typeof source === 'string' ? ['-i', source] : ['-f', 'concat', '-i', source.concat];
 }
 
-/**
- * The FFmpeg arguments for one video sticker. An animation longer than 3 seconds is sped up to
- * fit rather than cut (`durationS` is its measured length, null when unknown); `-t` is only the
- * backstop for a length that could not be measured. Every value is its own argument: no shell.
- */
 export function videoArgs(input: VideoSource, output: string, crf: number, durationS: number | null, shape: StickerShape = 'sticker'): string[] {
   if (!Number.isInteger(crf) || crf < 0 || crf > 63) throw new Error(`invalid crf ${crf}`);
   const speedUp = durationS !== null && durationS > VIDEO_MAX_SECONDS ? `setpts=PTS*${(VIDEO_MAX_SECONDS / durationS).toFixed(6)},` : '';
@@ -89,10 +60,6 @@ export function videoArgs(input: VideoSource, output: string, crf: number, durat
   ];
 }
 
-/**
- * An animation's length from ffprobe's `pts_time,duration_time` packet lines: where its last
- * frame starts plus how long that frame is shown. Null when no packet carries a time.
- */
 export function packetsDuration(csv: string): number | null {
   let end: number | null = null;
   for (const line of csv.split(/\r?\n/)) {
@@ -106,21 +73,13 @@ export function packetsDuration(csv: string): number | null {
   return end;
 }
 
-/** What `videoSticker` needs of the outside: FFmpeg, the animation's length, the result's size. */
 export interface VideoTools {
-  /** Runs FFmpeg with these arguments; rejects when it fails, with an AbortError on Stop. */
   run(args: readonly string[], signal?: AbortSignal): Promise<void>;
-  /** The animation's length in seconds, null when it cannot be told. */
   duration(file: string, signal?: AbortSignal): Promise<number | null>;
   size(file: string): Promise<number>;
   remove(file: string): Promise<void>;
 }
 
-/**
- * Writes `output`, the video sticker of the animation `input`, at the best step of `CRF_LADDER`
- * that fits Telegram's size limit. False when even the last step is over it: nothing is left
- * behind, and the caller leaves that sticker out. A Stop is rethrown, the half-written file removed.
- */
 export async function videoSticker(
   input: VideoSource, output: string, tools: VideoTools, signal?: AbortSignal, shape: StickerShape = 'sticker',
 ): Promise<boolean> {
@@ -148,12 +107,10 @@ function stopped(): Error {
   return err;
 }
 
-/** The last non-empty line a tool printed, for a log line. */
 function lastLine(text: string): string {
   return text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).at(-1) ?? '';
 }
 
-/** The app's own FFmpeg and ffprobe; null when the download tools are not installed. */
 export async function managedVideoTools(): Promise<VideoTools | null> {
   const tools = await resolveYtdlTools();
   if (!tools) return null;

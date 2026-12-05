@@ -5,17 +5,9 @@ import { accessOf, isProviderChatAllowed } from './commandHandlers';
 import type { TelegramCommandOptions, TelegramContext } from './commandHandlers';
 import { handlePairingRequest, isUnpairedPrivate } from './pairingRequest';
 
-/*
- * `/help` on Telegram, as LINE, Discord and Slack answer it (`bot.chat.help`). The list is filtered
- * to what this account may run, as every other command list is: listing a command someone is not
- * allowed to run only invites them to try it.
- */
-
-/** The admin commands (`isAdminUser`) and the managers' (`isFlowAdmin`), as the "/" menu has them. */
 const ADMIN_COMMANDS = ['status', 'restart'] as const;
 const MANAGER_COMMANDS = ['groups', 'users', 'invite'] as const;
 
-/** The commands one account may run, filtered as its private chat's "/" menu is. */
 export async function telegramCommandList(options: TelegramCommandOptions, userId: number): Promise<string> {
   const access = accessOf(options);
   const id = String(userId);

@@ -1,24 +1,9 @@
 import { MOVIE_PLATFORMS, readFigures, type MovieFigure, type MoviePlatform } from './movieFigures';
 
-/*
- * Which work a film title means, and its rating figures read now from each platform's own page.
- *
- * Identity comes from Wikidata (public, keyless): a title in any language lists every work that
- * carries it (the 1984 and 2021 "Dune" films, the novel), and each film's item holds its IMDb,
- * Rotten Tomatoes and Metacritic ids, so the platform pages are opened by id, never by a guessed
- * or searched address. Its release dates need care: a postponed film keeps the old dates marked
- * deprecated ("Dune: Part Two" 2023-10 vs 2024-03), so the year is the earliest non-deprecated one.
- *
- * The figures come off the pages as the page reader returns their text (`readFigures`); a page
- * that refused, timed out, named a different work or carried no figure is reported as such.
- */
-
 export interface FilmCandidate {
   qid: string;
-  /** In the interface language when Wikidata has it. */
   label: string;
   originalTitle: string;
-  /** Its English title: the platform pages name it so. */
   englishTitle: string;
   year?: number;
   directors: string[];
@@ -26,7 +11,6 @@ export interface FilmCandidate {
   imdb?: string;
   rottenTomatoes: string[];
   metacritic?: string;
-  /** The search matched the title the user wrote exactly (a label or alias). */
   exact: boolean;
 }
 
@@ -34,7 +18,6 @@ export interface PlatformRead {
   platform: MoviePlatform;
   url?: string;
   figures: MovieFigure[];
-  /** Why there is no figure: no page known, refused, unreadable, a different work, none on the page. */
   missing?: string;
 }
 
@@ -52,7 +35,6 @@ type Claims = Record<string, Array<{ rank?: string; mainsnak?: { datavalue?: { v
 interface Entity { id: string; labels?: Record<string, { value: string }>; descriptions?: Record<string, { value: string }>; claims?: Claims }
 interface SearchHit { id: string; match?: { text?: string } }
 
-/** The Wikidata language chain for an interface locale: the first that has a label wins. */
 export function languageChain(locale: string): string[] {
   if (/^zh-(TW|HK|MO)|zh-Hant/i.test(locale)) return ['zh-tw', 'zh-hant', 'zh-hk', 'zh', 'en', 'mul'];
   if (/^zh/i.test(locale)) return ['zh-cn', 'zh-hans', 'zh', 'en', 'mul'];
@@ -60,7 +42,6 @@ export function languageChain(locale: string): string[] {
   return [...new Set([base, 'en', 'mul'])];
 }
 
-/** The language to search a title in, by its script; Latin and others search English labels. */
 export function searchLanguage(title: string, locale: string): string {
   if (/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(title)) return 'ja';
   if (/\p{Script=Hangul}/u.test(title)) return 'ko';
@@ -68,7 +49,6 @@ export function searchLanguage(title: string, locale: string): string {
   return 'en';
 }
 
-/** A title the user wrote, with a year they put in it ("沙丘 2021", "Dune (1984)") taken out. */
 export function splitTitleYear(text: string): { title: string; year?: number } {
   const match = /[\s(（]*((?:18|19|20)\d{2})[)）]?\s*$/.exec(text.trim());
   if (!match || match.index === 0) return { title: text.trim() };
@@ -106,7 +86,6 @@ function descriptionIn(entity: Entity, chain: readonly string[]): string {
   return '';
 }
 
-/** The earliest release year among the dates not marked deprecated. */
 export function releaseYear(entity: Entity): number | undefined {
   const years = claimValues(entity, 'P577')
     .map((value) => (value as { time?: string })?.time)
@@ -133,7 +112,6 @@ async function search(title: string, language: string, deps: MovieInfoDeps): Pro
   return data.search ?? [];
 }
 
-/** Items that are works on IMDb (films, series): a person or a novel has no `tt` id. */
 async function candidatesFrom(hits: readonly SearchHit[], wanted: string, chain: readonly string[], deps: MovieInfoDeps): Promise<FilmCandidate[]> {
   const found = await entities(hits.map((hit) => hit.id), 'labels|descriptions|claims', chain, deps);
   const works = hits.map((hit) => ({ hit, entity: found[hit.id] }))
@@ -155,10 +133,6 @@ async function candidatesFrom(hits: readonly SearchHit[], wanted: string, chain:
   }));
 }
 
-/**
- * The works a title may mean, the likeliest first: an exact title match before a partial one, then
- * the search's own order; a work within a year of a given year comes before all of them.
- */
 export async function findFilms(text: string, locale: string, deps: MovieInfoDeps, year?: number): Promise<FilmCandidate[]> {
   const split = splitTitleYear(text);
   const title = split.title || text.trim();
@@ -168,13 +142,10 @@ export async function findFilms(text: string, locale: string, deps: MovieInfoDep
   let works = await candidatesFrom(await search(title, first, deps), title, chain, deps);
   if (works.length === 0 && first !== 'en') works = await candidatesFrom(await search(title, 'en', deps), title, chain, deps);
   const ranked = [...works.filter((work) => work.exact), ...works.filter((work) => !work.exact)];
-  // A year picks which work comes first, never hides the others: the model adds one it guessed
-  // ("Dune" → 2021), and the 1984 film would then go unmentioned.
   const inYear = wantedYear ? ranked.filter((work) => work.year !== undefined && Math.abs(work.year - wantedYear) <= 1) : [];
   return [...inYear, ...ranked.filter((work) => !inYear.includes(work))].slice(0, MAX_CANDIDATES);
 }
 
-/** One work by its IMDb id (`tt…`) or Wikidata id (`Q…`), as an earlier answer listed it. */
 export async function filmById(id: string, locale: string, deps: MovieInfoDeps): Promise<FilmCandidate | null> {
   const chain = languageChain(locale);
   let qid = /^Q\d+$/i.test(id) ? id.toUpperCase() : '';
@@ -193,13 +164,11 @@ const REFUSED = /\b(?:401|403|429)\b|captcha|verif|blocked|forbidden|denied/i;
 export function platformUrls(film: FilmCandidate): Record<MoviePlatform, string[]> {
   return {
     imdb: film.imdb ? [`https://www.imdb.com/title/${film.imdb}/`] : [],
-    // An item can hold an old and a current Rotten Tomatoes id; the current one is listed last.
     rottenTomatoes: [...film.rottenTomatoes].reverse().slice(0, 2).map((id) => `https://www.rottentomatoes.com/${id}`),
     metacritic: film.metacritic ? [`https://www.metacritic.com/${film.metacritic}/`] : [],
   };
 }
 
-/** A platform page is the film's when it names the film; IMDb is opened by its own id. */
 function namesFilm(platform: MoviePlatform, film: FilmCandidate, body: string): boolean {
   if (platform === 'imdb') return true;
   const page = normalized(body);
@@ -228,7 +197,6 @@ async function readPlatform(platform: MoviePlatform, film: FilmCandidate, urls: 
   return last;
 }
 
-/** Each platform's figures for one film, read now and side by side. */
 export function readPlatformFigures(film: FilmCandidate, deps: MovieInfoDeps): Promise<PlatformRead[]> {
   const urls = platformUrls(film);
   return Promise.all(MOVIE_PLATFORMS.map((platform) => readPlatform(platform, film, urls[platform], deps)));

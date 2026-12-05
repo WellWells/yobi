@@ -7,13 +7,6 @@ import { RANDOM_DEFAULT_MAX, RANDOM_DEFAULT_MIN, RANDOM_MAX_COUNT } from '../../
 import { JS_PARAM_NAMES, isInjectableIdentifier } from '../../../shared/jsStep';
 import { DEFAULT_STEP_TIMEOUT_MS } from '../../../shared/flowStepTimeout';
 
-/**
- * Split a command line the way a shell would, minus backslash escapes (Windows paths stay literal):
- * whitespace ends a token, and a quoted segment anywhere in a token joins it without its quotes, so
- * `--title="hello world"` is the one argument `--title=hello world`. `""` is an empty argument; a
- * quote with no closing partner is an ordinary character, and so is an apostrophe right after a
- * letter or digit (`--name=O'Brien 'a b'` keeps the name instead of pairing with the next quote).
- */
 export function parseArgs(input: string): string[] {
   const out: string[] = [];
   let token = '';
@@ -51,7 +44,6 @@ export async function execRun(config: Record<string, string>): Promise<string> {
   const commandLine = argv.length > 0 ? `${path} ${argv.join(' ')}` : path;
   const viaLauncher = (process.platform === 'darwin' && path.toLowerCase().endsWith('.app'))
     || (process.platform === 'win32' && /\.(bat|cmd)$/i.test(path));
-  // `open` and `cmd.exe` start whether or not the target exists, so only a check first sees it missing.
   if (viaLauncher && isAbsoluteLaunchPath(path) && !(await pathExists(path))) {
     sendLog(`⚠️ [Flow] Launch failed for "${path}": not found`);
     throw runLaunchError(path, 'ENOENT', 'not found');
@@ -73,8 +65,6 @@ export async function execRun(config: Record<string, string>): Promise<string> {
     throw runLaunchError(path, (err as { code?: unknown }).code, message);
   }
 
-  // A program that cannot start (ENOENT, EACCES) reports it in an `error` event after `spawn()`
-  // returns; the step waits for `spawn` or `error` so a launch that never happened is a failure.
   const started = child;
   await new Promise<void>((resolve, reject) => {
     started.on('spawn', () => resolve());
@@ -102,7 +92,6 @@ async function pathExists(path: string): Promise<boolean> {
   }
 }
 
-/** A launch that did not happen: a missing program and a refused one read differently. */
 function runLaunchError(path: string, code: unknown, detail: string): FlowUserError {
   if (code === 'ENOENT') return new FlowUserError('flow.error.runNotFound', { path }, `Program not found: ${path}`);
   if (code === 'EACCES' || code === 'EPERM') {
@@ -120,18 +109,12 @@ function parseIntOr(raw: string | undefined, fallback: number): number {
   return Number.isFinite(n) ? n : fallback;
 }
 
-/** A uniform index in [0, size); the clamp covers `random() * size` rounding up to `size`. */
 function randomIndex(size: number): number {
   return Math.min(Math.floor(Math.random() * size), size - 1);
 }
 
-/**
- * Above Number.MAX_SAFE_INTEGER doubles skip integers, so `max - min + 1` overstates the reachable
- * values and unique sampling could never finish; reject unsafe bounds up front.
- */
 function assertSafeRange(min: number, max: number, config: Record<string, string>): void {
   if (Number.isSafeInteger(min) && Number.isSafeInteger(max) && Number.isSafeInteger(max - min + 1)) return;
-  // A blank bound means its default; name that instead of an empty "()".
   const rawMin = (config.min ?? '').trim() || String(RANDOM_DEFAULT_MIN);
   const rawMax = (config.max ?? '').trim() || String(RANDOM_DEFAULT_MAX);
   throw new FlowUserError(
@@ -141,7 +124,6 @@ function assertSafeRange(min: number, max: number, config: Record<string, string
   );
 }
 
-/** `target` distinct offsets in [0, size): a partial Fisher-Yates over a sparse virtual array, exactly `target` draws. */
 function sampleDistinctOffsets(size: number, target: number): number[] {
   const swapped = new Map<number, number>();
   const out: number[] = [];

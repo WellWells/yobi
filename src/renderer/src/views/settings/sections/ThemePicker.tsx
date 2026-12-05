@@ -7,11 +7,6 @@ import { GroupHeader, SegmentedControl, SettingRow } from '../components';
 const SWATCH_SIZE = 18;
 const THEME_COLUMNS = 3;
 
-/*
- * The three basic modes get their own switch, the way every big app splits "light / dark / system"
- * from its colour themes. Every named theme is a complete palette that is itself light or dark, so
- * picking one simply leaves no mode highlighted.
- */
 const BASE_MODES = ['auto', 'light', 'dark'] as const satisfies readonly ThemePreference[];
 
 function isBaseMode(preference: ThemePreference): preference is (typeof BASE_MODES)[number] {
@@ -28,7 +23,6 @@ interface ThemeOptionProps {
   onPreview: () => void;
 }
 
-/** One theme: its colour dot beside its name, so every choice is readable without hovering. */
 const ThemeOption: React.FC<ThemeOptionProps> = ({ label, background, accent, border, selected, onClick, onPreview }) => (
   <NavLink
     component="button"
@@ -73,12 +67,10 @@ const ThemeOption: React.FC<ThemeOptionProps> = ({ label, background, accent, bo
 interface Props {
   preference: ThemePreference;
   onPick: (preference: ThemePreference) => void;
-  /** Hovering or focusing a theme previews it; null restores the saved one. */
   onPreview: (preference: ThemePreference | null) => void;
   t: (key: string) => string;
 }
 
-/** The mode switch, then every named theme as a row in a compact grid; the saved one is highlighted. */
 export const ThemePicker: React.FC<Props> = ({ preference, onPick, onPreview, t }) => (
   <Stack gap={14}>
     <SettingRow

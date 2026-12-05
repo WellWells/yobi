@@ -11,11 +11,6 @@ import { AI_NAME_CATEGORY_MAX_ITEMS, AI_NAME_ITEM_MAX_CHARS } from '../shared/ai
 import type { AiNameKind, AiNameRequest, AiNameResult, AiNameSource } from '../shared/aiName';
 import type { FlowDefinition, SkillInstance, TriggerConfig } from '../shared/types';
 
-/**
- * A name from the model picked on the rename box. Documents and conversations include bounded
- * content excerpts; categories and flows use their members and steps. One request, no retry.
- */
-
 export const CONVERSATION_SAMPLE_TURNS = 5;
 export const PROMPT_MAX_CHARS = 200;
 export const ANSWER_EXCERPT_MAX_CHARS = 350;
@@ -23,7 +18,6 @@ export const FLOW_MATERIAL_MAX_CHARS = 900;
 export const FLOW_DESCRIPTION_MAX_CHARS = 200;
 export const STEP_PROMPT_MAX_CHARS = 120;
 export const STEP_MATERIAL_MAX_CHARS = 900;
-/** Longer than any name asked for: a reply this long is a sentence, cut rather than refused. */
 const NAME_MAX_CHARS = 100;
 
 function clip(text: string, max: number): string {
@@ -36,11 +30,9 @@ function oneLine(text: string): string {
 
 const ACKNOWLEDGEMENT = /^(?:好[的啊]?|謝謝|谢谢|感謝|感谢|了解|收到|ok|thanks|thank you)[\s。.!！]*$/i;
 
-/** Paired questions and answers from the start, interior and recent substantive turns. */
 export function conversationNameMaterial(markdown: string, aliases: ConversationHeadingAliases): string {
   const doc = parseConversationDoc(markdown, aliases);
   if (doc.turns.length === 0) {
-    // Not a conversation (a single saved answer): the document outline instead.
     const material = nameMaterial(markdown);
     return [material.headings, material.excerpts].filter(Boolean).join('\n\n');
   }
@@ -73,7 +65,6 @@ export function categoryNameMaterial(items: readonly string[]): string {
     .join('\n');
 }
 
-/** The host alone: a feed's query string can hold a token. Nothing when it is not a plain URL. */
 function hostOf(url: string): string {
   try {
     return new URL(url.trim()).hostname;
@@ -82,7 +73,6 @@ function hostOf(url: string): string {
   }
 }
 
-/** How a flow starts, in a word or two: its kind, with the command for a chat or bot command. */
 export function triggerLine(trigger: TriggerConfig): string {
   if (trigger.type === 'chat' && trigger.chatCommand) return `chat command /${trigger.chatCommand}`;
   if (trigger.type === 'bot' && trigger.botCommand) return `bot command /${trigger.botCommand}`;
@@ -98,7 +88,6 @@ function stepLine(step: SkillInstance): string {
   return host ? `${head}: ${host}` : head;
 }
 
-/** What the flow does, in its own words and its steps' kinds; empty for a blank new flow. */
 export function flowNameMaterial(flow: FlowDefinition): string {
   const description = clip(oneLine(flow.description ?? ''), FLOW_DESCRIPTION_MAX_CHARS);
   const steps = flow.steps ?? [];
@@ -145,7 +134,6 @@ const TAG: Record<AiNameKind, string> = {
 };
 
 export interface AiNamePromptOptions {
-  /** The interface language: the name is written in it, whatever language the material is in. */
   locale: string;
   taken?: readonly string[];
   diskSafe?: boolean;
@@ -179,7 +167,6 @@ export function buildAiNamePrompt(kind: AiNameKind, material: string, { locale, 
 const LEADING_LABEL = /^(?:title|name|category|標題|名稱|名称|分類|分类|檔名|标题)\s*[:：]\s*/i;
 const TRAILING_STOP = /[\s.。．!！?？,，、;；]+$/u;
 
-/** The reply as a name: its first line, without a label, quotes or a closing stop; '' when it cannot be used. */
 export function cleanAiName(reply: string, source: AiNameSource): string {
   const line = cleanOneShotReply(reply).split('\n').map((entry) => entry.trim()).find(Boolean) ?? '';
   const unlabelled = line.replace(/^#+\s*/, '').replace(/[`*]/g, '').replace(LEADING_LABEL, '').replace(TRAILING_STOP, '');
@@ -191,14 +178,10 @@ export function cleanAiName(reply: string, source: AiNameSource): string {
 }
 
 export interface AiNameDeps {
-  /** A conversation or document in the outputs folder; null when it is not one or cannot be read. */
   readFile: (filePath: string) => Promise<string | null>;
   aliases: () => Promise<ConversationHeadingAliases>;
-  /** The model answered with nothing usable. */
   emptyReply: string;
-  /** There is nothing to name it from (an empty category, a blank flow). */
   noMaterial: string;
-  /** The interface language the name is written in. */
   locale: string;
 }
 
@@ -233,7 +216,6 @@ export async function suggestAiName(request: AiNameRequest, io: OneShotIo, deps:
   const prompt = buildAiNamePrompt(source.kind, material, { locale: deps.locale, taken, diskSafe });
   const reply = await runOneShot(request.providerUrl, prompt, io);
   if (!reply.ok) return reply.reason === 'cancelled' ? { ok: false, reason: 'cancelled' } : { ok: false, reason: 'failed', error: reply.error };
-  // Converted before cleaning, so a category name is checked against the others as it will be shown.
   const name = cleanAiName(await inInterfaceScript(reply.reply, deps.locale), source);
   return name ? { ok: true, name } : { ok: false, reason: 'failed', error: deps.emptyReply };
 }

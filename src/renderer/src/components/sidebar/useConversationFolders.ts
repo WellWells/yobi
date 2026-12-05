@@ -18,12 +18,6 @@ import {
 
 type Translate = (key: string) => string;
 
-/**
- * The sidebar's folders: the list from main, which are open, renaming in place, the folder menu,
- * and moving conversations. A new folder is made under a free default name and renamed in place
- * right away, as Finder does. The folder list is read again whenever the file list changes, so a
- * folder made in Explorer/Finder shows up with the next refresh.
- */
 export function useConversationFolders(files: readonly OutputFile[], openPath: string | null, t: Translate) {
   const folders = useFolderStore((s) => s.folders);
   const open = useFolderStore((s) => s.open);
@@ -32,15 +26,12 @@ export function useConversationFolders(files: readonly OutputFile[], openPath: s
   const [folderMenu, setFolderMenu] = useState<FolderMenuState | null>(null);
   const foldersRef = useRef(folders);
   foldersRef.current = folders;
-  // Enter commits and the input's blur commits again as it goes: only the first one counts.
   const renamingRef = useRef(renaming);
   renamingRef.current = renaming;
 
   useEffect(() => initFolderStore(), []);
   useEffect(() => refreshFolders(), [files]);
 
-  // The open conversation is never hidden in a closed folder: opening it — or moving it into one,
-  // which gives it a new path — opens its folder. Closing the folder afterwards is left alone.
   const openFolderOf = files.find((file) => file.path === openPath)?.folder;
   useEffect(() => {
     if (openFolderOf) useFolderStore.getState().setOpen(openFolderOf, true);
@@ -79,7 +70,6 @@ export function useConversationFolders(files: readonly OutputFile[], openPath: s
     if (notice) showAppNotice(notice);
   }, [t]);
 
-  /** Makes a folder under a free default name, files `paths` into it, and starts renaming it. */
   const createFolder = useCallback(async (paths: readonly string[] = []): Promise<void> => {
     const name = uniqueFolderName(t('sidebar.folder.defaultName'), foldersRef.current.map((folder) => folder.name));
     const result = await folderApi.create(name).catch(() => null);
@@ -110,7 +100,6 @@ export function useConversationFolders(files: readonly OutputFile[], openPath: s
     setFolderMenu({ x: e.clientX, y: e.clientY, folder });
   }, []);
 
-  // The "⋯" opens the same menu under the button; again closes it.
   const openFolderMenuAt = useCallback((folder: ConversationFolder, at: MenuAnchor) => {
     setFolderMenu((current) => (current?.folder.name === folder.name ? null : { ...at, folder }));
   }, []);

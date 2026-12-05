@@ -16,15 +16,10 @@ export interface ChatOptionGroup {
 const VARIABLE_RE = /^\{\{\s*var\.([^}\s]+)\s*\}\}$/;
 const TEMPLATE_RE = /\{\{[^}]+\}\}/;
 
-/** A Telegram number or a LINE `c…`/`u…`/`r…` hex id: something only a list can name. */
 export function looksLikeChatId(token: string): boolean {
   return /^-?\d{5,}$/.test(token) || /^[cur]?[0-9a-f]{16,}$/i.test(token);
 }
 
-/**
- * Chats that share a name get told apart: by their kind when that differs, else by a running
- * number. Every other chat keeps its bare name.
- */
 export function distinctChatLabels<T extends { id: string; name: string; kind?: string }>(
   chats: readonly T[],
   t: Translate,
@@ -50,22 +45,12 @@ export function distinctChatLabels<T extends { id: string; name: string; kind?: 
 export interface SavedChatContext {
   t: Translate;
   variables?: readonly FlowVariable[];
-  /** Names learned from an earlier read of the list, for while it is read again. */
   names?: ReadonlyMap<string, string>;
-  /** The list is still being read: an id is not yet "not found". */
   loading: boolean;
-  /** Headings: the flow settings group, and the one for ids the list does not have. */
   settingsGroup: string;
   missingGroup: string;
 }
 
-/**
- * The choices for what the field already holds and the list does not offer, so a picked value is
- * always a named pill — never a raw id, and never removable only after the list arrives. A flow
- * setting is its setting's name in a group of its own (it is not "missing"); an id is the name
- * from an earlier read, "Loading…" while the list is read, else "not in the list N"; a name typed
- * as a name is itself.
- */
 export function savedChatOptions(selected: readonly string[], offered: ReadonlySet<string>, ctx: SavedChatContext): ChatOptionGroup[] {
   const settings: ChatOption[] = [];
   const missing: ChatOption[] = [];

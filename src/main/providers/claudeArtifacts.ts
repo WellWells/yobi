@@ -1,16 +1,7 @@
-/*
- * An answer that published an artifact is rebuilt from the conversation endpoint, in block order;
- * the copy control alone returns only the chat line.
- */
-
 export type ClaudeLeafFetch =
   | { ok: true; content: unknown[] }
   | { ok: false; reason: string };
 
-/**
- * The latest message of one conversation. Runs in the page and never throws: `{ ok: true, leaf }`
- * or `{ ok: false, reason }`. `conversation` empty means the one in the address bar.
- */
 export const CLAUDE_CONVERSATION_LEAF_JS = `async function claudeConversationLeaf(conversation) {
   try {
     var org = '';
@@ -38,7 +29,6 @@ export const CLAUDE_CONVERSATION_LEAF_JS = `async function claudeConversationLea
   }
 }`;
 
-/** The reply in the address bar's conversation, for the artifact rebuild. Never throws. */
 export const CLAUDE_FETCH_LEAF_JS = `(async function claudeFetchLeaf() {
   ${CLAUDE_CONVERSATION_LEAF_JS}
   var read = await claudeConversationLeaf('');
@@ -82,10 +72,6 @@ function stringField(input: Record<string, unknown>, key: string): string | null
   return typeof input[key] === 'string' ? (input[key] as string) : null;
 }
 
-/**
- * The answer as Claude wrote it, artifacts inlined. `null` when the reply published no artifact
- * whose text is known — the copied chat text is then already the whole answer.
- */
 export function composeClaudeAnswer(content: unknown): string | null {
   if (!Array.isArray(content)) return null;
   const files = new Map<string, string>();

@@ -35,20 +35,11 @@ export interface LineRuntimeDeps extends Omit<LineDispatcherDeps, OwnedDispatche
   getChannelSecret: () => string;
   getPort: () => number;
   onRuntime: (snapshot: LineRuntimeSnapshot) => void;
-  /**
-   * The bot was just added to a group or multi-person chat. True = the first notice of a group
-   * still pending this run: its card is then pushed to the owner.
-   */
   onGroupJoined?: (group: JoinedGroup) => boolean | void;
-  /** What the owner's group cards read and write; absent = no `/groups`, no cards. */
   groupAdmin?: LineGroupAdminSource;
-  /** What the owner's account cards read and write; absent = no `/users`, no request cards. */
   accountAdmin?: LineAccountAdminSource;
-  /** The settings page's pairing codes; absent = no `/invite`. */
   invites?: InviteStore;
-  /** Pairs an id without a code, as `/pair <code>` would; false = it was already paired. */
   pairWithoutCode?: (user: LinePairingUserProfile) => boolean;
-  /** The bot's own user id as read from its account info; '' once it stops. */
   onBotUserId?: (userId: string) => void;
 }
 
@@ -71,7 +62,6 @@ export class LineRuntime {
   private readonly dispatcher: LineDispatcher;
   private readonly postbacks: LinePostbackRouter;
   private readonly accountAdmin: LineAccountAdmin | null;
-  /** Who issued each pairing code sent from LINE (`/invite`). */
   private readonly inviteIssuers = new InviteIssuers<string>();
 
   constructor(private readonly deps: LineRuntimeDeps) {
@@ -115,7 +105,6 @@ export class LineRuntime {
     this.emitRuntime();
   }
 
-  /** The bot's basic ID for links: the account read at start, else asked now (a free read). */
   private async basicId(): Promise<string> {
     if (this.account?.basicId) return this.account.basicId;
     const client = this.client;
@@ -123,18 +112,12 @@ export class LineRuntime {
     return (await client.getBotInfo().catch(() => null))?.basicId ?? '';
   }
 
-  /** A code was used: when the owner issued it from LINE, they get the new account's card (one push). */
   private afterCodePairing(code: string, userId: string): void {
     const issuerId = this.inviteIssuers.take(code);
     if (issuerId === undefined || !this.accountAdmin) return;
     void this.accountAdmin.tellInviteIssuer(issuerId, userId);
   }
 
-  /**
-   * The owner let this person in without a code (`/users`, a request card, the settings page):
-   * paired with every effect a code pairing has, then told so with their command list — one push,
-   * when the bot is running. Idempotent: an id already paired changes nothing and is not messaged.
-   */
   async pairWithoutCode(user: LinePairingUserProfile): Promise<'paired' | 'alreadyPaired' | 'failed'> {
     const userId = (user.userId ?? '').trim();
     if (!userId || !this.deps.pairWithoutCode) return 'failed';
@@ -150,7 +133,6 @@ export class LineRuntime {
     return 'paired';
   }
 
-  /** Another kind of Flex card's buttons: taps whose data starts with `<prefix>:` go to `handler`. */
   registerPostbackHandler(prefix: string, handler: LinePostbackHandler): void {
     this.postbacks.register(prefix, handler);
   }
@@ -169,14 +151,12 @@ export class LineRuntime {
     await this.sync(false);
   }
 
-  /** Starts again now with the same settings (the settings page's button). */
   async reconnect(): Promise<void> {
     this.currentSecret = '';
     this.retry.stop();
     await this.sync(false);
   }
 
-  /** `automatic` = a retry on its own: the status stays "reconnecting" until it changes. */
   private sync(automatic: boolean): Promise<void> {
     return this.retry.track(this.lock.runExclusive(async () => {
       const enabled = this.deps.getEnabled();
@@ -274,7 +254,6 @@ export class LineRuntime {
     await client.pushFlex(userId, lineMenuMessage({ ...menu, text: formatLineText(menu.text) }));
   }
 
-  /** A flow's send; a bot that is down but retrying gets its attempt first. */
   private async requireClient(): Promise<LineClient> {
     await this.retry.ready();
     if (!this.client) throw new Error('LINE bot is not running');
@@ -315,7 +294,6 @@ export class LineRuntime {
     void this.refreshAccount();
   }
 
-  /** A port another program holds is tried again (it may let go); any other failure needs the user. */
   private listenFailed(err: unknown, port: number, automatic: boolean): void {
     const s = this.deps.getStrings();
     const error = err instanceof Error ? err.message : String(err);

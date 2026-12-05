@@ -1,19 +1,11 @@
-/**
- * Reads the GraphQL results x.com streams into its server-rendered HTML. The embedded literal is
- * decoded, never evaluated: it is remote code.
- */
-
 export interface XGraphqlResult {
-  /** The persisted query id. Changes with every X deploy, so nothing may key on it. */
   queryId: string;
   variables: Record<string, unknown>;
   data: unknown;
 }
 
-/** A finished result in the page: `kind` is the name in older pages, a number in current ones. */
 const COMPLETED_CHUNK = /\{kind:(?:"GraphQLRequestStream\.Completed"|1,requestId:)/g;
 
-/** Far deeper than any measured payload (~40); only here so a malformed page cannot blow the stack. */
 const MAX_DEPTH = 256;
 
 const SIMPLE_ESCAPES: Record<string, string> = {
@@ -35,8 +27,6 @@ class LiteralReader {
     if (depth > MAX_DEPTH) throw new Error('literal nested too deeply');
     this.skipSpace();
     const { src } = this;
-    // `$R[n]=value` registers a value; a bare `$R[n]` references one. References are not resolved
-    // and read as undefined.
     if (src.startsWith('$R[', this.i)) {
       const match = /^\$R\[(\d+)\]/.exec(src.slice(this.i, this.i + 24));
       if (!match) throw this.fail('bad $R slot');
@@ -142,7 +132,6 @@ class LiteralReader {
       this.skipSpace();
       if (this.src[this.i] === ']') { this.i++; return out; }
       if (this.src[this.i] === ',') {
-        // A hole, as in `[,1]`.
         out.push(undefined);
         this.i++;
         continue;
@@ -156,7 +145,6 @@ class LiteralReader {
   }
 }
 
-/** Decodes one literal starting at `start`. Throws on anything outside the supported subset. */
 export function decodeLiteral(src: string, start: number): { value: unknown; end: number } {
   const reader = new LiteralReader(src, start);
   const value = reader.value();
@@ -187,7 +175,6 @@ function variablesOf(url: string): Record<string, unknown> {
   }
 }
 
-/** A POST carries `{"variables":{…}}` in its body instead of the URL. */
 function postedVariables(postData: string | undefined): Record<string, unknown> {
   if (!postData) return {};
   try {
@@ -199,7 +186,6 @@ function postedVariables(postData: string | undefined): Record<string, unknown> 
   }
 }
 
-/** A GraphQL response the page fetched itself (`/i/api/graphql/<queryId>/<name>`); null for an error body. */
 export function readGraphqlResponse(url: string, body: string, postData?: string): XGraphqlResult | null {
   try {
     const parsed = JSON.parse(body) as { data?: unknown } | null;
@@ -211,7 +197,6 @@ export function readGraphqlResponse(url: string, body: string, postData?: string
   }
 }
 
-/** A result's `data`: its value is an object in older pages, the same object as JSON in current ones. */
 function resultData(value: unknown): unknown {
   if (typeof value !== 'string') return (value as { data?: unknown } | undefined)?.data;
   try {
@@ -221,7 +206,6 @@ function resultData(value: unknown): unknown {
   }
 }
 
-/** Every completed, successful GraphQL result in the page; a chunk that does not decode is skipped. */
 export function readSsrGraphql(html: string): XGraphqlResult[] {
   const results: XGraphqlResult[] = [];
   for (const { index } of html.matchAll(COMPLETED_CHUNK)) {

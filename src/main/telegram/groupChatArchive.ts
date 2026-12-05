@@ -5,11 +5,6 @@ import { writeFileAtomic } from '../atomicWrite';
 import { sendLog } from '../helpers';
 import { createGroupChatLog, type GroupChatLog, type GroupChatStore, type LoggedMessage, type StoredGroup } from './groupChatLog';
 
-/**
- * Telegram group talk the bot heard, one file per group, for the @-mention context and the
- * `telegram_read` flow step. In userData, beside `agent-runs/`, not in the flow data folder: it is
- * other people's words, which nothing syncs, backs up or restores. Factory reset deletes it.
- */
 export const GROUP_CHAT_DIR_NAME = 'telegram-groups';
 
 export function groupChatDir(): string {
@@ -31,7 +26,6 @@ function readMessage(value: unknown): LoggedMessage | null {
   };
 }
 
-/** A file is read, never trusted: a group whose file does not parse is skipped, not fatal. */
 export function readStoredGroup(id: number, raw: string): StoredGroup | null {
   try {
     const parsed = JSON.parse(raw) as { title?: unknown; messages?: unknown };
@@ -78,13 +72,11 @@ export function fileGroupChatStore(dir: () => string = groupChatDir): GroupChatS
 
 let shared: GroupChatLog | null = null;
 
-/** The one log the bot records into and flows read from; created on first use. */
 export function sharedGroupChatLog(): GroupChatLog {
   shared ??= createGroupChatLog({ store: fileGroupChatStore(), log: sendLog });
   return shared;
 }
 
-/** Factory reset: memory and disk, whether or not anything was loaded this run. */
 export async function wipeGroupChatArchive(): Promise<void> {
   if (shared) await shared.wipe();
   await fs.rm(groupChatDir(), { recursive: true, force: true });

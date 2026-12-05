@@ -26,7 +26,6 @@ async function guarded<T>(what: string, failed: T, task: () => Promise<T>): Prom
   }
 }
 
-/** The flow sidebar's folders: list, make, rename, delete, file flows. */
 export function registerFlowFolderHandlers(ctx: IpcContext): FlowFolderStore {
   const { flowManager } = ctx;
   const store = configureFlowFolders({
@@ -91,7 +90,6 @@ export function registerFlowFolderHandlers(ctx: IpcContext): FlowFolderStore {
   return store;
 }
 
-/** One notice for the whole batch: the flows' own notices still say what each did. */
 function notifyFolderRunDone(state: FlowFolderRunState, nameOf: (flowId: string) => string): void {
   const strings = getLangCache();
   const title = t(strings, 'notify.flowFolder.done.title', { folder: state.folder });

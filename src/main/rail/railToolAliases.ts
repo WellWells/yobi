@@ -1,12 +1,5 @@
-/**
- * The other names models give the rail connector's arguments and options, declared on the schemas
- * (`mcp/schemaAliases.ts`) so a call made from a one-line summary, without the schema in view, still
- * goes through. Each word maps to one option only: a word that could mean two (sort "time") is left
- * out and refused with the real values.
- */
 import { ALSO_NAMED, ENUM_ALIASES, lookupAlias } from '../mcp/schemaAliases';
 
-/** `{ option: [words] }` → `{ word: option }`; both 台 and 臺 spellings of each word. A word under two options throws. */
 function aliasTable(groups: Readonly<Record<string, readonly string[]>>): Record<string, string> {
   const table: Record<string, string> = {};
   for (const [option, words] of Object.entries(groups)) {
@@ -52,12 +45,10 @@ export const MODES_ALIASES = enumAliases({
 
 export const TRAIN_MODE_ALIASES = enumAliases({ thsr: THSR_WORDS, tra: TRA_WORDS, auto: ['any', 'both', 'all'] });
 
-/** One word of `modes` (a list item too) read as `thsr` / `tra` / `any`, or as itself in lower case. */
 export function modeWord(word: string): string {
   return lookupAlias(MODES_ALIASES[ENUM_ALIASES], word) ?? word.trim().toLowerCase();
 }
 
-/** Not `line`: a line (BR, 文湖線) is narrower than a system and would be refused as one. */
 export const SYSTEM_NAMES = alsoNamed('operator', 'metro', 'network', 'city', 'system_name');
 
 const TAIPEI = ['trtc', 'taipei_metro', 'taipei_mrt', '台北捷運', '北捷'];
@@ -69,7 +60,6 @@ const ANKENG = ['ankeng_lrt', 'ankeng_light_rail', '安坑輕軌'];
 const SANYING = ['sanying_line', '三鶯線'];
 const CIRCULAR = ['circular_line', '環狀線'];
 
-/** metro_status / metro_tickets: New Taipei Metro answers for all four of its lines. */
 export const OPERATOR_ALIASES = enumAliases({
   taipei: TAIPEI,
   airport: AIRPORT,
@@ -78,7 +68,6 @@ export const OPERATOR_ALIASES = enumAliases({
   kaohsiung: KAOHSIUNG,
 });
 
-/** metro_map: one map per line system, so New Taipei's lines stay apart. */
 export const MAP_SYSTEM_ALIASES = enumAliases({
   taipei: TAIPEI,
   airport: AIRPORT,

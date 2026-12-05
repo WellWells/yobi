@@ -13,10 +13,8 @@ export interface SelectionAction {
   label: string;
   Icon: LucideIcon;
   run: () => void;
-  /** Opens more below the row (the writing tools): drawn with a chevron, highlighted while open. */
   expands?: boolean;
   active?: boolean;
-  /** Opens on hover (the languages to translate into) while a click still runs the action. */
   hoverMenu?: SelectionHoverMenu;
 }
 
@@ -39,11 +37,8 @@ interface SelectionToolbarProps {
   sourcesOpen: boolean;
   sourcesLabel: string;
   onOpenSource: (url: string) => void;
-  /** The writing tools (or a translation), unfolded under the row. */
   panel?: React.ReactNode;
-  /** How tall the unfolded panel can get, to choose where it goes; the writing tools' by default. */
   panelHeight?: number;
-  /** The conversation's scroll area on screen: the bar stays inside it. The window when absent. */
   bounds?: PlacementBounds;
   t: (key: string) => string;
 }
@@ -57,12 +52,6 @@ const HOVER_OPEN_DELAY_MS = 120;
 const HOVER_CLOSE_DELAY_MS = 200;
 const MENU_SURFACES = '.mantine-Menu-dropdown';
 
-/**
- * An action whose menu opens on hover: a click runs the action itself (translate into the
- * default), the menu offers the alternatives. Hovering away while typing in the menu's search does
- * not close it (the pointer drifts while typing); a press outside it, a pick, or a click on the
- * action does.
- */
 const HoverMenuAction: React.FC<{
   menu: SelectionHoverMenu;
   run: () => void;
@@ -87,7 +76,6 @@ const HoverMenuAction: React.FC<{
 
   usePressOutside([targetRef], () => set(false), opened);
 
-  // Unmounted while open (the action left the bar): whoever held the selection for it lets go.
   useEffect(() => () => onOpenChange.current?.(false), []);
 
   return (
@@ -116,10 +104,6 @@ const HoverMenuAction: React.FC<{
   );
 };
 
-/**
- * The bar over a selection, after Photoshop's contextual task bar: the few things to do with what
- * is selected, in one row, with the writing tools unfolding beneath it instead of in a dialog.
- */
 export const SelectionToolbar = React.forwardRef<HTMLDivElement, SelectionToolbarProps>(({
   rect,
   actions,
@@ -136,8 +120,6 @@ export const SelectionToolbar = React.forwardRef<HTMLDivElement, SelectionToolba
   const boxRef = useRef<HTMLDivElement>(null);
   const rowRef = useRef<HTMLDivElement>(null);
   const mergedRef = useMergedRef(ref, boxRef);
-  // The row is as wide as its buttons (they never shrink, so a label is never clipped); the bar is
-  // placed by its measured width (`placeSelectionBar`).
   const [size, setSize] = useState({ box: MAX_WIDTH, row: 0 });
   useLayoutEffect(() => {
     const box = boxRef.current?.offsetWidth ?? MAX_WIDTH;
@@ -145,7 +127,6 @@ export const SelectionToolbar = React.forwardRef<HTMLDivElement, SelectionToolba
     setSize((prev) => (prev.box === box && prev.row === row ? prev : { box, row }));
   });
   const maxWidth = Math.min(Math.max(MAX_WIDTH, size.row), window.innerWidth - EDGE_MARGIN * 2);
-  // Kept inside the conversation, not the window: the title bar and the header are above it.
   const placement = placeSelectionBar({
     rect,
     bounds: bounds ?? { top: 0, bottom: window.innerHeight, left: 0, right: window.innerWidth },
@@ -175,8 +156,7 @@ export const SelectionToolbar = React.forwardRef<HTMLDivElement, SelectionToolba
         overflow: 'hidden',
       }}
     >
-      {/* Keeps the selection: a press on the row must not collapse what it acts on. React also
-          delivers presses in a button's portalled menu here; those must still reach its search box. */}
+      {}
       <Group
         ref={rowRef}
         gap={0}
@@ -222,7 +202,7 @@ export const SelectionToolbar = React.forwardRef<HTMLDivElement, SelectionToolba
       {panel && (
         <>
           <Divider color="var(--border)" style={{ flexShrink: 0 }} />
-          {/* Takes what is left of the capped height; the panel scrolls its own list inside it. */}
+          {}
           <Box style={{ display: 'flex', flexDirection: 'column', flex: '1 1 auto', minHeight: 0 }}>{panel}</Box>
         </>
       )}

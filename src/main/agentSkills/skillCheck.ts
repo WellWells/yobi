@@ -2,20 +2,11 @@ import type { SkillCheckStep, SkillOtherFile, SkillTextFiles, SkillVerifyReport 
 import { lintSkill, runScriptExamples, scriptExamples } from './skillVerify';
 import { stageSkillDraft } from './skillTextFiles';
 
-/*
- * One local check of a skill's files — the same for a fresh AI draft and for "check" on any skill:
- * the structure lint, then each script's SKILL.md example run once in a staged copy of the files.
- * No model call.
- */
-
 export interface SkillCheckOptions {
-  /** What the AI wrote this time; empty for a skill checked as it is. */
   authored?: ReadonlySet<string>;
   others?: readonly SkillOtherFile[];
-  /** The installed skill the files belong to: its other files are staged with them. */
   base?: string;
   signal?: AbortSignal;
-  /** The lint's result as soon as it is known, then each example run as it ends. */
   onStep?: (step: SkillCheckStep) => void;
 }
 

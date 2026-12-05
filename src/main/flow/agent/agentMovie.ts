@@ -9,19 +9,6 @@ import { pageFetchLane } from '../lanes';
 import { FlowAbortError } from '../runtime';
 import type { ResearchSource } from './agentCitations';
 
-/*
- * `movie_info` for `/agent`: which work a film title means and its ratings, read now from IMDb,
- * Rotten Tomatoes and Metacritic. No model call — the model should not do this part: told to read
- * the rating pages, it seldom does, takes figures off search titles and labels them checked, and
- * answers "Dune" for 2021 without a word on 1984. Here the program finds the works (Wikidata), opens each
- * platform page by the film's own id and reads the figures; the model only writes the answer.
- *
- * Only figures and identity reach the model, never page text (a film page carries its synopsis),
- * and the sources it cites are named by the program ("IMDb — Dune (2021)"), not by the page title.
- * The tool is not in the catalog: the movie guide skill names it, so the catalog every run pays for
- * stays the same (`agentToolTiers`); `tool_help` describes it like any other.
- */
-
 export const MOVIE_INFO_LINE = '- "movie_info": Which film or series a title means, and its IMDb, Rotten Tomatoes and Metacritic figures read now from each platform\'s page, each with its own scale and count. Lists the other works with the same title. config keys: "title" (as the user wrote it, any language; a year may follow; REQUIRED), "year" (when known), "id" (an IMDb tt… id or Wikidata Q… id from an earlier result, to pick that work) → returns: the work, the other works with that title, and each platform\'s figures or why there are none, with [n] markers to cite.';
 
 const PROJECT_URL = 'https://github.com/WellWells/yobi';
@@ -32,7 +19,6 @@ const RETRY_PAUSE_MS = 2_000;
 export interface MovieToolOutcome {
   observation: string;
   status: 'ok' | 'error';
-  /** The pages the observation's markers link, named by the program. */
   sources?: ResearchSource[];
 }
 
@@ -42,10 +28,6 @@ function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
   return Promise.race([work, late]).finally(() => clearTimeout(timer));
 }
 
-/**
- * Wikidata answers a burst with HTTP 429 or a plain-text "You are making too many requests" body
- * (which fails JSON parsing): one more try after a pause, then the error stands.
- */
 export async function withOneRetry<T>(request: () => Promise<T>, pauseMs = RETRY_PAUSE_MS): Promise<T> {
   try {
     return await request();
@@ -58,20 +40,16 @@ export async function withOneRetry<T>(request: () => Promise<T>, pauseMs = RETRY
 }
 
 export function movieInfoDeps(): MovieInfoDeps {
-  // Wikimedia asks automated clients for a User-Agent naming the client and where to find it (a
-  // generic one was rate-limited within ten requests); it names the app, never the user.
   const headers = { 'User-Agent': `Yobi/${getAppVersion()} (${PROJECT_URL})`, Accept: 'application/json' };
   return {
     fetchJson: (url) => withOneRetry(() => fetchJson(url, LOOKUP_TIMEOUT_MS, headers)),
     readPage: async (url) => {
-      // A hidden page window, like every other page read: one at a time with research and flows.
       const page = await pageFetchLane.runExclusive(() => withTimeout(fetchAndParse(url, { bodyText: true }), PAGE_TIMEOUT_MS));
       return { title: page.title, text: page.cleanedText };
     },
   };
 }
 
-/** "沙丘 — "Dune", 2021, Denis Villeneuve": enough to tell the works apart. */
 export function describeWork(film: FilmCandidate): string {
   const facts = [
     film.originalTitle && film.originalTitle !== film.label ? `"${film.originalTitle}"` : '',
@@ -88,7 +66,6 @@ function sourceTitle(platform: PlatformRead['platform'], film: FilmCandidate): s
   return `${PLATFORM_NAMES[platform]} — ${name}${film.year ? ` (${film.year})` : ''}`;
 }
 
-/** The observation: the work, the others with its title, and each platform's figures with a marker. */
 export function movieObservation(film: FilmCandidate, others: readonly FilmCandidate[], reads: readonly PlatformRead[]): { text: string; sources: ResearchSource[] } {
   const sources: ResearchSource[] = [];
   const lines = [`WORK: ${describeWork(film)}${film.imdb ? `; id ${film.imdb}` : ''}.`];
@@ -109,7 +86,6 @@ export function movieObservation(film: FilmCandidate, others: readonly FilmCandi
   return { text: lines.join('\n'), sources };
 }
 
-/** One `movie_info` call: the work and its figures, or why there are none. */
 export async function runMovieInfo(config_: Record<string, string>, deps: MovieInfoDeps, signal?: AbortSignal): Promise<MovieToolOutcome> {
   if (signal?.aborted) throw new FlowAbortError();
   const title = (config_.title ?? '').trim();

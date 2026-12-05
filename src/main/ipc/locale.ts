@@ -7,7 +7,6 @@ import { getLanguageDir, getUserLanguageDir } from '../files';
 import { applyLocale, setSettingsContext } from './settingsApply';
 import type { IpcContext } from './context';
 
-/** Every language pack: the built-in ones and the user's own, sorted. */
 export async function listLanguagePacks(): Promise<string[]> {
   const [builtIn, user] = await Promise.all([
     listPacksIn(getLanguageDir()),

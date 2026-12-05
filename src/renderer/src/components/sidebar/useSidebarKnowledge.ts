@@ -12,9 +12,7 @@ import { addKnowledgeFromFolder } from './knowledgeActions';
 
 type Translate = (key: string) => string;
 
-export interface KnowledgeMenuState {
-  x: number;
-  y: number;
+export interface KnowledgeMenuState extends MenuAnchor {
   base: SidebarKnowledgeBase;
 }
 
@@ -22,14 +20,7 @@ function saveErrorNotice(error: KnowledgeSaveError, t: Translate): void {
   showAppNotice({ level: 'error', message: t(`settings.knowledge.error.${error}`) });
 }
 
-/**
- * The sidebar's knowledge bases: the rows, the heading's 「＋」 (pick a folder → a base named after
- * it → its page), a click on a row (its page: files, analysis, a box to ask it), files dropped on
- * a row (added to it), and the row menu — rename in place, refresh, show the folder, remove (the
- * files stay; removing only drops the index).
- */
 export function useSidebarKnowledge(t: Translate) {
-  // Not the statuses: they change after every file indexed; each row reads its own.
   const bases = useKnowledgeStore((s) => s.bases);
   const openKnowledge = useAppStore((s) => s.openKnowledge);
   const openId = useAppStore((s) => s.openKnowledgeId);
@@ -58,13 +49,11 @@ export function useSidebarKnowledge(t: Translate) {
       saveErrorNotice(result.error, t);
       return;
     }
-    // Its page: the files it found are what the user wants to see first, over the composer to ask it.
     openKnowledge(result.id);
   }, [openKnowledge, t]);
 
   const open = useCallback((base: SidebarKnowledgeBase) => openKnowledge(base.id), [openKnowledge]);
 
-  // Files dropped on a row: copied into its folder (the watcher reads them, OCR for scans).
   const importFiles = useCallback((base: SidebarKnowledgeBase, dropped: File[]) => {
     importIntoKnowledgeBase(base.id, dropped, t);
   }, [t]);
@@ -74,7 +63,6 @@ export function useSidebarKnowledge(t: Translate) {
     e.stopPropagation();
     setMenu({ x: e.clientX, y: e.clientY, base });
   }, []);
-  // The "⋯" opens the same menu under the button; again closes it.
   const openMenuAt = useCallback((base: SidebarKnowledgeBase, at: MenuAnchor) => {
     setMenu((current) => (current?.base.id === base.id ? null : { ...at, base }));
   }, []);
@@ -108,10 +96,6 @@ export function useSidebarKnowledge(t: Translate) {
     void knowledgeApi.remove(base.id).then((left) => useKnowledgeStore.getState().setBases(left));
   }, []);
 
-  /**
-   * What a row's warning mark says: the folder is gone, or files in it had no text to search — a
-   * file that went in but cannot be found by a search must not pass in silence.
-   */
   const warningFor = useCallback((status: KnowledgeStatus | undefined): string | null => {
     if (!status) return null;
     if (status.folderMissing) return t('settings.knowledge.status.folderMissing');

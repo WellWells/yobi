@@ -22,10 +22,6 @@ export function wmoText(code: number): string {
   return WMO_CODE_TEXT[code] ?? `code ${code}`;
 }
 
-/**
- * WMO numbers are not a severity scale: 80 "Slight rain showers" sorts above 65 "Heavy rain". A
- * day is summed up by its most significant weather, so codes are ranked here instead.
- */
 const SEVERITY_GROUPS: ReadonlyArray<readonly number[]> = [
   [0], [1], [2], [3], [45, 48], [51], [53],
   [61, 66, 71, 80, 85, 77, 56], [63, 73, 81, 55], [65, 67, 75, 82, 86, 57], [95], [96], [99],
@@ -36,7 +32,6 @@ export function severityOf(code: number): number {
   return SEVERITY.get(code) ?? 0;
 }
 
-/** Open-Meteo's range is counted from the UTC date: 92 days back, 15 ahead. */
 export { FORECAST_AHEAD_DAYS, FORECAST_MAX_SPAN_DAYS, FORECAST_PAST_DAYS, type ForecastRequest };
 
 function badDate(value: string): FlowUserError {
@@ -53,10 +48,6 @@ function badHours(value: string): FlowUserError {
   );
 }
 
-/**
- * null when both fields are blank: the step then runs exactly as it did before they existed. The
- * reading itself is `readForecastWindow`, which the step editor runs too.
- */
 export function readForecastRequest(config: Record<string, string>, now: Date): ForecastRequest | null {
   const window = readForecastWindow(config, now);
   if (window.ok) return window.request;
@@ -115,7 +106,6 @@ function minOf(values: Array<number | null>): number | null {
   return xs.length ? Math.min(...xs) : null;
 }
 
-/** The most significant weather of the hours; ties go to the one that lasts longest. */
 export function dominantCode(codes: Array<number | null>): number | null {
   const counts = new Map<number, number>();
   for (const code of present(codes)) counts.set(code, (counts.get(code) ?? 0) + 1);
@@ -135,7 +125,6 @@ function hoursOf(data: HourlyForecast, req: ForecastRequest): Hour[] {
   const hours: Hour[] = [];
   (h.time ?? []).forEach((ts, i) => {
     if (typeof ts !== 'number') return;
-    // Open-Meteo applies today's offset to the whole span; the zone name gives each hour its own.
     const offset = (zone ? offsetFromZone(zone, ts) : null) ?? fallback;
     const local = new Date((ts + offset) * 1_000).toISOString();
     const date = local.slice(0, 10);
@@ -153,7 +142,6 @@ function hoursOf(data: HourlyForecast, req: ForecastRequest): Hour[] {
 
 export const ROW_STEPS = [1, 2, 3, 6] as const;
 
-/** Every N-th hour from the window start, the finest N whose rows fit; 0 = none fit. */
 export function rowStep(hours: Array<{ hour: number }>, startHour: number, days: number): number {
   const maxRows = days <= 7 ? 48 : 24;
   return ROW_STEPS.find((step) => hours.filter((h) => (h.hour - startHour) % step === 0).length <= maxRows) ?? 0;
@@ -168,7 +156,6 @@ export interface ForecastContext {
   nowSec: number;
 }
 
-/** The step's envelope fields, or null when the source returned no hour inside the request. */
 export function forecastResult(data: HourlyForecast, req: ForecastRequest, ctx: ForecastContext): { output: string; subVars: Record<string, string> } | null {
   const hours = hoursOf(data, req);
   if (hours.length === 0) return null;

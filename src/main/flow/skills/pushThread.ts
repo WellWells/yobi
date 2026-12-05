@@ -1,23 +1,10 @@
-import { PUSH_THREAD_TAG } from '../../../shared/builtin/prompts';
-import { sealClosingTag } from '../../../shared/promptFencing';
-import type { PushLine, PushThread, XPost } from './xPosts';
-import { tallyPushes } from './pttPosts';
+import { sealThreadText } from '../../../shared/builtin/prompts';
+import type { PushLine, PushThread, UnreadPushes, XPost } from './xPosts';
+import { tallyPushes, type PushTally } from './pttPosts';
 
-/*
- * What `x_thread` gives the analysis for an article with pushes (PTT): the article and the tally
- * of every push, then the pushes, written one per line. A busy thread is past what a web chat
- * takes in one message, so past the budget they are sampled: every boo that fits half of it (what
- * people object to is the point of reading pushes), then the opening and the latest pushes alike,
- * the gaps marked where they were.
- */
-
-/** Everything the analysis reads, header, article and pushes, leaving the prompt plenty of room. */
 export const PUSH_THREAD_MAX_CHARS = 14_000;
-/** The article's share: the pushes are what the analysis is for. */
 const ARTICLE_MAX_CHARS = 5_000;
-/** What the header and the pushes' title line may take, kept out of the pushes' budget. */
 const TITLE_RESERVE_CHARS = 200;
-/** Tries at fitting the gap markers too: each try shrinks the lines' budget by what overflowed. */
 const FIT_TRIES = 8;
 
 const TAIPEI_OFFSET_MS = 8 * 3_600_000;
@@ -42,12 +29,10 @@ function taipei(ms: number): { year: number; stamp: string; day: string; time: s
   };
 }
 
-/** `2026-10-15 21:47`, Taiwan time as PTT shows it; "" for no time. */
 export function taipeiTime(ms: number): string {
   return ms ? taipei(ms).stamp : '';
 }
 
-/** One push as the analysis reads it: `<tag> id 10/15 21:50: text`, the year written only when it is not the article's. */
 export function pushLineText(line: PushLine, articleYear: number): string {
   if (!line.at) return `${line.tag} ${line.user}: ${line.text}`;
   const when = taipei(line.at);
@@ -55,11 +40,6 @@ export function pushLineText(line: PushLine, articleYear: number): string {
   return `${line.tag} ${line.user} ${day} ${when.time}: ${line.text}`;
 }
 
-/**
- * Which pushes to write out, in order: all of them when they fit `maxCount` and `budget` characters;
- * otherwise every boo that fits half the budget (evenly spread when not all do), then the opening
- * and the latest pushes taken in turn until the budget is spent.
- */
 export function samplePushes(lines: readonly PushLine[], rendered: readonly string[], maxCount: number, budget: number): number[] {
   const cost = rendered.map((text) => chars(text) + 1);
   const total = cost.reduce((sum, c) => sum + c, 0);
@@ -95,46 +75,43 @@ export function samplePushes(lines: readonly PushLine[], rendered: readonly stri
   return [...chosen].sort((a, b) => a - b);
 }
 
-/** The chosen pushes, one per line, a marker wherever some were left out. */
-export function writePushes(rendered: readonly string[], picked: readonly number[]): string {
+export function pushTotals(thread: Pick<PushThread, 'lines' | 'unread'>): { tally: PushTally; count: number } {
+  const { lines, unread } = thread;
+  return { tally: unread?.tally ?? tallyPushes(lines), count: lines.length + (unread?.count ?? 0) };
+}
+
+export function writePushes(rendered: readonly string[], picked: readonly number[], unread?: UnreadPushes): string {
   const out: string[] = [];
   let previous = -1;
-  const gap = (count: number): void => {
+  const gap = (until: number): void => {
+    const hidden = unread && previous < unread.after && until >= unread.after ? unread.count : 0;
+    const count = until - previous - 1 + hidden;
     if (count > 0) out.push(`[… ${count} push${count === 1 ? '' : 'es'} not shown …]`);
   };
   for (const index of picked) {
-    gap(index - previous - 1);
+    gap(index);
     out.push(rendered[index]);
     previous = index;
   }
-  if (picked.length > 0) gap(rendered.length - previous - 1);
+  if (picked.length > 0) gap(rendered.length);
   return out.join('\n');
 }
 
-/**
- * The pushes written out within `room` characters, gap markers included: sampled, and sampled
- * again on a smaller budget while the markers push the text past it.
- */
-export function fitPushes(lines: readonly PushLine[], rendered: readonly string[], maxCount: number, room: number): { picked: number[]; text: string } {
+export function fitPushes(lines: readonly PushLine[], rendered: readonly string[], maxCount: number, room: number, unread?: UnreadPushes): { picked: number[]; text: string } {
   let budget = room;
   let picked = samplePushes(lines, rendered, maxCount, budget);
-  let text = writePushes(rendered, picked);
+  let text = writePushes(rendered, picked, unread);
   for (let tries = 0; tries < FIT_TRIES && chars(text) > room; tries++) {
     budget = Math.max(0, budget - (chars(text) - room) - 1);
     picked = samplePushes(lines, rendered, maxCount, budget);
-    text = writePushes(rendered, picked);
+    text = writePushes(rendered, picked, unread);
   }
   return { picked, text };
 }
 
-/**
- * `x_thread`'s output for an article with pushes: the fields an ordinary post's has (`shown` of
- * `replyCount` are the pushes written out of all of them), plus the board, the title and the
- * tally. At most `maxPushes` are written out ("0" = the article only).
- */
 export function buildPushThreadEnvelope(focal: XPost, thread: PushThread, maxPushes: number, platform: string): string {
-  const { lines } = thread;
-  const tally = tallyPushes(lines);
+  const { lines, unread } = thread;
+  const { tally, count } = pushTotals(thread);
   const posted = taipeiTime(focal.createdAt);
   const header = [
     `BOARD: ${thread.board}`,
@@ -142,20 +119,19 @@ export function buildPushThreadEnvelope(focal: XPost, thread: PushThread, maxPus
     `AUTHOR: ${focal.author}${focal.name ? ` (${focal.name})` : ''}`,
     ...(posted ? [`POSTED: ${posted}`] : []),
     `LINK: ${focal.link}`,
-    `PUSH TALLY (every push): 推 ${tally.push} · 噓 ${tally.boo} · → ${tally.arrow} · ${lines.length} in all`,
+    `PUSH TALLY (every push): 推 ${tally.push} · 噓 ${tally.boo} · → ${tally.arrow} · ${count} in all`,
   ].join('\n');
   const head = `${header}\n\nARTICLE:\n${clip(thread.body, ARTICLE_MAX_CHARS) || '(no text)'}`;
   const articleYear = focal.createdAt ? taipei(focal.createdAt).year : 0;
   const rendered = lines.map((line) => pushLineText(line, articleYear));
   const room = Math.max(0, PUSH_THREAD_MAX_CHARS - chars(head) - TITLE_RESERVE_CHARS);
-  const { picked, text: pushText } = fitPushes(lines, rendered, maxPushes, room);
-  const title = picked.length === lines.length
-    ? `PUSHES (all ${lines.length}):`
-    : `PUSHES (${picked.length} of ${lines.length} written out: the opening ones, the 噓 and the latest ones):`;
+  const { picked, text: pushText } = fitPushes(lines, rendered, maxPushes, room, unread);
+  const title = picked.length === count
+    ? `PUSHES (all ${count}):`
+    : `PUSHES (${picked.length} of ${count} written out: the opening ones, the 噓 and the latest ones):`;
   const output = lines.length === 0 ? `${head}\n\nPUSHES: none` : `${head}\n\n${title}\n${pushText}`;
   return JSON.stringify({
-    // Anyone can push: a push that closes the analysis's fence must not end it.
-    output: sealClosingTag(PUSH_THREAD_TAG, output),
+    output: sealThreadText(output),
     subject: 'post',
     platform,
     text: thread.body,
@@ -164,7 +140,7 @@ export function buildPushThreadEnvelope(focal: XPost, thread: PushThread, maxPus
     date: posted,
     link: focal.link,
     image: focal.image,
-    replyCount: String(lines.length),
+    replyCount: String(count),
     shown: String(picked.length),
     replies: JSON.stringify(picked.map((index) => ({
       author: lines[index].user,

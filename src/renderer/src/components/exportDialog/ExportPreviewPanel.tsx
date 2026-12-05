@@ -17,8 +17,6 @@ export const ExportPreviewPanel: React.FC<ExportPreviewPanelProps> = ({ request,
   const turnCount = request?.options.cardLayout === 'bubble'
     ? (request.payload.turns?.length ?? 0)
     : 0;
-  // Same guard the capture applies, so the preview never promises an export that would be
-  // refused or come back doubled.
   const verdict = request
     ? checkCaptureHeight(request.options.format, logicalHeight, request.options.pixelRatio, request.options.width)
     : null;

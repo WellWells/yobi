@@ -6,7 +6,6 @@ import type { TelegramReplyTarget } from '../../shared/types';
 
 type Strings = Record<string, string>;
 
-/** What Telegram needs to send pictures and files: the runtime's own senders. */
 export interface PictureSender {
   sendPictureReply(target: TelegramReplyTarget, files: readonly string[], caption: string): Promise<boolean>;
   sendDocumentReply(target: TelegramReplyTarget, file: string, caption: string): Promise<boolean>;
@@ -14,11 +13,6 @@ export interface PictureSender {
   sendProactiveAlbum(chatId: number, filePaths: string[], caption?: string, authorizedPaths?: string[], replyTo?: number): Promise<void>;
 }
 
-/**
- * Photos that come before the answer (a Maps place's) as one album quoting the request. Returns
- * where the answer goes next: unquoted after the album, since only the first message of a reply
- * quotes; as it was when Telegram refused the album, which is only logged.
- */
 export async function sendLeadPhotos(
   sender: Pick<PictureSender, 'sendProactiveAlbum'>,
   target: TelegramReplyTarget,
@@ -34,34 +28,20 @@ export async function sendLeadPhotos(
   }
 }
 
-/** The answer's pictures kept with the chat's media, named after the provider that drew them. */
 export function keepAnswerPictures(images: readonly GeneratedImage[] | undefined, providerLabel: string): Promise<string[]> {
   return images?.length ? keepImagesForChat(images, providerLabel) : Promise.resolve([]);
 }
 
-/**
- * The answer's words, or — when the provider drew pictures and wrote nothing — a line saying how
- * many, so the turn is never blank (a blank answer cannot be edited, copied or read aloud).
- */
 export function answerTextWithPictures(response: string, pictures: number, strings: Strings): string {
   if (response.trim() || pictures === 0) return response;
   return t(strings, 'chat.image.drawn', { count: String(pictures) });
 }
 
-/** The provider's own words under its pictures: none when the answer is only the line saying how many. */
 export function pictureCaption(text: string, pictures: number, strings: Strings): string {
   const words = text.trim();
   return words === answerTextWithPictures('', pictures, strings).trim() ? '' : words;
 }
 
-/**
- * An answer to a Telegram request. With pictures it is one message: the pictures replying to the
- * request, the provider's own words as their caption (none when it only drew — "1 picture made"
- * above the picture is noise). When that cannot go (words longer than a caption,
- * pictures refused) the text goes as usual (`sendText`) and the pictures after it. A file made for
- * the answer (`documents`, a PDF of it) is the same: alone, it is the reply with the words as its
- * caption; otherwise it follows the answer as a file.
- */
 export async function sendAnswerToTelegram(
   sender: PictureSender,
   target: TelegramReplyTarget,
@@ -79,7 +59,6 @@ export async function sendAnswerToTelegram(
   await sendDocumentsToTelegram(sender, target.chatId, documents);
 }
 
-/** Files made for the answer, after it, each as a document; one that fails is logged. */
 async function sendDocumentsToTelegram(sender: PictureSender, chatId: number, documents: readonly string[]): Promise<void> {
   for (const file of documents) {
     try {
@@ -90,11 +69,6 @@ async function sendDocumentsToTelegram(sender: PictureSender, chatId: number, do
   }
 }
 
-/**
- * The pictures to a Telegram chat, after the answer's text: one as a photo, several as an album.
- * The chat media folder is outside the outputs folder, so each file is authorised by name. A send
- * that fails is logged and leaves the text already sent standing.
- */
 async function sendPicturesToTelegram(sender: PictureSender, chatId: number, files: readonly string[]): Promise<void> {
   if (files.length === 0) return;
   try {

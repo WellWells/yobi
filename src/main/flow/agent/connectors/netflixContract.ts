@@ -1,7 +1,3 @@
-/**
- * What the Netflix connector's tool description cannot say on its own. Its tool needs no contract
- * table: it is read-only and says so in its annotations.
- */
 export const NETFLIX_NOTES = [
   'NETFLIX NOTES:',
   '- What a title says comes only from its subtitles; with subtitles null, say its words could not be read and never guess them from the title.',

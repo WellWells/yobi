@@ -17,7 +17,6 @@ export const SystemTriggerFields: React.FC<SystemTriggerFieldsProps> = ({ value,
   const event = resolveSystemEvent(value.systemEvent);
   const supported = systemEventSupported(event, hostPlatform);
 
-  // An event this OS never reports stays listed while it is the saved one, so the warning has a value to explain.
   const options = useMemo(() => SYSTEM_EVENTS
     .filter((e) => e === event || systemEventSupported(e, hostPlatform))
     .map((e) => ({ value: e, label: t(`flow.trigger.system.${e}`) })), [event, t]);

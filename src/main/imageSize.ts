@@ -1,4 +1,3 @@
-/** What a picture's bytes say it is, whatever its name or declared type says. */
 export type ImageFormat = 'png' | 'jpeg' | 'webp' | 'gif';
 
 export const IMAGE_FORMAT_MIMES: Record<ImageFormat, string> = {
@@ -16,7 +15,6 @@ export function sniffImageFormat(raw: Buffer): ImageFormat | null {
   return null;
 }
 
-/** A WebP's size from its first chunk: lossy (`VP8 `), lossless (`VP8L`) or extended (`VP8X`). */
 function webpSize(raw: Buffer): { width: number; height: number } | null {
   if (raw.length < 30 || sniffImageFormat(raw) !== 'webp') return null;
   const chunk = raw.toString('ascii', 12, 16);
@@ -31,13 +29,11 @@ function webpSize(raw: Buffer): { width: number; height: number } | null {
   return null;
 }
 
-/** width × height shrunk to fit `maxEdge` on its long side; never enlarged. */
 export function fitLongEdge(width: number, height: number, maxEdge: number): [number, number] {
   const scale = Math.min(1, maxEdge / Math.max(width, height));
   return [Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale))];
 }
 
-/** The size a PNG, JPEG or WebP header declares, read before decoding so a pixel bomb is never decoded. */
 export function parseImageSize(raw: Buffer): { width: number; height: number } | null {
   if (raw.length >= 24 && raw[0] === 0x89 && raw.toString('ascii', 1, 4) === 'PNG') {
     return { width: raw.readUInt32BE(16), height: raw.readUInt32BE(20) };

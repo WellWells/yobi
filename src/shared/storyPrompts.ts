@@ -1,9 +1,5 @@
 import { LANGUAGE_PLACEHOLDER_LINE } from './promptLanguage';
 
-/**
- * How "analyze" reads a film or an episode from its subtitles. `video` is not a story prompt: it
- * hands the title to the general video summary template (the one Settings lets the user rewrite).
- */
 export const STORY_STYLES = ['story', 'full', 'recap', 'characters', 'explain', 'spoilerFree', 'video'] as const;
 
 export type StoryStyle = typeof STORY_STYLES[number];
@@ -16,29 +12,17 @@ export function normalizeStoryStyle(raw: unknown): StoryStyle {
 
 interface StoryPromptParts {
   role: string;
-  /** The numbered sections of the answer. */
   sections: readonly string[];
-  /** Rules of this style alone, after the sections. */
   rules: readonly string[];
-  /** About how long the whole answer is, in words; absent for the one style that is as long as the story needs. */
   words?: number;
   task: string;
 }
 
-/**
- * The length a style holds its answer to. A model counts badly but keeps to a size it is given,
- * and without one it writes an answer as long as the subtitles themselves. Chinese, Japanese and
- * Korean say in about 1.7 characters what English says in a word.
- */
 function lengthRule(words: number): string {
   const characters = Math.round((words * 1.7) / 50) * 50;
   return `Keep the whole answer to about ${words} words (about ${characters} characters in Chinese, Japanese or Korean), and shorter still when the subtitles are short: never more than a quarter of their length. It is read on a phone: short paragraphs, no list inside a list, nothing said twice.`;
 }
 
-/*
- * Subtitles are dialogue with no speaker names and nothing of what is on screen, and a model left
- * alone answers with themes instead of events, mixes speakers up and thins out the second half.
- */
 const READING_RULES = [
   'These are subtitles only: the spoken lines in order, with no speaker names and no description of what is on screen. Work out who is speaking from the names used in the dialogue, how people address each other and the context.',
   'Text in brackets is a sound or music cue. It may hint at an action nobody describes.',
@@ -136,11 +120,6 @@ function bullets(lines: readonly string[]): string {
   return lines.map((line) => `- ${line}`).join('\n');
 }
 
-/**
- * The built-in prompt of a story style, with the video template's slots (`{{title}}`, `{{url}}`,
- * `{{transcript}}`, `{{language}}`). The same English text in every app language: the answer's
- * language is the `{{language}}` slot, filled as the prompt is sent.
- */
 export function storyPrompt(style: Exclude<StoryStyle, 'video'>): string {
   const parts = PARTS[style];
   return `${parts.role}

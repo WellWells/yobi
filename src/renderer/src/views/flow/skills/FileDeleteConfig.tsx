@@ -12,11 +12,6 @@ export type DeleteScope = 'made' | 'fixed' | 'each';
 
 const WHOLE_REF = /^\{\{\s*[^{}]+?\s*\}\}$/;
 
-/**
- * What a delete step reaches, by how its path is written and where that comes from — the same
- * reading as its summary line: a file this run made (a reference), one fixed file (a literal
- * path), or every item of a loop (the loop's item: a whole folder's files, one by one).
- */
 export function deleteScopeOf(
   flow: Pick<FlowDefinition, 'steps' | 'trigger' | 'extraTriggers' | 'variables'>,
   stepId: string,
@@ -33,14 +28,12 @@ export function deleteScopeOf(
   return { scope: 'made', text: t('flow.summary.delete.made') };
 }
 
-/** A literal path ending in a separator names a folder, which this step never deletes. */
 export function namesFolder(raw: string): boolean {
   const value = raw.trim();
   return !value.includes('{{') && /[\\/]$/.test(value);
 }
 
 export const FileDeleteConfig: React.FC<SkillConfigProps> = ({ step, onChange, t }) => {
-  // One string, so the card draws again only when the reach changes.
   const reach = useFlowStore((s) => {
     const flow = s.flows.find((f) => f.id === s.selectedFlowId);
     const found = flow ? deleteScopeOf(flow, step.id, t) : null;
@@ -59,7 +52,7 @@ export const FileDeleteConfig: React.FC<SkillConfigProps> = ({ step, onChange, t
         size="sm"
         mono
       />
-      {/* What it reaches is shown, not tucked in a tooltip: a delete's reach must not hide. */}
+      {}
       {scope && (scope === 'made'
         ? <Text fz="xs" c="var(--text-muted)">{text}</Text>
         : <StatusLine tone="warning">{text}</StatusLine>)}

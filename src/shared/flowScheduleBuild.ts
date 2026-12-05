@@ -29,10 +29,6 @@ function buildIntervalExpression(trigger: TriggerConfig): string {
   return `${offset} ${stepField(value)} * * *`;
 }
 
-/**
- * Cron for the weekly repeat window on its own grid rather than every minute. Minute steps span
- * whole hours; `shouldExecuteCronTriggerNow` trims the overshoot at either end.
- */
 function buildWindowExpression(trigger: TriggerConfig, dayField: string): string {
   const startHour = clampInteger(trigger.scheduleHour, 0, 23, SCHEDULE_DEFAULTS.hour);
   const startMinute = clampInteger(trigger.scheduleMinute, 0, 59, SCHEDULE_DEFAULTS.minute);
@@ -169,22 +165,12 @@ export function normalizeCronTrigger(trigger: TriggerConfig): TriggerConfig {
   return normalized;
 }
 
-/**
- * Cron has no year field, so a one-time date's expression also matches that day in every other
- * year; only the configured year counts. Hour and minute are left to cron, which already matched
- * them, so a callback that lands a few milliseconds late still counts.
- */
 function isOnceDateToday(trigger: TriggerConfig, now: Date): boolean {
   const once = parseOnceDate(trigger.onceDate);
   if (!once) return false;
   return now.getFullYear() === once.year && now.getMonth() + 1 === once.month && now.getDate() === once.day;
 }
 
-/**
- * Cron cannot express "from 09:30 to 18:00" when the repeat grid is finer than an hour, so the
- * expression covers whole hours and this trims the first and last hour's overshoot. It also trims a
- * one-time date's matches in other years.
- */
 export function shouldExecuteCronTriggerNow(trigger: TriggerConfig, now: Date = new Date()): boolean {
   if (trigger.type !== 'cron') return false;
   const mode = resolveScheduleMode(trigger);

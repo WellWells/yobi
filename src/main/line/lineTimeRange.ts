@@ -1,13 +1,5 @@
-/**
- * since/until for the LINE tools that page like line-cli's read (line_download, line_preview):
- * YYYY-MM-DD, YYYYMMDD,
- * 'YYYY-MM-DD HH:MM[:SS]', RFC3339, unix seconds or unix milliseconds, in this computer's local
- * time unless an offset is given. A bare date is the start of that day for since and its last
- * second for until, so both ends are inclusive. Bad input is INVALID_ARGUMENT in line-cli's words.
- */
 import { LineError } from './errors';
 
-// 9999-12-31T23:59:59Z; larger times would overflow the millisecond bounds the queries use.
 const MAX_UNIX_SECONDS = 253_402_300_799;
 const INT64_MAX = 9_223_372_036_854_775_807n;
 
@@ -19,7 +11,6 @@ function validClock(h: number, m: number, s: number): boolean {
   return h <= 23 && m <= 59 && s <= 59;
 }
 
-// A local wall-clock time, or null when the fields are not a real one (Go's parse rejects Feb 30).
 function localTime(y: number, mo: number, d: number, h = 0, mi = 0, s = 0): Date | null {
   if (!validClock(h, mi, s)) return null;
   const at = new Date(2000, 0, 1);
@@ -28,7 +19,6 @@ function localTime(y: number, mo: number, d: number, h = 0, mi = 0, s = 0): Date
   return at.getFullYear() === y && at.getMonth() === mo - 1 && at.getDate() === d ? at : null;
 }
 
-// Seconds of the day's start, or of its last second (the next local midnight minus one second).
 function dayTime(y: number, mo: number, d: number, endOfDay: boolean): number | null {
   const start = localTime(y, mo, d);
   if (!start) return null;
@@ -71,7 +61,6 @@ function parseRfc3339(match: RegExpExecArray): number | null {
   return Math.floor(Date.UTC(y, mo - 1, d, h, mi, s) / 1000) - offset;
 }
 
-/** Unix seconds for one bound; 0 (no bound) for an empty value. */
 export function parseLineTime(value: string | undefined, endOfDay: boolean): number {
   const s = (value ?? '').trim();
   if (!s) return 0;
@@ -96,10 +85,12 @@ export function parseLineTime(value: string | undefined, endOfDay: boolean): num
   throw invalid(`invalid time: ${s} (use YYYY-MM-DD, YYYYMMDD, 'YYYY-MM-DD HH:MM', RFC3339, unix seconds or unix milliseconds)`);
 }
 
-/** since (start of day) and until (end of day) in unix seconds, 0 when absent; since after until is an error. */
 export function parseLineRange(since: string | undefined, until: string | undefined): { sinceTs: number; untilTs: number } {
   const sinceTs = parseLineTime(since, false);
   const untilTs = parseLineTime(until, true);
+  if ((until ?? '').trim() !== '' && untilTs <= 0) {
+    throw invalid(`invalid time: ${until} (until must be after 1970-01-01T00:00:00Z)`);
+  }
   if (sinceTs !== 0 && untilTs !== 0 && sinceTs > untilTs) throw invalid('since is later than until');
   return { sinceTs, untilTs };
 }

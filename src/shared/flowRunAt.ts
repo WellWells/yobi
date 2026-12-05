@@ -2,13 +2,6 @@ import type { FlowDefinition, TriggerConfig } from './types';
 import { daysInMonth, isOnceExpired, onceDueAt, resolveScheduleMode } from './flowScheduleCore';
 import { normalizeCronTrigger } from './flowScheduleBuild';
 
-/**
- * "Do it later" as a flow. The flow compiler writes a one-time schedule as `{"type":"cron","runAt":
- * "YYYY-MM-DD HH:mm"}` — one local moment, which a model gets right far more often than the
- * editor's split fields plus a matching cron line — and validation turns it into the editor's own
- * one-time schedule (`scheduleMode: 'once'`), set to delete the flow after its run succeeds.
- */
-
 const RUN_AT_RE = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}):(\d{2})$/;
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;
 
@@ -16,16 +9,11 @@ function pad(value: number): string {
   return String(value).padStart(2, '0');
 }
 
-/** A local moment as the prompts write it: `2026-11-17 17:40 (Tuesday)`. */
 export function formatLocalMoment(date: Date): string {
   const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
   return `${day} ${pad(date.getHours())}:${pad(date.getMinutes())} (${WEEKDAYS[date.getDay()]})`;
 }
 
-/**
- * The one-time schedule a `runAt` stands for, or why it cannot be one. The moment must still be
- * ahead: a saved schedule whose moment has passed never runs (saving is not a catch-up).
- */
 export function oneTimeTriggerFromRunAt(
   runAt: string,
   now: Date = new Date(),
@@ -56,13 +44,11 @@ export function isOneTimeSchedule(trigger: TriggerConfig): boolean {
   return trigger.type === 'cron' && resolveScheduleMode(trigger) === 'once';
 }
 
-/** The moment a flow whose only trigger is a one-time schedule runs; null for every other flow. */
 export function oneTimeRunAt(flow: Pick<FlowDefinition, 'trigger' | 'extraTriggers'>): Date | null {
   if ((flow.extraTriggers?.length ?? 0) > 0 || !isOneTimeSchedule(flow.trigger)) return null;
   return onceDueAt(flow.trigger);
 }
 
-/** `YYYY-MM-DDTHH:mm`, local: how the confirmation carries the moment to the renderer, which formats it. */
 export function localIsoMinute(date: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }

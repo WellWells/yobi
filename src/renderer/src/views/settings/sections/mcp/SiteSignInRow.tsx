@@ -18,30 +18,22 @@ interface Props {
   t: (key: string) => string;
 }
 
-/** What each site's row says it can read signed in and signed out. */
 const STATUS_KEYS: Record<SiteAccount, { signedIn: string; signedOut: string }> = {
   x: { signedIn: 'settings.mcp.x.signedIn', signedOut: 'settings.mcp.x.signedOut' },
   ...bySite(({ keys }) => ({ signedIn: keys.signedIn, signedOut: keys.signedOut })),
 };
 
-/** A site signed in to in the user's own browser (Netflix) names its profile and what is left to do; the others have none. */
 const PROFILE_KEYS: Record<SiteAccount, BrowserSignInRow['profileKeys'] | null> = {
   x: null,
   ...bySite((row) => ('profileKeys' in row ? row.profileKeys : null)),
 };
 
-/** The hint beside the pill: the profile Yobi reads with when the site has one, else what the sign-in gives. */
 function statusText(status: SiteAccountStatus | null, site: SiteAccount, t: (key: string) => string): string {
   const profileKeys = PROFILE_KEYS[site];
   if (status?.loggedIn && status.profileName && profileKeys) return fillTemplate(t(profileKeys.signedInAs), { name: status.profileName });
   return t(status?.loggedIn ? STATUS_KEYS[site].signedIn : STATUS_KEYS[site].signedOut);
 }
 
-/**
- * The site sign-in on its connector card. Flows read with it too, so it shows whether the
- * connector is on or off. Netflix is signed in to in the user's own browser: the row names the
- * profile Yobi reads with, offers to pick another, and says what the open sign-in window wants.
- */
 export const SiteSignInRow: React.FC<Props> = ({ site, t }) => {
   const status = useSiteAccount(site);
   const loggedIn = status?.loggedIn ?? null;
@@ -50,7 +42,6 @@ export const SiteSignInRow: React.FC<Props> = ({ site, t }) => {
   const label = SITE_ACCOUNT_LABELS[site];
   const profileKeys = PROFILE_KEYS[site];
 
-  // Every outcome of the sign-in window, including closing it without signing in, ends in a status event.
   useEffect(() => siteAccountApi.onStatusChanged(() => setBusy(false)), []);
 
   const login = async (): Promise<void> => {
@@ -87,7 +78,7 @@ export const SiteSignInRow: React.FC<Props> = ({ site, t }) => {
             {statusText(status, site, t)}
           </Text>
         </Group>
-        {/* The buttons keep their whole label; only the hint beside the pill wraps. */}
+        {}
         {loggedIn === false && (
           <AppButton variant="default" size="compact-xs" leftSection={<LogIn size={12} />} loading={busy} onClick={() => { void login(); }} style={{ flexShrink: 0 }}>
             {t('settings.accounts.login')}

@@ -6,14 +6,12 @@ import type { StepSummary, StepSummaryContext, Summarizer } from './types';
 
 const IF_OPERATORS = new Set(['is_true', 'is_false', 'equals', 'not_equals', 'contains', 'is_empty']);
 const NEEDS_RIGHT = new Set(['equals', 'not_equals', 'contains']);
-/** Names the runner already gives a meaning: a loop variable called one of these hides it. */
 export const RESERVED_NAMES = new Set(['clipboard', 'timestamp', 'selection', 'input', 'file', 'var', 'bot', 'flow']);
 
 function at(ctx: StepSummaryContext, index: number): StepSummaryContext {
   return { ...ctx, index };
 }
 
-/** What an opener reads as: the name the user gave it, else what it does. */
 function blockName(ctx: StepSummaryContext, index: number): string {
   const step = ctx.steps[index];
   if (isNamed(step, ctx.t)) return step.label.trim();
@@ -67,7 +65,6 @@ const loop: Summarizer = (step, ctx) => {
   return withStructure(ctx, summary, 'loop');
 };
 
-/** `└ 結束「逐篇處理」`: an end marker by the block it closes. */
 function endMarker(type: 'end_loop' | 'end_if'): Summarizer {
   return (_step, ctx) => {
     const place = placeOf(ctx.steps, ctx.index);
@@ -108,7 +105,6 @@ const onChange: Summarizer = (step, ctx) => {
   return innermostLoop(ctx.steps, ctx.index) === null ? summary : flagged(summary, 'warning', t(ctx, 'flow.summary.onChange.inLoop'));
 };
 
-/** "當 #8 如果 … 為真": the innermost condition inside the innermost loop, which decides when it runs. */
 function condition(ctx: StepSummaryContext, loopIndex: number): string | undefined {
   const guard = [...placeOf(ctx.steps, ctx.index).enclosing].reverse().find((block) => block.type === 'if' && block.index > loopIndex);
   return guard ? t(ctx, 'flow.summary.when', { step: `#${guard.index + 1}`, condition: blockName(ctx, guard.index) }) : undefined;

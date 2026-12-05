@@ -28,7 +28,6 @@ function snapshot(): EmailSettingsSnapshot {
   };
 }
 
-/** A short id that message ids start with; never reused while the account exists. */
 function newAccountId(): string {
   const taken = new Set(config.mailAccounts.map((account) => account.id));
   for (;;) {
@@ -42,7 +41,6 @@ function saveMail(mailAccounts: MailAccountConfig[], mailDefaultId: string): voi
   saveConfig({ mailAccounts, mailDefaultId: defaultId });
 }
 
-/** Stops the Microsoft sign-in waiting in the browser, if one is. */
 let cancelMicrosoftSignIn: (() => void) | null = null;
 
 async function closeConnection(accountId: string): Promise<void> {
@@ -53,7 +51,6 @@ async function closeConnection(accountId: string): Promise<void> {
 export function registerEmailHandlers(): void {
   ipcMain.handle(IPC.GET_EMAIL_SETTINGS, (): EmailSettingsSnapshot => snapshot());
 
-  // Each account serves the email step and the Mail connector; saved only once both servers take it.
   ipcMain.handle(IPC.UPDATE_EMAIL_CREDENTIALS, async (_event, input: MailAccountInput): Promise<MailAccountSaveResult> => {
     const imap = normalizeImap({ host: input?.imapHost, port: input?.imapPort });
     const typed = normalizeSmtp({ host: input?.host, port: input?.port, user: input?.user, password: input?.password });
@@ -64,8 +61,6 @@ export function registerEmailHandlers(): void {
     if (config.mailAccounts.some((account) => account.id !== id && account.address.toLowerCase() === address)) {
       return { ok: false, stage: 'input', errorKey: 'settings.mail.error.duplicate', vars: { address: typed.user } };
     }
-    // Only a password mailbox's own password is kept for a blank field: a Microsoft mailbox's secret
-    // is a refresh token, which must never be sent to a server as a password.
     const reusable = saved?.auth === 'password' ? saved : undefined;
     if (reusable && !typed.password
       && passwordMustBeRetyped({ smtp: { ...reusable.smtp, user: reusable.address, password: reusable.password }, imap: reusable.imap }, { smtp: typed, imap })) {
@@ -104,8 +99,6 @@ export function registerEmailHandlers(): void {
     return { ok: true };
   });
 
-  // Outlook.com / Hotmail / Microsoft 365: the browser sign-in instead of a password. `id` signs an
-  // existing Microsoft mailbox in again (its sign-in expired or was revoked).
   ipcMain.handle(IPC.MAIL_MICROSOFT_SIGN_IN, async (_event, id: unknown): Promise<MailAccountSaveResult> => {
     if (!microsoftSignInAvailable()) return { ok: false, stage: 'input', errorKey: 'settings.mail.error.msUnavailable', vars: {} };
     const existing = typeof id === 'string' && id ? config.mailAccounts.find((account) => account.id === id) : undefined;
@@ -115,7 +108,6 @@ export function registerEmailHandlers(): void {
     const { connectMicrosoftMailbox } = await import('../mail/microsoftMailbox');
     const { createSmtpTransport } = await import('../mail/mailCompose');
     const { openImapClient } = await import('../mail/mailClient');
-    // One sign-in at a time: a second click replaces a sign-in left open in the browser.
     cancelMicrosoftSignIn?.();
     let cancelThis: (() => void) | null = null;
     const result = await connectMicrosoftMailbox(existing, config.mailAccounts, {
@@ -150,8 +142,6 @@ export function registerEmailHandlers(): void {
       sendLog(`Microsoft mail sign-in failed (${result.stage}): ${result.vars.detail ?? result.errorKey}`);
       return result;
     }
-    // The list may have changed while the browser was open: a mailbox signed in to again may be gone
-    // (never bring it back), and the same address may have been added (take it over, never add twice).
     if (existing && !config.mailAccounts.some((account) => account.id === existing.id)) {
       return { ok: false, stage: 'input', errorKey: 'settings.mail.error.accountGone', vars: {} };
     }
@@ -163,14 +153,12 @@ export function registerEmailHandlers(): void {
       ? config.mailAccounts.map((account) => (account.id === live.id ? entry : account))
       : [...config.mailAccounts, entry];
     saveMail(accounts, config.mailDefaultId);
-    // A new sign-in replaces the old connection and the old cached token.
     await closeConnection(entry.id).catch(() => {});
     const replaced = Boolean(live);
     sendLog(replaced ? 'Mail account signed in again with Microsoft' : 'Mail account added with Microsoft');
     return { ok: true };
   });
 
-  // The user closed the browser tab or changed their mind: stop waiting (the card shows "cancelled").
   ipcMain.handle(IPC.MAIL_MICROSOFT_CANCEL, () => {
     cancelMicrosoftSignIn?.();
   });

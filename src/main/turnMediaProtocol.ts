@@ -4,18 +4,6 @@ import * as fs from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { TURN_MEDIA_SCHEME, turnMediaMimeType, turnMediaPath } from '../shared/turnMedia';
 
-/**
- * Serves the photos, videos and audio a turn saved (`shared/turnMedia.ts`). Only regular files that
- * are one of those by extension; nothing else on the disk is reachable through it. Answers range
- * requests, which a `<video>` or `<audio>` needs to start and seek.
- */
-
-/**
- * Before the app is ready: `stream` is what lets a `<video>` play from a custom scheme, and
- * `standard` gives it a real origin — Chromium's media cache refuses a later range request (play
- * after idling, a seek past the buffer) whose origin differs from the first, and a non-standard
- * scheme's opaque origin never equals another.
- */
 export function registerTurnMediaScheme(): void {
   protocol.registerSchemesAsPrivileged([{ scheme: TURN_MEDIA_SCHEME, privileges: { standard: true, stream: true } }]);
 }
@@ -24,7 +12,6 @@ export function handleTurnMediaScheme(): void {
   protocol.handle(TURN_MEDIA_SCHEME, (request) => serveTurnMedia(request.url, request.headers.get('range')));
 }
 
-/** The bytes a `Range` header asks for, null when it asks for the whole file, 'invalid' when it cannot be met. */
 export function parseByteRange(header: string | null, size: number): { start: number; end: number } | null | 'invalid' {
   if (!header) return null;
   const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
@@ -32,7 +19,6 @@ export function parseByteRange(header: string | null, size: number): { start: nu
   let start: number;
   let end: number;
   if (!match[1]) {
-    // A suffix: the last N bytes.
     const suffix = Number(match[2]);
     if (suffix === 0) return 'invalid';
     start = Math.max(0, size - suffix);

@@ -46,22 +46,14 @@ interface AssistantTurnProps {
   t: (key: string) => string;
   turnIndex?: number;
   onCaptureAs?: (format: CaptureFormat, turn: CaptureTurn) => Promise<boolean>;
-  /** Answers the agent's waiting question with the picked choice, addressed to the run that asked it. */
   onChoose?: (pick: AgentChoicePick) => void;
-  /** The conversation file, when its answers can be edited (not the temporary chat). */
   editPath?: string;
-  /** A reply is on its way into this conversation: editing waits for it. */
   editLocked?: boolean;
   turnCount?: number;
-  /** When the answer was last edited, formatted; null when it never was. */
   editedLabel?: string | null;
-  /** The edit has not reached the model yet: the next question carries it. */
   editUnsent?: boolean;
-  /** The conversation file, or the temporary chat's key: where a translation is kept. */
   translatePath?: string;
-  /** Sends a flow button's command line (`/ytdl … 720`), as if typed. */
   onTurnButton?: (commandLine: string) => void;
-  /** "Analyze" under a forwarded X post (`xp`): the agent reads the post and its replies. */
   onAnalyzeXPost?: (link: string) => void;
 }
 
@@ -73,17 +65,13 @@ export const AssistantTurn = React.memo<AssistantTurnProps>(({
   const lyrics = typeof meta.lyrics === 'string' ? meta.lyrics : '';
   const visibleResponse = lyrics || response;
   const turnButtons = onTurnButton ? readTurnButtons(meta) : [];
-  // A menu's items with their pictures (a person's stories) are drawn as those pictures.
   const pictureButtons = turnButtons.filter((button) => button.p);
   const flowButtons = turnButtons.filter((button) => !button.p);
   const xPost = onAnalyzeXPost ? readTurnXPost(meta) : null;
-  // A whole account (an Instagram profile) is summed up as an account, not as a post and its replies.
   const xPostInput = xPost ? parseXMediaInput(xPost) : null;
   const xPostIsAccount = xPostInput ? isAccountLink(xPostInput) : false;
-  // A forwarded forum article's header, drawn as a card while the answer still opens with it.
   const postCard = readPostCard(meta.pc, response)?.card ?? null;
   const savedFiles = readTurnFiles(meta);
-  // What the chat only shows (a post's media, a video's cover) above what was saved for good.
   const shownMedia = [...readTurnMedia(meta), ...savedFiles];
   const translationPath = translatePath ?? editPath ?? '';
   const translation = useTurnTranslation(translationPath, turnIndex ?? -1, meta, visibleResponse);
@@ -91,7 +79,6 @@ export const AssistantTurn = React.memo<AssistantTurnProps>(({
   const editKey = !lyrics && editPath && turnIndex !== undefined ? draftKey(editPath, turnIndex) : null;
   const editable = editKey !== null;
   const editing = useAnswerEditStore((s) => editKey !== null && Boolean(s.drafts[editKey]));
-  // Undo stays on offer until the conversation moves on: the next turn has already sent the edit.
   const justSaved = useAnswerEditStore((s) => {
     const saved = s.saved;
     return editable && saved !== null
@@ -103,7 +90,6 @@ export const AssistantTurn = React.memo<AssistantTurnProps>(({
   const [capturing, setCapturing] = useState<CaptureFormat | null>(null);
   const [captured, setCaptured] = useState<CaptureFormat | null>(null);
   const showTokenUsage = useAppStore((state) => state.showTokenUsage);
-  // Only the question still waiting is marked: an answered one is just part of the conversation.
   const awaiting = useAgentRunStore((state) => Boolean(meta.r) && state.pendingQuestion?.runId === meta.r);
   const runId = meta.r;
   const choices = awaiting && onChoose && runId ? meta.ch ?? [] : [];
@@ -111,10 +97,8 @@ export const AssistantTurn = React.memo<AssistantTurnProps>(({
   const editBlockedReason = editLocked
     ? t('chat.edit.lockedSending')
     : awaiting ? t('chat.edit.lockedQuestion')
-      // Saved against the answer it was made from: an edit in the meantime would make it a conflict.
       : translation.busy ? t('chat.edit.lockedTranslating') : null;
 
-  // A pasted link's built-in, or a drawn picture, was not a command anyone typed: no `/…` badge.
   const commandLabel = meta.c && !isUntypedBuiltinCommand(meta.c)
     ? (() => {
       const labelKey = chatModeLabelKeyForCommand(meta.c);
@@ -232,8 +216,6 @@ export const AssistantTurn = React.memo<AssistantTurnProps>(({
         <Box
           className="md-content md-response"
           data-find-scope
-          // The card stands for the answer's opening block, which stays on the page (hidden) so a
-          // selection still maps onto the Markdown.
           data-post-card={postCard ? '' : undefined}
           style={{ ...READING_TEXT_STYLE, lineHeight: 1.75, color: 'var(--text-primary)' }}
         >
@@ -241,7 +223,7 @@ export const AssistantTurn = React.memo<AssistantTurnProps>(({
         </Box>
         </>
       )}
-      {/* Where a rewrite's result card goes when the block it belongs under is no longer on the page. */}
+      {}
       {!editing && turnIndex !== undefined && <Box data-rewrite-slot={turnIndex} />}
       {!editing && turnIndex !== undefined && (
         <TranslationBlock
@@ -261,8 +243,8 @@ export const AssistantTurn = React.memo<AssistantTurnProps>(({
         />
       )}
 
-      {/* Not while a reply is on its way: that send already carries the edit, so an undo would leave the AI on the edited text. */}
-      {/* Nor while it is being translated: the translation is saved against the answer it started from. */}
+      {}
+      {}
       {justSaved && !editing && !editLocked && !translation.busy && (
         <Group gap={6} mt={8}>
           <Check size={14} color="var(--success-text)" />
@@ -370,7 +352,6 @@ export const AssistantTurn = React.memo<AssistantTurnProps>(({
               size="sm"
               c="dimmed"
               aria-label={t('chat.edit.action')}
-              // data-disabled, not disabled: a disabled button gets no pointer events, so the tooltip saying why would never show.
               data-disabled={editBlockedReason !== null || undefined}
               onClick={() => {
                 if (editBlockedReason === null && editPath && turnIndex !== undefined) startEdit(editPath, turnIndex, response);

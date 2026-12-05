@@ -23,7 +23,6 @@ const PRESETS: readonly MapsPreset[] = ['default', 'positive', 'avoid'];
 export function MapsPromptSetting({ analysis, t, visible, sectionGap }: Props) {
   const disabled = !analysis.ready || analysis.busy;
   const preset = mapsPresetOf(analysis.mapsPromptText);
-  // A plain list of tokens, not a sentence: no "and" before the last one.
   const variables = PROMPT_PLACEHOLDERS.maps
     .map((slot) => `{{${slot}}}`)
     .join(t('settings.mapsPrompt.variableSeparator'));

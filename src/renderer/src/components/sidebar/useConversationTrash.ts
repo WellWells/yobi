@@ -23,12 +23,6 @@ interface PendingPermanent {
   openNeighbour: boolean;
 }
 
-/**
- * The sidebar's side of Recently Deleted: deleting (to the trash, with an undo notice), the count
- * for the "Recently Deleted" row, and the files that could not be moved, which wait for the user to
- * agree to delete them for good. A deleted open conversation closes as before: one row opens its
- * neighbour, a batch closes it. Focus on a deleted row moves to its neighbour.
- */
 export function useConversationTrash(deps: ConversationTrashDeps) {
   const t = useI18nStore((state) => state.t);
   const [count, setCount] = useState(0);
@@ -42,7 +36,6 @@ export function useConversationTrash(deps: ConversationTrashDeps) {
     return trashApi.onChanged(setCount);
   }, []);
 
-  /** Taken before anything is removed: the list and the focus as the user saw them. */
   const prepareRemoval = useCallback((openNeighbour: boolean) => {
     const current = depsRef.current;
     const filesBefore = current.visibleFiles;

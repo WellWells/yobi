@@ -15,9 +15,7 @@ export interface AddStepMenuProps {
   position?: 'top' | 'bottom';
   t: (k: string) => string;
   onAdd: (type: SkillType) => void;
-  /** An icon button with this label (a card's "insert below") instead of the full-width button. */
   iconLabel?: string;
-  /** Opens as it mounts: the icon variant is mounted on its first click. */
   defaultOpened?: boolean;
   onClose?: () => void;
 }
@@ -38,7 +36,6 @@ export const AddStepMenu: React.FC<AddStepMenuProps> = ({ position = 'bottom', t
       setActiveIndex(0);
       onClose?.();
     }
-    // Only the menu closing calls onClose; a new onClose is not a reason to run.
   }, [opened]);
 
   const select = (type: SkillType) => {

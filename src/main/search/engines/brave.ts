@@ -9,12 +9,6 @@ const ENGINE = 'Brave';
 
 const BRAVE_TF: Record<TemporalFilter, string> = { day: 'pd', week: 'pw', month: 'pm', none: '' };
 
-/*
- * The fifth query about a second apart gets HTTP 429 (no Retry-After), and the block outlasts
- * half an hour of quiet. Brave is therefore the most
- * sparingly used engine: two queries back to back, then one every six seconds, never queued — a
- * plan's third query goes to Bing alone — and a long cooldown that doubles while Brave keeps refusing.
- */
 export const BRAVE_REFILL_MS = 6_000;
 export const BRAVE_COOLDOWN_MS = 15 * 60_000;
 
@@ -27,10 +21,6 @@ const gate = createEngineGate({
   maxWaitMs: 3_000,
 });
 
-/*
- * Brave Search's own results page (an independent index, not Google or Bing): a fixed, non-Google
- * host, so the plain Chromium identity is the honest one. Its snippets carry the page's date.
- */
 export async function searchBrave(query: string, temporal: TemporalFilter, locale: string): Promise<SerpHit[]> {
   const params = new URLSearchParams({ q: query, source: 'web' });
   if (BRAVE_TF[temporal]) params.set('tf', BRAVE_TF[temporal]);
@@ -56,7 +46,6 @@ export function parseBraveSerp(html: string, now: Date = new Date()): SerpHit[] 
     const title = item.find('.title').first().text().trim();
     if (!title || !url) return;
     const content = item.find('.generic-snippet .content').first();
-    // The page's date leads the snippet as "2026年8月8日 -" / "2 weeks ago -".
     const stamp = content.children('span.t-secondary').first();
     const date = parseSerpDate(stamp.text(), now);
     stamp.remove();
@@ -66,7 +55,6 @@ export function parseBraveSerp(html: string, now: Date = new Date()): SerpHit[] 
   return hits;
 }
 
-/** A result's own link; Brave's links back to itself (more results, settings) are not results. */
 function braveResultUrl(href: string): string {
   try {
     const u = new URL(href.trim());

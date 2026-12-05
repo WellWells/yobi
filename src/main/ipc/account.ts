@@ -19,7 +19,6 @@ export function registerAccountHandlers(): void {
   ipcMain.handle(IPC.GET_SITE_ACCOUNT_STATUSES, () => getAllSiteAccountStatuses());
   ipcMain.handle(IPC.OPEN_SITE_ACCOUNT_LOGIN, (_event, site: unknown) => (isSiteAccount(site) ? openSiteAccountLogin(site) : false));
   ipcMain.handle(IPC.SITE_ACCOUNT_LOGOUT, (_event, site: unknown) => (isSiteAccount(site) ? logoutSiteAccount(site) : false));
-  // Netflix is signed in to in the user's own browser: which one, and the profile Yobi reads with.
   ipcMain.handle(IPC.NETFLIX_BROWSERS_LIST, () => listNetflixBrowsers());
   ipcMain.handle(IPC.NETFLIX_BROWSER_SET, (_event, value: unknown) => setNetflixBrowser(value));
   ipcMain.handle(IPC.NETFLIX_BROWSER_PICK, () => pickCustomBrowser());

@@ -26,7 +26,6 @@ const MARK_BY_STATUS: Record<FlowStepStatus, ProgressState> = {
   pending: 'pending',
 };
 
-/** A step's mark in a run's results; a completed step with an error failed and the flow went on. */
 export function stepMark(status: FlowStepStatus, flowRunning: boolean, error?: string): ProgressState {
   if (status === 'completed' && error) return 'softFailed';
   if (status === 'running' && !flowRunning) return 'pending';
@@ -45,11 +44,6 @@ interface ExecutionStepRowProps {
   t: (k: string) => string;
 }
 
-/**
- * One step's result. Plain values, not the log: a run adds a log line per step and the list is
- * rebuilt each time (a step that failed earlier in a loop gets a new merged object), so only the
- * step whose line changed redraws, not every result with its spoiler and tooltips.
- */
 const ExecutionStepRow = React.memo(({
   step, status, output, note, error, displayError, flowRunning, changedSince, t,
 }: ExecutionStepRowProps) => {
@@ -114,7 +108,6 @@ export const ExecutionResultPanel: React.FC<ExecutionResultPanelProps> = React.m
   const executionLogs = useFlowStore((s) => s.executionLogs);
   const executionResult = useFlowStore((s) => s.executionResult);
   const flowRunning = useFlowStore((s) => s.selectedFlowId !== null && s.runningFlowIds.includes(s.selectedFlowId));
-  // The steps as they ran: a step edited since says so, its output is not what it would give now.
   const snapshot = useFlowStore((s) => (s.selectedFlowId ? s.runSnapshots[s.selectedFlowId] : undefined));
   const copiedLabel = t('common.copied');
   const buildMarkdown = useCallback(
@@ -162,7 +155,6 @@ export const ExecutionResultPanel: React.FC<ExecutionResultPanelProps> = React.m
           {steps.map((step) => {
             const log = latestLogByStep.get(step.id);
             if (!log) return null;
-            // A note is a signpost in the editor, not a result: it shows here only if it failed.
             if (step.type === 'comment' && !log.error) return null;
             return (
               <ExecutionStepRow

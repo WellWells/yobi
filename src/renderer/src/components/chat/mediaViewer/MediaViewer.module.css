@@ -1,4 +1,3 @@
-/* The viewer is dark in every theme, so its controls are white on a lift that brightens on hover. */
 .control {
   color: rgba(255, 255, 255, 0.9);
   background: rgba(255, 255, 255, 0.08);
@@ -9,7 +8,6 @@
   background: rgba(255, 255, 255, 0.18);
 }
 
-/* Controls fade once the pointer rests and come back on the next move (Telegram's timing). */
 .chrome {
   transition: opacity 200ms ease-out;
 }

@@ -12,12 +12,10 @@ import { fillTemplate } from '../../../../../shared/fillTemplate';
 import { loopVarName } from '../../../../../shared/flowBlockStructure';
 import { loopFacts, loopVarRefCount, loopVarRefSteps, useStepFacts, type LoopFacts } from './controlFacts';
 
-/** Side by side from this card width; the 560px column of today keeps them stacked. */
 const SIDE_BY_SIDE_FROM = '640px';
 const NO_FACTS: LoopFacts = { varProblem: '', varConflict: '', source: '', fields: '', exampleFields: '', plain: false, notList: false };
 const NO_COUNT = { count: 0 };
 
-/** Rewrites `{{from…}}` to `{{to…}}` in the loop's own body (not in inner loops that rebind `from`). */
 function renameInBody(flowId: string, loopId: string, from: string, to: string): void {
   const store = useFlowStore.getState();
   const steps = store.flows.find((flow) => flow.id === flowId)?.steps ?? [];
@@ -41,8 +39,6 @@ export const LoopConfig: React.FC<SkillConfigProps> = ({ step, onChange, t, flow
   const readFacts = useCallback((steps: Parameters<typeof loopFacts>[0], index: number) => loopFacts(steps, index, t), [t]);
   const facts = useStepFacts(flowId, step.id, readFacts, NO_FACTS);
 
-  // The name the field had when it got the focus: leaving it with another name offers to carry
-  // the body's references over (never done on its own).
   const nameAtFocus = useRef(name);
   const [renamedFrom, setRenamedFrom] = useState('');
   const readCount = useCallback(

@@ -18,7 +18,6 @@ import { ChatgptModelSummary, chatgptSummaryText } from './ChatgptModelMenu';
 import { ModelMenuItems } from './ModelMenuItems';
 import { composerMenuPosition, type MenuDirection } from './composerMenuDirection';
 
-/** Below every modal layer, above the page. */
 const DEFAULT_MENU_Z = 20;
 
 interface ModelDropdownProps {
@@ -26,11 +25,6 @@ interface ModelDropdownProps {
   onChange: (url: string) => void;
   disabled?: boolean;
   menuDirection?: MenuDirection;
-  /**
-   * Above the composer this sits on the page, so a low value keeps it under anything modal.
-   * Inside a modal it has to clear `Z_MODAL`, or the menu opens behind the overlay — visible,
-   * dimmed, and unclickable.
-   */
   zIndex?: number;
   tooltipLabel?: string;
   renderTrigger?: (ctx: {
@@ -113,8 +107,6 @@ export const ModelDropdown: React.FC<ModelDropdownProps> = ({
           ? renderTrigger({ open, current, toggle, disabled })
           : tooltipLabel
             ? (
-              // Off while the menu is open: the menu ends right at the pill, so the hint sat on
-              // its last row for as long as the pointer stayed on the pill it had just clicked.
               <TooltipTarget label={tooltipLabel} position="top" disabled={open}>
                 {defaultTrigger}
               </TooltipTarget>

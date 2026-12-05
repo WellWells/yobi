@@ -7,17 +7,14 @@ import { formatRemaining } from './LinePairingPanel';
 
 interface Props {
   pendingCodes: PendingPairingCode[];
-  /** The bot is connected: a code is only useful once someone can send it. */
   connected: boolean;
   busy: boolean;
   onGenerate: () => void;
   onRevoke: (code: string) => void;
-  /** Where the line is sent, said above the button (LINE PC: in the chat to pair, not a DM). */
   hint: string;
   t: (key: string) => string;
 }
 
-/** Pairing codes for the socket platforms: each shown as the `/pair` line to send, ready to copy. */
 export const SocketBotPairingPanel: React.FC<Props> = ({ pendingCodes, connected, busy, onGenerate, onRevoke, hint, t }) => {
   const [now, setNow] = useState(() => Date.now());
 

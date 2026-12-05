@@ -18,25 +18,14 @@ import {
 } from './ytdlpArgs';
 import type { YtdlProgressLine } from './ytdlpArgs';
 
-/*
- * Running yt-dlp, whatever the site: a whitelisted environment, Yobi itself as the JS runtime,
- * the system proxy, the site's cookies in a file of the call's own, the whole process tree
- * stopped on abort, the finished file checked to be inside the job folder and to hold picture and
- * sound, one download at a time and two reads at a time app-wide.
- * What a failure leads to (retries, a newer yt-dlp, pausing a site's downloads) is
- * `downloadVideo.ts`, with each site's own hooks.
- */
-
 export interface MediaProbe {
   hasVideo: boolean;
   hasAudio: boolean;
   width: number | null;
   height: number | null;
   durationSec: number | null;
-  /** ffprobe's names for the first video and audio codec (`h264`, `hevc`, `aac`), when there is one. */
   videoCodec?: string;
   audioCodec?: string;
-  /** The file's own title and artist tags (an MP3's, written by `--embed-metadata`), when it has them. */
   title?: string;
   artist?: string;
 }
@@ -44,7 +33,6 @@ export interface MediaProbe {
 export interface YtdlpInvokeDeps {
   spawn: typeof spawnTool;
   resolveProxy: (url: string) => Promise<string | undefined>;
-  /** The JS runtime handed to yt-dlp; Yobi's own executable run as Node. */
   nodePath: string;
   log: (message: string) => void;
 }
@@ -67,18 +55,12 @@ export function setYtdlpInvokeDeps(partial: Partial<YtdlpInvokeDeps> | null): vo
   deps = partial ? { ...defaultDeps(), ...partial } : defaultDeps();
 }
 
-/** A stuck yt-dlp is stopped even if the caller never aborts; flows abort far sooner. */
 const SAFETY_TIMEOUT_MS = 3 * 60 * 60_000;
 const PROBE_TIMEOUT_MS = 60_000;
 const OUTPUT_CAP_BYTES = 512_000;
 const JSON_TIMEOUT_MS = 90_000;
 const JSON_OUTPUT_CAP_BYTES = 16_000_000;
 
-/**
- * The child gets the whitelisted environment plus the Node switch (without it, yt-dlp running
- * `Yobi --version` would start a second Yobi) and UTF-8 output, so a non-ASCII user folder in the
- * printed path survives Windows' ANSI code page.
- */
 function ytdlpEnv(): Record<string, string> {
   return toolEnv({ ELECTRON_RUN_AS_NODE: '1', PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' });
 }
@@ -119,7 +101,6 @@ export function parseProbeJson(text: string): MediaProbe | null {
   };
 }
 
-/** What ffprobe says about a media file; null when the tools are missing or ffprobe fails. */
 export async function probeMedia(filePath: string): Promise<MediaProbe | null> {
   const tools = await resolveYtdlTools();
   if (!tools) return null;
@@ -133,22 +114,13 @@ export async function probeMedia(filePath: string): Promise<MediaProbe | null> {
   }
 }
 
-/**
- * What a Stop throws, a download and a read alike: an error named AbortError, its message naming
- * the site (`YouTube download stopped`, `Instagram read stopped`).
- */
 function ytdlpAbortError(label: string, what: 'download' | 'read' = 'download'): Error {
   const err = new Error(`${label} ${what} stopped`);
   err.name = 'AbortError';
   return err;
 }
 
-/**
- * One download per site, keyed by the site's label (`siteLabel`, one per row): a site's bot check
- * reads many downloads at once from one address, while different sites never wait on each other.
- */
 const downloadSlots = new Map<string, Semaphore>();
-/** yt-dlp reads that download nothing (a site's probe); a few at once, never a crowd of them. */
 const probeSlot = new Semaphore(2);
 
 function downloadSlotFor(label: string): Semaphore {
@@ -160,10 +132,6 @@ function downloadSlotFor(label: string): Semaphore {
   return slot;
 }
 
-/**
- * Runs `run` holding the download slot of the site `label` names: a second download from that site
- * waits its turn, and a Stop while waiting throws AbortError without ever starting yt-dlp.
- */
 export async function withDownloadSlot<T>(label: string, signal: AbortSignal | undefined, run: () => Promise<T>): Promise<T> {
   const downloadSlot = downloadSlotFor(label);
   if (downloadSlot.busy) deps.log(`[Ytdl] another ${label} download is running; this one waits`);
@@ -192,32 +160,17 @@ async function finishedFile(printed: string, jobDir: string): Promise<{ filePath
 }
 
 export interface YtdlpDownloadRun {
-  /** The site's name for messages and logs (`YouTube`). */
   label: string;
-  /** A URL the site rebuilt from its own whitelist; never text a user typed. */
   url: string;
-  /**
-   * The site's own options (format selector, merge format), built once the tools are known; it
-   * throws for input the site does not take.
-   */
   siteArgs: () => readonly string[];
   jobDir: string;
-  /**
-   * The sound alone (the menu's MP3): the file only needs audio. Its embedded cover reads as a
-   * video stream, so the picture is not looked at either way.
-   */
   audioOnly?: boolean;
-  /** The site's cookies, written into `jobDir` for this call and deleted after it. */
   cookies?: CookieSource;
   signal?: AbortSignal;
   onProgress?: (progress: YtdlProgressLine) => void;
-  /** The download is done and FFmpeg is merging or fixing up the file. */
   onPostprocess?: () => void;
-  /** Each stderr line as it comes, masked by `mask`. */
   onLog?: (line: string) => void;
-  /** Reads why yt-dlp failed from its stderr and exit code; YouTube's reading by default. */
   classify?: (stderr: string, exitCode: number | null) => YtdlFailureCategory;
-  /** Stderr (its end, or one live line) made safe for the log; every URL's query cut by default. */
   mask?: (stderr: string) => string;
 }
 
@@ -227,15 +180,9 @@ export interface YtdlpDownloadResult {
   probe: MediaProbe;
 }
 
-/**
- * One yt-dlp download into `jobDir`, checked to have both picture and sound. Throws `YtdlError`
- * (its category read from stderr) or, when `signal` aborts, an error named AbortError. Callers
- * hold the download slot (`withDownloadSlot`) around their retries.
- */
 export async function runYtdlpDownload(run: YtdlpDownloadRun): Promise<YtdlpDownloadResult> {
   const tools = await resolveYtdlTools();
   if (!tools) throw new YtdlError('other', 'tools not ready');
-  // The site checks its URL and options before anything else is asked of the system.
   const siteArgs = run.siteArgs();
   const proxy = await deps.resolveProxy(run.url);
   const result = await withCookieFile(run.cookies, run.url, run.jobDir, (cookieFile) => deps.spawn(tools.ytdlp, ytdlpDownloadArgs({
@@ -262,7 +209,6 @@ export async function runYtdlpDownload(run: YtdlpDownloadRun): Promise<YtdlpDown
         run.onPostprocess?.();
         return;
       }
-      // Live lines reach the log too, so they are masked as the failure's tail is.
       if (stream === 'stderr' && line.trim()) run.onLog?.((run.mask ?? maskYtdlStderr)(line));
     },
   }));
@@ -274,7 +220,6 @@ export async function runYtdlpDownload(run: YtdlpDownloadRun): Promise<YtdlpDown
     throw new YtdlError(category, ytdlFailureMessage(category, run.label), stderrTail);
   }
   const file = await finishedFile(printedPath(result.stdout), run.jobDir);
-  // yt-dlp's own FFmpeg runs write `+faststart`; a single file it did not merge is the site's as sent.
   try {
     const mux = { spawn: deps.spawn, ffmpeg: async () => tools.ffmpeg };
     if (await ensureFaststart(file.filePath, run.signal, mux, deps.log)) file.sizeBytes = (await fs.stat(file.filePath)).size;
@@ -289,31 +234,19 @@ export async function runYtdlpDownload(run: YtdlpDownloadRun): Promise<YtdlpDown
 }
 
 export interface YtdlpJsonRun {
-  /** The site's name for messages (`Instagram`). */
   label: string;
-  /** A URL the site rebuilt from its own whitelist; never text a user typed. */
   url: string;
-  /** The site's own options, e.g. `--skip-download --dump-single-json`. */
   siteArgs: readonly string[];
-  /** A folder of the run's own (the job folder); the cookie file lives there, so `cookies` needs it. */
   cwd?: string;
-  /** The site's cookies, written into `cwd` for this call and deleted after it. */
   cookies?: CookieSource;
   signal?: AbortSignal;
   timeoutMs?: number;
   maxOutputBytes?: number;
 }
 
-/**
- * A yt-dlp read that downloads nothing (a probe, a JSON dump): the same environment, JS runtime,
- * proxy and cookie handling as a download, in the probe slot rather than the download slot. Null
- * when the tools are not installed; throws an error named AbortError when stopped (waiting for a
- * slot included), as a download does. The caller reads `code`, `stdout` and `stderr`.
- */
 export async function runYtdlpJson(run: YtdlpJsonRun): Promise<ToolResult | null> {
   const tools = await resolveYtdlTools();
   if (!tools) return null;
-  // The URL and the site's options are checked before anything else is asked of the system.
   assertYtdlpUrl(run.url);
   checkedSiteArgs(run.siteArgs);
   if (run.cookies && !run.cwd) throw new Error('a yt-dlp read with cookies needs a folder of its own');

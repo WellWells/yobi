@@ -5,11 +5,8 @@ import { FILE_TRIGGER_NAME_VAR, hasFileTrigger } from './flowFileTrigger';
 import { parseLlmExportFormats } from './fileOutputStep';
 import { MESSAGE_TRIGGER_VAR, MESSAGE_TRIGGER_VARS, hasMessageTrigger } from './flowMessageTrigger';
 
-// `sticker_store` makes a file only when asked for the zip, which its input (often a variable)
-// decides at run time: it counts as one here, so a flow written for the zip is not turned away.
 const FILE_PRODUCER_TYPES = new Set<string>(['capture', 'file_write', 'file_download', 'youtube_download', 'x_media', 'sticker_store']);
 const BOT_TRIGGER_VARS = new Set<string>(['bot.triggerChatId', 'bot.triggerUserId', 'bot.triggerPlatform']);
-/** Seeded by a hotkey press only, so a cron-only flow referencing it would always read "". */
 export const HOTKEY_SELECTION_VAR = 'selection';
 const VAR_REF_RE = /\{\{([^{}]+)\}\}/g;
 
@@ -34,47 +31,27 @@ interface LoopFrame {
   fileBefore: boolean;
 }
 
-/** Why a `{{…}}` in a step cannot resolve where it is. */
 export type ReferenceIssueReason =
-  /** Nothing anywhere in the flow defines it. */
   | 'unknown'
-  /** A built-in root (`clipboard`, `timestamp`, `flow`, `var`, `selection`) without this sub-variable. */
   | 'unknownField'
-  /** The outputKey of this step or a later one (`source`). */
   | 'later'
-  /** The outputKey of a step (`source`) inside a loop that has already ended. */
   | 'outOfScope'
-  /** The variable of a loop (`source`) that is not active here. */
   | 'loopVarOutside'
-  /** `{{selection}}` in a flow no hotkey triggers. */
   | 'hotkeyOnly'
-  /** `{{file}}` with no file trigger and no file made earlier in the same scope. */
   | 'fileMissing'
-  /** `{{file.name}}`, which only a file trigger sets. */
   | 'fileTriggerOnly'
-  /** `{{message…}}` in a flow no message triggers. */
   | 'messageTriggerOnly'
-  /** `{{bot.…}}` in a flow no bot triggers. */
   | 'botTriggerMissing'
-  /** `{{bot.…}}` other than the trigger's chat, user and platform. */
   | 'botUnknownField';
 
 export interface ReferenceIssue {
   stepIndex: number;
-  /** The config key the reference is in. */
   field: string;
-  /** The reference without braces, trimmed (`item.link`). */
   ref: string;
   reason: ReferenceIssueReason;
-  /** The step that defines it (`later`, `outOfScope`) or the loop that binds it (`loopVarOutside`). */
   source?: number;
 }
 
-/**
- * Every reference that cannot resolve where it stands, in step, field and reference order, each
- * (step, field, reference) once. The editor shows these per step; `checkVariableReferences`
- * phrases the first one for the AI build, so both read one judgement.
- */
 export function findReferenceIssues(
   steps: SkillInstance[],
   triggers: TriggerConfig[],
@@ -104,13 +81,11 @@ export function findReferenceIssues(
 
   const availableKeys = new Set<string>();
   const frames: LoopFrame[] = [];
-  // A file trigger seeds {{file}} and {{file.name}} before the first step.
   const fileTrigger = hasFileTrigger(triggers);
   let fileAvailable = fileTrigger;
   const issues: ReferenceIssue[] = [];
   const seen = new Set<string>();
 
-  /** Why `name` cannot resolve at step `i`, or null when it does. */
   function judge(name: string, i: number): Pick<ReferenceIssue, 'reason' | 'source'> | null {
     const root = name.split('.')[0].trim();
     if (exactVars.has(name)) return null;
@@ -167,7 +142,6 @@ export function findReferenceIssues(
   return issues;
 }
 
-/** The English, model-facing wording of a reference issue (it goes back into the repair prompt). */
 export function describeReferenceIssueForModel(issue: ReferenceIssue, stepType: string): string {
   const at = `Step ${issue.stepIndex + 1} ("${stepType}")`;
   const name = issue.ref;
@@ -196,7 +170,6 @@ export function describeReferenceIssueForModel(issue: ReferenceIssue, stepType: 
   }
 }
 
-/** The first unresolvable reference, phrased for the AI build's repair prompt; null when every one resolves. */
 export function checkVariableReferences(
   steps: SkillInstance[],
   triggers: TriggerConfig[],

@@ -5,7 +5,6 @@ import type { MemoryCurateChange } from '../../../../../shared/memoryCurate';
 
 export interface CardPick {
   checked: boolean;
-  /** The sentence a merge or rewrite leaves, as the user may have edited it. */
   text?: string;
 }
 
@@ -17,17 +16,12 @@ interface Props {
   t: (key: string) => string;
 }
 
-/** Whether a ticked card can be applied as it stands. */
 export function cardPickValid(change: MemoryCurateChange, pick: CardPick, maxChars: number): boolean {
   if (!pick.checked || change.op === 'remove') return true;
   const length = (pick.text ?? '').trim().length;
   return length > 0 && length <= maxChars;
 }
 
-/**
- * One proposed change: what goes (struck through), what replaces it, and the model's reason.
- * A change the model was not sure about starts unticked, so removing it takes the user's own click.
- */
 export const MemoryCurateCard: React.FC<Props> = ({ change, pick, maxChars, onChange, t }) => {
   const label = t(`settings.memory.curate.op.${change.op}`);
   const length = (pick.text ?? '').trim().length;

@@ -84,10 +84,6 @@ const PUBLIC_IP_SOURCES: ReadonlyArray<{ url: string; parse: (text: string) => s
   { url: 'https://checkip.amazonaws.com', parse: (text) => text.trim() },
 ];
 
-/**
- * Only an address counts as an answer: a captive portal or intercepting proxy answers these URLs with
- * its own page, which must not be reported as the IP. The WARP suffix is the one annotation allowed.
- */
 export function acceptPublicIp(value: string): string {
   return isIP(value.replace(/ \(Cloudflare WARP\)$/, '')) ? value : '';
 }
@@ -157,10 +153,6 @@ const SYSINFO_JSON_GROUPS: Record<string, JsonFieldGroup> = {
   chrome: { group: 'version', key: 'chrome' },
 };
 
-/**
- * Text-format annotations for values whose bare number is misread (`os.cpus()` counts logical
- * processors). The sub-variable stays the bare number for flows that compute with it.
- */
 const TEXT_VALUE_NOTES: Record<string, string> = {
   cpuCores: 'logical processors (threads), not physical cores',
 };
@@ -289,8 +281,6 @@ export async function execHttp(config: Record<string, string>, timeoutMs: number
     if (err instanceof Error && err.name === 'AbortError') {
       throw new Error(`HTTP request timed out after ${Math.ceil(timeoutMs / 1_000)}s`);
     }
-    // undici throws a bare "fetch failed" and puts the reason on `cause`. That reason is the
-    // whole diagnosis — DNS, a refused port, a bad certificate — so it travels with the message.
     if (err instanceof Error && err.cause instanceof Error) {
       throw new Error(`${err.message}: ${err.cause.message}`);
     }

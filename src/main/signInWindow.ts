@@ -7,21 +7,15 @@ import { getWindowIcon } from './windows';
 const POLL_INTERVAL_MS = 1_500;
 
 export interface SignInWindowSpec {
-  /** Which sign-in the window serves. A request for another one only brings the open window forward. */
   id: string;
-  /** Name for the log, e.g. "Gemini" or "X". */
   label: string;
   title: string;
   partition: string;
   url: string;
-  /** Runs before the first load, which waits for it. */
   prepare: (contents: WebContents) => void | Promise<void>;
-  /** Runs once the first page has loaded, before the poll starts. */
   afterLoad?: (contents: WebContents) => Promise<void>;
   isSignedIn: () => Promise<boolean>;
-  /** Seen while the window was open; the window then closes itself. */
   onSignedIn: () => void;
-  /** The user closed the window; `loggedIn` is the state it left behind. */
   onClosed: (loggedIn: boolean) => void;
 }
 
@@ -37,7 +31,6 @@ export function isSignInWindowOpen(): boolean {
   return Boolean(current && !current.win.isDestroyed());
 }
 
-/** One sign-in window at a time, whichever account it is for. Resolves false when another one is open. */
 export async function openSignInWindow(spec: SignInWindowSpec): Promise<boolean> {
   if (current && !current.win.isDestroyed()) {
     current.win.focus();
@@ -51,7 +44,6 @@ export async function openSignInWindow(spec: SignInWindowSpec): Promise<boolean>
     width: 480,
     height: 760,
     title: spec.title,
-    // Otherwise the taskbar and Alt+Tab show Electron's default icon.
     icon: getWindowIcon(),
     autoHideMenuBar: true,
     webPreferences: {
@@ -70,8 +62,6 @@ export async function openSignInWindow(spec: SignInWindowSpec): Promise<boolean>
     pollTimer = null;
   };
 
-  // Attached before the first load: a window closed while still loading must still report back,
-  // or the Settings row would spin forever.
   win.on('closed', () => {
     stopPolling();
     if (current?.win === win) current = null;
@@ -92,7 +82,6 @@ export async function openSignInWindow(spec: SignInWindowSpec): Promise<boolean>
   try {
     await loadURLFollowingIdentity(win.webContents, spec.url);
   } catch (err) {
-    // The page itself shows what failed; the window stays usable and the poll still runs.
     sendLog(`⚠️ ${spec.label} sign-in page did not finish loading: ${err instanceof Error ? err.message : String(err)}`);
   }
   if (win.isDestroyed()) return true;

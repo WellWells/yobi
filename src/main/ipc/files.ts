@@ -9,6 +9,7 @@ import { turnFileOpens } from '../../shared/turnMedia';
 import type {
   AttachmentStashRequest,
   ConversationImportResult,
+  FailedTurnDropResult,
   MarkdownCaptureRequest,
   MarkdownCaptureResult,
   ResponseEditResult,
@@ -19,6 +20,7 @@ import type {
 import { writeFileAtomic } from '../atomicWrite';
 import { editConversationResponse, parseResponseEditRequest, withConversationFile } from '../chat/conversationStore';
 import { parsePromptRewindRequest, rewindConversation } from '../chat/conversationRewind';
+import { dropFailedTurn, parseFailedTurnDropRequest } from '../chat/failedTurns';
 import { attachmentFromClipboard, copiedPathsOrPaste, stashAttachmentBytes } from '../attachmentStash';
 import { getAssetPath, getMainWindow, sendLog, sendToRenderer } from '../helpers';
 import {
@@ -41,7 +43,6 @@ import { isManagedPageWebContents } from '../flow/skills/browserPages';
 let appIconCache: NativeImage | null = null;
 const fileIconCache = new Map<string, NativeImage>();
 
-/** macOS refuses a drag with an empty image, so the app icon is the last resort. */
 function appDragIcon(): NativeImage {
   if (appIconCache && !appIconCache.isEmpty()) return appIconCache;
   const source = nativeImage.createFromPath(getAssetPath(process.platform === 'darwin' ? 'icon-mac.png' : 'icon-win.png'));
@@ -49,11 +50,6 @@ function appDragIcon(): NativeImage {
   return appIconCache;
 }
 
-/**
- * The icon the OS shows for this file type, so the drag looks like one from Explorer or
- * Finder. On Windows and Linux Electron still prints the path beside it — that label is
- * drawn inside Electron and no option removes it; macOS draws the icon alone.
- */
 async function dragIcon(filePath: string): Promise<NativeImage> {
   const ext = path.extname(filePath).toLowerCase();
   const cached = fileIconCache.get(ext);
@@ -65,7 +61,6 @@ async function dragIcon(filePath: string): Promise<NativeImage> {
 }
 
 export function registerFileHandlers(): void {
-  // Rows dragged out of the conversation list: the OS gets the .md itself, as a copy.
   ipcMain.on(IPC.START_FILE_DRAG, (event, filePaths: unknown) => {
     if (event.sender !== getMainWindow()?.webContents || !Array.isArray(filePaths)) return;
     void (async () => {
@@ -104,14 +99,11 @@ export function registerFileHandlers(): void {
 
   ipcMain.handle(IPC.UPDATE_FILE_H1, async (_event, filePath: string, newTitle: string) => {
     if (typeof newTitle !== 'string' || !await isAllowedFilePath(filePath)) return false;
-    // One line: a title with a line break would put whatever follows on line 2, where a
-    // conversation's (or a Notion document's) marker lives.
     const title = newTitle.replace(/\s+/g, ' ').trim();
     if (!title) return false;
     try {
       const written = await withConversationFile(filePath, async () => {
         const content = await fs.readFile(filePath, 'utf-8');
-        // The same title again is not an edit: no write, no watcher event, no list broadcast.
         const next = withConversationTitle(content, title);
         if (next === null) return false;
         await writeFileAtomic(filePath, next);
@@ -153,6 +145,22 @@ export function registerFileHandlers(): void {
     }
   });
 
+  ipcMain.handle(IPC.DROP_FAILED_TURN, async (_event, request: unknown): Promise<FailedTurnDropResult> => {
+    const parsed = parseFailedTurnDropRequest(request);
+    if (!parsed || !await isAllowedFilePath(parsed.filePath)) return { ok: false, reason: 'failed' };
+    try {
+      const result = await dropFailedTurn(parsed);
+      if (result.ok) {
+        sendLog(`🔁 Retrying question ${parsed.turnIndex + 1} of ${path.basename(parsed.filePath)}`);
+        sendToRenderer(IPC.FILE_LIST, await listOutputFiles());
+      }
+      return result;
+    } catch (err: unknown) {
+      sendLog(`⚠️ Could not take the unanswered question out: ${err instanceof Error ? err.message : String(err)}`);
+      return { ok: false, reason: 'failed' };
+    }
+  });
+
   ipcMain.handle(IPC.START_CONVERSATION, async (_event, prompt: string): Promise<StartedConversation | null> => {
     try {
       const { path: filePath, content } = await createConversationPlaceholder({
@@ -179,8 +187,6 @@ export function registerFileHandlers(): void {
         options: { ...request.options, fileName: fileStem },
       });
       if (resultDoc.mode === 'copy') {
-        // The outcome is logged rather than surfaced: this dialog lives inside the main
-        // window, where the copy button's own feedback already tells the user it ran.
         const outcome = await writeCaptureToClipboard(
           resultDoc.buffer,
           resultDoc.ext,
@@ -233,7 +239,6 @@ export function registerFileHandlers(): void {
   ipcMain.handle(IPC.ATTACHMENT_FROM_CLIPBOARD, (): Promise<StashedAttachment | null> =>
     attachmentFromClipboard());
 
-  // The fallback paste lands in the window that asked, so only the message box's window may ask.
   ipcMain.handle(IPC.CLIPBOARD_PASTE_PATHS, async (event): Promise<string[]> => {
     if (event.sender !== getMainWindow()?.webContents) return [];
     return copiedPathsOrPaste(event.sender);
@@ -264,8 +269,6 @@ export function registerFileHandlers(): void {
     if (typeof filePath !== 'string' || !await isAllowedFilePath(filePath) || !existsSync(filePath)) return false;
     return openWithChooser(path.resolve(filePath));
   });
-  // A file a conversation shows can sit anywhere, and its path comes from a file that can be
-  // imported or edited by hand: what it is decides, not where. False when it is gone.
   ipcMain.handle(IPC.TURN_FILE_ACTION, async (_event, action: unknown, filePath: unknown): Promise<boolean> => {
     if (typeof filePath !== 'string' || !turnFileOpens(filePath)) return false;
     const file = path.resolve(filePath);
@@ -276,8 +279,6 @@ export function registerFileHandlers(): void {
     await writeFilesToClipboard([file]);
     return true;
   });
-  // Returns how many files landed on the clipboard: missing or outside files are skipped silently,
-  // so the renderer's "N files copied" counts this, not what it asked for.
   ipcMain.handle(IPC.COPY_FILES_TO_CLIPBOARD, async (_event, filePaths: unknown) => {
     if (!Array.isArray(filePaths)) return 0;
     const files: string[] = [];

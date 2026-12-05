@@ -17,13 +17,6 @@ import { forgetLookup, resolveTool, testCopy, toolRunner } from './toolResolve';
 import { managedExecutable, readToolState, setInstalling, setProgress, snapshot, toolRoot, updateToolState } from './toolStore';
 import { parseSums, sha256File } from './toolVerify';
 
-/*
- * Installs and updates Yobi's own copy: pick a release → download into a hidden staging folder →
- * check it against the release's SHA256SUMS and GitHub's own digest → run it → swap it in for the
- * fixed path. Anything failing before the swap leaves the previous copy exactly as it was. Only
- * Yobi's copy is ever replaced: one the user installed or chose updates itself or not at all.
- */
-
 const SUMS_MAX_BYTES = 256_000;
 const UPDATE_CHECK_MIN_GAP_MS = 60 * 60_000;
 const PROGRESS_INTERVAL_MS = 250;
@@ -32,7 +25,6 @@ const REPLACED_PREFIX = '.old-';
 
 let fetcher: ToolFetcher = electronToolFetcher;
 
-/** Swaps the network for tests; `null` restores the real one. */
 export function setToolFetcher(next: ToolFetcher | null): void {
   fetcher = next ?? electronToolFetcher;
 }
@@ -68,7 +60,6 @@ async function chooseRelease(spec: ManagedToolSpec): Promise<GithubRelease> {
   return release;
 }
 
-/** Downloads, verifies and runs the release's file in `staging`; the staged executable and its version. */
 async function stage(spec: ManagedToolSpec, release: GithubRelease, staging: string): Promise<{ exe: string; version: string }> {
   const asset = assetFor(spec);
   const listed = release.assets.find((a) => a.name === asset.name);
@@ -77,7 +68,6 @@ async function stage(spec: ManagedToolSpec, release: GithubRelease, staging: str
   if (!expected) throw new Error(`${spec.name} ${release.version} lists no checksum for ${asset.name}`);
   if (listed?.sha256 && listed.sha256 !== expected) throw new Error(`${asset.name}: SHA256SUMS and GitHub disagree on its checksum`);
   const exe = path.join(staging, path.basename(managedExecutable(spec.id)));
-  // Twice the listed size covers an honest re-upload; anything larger is not this file.
   const maxBytes = Math.max(listed?.size ?? asset.approxBytes, asset.approxBytes) * 2;
   await fetcher.fetchToFile(releaseAssetUrl(spec.repo, release.tag, asset.name), exe, {
     maxBytes,
@@ -91,10 +81,6 @@ async function stage(spec: ManagedToolSpec, release: GithubRelease, staging: str
   return { exe, version };
 }
 
-/**
- * Puts the staged executable at the fixed path. The running one is renamed aside first (Windows
- * lets a running program's file be renamed, not deleted), and put back if the new one cannot move in.
- */
 async function swapIn(id: ManagedToolId, staged: string): Promise<void> {
   const target = managedExecutable(id);
   const aside = path.join(toolRoot(id), `${REPLACED_PREFIX}${randomBytes(3).toString('hex')}-${path.basename(target)}`);
@@ -113,7 +99,6 @@ async function swapIn(id: ManagedToolId, staged: string): Promise<void> {
   }
 }
 
-/** Deletes staging folders and the copies `swapIn` moved aside; one still running waits for the next prune. */
 export async function pruneLeftovers(id: ManagedToolId): Promise<void> {
   const root = toolRoot(id);
   const names = await fs.readdir(root).catch(() => [] as string[]);
@@ -161,7 +146,6 @@ async function runInstall(id: ManagedToolId): Promise<ManagedToolState> {
 
 const installRuns = new Map<ManagedToolId, Promise<ManagedToolState>>();
 
-/** Downloads Yobi's own copy; concurrent callers share one run. A failure is in `installError`. */
 export function installManagedTool(id: ManagedToolId): Promise<ManagedToolState> {
   let run = installRuns.get(id);
   if (!run) {
@@ -200,7 +184,6 @@ async function runUpdate(id: ManagedToolId, force: boolean): Promise<ToolUpdateR
     });
     toolRunner().log(`[Tools] updated ${spec.name} ${state.managedVersion} → ${version}`);
     forgetLookup(id);
-    // Look again now, so the state a background update broadcasts names the copy in use.
     await resolveTool(id, { fresh: true }).catch(() => undefined);
     return { updated: true, version };
   } catch (err) {
@@ -216,16 +199,13 @@ async function runUpdate(id: ManagedToolId, force: boolean): Promise<ToolUpdateR
   }
 }
 
-/** Yobi's own copy only: installs a newer release once it is old enough. Without `force`, at most hourly. */
 export function checkManagedToolUpdate(id: ManagedToolId, options: { force?: boolean } = {}): Promise<ToolUpdateResult> {
   return lockOf(id).runExclusive(() => runUpdate(id, options.force === true));
 }
 
-/** Deletes Yobi's own copy and its record; a copy elsewhere on the computer is left alone. */
 export function removeManagedTool(id: ManagedToolId): Promise<ManagedToolState> {
   return lockOf(id).runExclusive(async () => {
     const exe = managedExecutable(id);
-    // A running copy cannot be deleted on Windows; renamed aside, the next prune gets it.
     const aside = path.join(toolRoot(id), `${REPLACED_PREFIX}${randomBytes(3).toString('hex')}-${path.basename(exe)}`);
     await renameWhenUnlocked(exe, aside).catch(() => undefined);
     await pruneLeftovers(id);
@@ -240,10 +220,6 @@ export function removeManagedTool(id: ManagedToolId): Promise<ManagedToolState> 
   });
 }
 
-/**
- * Uses a copy at `file` instead (`null` goes back to looking one up). The copy must start and be
- * new enough before anything is saved; Yobi never updates it.
- */
 export function setManagedToolCustomPath(id: ManagedToolId, file: string | null): Promise<ManagedToolState> {
   return lockOf(id).runExclusive(async () => {
     const spec = toolSpec(id);
@@ -278,7 +254,6 @@ const TICK_MS = 60 * 60_000;
 const DAILY_MS = 24 * 60 * 60_000;
 let timer: NodeJS.Timeout | null = null;
 
-/** Every tool Yobi downloaded is checked once a day. */
 export async function scheduledToolChecks(now = Date.now()): Promise<void> {
   for (const { id } of MANAGED_TOOL_ROWS) {
     const state = readToolState(id);

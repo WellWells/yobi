@@ -7,7 +7,6 @@ const MIN_PARAGRAPH_CHARS = 80;
 const MAX_PARAGRAPH_CHARS = 1_200;
 const ELLIPSIS = ' […] ';
 const SEGMENT_JOIN_MARGIN = 8;
-/** While another page still has a matching paragraph, no page packs more than this share of the budget. */
 export const MAX_PAGE_SHARE = 0.4;
 
 interface Segment {
@@ -16,15 +15,10 @@ interface Segment {
   text: string;
 }
 
-/** Case, spacing and punctuation do not make a different paragraph. */
 function paragraphKey(text: string): string {
   return text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 }
 
-/**
- * A paragraph already on a higher-ranked page (`docs` come best first) is not packed again: a
- * syndicated article, a mirror, a quoted post, the nav or cookie text two pages of a site share.
- */
 function withoutRepeats(segments: Segment[]): Segment[] {
   const firstPage = new Map<string, number>();
   return segments.filter((segment) => {
@@ -67,9 +61,6 @@ export function extractRelevant(docs: SourceDoc[], query: string, budget: Synthe
     usedBytes += bytes;
     usedCpb += cpb;
   };
-  // First the matching paragraphs with each page held to its share, so one long page cannot crowd
-  // out the rest; then whatever is left fills by score as before — the only page that matches is
-  // not capped, and the total is unchanged.
   for (const { segment, score } of ranked) if (score > 0) take(segment, true);
   for (const { segment } of ranked) take(segment, false);
 
@@ -94,11 +85,6 @@ export function extractRelevant(docs: SourceDoc[], query: string, budget: Synthe
 
 const WINDOW_GAP = '\n\n[…]\n\n';
 
-/**
- * A long page cut to what is about `query`: its best-scoring paragraphs, each with the paragraph
- * before and after it (the subject is often named there), in page order, within `maxChars`. A page
- * already short enough, or one where nothing scores, comes back whole.
- */
 export function relevantWindows(text: string, query: string, maxChars: number): string {
   if (text.length <= maxChars) return text;
   const paragraphs = splitParagraphs(text);

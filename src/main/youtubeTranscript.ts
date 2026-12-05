@@ -32,8 +32,6 @@ export function fetchYoutubeVideo(
   url: string,
   opts: { onLog?: (message: string) => void; show?: boolean } = {},
 ): Promise<YoutubeVideoResult> {
-  // Inside the module rather than at each call site: the retry's clearStorageData() is what
-  // makes two concurrent fetches destroy each other, and it is not visible from out there.
   return youtubeLane.runExclusive(() => fetchYoutubeVideoExclusive(url, opts));
 }
 
@@ -76,12 +74,8 @@ function fetchYoutubeVideoExclusive(
 
     win.webContents.setUserAgent(userAgentForUrl(watchUrl));
     muteWindow(win);
-    // Electron has no popup blocker: a window.open() from the page would show a real window.
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     if (!visible) {
-      // Mapped, not merely created: a never-shown window stalls rendering, and the watch page then
-      // never builds its description or transcript panel. Transparent before it is mapped, so it
-      // never flashes before parking.
       hideBeforeMapping(win);
       win.showInactive();
       parkWindowOffscreen(win);
@@ -151,7 +145,6 @@ function fetchYoutubeVideoExclusive(
     };
 
     const run = async (): Promise<void> => {
-      // Google's pass for this address, if a person answered its check (`youtubeClearance.ts`).
       await carryYoutubeClearance(session.fromPartition(YOUTUBE_PARTITION));
       win.loadURL(watchUrl).catch(() => {});
       const first = await attempt();
@@ -164,7 +157,6 @@ function fetchYoutubeVideoExclusive(
       } catch {}
       if (settled) return;
 
-      // The wipe took the pass with it.
       await carryYoutubeClearance(session.fromPartition(YOUTUBE_PARTITION));
       win.loadURL(watchUrl).catch(() => {});
       finish((await attempt()).result);
@@ -174,10 +166,6 @@ function fetchYoutubeVideoExclusive(
   });
 }
 
-/**
- * Whether a failed read is worth wiping the session and reading again: not when a playable
- * video simply has no caption tracks — that is the answer, and a second read only says it again.
- */
 export function worthRetrying(raw: string | null): boolean {
   try {
     const parsed = JSON.parse(raw ?? 'null') as { reason?: unknown; playable?: unknown } | null;
@@ -211,15 +199,6 @@ function safeDestroy(win: BrowserWindow): void {
   }
 }
 
-/**
- * The language the transcript panel is asked for in when the player names no spoken language with
- * a track. The panel opens the track YouTube picks for the request's own language
- * (`context.client.hl`, from the session's Accept-Language; neither the page's `hl=` nor `gl=`
- * changes it). The .srt (`pickCaptionTrack`) takes the spoken language's track, else the track the
- * video info picks as en-US: the panel is asked in the spoken language, else in this one. Set just
- * before the panel is opened: the page and the title already read keep the viewer's language; the
- * throwaway window reads nothing else afterwards.
- */
 export const TRANSCRIPT_TRACK_LANGUAGE = 'en';
 
 export const EXTRACTION_SCRIPT = `(async () => {
@@ -235,7 +214,6 @@ export const EXTRACTION_SCRIPT = `(async () => {
       && pr.captions.playerCaptionsTracklistRenderer
       && pr.captions.playerCaptionsTracklistRenderer.captionTracks;
     if (!Array.isArray(tracks) || tracks.length === 0) {
-      // A player refused (bot check, sign-in) has no tracks either: only a playable one is final.
       const playable = Boolean(pr && pr.playabilityStatus && pr.playabilityStatus.status === 'OK');
       return JSON.stringify({ title, transcript: '', reason: 'no_caption_tracks', playable });
     }
@@ -262,8 +240,6 @@ export const EXTRACTION_SCRIPT = `(async () => {
       return parts.join(' ').replace(/\\s+/g, ' ').trim();
     };
 
-    // The button is found by where it sits (the description's transcript section), never by its
-    // label: the label follows the viewer's language, and a list of translations misses the rest.
     const openTranscript = () => {
       ['#description #expand', 'ytd-text-inline-expander #expand', 'tp-yt-paper-button#expand', '#expand'].forEach((sel) => {
         const e = document.querySelector(sel);
@@ -278,8 +254,6 @@ export const EXTRACTION_SCRIPT = `(async () => {
 
     for (let i = 0; i < 24 && !count('ytd-watch-metadata'); i++) await sleep(500);
 
-    // Before the panel is asked for: its track follows the language of that request. Asked in the
-    // spoken language when the player names one with a track (as the .srt picks), else in English.
     try {
       const list = pr.captions.playerCaptionsTracklistRenderer;
       const audio = (list.audioTracks || [])[list.defaultAudioTrackIndex || 0];

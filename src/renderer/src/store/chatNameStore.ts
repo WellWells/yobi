@@ -1,10 +1,5 @@
 import { create } from 'zustand';
 
-/**
- * Chat names by id, from the last LINE chat list and Telegram group list read in this session
- * (memory only, never saved). A picker shows a saved chat by name while its list is read again,
- * and anything that must never print an id can ask here first.
- */
 interface ChatNameState {
   names: ReadonlyMap<string, string>;
   remember: (chats: ReadonlyArray<{ id: string; name: string }>) => void;

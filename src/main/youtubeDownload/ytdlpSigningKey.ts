@@ -1,7 +1,3 @@
-/**
- * yt-dlp's release signing key (Simon Sawicki, key id 57CF65933B5A7581), verbatim from `public.key`
- * in the yt-dlp repository. Every stable and nightly release signs its `SHA2-256SUMS` with it.
- */
 export const YTDLP_SIGNING_KEY = `-----BEGIN PGP PUBLIC KEY BLOCK-----
 
 mQINBGP78C4BEAD0rF9zjGPAt0thlt5C1ebzccAVX7Nb1v+eqQjk+WEZdTETVCg3

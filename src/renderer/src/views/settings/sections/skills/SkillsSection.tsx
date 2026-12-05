@@ -30,12 +30,10 @@ interface Props {
   sectionGap: number;
 }
 
-/** Official skill catalogs: one click opens the import preview of the whole repository. */
 const RECOMMENDED_SOURCES = [
   { labelKey: 'settings.skills.import.anthropic', url: 'https://github.com/anthropics/skills', Icon: ClaudeIcon },
   { labelKey: 'settings.skills.import.openai', url: 'https://github.com/openai/skills', Icon: OpenAiIcon },
 ] as const;
-/** A directory of community skills; it opens in the browser, and a skill's GitHub link pastes into "From a link". */
 const SKILLS_DIRECTORY_URL = 'https://skills.sh';
 
 const SkillRow: React.FC<{
@@ -105,10 +103,6 @@ const SkillRow: React.FC<{
   );
 };
 
-/**
- * Agent Skills: folders of instructions (SKILL.md) and scripts that `/agent` loads when a request
- * fits. The same format Claude, Gemini CLI and Codex read, so skills move between them both ways.
- */
 export const SkillsSection: React.FC<Props> = ({ t, showSection, sectionGap }) => {
   const { skills, setEnabled, remove } = useAgentSkills();
   const [importStart, setImportStart] = useState<SkillImportStart | null>(null);
@@ -133,7 +127,6 @@ export const SkillsSection: React.FC<Props> = ({ t, showSection, sectionGap }) =
     return result ? { kind: 'result', result } : null;
   });
   const fromAgents = () => pick(async () => ({ kind: 'result', result: await skillsApi.inspect({ kind: 'agents' }) }));
-  // A recommended catalog and a skill's newer version both open the same preview: nothing installs without it.
   const fromUrl = (url: string) => pick(async () => ({ kind: 'result', result: await skillsApi.inspect({ kind: 'url', url }) }));
   const [checking, setChecking] = useState(false);
   const checkUpdates = async (): Promise<void> => {

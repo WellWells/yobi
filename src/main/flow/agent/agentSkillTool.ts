@@ -8,56 +8,30 @@ import type { SkillFile } from '../../agentSkills/skillFiles';
 import { isSandboxScript } from '../../agentSkills/skillSandbox';
 import { parseScriptArgs, runSkillScript, splitRunLine } from './agentSkillScript';
 
-/*
- * Agent Skills in a run, the progressive disclosure the format is built for: the catalog names
- * each enabled skill and when to use it; `use_skill` loads one's instructions and file list, reads
- * its files, and runs its JavaScript in the sandbox ("run", agentSkillScript.ts); `shell` with
- * "skill" runs its other scripts with SKILL_DIR set, the user confirming (see agentCall.ts).
- */
-
 export const USE_SKILL_TOOL = 'use_skill';
 
 export const USE_SKILL_LINE = `- "${USE_SKILL_TOOL}": Load an installed skill (see SKILLS) before a task it covers, then follow its instructions. config keys: "skill" (its name; REQUIRED); "file" (once it is loaded: a path from the file list it returned); "page" (a later page of a long text); "run" (a .mjs or .js script of the skill to run now) with "args" (its arguments, as on a command line) and "stdin" (optional input) → returns: the instructions and the skill's file list, that file, or what the script printed.`;
 
-/** One page of a skill's text: a browser provider's delta observation holds 24,000. */
 export const SKILL_PAGE_CHARS = 12_000;
 const LISTED_FILES_MAX = 60;
 const DESCRIPTION_FLOOR = 60;
-/** The section on a capped page: what a browser provider can spare from the connectors' room. */
 export const SKILLS_CATALOG_BUDGET = 3_000;
 export const SKILLS_CATALOG_BUDGET_BYOK = 8_000;
 
 const SKILLS_HEADING = `SKILLS (instructions the user installed for kinds of task; when the request fits one, call "${USE_SKILL_TOOL}" with its name before anything else and follow it):`;
 
-/** The run's skills: what was offered, and which were loaded (the last is SKILL_DIR's default). */
 export interface SkillRunState {
   entries: readonly AgentSkillEntry[];
   loaded: string[];
-  /** Whether this run may call `shell`: decides how the instructions say to run a script. */
   shell: boolean;
-  /** A folder for a skill that is not installed: the draft a test run loads. */
   dirOf?: (name: string) => string | null;
-  /**
-   * Tools this run can call that the catalog leaves out because a skill names them (`movie_info`),
-   * by name, with their full line. A skill whose instructions name one gets that line with them.
-   */
   namedTools?: Readonly<Record<string, string>>;
-  /**
-   * Programs a connector of this run runs, by name, with the line that says how. A skill written for
-   * a terminal ("officecli create …") gets it on every page that names the program.
-   */
   programRoutes?: Readonly<Record<string, string>>;
-  /**
-   * The answer goes to a chat app on a phone (a bot's chat): a narrow screen where a table becomes
-   * a block of lines per row. Said with a skill's instructions, so one that has a compact form uses it.
-   */
   phoneChat?: boolean;
 }
 
-/** What a skill is told about the screen its answer lands on. */
 export const PHONE_CHAT_SURFACE = 'ANSWER SURFACE: a chat app on a phone (narrow screen, tables do not render). Where these instructions give a form for a chat app, use that form; otherwise prefer short lines over tables.';
 
-/** The route lines for the programs a page of instructions names. */
 export function programRouteLines(text: string, routes: Readonly<Record<string, string>> | undefined): string[] {
   if (!routes) return [];
   const lines = Object.entries(routes)
@@ -66,11 +40,6 @@ export function programRouteLines(text: string, routes: Readonly<Record<string, 
   return lines.length ? ['', ...lines] : [];
 }
 
-/**
- * The lines of the uncatalogued tools the instructions name in backticks. Without them the model
- * reads "call `movie_info`" next to a catalog that lacks it, takes it as not offered and goes to
- * research instead.
- */
 function namedToolLines(body: string, tools: Readonly<Record<string, string>> | undefined): string[] {
   if (!tools) return [];
   const lines = Object.entries(tools).filter(([name]) => body.includes(`\`${name}\``)).map(([, line]) => line);
@@ -82,7 +51,6 @@ function skillDir(run: SkillRunState, name: string): Promise<string | null> {
   return draft ? Promise.resolve(draft) : installedSkillDir(name);
 }
 
-/** Whether the user's words name the skill: `$name`, `/name`, or the name as a whole word. */
 function named(goal: string, name: string): boolean {
   const escaped = name.replace(/[-]/g, '\\-');
   return new RegExp(`(^|[^a-z0-9-])[$/]?${escaped}($|[^a-z0-9-])`, 'i').test(goal);
@@ -92,10 +60,6 @@ function clip(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, Math.max(0, max - 1)).trimEnd()}…`;
 }
 
-/**
- * The skills a run is offered, in the order listed. A skill the user's words name goes first — a
- * hint, never a filter — and one marked `disable-model-invocation` is offered only then.
- */
 export function offeredSkills(entries: readonly AgentSkillEntry[], goal: string): AgentSkillEntry[] {
   return entries
     .filter((entry) => entry.modelInvocable || named(goal, entry.name))
@@ -104,11 +68,6 @@ export function offeredSkills(entries: readonly AgentSkillEntry[], goal: string)
     .map(({ entry }) => entry);
 }
 
-/**
- * The SKILLS section, or '' when nothing is offered (the prompt is then unchanged). Descriptions
- * share the budget evenly; whatever still does not fit is listed by name only, so every offered
- * skill stays reachable through `use_skill`.
- */
 export function renderSkillCatalog(listed: readonly AgentSkillEntry[], budget: number): string {
   if (listed.length === 0) return '';
   const room = budget - SKILLS_HEADING.length - 1;
@@ -132,12 +91,6 @@ export function renderSkillCatalog(listed: readonly AgentSkillEntry[], budget: n
   return [SKILLS_HEADING, ...lines].join('\n');
 }
 
-/** A name as the model wrote it, matched to an offered skill: exactly, then ignoring case, `$`/`/` and spacing. */
-/**
- * The skills a resumed run had already loaded, in the order `runUseSkill` keeps (the last is
- * SKILL_DIR's default). Without them a run resumed after a question forgot its skill: research
- * answered for it, and a shell call without "skill" lost SKILL_DIR.
- */
 export function skillsLoadedBefore(
   entries: readonly AgentSkillEntry[],
   records: readonly { tool: string; config: Record<string, string>; status: 'ok' | 'error' }[],
@@ -179,7 +132,6 @@ function sizeLabel(bytes: number): string {
 
 const OTHER_SCRIPT = /\.(py|ts|sh|bash|ps1|bat|cmd)$/i;
 
-/** How the loaded skill's scripts run in this run: JavaScript here and now, the rest through `shell`. */
 function scriptHowTo(name: string, files: readonly SkillFile[], shell: boolean): string[] {
   const lines: string[] = [];
   if (files.some((file) => isSandboxScript(file.rel))) {
@@ -200,9 +152,7 @@ function scriptHowTo(name: string, files: readonly SkillFile[], shell: boolean):
   return lines;
 }
 
-/** A path the model wrote, matched to a file of the skill: exactly, then ignoring case (skills say REFERENCE.md for reference.md). */
 function findFile(files: readonly SkillFile[], raw: string): SkillFile | null {
-  // The model may copy the folder variable in any shell's spelling: SKILL_DIR/, %SKILL_DIR%/, $env:SKILL_DIR/, ${CLAUDE_SKILL_DIR}/.
   const rel = raw.trim().replace(/\\/g, '/').replace(/^(\.\/|%?SKILL_DIR%?\/|\$(env:)?\{?\w*SKILL_DIR\}?\/)+/i, '').replace(/^\/+/, '');
   if (!rel || rel.split('/').includes('..')) return null;
   return files.find((file) => file.rel === rel) ?? files.find((file) => file.rel.toLowerCase() === rel.toLowerCase()) ?? null;
@@ -259,7 +209,6 @@ export async function runUseSkill(config: Record<string, string>, run: SkillRunS
   const wantedFile = (config.file ?? '').trim();
   const asksForFile = wantedFile !== '' && !/^SKILL\.md$/i.test(wantedFile.replace(/^\.\//, ''));
   const file = asksForFile ? findFile(files, wantedFile) : null;
-  // A file guessed before the skill was ever read gets the instructions and the real file list, not a refusal: saves a turn.
   const missedFile = asksForFile && !file && !wasLoaded;
   if (asksForFile && !file && wasLoaded) {
     const listing = files.map((f) => f.rel).filter((rel) => rel !== SKILL_FILE);
@@ -298,7 +247,6 @@ export async function runUseSkill(config: Record<string, string>, run: SkillRunS
   };
 }
 
-/** The folder SKILL_DIR points at for a shell call: the named skill, else the one loaded last; null when neither. */
 export async function skillDirForShell(run: SkillRunState | undefined, raw: string | undefined): Promise<{ name: string; dir: string } | { error: string } | null> {
   const wanted = (raw ?? '').trim();
   if (!run) return wanted ? { error: `no skills are installed, so "skill": "${wanted}" cannot be used.` } : null;

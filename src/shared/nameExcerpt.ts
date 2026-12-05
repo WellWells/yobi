@@ -5,13 +5,11 @@ import { markdownProse } from './markdownTitle';
 const OMITTED = '\n[…]\n';
 const MAX_BLOCKS = 9;
 
-/** Ordered positions covering both ends and the interior without favouring the opening. */
 export function samplePositions(length: number, count: number): number[] {
   const size = Math.min(length, count);
   return Array.from({ length: size }, (_, i) => size === 1 ? 0 : Math.round(i * (length - 1) / (size - 1)));
 }
 
-/** Long passages retain beginning, middle and end; omissions are explicit and Unicode-safe. */
 export function sampleText(text: string, budget: number): string {
   const chars = Array.from(text.trim());
   if (chars.length <= budget) return chars.join('');
@@ -22,7 +20,6 @@ export function sampleText(text: string, budget: number): string {
     .join(OMITTED);
 }
 
-/** Content blocks without headings or hidden comments; code remains useful naming evidence. */
 function contentBlocks(markdown: string): string[] {
   const blocks: string[] = [];
   let lines: string[] = [];
@@ -52,7 +49,6 @@ function contentBlocks(markdown: string): string[] {
   return [...new Set(blocks)];
 }
 
-/** A fixed budget shared across content blocks, regardless of the number of Markdown headings. */
 export function nameExcerpt(markdown: string, budget: number): string {
   if (budget <= 0) return '';
   const blocks = contentBlocks(markdown);

@@ -45,7 +45,6 @@ function optionalString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
 }
 
-/** A list of names, or one name the model wrote as a plain string. */
 function names(value: unknown): string[] {
   const list = Array.isArray(value) ? value : typeof value === 'string' ? value.split(/[,，、/]/) : [];
   return list.filter((item): item is string => typeof item === 'string' && item.trim() !== '').map((item) => item.trim()).slice(0, ALIASES_MAX);
@@ -71,11 +70,8 @@ function songView(song: LyricsSong): Record<string, unknown> {
 }
 
 const NOTE_ONE = 'Confirmed. The words are shown directly in the chat. Give only the song and artist.';
-/** LRCLIB does not rank by popularity: a bare "Hello" answers tribute acts, never Adele. */
 const NOTE_TITLE_ONLY = 'Found by the title alone, and LRCLIB does not rank by popularity, so the famous one may be missing: unless the user already named the artist, list what was found and ask them which artist they mean.';
-/** Told only "Confirmed", a model can say the singer could not be confirmed. */
 const NOTE_RESPELLED = 'Confirmed: the artist name was misspelled. Give its corrected spelling briefly.';
-/** A misspelled request ("heven" by "jeni") passed as written can match another band's "Heven". */
 const RETRY_SPELLING = 'If the title or artist may be misspelled or not the official name (heven → Heaven, jeni → JENNIE), call lyrics_find again with the official spelling before answering.';
 const NOTE_OTHER = `No song with this title by that artist. ${RETRY_SPELLING} Otherwise the same title by other artists is listed: if one is plainly the artist the user meant under another name, give that song and say so; else ask the user which one they meant.`;
 const NOTE_NONE = `No song matched. ${RETRY_SPELLING} Otherwise ask the user, offering the near titles if one fits.`;
@@ -89,7 +85,6 @@ async function dispatch(find: FindLyrics, name: string, args: Record<string, unk
   if (!command && 'query' in args && !optionalString(args.title) && !optionalString(args.youtube_url)) {
     return { message: t(getLangCache(), 'lyrics.needTitle'), note: 'Extract the song title and artist from the request and retry with those fields. Ask for the title only if missing.' };
   }
-  // Models also write one `aliases` list for both: it is matched as either.
   const either = names(args.aliases);
   const url = optionalString(args.youtube_url) ?? (/^https?:\/\//i.test(optionalString(args.title) ?? '') ? optionalString(args.title) : undefined);
   const input: LyricsRequest = command ?? {
@@ -116,8 +111,6 @@ async function dispatch(find: FindLyrics, name: string, args: Record<string, unk
   if (instrumental) return { matches: found?.matches.map(songView), instrumental: true, note: 'This recording is instrumental.' };
   if (!found) return { matches: [], note: unavailable ? 'The lyrics catalogue could not be reached.' : 'No lyrics or subtitles could be retrieved for this request.' };
   if (found.matches.length > 0) {
-    // With the artist given, more than one is that artist's names or versions (a Latin and a native spelling), not a
-    // choice; without it, even one is only a guess.
     const note = !query.artist ? NOTE_TITLE_ONLY : 'Song found, but no lyrics could be retrieved. Give the source link.';
     return { matches: found.matches.map(songView), note };
   }

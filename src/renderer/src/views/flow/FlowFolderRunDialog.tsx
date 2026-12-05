@@ -13,17 +13,11 @@ import { planFlowBatch } from '../../../../shared/flowFolderRun';
 import type { FlowFolder } from '../../../../shared/flowFolders';
 
 interface FlowFolderRunDialogProps {
-  /** The category asked to run; null = closed. */
   folder: FlowFolder | null;
   t: (key: string) => string;
   onClose: () => void;
 }
 
-/**
- * Before 「全部執行」: what will run, in what order, and what is left out and why — the flows
- * send messages and spend the user's quota, so a click on a category never starts them unseen.
- * Judged on the saved flows (what main runs) by the same `planFlowBatch` main uses.
- */
 export const FlowFolderRunDialog: React.FC<FlowFolderRunDialogProps> = ({ folder, t, onClose }) => {
   const saved = useSavedFlows();
   const runningFlowIds = useFlowStore((s) => s.runningFlowIds);
@@ -64,7 +58,7 @@ export const FlowFolderRunDialog: React.FC<FlowFolderRunDialogProps> = ({ folder
             <Text fz="var(--font-size-sm)" c="var(--text-muted)">
               {fillTemplate(t('flow.folder.run.detail'), { count: String(count) })}
             </Text>
-            {/* The order is the point: numbered in the text (a Mantine flex list drops the markers). */}
+            {}
             <Stack gap={4}>
               {plan.run.map((flowId, index) => (
                 <Group key={flowId} gap={8} wrap="nowrap">

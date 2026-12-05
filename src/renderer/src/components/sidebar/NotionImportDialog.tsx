@@ -12,13 +12,11 @@ import { AppModal } from '../AppModal';
 import { AppTextInput } from '../AppTextInput';
 import { GroupHeader } from '../GroupHeader';
 
-/** Waits this long after the last keystroke before asking Notion. */
 const SEARCH_DEBOUNCE_MS = 300;
 
 interface NotionImportDialogProps {
   open: boolean;
   onClose: () => void;
-  /** The imported (or already kept) document, to open. */
   onImported: (path: string) => void;
   t: (key: string) => string;
 }
@@ -28,24 +26,17 @@ type Phase =
   | { kind: 'notConnected' }
   | { kind: 'ready' };
 
-/** What the picker lists before anything is typed. */
 interface Browse {
   favorites: NotionSearchHit[];
   recent: NotionSearchHit[];
   next: string | null;
 }
 
-/** `more` added to `recent`, without a page the list already shows. */
 function appendRecent(browse: Browse, more: NotionSearchHit[], next: string | null): Browse {
   const shown = new Set([...browse.favorites, ...browse.recent].map((hit) => hit.page));
   return { ...browse, recent: [...browse.recent, ...more.filter((hit) => !shown.has(hit.page))], next };
 }
 
-/**
- * Picks a Notion page to keep in Yobi: the user's favorites and recently viewed pages are listed
- * as soon as it opens; words search, a pasted link reads that page. Reads go through the user's own
- * Notion connector; nothing is written to Notion here.
- */
 export const NotionImportDialog: React.FC<NotionImportDialogProps> = ({ open, onClose, onImported, t }) => {
   const [phase, setPhase] = useState<Phase>({ kind: 'checking' });
   const [query, setQuery] = useState('');
@@ -57,7 +48,6 @@ export const NotionImportDialog: React.FC<NotionImportDialogProps> = ({ open, on
   const [loadingMore, setLoadingMore] = useState(false);
   const [importing, setImporting] = useState<string | null>(null);
   const sequence = useRef(0);
-  /** Bumped on every open, so a list asked for by an earlier opening is dropped. */
   const opening = useRef(0);
 
   useEffect(() => {

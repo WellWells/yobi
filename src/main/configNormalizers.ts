@@ -1,4 +1,5 @@
 import { normalizeKnowledgeBases } from '../shared/knowledgeBase';
+import { normalizeLineAccounts } from '../shared/lineAccountsConfig';
 import { DEFAULT_CAPTURE_WIDTH,DEFAULT_SHARE_INSTANCE, MAX_CAPTURE_WIDTH, MIN_CAPTURE_WIDTH, SHARE_EXPIRE_VALUES, clampCaptureMargin, clampCardOpacity, defaultQuickExportHotkey, normalizeShareExpireList } from '../shared/types';
 import type { BotBuiltinCommand, BotBuiltinCommands, BotByokCommands, BotLlmDirectConfig, BotProviderCommand, ByokGroup, ByokProviderType, CaptureFormat, CaptureSettings, QuickExportFormat, QuickExportSettings, HiddenSources, LinePairedUser, LinePairingState, McpServerConfig, NotifyEventPrefs, PendingPairingCode, Provider, PromptLength, PromptPreferences, PromptTone, ShareExpire, ShareExpireCache, ShareSettings, SocketBotPlatform, TelegramChannel, TelegramChatKind, TelegramPairedUser, TelegramPairingState } from '../shared/types';
 import {
@@ -45,7 +46,6 @@ import {
 } from '../shared/capturePalettes';
 import { defaultStored } from './configTypes';
 import { LEGACY_MAIL_ACCOUNT_ID } from './mail/mailIds';
-// The module itself, not the façade: the façade reads config, which imports this file.
 import { normalizeBotPermissions } from './botPermissions/normalize';
 import { normalizeBlockedUsers, normalizeDefaultGrantList, normalizeGroupPermissions } from '../shared/botPermissions';
 import { normalizeInstanceUrl } from './share/privatebin';
@@ -58,11 +58,6 @@ import type { ShortcutOverride } from '../shared/shortcuts';
 
 type LegacyTelegramConfig = TelegramConfig & { providerCommands?: unknown };
 
-/**
- * The region hotkey for a config written before it existed (1.9, an old backup): its default,
- * unless the ask or quick-export hotkey already holds that combo — the three never share one, so
- * the slot then starts empty (off).
- */
 export function regionHotkeyForOlderConfig(hotkey: string, quickExportHotkey: string): string {
   const fallback = defaultStored.regionHotkey;
   const isMac = process.platform === 'darwin';
@@ -88,9 +83,6 @@ export function normalizeConfig(raw: unknown): Config {
     byokGroupIds: obj.hiddenByokGroupIds,
   });
   const legacyAgentTarget = legacyAgentCommandTarget(obj.builtinCommands);
-  // Written by versions that still had Duck.ai; dropped so it does not ride along forever.
-  // `hotkeyEnabled` is the switch the ask hotkey had before an empty combo became the only "off":
-  // a switched-off hotkey becomes an empty one, and the flag is dropped from the saved shape.
   const {
     hiddenDuckaiModelIds: _legacyDuckaiIds,
     hotkeyEnabled: legacyHotkeyEnabled,
@@ -164,6 +156,7 @@ export function normalizeConfig(raw: unknown): Config {
     discord: normalizeDiscord(obj.discord),
     slack: normalizeSlack(obj.slack),
     lineSelf: normalizeLineSelf(obj.lineSelf),
+    lineAccounts: normalizeLineAccounts(obj.lineAccounts),
     mailAccounts,
     mailDefaultId: mailAccounts.some((account) => account.id === obj.mailDefaultId) ? String(obj.mailDefaultId) : '',
     byokInstances: normalizeByokInstances(obj.byokInstances),
@@ -215,7 +208,6 @@ export function normalizePerplexityModelChoice(raw: unknown): PerplexityModelCho
   return { modelId: cleanText(obj.modelId) };
 }
 
-/** A cache, so anything malformed is simply dropped: the next signed-in read fills it again. */
 export function normalizePerplexityModelCatalog(raw: unknown): PerplexityModelCatalog | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Partial<PerplexityModelCatalog>;
@@ -236,7 +228,6 @@ function cleanText(raw: unknown): string {
   return typeof raw === 'string' ? raw.replace(/\s+/g, ' ').trim() : '';
 }
 
-/** A cache, so anything malformed is simply dropped: the next Gemini send reads the page again. */
 export function normalizeGeminiModelCatalog(raw: unknown): GeminiModelCatalog | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Partial<GeminiModelCatalog>;
@@ -247,7 +238,6 @@ export function normalizeGeminiModelCatalog(raw: unknown): GeminiModelCatalog | 
     const label = cleanText((entry as Partial<GeminiModelInfo> | null)?.label);
     if (!id || !label || seen.has(id) || isGeminiUpsellModeId(id)) continue;
     seen.add(id);
-    // A list saved before the page moved the model name to the second line reads right at once.
     models.push(withModelNameFirst({ id, label, sublabel: cleanText((entry as Partial<GeminiModelInfo>).sublabel) }));
   }
   if (models.length === 0) return null;
@@ -260,7 +250,6 @@ export function normalizeGeminiModelCatalog(raw: unknown): GeminiModelCatalog | 
   };
 }
 
-/** Claude's and ChatGPT's choices share one shape: a model, its effort, and a thinking switch. */
 function normalizeEffortModelChoice(raw: unknown): ClaudeModelChoice & ChatgptModelChoice {
   const obj = (raw && typeof raw === 'object') ? (raw as Partial<ClaudeModelChoice>) : {};
   return {
@@ -274,7 +263,6 @@ export function normalizeClaudeModelChoice(raw: unknown): ClaudeModelChoice {
   return normalizeEffortModelChoice(raw);
 }
 
-/** An `{ id, label, sublabel }` row of a provider's picker (Claude's and ChatGPT's share the shape). */
 function normalizePickerOption(raw: unknown): ClaudeOptionInfo | null {
   const entry = (raw && typeof raw === 'object') ? (raw as Partial<ClaudeOptionInfo>) : {};
   const id = cleanText(entry.id);
@@ -295,7 +283,6 @@ function normalizeClaudeModelOptions(raw: unknown): ClaudeModelOptions | null {
   };
 }
 
-/** A cache, like Gemini's: anything malformed is dropped and the next Claude send reads the page again. */
 export function normalizeClaudeModelCatalog(raw: unknown): ClaudeModelCatalog | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Partial<ClaudeModelCatalog>;
@@ -318,7 +305,6 @@ export function normalizeChatgptModelChoice(raw: unknown): ChatgptModelChoice {
   return normalizeEffortModelChoice(raw);
 }
 
-/** A cache, like Claude's: anything malformed is dropped and the next ChatGPT send reads the page again. */
 export function normalizeChatgptModelCatalog(raw: unknown): ChatgptModelCatalog | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Partial<ChatgptModelCatalog>;
@@ -372,10 +358,6 @@ function resolveStoredProviderType(rawType: unknown, baseUrl: string): ByokProvi
   return known;
 }
 
-/**
- * The `concurrency` field to store: only a valid count that differs from the preset's default, so
- * a key the user never touched follows the default.
- */
 export function storedByokConcurrency(raw: unknown, type: ByokProviderType): { concurrency?: number } {
   const count = clampByokConcurrency(raw);
   return count === null || count === defaultByokConcurrency(type) ? {} : { concurrency: count };
@@ -417,8 +399,6 @@ export function normalizeMcpServers(raw: unknown): McpServerConfig[] {
     if (!id || !url || seen.has(id) || !/^https:\/\//i.test(url)) continue;
     seen.add(id);
     const headerName = typeof entry.headerName === 'string' && entry.headerName.trim() ? entry.headerName.trim() : undefined;
-    // Repaired rather than dropped: a stored command that no longer parses would otherwise take
-    // the user's slash command with it, silently, at the next launch.
     const commandName = slugifyCommandName(typeof entry.commandName === 'string' ? entry.commandName : '');
     servers.push({
       id,
@@ -496,7 +476,6 @@ export function normalizeLine(raw: unknown, legacyAgentTarget = ''): LineConfig 
   };
 }
 
-/** What every socket platform keeps (`SocketBotConfig`), read from an untrusted object. */
 function normalizeSocketBot(platform: SocketBotPlatform, obj: Partial<SocketBotConfig>): SocketBotConfig {
   const pairing = deserializeLinePairingState(obj.pairing);
   const { permissions, permissionsVersion } = normalizeBotPermissions({
@@ -536,10 +515,6 @@ export function normalizeLineSelf(raw: unknown): LineSelfConfig {
   return normalizeSocketBot('lineSelf', obj);
 }
 
-/**
- * The bot's default model. A legacy config with `enabled: false` and no model of its own takes
- * the model of the legacy bot `/agent` command (`legacyAgentTarget`).
- */
 export function normalizeLlmDirect(raw: unknown, legacyAgentTarget = ''): BotLlmDirectConfig {
   const obj = (raw && typeof raw === 'object') ? (raw as Partial<BotLlmDirectConfig> & { enabled?: unknown }) : {};
   const own = normalizeStoredTarget(obj.targetUrl);
@@ -547,14 +522,12 @@ export function normalizeLlmDirect(raw: unknown, legacyAgentTarget = ''): BotLlm
   return { targetUrl: normalizeStoredTarget(legacyAgentTarget) };
 }
 
-/** The model of the legacy bot `/agent` command, read once to carry it over. */
 function legacyAgentCommandTarget(raw: unknown): string {
   const obj = (raw && typeof raw === 'object') ? (raw as Record<string, unknown>) : {};
   const agent = (obj.agent && typeof obj.agent === 'object') ? (obj.agent as Partial<BotBuiltinCommand>) : {};
   return typeof agent.targetUrl === 'string' ? agent.targetUrl : '';
 }
 
-/** Empty stays empty ("follow the default"); anything else is migrated off removed providers. */
 function normalizeStoredTarget(raw: unknown): string {
   const trimmed = typeof raw === 'string' ? raw.trim() : '';
   return trimmed ? migrateRemovedTargetUrl(canonicalProviderUrl(trimmed)) : '';
@@ -568,7 +541,6 @@ function deserializeLinePairingState(raw: unknown): LinePairingState {
   };
 }
 
-/** Telegram and LINE pending codes share one shape; an expired or incomplete code is dropped. */
 function normalizePendingCodes(raw: unknown): PendingPairingCode[] {
   if (!Array.isArray(raw)) return [];
   const now = Date.now();
@@ -619,11 +591,6 @@ const MAIL_ACCOUNT_ID = /^[a-z0-9]{1,16}$/;
 
 export { LEGACY_MAIL_ACCOUNT_ID };
 
-/**
- * An older store held one account as `smtp` (+ `imap`). Moves it, ciphertext and all,
- * into `mailAccounts` as the default account and drops the old fields; null when there is nothing
- * to change. An empty legacy object (every older config has one) is simply dropped.
- */
 export function migrateLegacyMailAccount(stored: StoredConfig): StoredConfig | null {
   if (stored.smtp === undefined && stored.imap === undefined) return null;
   const { smtp: legacy, imap: legacyImap, ...rest } = stored;
@@ -652,19 +619,12 @@ interface MailSignIn {
   imap: { host: string };
 }
 
-/**
- * Whether two mailbox entries sign in to the same servers as the same person in the same way. A
- * saved secret may only ever be carried over between entries that do: matching ids alone is not
- * enough, because every upgraded install calls its one account `main`, so a restored backup's
- * `main` can be someone else; and a Microsoft refresh token must never be sent as a password.
- */
 export function sameMailSignIn(a: MailSignIn, b: MailSignIn): boolean {
   const same = (x: string, y: string) => x.trim().toLowerCase() === y.trim().toLowerCase();
   return same(a.address, b.address) && same(a.smtp.host, b.smtp.host) && same(a.imap.host, b.imap.host)
     && (a.auth ?? 'password') === (b.auth ?? 'password');
 }
 
-/** One entry per address (the first wins), each with a short id that message ids start with. */
 export function normalizeMailAccounts(raw: unknown): MailAccountConfig[] {
   if (!Array.isArray(raw)) return [];
   const ids = new Set<string>();
@@ -727,12 +687,6 @@ export function normalizeCaptureSettings(raw: unknown): CaptureSettings {
   };
 }
 
-/**
- * Anything that is not four finite numbers plus a flag is dropped: the value goes straight to
- * `setBounds()`, and a hand-edited or half-written config.json must not be able to put the
- * window somewhere it cannot be reached. Position is still range-checked against the actual
- * displays at restore time (`windowBounds.ts`) — a monitor can disappear between runs.
- */
 export function normalizeWindowBounds(raw: unknown): WindowBounds | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Partial<WindowBounds>;
@@ -778,8 +732,6 @@ export function normalizeShortcuts(raw: unknown): Record<string, ShortcutOverrid
   for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
     if (!known.has(id)) continue;
     if (!value || typeof value !== 'object') continue;
-    // `off: true` is the switch older versions stored beside the combo; an empty combo is the
-    // only "off" now, so a switched-off shortcut loads as an empty one whatever combo it kept.
     const entry = value as { combo?: unknown; off?: unknown };
     if (entry.off === true) out[id] = { combo: '' };
     else if (typeof entry.combo === 'string') out[id] = { combo: canonicalise(entry.combo) };
@@ -788,7 +740,6 @@ export function normalizeShortcuts(raw: unknown): Record<string, ShortcutOverrid
 }
 
 export function normalizeQuickExport(raw: unknown): QuickExportSettings {
-  // `enabled: false` is the switch older versions stored beside the combo: it loads as an empty combo.
   const obj = (raw && typeof raw === 'object') ? (raw as Partial<QuickExportSettings> & { enabled?: unknown }) : null;
   const validFormats: QuickExportFormat[] = ['png', 'webp', 'pdf', 'text'];
   const storedHotkey = typeof obj?.hotkey === 'string'
@@ -831,7 +782,6 @@ export function deserializePairingConfig(raw: unknown, legacyAgentTarget = ''): 
   };
 }
 
-/** my.telegram.org's api_id: a positive integer; anything else is "not set" (0). */
 export function normalizeTelegramApiId(raw: unknown): number {
   const value = typeof raw === 'string' && /^\s*\d+\s*$/.test(raw) ? Number(raw) : raw;
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : 0;

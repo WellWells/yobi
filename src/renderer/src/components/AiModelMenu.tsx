@@ -12,33 +12,19 @@ function stopEvent(event: React.SyntheticEvent): void {
 }
 
 interface AiModelMenuProps {
-  /** The menu's first line: what the picked model will do ("Name with"). */
   menuLabel: string;
-  /** A model was picked: run the request with it. */
   onPick: (providerUrl: string) => void;
   disabled?: boolean;
   position?: FloatingPosition;
   zIndex?: number;
-  /** The menu closed, picked or not: a rename box takes its focus back. */
   onClose?: () => void;
-  /** The target; it must take a ref (an ActionIcon, a SectionActionButton). */
   children: React.ReactElement;
 }
 
-/**
- * Which model does a one-off job (naming a conversation, flow or category): opens on hover or click,
- * and picking a model is what starts the job, so the model used is never a guess. The list is the
- * chat model menu's own; the tick is the quick-action model that writing tools and translation
- * share, which main remembers from every pick. The sub-menus render inside this dropdown, so a
- * box that saves on blur sees focus in them as focus in the menu.
- */
 export const AiModelMenu: React.FC<AiModelMenuProps> = ({
   menuLabel, onPick, disabled = false, position = 'bottom-end', zIndex = Z_POPOVER, onClose, children,
 }) => {
   const [opened, setOpened] = useState(false);
-  // Hovered open, the menu leaves focus where it is: the user may be typing in the box beside it,
-  // and Mantine's focus trap would send those keys to the menu's type-ahead (Enter there picks a
-  // model). Clicked or pressed open, it takes focus so the keyboard can walk the models.
   const [clicked, setClicked] = useState(false);
   const [modelUrl, setModelUrl] = useState('');
   const target = React.cloneElement(children as React.ReactElement<{ onClick?: (event: React.MouseEvent) => void }>, {
@@ -88,9 +74,6 @@ export const AiModelMenu: React.FC<AiModelMenuProps> = ({
       <Menu.Target>{target}</Menu.Target>
       <Menu.Dropdown
         {...{ [AI_MODEL_MENU_ATTR]: '' }}
-        // The dropdown is portalled, but React still bubbles its events to whatever holds the
-        // button — a sidebar row opens, selects or starts a drag on them, a dialog closes on
-        // Escape. They are the menu's alone.
         onKeyDown={stopEvent}
         onClick={stopEvent}
         onMouseDown={stopEvent}

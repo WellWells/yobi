@@ -11,15 +11,6 @@ import { MtprotoUploadError } from './errors';
 import { createPlatform, createTransport, YobiCryptoProvider } from './platform';
 import type { MtprotoClient, MtprotoCredentials } from './uploader';
 
-/*
- * The one module that talks to mtcute. Loaded on the first big upload (a dynamic import), so the
- * MTProto library is never parsed on an ordinary start.
- *
- * Bot API chat ids are mtcute's "marked" ids, so they go to resolvePeer as numbers. A chat it
- * cannot resolve falls back to the bot itself (`inputPeerSelf`): the file_id belongs to the bot
- * either way.
- */
-
 function buildMedia(stream: ReadStream, file: LargeUploadFile): InputMediaLike {
   const fileName = basename(file.path);
   switch (file.kind) {
@@ -70,7 +61,6 @@ export async function openMtcuteClient(
     crypto: new YobiCryptoProvider(),
     transport: createTransport(),
     platform: createPlatform(log),
-    // Yobi's Bot API polling owns the bot's updates; this session must never take them.
     disableUpdates: true,
     updates: false,
     initConnectionOptions: { appVersion: 'Yobi' },
@@ -87,8 +77,6 @@ export async function openMtcuteClient(
       const peer = await resolveUploadPeer(client, chatId);
       const stream = createReadStream(file.path);
       try {
-        // `abortSignal` is not in uploadMedia's declared params, but it hands its params to the
-        // file upload, which stops sending parts once the signal fires.
         const params: Parameters<typeof uploadMedia>[2] & { abortSignal?: AbortSignal } = { peer, abortSignal: signal };
         const media = await untilAborted(uploadMedia(client, buildMedia(stream, file), params), signal);
         signal?.throwIfAborted();

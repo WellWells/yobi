@@ -1,20 +1,12 @@
 import type { TelegramReplyTarget } from '../../shared/types';
 import type { TelegramMessagingContext } from './messaging';
 
-/**
- * One status message rewritten as a run moves along. Telegram rate-limits edits (and rejects an
- * edit that changes nothing), so lines arriving faster than `intervalMs` collapse into the latest
- * one, and edits go out one at a time in order.
- */
 export interface ProgressMessage {
   push: (text: string) => void;
-  /** Stops further edits; resolves once the last one has gone out, so a final edit lands after it. */
   close: () => Promise<void>;
 }
 
-/** Telegram's own words when an edit would leave the message as it is: the text is already shown. */
 const NOT_MODIFIED = /message is not modified/i;
-/** The longest wait a 429's `retry_after` is honoured for; past it the next line simply waits its turn. */
 const MAX_RETRY_AFTER_MS = 60_000;
 
 interface TelegramApiFailure {
@@ -28,7 +20,6 @@ function failureOf(err: unknown): TelegramApiFailure {
 }
 
 export interface ProgressMessageOptions {
-  /** Told once per kind of failure (an edit refused, rate-limited…), never with the text. */
   onLog?: (message: string) => void;
 }
 
@@ -38,9 +29,7 @@ export function createProgressMessage(
   now: () => number = Date.now,
   options: ProgressMessageOptions = {},
 ): ProgressMessage {
-  /** What the message is known to say: set only once an edit went through (or changed nothing). */
   let shown = '';
-  /** The edit on its way. */
   let sending: string | null = null;
   let pending: string | null = null;
   let lastAt = -Infinity;
@@ -71,7 +60,6 @@ export function createProgressMessage(
     if (failure.error_code === 429) {
       const retryMs = Math.min(MAX_RETRY_AFTER_MS, Math.max(0, (failure.parameters?.retry_after ?? 0) * 1000));
       logOnce('429', `[telegram] status edit rate-limited — waiting ${Math.round(retryMs / 1000)} s`);
-      // The next edit waits out Telegram's own pause; this line goes again unless a newer one came.
       lastAt = Math.max(lastAt, now() + retryMs - intervalMs);
       pending ??= text;
       return;
@@ -114,10 +102,6 @@ export function createProgressMessage(
 
 const QUEUED_PROGRESS_INTERVAL_MS = 4_000;
 
-/**
- * Rewrites the "queued" acknowledgement in place while a builtin or /agent run moves along.
- * Without an acknowledgement there is nothing to rewrite, so every line is dropped.
- */
 export function queuedMessageProgress(
   mctx: Pick<TelegramMessagingContext, 'getBot'> & Partial<Pick<TelegramMessagingContext, 'onLog'>>,
   target: TelegramReplyTarget,

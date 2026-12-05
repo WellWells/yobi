@@ -2,21 +2,9 @@ import type { PhotoCopy } from '../../../shared/xMedia';
 import { arr, num, obj, str, type Json } from './jsonPick';
 import type { XMedia } from './xPosts';
 
-/*
- * A Bluesky post's embed: pictures (two kinds), a video, a link card, a quoted record, or a record
- * with one of the others beside it. The same reading serves the post itself and a post it quotes.
- */
-
-/** The longest side of the site's `feed_thumbnail` copy. */
 const THUMB_SIDE = 1_000;
-/**
- * The widths `feed_fullsize` counts as when a copy is picked (`photoUrl`): over what LINE's preview
- * takes, so LINE gets the thumbnail, and never over the largest a chat gets. The post's aspect ratio
- * need not be the picture's real size ("16 × 9" is one).
- */
 const FULL_WIDTH = { min: 1_081, max: 2_560 };
 
-/** An https address on exactly this host; "" for anything else. */
 function addressOn(value: unknown, host: string): string {
   const raw = str(value).trim();
   if (!raw) return '';
@@ -29,10 +17,6 @@ function addressOn(value: unknown, host: string): string {
   }
 }
 
-/**
- * A picture on the site's CDN, as JPEG: asked for without a format it answers WebP, which LINE does
- * not take and a file without an extension would be named .jpg for.
- */
 export function cdnPicture(value: unknown): string {
   const url = addressOn(value, 'cdn.bsky.app');
   return url && `${url.replace(/@[a-z]+$/, '')}@jpeg`;
@@ -52,24 +36,15 @@ function photo(thumbnail: unknown, fullsize: unknown, ratio: Json | undefined): 
   return { kind: 'photo', image, width, height, durationMs: 0, variants: [], copies };
 }
 
-/** Where a video's file comes from; `media` is the item of the post it belongs to, its versions not yet known. */
 export interface BlueskyVideo {
   media: XMedia;
-  /** The account whose server keeps the original file. */
   did: string;
   cid: string;
-  /** The original's size; 0 when the record does not say. */
   sizeBytes: number;
-  /** The original is an mp4. */
   mp4: boolean;
-  /** The site's own HLS copy. */
   playlist: string;
 }
 
-/**
- * `view` is what the site made of the embed, `record` the author's own: only the latter has the
- * original file's size and type.
- */
 function video(view: Json, record: Json | undefined, did: string): BlueskyVideo | null {
   const file = obj(record?.video);
   const cid = str(view.cid) || str(obj(file?.ref)?.$link);
@@ -98,7 +73,6 @@ export interface EmbedParts {
   media: XMedia[];
   video?: BlueskyVideo;
   card?: { title: string; uri: string; thumb: string };
-  /** The quoted record's view, whatever kind of record it is. */
   quote?: Json;
 }
 
@@ -112,7 +86,6 @@ function pictures(items: unknown, thumbnail: string): EmbedParts {
   };
 }
 
-/** What a post's embed holds. `record` is the same embed as its author wrote it, `did` that author. */
 export function blueskyEmbed(view: Json | undefined, record: Json | undefined, did: string): EmbedParts {
   switch (view?.$type) {
     case 'app.bsky.embed.images#view':

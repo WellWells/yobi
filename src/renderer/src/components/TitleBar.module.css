@@ -1,6 +1,3 @@
-/* The caption controls float over the views' top rows (no band of their own): transparent, so the
-   row under them shows through, and under the modals' layers (Z_MODAL is 200), but over the
-   Settings dialog's (Z_SETTINGS is 140), which opens below their row. */
 .caption {
   position: fixed;
   top: 0;
@@ -11,15 +8,11 @@
   right: 0;
 }
 
-/* Over the Settings dialog's backdrop the row under them is dimmed: the subtle buttons' label and
-   icons and the window buttons' glyphs take the colour the theme made readable there
-   (cssVariablesResolver --caption-on-backdrop). */
 .cluster[data-over-backdrop] {
   --mantine-color-brand-light-color: var(--caption-on-backdrop);
   --mantine-color-dimmed: var(--caption-on-backdrop);
 }
 
-/* Where macOS puts them: 16px in, on the rows' centre line. */
 .trafficLights {
   left: 0;
   padding-left: 16px;
@@ -87,9 +80,6 @@
   color: #fff;
 }
 
-/* The queue pill: the status colour as its dot, tint and edge; its words in that colour lifted to
-   4.5:1 on the tint (cssVariablesResolver --accent-text / --warning-text, tint STATUS_TINT_ALPHA).
-   The raw colours were 1.85:1 (warning) and 2.97:1 (accent) on Rosé Pine. */
 .statusBadge {
   --status-tone: var(--mantine-color-accent);
   border-radius: 999px;
@@ -107,8 +97,6 @@
   color: var(--warning-text);
 }
 
-/* Over the backdrop the words take the caption colour, on the dimmed row itself: white on a
-   warning tint over Rosé Pine's dimmed page stops at 4.48:1. The dot and edge keep the status. */
 .cluster[data-over-backdrop] .statusBadge {
   color: var(--caption-on-backdrop);
   background: transparent;
@@ -120,7 +108,6 @@
   background: var(--status-tone);
 }
 
-/* Its top edge sits over the views' top rows, which are drag regions. */
 .popover {
   -webkit-app-region: no-drag;
   position: fixed;
@@ -156,7 +143,6 @@
   flex: 1;
 }
 
-/* Single-row layout: title (and progress while running) on the left, badge+button on the right */
 .queueItem {
   border: 1px solid var(--mantine-color-default-border);
   border-radius: var(--mantine-radius-sm);
@@ -173,9 +159,6 @@
 .queueItem:last-child {
   margin-bottom: 0;
 }
-
-/* No :hover on the row: only the buttons inside it do anything (QueuePopover.tsx), so a row
-   that lights up reads as clickable and is not. */
 
 .queueItemTitleWrapper {
   display: flex;

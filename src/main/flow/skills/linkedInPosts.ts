@@ -7,44 +7,29 @@ import { linkedInMediaUrl, linkedInVideoUrl } from './linkedInMedia';
 import { quoteBlock } from './mastodonStatus';
 import type { XMedia, XPost, XVideoVariant } from './xPosts';
 
-/*
- * Parsing a LinkedIn post's page as a visitor gets it. Its JSON-LD says who, when, all the text,
- * every picture, the counts and the first few comments, as plain text (nothing to decode). What it
- * leaves out is in the post's own `<article>`: a video's other versions, a shared document, and
- * where a link card leads. A reshared post nests the original in that article, so nothing outside
- * the first `<article>` (the page's other posts) is ever read.
- */
-
 const POST_TYPES: ReadonlySet<string> = new Set(['SocialMediaPosting', 'DiscussionForumPosting', 'VideoObject']);
 
-/** Longest transcript an analysis is given. */
 export const LINKEDIN_TRANSCRIPT_MAX_CHARS = 8_000;
 
 export interface LinkedInPage {
   post: XPost;
   comments: XPost[];
-  /** Someone else's post under its own words: what is attached is the original's. */
   reshare: boolean;
-  /** A video's words, as the site transcribed them; "" for none. */
   transcript: string;
-  /** The document the post shares (a "carousel"): its pages are read apart. */
   document: LinkedInDocument | null;
 }
 
 function postNode($: CheerioAPI): Json | null {
   for (const script of $('script[type="application/ld+json"]').toArray()) {
     try {
-      // Top level only: a profile lists posts of its own in a `@graph`.
       const node = obj(JSON.parse($(script).text()));
       if (node && POST_TYPES.has(str(node['@type']))) return node;
     } catch {
-      // A block that is not JSON holds nothing to read.
     }
   }
   return null;
 }
 
-/** A count the JSON-LD keeps as one statistic or a list of them. */
 function likesOf(stats: unknown): number {
   const list = Array.isArray(stats) ? stats : [stats];
   const likes = list.map(obj).find((stat) => /LikeAction$/.test(str(stat?.interactionType)));
@@ -56,7 +41,6 @@ function timeOf(value: unknown): number {
   return Number.isFinite(at) ? at : 0;
 }
 
-/** The account a profile's address names (`/in/<name>`, `/company/<name>`); "" for none. */
 function handleOf(url: unknown): string {
   try {
     const found = /^\/(?:in|company|school|showcase)\/([^/]+)/.exec(new URL(str(url)).pathname);
@@ -66,7 +50,6 @@ function handleOf(url: unknown): string {
   }
 }
 
-/** "PT2M41S" in ms; 0 for none (a reshared video says "PT0S"). */
 export function isoDurationMs(value: unknown): number {
   const found = /^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?$/.exec(str(value));
   if (!found) return 0;
@@ -89,7 +72,6 @@ function jsonAttr(value: string | undefined): unknown {
   }
 }
 
-/** The post's video: every mp4 its player lists, or the one the JSON-LD names when it lists none. */
 function videoOf(article: Cheerio<Element>, node: Json): XMedia | null {
   const player = article.find('video[data-sources]').first();
   const variants: XVideoVariant[] = arr(jsonAttr(player.attr('data-sources'))).flatMap((raw) => {
@@ -114,10 +96,6 @@ function videoOf(article: Cheerio<Element>, node: Json): XMedia | null {
   };
 }
 
-/**
- * A version's size. Its name says the short side (`mp4-720p-…`, never more than the upload's own),
- * the player its shape; a version with no such name is the upload itself.
- */
 function videoSize(url: string, ratio: string | undefined, node: Json): { width: number; height: number } {
   const upload = { width: num(node.width), height: num(node.height) };
   const named = Number(/\/mp4-(\d{3,4})p/.exec(url)?.[1] ?? 0);
@@ -129,7 +107,6 @@ function videoSize(url: string, ratio: string | undefined, node: Json): { width:
   return shape >= 1 ? { width: long, height: short } : { width: short, height: long };
 }
 
-/** Where a link card leads: LinkedIn writes it through its own redirect. */
 function cardTarget(article: Cheerio<Element>): string {
   const href = article.find('a[data-tracking-control-name$="feed-article-content"]').first().attr('href') ?? '';
   try {
@@ -137,7 +114,6 @@ function cardTarget(article: Cheerio<Element>): string {
     const redirect = isLinkedInHost(url.hostname) && url.pathname === '/redir/redirect';
     const target = new URL(redirect ? url.searchParams.get('url') ?? '' : href);
     if (target.protocol !== 'https:' && target.protocol !== 'http:') return '';
-    // The site's own address (an article of its own) carries its tracking.
     if (isLinkedInHost(target.hostname)) target.search = '';
     return target.toString();
   } catch {
@@ -145,13 +121,11 @@ function cardTarget(article: Cheerio<Element>): string {
   }
 }
 
-/** The comments on the page: the first few only, whatever `commentCount` says. */
 function commentsOf(node: Json, post: XPost): XPost[] {
   return arr(node.comment).flatMap((raw, index) => {
     const comment = obj(raw);
     const text = str(comment?.text).trim();
     if (!comment || !text) return [];
-    // A video post's comments say `creator` where every other post's say `author`.
     const author = obj(comment.author) ?? obj(comment.creator);
     const link = str(comment.url);
     return [{
@@ -172,10 +146,6 @@ function commentsOf(node: Json, post: XPost): XPost[] {
   });
 }
 
-/**
- * The post on a page, or null when it shows none. `link` is the one asked for, kept when the page
- * does not say its own. A reshare has the original under its own words, its media in `quoteMedia`.
- */
 export function linkedInPage(html: string, link: LinkedInLink): LinkedInPage | null {
   const $ = load(html);
   const node = postNode($);
@@ -190,11 +160,9 @@ export function linkedInPage(html: string, link: LinkedInLink): LinkedInPage | n
   const document = linkedInDocument(jsonAttr(article.find('iframe[data-native-document-config]').first().attr('data-native-document-config')));
   const own = (str(node.articleBody) || str(node.description)).trim();
   const title = str(node.text).trim() || document?.title || '';
-  // The title of what is attached (a link card, a video, a document) and where the card leads.
   const attached = [title && !own.includes(title) ? title : '', cardTarget(article)].filter(Boolean).join('\n');
   const originalName = str(obj(original?.author)?.name).trim();
   const originalText = [str(original?.headline).trim(), attached].filter(Boolean).join('\n\n');
-  // An original with no words (pictures alone) still says whose it is.
   const quoted = original && (originalName || originalText) ? quoteBlock(originalName, originalText) : attached;
 
   const post: XPost = {

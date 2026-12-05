@@ -1,8 +1,3 @@
-/**
- * A knowledge base's page: its files (list, add, remove, open, the indexed text) and the AI
- * description queue. Every file is named by the base's id and a path inside its folder; files to
- * add come from a drop or the file picker and are copied in (`kbFiles.ts`).
- */
 import { ipcMain, shell } from 'electron';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -32,11 +27,8 @@ import { searchKbContent } from '../knowledge/kbContentSearch';
 import { listKbFolder } from '../knowledge/kbSync';
 import { showOpenDialogForWin } from './context';
 
-/** One description's longest wait: idle for a website, in total for an API key. */
 const KB_ANALYZE_TIMEOUT_MS = 5 * 60_000;
-/** The indexed text the page shows for a file, at most. */
 const DETAIL_TEXT_MAX = 20_000;
-/** A content search is a few words; anything longer is cut before it reaches the index. */
 const KB_SEARCH_QUERY_MAX = 200;
 
 function findKb(id: unknown): KnowledgeBase | undefined {
@@ -64,7 +56,6 @@ async function askModel(model: string, prompt: string, input: AnalyzeInput, sign
     };
     signal.addEventListener('abort', stopPage, { once: true });
     try {
-      // A one-off send: it follows the user's temporary-chat setting, like a translation.
       return await runAutomation(win, prepared.prompt, KB_ANALYZE_TIMEOUT_MS, model, attachments);
     } finally {
       signal.removeEventListener('abort', stopPage);
@@ -141,7 +132,6 @@ export function registerKnowledgeFileHandlers(): void {
     return searchKbContent(knowledgeBaseIndex(kb), query.slice(0, KB_SEARCH_QUERY_MAX));
   });
 
-  // Read-only preview: only a path inside the base's folder (`resolveKbFile`), never one from the page.
   ipcMain.handle(IPC.KB_FILE_PREVIEW, async (_event, id: unknown, rel: unknown): Promise<KnowledgeFilePreview | null> => {
     const kb = findKb(id);
     const file = kb ? resolveKbFile(kb, rel) : null;
@@ -185,7 +175,6 @@ export function registerKnowledgeFileHandlers(): void {
   ipcMain.handle(IPC.KB_ANALYZE, (_event, id: unknown, rels: unknown, model: unknown): boolean => {
     const kb = findKb(id);
     if (!kb || typeof model !== 'string' || !/^(https?|byok|byokgroup):\/\//.test(model)) return false;
-    // The menu it was picked from ticks the shared quick-action model: the next time ticks this one.
     rememberQuickActionModel(model);
     queue.add(kb.id, strings(rels), model);
     return true;

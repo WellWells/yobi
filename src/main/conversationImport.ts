@@ -10,9 +10,7 @@ import { comparableConversationText, withoutConversationId } from '../shared/con
 import { withoutPin } from '../shared/conversationPin';
 
 export const IMPORTABLE_EXTENSIONS: ReadonlySet<string> = new Set(['.md', '.markdown']);
-/** A conversation this size is already thousands of turns; anything bigger is not one. */
 export const IMPORT_MAX_BYTES = 10 * 1024 * 1024;
-/** One drop; the renderer never sends more, so a longer list is not a user's drop. */
 export const IMPORT_MAX_FILES = 200;
 
 export type ConversationImportOutcome = Omit<ConversationImportResult, 'files'>;
@@ -22,12 +20,6 @@ function isInside(dir: string, target: string): boolean {
   return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
 }
 
-/**
- * An earlier import of the same file, under any name this module could have given it:
- * `stem.md`, `stem-<stamp>.md`, or either with getUniquePath's ` (2)`. Opening a copy stamps its
- * thread marker (with a blank line) under the title, so copies are compared as a reader sees them.
- * Searched in every folder too: a copy the user filed into a folder is still that copy.
- */
 export async function findEarlierCopy(root: string, stem: string, content: string): Promise<string | null> {
   const wanted = comparableConversationText(content);
   const candidates = (await listConversationFiles(root)).filter((candidate) => {
@@ -47,10 +39,6 @@ function safeStem(sourcePath: string): string {
   return buildSafeFileNameFromTitle(path.basename(sourcePath, path.extname(sourcePath)));
 }
 
-/**
- * A note with no time of its own is stamped with the import moment (`-YYYY-MM-DD-HH-mm-ss`), or it
- * would sink below every dated conversation in the list.
- */
 function targetFileName(
   sourcePath: string,
   content: string,
@@ -63,12 +51,6 @@ function targetFileName(
   return `${stem}-${dayjs().format('YYYY-MM-DD-HH-mm-ss')}.md`;
 }
 
-/**
- * Copies dropped Markdown files into the outputs folder, where the conversation list reads
- * them. Files already in that folder (a row dragged out and straight back in) and a file an
- * earlier drop already copied in (the same text once the markers opening adds are ignored) are
- * reported as `existing` and opened instead, so a second drop of the same note does not grow a twin.
- */
 export async function importConversationFiles(
   sourcePaths: unknown,
   outputDir: string,
@@ -111,8 +93,6 @@ export async function importConversationFiles(
       }
       await fs.mkdir(root, { recursive: true });
       const target = await getUniquePath(path.join(root, targetFileName(source, content, root, aliases)), '');
-      // A copy starts its own version history: sharing the source's id would mix the two. It also
-      // starts unpinned: the pin was where the source sat in someone's list, not part of the text.
       await writeFileAtomic(target, withoutPin(withoutConversationId(content)));
       outcome.imported.push(target);
     } catch {

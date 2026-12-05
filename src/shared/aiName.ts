@@ -1,31 +1,17 @@
 import type { FlowDefinition } from './types';
 
-/*
- * The ✨ button on every rename box: one request names one thing with the model the user picked.
- * The window says what is being named; main gathers an outline of it and asks once. Pure.
- */
-
 export type AiNameScope = 'chat' | 'flow';
 
 export type AiNameSource =
-  /** A conversation file in the outputs folder: main reads it. */
   | { kind: 'conversation'; path: string }
-  /** A markdown document in the outputs folder (a Notion page): main reads it. */
   | { kind: 'document'; path: string }
-  /** A category: the titles of what is in it, and the other categories' names to stay clear of. */
   | { kind: 'category'; scope: AiNameScope; items: string[]; taken: string[] }
-  /** A flow as the editor holds it, unsaved changes included. */
   | { kind: 'flow'; flow: FlowDefinition }
-  /**
-   * One flow step: its summary line with the steps around it (the editor's summaries, which never
-   * hold code, headers or chat ids), the one to name marked with *.
-   */
   | { kind: 'step'; material: string };
 
 export type AiNameKind = AiNameSource['kind'];
 
 export interface AiNameRequest {
-  /** Picked by the window; a cancel names it. */
   id: string;
   providerUrl: string;
   source: AiNameSource;
@@ -36,13 +22,11 @@ export type AiNameResult =
   | { ok: false; reason: 'cancelled' }
   | { ok: false; reason: 'failed'; error: string };
 
-/** A category's name comes from what its members have in common; forty titles show that. */
 export const AI_NAME_CATEGORY_MAX_ITEMS = 40;
 export const AI_NAME_ITEM_MAX_CHARS = 80;
 const TAKEN_MAX = 100;
 const STEP_SOURCE_MAX_CHARS = 2_000;
 
-/** Renaming category `name`: its members' titles, the other names taken; null while it is empty. */
 export function categoryAiSource(
   scope: AiNameScope, name: string, items: readonly string[], names: readonly string[],
 ): AiNameSource | null {
@@ -51,7 +35,6 @@ export function categoryAiSource(
   return { kind: 'category', scope, items: kept, taken: names.filter((other) => other !== name) };
 }
 
-/** Renaming a flow: the flow itself; null while it is blank (no description, no steps). */
 export function flowAiSource(flow: FlowDefinition): AiNameSource | null {
   if (!flow.description?.trim() && (flow.steps ?? []).length === 0) return null;
   return { kind: 'flow', flow };

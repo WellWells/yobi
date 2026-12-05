@@ -1,6 +1,5 @@
 import type { OutputFile } from '../../../shared/types';
 
-/** Mirrors the newest conversation time, so the first paint knows it before the list loads. */
 const LAST_ACTIVITY_KEY = 'yobi-last-activity';
 
 export function latestActivityAt(files: readonly Pick<OutputFile, 'timestamp'>[]): number | null {
@@ -18,7 +17,6 @@ export function rememberLastActivity(files: readonly Pick<OutputFile, 'timestamp
     if (latest === null) localStorage.removeItem(LAST_ACTIVITY_KEY);
     else localStorage.setItem(LAST_ACTIVITY_KEY, String(latest));
   } catch {
-    // Storage unavailable: the greeting just never says welcome back.
   }
 }
 

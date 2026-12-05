@@ -16,12 +16,10 @@ import styles from './FlowSidebarItem.module.css';
 
 export interface FlowSidebarItemProps {
   flow: FlowDefinition;
-  /** Drawn inside an open folder: one step in, its name under the folder's name. */
   indented?: boolean;
   selected: boolean;
   isRunning: boolean;
   issues: FlowIssue[];
-  /** Whether it is working: the second line after the trigger (`flowRowStatus`). */
   status?: FlowRowStatus | null;
   t: (k: string) => string;
   selectMode: boolean;
@@ -29,14 +27,10 @@ export interface FlowSidebarItemProps {
   onToggleSelect: () => void;
   onRowClick: (mods: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) => void;
   onContextMenu: (e: React.MouseEvent) => void;
-  /** The hover "⋯" button and the swipe's "More": the same menu as a right-click, at a point. */
   onOpenMenuAt: (at: MenuAnchor) => void;
-  /** This row's menu is open (the "⋯" stays visible). */
   menuOpen: boolean;
   onToggleEnabled: (enabled: boolean) => void;
-  /** The context menu's delete path (asks first). */
   onDelete: () => void;
-  /** The row is the tree's Tab stop: its switch is the next stop (other rows' switches are not stops). */
   tabStop?: boolean;
 }
 
@@ -50,7 +44,6 @@ const STATUS_COLOR: Record<FlowRowStatus['tone'], string> = {
   dimmed: 'dimmed',
 };
 
-/** The reason and the time go on hover, and into the label, since a tooltip is mouse-only. */
 const RowStatusText: React.FC<{ status: FlowRowStatus }> = ({ status }) => {
   const text = (
     <Text
@@ -85,7 +78,6 @@ export const FlowSidebarItem: React.FC<FlowSidebarItemProps> = ({
   onRowClick, onContextMenu, onOpenMenuAt, menuOpen, onToggleEnabled, onDelete, tabStop = true,
 }) => {
   const rowRef = useRef<HTMLDivElement | null>(null);
-  // Left swipe (macOS): More, Delete. Right is reserved for pin.
   const trailing = flowTrailingActions({ more: t('rowSwipe.more'), delete: t('common.delete') }, {
     onMore: () => {
       const row = rowRef.current;
@@ -94,7 +86,6 @@ export const FlowSidebarItem: React.FC<FlowSidebarItemProps> = ({
     onDelete,
   });
   return (
-    // The frame carries the row's margin so the swipe layer covers exactly the rounded row.
     <Box className={styles.frame} data-indented={indented || undefined}>
     <SwipeRow trailing={trailing} disabled={selectMode}>
     <Box
@@ -118,14 +109,14 @@ export const FlowSidebarItem: React.FC<FlowSidebarItemProps> = ({
           />
         )}
         <Stack gap={2} style={{ minWidth: 0, flex: 1 }}>
-        {/* The controls share the name's line only; the status line below has the row's whole width. */}
+        {}
         <Group data-row-main justify="space-between" wrap="nowrap" gap="xs" align="center">
           <Text fz="var(--font-size-sm)" fw={500} lineClamp={1} style={{ minWidth: 0, flex: 1 }}>
             {flow.name || t('flow.flowName')}
           </Text>
-        {/* The "⋯" is taller than the name's line: the negative margin keeps the line's height. */}
+        {}
         <Group gap="xs" wrap="nowrap" my={-3} style={{ flexShrink: 0 }}>
-          {/* Before the switch, so the switch ends the row and the hidden slot sits after the name. */}
+          {}
           {!selectMode && (
             <RowMoreButton
               label={t('common.moreActions')}
@@ -148,7 +139,7 @@ export const FlowSidebarItem: React.FC<FlowSidebarItemProps> = ({
                 </Stack>
               )}
             >
-              {/* A tooltip is mouse-only, so the reasons have to reach the label too. */}
+              {}
               <Box
                 component="span"
                 role="img"

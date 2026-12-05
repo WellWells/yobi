@@ -3,10 +3,6 @@ import { ActionIcon, Menu as MMenu, Tooltip } from '@mantine/core';
 import { Pin, PinOff } from 'lucide-react';
 import type { OutputFile } from '../../../../shared/types';
 
-/**
- * What one pin action on the checked conversations does: unpin when every one of them is pinned
- * already, otherwise pin them all (a mixed set is pinned, as in Apple Notes). Null with nothing checked.
- */
 export function selectionPinTarget(files: readonly OutputFile[], selected: ReadonlySet<string>): boolean | null {
   const picked = files.filter((file) => selected.has(file.path));
   if (picked.length === 0) return null;
@@ -14,14 +10,12 @@ export function selectionPinTarget(files: readonly OutputFile[], selected: Reado
 }
 
 interface SelectionPinProps {
-  /** `true` pins, `false` unpins, `null` = nothing checked. */
   target: boolean | null;
   onPin: (pinned: boolean) => void;
   disabled?: boolean;
   t: (key: string) => string;
 }
 
-/** The pin row of the right-click menu while selecting. */
 export const SelectionPinMenuItem: React.FC<SelectionPinProps> = ({ target, onPin, disabled, t }) => (
   <MMenu.Item
     leftSection={target === false ? <PinOff size={13} /> : <Pin size={13} />}
@@ -32,7 +26,6 @@ export const SelectionPinMenuItem: React.FC<SelectionPinProps> = ({ target, onPi
   </MMenu.Item>
 );
 
-/** The pin button on the selection bar, beside Export: an icon, its name on hover. */
 export const SelectionPinButton: React.FC<SelectionPinProps> = ({ target, onPin, disabled, t }) => {
   const label = t(target === false ? 'context.unpin' : 'context.pin');
   return (

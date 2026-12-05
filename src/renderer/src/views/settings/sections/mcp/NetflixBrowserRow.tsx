@@ -14,7 +14,6 @@ interface Props {
   t: (key: string) => string;
 }
 
-/** The menu's last item: the file picker for a browser Yobi did not find. */
 const PICK_OTHER = '__pick__';
 const CHROME_DOWNLOAD_URL = 'https://www.google.com/chrome/';
 
@@ -23,12 +22,6 @@ function BrowserIcon({ option }: { option: NetflixBrowserOption | undefined }): 
   return <AppWindow size={16} aria-hidden />;
 }
 
-/**
- * Which of the user's Chromium browsers Netflix is read in. Yobi starts it on a
- * profile folder of its own, so the person's tabs, bookmarks and sign-ins are never touched. The
- * list is looked for again each time the menu opens; another browser means signing in again, so
- * a change while signed in is confirmed first.
- */
 export const NetflixBrowserRow: React.FC<Props> = ({ t }) => {
   const loggedIn = useSiteAccountStatus('netflix');
   const [list, setList] = useState<NetflixBrowserList | null>(null);
@@ -64,7 +57,6 @@ export const NetflixBrowserRow: React.FC<Props> = ({ t }) => {
       next = picked.value;
     }
     if (next === list?.selected) return;
-    // Another browser cannot use this sign-in: say so before signing out.
     if (loggedIn) setPending(next);
     else await apply(next);
   };

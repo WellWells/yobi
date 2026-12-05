@@ -1,12 +1,6 @@
 const encoder = new TextEncoder();
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
-/**
- * The longest start of `text` within `max` UTF-16 units that ends between two user-perceived
- * characters: never half an emoji (a lone surrogate), half a flag, or a joined sequence cut at
- * its joiner. When the first character alone is longer than `max` (stacked combining marks, a
- * long joined emoji), it is cut between code points instead, so the result is never empty.
- */
 export function wholeCharsWithin(text: string, max: number): string {
   if (text.length <= max) return text;
   let end = 0;
@@ -23,20 +17,11 @@ export function wholeCharsWithin(text: string, max: number): string {
   return cut.replace(/‍+$/u, '');
 }
 
-/**
- * One-line preview for a notification, log row or queue entry: whitespace collapsed, ellipsis past
- * `limit`. The ellipsis goes on top, so a cut result is `limit + 1` characters; use `clipLine`
- * where the whole line has to fit.
- */
 export function compactPreview(text: string, limit: number): string {
   const compact = text.replace(/\s+/g, ' ').trim();
   return compact.length > limit ? `${wholeCharsWithin(compact, limit)}…` : compact;
 }
 
-/**
- * `compactPreview` whose result, ellipsis included, is never longer than `limit`: for lines a
- * budget is counted against, such as the agent's tool catalog.
- */
 export function clipLine(text: string, limit: number): string {
   const flat = text.replace(/\s+/g, ' ').trim();
   return flat.length > limit ? `${wholeCharsWithin(flat, limit - 1)}…` : flat;

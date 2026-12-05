@@ -21,12 +21,10 @@ export const TRIGGER_CHAT_TOKEN = '{{bot.triggerChatId}}';
 const VARIABLE_RE = /^\{\{\s*var\.([^}\s]+)\s*\}\}$/;
 const TEMPLATE_RE = /\{\{[^}]+\}\}/;
 
-/** A bot step's recipient field, split the way the executor splits it, each value once. */
 export function recipientTokens(value: string): string[] {
   return [...new Set(splitTargets(value))];
 }
 
-/** Every value the options offer. */
 export function optionValues(options: RecipientOptions): Set<string> {
   return new Set(options.flatMap((option) => ('group' in option ? option.items.map((item) => item.value) : [option.value])));
 }
@@ -34,12 +32,9 @@ export function optionValues(options: RecipientOptions): Set<string> {
 export interface OtherRecipientsContext {
   platform: BotPlatform | 'auto';
   t: Translate;
-  /** The bot step offers the triggering chat and the flow's chat settings; the setup wizard does not. */
   offerStepChoices?: boolean;
   variables?: readonly FlowVariable[];
-  /** Names for saved ids the lists do not offer (a former Telegram contact). */
   names?: ReadonlyMap<string, string>;
-  /** The lists are still loading, so a saved id is not yet "not found". */
   loading?: boolean;
 }
 
@@ -48,13 +43,6 @@ function variableLabel(key: string, ctx: OtherRecipientsContext): string {
   return fillTemplate(ctx.t('flow.recipient.variable'), { name: variable?.label.trim() || key });
 }
 
-/**
- * The picker's "Other" group: what no chat list offers but the step can still send to — the chat
- * that started the flow, the flow's chat settings, and whatever the field already holds that the
- * lists do not have (a word like "me", a variable, a name, an id this computer does not know). Every
- * saved value stays a named choice, so the field never needs to show a raw id and picking never
- * drops what was there.
- */
 export function withOtherRecipients(
   base: RecipientOptions,
   tokens: readonly string[],
@@ -64,10 +52,6 @@ export function withOtherRecipients(
   return items.length > 0 ? [...base, { group: ctx.t('flow.recipient.other'), items }] : base;
 }
 
-/**
- * How many saved recipients no list of this platform offers (the "清單外的聊天 N" ones): after
- * the platform is switched, the ids picked on the old one land here and would not be delivered.
- */
 export function unlistedRecipientCount(
   base: RecipientOptions,
   tokens: readonly string[],
@@ -115,11 +99,6 @@ function otherRecipients(
   return { items, unlisted: missing };
 }
 
-/**
- * What is typed in the picker's search and matches no choice becomes one more choice ("Add …"):
- * a name the run resolves, or a chat no list has (a Discord or Slack channel) — the way in a text
- * field would be, without showing what the step already holds as raw text.
- */
 export function withTypedRecipient(options: RecipientOptions, search: string, t: Translate): RecipientOptions {
   const typed = search.trim();
   if (!typed) return options;

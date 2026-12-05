@@ -1,9 +1,3 @@
-/**
- * The main-process half of the sign-in site connectors: what `shared/siteConnectors.ts` cannot hold
- * because it lives only here. Keyed by the same site ids, so a row added there without its server
- * and notes here fails typecheck. `mcp/builtinRuntimes.ts` hosts each server and
- * `flow/agent/contractRegistry.ts` gives the agent its notes, both from this table.
- */
 import { SITE_CONNECTOR_ROWS, siteConnectorServerId } from '../shared/siteConnectors';
 import type { SiteConnectorSite } from '../shared/siteConnectors';
 import { BILIBILI_NOTES } from './flow/agent/connectors/bilibiliContract';
@@ -15,9 +9,7 @@ import { ZHIHU_NOTES } from './flow/agent/connectors/zhihuContract';
 import type { InProcessConnection } from './mcp/inProcessServer';
 
 export interface SiteConnectorRuntime {
-  /** Hosts the site's read-only MCP server in-process. Loaded lazily, keeping the registry importable offline. */
   connect: (clientName: string, clientVersion: string) => Promise<InProcessConnection>;
-  /** What the tool descriptions cannot say on their own, rendered once with the connector's catalog. */
   notes: string;
 }
 
@@ -48,7 +40,6 @@ export const BUILTIN_SITE_CONNECTORS: Readonly<Record<SiteConnectorSite, SiteCon
   },
 };
 
-/** One value per site connector, keyed by its connector id (`builtin-<site>`), in row order. */
 export function bySiteConnectorId<T>(value: (runtime: SiteConnectorRuntime) => T): Record<string, T> {
   return Object.fromEntries(
     SITE_CONNECTOR_ROWS.map((row) => [siteConnectorServerId(row.site), value(BUILTIN_SITE_CONNECTORS[row.site])]),

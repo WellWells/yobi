@@ -19,9 +19,7 @@ export interface ConnectorCardProps {
   server?: McpServerView;
   name: string;
   description: string;
-  /** Who may use this connector through the bots (read-only); omitted while no bot is on. */
   botAccess?: string;
-  /** Why this connector has no slash command, or which connector went without the name it kept. */
   commandNotice?: readonly string[];
   busy: boolean;
   t: (key: string) => string;
@@ -35,10 +33,6 @@ export interface ConnectorCardProps {
 
 export type ConnectorCardAction = 'connect' | 'token' | 'signIn';
 
-/**
- * The card's one labelled button, or none once connected. An entry that needs a pasted token
- * opens the form; a saved server that lost its sign-in signs in again; anything else connects.
- */
 export function connectorCardAction(
   entry: McpCatalogEntry | undefined,
   server: McpServerView | undefined,

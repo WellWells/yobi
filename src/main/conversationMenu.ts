@@ -1,17 +1,7 @@
 import type { MenuItemConstructorOptions } from 'electron';
 import type { ConversationMenuCommand, ConversationMenuTarget } from '../shared/conversationMenu';
 
-/*
- * The macOS menu bar's Conversation menu. Apple's HIG puts every context-menu command in the menu
- * bar too, where it can be found by browsing and by Help's search. The items act on the
- * conversation open in the main window, which the renderer reports (`IPC.CONVERSATION_MENU_STATE`);
- * a click only names the command, and the renderer runs the sidebar's own handler for it, so
- * nothing here duplicates what a delete or a pin does. No item carries an accelerator: the keys
- * belong to the shortcut registry (see `appMenu.ts`).
- */
-
 export interface ConversationMenuState {
-  /** A main window renderer is there to run commands (and has reported at least once). */
   attached: boolean;
   open: ConversationMenuTarget | null;
 }
@@ -19,11 +9,9 @@ export interface ConversationMenuState {
 export interface ConversationMenuContext {
   label: (key: string) => string;
   state: ConversationMenuState;
-  /** `folder` only for `moveToFolder`: the destination name, '' for the top level. */
   run: (command: ConversationMenuCommand, folder?: string) => void;
 }
 
-/** One group of items; the menu puts a separator between groups and drops empty ones. */
 export type ConversationMenuSection = (ctx: ConversationMenuContext) => MenuItemConstructorOptions[];
 
 const DETACHED: ConversationMenuState = { attached: false, open: null };
@@ -35,7 +23,6 @@ export function getConversationMenuState(): ConversationMenuState {
   return state;
 }
 
-/** Records what the renderer reported; listeners (the menu rebuild) hear only real changes. */
 export function setConversationMenuState(next: ConversationMenuState): void {
   const same = next.attached === state.attached
     && next.open?.path === state.open?.path
@@ -47,7 +34,6 @@ export function setConversationMenuState(next: ConversationMenuState): void {
   for (const listener of listeners) listener();
 }
 
-/** The renderer went away (window closed or reloading): nothing to act on until it reports again. */
 export function detachConversationMenu(): void {
   setConversationMenuState(DETACHED);
 }
@@ -89,7 +75,6 @@ const fileSection: ConversationMenuSection = (ctx) => {
   ];
 };
 
-/** Move to Folder ▸: the other folders, Move Out when in one, then New Folder… (as in the sidebar). */
 const folderSection: ConversationMenuSection = (ctx) => {
   const open = ctx.state.open;
   const others = (open?.folders ?? []).filter((folder) => folder.name !== open?.folder);
@@ -107,10 +92,6 @@ const deleteSection: ConversationMenuSection = (ctx) => [
   item(ctx, 'menu.conversation.delete', 'delete', ctx.state.open !== null),
 ];
 
-/**
- * The menu's groups, top to bottom. This is the extension point: a new group of commands on the
- * open conversation is one more section here, before the delete group.
- */
 export const CONVERSATION_MENU_SECTIONS: readonly ConversationMenuSection[] = [
   newSection,
   pinSection,

@@ -53,16 +53,13 @@ function PendingTurnBubbleInner({ turn, t }: PendingTurnBubbleProps) {
   const synthesizing = useAgentRunStore((state) => (runId ? Boolean(state.synthesizing[runId]) : false));
   const view = useAgentRunStore((state) => (runId ? state.runViews[runId] : undefined));
   const setRunOpen = useAgentRunStore((state) => state.setRunOpen);
-  // A flow build inside this run draws its own five phases; the run id is the build id.
   const flowBuild = useFlowBuildStore(useShallow((state) => (runId ? state.builds[runId] : undefined)));
 
-  // A view from before this send is the run's earlier attempt: its clock and title are over.
   const liveView = view && turn.beganAt !== undefined && view.startedAt >= turn.beganAt ? view : undefined;
   const ending = liveView?.ending;
   const steps = useMemo(() => visibleTraceSteps(ending?.steps ?? trace), [ending, trace]);
   const shownPlan = ending?.plan ?? plan;
   const hasPlan = Boolean(shownPlan && shownPlan.steps.length > 0);
-  // Only what the user can read counts: a row still deciding its step adds nothing to the line.
   const hasDetail = hasPlan || Boolean(flowBuild) || steps.some((step) => step.tool);
   const open = liveView?.open === true;
   const toggleOpen = useCallback((): void => {
@@ -73,7 +70,6 @@ function PendingTurnBubbleInner({ turn, t }: PendingTurnBubbleProps) {
     command: turn.command,
     waitAhead,
     synthesizing: ending?.synthesizing ?? synthesizing,
-    // The run is parked on the user or re-reading what it just did — neither should read as "thinking".
     stage: ending ? ending.stage : trace?.at(-1)?.stage?.label,
     steps: liveView ? steps : [],
     title: liveView?.title,
@@ -86,7 +82,6 @@ function PendingTurnBubbleInner({ turn, t }: PendingTurnBubbleProps) {
   const { shell, sendId } = turn;
   const stopShell = useCallback((): void => { void shellApi.stop(sendId); }, [sendId]);
   if (shell) {
-    // The output grows in place: ShellBubble marks it busy while it runs (not its Stop button).
     return (
       <Stack gap={20}>
         <ShellBubble
@@ -116,7 +111,7 @@ function PendingTurnBubbleInner({ turn, t }: PendingTurnBubbleProps) {
   return (
     <Stack gap={20}>
       <UserBubble prompt={turn.prompt} t={t} attachments={turn.attachments} attachmentFiles={turn.attachmentFiles} />
-      {/* The reply being made, busy until the finished turn replaces this bubble; the prompt above is final. */}
+      {}
       <Stack gap={6} aria-busy="true">
         {liveView ? (
           <TraceHeader

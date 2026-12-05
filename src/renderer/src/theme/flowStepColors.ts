@@ -3,13 +3,11 @@ import type { FlowStepColor } from '../../../shared/flowStepColor';
 import type { ThemeColors } from '../../../shared/themes';
 import { contrastRatio, lerpHex } from './colorUtils';
 
-/** Annotation hues have no status meaning; the theme still owns warnings and errors. */
 const HUES: Record<FlowStepColor, string> = {
   blue: '#5999df', cyan: '#45aeb8', green: '#77a962', yellow: '#c7ad48',
   orange: '#d08c50', pink: '#c97fa8', violet: '#9d80d0', gray: '#8e97a4',
 };
 
-/** Opaque fills also cover a form as its sticky header scrolls over it. */
 export function flowStepColorVars(base: ThemeColors, light: boolean): Record<string, string> {
   const vars: Record<string, string> = {};
   for (const color of FLOW_STEP_COLORS) {
@@ -46,7 +44,6 @@ export function stepColorMark(value: unknown): string | undefined {
   return color ? `var(--flow-step-${color}-mark)` : undefined;
 }
 
-/** A coloured card's small summaries and field hints need the same legibility as its title. */
 export function stepColorTextVars(value: unknown): Record<string, string> {
   const color = readFlowStepColor(value);
   if (!color) return {};

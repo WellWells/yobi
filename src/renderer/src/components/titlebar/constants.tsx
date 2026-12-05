@@ -3,22 +3,12 @@ import { Minus, Plus, X } from 'lucide-react';
 
 export const noDrag: React.CSSProperties = { WebkitAppRegion: 'no-drag' };
 
-/*
- * The window has no title bar band: each view's top row is its title bar. A row marks itself with
- * `CAPTION_ROW` (globals.css makes it the drag region and the controls in it clickable), and the
- * row at the window's edge leaves room for the caption controls floating there (`TitleBar`). The
- * room is measured, not assumed: the queue pill comes and goes.
- */
 export const CAPTION_ROW = { 'data-caption-row': '' } as const;
-/** Width of the controls floating at the window's top right. */
 export const CAPTION_RIGHT = 'var(--caption-right, 0px)';
-/** Width of the macOS traffic lights at the top left; nothing on the other platforms. */
 export const CAPTION_LEFT = 'var(--caption-left, 0px)';
 
-/** Which of a top row's sides is the window's edge. */
 export type CaptionEdge = 'left' | 'right' | 'both';
 
-/** A top row's padding on one side: its own, plus the caption controls' room when that side is the window's edge. */
 export function captionPad(edge: CaptionEdge | undefined, side: 'left' | 'right', base: number): number | string {
   if (edge !== side && edge !== 'both') return base;
   return `calc(${base}px + ${side === 'left' ? CAPTION_LEFT : CAPTION_RIGHT})`;
@@ -63,7 +53,6 @@ export const winButtonDefs: Array<{ action: WinBtnAction }> = [
   { action: 'close' },
 ];
 
-/** Windows 11 draws two offset squares once the window is maximized. */
 const windowsRestoreIcon = (
   <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
     <rect x="1.25" y="2.75" width="6" height="6" fill="none" stroke="currentColor" strokeWidth="1.2" shapeRendering="crispEdges" />

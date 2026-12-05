@@ -20,7 +20,6 @@ const SYSTEM_EDITOR_KEY = hostPlatform === 'win32'
   ? 'settings.editor.system.win'
   : hostPlatform === 'darwin' ? 'settings.editor.system.mac' : 'settings.editor.system.linux';
 
-/** The dropdown's rows: automatic, the system editor, editors found on this machine, a command. */
 export function editorOptions(
   settings: ExternalEditorSettings,
   t: (key: string) => string,
@@ -34,10 +33,6 @@ export function editorOptions(
   ];
 }
 
-/**
- * Which program Ctrl+G opens the draft in. Read again whenever the list opens: an editor
- * installed while Yobi runs shows up without a restart, and the change applies to the next press.
- */
 export const ExternalEditorSetting: React.FC<Props> = ({ t, visible, sectionGap }) => {
   const [settings, setSettings] = useState<ExternalEditorSettings | null>(null);
   const [command, setCommand] = useState('');
@@ -61,7 +56,7 @@ export const ExternalEditorSetting: React.FC<Props> = ({ t, visible, sectionGap 
 
   return (
     <SectionCard style={{ marginBottom: sectionGap, display: visible ? 'block' : 'none' }}>
-      {/* One setting, so the row is the card's heading (as Language is): no title above it repeating the icon. */}
+      {}
       <Stack gap={14}>
         <SettingRow
           label={t('settings.editor.title')}

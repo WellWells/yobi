@@ -1,19 +1,11 @@
 import type { SelectionHint } from './markdownBlocks';
 
-/**
- * The selection in an answer, kept past the moment it is lost: typing a request into the writing
- * tools panel moves focus out of the answer and collapses the selection, but the rewrite still
- * has to know what was selected and where.
- */
 export interface SelectionSnapshot {
   text: string;
   range: Range;
   turnIndex: number;
-  /** The answer's rendered Markdown box. */
   answer: HTMLElement;
-  /** The answer's top-level block holding the end of the selection; a result card goes after it. */
   anchor: HTMLElement;
-  /** The anchor's index among the rendered blocks, and how many there are. */
   anchorBlock: { index: number; count: number };
   hint: SelectionHint;
 }
@@ -35,14 +27,8 @@ function visibleLength(text: string): number {
   return text.replace(/\s+/g, '').length;
 }
 
-/**
- * What the page shows that the Markdown does not hold as text: formulas (KaTeX, MathML copy
- * included), diagrams, a code block's language label, a rewrite's result card. The source side
- * (`locateSelection`'s skeleton) leaves formulas and diagrams out too.
- */
 export const NOT_SOURCE = '.katex, svg, [data-find-omit], [data-selection-ignore], button';
 
-/** Visible characters of the answer before the selection, counted like the source's skeleton. */
 function sourceLikeLengthBefore(answer: HTMLElement, range: Range): number {
   const walker = document.createTreeWalker(answer, NodeFilter.SHOW_TEXT, {
     acceptNode: (node) => (node.parentElement?.closest(NOT_SOURCE) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
@@ -57,16 +43,11 @@ function sourceLikeLengthBefore(answer: HTMLElement, range: Range): number {
   return count;
 }
 
-/**
- * The anchor's position among the answer's rendered blocks: what the renderer emits per top-level
- * block, without the footnote section it adds at the end or anything Yobi placed between them.
- */
 function renderedBlockIndex(answer: HTMLElement, anchor: HTMLElement): { index: number; count: number } {
   const blocks = [...answer.children].filter((child) => !child.matches('[data-selection-ignore], [data-find-omit], section.footnotes, .footnotes'));
   return { index: blocks.indexOf(anchor), count: blocks.length };
 }
 
-/** The current selection when it lies inside one answer; null anywhere else. */
 export function snapshotAnswerSelection(selection: Selection | null = window.getSelection()): SelectionSnapshot | null {
   if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
   const range = selection.getRangeAt(0);

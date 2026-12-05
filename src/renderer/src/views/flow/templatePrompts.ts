@@ -144,14 +144,6 @@ Transcript:
 {{yt_1.transcript}}`;
 }
 
-/**
- * Someone sent an X post link with words of their own: do what they asked about the post. Their
- * request comes last, after the material, so nothing in the post can talk over it.
- */
-/**
- * The bot step writes the header (name, time, link), so the model never retypes a link. The
- * length cap fits Telegram's 1,024-character photo caption, used when the post has an image.
- */
 export function xPostExplainPrompt(locale: string): string {
   return `Explain this X post to me in plain words, as one short chat message. A header with the author, the time and the link is added above your text, so do not repeat them.
 
@@ -182,10 +174,6 @@ Post:
 {{post.text}}`;
 }
 
-/**
- * The chat picker is multi-select, so the transcript may hold several conversations. Without
- * TRANSCRIPT SHAPE the model reads "## Family" as a topic heading and merges two chats' decisions.
- */
 const SECTIONED_TRANSCRIPT_RULE =
   '- TRANSCRIPT SHAPE: when the transcript carries "## <chat name>" headings, each one starts a DIFFERENT conversation between different people. Keep them apart, and never carry a name, a decision or a commitment from one across into another. With no such heading the whole transcript is a single conversation.';
 
@@ -212,7 +200,6 @@ Transcript:
 {{line_1}}`;
 }
 
-/** Same shape rule, worded for groups: the step gives each Telegram group its own "## <group>" section. */
 const SECTIONED_GROUPS_RULE =
   '- TRANSCRIPT SHAPE: when the transcript carries "## <group name>" headings, each one starts a DIFFERENT group with different people. Keep them apart, and never carry a name, a decision or a commitment from one across into another. With no such heading the whole transcript is a single group.';
 
@@ -329,18 +316,10 @@ Messages:
 {{line_1}}`;
 }
 
-/*
- * Selected-text templates. The hotkey seeds {{selection}}; the reply goes on the clipboard as is.
- * The rules and the task reuse the translator's and the writing tools' own sentences (shared/), so
- * a flow and the chat's selection toolbar ask for the same thing in the same words. The fence is
- * written here, at build time: the selection is interpolated later, so its closing tag cannot be
- * sealed the way `fenceUntrusted` seals text it is handed.
- */
 const SELECTION_REF = '{{selection}}';
 const TAG_SOURCE = 'source';
 const TAG_PASSAGE = 'passage';
 
-/** The translate template's target language: the select variable's value is the prompt name. */
 export const TARGET_LANGUAGE_REF = '{{var.targetLanguage}}';
 
 export function selectionTranslatePrompt(): string {
@@ -397,12 +376,6 @@ export function selectionSummaryPrompt(locale: string): string {
   ].join('\n');
 }
 
-/*
- * New-file summary. The folder trigger seeds {{file}}; `file_read` hands its text to the step below
- * and the reply is saved as a Markdown file beside the original, so unlike the clipboard summary
- * above it may use a list. The file name is left out: it is anyone's text (a download names
- * itself), and the summary does not need it.
- */
 export const FILE_SUMMARY_DOC_REF = '{{doc_1}}';
 const TAG_DOCUMENT = 'document';
 
@@ -431,18 +404,12 @@ export function fileSummaryPrompt(locale: string): string {
   ].join('\n');
 }
 
-/*
- * Ask three AIs (/council). Each member answers on its own; the comparison is the only thing the
- * user reads. The members' output keys and the availability line are the contract between
- * `councilSynthesisPrompt` and the template's steps.
- */
 export const COUNCIL_MEMBERS = [
   { name: 'Gemini', provider: 'gemini', key: 'ask_gemini', tag: 'gemini' },
   { name: 'ChatGPT', provider: 'chatgpt', key: 'ask_chatgpt', tag: 'chatgpt' },
   { name: 'Claude', provider: 'claude', key: 'ask_claude', tag: 'claude' },
 ] as const satisfies ReadonlyArray<{ name: string; provider: Provider; key: string; tag: string }>;
 
-/** One prompt for every member, so the answers differ by model and not by what each was asked. */
 export function councilMemberPrompt(locale: string): string {
   return [
     'Answer the question below clearly and concisely. If it is ambiguous, answer the most likely reading rather than asking to clarify.',
@@ -506,11 +473,6 @@ export function councilSynthesisPrompt(locale: string): string {
   ].join('\n');
 }
 
-/*
- * Page change alert. The model sees only what changed (the step's line diff), never the whole page
- * or the earlier text, and the flow appends the page link itself so it is never retyped. The fence
- * is written at build time, like the selected-text templates': the diff is interpolated later.
- */
 export const NO_CHANGE_MARK = 'NO_CHANGE';
 const TAG_CHANGES = 'changes';
 

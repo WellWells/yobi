@@ -12,57 +12,37 @@ import { parseDraftReply } from './skillDraftFormat';
 import { buildSkillDraftPrompt, buildSkillRepairDelta, buildSkillRepairFull } from './skillDraftPrompt';
 import type { SkillDraftPromptInput } from './skillDraftPrompt';
 
-/*
- * One drafting round: a model call, then the checks on this computer (structure, each script's
- * example run in the sandbox). The only repair is a rewrite of a reply that holds no usable skill
- * (no blocks, no SKILL.md the agent could load): what the checks find goes to the editor, and the
- * user decides whether a fix is worth a call: every call is the user's tokens.
- * `DRAFT_CALL_BUDGET` covers the whole draft, the round after the user's answers included. The
- * files are never saved here.
- */
-
 const REPAIRS_MAX = 1;
 
 export interface SkillDraftRun {
   input: SkillDraftPromptInput;
-  /** The editor's files a revise starts from; empty for a new skill. */
   baseFiles: SkillTextFiles;
   others: readonly SkillOtherFile[];
-  /** A revise keeps the skill's name; a new skill gets one no installed skill has. */
   keepName?: string;
   taken: ReadonlySet<string>;
-  /** The installed skill whose other files are staged with the draft's for its example runs. */
   base?: string;
-  /** Calls the draft already spent: its first round, when this is the round after the answers. */
   spent: number;
   providerUrl: string;
   deps: FlowExecutorDeps;
   timeoutMs: number;
   signal?: AbortSignal;
-  /** Each step as it happens, for the editor to show what the draft is waiting for. */
   onStep?: (step: SkillDraftStep) => void;
 }
 
 type DraftValue = Extract<SkillDraftResult, { ok: true }>;
 
-/** What the draft's first call is for, by where the draft started. */
 function firstPurpose(input: SkillDraftPromptInput): SkillDraftCallPurpose {
   if (input.prior) return 'answers';
   if (input.mode === 'describe') return 'write';
   return input.mode;
 }
 
-/**
- * A revised SKILL.md keeps every header line of the one it revises but its name and description
- * (a license, a Claude Code key): the model rewrites the whole file and may drop them.
- */
 function keepHeader(before: string, after: string): string {
   const parsed = parseSkillMarkdown(after, '');
   if (hasFatalIssue(parsed.issues)) return after;
   return reviseSkillDoc(before, { name: parsed.name, description: parsed.description, instructions: parsed.body });
 }
 
-/** Puts the draft's SKILL.md under the name it must have; '' when it has none an agent could load. */
 function settleName(files: SkillTextFiles, keepName: string | undefined, taken: ReadonlySet<string>): string {
   const doc = files[SKILL_FILE];
   if (doc === undefined) return '';
@@ -92,8 +72,6 @@ export async function runSkillDraft(run: SkillDraftRun): Promise<SkillDraftResul
     const reply = parseDraftReply(raw);
     if (!reply.ok) return reject(reply.error);
     const { questions } = reply.value;
-    // The editor holds only these and refuses to save, check or try a draft holding any other (a
-    // README.md, scripts/lib/util.mjs), with no way to remove it: such a file is left out here.
     const files: SkillTextFiles = {};
     for (const [rel, body] of Object.entries(reply.value.files)) {
       if (EDITABLE_SKILL_FILE.test(rel)) files[rel] = body;
@@ -123,7 +101,6 @@ export async function runSkillDraft(run: SkillDraftRun): Promise<SkillDraftResul
     timeoutMs: run.timeoutMs,
     read,
     maxRepairs: Math.min(REPAIRS_MAX, budgetLeft - 1),
-    // BYOK keeps the conversation, so a rewrite is only why; a browser one-off starts over.
     ...(byok ? { session: createProviderSession(undefined, true) } : {}),
     transcriptRepair: () => buildSkillRepairDelta(lastError),
     buildRepair: () => buildSkillRepairFull(run.input, lastError),

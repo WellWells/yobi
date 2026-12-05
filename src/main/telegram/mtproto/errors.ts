@@ -1,10 +1,3 @@
-/**
- * What can go wrong uploading a big file as the bot over MTProto, as stable codes the user-facing
- * error path maps to words. Thrown messages are `TELEGRAM_UPLOAD:<code>[:<seconds>] <raw detail>`:
- * the raw detail is for the log only, `mtprotoErrorKey` reads nothing past the code.
- * No imports, so i18n.ts can read it without pulling in the MTProto client.
- */
-
 export const MTPROTO_ERROR_PREFIX = 'TELEGRAM_UPLOAD:';
 
 export const MTPROTO_ERROR_CODES = [
@@ -63,11 +56,9 @@ export function isAbortError(err: unknown): boolean {
   return err instanceof Error && err.name === 'AbortError';
 }
 
-/** Anything the MTProto client threw, as an error whose code the user-facing path can read. */
 export function toMtprotoError(err: unknown): Error {
   if (err instanceof MtprotoUploadError || isAbortError(err)) return err as Error;
   const raw = err instanceof Error ? err.message : String(err);
-  // A deadline the caller set (`AbortSignal.timeout`): Telegram did not answer in time.
   if (err instanceof Error && err.name === 'TimeoutError') return new MtprotoUploadError('NETWORK', raw);
   const text = rpcText(err);
   if (text === 'FLOOD_WAIT_%d' || /^FLOOD_(?:PREMIUM_)?WAIT/.test(text)) {
@@ -84,7 +75,6 @@ export function toMtprotoError(err: unknown): Error {
   return new MtprotoUploadError('FAILED', text ? `${text}: ${raw}` : raw);
 }
 
-/** The language key (and its variables) for a raw message this module produced, or null. */
 export function mtprotoErrorKey(raw: string): { key: string; vars?: Record<string, string> } | null {
   if (!raw.startsWith(MTPROTO_ERROR_PREFIX)) return null;
   const match = /^([A-Z_]+)(?::(\d+))?/.exec(raw.slice(MTPROTO_ERROR_PREFIX.length));

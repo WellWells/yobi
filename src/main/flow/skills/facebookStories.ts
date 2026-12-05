@@ -3,19 +3,10 @@ import { photoMedia, videoMedia, type FacebookPage } from './facebookMedia';
 import { arr, num, obj, str, type Json } from './jsonPick';
 import type { PostPicks, XMedia, XPost } from './xPosts';
 
-/**
- * A person's Facebook stories, from the story viewer's page read signed in. The page also lists
- * other people's buckets without media, so the bucket is found by its id, then by the card the
- * link opens.
- */
-
-/** "All" takes at most this many, the newest, as Instagram's stories do. */
 export const MAX_STORY_ITEMS = 20;
 
 export interface StoryItem {
-  /** The card's id (base64), the last part of its link. */
   card: string;
-  /** Epoch ms. */
   createdAt: number;
   media: XMedia;
 }
@@ -23,7 +14,6 @@ export interface StoryItem {
 export interface StoryBucket {
   id: string;
   owner: { id: string; name: string };
-  /** Oldest first, as the viewer plays them; cards with nothing to download are left out. */
   items: StoryItem[];
 }
 
@@ -36,15 +26,10 @@ function hasMedia(bucket: Json): boolean {
   return cardsOf(bucket).some((card) => obj(arr(card.attachments)[0]) !== undefined);
 }
 
-/** The bucket with its cards' media: the tray's copy of it has the cards alone. */
 function bucketById(page: FacebookPage, id: string): Json | undefined {
   return (page.byId.get(id) ?? []).find((o) => hasMedia(o));
 }
 
-/**
- * A video's length from its DASH manifest (`mediaPresentationDuration="PT9.170431S"`): a story's
- * video names no length elsewhere. 0 when there is none.
- */
 export function manifestDurationMs(media: Json): number {
   const result = obj(obj(media.videoDeliveryResponseFragment)?.videoDeliveryResponseResult);
   for (const manifest of arr(result?.dash_manifests)) {
@@ -69,11 +54,9 @@ function itemMedia(page: FacebookPage, card: Json): XMedia | null {
   return video.durationMs > 0 ? video : { ...video, durationMs: manifestDurationMs(media) };
 }
 
-/** The person's stories the link names; null when the page holds no such bucket with media. */
 export function readStoryBucket(page: FacebookPage, ref: Pick<FacebookStoryRef, 'bucket' | 'card'>): StoryBucket | null {
   let bucket = bucketById(page, ref.bucket);
   if (!bucket && ref.card) {
-    // The card names its bucket: a link whose first part is not the bucket's id still finds it.
     for (const card of page.byId.get(ref.card) ?? []) {
       const owner = str(obj(obj(card.story_card_info)?.bucket)?.id);
       bucket = owner ? bucketById(page, owner) : undefined;
@@ -109,7 +92,6 @@ function storyPost(bucket: StoryBucket, id: string, link: string, items: readonl
   };
 }
 
-/** The card's own number, the digits behind `S:_ISC:`: a file name's id. The base64 when it is not one. */
 function cardNumber(card: string): string {
   try {
     return /^S:_ISC:(\d+)$/.exec(atob(card))?.[1] ?? card;
@@ -118,11 +100,6 @@ function cardNumber(card: string): string {
   }
 }
 
-/**
- * What a story link takes, as one post: `one` the card it names (null when that card is gone),
- * `all` the newest 20; the link alone all of them too, with a menu to choose from (`picks`) when
- * there is more than one.
- */
 export function storyBucketPost(bucket: StoryBucket, ref: FacebookStoryRef): XPost | null {
   const linkOf = (card: string, pick: FacebookStoryRef['pick'] = ''): string => facebookStoryLink(bucket.id, card, pick);
   if (ref.pick === 'one') {

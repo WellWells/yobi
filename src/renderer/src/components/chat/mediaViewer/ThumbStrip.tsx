@@ -9,20 +9,14 @@ const WIDE_MAX = 160;
 const GAP = 3;
 const CURRENT_MARGIN = 9;
 
-/** The current thumbnail keeps its own shape, between the narrow width and `WIDE_MAX`. */
 export function currentThumbWidth(aspect: number | undefined): number {
   return Math.min(WIDE_MAX, Math.max(NARROW, Math.round(STRIP_HEIGHT * (aspect ?? 1))));
 }
 
-/** How far the row slides so the current thumbnail sits in the middle. */
 export function stripShift(index: number, currentWidth: number): number {
   return index * (NARROW + GAP) + CURRENT_MARGIN + currentWidth / 2;
 }
 
-/**
- * Every item of the turn along the bottom, as Telegram shows an album: the others as narrow
- * dimmed slices, the current one at its own shape in the middle; a click goes to that item.
- */
 export const ThumbStrip: React.FC<{
   files: readonly string[];
   index: number;

@@ -1,10 +1,3 @@
-/**
- * New Taipei Metro's status banner: every ntmetro.com.tw page's header carries a "營運狀況" menu
- * with the whole-network words ("全線正常營運", class text-success) and one item per line (淡海輕軌,
- * 安坑輕軌, 環狀線, 三鶯線), each a coloured dot and words ("全線正常運作", dot #41c183). Read from the
- * home page, 2026-10-22; nothing but "normal" has been seen, so other words count as not normal and
- * a dot that disagrees with the words leaves it undecided.
- */
 import { load } from 'cheerio';
 import type { LineStatus, MetroDeps, StatusSource } from './metroTypes';
 import { browserHeaders, railText } from '../rail/railHttp';
@@ -45,7 +38,6 @@ export function parseNtmetroStatus(html: string, source = NTMETRO_HOME): LineSta
     const link = $(el);
     const line = clean(link.attr('title') ?? '');
     if (!line) return;
-    // The words follow the <hr>; before it are the names (淡海輕軌 / Danhai LRT).
     const parts = (link.html() ?? '').split(/<hr\b[^>]*>/iu);
     const text = parts.length > 1 ? clean(load(`<div>${parts[parts.length - 1]}</div>`)('div').text()) : '';
     const colour = /color:\s*(#[0-9a-f]{3,6})/iu.exec(link.find('i').attr('style') ?? '')?.[1]?.toLowerCase();

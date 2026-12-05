@@ -8,16 +8,8 @@ type Pending = (choice: AgentConfirmChoice, fromRenderer?: boolean) => void;
 
 const pending = new Map<string, Pending>();
 
-/**
- * An unanswered prompt is denied after this long; otherwise the run would hold one of the two
- * FlowQueue slots forever (a running entry cannot be cancelled from the queue).
- */
 const CONFIRM_TIMEOUT_MS = 10 * 60_000;
 
-/**
- * Settling is owned by the stored resolver (it deletes its own entry, clears its timer, detaches
- * its listener); a caller that deleted the entry first would leave the promise unsettled.
- */
 export function resolveAgentConfirm(id: string, choice: AgentConfirmChoice): void {
   pending.get(id)?.(choice, true);
 }
@@ -45,11 +37,7 @@ export function askRenderer(
     function settle(choice: AgentConfirmChoice, fromRenderer = false): void {
       if (!pending.delete(id)) return;
       if (timer) clearTimeout(timer);
-      // Detached on every exit, not just a window close, or each confirmation leaks a listener.
       win!.removeListener('closed', onClosed);
-      // The renderer already dropped the one it answered itself; anything settled HERE (timeout,
-      // run cancelled) is still on screen and has to be taken down, or the next request inherits
-      // an open modal and the click aimed at this one.
       if (!fromRenderer && !win!.isDestroyed()) {
         win!.webContents.send(IPC.AGENT_CONFIRM_DISMISS, id);
       }

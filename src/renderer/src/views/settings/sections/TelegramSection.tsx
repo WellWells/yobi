@@ -22,7 +22,6 @@ type TelegramSettings = ReturnType<typeof useTelegramSettings>;
 
 interface Props {
   telegram: TelegramSettings;
-  /** Each paired account's grants and owner mark, edited under its row. */
   access: BotAccessControls;
   t: (key: string) => string;
   showSection: (tags: readonly string[], category: 'bots') => boolean;

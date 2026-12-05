@@ -1,14 +1,7 @@
-/**
- * Station names → station keys. A rider names a place the way they say it (with or without
- * "station", either spelling of Tai, Chinese or English), and one place is often two stations:
- * THSR Zuoying sits on TRA Xinzuoying, and there is no THSR Kaohsiung at all. So a place resolves
- * to every station that serves it, and the router picks among them.
- */
 import { TRA_STATION_ROWS } from './traStationTable';
 import { nodeId, nodeMode, railNode } from './railTypes';
 import type { RailMode, RailNode } from './railTypes';
 
-/** THSR's stations: TDX id, the id THSR's own site uses, names. */
 export const THSR_STATIONS = [
   { id: '0990', web: 'NanGang', zh: '南港', en: 'Nangang' },
   { id: '1000', web: 'TaiPei', zh: '台北', en: 'Taipei' },
@@ -24,18 +17,16 @@ export const THSR_STATIONS = [
   { id: '1070', web: 'ZuoYing', zh: '左營', en: 'Zuoying' },
 ] as const;
 
-/** Where a rider changes between THSR and TRA. Ten minutes covers the walk at every one of them. */
 export const TRANSFER_LINKS: readonly { thsr: RailNode; tra: RailNode; minutes: number }[] = [
-  { thsr: 'thsr:0990', tra: 'tra:0980', minutes: 10 }, // Nangang, one building
-  { thsr: 'thsr:1000', tra: 'tra:1000', minutes: 10 }, // Taipei, one building
-  { thsr: 'thsr:1010', tra: 'tra:1020', minutes: 10 }, // Banqiao, one building
-  { thsr: 'thsr:1030', tra: 'tra:1194', minutes: 10 }, // Hsinchu ↔ Liujia
-  { thsr: 'thsr:1040', tra: 'tra:3340', minutes: 10 }, // Taichung ↔ Xinwuri
-  { thsr: 'thsr:1060', tra: 'tra:4272', minutes: 10 }, // Tainan ↔ Shalun
-  { thsr: 'thsr:1070', tra: 'tra:4340', minutes: 10 }, // Zuoying ↔ Xinzuoying
+  { thsr: 'thsr:0990', tra: 'tra:0980', minutes: 10 },
+  { thsr: 'thsr:1000', tra: 'tra:1000', minutes: 10 },
+  { thsr: 'thsr:1010', tra: 'tra:1020', minutes: 10 },
+  { thsr: 'thsr:1030', tra: 'tra:1194', minutes: 10 },
+  { thsr: 'thsr:1040', tra: 'tra:3340', minutes: 10 },
+  { thsr: 'thsr:1060', tra: 'tra:4272', minutes: 10 },
+  { thsr: 'thsr:1070', tra: 'tra:4340', minutes: 10 },
 ];
 
-/** Extra stations a place name also means, beyond the stations literally called that. */
 const PLACE_ALIASES: Readonly<Record<string, readonly RailNode[]>> = {
   高雄: ['thsr:1070'],
   kaohsiung: ['thsr:1070'],
@@ -51,7 +42,6 @@ const THSR_WORDS = /高鐵|高铁|thsr|hsr/iu;
 const TRA_WORDS = /臺鐵|台鐵|台铁|火車|火车|\btra\b/iu;
 const SUFFIXES = /(火車站|車站|车站|站|main station|railway station|station)$/u;
 
-/** The form names are compared in: NFKC, no spaces, one spelling of Tai, lower case, no trailing "station". */
 export function normalizePlace(text: string): string {
   return text.normalize('NFKC').toLowerCase().replace(/\s+/gu, ' ').trim()
     .replace(/[臺]/gu, '台')
@@ -103,7 +93,6 @@ export interface UnresolvedPlace {
   suggestions: string[];
 }
 
-/** Station names sharing the most characters with what was typed, for the "did you mean" list. */
 function suggest(key: string, limit = 5): string[] {
   const chars = new Set([...key]);
   const scored = STATIONS
@@ -118,10 +107,6 @@ function suggest(key: string, limit = 5): string[] {
   return [...new Set(scored.map((entry) => entry.name))].slice(0, limit);
 }
 
-/**
- * Every station a place name means. A name with an operator in it ("THSR Zuoying") keeps only
- * that operator's stations; `modes` narrows further. A name nothing matches comes back with suggestions instead.
- */
 export function resolvePlace(text: string, modes: readonly RailMode[] = ['thsr', 'tra']): ResolvedPlace | UnresolvedPlace {
   const query = text.trim();
   let allowed = modes;
@@ -139,7 +124,6 @@ export function isResolved(place: ResolvedPlace | UnresolvedPlace): place is Res
   return 'nodes' in place;
 }
 
-/** A station's printed name; TRA and THSR each keep their own spelling of Tai. */
 export function stationName(node: RailNode, lang: 'zh' | 'en' = 'zh'): string {
   const station = BY_NODE.get(node);
   if (!station) return nodeId(node);
@@ -150,12 +134,10 @@ export function isKnownStation(node: RailNode): boolean {
   return BY_NODE.has(node);
 }
 
-/** The id THSR's own site uses for a THSR station key. */
 export function thsrWebCode(node: RailNode): string | undefined {
   return THSR_STATIONS.find((s) => node === railNode('thsr', s.id))?.web;
 }
 
-/** The THSR station key a name printed by THSR's site stands for. */
 export function thsrNodeByName(name: string): RailNode | undefined {
   const key = normalizePlace(name);
   const station = THSR_STATIONS.find((s) => normalizePlace(s.zh) === key || normalizePlace(s.en) === key);

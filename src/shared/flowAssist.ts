@@ -1,29 +1,19 @@
 import type { FlowBuildIssue, FlowClarification, FlowDefinition, SkillType } from './types';
 import { DEFAULT_SKILL_CONFIG } from './flowSkillSpecs';
 
-/*
- * The flow editor's AI assistant (the right pane's Assistant tab): change the open flow by saying
- * what to change, explain what it does, name its steps. Every request carries the editor's draft
- * (unsaved changes included) and comes back as a proposal; nothing is saved until the user applies
- * it and then presses Save. Pure: the request shapes, their parsers and the change list.
- */
-
 export type FlowAssistFailure =
   | { ok: false; reason: 'cancelled' }
   | { ok: false; reason: 'failed'; error: string };
 
 export interface FlowAssistEditRequest {
-  /** Picked by the window; a cancel names it. */
   id: string;
   providerUrl: string;
   flow: FlowDefinition;
   change: string;
-  /** The user's answers to the questions the last try asked. */
   answers?: FlowClarification[];
 }
 
 export type FlowAssistEditResult =
-  /** The whole flow with the change made; `paused` = it adds a step that acts on the computer, so it comes back switched off. */
   | { ok: true; status: 'proposal'; flow: FlowDefinition; issues: FlowBuildIssue[]; paused: boolean }
   | { ok: true; status: 'questions'; questions: string[] }
   | { ok: true; status: 'unchanged' }
@@ -37,19 +27,13 @@ export interface FlowAssistExplainRequest {
 
 export type FlowAssistExplainResult = { ok: true; markdown: string } | FlowAssistFailure;
 
-/** One step as the naming prompt reads it: what the editor's summary says it does. */
 export interface StepNameMaterial {
   id: string;
-  /** 1-based, as the steps are numbered everywhere the user sees them. */
   index: number;
   type: SkillType;
-  /** The step's kind in the interface language ("AI 提示"). */
   typeName: string;
-  /** The name it has now; '' when it has only its kind's name. */
   label: string;
-  /** The card's summary line(s): what it reads, what it does, where it sends. */
   summary: string;
-  /** The name later steps read its result by (`{{key}}`); '' when it hands nothing on. */
   outputKey?: string;
 }
 
@@ -57,31 +41,24 @@ export interface FlowAssistNamesRequest {
   id: string;
   providerUrl: string;
   flowName: string;
-  /** Every step, for context: a name reads right only beside its neighbours. */
   steps: StepNameMaterial[];
-  /** The ids to name. */
   targets: string[];
 }
 
 export type FlowAssistNamesResult = { ok: true; names: Record<string, string> } | FlowAssistFailure;
 
-/** Output names for the target steps (`outputKey`), the way step names are asked for. */
 export interface FlowAssistKeysRequest extends FlowAssistNamesRequest {
-  /** Names the flow already means something else by: built-ins, loop variables, a trigger's input. */
   reserved: string[];
 }
 
 export type FlowAssistKeysResult = { ok: true; keys: Record<string, string> } | FlowAssistFailure;
 
-/** What an output name may look like (`OUTPUT_KEY_RE`, kept lower case and short so it reads in a field). */
 export const ASSIST_OUTPUT_KEY_RE = /^[a-z][a-z0-9_]{1,31}$/;
 
-/** An output name the editor gave by itself: the step's kind or base with a number (`llm_1`, `rss_2`). */
 export function isNumberedOutputKey(key: string): boolean {
   return /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*_\d+$/.test(key.trim());
 }
 
-/** A flow this long is named in one request; the rest keep their names (the panel says so). */
 export const ASSIST_NAME_MAX_STEPS = 60;
 export const ASSIST_STEP_LINE_MAX_CHARS = 220;
 export const ASSIST_CHANGE_MAX_CHARS = 4_000;
@@ -92,13 +69,11 @@ export function clipLine(text: string, max: number): string {
   return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : flat;
 }
 
-/** One step as a naming prompt reads it; `target` marks the ones to name with *. */
 export function stepMaterialLine(step: StepNameMaterial, target: boolean): string {
   const named = step.label ? ` "${clipLine(step.label, 60)}"` : '';
   return clipLine(`${target ? '*' : ' '} #${step.index} [${step.typeName}]${named}: ${step.summary || '-'}`, ASSIST_STEP_LINE_MAX_CHARS);
 }
 
-/** The steps around one, for naming it alone (the ✨ on its name field). */
 export const STEP_NAME_NEIGHBOURS = 2;
 
 export function singleStepMaterial(flowName: string, steps: readonly StepNameMaterial[], stepId: string): string {
@@ -178,7 +153,6 @@ export function parseAssistKeysRequest(raw: unknown): FlowAssistKeysRequest | nu
   return { ...names, steps, targets, reserved };
 }
 
-/** What the editor compares to tell whether the draft moved on since a request was sent. */
 export function assistBaseKey(flow: FlowDefinition): string {
   return JSON.stringify([flow.name, flow.description ?? '', flow.trigger, flow.extraTriggers ?? [], flow.variables ?? [], flow.steps]);
 }
@@ -188,7 +162,6 @@ export type AssistChangeKind = 'added' | 'changed' | 'removed';
 export interface AssistChange {
   kind: AssistChangeKind;
   stepId: string;
-  /** 1-based position: in the proposal for added and changed, in the draft for removed. */
   index: number;
   type: SkillType;
   label: string;
@@ -202,17 +175,12 @@ export interface AssistChangeList {
   variables: boolean;
 }
 
-/** A step as it behaves: the model reads configs without their defaults and writes them back so. */
 function stepKey(step: FlowDefinition['steps'][number]): string {
   const config = Object.entries({ ...(DEFAULT_SKILL_CONFIG[step.type] ?? {}), ...step.config })
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   return JSON.stringify([step.type, step.label, step.outputKey ?? '', config]);
 }
 
-/**
- * What a proposal changes, by step id (a revision keeps the ids of the steps it keeps), so each
- * row can take the user to its card. Steps that only moved are not listed.
- */
 export function assistChanges(before: FlowDefinition, after: FlowDefinition): AssistChangeList {
   const old = new Map(before.steps.map((step) => [step.id, step]));
   const kept = new Set(after.steps.map((step) => step.id));

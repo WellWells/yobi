@@ -1,11 +1,3 @@
-/**
- * line_download_note_media and line_download_album: line-cli's notes download and albums download.
- * A read op lists the photos and videos with what the core needs to fetch each one; then one
- * download_item per file writes it to a hidden temporary file in Downloads/Yobi, which is named and
- * placed here by line_download's rules (`<time>_<id><ext>`, an identical file reused, a different
- * one kept beside a "(2)") and noted for the Downloads/Yobi cleanup. When Windows blocks the
- * connection the rest are skipped, not retried.
- */
 import { open, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isLineError, LineError } from './errors';
@@ -22,7 +14,6 @@ import { adaptTimelineMessage } from './nativeMessageAdapt';
 
 interface Job {
   res: DownloadResult;
-  /** The download_item params; absent = nothing to fetch (res already says why). */
   params?: NativeTimelineParams;
 }
 
@@ -39,13 +30,11 @@ async function readHead(path: string): Promise<Buffer> {
   }
 }
 
-/** A saved photo's or video's name, as line-cli names it: a video's ISO box makes it .mp4. */
 export function timelineFileName(sentAt: string, id: string, head: Buffer): string {
   const name = downloadFileName(sentAt, safeFileName(id), '', head);
   return name.endsWith('.bin') && head.length >= 12 && head.subarray(4, 8).toString('latin1') === 'ftyp' ? `${name.slice(0, -4)}.mp4` : name;
 }
 
-// The download of one job; `blocked` carries a refusal over to the jobs after it.
 async function fetchJob(run: TimelineRun, chat: TimelineChat, tool: string, job: Job, dir: string, state: { blocked: string; saved: string[] }): Promise<DownloadResult> {
   const { res, params } = job;
   if (!params) return res;
@@ -57,7 +46,6 @@ async function fetchJob(run: TimelineRun, chat: TimelineChat, tool: string, job:
     reply = await run.call({ op: 'download_item', chat: chat.chat_id, tool, params: { ...params, targetPath } });
   } catch (err) {
     await dropTemp();
-    // A missing or broken core fails every file the same way: the rest are skipped.
     if (isLineError(err) && (err.code === 'NATIVE_CORE_UNAVAILABLE' || err.code === 'UNSUPPORTED_PLATFORM')) state.blocked = errorText(err);
     return { ...res, status: 'http_error', note: errorText(err) };
   }
@@ -65,7 +53,6 @@ async function fetchJob(run: TimelineRun, chat: TimelineChat, tool: string, job:
   if (out.status !== 'downloaded') {
     await dropTemp();
     if (out.status === 'blocked') {
-      // Worded as line_download words it.
       state.blocked = blockedNote(run.host.exePath);
       return { ...res, status: 'http_error', note: state.blocked };
     }
@@ -81,7 +68,6 @@ async function fetchJob(run: TimelineRun, chat: TimelineChat, tool: string, job:
   }
 }
 
-// Runs the jobs in order within the time budget; the folder is made only when one has a file.
 async function fetchJobs(run: TimelineRun, chat: TimelineChat, tool: string, jobs: Job[], again: string): Promise<TimelineAnswer> {
   if (!jobs.some((job) => job.params)) return { value: jobs.map((job) => omitEmpty(job.res)), notes: [] };
   const folder = await run.host.downloads();
@@ -106,13 +92,6 @@ function chatName(chat: TimelineChat): string {
   return chat.name || chat.chat_id;
 }
 
-/**
- * A note's photos and videos: line-cli's notes download. One known difference: line-cli also lists
- * a medium that is neither a photo nor a video as {status: unsupported, note: "not a photo or
- * video"}, but the core's `note` op leaves such media out of both `objects` and the note's media,
- * so they cannot be listed here and a note holding only those gets the "has no photos or videos"
- * note instead. Closing it needs the core to name them (an ABI change in linecli).
- */
 export async function downloadNoteMedia(run: TimelineRun, chat: string, id: string): Promise<TimelineAnswer> {
   const tool = TOOL_WORDS.notesDownload;
   const reply = await run.call({ op: 'note', chat, tool, params: { postId: id, comments: 0, ids: true } });
@@ -131,7 +110,6 @@ export async function downloadNoteMedia(run: TimelineRun, chat: string, id: stri
   return { value: dropSenderIds(got.value as DownloadResult[], false), notes: [...notes, ...got.notes] };
 }
 
-/** An album's photos: those named in `photoIds`, or the newest `limit` (line-cli's albums download). */
 export async function downloadAlbum(run: TimelineRun, chat: string, albumId: string, photoIds: readonly string[], limit: number): Promise<TimelineAnswer> {
   const tool = TOOL_WORDS.albumsDownload;
   const lim = clampLimit(limit, DEFAULT_ALBUM_PHOTOS_LIMIT, MAX_ALBUM_PHOTOS_LIMIT);

@@ -11,11 +11,9 @@ import { sendLog } from '../helpers';
 
 interface LyricsForTranslation {
   text: string;
-  /** The ordinary chat response or the catalogue title. Never derive this from displayed words. */
   title?: string;
 }
 
-/** A follow-up addresses the last answer. A quoted bot message can identify an older recording in the same chat. */
 export function previousLyrics(doc: ConversationDoc | null | undefined, replyTo: AgentReplyContext | undefined, intent: NonNullable<ReturnType<typeof lyricsTranslationIntent>>): LyricsForTranslation | undefined {
   if (intent.quotes.length) {
     const matches = doc?.turns.slice().reverse().filter((turn) => typeof turn.meta.lyrics === 'string')
@@ -30,7 +28,6 @@ export function previousLyrics(doc: ConversationDoc | null | undefined, replyTo:
   if (!replyTo.self || !replyTo.text.trim()) return undefined;
   const quote = replyTo.text.trim();
   const known = doc?.turns.slice().reverse().find((turn) => typeof turn.meta.lyrics === 'string' && turn.meta.lyrics.includes(quote));
-  // A bot flow can have delivered this recording before a Yobi conversation existed.
   if (known?.meta.lyrics) return { text: known.meta.lyrics, title: known.response };
   return /^[^\n]+ — [^\n]+\n\n[^\s]/u.test(quote) ? { text: quote } : undefined;
 }
@@ -71,7 +68,6 @@ export async function lyricsTranslationReply(
 
 const translate = createTranslator({ fetchFn: (url, init) => fetch(url, init) });
 
-/** Translate only the words. Keep blank verses and any synced-lyrics time tags in place. */
 export async function translateLyricsText(text: string, to: TranslateLanguage, signal: AbortSignal): Promise<string> {
   const target = engineLanguage(to);
   if (!target || config.translateConnectorEnabled === false) throw new Error(t(getLangCache(), 'lyrics.translateAccess'));

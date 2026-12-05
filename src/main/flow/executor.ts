@@ -45,7 +45,7 @@ import { CAPTION_BUDGET_KEY, captionBudgetFor } from './captionBudget';
 import { resolveMcpArguments } from './skills/mcpCall';
 import { navigatePageBlank } from './skills/browserPages';
 import { signInUseOf } from './skills/readAccess';
-import { describeStepError, localizeStepError } from './userError';
+import { describeStepError, isPartlyDelivered, localizeStepError, markPartlyDelivered } from './userError';
 import { getProviderLabel } from '../providers';
 import { PERPLEXITY_CLOUDFLARE_ERROR_NAME } from '../providers/perplexity';
 import { FLOW_VAR_PREFIX } from '../../shared/flowVariables';
@@ -59,34 +59,24 @@ interface RunProgress {
   completed: number;
   stopped: boolean;
   aborted: boolean;
-  /** Steps lost to `emitFailFlag` in this run — the run still succeeds, so nothing else records it. */
   softFailures: number;
-  /** The first of those, worded like `displayError`, so the run's notification can name it. */
   softFailureError?: string;
+  retries: number;
+  stoppedAfterDelivery?: boolean;
   error?: string;
   displayError?: string;
-  /**
-   * The step that threw first. A step inside a loop fails the run through the loop step, and the
-   * user is owed the name of the one that actually broke.
-   */
   failedStep?: SkillInstance;
   finalOutput?: string;
   displayText?: string;
   lastLlmProvider?: string;
   titleHint?: string;
   buttons?: FlowButton[];
-  /** Buttons the step that produced `finalOutput` offers itself (`youtube_info`'s menu). */
   resultButtons?: FlowButton[];
   savedFiles?: string[];
   chatMedia?: string[];
   postCard?: string;
 }
 
-/**
- * Every step execution is counted, including each pass through a loop body: a nested step that
- * fails on four of five items is the exact shape this exists to surface, and `progress.completed`
- * cannot see it because it only advances at depth 0.
- */
 function noteStep(
   flowId: string,
   step: SkillInstance,
@@ -110,7 +100,6 @@ export function titleHintFor(type: SkillType, subVars: Record<string, string>): 
   if (type === 'gmap_reviews' && place) return t(getLangCache(), 'mapReviews.title', { place });
   if (type === 'youtube' || type === 'youtube_info' || type === 'youtube_download' || type === 'sticker_store') return (subVars.title ?? '').trim();
   if (type === 'x_media') {
-    // A forum article has a title of its own (a PTT article).
     const title = (subVars.title ?? '').trim();
     if (title) return title;
     const who = (subVars.name ?? '').trim() || (subVars.author ?? '').trim();
@@ -120,17 +109,11 @@ export function titleHintFor(type: SkillType, subVars: Record<string, string>): 
   return '';
 }
 
-/**
- * What a step contributes to the chat answer. A download's output is a file path; the person
- * reading the chat wants the sentence that says where it went.
- */
 const LLM_EXPORT_FIELDS = ['png', 'webp', 'pdf'] as const;
 
 function resultTextFor(type: SkillType, output: string, subVars: Record<string, string>): string {
   if (type === 'youtube_download' || type === 'sticker_store') return (subVars.summary ?? '').trim() || output;
-  // The post itself, then where its media went (or that it had none).
   if (type === 'x_media') return [subVars.message, subVars.summary || subVars.notice].filter((part) => part?.trim()).join('\n\n') || output;
-  // Several export formats: every file, one per line, not only the last one (the step's output).
   if (type === 'llm') {
     const files = [...new Set(LLM_EXPORT_FIELDS.map((format) => subVars[format] ?? '').filter(Boolean))];
     if (files.length > 1) return files.join('\n');
@@ -138,7 +121,7 @@ function resultTextFor(type: SkillType, output: string, subVars: Record<string, 
   return output;
 }
 
-const NON_RESULT_STEP_TYPES = new Set<SkillType>(['loop', 'end_loop', 'if', 'end_if', 'comment', 'bot', 'break', 'continue', 'stop']);
+const NON_RESULT_STEP_TYPES = new Set<SkillType>(['loop', 'end_loop', 'if', 'end_if', 'comment', 'bot', 'line_send', 'break', 'continue', 'stop']);
 
 function flowTrace(flow: FlowDefinition): string {
   return flowTraceName(flow.name);
@@ -157,13 +140,16 @@ export function unwrapStepOutput(type: SkillType, raw: string): StepOutput {
         title?: unknown;
         isFailed?: unknown;
         image?: unknown;
+        note?: unknown;
       };
       if (env && typeof env.transcript === 'string') {
         const transcript = env.transcript;
         const title = typeof env.title === 'string' ? env.title : '';
         const isFailed = env.isFailed === '1' ? '1' : '0';
         const image = typeof env.image === 'string' ? env.image : '';
-        return { output: transcript, subVars: { title, transcript, isFailed, image } };
+        const subVars: Record<string, string> = { title, transcript, isFailed, image };
+        if (typeof env.note === 'string' && env.note) subVars.note = env.note;
+        return { output: transcript, subVars };
       }
     } catch {
     }
@@ -212,43 +198,14 @@ export function unwrapStepOutput(type: SkillType, raw: string): StepOutput {
   return { output: raw, subVars: {} };
 }
 
-// The __attachmentAllowlist injection is the wiring half of the attachment gate: a step type
-// missing from it can send no file at all.
-/**
- * Set (to "1") only on a run the person started in the desktop chat: the one kind of run that may
- * show them a window. `FlowManager` sets it from the run's source and drops it from anything else.
- */
 export const INTERACTIVE_RUN_KEY = '__run.interactive';
 
-/**
- * How far a run may read a pasted link with the site sign-ins in Settings: `full` (runs not
- * started by a bot, an admin in their private chat), `posts` (an admin in a group: their pasted
- * post as `full`, no stories or profiles) or `others` (anyone else's bot message: no post marked
- * as shown to some people only, no stories or profiles; `signInUseForRun`).
- * `FlowManager` sets it and drops it from anything a caller hands it; a run without it reads
- * every link as a visitor.
- */
 export const SIGNED_IN_RUN_KEY = '__run.signedIn';
 
-/**
- * Set (to "1") on a run a Telegram or LINE message started, so a connector step refuses to change
- * anything (`mcpStepRefusal`). `FlowManager` sets it from the run's source and drops it from anything else.
- */
 export const BOT_RUN_KEY = '__run.bot';
 
-/**
- * The run's own marks, and who asked from which chat (`bot.triggerChatId`, `bot.triggerUserId`…):
- * a LINE PC bot step may send anywhere only to the chat the run was asked from, and the asker's id
- * decides download caps and whether a reply names a folder on this computer.
- */
 const SEALED_KEY_PREFIXES = ['__run.', 'bot.trigger'] as const;
 
-/**
- * A run's variables. Once the run's own marks are in (`sealed`), no step can write a sealed key:
- * a step whose output key is `__run.bot` would otherwise clear the mark that keeps a bot-started
- * run from changing a connector's data, or forge a sign-in mark; a loop whose variable is `bot`
- * would otherwise turn any id into the chat the run was asked from.
- */
 class RunContext extends Map<string, string> {
   sealed = false;
 
@@ -264,10 +221,8 @@ function sealedCopy(context: Map<string, string>): RunContext {
   return copy;
 }
 
-/** The steps that read a pasted link, and so may be told to leave the sign-ins alone. */
 const LINK_READING_STEPS: ReadonlySet<string> = new Set(['x_media', 'x_thread', 'youtube_info', 'youtube_download', 'youtube']);
 
-/** The flow's own bot command, which its bot steps' buttons run again. */
 export function flowBotCommand(flow: FlowDefinition): string {
   return botCommandOf([flow.trigger, ...(flow.extraTriggers ?? [])]);
 }
@@ -280,12 +235,10 @@ export async function resolveStepConfig(
 ): Promise<Record<string, string>> {
   const resolvedConfig = interpolateConfig(step.config, context);
   if (step.type === 'js' || step.type === 'browser_js') {
-    // A value is data, never code: quoted where it sits in a string, a literal elsewhere.
     resolvedConfig.code = interpolateCode(step.config.code ?? '', context);
   }
   if (step.type === 'browser') {
     resolvedConfig.url = interpolateBrowserUrls(step.config.url ?? '', context);
-    // The editor's URL rows: each keeps its page position (`.pageN`), a bad row included.
     if (parseJsonStringArray(step.config.url ?? '')) resolvedConfig.__urlRows = 'true';
   }
   if (step.type === 'bot') {
@@ -300,45 +253,33 @@ export async function resolveStepConfig(
     resolvedConfig.__originalChatIdsTemplate = botStepTargets(step.config);
     resolvedConfig.__attachmentAllowlist = JSON.stringify(getProducedFiles(context));
     resolvedConfig.__triggerPlatform = context.get('bot.triggerPlatform') ?? '';
-    // Buttons run this flow again on a press, on behalf of whoever started this run.
     resolvedConfig.__flowId = flowId;
     resolvedConfig.__botCommand = botCommand;
     resolvedConfig.__triggerUserId = context.get('bot.triggerUserId') ?? '';
-    // What a reply into the asking chat quotes.
     resolvedConfig.__triggerChatId = context.get('bot.triggerChatId') ?? '';
     resolvedConfig.__triggerMessageId = context.get('bot.triggerMessageId') ?? '';
-    // Whether that message is the input alone, so an answer may take its place.
     resolvedConfig.__triggerIsInput = context.get(TRIGGER_IS_INPUT_VARIABLE) ?? '';
-    // Whether it was a button on the bot's own video, so a video answer may take that video's place.
     resolvedConfig.__triggerIsVideo = context.get(TRIGGER_IS_VIDEO_VARIABLE) ?? '';
   }
   if (step.type === 'youtube_info' || step.type === 'youtube_download' || step.type === 'sticker_store') {
     resolvedConfig.__triggerPlatform = context.get('bot.triggerPlatform') ?? '';
-    // Who asked decides the size cap and whether the reply may name a folder on this computer.
     resolvedConfig.__triggerUserId = context.get('bot.triggerUserId') ?? '';
     resolvedConfig.__triggerChatId = context.get('bot.triggerChatId') ?? '';
   }
   if (step.type === 'sticker_store') {
-    // A custom emoji set is offered only to a Telegram account with Premium.
     resolvedConfig.__triggerPremium = context.get('bot.triggerPremium') ?? '';
   }
   if (step.type === 'x_media') {
-    // Which chat started the run decides where the media goes: a file for Telegram, a URL for LINE.
     resolvedConfig.__triggerPlatform = context.get('bot.triggerPlatform') ?? '';
   }
   if (step.type === 'x_media' || step.type === 'x_thread' || step.type === 'youtube_info' || step.type === 'youtube_download') {
-    // A site that wants a person to click its check (Cloudflare's; Google's "unusual traffic" for
-    // YouTube) may show them a window only when they started the run at the computer
-    // (`siteVerification.ts`).
     resolvedConfig.__interactive = context.get(INTERACTIVE_RUN_KEY) === '1' ? '1' : '';
   }
   if (LINK_READING_STEPS.has(step.type)) {
-    // A bot message reads a link through the owner's sign-ins only as far as its mark allows.
     const signIn = signInUseOf(context.get(SIGNED_IN_RUN_KEY));
     resolvedConfig.__signedIn = signIn === 'none' ? '' : signIn;
   }
   if (step.type === 'mcp') {
-    // Filled in from the template, not from text a variable was already spliced into (`interpolateMcpArguments`).
     resolvedConfig.arguments = resolveMcpArguments(step.config.arguments ?? '', context);
     resolvedConfig.__botRun = context.get(BOT_RUN_KEY) === '1' ? '1' : '';
   }
@@ -354,6 +295,15 @@ export async function resolveStepConfig(
   if (step.type === 'email_send') {
     resolvedConfig.__attachmentAllowlist = JSON.stringify(getProducedFiles(context));
   }
+  if (step.type === 'line_send' || step.type === 'line_read' || step.type === 'bot') {
+    resolvedConfig.__accountTemplate = step.config.account ?? '';
+  }
+  if (step.type === 'line_send') {
+    resolvedConfig.__attachmentAllowlist = JSON.stringify(getProducedFiles(context));
+    resolvedConfig.__toTemplate = step.config.to ?? '';
+    resolvedConfig.__triggerUserId = context.get('bot.triggerUserId') ?? '';
+    resolvedConfig.__triggerPlatform = context.get('bot.triggerPlatform') ?? '';
+  }
   if (step.type === 'browser_open' || step.type === 'browser_close') {
     resolvedConfig.__flowId = flowId;
   }
@@ -367,15 +317,9 @@ async function runStep(
   signal?: AbortSignal,
 ): Promise<string> {
   const stepTimeoutMs = resolveStepTimeoutMs(step.type, deps, resolvedConfig);
-  // An llm step, and an rss step whose skip rules ask a model, wait for the run slot and the LLM
-  // lane before the model works: that wait is not the step's time, so each bounds its own work
-  // (the model once the lane is held; the rss feed read) instead of being cut off from outside.
   if (step.type === 'llm' || step.type === 'rss') {
     return executeSkill(step.type, step.id, resolvedConfig, deps, stepTimeoutMs, signal);
   }
-  // `withStepTimeout` gives up on the work but cannot cancel it, so the skill gets a signal of its
-  // own that fires on Stop AND on the timeout: a shell command or a download is killed rather than
-  // finishing later for nobody (and holding its site's download slot meanwhile).
   const stepController = new AbortController();
   const stopStep = (): void => stepController.abort();
   if (signal?.aborted) stopStep();
@@ -397,11 +341,6 @@ async function runStep(
   }
 }
 
-/**
- * When a top-level loop ends each body step keeps the outcome of its last pass: a pass logs its own
- * 'completed', a skip or soft failure stays as logged, note included (a Stop keeps "stopped"); still
- * 'running' means that pass finished without a log of its own; a step that never ran is skipped.
- */
 function settleLoopBody(
   flow: FlowDefinition,
   loopIndex: number,
@@ -483,10 +422,8 @@ async function expandLoop(
         }
         loopContext.set(loopVar, valStr);
       }
-      // An item a list step handed on is seen once its pass went through; a pass that lost a step
-      // to emitFailFlag (or threw) leaves it to be retried next run.
       const link = loopItemLink(item);
-      const softBefore = progress.softFailures;
+      const retriesBefore = progress.retries;
       const settle = async (outcome: 'ack' | 'failed'): Promise<void> => {
         if (!link) return;
         await currentSeenLedger()?.settleItem(link, outcome).catch((err: unknown) => {
@@ -497,15 +434,18 @@ async function expandLoop(
         await runRange(flow, loopIndex + 1, bodyEnd, loopContext, deps, bodyLog, progress, depth + 1, iterationTrace, signal);
       } catch (err) {
         if (err instanceof BreakLoopSignal || err instanceof ContinueLoopSignal) {
-          await settle(progress.softFailures > softBefore ? 'failed' : 'ack');
+          await settle(progress.retries > retriesBefore ? 'failed' : 'ack');
           if (err instanceof BreakLoopSignal) break;
           continue;
         }
-        await settle('failed');
+        await settle(isPartlyDelivered(err) && progress.retries === retriesBefore ? 'ack' : 'failed');
         throw err;
       }
-      if (progress.aborted) break;
-      await settle(progress.error || progress.softFailures > softBefore ? 'failed' : 'ack');
+      if (progress.aborted) {
+        if (progress.stoppedAfterDelivery) await settle(progress.retries === retriesBefore ? 'ack' : 'failed');
+        break;
+      }
+      await settle(progress.error || progress.retries > retriesBefore ? 'failed' : 'ack');
     }
     if (!nested) {
       settleLoopBody(flow, loopIndex, bodyEnd, lastStatus, onLog);
@@ -581,21 +521,20 @@ async function runRange(
 
     const startedAt = Date.now();
     const additionalFields: Record<string, string> = {};
+    let maybeDelivered = false;
     clearStepOutputFields(step, context);
     try {
       const resolvedConfig = await resolveStepConfig(step, context, flow.id, flowBotCommand(flow));
       if (step.type === 'llm') {
-        // Its answer may go out as a Telegram caption this run: the model is told the room it has.
         const budget = captionBudgetFor(flow.steps, i, context);
         if (budget > 0) resolvedConfig[CAPTION_BUDGET_KEY] = String(budget);
       }
-      // Only commit the collected strings when this invocation finishes. A timed-out skill may
-      // still call back later, but it cannot write into the run's live context.
       let displayText: string | undefined;
       const stepDeps: FlowExecutorDeps = {
         ...deps,
         onDisplayText: (text) => { displayText = text; },
         onStepOutput: (fields) => { Object.assign(additionalFields, fields); },
+        onMaybeDelivered: (maybe) => { maybeDelivered = maybe; },
       };
       const rawOutput = await runStep(step, resolvedConfig, stepDeps, signal);
       const { output, subVars } = unwrapStepOutput(step.type, rawOutput);
@@ -617,23 +556,17 @@ async function runRange(
         context.set('file', output);
         recordProducedFile(context, output);
       }
-      // A theme's previews kept for an album: a bot step may send them, but they are not the
-      // step's file ({{file}} stays what it was).
       if (step.type === 'sticker_store' && subVars.menuImages) recordProducedFile(context, subVars.menuImages);
-      // A post's output is its media, empty for a post with none; its text still answers.
       const resultText = resultTextFor(step.type, output, subVars);
       if (resultText && step.outputKey && !NON_RESULT_STEP_TYPES.has(step.type)) {
         progress.finalOutput = resultText;
         progress.displayText = displayText;
-        // What the answer offers and shows in the desktop chat (a menu's choices, a post's media)
-        // belongs to that answer: the next step that answers drops them.
         const offered = withButtonImages(parseFlowButtons(subVars.buttons ?? ''), subVars.buttonImages);
         progress.resultButtons = offered.length > 0 ? offered : undefined;
         const shown = (subVars.chatMedia ?? '').split('\n').map((line) => line.trim()).filter(Boolean);
         progress.chatMedia = shown.length > 0 ? shown : undefined;
         progress.postCard = subVars.card?.trim() || undefined;
       }
-      // A video kept on this computer rather than handed to a bot step: the chat offers its folder.
       if ((step.type === 'youtube_download' || step.type === 'x_media' || step.type === 'sticker_store') && subVars.savedLocally === '1' && output) {
         progress.savedFiles = [...(progress.savedFiles ?? []), ...output.split('\n').filter(Boolean)];
       }
@@ -652,8 +585,6 @@ async function runRange(
         context.set(`${step.outputKey}.isFailed`, '0');
       }
 
-      // Every pass logs its own completion (the run panel and report read each step's latest log);
-      // only the counter is top-level, since expandLoop counts each loop body step once.
       emitLog(onLog, flow.id, step.id, i, 'completed', output);
       if (depth === 0) progress.completed++;
       sendLog(`✅ [${trace}] ${stepLabel} — ${output.length} chars`);
@@ -677,13 +608,10 @@ async function runRange(
       }
     } catch (err) {
       if (err instanceof StopFlowSignal) {
-        // Inside a loop a stop step only skips this item; the loop and the steps after it go on.
         emitSkipNote(onLog, flow.id, step.id, i, depth === 0 ? 'stopped' : 'stoppedItem');
         sendLog(depth === 0
           ? `⏹️ [${trace}] ${stepLabel} stopped this run: ${err.message}`
           : `↪️ [${trace}] ${stepLabel} skipped this item: ${err.message}`);
-        // In a loop only the rest of this pass is skipped: the steps after the loop still run, so
-        // marking them skipped here would show them skipped until the loop gets there.
         const skipUntil = depth === 0 ? flow.steps.length : endIndex;
         for (let j = i + 1; j < skipUntil; j++) {
           emitLog(onLog, flow.id, flow.steps[j].id, j, 'skipped');
@@ -714,10 +642,12 @@ async function runRange(
       }
 
       if (signal?.aborted) {
+        if (maybeDelivered) progress.stoppedAfterDelivery = true;
         emitSkipNote(onLog, flow.id, step.id, i, 'aborted');
         markAbortedFromHere(flow, i + 1, depth, onLog, progress);
         return;
       }
+      if (maybeDelivered && err instanceof Error && !isPartlyDelivered(err)) markPartlyDelivered(err);
 
       const isVerificationChallenge =
         err instanceof Error && err.name === PERPLEXITY_CLOUDFLARE_ERROR_NAME;
@@ -733,6 +663,7 @@ async function runRange(
         emitLog(onLog, flow.id, step.id, i, 'completed', '', msg, localizeStepError(err, getLangCache()));
         if (depth === 0) progress.completed++;
         progress.softFailures++;
+        if (!isPartlyDelivered(err)) progress.retries++;
         progress.softFailureError ??= describeStepError(err, step, getLangCache());
         noteStep(flow.id, step, 'soft', startedAt, msg);
         sendLog(`⚠️ [${trace}] ${stepLabel} failed (isFailed=1), continuing: ${msg}`);
@@ -751,7 +682,7 @@ async function runRange(
 
       progress.failedStep ??= step;
       if (depth === 0) {
-        // Keep the step's own English unwrapped: localizeUserFacingError matches on it.
+        if (!isPartlyDelivered(err)) progress.retries++;
         progress.error = errorMsg;
         progress.displayError = describeStepError(err, progress.failedStep, strings);
         return;
@@ -761,11 +692,6 @@ async function runRange(
   }
 }
 
-/**
- * A flow whose if/loop blocks cross (`if, loop, end_if, X, end_loop`) is refused before any step
- * runs: the false-`if` skip would end at the crossed `end_if` and run X, the step it was guarding.
- * Hand-edited, imported and older saved flows never went through `validateFlowCandidate`.
- */
 function crossedBlockFailure(
   flow: FlowDefinition,
   onLog: LogCallback | undefined,
@@ -794,21 +720,24 @@ export async function executeFlow(
   signal?: AbortSignal,
 ): Promise<FlowExecutionResult> {
   const ledger = new SeenLedger();
+  const progress: RunProgress = { completed: 0, stopped: false, aborted: false, softFailures: 0, retries: 0 };
   const { result, usage } = await measureTokens(
-    () => runWithSeenLedger(ledger, () => settledRun(ledger, () => runFlowSteps(flow, deps, onLog, initialContext, signal))),
+    () => runWithSeenLedger(ledger, () => settledRun(ledger, progress, () => runFlowSteps(flow, deps, progress, onLog, initialContext, signal))),
   );
   return { ...result, tokenUsage: usage };
 }
 
-/**
- * Settles what the run's list steps handed on and the loops did not: a stopped run never reached
- * it; a list used whole (no loop) is seen only if the run went through without a failed step.
- */
-async function settledRun(ledger: SeenLedger, run: () => Promise<FlowExecutionResult>): Promise<FlowExecutionResult> {
+async function settledRun(
+  ledger: SeenLedger,
+  progress: RunProgress,
+  run: () => Promise<FlowExecutionResult>,
+): Promise<FlowExecutionResult> {
   let whole: SeenOutcome = 'failed';
   try {
     const result = await run();
-    whole = result.aborted ? 'unreached' : result.success && !result.softFailures ? 'ack' : 'failed';
+    const retried = progress.retries > 0 || (!result.success && progress.error === undefined);
+    if (result.aborted) whole = progress.stoppedAfterDelivery ? (progress.retries > 0 ? 'failed' : 'ack') : 'unreached';
+    else whole = retried ? 'failed' : 'ack';
     return result;
   } finally {
     await ledger.settleRun(whole).catch((err: unknown) => {
@@ -820,6 +749,7 @@ async function settledRun(ledger: SeenLedger, run: () => Promise<FlowExecutionRe
 async function runFlowSteps(
   flow: FlowDefinition,
   deps: FlowExecutorDeps,
+  progress: RunProgress,
   onLog?: LogCallback,
   initialContext?: Record<string, string>,
   signal?: AbortSignal,
@@ -840,8 +770,6 @@ async function runFlowSteps(
     }
   }
   context.sealed = true;
-
-  const progress: RunProgress = { completed: 0, stopped: false, aborted: false, softFailures: 0 };
 
   const trace = flowTrace(flow);
   const crossed = crossedBlockFailure(flow, onLog);

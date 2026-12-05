@@ -15,17 +15,10 @@ const RULES = [
 const FENCE_RULE = TRANSLATE_FENCE_RULE;
 
 export interface TranslatePromptOptions {
-  /** Keep paragraph breaks through a browser provider, whose prompts lose their blank lines. */
   markParagraphs?: boolean;
-  /** The placeholder line dividing a question from its answer, when both go in one request. */
   separator?: number;
 }
 
-/**
- * The prompt for one translation: the rules, the text fenced as material (an answer may hold text
- * that reads like an instruction), and the task last. `text` is already masked: code, formulas
- * and addresses are `{{n}}` placeholders.
- */
 export function buildTranslatePrompt(text: string, to: TranslateLanguage, options: TranslatePromptOptions = {}): string {
   const { markParagraphs: markBreaks = false, separator } = options;
   const language = promptLanguageName(to);
@@ -43,7 +36,6 @@ export function buildTranslatePrompt(text: string, to: TranslateLanguage, option
     'THE TEXT TO TRANSLATE:',
     fenceUntrusted(TAG_SOURCE, markParagraphs(text, markBreaks)),
     '',
-    // The task stays the very last line.
     `TASK: Translate the text inside <${TAG_SOURCE}> into ${language}. Reply with the translation only.`,
   ].join('\n');
 }

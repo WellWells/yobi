@@ -13,8 +13,6 @@ export function promptMacosAccessibility(): void {
   systemPreferences.isTrustedAccessibilityClient(true);
 }
 
-// Electron's clipboard is async and W3C-shaped: entries are ClipboardItems holding Blobs, and an
-// item returned by read() cannot be passed to write(); it has to be rebuilt from its bytes.
 const RESTORABLE_TYPES: readonly string[] = [
   'text/plain',
   'text/html',
@@ -51,8 +49,6 @@ async function readClipboardText(): Promise<string> {
   }
 }
 
-// getType() resolves to a Blob for every type except 'electron application/bookmark',
-// which resolves to a plain object — hence the instanceof guard rather than a cast.
 export async function clipboardBytes(
   item: Electron.ClipboardItem,
   type: string,
@@ -70,9 +66,6 @@ function clipboardBlob(bytes: Uint8Array<ArrayBuffer>, type: string): Blob {
   return new Blob([bytes], { type });
 }
 
-// Only the types we know survive a write() round-trip are snapshotted. The OLE
-// bookkeeping formats Windows attaches ('DataObject', 'Ole Private Data') are not
-// meaningful to hand back, and restoring them is untested.
 export async function backupClipboard(): Promise<ClipboardSnapshot> {
   const items: ClipboardEntry[][] = [];
   for (const item of await readClipboardItems()) {
@@ -97,7 +90,6 @@ export async function restoreClipboard(snapshot: ClipboardSnapshot): Promise<voi
     Object.fromEntries(entries.map((entry) => [entry.type, clipboardBlob(entry.bytes, entry.type)])),
   ));
 
-  // If the OS refuses the write, keep the captured selection rather than clearing the clipboard.
   try {
     await clipboard.write(items);
   } catch {
@@ -117,12 +109,6 @@ async function pollClipboard(finish: (value: string) => Promise<void>): Promise<
   await finish('');
 }
 
-/**
- * Undoes a provider's own "Copy" click at the end of a task, and nothing else: the snapshot is
- * restored only while the clipboard still holds the answer just read, so anything the user copied
- * in the meantime is never overwritten. Normally `interceptCopy` keeps the OS clipboard out of it
- * and this does nothing.
- */
 export async function restoreClipboardAfterTask(
   snapshot: ClipboardSnapshot,
   providerAnswer: string,
@@ -135,7 +121,6 @@ export async function restoreClipboardAfterTask(
   return true;
 }
 
-/** A digest of everything restorable on the clipboard: equal digests mean nothing was copied in between. */
 export async function clipboardFingerprint(): Promise<string> {
   const hash = createHash('sha256');
   for (const entries of (await backupClipboard()).items) {
@@ -145,12 +130,6 @@ export async function clipboardFingerprint(): Promise<string> {
   return hash.digest('hex');
 }
 
-/**
- * Puts a hotkey task's answer on the clipboard — select, press, paste is the loop the hotkey
- * exists for. Skipped when the user has copied something else since the press: a task can run
- * for minutes, and replacing that copy is the loss `restoreClipboardAfterTask` guards against.
- * A provider "Copy" click that leaked through still counts as untouched, since it holds the answer.
- */
 export async function handAnswerToClipboard(
   fingerprintAtPress: string,
   answer: string,
@@ -176,13 +155,6 @@ export function isClipboardCaptureInFlight(): boolean {
   return captureInFlight !== null;
 }
 
-/**
- * Captures the current selection, leaving the clipboard as it found it.
- *
- * Only one capture runs at a time: polling outlasts the hotkey debounce, and an overlapping capture
- * would snapshot a clipboard the first had already cleared and send the old clipboard as the
- * selection. An overlapping press is dropped; the running capture is the one the user awaits.
- */
 export function captureSelectedText(): Promise<string> {
   if (captureInFlight) return Promise.resolve('');
   const run = runCapture();
@@ -238,8 +210,6 @@ async function runCapture(): Promise<string> {
           'powershell.exe',
           ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command',
             'Add-Type -A System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait("^c")'],
-          // -WindowStyle Hidden only applies after the console exists, so without
-          // windowsHide the console window flashes on screen at every hotkey press.
           { windowsHide: true },
           () => void pollClipboard(finish),
         );

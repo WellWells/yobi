@@ -78,17 +78,9 @@ export interface PairingBridge {
     code: string,
     user: PairingUserProfile,
   ) => { ok: boolean; reason?: string };
-  /**
-   * A manager let this person in without a code: the same effects as a code pairing. False when
-   * the id was already paired — nothing changes then, so two managers pressing at once is one pairing.
-   */
   pairWithoutCode: (user: PairingUserProfile) => boolean;
 }
 
-/**
- * `grantDefaults` runs when a code pairs an id that was not paired yet, before the one save, so
- * the account's default grants are written with its pairing.
- */
 export function createPairingBridge(
   getPairing: () => TelegramPairingState,
   savePairing: (next: TelegramPairingState) => void,
@@ -106,8 +98,6 @@ export function createPairingBridge(
     consumePairingCode: (code, user) => {
       const current = getPairing();
       const result = consumePairingCode(current, code, user);
-      // A wrong code changes nothing unless pruning dropped an expired one, so a stranger's guess
-      // neither rewrites config.json nor re-pushes the runtime snapshot.
       const pruned = result.nextState.pendingCodes.length !== current.pendingCodes.length;
       if (result.ok && !hasPairedUser(current, user.userId)) grantDefaults?.(user.userId);
       if (result.ok || pruned) savePairing(result.nextState);

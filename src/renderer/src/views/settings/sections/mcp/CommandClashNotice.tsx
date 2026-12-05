@@ -12,7 +12,6 @@ function fill(text: string, command: string, name: string): string {
   return fillTemplate(text, { command, name });
 }
 
-// Literal keys per branch: i18n:check only sees keys written out inside t().
 function lostLine(command: string, owner: McpCommandOwner, t: (key: string) => string): string {
   switch (owner.kind) {
     case 'builtin': return fill(t('settings.mcp.command.clash.builtin'), command, '');
@@ -21,11 +20,6 @@ function lostLine(command: string, owner: McpCommandOwner, t: (key: string) => s
   }
 }
 
-/**
- * What to say on one connector about its slash command: that it has none and who holds the name,
- * or — on the connector that kept a contested name — which connector went without. Both sides of
- * a clash between two connectors are marked, so neither card hides half the story.
- */
 export function commandClashLines<T extends { id: string; name: string }>(
   serverId: string,
   assignment: { clashes: readonly McpCommandClash<T>[] },
@@ -42,10 +36,6 @@ export function commandClashLines<T extends { id: string; name: string }>(
   return lines;
 }
 
-/**
- * The assignment as it would be once the form is saved: the edited server takes the draft in its
- * place (a new one goes last, as it would be added), so the field warns before the user saves.
- */
 export function draftCommandAssignment<T extends CommandServer>(
   servers: readonly T[],
   owners: ReadonlyMap<string, McpCommandOwner>,

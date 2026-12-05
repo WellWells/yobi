@@ -24,7 +24,6 @@ async function contentHash(dir: string): Promise<string | null> {
   return skillHash(await scanSkillFiles(dir)).catch(() => null);
 }
 
-/** Temp folders of a replacement that never finished (the app quit mid-copy). Call inside `bundledLane`. */
 export async function sweepBundledTemp(root: string): Promise<void> {
   const entries = await fs.readdir(root, { withFileTypes: true }).catch(() => []);
   for (const entry of entries) {
@@ -34,12 +33,6 @@ export async function sweepBundledTemp(root: string): Promise<void> {
   }
 }
 
-/**
- * A complete new folder, the old folder archived, then the version record; failures restore the old
- * copy. An old copy identical to the incoming one or to an archived revision is not archived again,
- * and only the newest `BUNDLED_REVISIONS_MAX` revisions are kept. `held` marks a revision the user
- * chose to go back to, which a newer shipped copy must not replace on its own.
- */
 export async function replaceBundledSkill(root: string, name: string, scan: SkillFileScan, state: BundledState, version: string, hash: string, held = false): Promise<void> {
   await fs.mkdir(root, { recursive: true });
   const dest = path.join(root, name);
@@ -56,7 +49,6 @@ export async function replaceBundledSkill(root: string, name: string, scan: Skil
       const content = await contentHash(dest);
       const duplicate = content !== null && (content === await skillHash(scan) || revisions.some((entry) => entry.content === content));
       if (duplicate) {
-        // Inside a temp folder: a crash before the delete leaves something the startup sweep removes.
         discard = await fs.mkdtemp(path.join(root, BUNDLED_TEMP_PREFIX));
         moved = path.join(discard, name);
       } else {
@@ -82,14 +74,12 @@ export async function replaceBundledSkill(root: string, name: string, scan: Skil
   } finally {
     await fs.rm(incoming, { recursive: true, force: true }).catch(() => undefined);
   }
-  // Only once the record no longer lists them: a failure above must still find every archived copy.
   if (discard) await fs.rm(discard, { recursive: true, force: true }).catch(() => undefined);
   for (const revision of dropped) {
     await fs.rm(revisionDir(root, name, revision.id), { recursive: true, force: true }).catch(() => undefined);
   }
 }
 
-/** Only shipped skill names and recorded revisions can reach a restore; renderer paths are never accepted. */
 export function restoreBundledSkill(change: BundledSkillChange): Promise<SkillSaveResult> {
   return bundledLane(async () => {
     try {

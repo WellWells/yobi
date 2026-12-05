@@ -1,8 +1,3 @@
-/**
- * Builds the live, in-process Lyrics MCP connection: the LRCLIB service on Electron's network
- * stack (a plain GET, no cookies, lrclib.net only), behind an MCP server linked to an SDK Client.
- * Loaded lazily by the registry; opencc loads on the first find.
- */
 import { fetchRawResponse } from '../pageLoader';
 import { getAppVersion } from '../appVersion';
 import { stayOnHosts } from '../flow/skills/siteFetch';
@@ -24,7 +19,6 @@ const stayOnLrclib = stayOnHosts('LRCLIB', (host) => host === LRCLIB_HOST);
 
 const fetchLrclib: LyricsFetch = async (url, signal) => {
   const { status, text } = await fetchRawResponse(url, {
-    // LRCLIB asks clients to name themselves; the app name and version only.
     headers: { 'User-Agent': `Yobi/${getAppVersion()}`, Accept: 'application/json' },
     validateRedirectHost: stayOnLrclib,
     signal,
@@ -34,7 +28,6 @@ const fetchLrclib: LyricsFetch = async (url, signal) => {
 
 let service: LyricsService | null = null;
 
-/** The one service, for the connector and the release self-test. */
 export function lyricsService(): LyricsService {
   service ??= createLyricsService(fetchLrclib, foldScript);
   return service;

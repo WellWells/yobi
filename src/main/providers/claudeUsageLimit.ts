@@ -1,24 +1,12 @@
-/*
- * claude.ai's usage limit. Every marker is an attribute or a data shape; the notice text is
- * localized and is only quoted back when no reset time can be read.
- */
 export const CLAUDE_USAGE_LIMIT = 'CLAUDE_USAGE_LIMIT';
 
 export interface ClaudeUsageLimitState {
-  /** The composer notice whose Upgrade link carries `from=ratelimit`. */
   notice: boolean;
-  /** The upgrade dialog a rejected send opens. */
   dialog: boolean;
-  /** Epoch ms from the limit record the page keeps, when it says the wall is hit. */
   resetsAt: number | null;
   noticeText: string;
 }
 
-/**
- * Defines `claudeUsageLimit()` → `ClaudeUsageLimitState`, `claudeLimitShown()` (any signal, for
- * explaining a send that already failed) and `claudeLimitError()`. The limit record lives under a
- * codename key (`claudeai.<codename>.<org>`), so it is found by its shape rather than its name.
- */
 export const CLAUDE_USAGE_LIMIT_JS = `function claudeLimitError() {
   return new Error(${JSON.stringify(`${CLAUDE_USAGE_LIMIT}: Claude usage limit reached`)});
 }
@@ -60,11 +48,6 @@ export const CLAUDE_READ_USAGE_LIMIT_JS = `(function () {
   return claudeUsageLimit();
 })()`;
 
-/**
- * Refusing before the send takes an on-screen signal and an unexpired record: the notice alone
- * may be a nearing-the-limit warning, the dialog may outlive the reset, and the record alone may
- * be stale after an upgrade.
- */
 export function claudeLimitBlocksSend(state: ClaudeUsageLimitState): boolean {
   return (state.notice || state.dialog) && state.resetsAt !== null;
 }
@@ -80,7 +63,6 @@ export interface ParsedClaudeUsageLimit {
   noticeText: string;
 }
 
-/** Reads `claudeUsageLimitError()` back out of a message, wherever a caller wrapped it. */
 export function parseClaudeUsageLimit(message: string): ParsedClaudeUsageLimit | null {
   const at = message.indexOf(`${CLAUDE_USAGE_LIMIT}:`);
   if (at < 0) return null;
@@ -99,7 +81,6 @@ export function isClaudeUsageLimitError(err: unknown): boolean {
   return msg.includes(`${CLAUDE_USAGE_LIMIT}:`);
 }
 
-/** Time of day in the system locale, with the date only when the reset is not today. */
 export function formatResetTime(resetsAt: number, now = Date.now(), locale?: string): string {
   const reset = new Date(resetsAt);
   const today = new Date(now);

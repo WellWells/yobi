@@ -57,7 +57,6 @@ export async function handleStartCommand(
   }
   const inlineCode = extractCommandPrompt(ctx.message?.text || '');
   if (!inlineCode) {
-    // A bare /start is someone asking to use the bot: the managers are asked (or the tip, with none).
     await handlePairingRequest(ctx as TelegramContext, options);
     return;
   }

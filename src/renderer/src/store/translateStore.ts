@@ -2,12 +2,10 @@ import { create } from 'zustand';
 import type { TurnTranslation } from '../../../shared/conversationDoc';
 import { isTranslateLanguage, type TranslateLanguage } from '../../../shared/translateLanguages';
 
-/** One answer being translated (or converted). Keyed by `turnKey(path, turnIndex)`. */
 export interface TurnTranslateJob {
   id: string;
   to: TranslateLanguage;
   by: 'ai' | 'opencc' | 'microsoft';
-  /** The answer when the job started; the result is saved against it. */
   source: string;
   status: 'queued' | 'waiting' | 'running' | 'error';
   error: string;
@@ -20,7 +18,6 @@ export interface ConversationTranslateJob {
   done: number;
   total: number;
   phase: 'starting' | 'waiting' | 'running';
-  /** Cancel was pressed; repeated on the next progress event in case main had not started yet. */
   cancelling?: boolean;
 }
 
@@ -45,7 +42,6 @@ function readRecent(): TranslateLanguage[] {
 
 interface TranslateState {
   jobs: Record<string, TurnTranslateJob>;
-  /** Translations that are never written: the temporary chat's, and only for this session. */
   memory: Record<string, TurnTranslation>;
   recent: TranslateLanguage[];
   conversation: ConversationTranslateJob | null;
@@ -81,7 +77,6 @@ export const useTranslateStore = create<TranslateState>((set) => ({
     try {
       localStorage.setItem(RECENT_KEY, JSON.stringify(recent));
     } catch {
-      // Private storage unavailable: the list just is not remembered across restarts.
     }
     set({ recent });
   },

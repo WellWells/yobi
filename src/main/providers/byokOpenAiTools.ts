@@ -2,12 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { byokMessages } from './byokCore';
 import type { ByokNativeReply, ByokPrompt, ByokToolCall, ByokToolSpec } from './byokCore';
 
-/**
- * The OpenAI-compatible `chat/completions` side of native tool calls (OpenAI, Gemini's
- * compatibility layer, OpenRouter, DeepSeek…): the `tools` field, the messages a conversation with
- * calls becomes, and the calls read out of a reply, streamed or whole.
- */
-
 type WirePart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
 
 export interface WireMessage {
@@ -17,7 +11,6 @@ export interface WireMessage {
   tool_call_id?: string;
 }
 
-/** The request's `tools`: every function, in the order given (part of the cached prefix). */
 export function openAiToolsParam(tools: readonly ByokToolSpec[]): unknown[] {
   return tools.map((tool) => ({
     type: 'function',
@@ -25,16 +18,9 @@ export function openAiToolsParam(tools: readonly ByokToolSpec[]): unknown[] {
   }));
 }
 
-/**
- * The messages, already fitted to this key (`historyFor`). A message with pictures becomes parts,
- * pictures before the text. An assistant turn with calls is its reply as received; a user turn
- * with results is one `tool` message per call id, then its text as a `user` message when it has
- * any.
- */
 export function wireMessages(prompt: ByokPrompt): WireMessage[] {
   return byokMessages(prompt).flatMap((message): WireMessage[] => {
     const { role, content, images } = message;
-    // A reply kept as received (its calls, or reasoning to send back) goes back as received.
     if (role === 'assistant' && message.native) {
       return [message.native.message as WireMessage];
     }
@@ -58,7 +44,6 @@ export function wireMessages(prompt: ByokPrompt): WireMessage[] {
   });
 }
 
-/** Arguments text as an object; anything else is kept as text for the reader to judge. */
 export function parseToolArguments(text: string): Pick<ByokToolCall, 'input' | 'invalidArguments'> {
   if (!text.trim()) return { input: {} };
   try {
@@ -85,16 +70,9 @@ function readsWhole(text: string): boolean {
   }
 }
 
-/**
- * Collects streamed `delta.tool_calls` pieces into whole calls. OpenAI numbers them (`index`) and
- * sends the id and name once, then the arguments in pieces. Gemini's layer tends to send each call
- * whole in one chunk, with an id but no `index`, and only the first of parallel calls carries the
- * thought signature (`extra_content`): every field besides the pieces is kept as received.
- */
 export function toolCallCollector(): {
   add(pieces: unknown): void;
   started(): boolean;
-  /** The whole calls and the assistant message to echo; `fields` are its message-level fields. */
   calls(text: string, model: string, fields?: Record<string, unknown>): { toolCalls: ByokToolCall[]; native: ByokNativeReply } | null;
 } {
   const raw: RawCall[] = [];
@@ -104,14 +82,11 @@ export function toolCallCollector(): {
     const id = typeof piece.id === 'string' && piece.id ? piece.id : undefined;
     if (index !== undefined) {
       const known = byIndex.get(index);
-      // Some servers number every parallel call 0, each whole with its own id: a new id under a
-      // known index is a new call (the index now points at it), not more of the old one.
       if (known && (id === undefined || known.id === undefined || known.id === id)) return known;
     } else if (id !== undefined) {
       const known = raw.find((call) => call.id === id);
       if (known) return known;
     } else {
-      // Neither numbered nor named: more of the last call while its arguments are not yet whole.
       const last = raw[raw.length - 1];
       if (last && !readsWhole(last.function.arguments)) return last;
     }
@@ -145,7 +120,6 @@ export function toolCallCollector(): {
       const named = raw.filter((call) => call.function.name);
       if (named.length === 0) return null;
       const batch = randomUUID().slice(0, 8);
-      // A call with no id still needs one its result can answer.
       const wire = named.map((call, index) => ({
         ...call,
         id: call.id ?? `call_${batch}_${index + 1}`,
@@ -159,13 +133,6 @@ export function toolCallCollector(): {
   };
 }
 
-/**
- * Reasoning the endpoint wants back on the assistant message: DeepSeek's thinking mode answers 400
- * to a request with `tools` whose earlier assistant turns lack their `reasoning_content` (even
- * turns without a call), and OpenRouter carries Claude's and Gemini's reasoning state in
- * `reasoning_details`. Streamed, the first comes in text pieces and the second in array pieces;
- * pieces of one detail share its `index` and their text fields join.
- */
 export function reasoningCollector(): { add(delta: unknown): void; fields(): Record<string, unknown> } {
   let content = '';
   const details: Record<string, unknown>[] = [];
@@ -200,20 +167,11 @@ export function reasoningCollector(): { add(delta: unknown): void; fields(): Rec
   };
 }
 
-/**
- * A reply without calls, kept as received only when it carries reasoning to send back
- * (`reasoningCollector`); any other text reply is echoed as its text.
- */
 export function reasoningReply(text: string, model: string, fields: Record<string, unknown>): ByokNativeReply | undefined {
   if (Object.keys(fields).length === 0) return undefined;
   return { dialect: 'openai', model, message: { role: 'assistant', content: text, ...fields } };
 }
 
-/**
- * The calls and the message to echo in a whole (non-streamed) completion body: the message as
- * received, its calls given ids where they had none. A message without calls is kept only when it
- * carries reasoning to send back. Null when there is neither.
- */
 export function nativeInBody(bodyText: string, model: string): { toolCalls?: ByokToolCall[]; native: ByokNativeReply } | null {
   try {
     const parsed = JSON.parse(bodyText) as { choices?: { message?: unknown }[] };

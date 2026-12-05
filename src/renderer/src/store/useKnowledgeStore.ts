@@ -2,10 +2,6 @@ import { create } from 'zustand';
 import type { KnowledgeBase } from '../../../shared/knowledgeBase';
 import type { KnowledgeStatus } from '../../../shared/knowledgeStatus';
 
-/**
- * The knowledge bases and their index status, shared by Settings and the chat composer (the
- * composer offers the bases next to the connectors; Settings shows the indexing progress).
- */
 interface KnowledgeState {
   bases: KnowledgeBase[];
   statuses: Record<string, KnowledgeStatus>;
@@ -14,18 +10,12 @@ interface KnowledgeState {
   applyStatus: (status: KnowledgeStatus) => void;
 }
 
-/** Same fields, same values: every field of either is a primitive. */
 export function sameFields<T extends object>(a: T | undefined, b: T): boolean {
   if (!a) return false;
   const keys = Object.keys(a) as (keyof T)[];
   return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
 }
 
-/**
- * A status or base list equal to the one held keeps the held one, so nothing that reads it draws
- * again: main reports a base's status after every file it reads, and again when a sync finds
- * nothing changed.
- */
 export const useKnowledgeStore = create<KnowledgeState>((set) => ({
   bases: [],
   statuses: {},

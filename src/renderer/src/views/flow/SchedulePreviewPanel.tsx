@@ -11,7 +11,6 @@ export interface SchedulePreviewPanelProps {
   t: (key: string) => string;
 }
 
-/** The resolved schedule in words plus the next run times, computed by the scheduler that runs them. */
 export const SchedulePreviewPanel: React.FC<SchedulePreviewPanelProps> = ({ trigger, t }) => {
   const [preview, setPreview] = useState<SchedulePreview | null>(null);
   const signature = JSON.stringify(trigger);

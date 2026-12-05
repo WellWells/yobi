@@ -11,24 +11,13 @@ import { config } from '../config';
 import { buildSafeFileNameFromTitle, buildSnapshotFileName, getUniquePath } from '../files';
 import { sendLog } from '../helpers';
 
-/** The text a file is made of, and what the card may show beside it. */
 export interface AnswerExportSource {
-  /** The answer, as Markdown. */
   markdown: string;
-  /** '' = the content's own leading heading, or no title. */
   title: string;
-  /** The question it answered; '' when there is none (text the model wrote, a replied-to message). */
   prompt: string;
-  /** Who answered, as the user knows it; '' = not shown. */
   provider: string;
 }
 
-/**
- * The card a bot's file renders, in the user's Card style (the same one the shortcut, the export
- * dialog and a flow's capture step use): the answer as one turn, the title by the quick export's
- * rule (`resolveCardTitle`), no "Prompt"/"Content" section labels. A bubble card shows the question
- * when there is one — without it the answer is a lone reply bubble.
- */
 export function buildAnswerCaptureRequest(
   source: AnswerExportSource,
   format: CaptureFormat,
@@ -72,17 +61,10 @@ export function buildAnswerCaptureRequest(
 }
 
 export interface ExportedAnswerFile {
-  /** In the chat media folder: a bot sends it, and the folder's cap clears it out later. */
   path: string;
-  /** What it was rendered as: a PDF when the image was past the height limit. */
   format: CaptureFormat;
 }
 
-/**
- * Renders the answer as a file in `folder`: `/agent`'s `export_file` passes its workspace
- * (Downloads/Yobi, with the rest of what the run made; a bot run's is noted with the downloads and
- * goes after their keep time). Without one, the chat media folder and its 1 GB cap.
- */
 export async function exportAnswerFile(source: AnswerExportSource, format: CaptureFormat, folder?: string): Promise<ExportedAnswerFile> {
   const request = buildAnswerCaptureRequest(source, format, config.captureSettings, new Date().toISOString(), config.locale);
   const result = await renderWithinHeightLimit(

@@ -44,7 +44,6 @@ const levelTagClass: Record<LogLevel, string> = {
   info: styles.levelInfo,
 };
 
-/** The xs chip is 23px tall; the level filters are pointer targets in a row, so they get 24 (WCAG 2.5.8). */
 const LEVEL_CHIP_VARS = (): { root: Record<string, string> } => ({ root: { '--chip-size': `${MIN_TARGET_PX}px` } });
 
 const levelLabelKey: Record<LogLevel, string> = {
@@ -58,7 +57,6 @@ function openLogLink(event: React.MouseEvent<HTMLAnchorElement>): void {
   void clipboardApi.openExternalUrl(event.currentTarget.href);
 }
 
-/** The date a row starts, when the row above it is of another day. */
 function dayHead(logs: readonly string[], index: number): string | undefined {
   const { date } = splitLogLine(logs[index]);
   if (!date) return undefined;
@@ -73,7 +71,6 @@ interface LogEntryProps {
   levelHint: string;
   levelLabels: Record<LogLevel, string>;
   scopeHint: string;
-  /** Set on the first row of a day, which then heads it; the list reaches back over several. */
   day?: string;
 }
 
@@ -149,7 +146,6 @@ export const LogEntry = React.memo<LogEntryProps>(({
 
 LogEntry.displayName = 'LogEntry';
 
-/** A page of Settings: it takes no props, so the redraws of Settings around it never reach it. */
 export const LogPanel = React.memo(() => {
   const { logs, shown, clearLogs, logLevelRequest, clearLogLevelRequest } = useAppStore(
     useShallow((s) => ({
@@ -168,20 +164,14 @@ export const LogPanel = React.memo(() => {
   const [query, setQuery] = useState('');
   const [levels, setLevels] = useState<LogLevel[]>([...LOG_LEVELS]);
   const [scope, setScope] = useState('');
-  // Clearing empties the page, not the log files: earlier lines stay away until another view asks
-  // for some of them (or Yobi starts again).
   const [cleared, setCleared] = useState(false);
 
-  // Arriving from another view that asked for a specific level, e.g. the failure count in
-  // the statistics page, or one failing step's flow. Consumed once so the filter stays the
-  // user's after that.
   useEffect(() => {
     if (!logLevelRequest) return;
     setLevels([...logLevelRequest.levels]);
     setQuery('');
     setScope(logLevelRequest.scope ?? '');
     setCleared(false);
-    // Start from the newest match, wherever the list was left.
     isNearBottomRef.current = true;
     clearLogLevelRequest();
   }, [logLevelRequest, clearLogLevelRequest]);
@@ -192,7 +182,6 @@ export const LogPanel = React.memo(() => {
   const filter = useMemo(() => ({ query, levels, scope }), [query, levels, scope]);
   const history = useLogHistory(filter, { enabled: shown && !cleared, before: logs[0] });
 
-  // Two lists, so a line arriving filters this session's lines and never the earlier ones again.
   const visibleEarlier = useMemo(
     () => (cleared ? [] : filterLogs(history.lines, filter)),
     [history.lines, filter, cleared],
@@ -219,8 +208,6 @@ export const LogPanel = React.memo(() => {
     setLevels((current) => isolateLevel(current, level));
   }, []);
 
-  // With "All" on, the level chips show unchecked and picking one narrows to it; otherwise
-  // they toggle, and turning the last level off (or the last missing one on) goes back to "All".
   const handleLevelToggle = useCallback((level: LogLevel) => {
     setLevels((current) => (isAllLevels(current) ? [level] : toggleLevel(current, level)));
   }, []);
@@ -281,8 +268,7 @@ export const LogPanel = React.memo(() => {
 
   return (
     <Stack gap={0} h="100%" className={styles.panel} style={{ overflow: 'hidden' }}>
-      {/* The pane beside the settings nav is narrow in a small window: there the level chips take a
-          row of their own under the rest (by the pane's width, not the window's; LogPanel.module.css). */}
+      {}
       <PanelToolbar className={styles.toolbar} justify="flex-start">
         <ToolbarSearchInput
           ref={filterInputRef}
@@ -375,7 +361,7 @@ export const LogPanel = React.memo(() => {
             busy={history.loading && !cleared}
             fill
           >
-            {/* The files keep a few days only; without this an older failure reads as never logged. */}
+            {}
             {isFiltering && history.since && !cleared && (
               <Text fz="var(--font-size-sm)">
                 {fillTemplate(t('log.empty.since'), { time: history.since })}

@@ -18,10 +18,6 @@ import { useShortcutAction } from '../shortcuts/useShortcutAction';
 import { useShortcutStore } from '../store/shortcutStore';
 import { useExportSettingsStore } from '../store/exportSettingsStore';
 
-/**
- * The chat's display settings, read from the config: at startup, and again after a backup
- * restore brought back a config (otherwise the recap and token lines keep the old setting).
- */
 export function initChatDisplayFromConfig(): void {
   void settingsApi.getLayoutMode().then((mode) => {
     if (mode === 'side-by-side' || mode === 'stacked') {
@@ -47,10 +43,6 @@ async function loadKnowledgeBases(): Promise<void> {
   useKnowledgeStore.getState().setStatuses(statuses);
 }
 
-/**
- * Everything outside the Settings page that holds a setting, read again after the Yobi connector
- * changed settings in main. The Settings page itself is remounted (`App.tsx`), so its hooks re-read.
- */
 export async function reloadSettingsFromConfig(): Promise<void> {
   const app = useAppStore.getState();
   initThemeFromConfig();
@@ -115,15 +107,11 @@ export function useAppBootstrap() {
     });
     void settingsApi.getHiddenSources().then(setHiddenSources);
     void accountApi.getStatuses().then(setAccountStatuses);
-    // Hydrated here, not in the Settings hook: the composer derives a slash command per
-    // connected server, so the list has to exist before Settings is ever opened.
     void mcpApi.list().then(useMcpStore.getState().setServers);
-    // Same for the knowledge bases: the composer offers them next to the connectors.
     void loadKnowledgeBases();
     void geminiModelApi.get().then((state) => {
       setGeminiModels(state);
       if (state.catalog) return;
-      // First run only (main refreshes aged lists); idle-deferred because it may drive the shared worker window.
       onIdle(() => {
         void geminiModelApi.refresh().then(setGeminiModels);
       });
@@ -131,7 +119,6 @@ export function useAppBootstrap() {
     void claudeModelApi.get().then((state) => {
       setClaudeModels(state);
       if (state.catalog) return;
-      // Same first-run rule as Gemini; main skips it outright when Claude is hidden or signed out.
       onIdle(() => {
         void claudeModelApi.refresh().then(setClaudeModels);
       });
@@ -139,7 +126,6 @@ export function useAppBootstrap() {
     void perplexityModelApi.get().then((state) => {
       setPerplexityModels(state);
       if (state.catalog) return;
-      // Same first-run rule; main reads nothing for a visitor or a hidden Perplexity.
       onIdle(() => {
         void perplexityModelApi.refresh().then(setPerplexityModels);
       });
@@ -147,14 +133,12 @@ export function useAppBootstrap() {
     void chatgptModelApi.get().then((state) => {
       setChatgptModels(state);
       if (state.catalog) return;
-      // Same first-run rule again; main skips it when ChatGPT is hidden or signed out.
       onIdle(() => {
         void chatgptModelApi.refresh().then(setChatgptModels);
       });
     });
   }, [initializeListeners, loadLocales, setHotkey, setUserNickname, hydrateAiUrl, setByokModels, setByokGroupModels, setHiddenSources, setTempChatMode, setAccountStatuses, setGeminiModels, setClaudeModels, setChatgptModels, setPerplexityModels]);
 
-  // The chat's model set from elsewhere (the Yobi connector, a bot) shows in the composer at once.
   useEffect(() => settingsApi.onAiUrlChanged((url) => useAppStore.getState().setAiUrl(url)), []);
 
   useEffect(() => {
@@ -191,6 +175,5 @@ export function useAppBootstrap() {
     if (nextView) setView(nextView);
   });
 
-  // Ctrl/⌘+, opens Settings, as in every app beside it; on the page it was last on.
   useShortcutAction('nav.openSettings', () => setView('settings'));
 }

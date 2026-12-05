@@ -9,6 +9,8 @@ export const SKILL_NOTES: Partial<Record<SkillType, string>> = {
 
   bot: 'Inside a loop set emitFailFlag="true": a transient send error otherwise kills the run after the list was already consumed. Telegram caps a photo caption at 1024 chars and a text message at 4096; LINE has no upload API, so only a public https .jpg/.png URL arrives as an image and text is cut at 5000. Attach the latest {{file}}, a specific {{share_1.path}}, or {{llm_1.file}}; put {{llm_1.text}} in message.',
 
+  line_send: 'Posts AS THE USER: everyone in the chat sees the user saying it, with no "[Yobi]" mark, so pick it only when the user wants to post as themselves; a reply from Yobi is the bot step. "to" holds fixed chat names exactly as LINE shows them (or chat ids): a {{variable}} there makes every run fail. Inside a loop set emitFailFlag="true".',
+
   rss: 'Returns titles and links ONLY, deliberately. Do not try to summarize the array in one llm step: N articles in one prompt hits the input cap, N summaries in one message hits the messenger cap, and one failure loses the whole batch that the seen-cache has already marked as read. The correct shape is rss → stop → loop → browser → llm → bot → end_loop, one article at a time.',
 
   scraper: 'itemSelector, titleSelector and linkSelector must describe ONE repeating row: the title and link selectors are resolved INSIDE each itemSelector match. Picking them from two unrelated parts of the page makes them hit different element sets and pairs the wrong title with the wrong link. Leave linkSelector blank when the row itself is the anchor — that is the normal case for card lists.',

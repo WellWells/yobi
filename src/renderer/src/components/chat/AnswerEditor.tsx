@@ -20,26 +20,20 @@ import { fillTemplate } from '../../../../shared/fillTemplate';
 interface AnswerEditorProps {
   path: string;
   turnIndex: number;
-  /** The answer the file has now; differs from the draft's base after a conflict. */
   response: string;
   turnCount: number;
   editedAt: string | null;
-  /** A reply is on its way into this conversation; saving now would race it. */
   locked: boolean;
   t: (key: string) => string;
-  /** A Notion document's body rather than an answer. */
   notion?: boolean;
-  /** Where Cancel and Save go instead of the card's foot (the document view's header). */
   actionsTarget?: HTMLElement | null;
 }
 
-/** Where the editor's top lands when it opens out of view: clear of the header, not under it. */
 const REVEAL_MARGIN_PX = 80;
 
 type EditorMode = 'blocks' | 'source';
 const EDITOR_MODE_KEY = 'yobi.answerEditor.mode';
 
-/** Paragraph mode unless the user last chose the Markdown source. */
 function loadEditorMode(): EditorMode {
   try {
     return window.localStorage.getItem(EDITOR_MODE_KEY) === 'source' ? 'source' : 'blocks';
@@ -52,7 +46,6 @@ function saveEditorMode(mode: EditorMode): void {
   try {
     window.localStorage.setItem(EDITOR_MODE_KEY, mode);
   } catch {
-    // Storage unavailable: the choice lasts for this editor only.
   }
 }
 
@@ -67,8 +60,6 @@ export const AnswerEditor: React.FC<AnswerEditorProps> = ({
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const saveKeys = comboLabel(useResolvedCombo('answerEditor.save'), isMac);
 
-  // A Notion document always opens paragraph by paragraph, as it reads: its source is Notion's own
-  // Markdown with tags, which the conversations' remembered "source" choice should not bring up.
   const [mode, setMode] = useState<EditorMode>(() => (notion ? 'blocks' : loadEditorMode()));
   const changeMode = useCallback((next: EditorMode): void => {
     setMode(next);
@@ -76,7 +67,6 @@ export const AnswerEditor: React.FC<AnswerEditorProps> = ({
   }, [notion]);
   const consumeFocus = useCallback((): void => update(path, turnIndex, { focus: undefined }), [update, path, turnIndex]);
 
-  // In source mode the caret goes straight to where the selection began; paragraph mode opens that block itself.
   const focusOffset = draft?.focus;
   useEffect(() => {
     if (mode !== 'source' || focusOffset === undefined) return;
@@ -88,11 +78,9 @@ export const AnswerEditor: React.FC<AnswerEditorProps> = ({
     consumeFocus();
   }, [mode, focusOffset, consumeFocus]);
 
-  // Opening the editor hands the scroll position to the user, and brings the editor's top into view.
   useEffect(() => {
     const card = cardRef.current;
     releaseFollow(card);
-    // Focus inside the card, so Ctrl+S and Esc reach it even before a paragraph is opened.
     (inputRef.current ?? card)?.focus({ preventScroll: true });
     if (!card) return;
     const top = card.getBoundingClientRect().top;
@@ -242,7 +230,7 @@ export const AnswerEditor: React.FC<AnswerEditorProps> = ({
         </Group>
         {!actionsTarget && actions}
       </Group>
-      {/* A document puts them in its header, where they stay in reach however long the page is. */}
+      {}
       {actionsTarget && createPortal(actions, actionsTarget)}
 
       <WebDialog

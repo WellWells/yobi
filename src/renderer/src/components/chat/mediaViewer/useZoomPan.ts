@@ -13,7 +13,6 @@ function fresh(file: string): View {
 }
 
 export interface ZoomPan {
-  /** Size and pan on screen; null until the media has told its own size. */
   shown: Size | null;
   offset: Point;
   canPan: boolean;
@@ -23,7 +22,6 @@ export interface ZoomPan {
   panTo: (offset: Point) => void;
 }
 
-/** Zoom and pan of the item on screen; moving to another item starts it over. */
 export function useZoomPan(file: string, room: Size): ZoomPan {
   const [stored, setStored] = useState<View>(() => fresh(file));
   const view = stored.file === file ? stored : fresh(file);

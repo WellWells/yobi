@@ -42,11 +42,6 @@ interface Props {
 
 const QUICK_EXPORT_SHORTCUT = shortcutById('global.quickExport');
 
-/**
- * The quick-export hotkey, with the same recorder and store as Keyboard shortcuts: an empty combo
- * (Backspace while recording) switches the hotkey off, ↺ restores the default. The format and ZIP
- * defaults below stay usable either way — the per-reply buttons in chat read them too.
- */
 export const QuickExportShortcutRow: React.FC<{ quickExport: QuickExportRecorder; t: (key: string) => string }> = ({
   quickExport, t,
 }) => {
@@ -125,7 +120,7 @@ export const ExportSection: React.FC<Props> = ({
         {t('settings.cardStyle.hint')}
       </Text>
       <Stack gap={14}>
-        {/* The sample comes first, so every choice below shows its effect without scrolling down to it. */}
+        {}
         <SettingField label={t('capture.preview')}>
           <CardStyleSample
             palette={preferences.palette}

@@ -27,24 +27,10 @@ import type { VimeoConfig, VimeoPageFailure, VimeoTextTrack } from './vimeoParse
 import { SignedLinks, hasSound, isVimeoMediaHost, readVimeoRenditions, soundPlan, videoPlans } from './vimeoStreams';
 import type { VimeoRendition } from './vimeoStreams';
 
-/*
- * Vimeo (signed out; private videos are out of scope): a pasted link gets the quality menu, the
- * MP3 and the subtitles (.srt) as YouTube's does, and Yobi downloads the streams itself
- * (`SelfDownloadVideoSite`; no yt-dlp).
- *
- * The configuration comes from the embed player's page, fetched with Electron's network stack in
- * an in-memory session (`vimeo-reader`); when a challenge stops that request, the same page is
- * read in a hidden window on that session. Refused before the menu: DRM (`request.drm`, a `/drm/`
- * path), a video that plays only where it is embedded, a live event.
- */
-
 const READER_PARTITION = sitePagePartition('vimeo');
-/** A challenge that does not pass in this long is given up (the window's own limit is longer). */
 const CHALLENGE_WAIT_MS = 30_000;
-/** The caption files: `captions.vimeo.com`, signed for an hour. */
 const isCaptionHost = hostAllowlist(['vimeo.com', 'vimeocdn.com']);
 
-/** A redirect off Vimeo's own hosts ends the read. */
 function stayOnVimeo(host: string): void {
   stayOnHosts('Vimeo', isVimeoHost)(host);
 }
@@ -53,11 +39,6 @@ function site(): string {
   return siteLabel('vimeo');
 }
 
-/**
- * The player page's own answer as the page sees it: its configuration, or — on a final error page
- * (not found, a privacy refusal) — its status and HTML. Null while a challenge is still running.
- * Runs in the page, so plain ES2017.
- */
 const PLAYER_PROBE = `(() => {
   if (window.playerConfig) return JSON.stringify({ config: window.playerConfig });
   var nav = performance.getEntriesByType('navigation')[0];
@@ -80,11 +61,6 @@ function pageError(failure: VimeoPageFailure, status: number, id: string): FlowU
   return new FlowUserError('flow.error.ytdlInfoUnreadable', { site: site() }, `The Vimeo player answered ${status} with no configuration`);
 }
 
-/**
- * The kind of a privacy failure: the player's page is the same for an embed-only video and a
- * hidden one (its sentence differs, in the visitor's language), so oEmbed is asked which it is.
- * Anything short of a clear "embed-only" answer leaves it as the page said.
- */
 async function settlePrivacy(failure: VimeoPageFailure, id: string, signal: AbortSignal | undefined): Promise<VimeoPageFailure> {
   if (failure !== 'unavailable') return failure;
   const url = vimeoOembedUrl(id);
@@ -102,16 +78,10 @@ async function settlePrivacy(failure: VimeoPageFailure, id: string, signal: Abor
   }
 }
 
-/** Whether the verification window's page is past the challenge: the player's configuration is there. */
 async function playerShown(contents: Electron.WebContents): Promise<boolean> {
   return (await contents.executeJavaScript('Boolean(window.playerConfig)')) === true;
 }
 
-/**
- * The player page through the hidden window, past the challenge; every failure in the person's
- * words. A challenge the hidden window cannot pass silently is offered to the person (the shared
- * verification window, from a desktop notification): video menus are not started interactively.
- */
 async function readInWindow(link: VimeoLink, signal: AbortSignal | undefined): Promise<VimeoConfig> {
   const url = vimeoPlayerUrl(link.id, link.hash);
   let answer: unknown;
@@ -136,7 +106,6 @@ async function readInWindow(link: VimeoLink, signal: AbortSignal | undefined): P
   throw pageError(await settlePrivacy(pageFailure(status, parsed.html ?? ''), link.id, signal), status, link.id);
 }
 
-/** The player's configuration: Yobi's own request first, the hidden window when a challenge stops it. */
 async function readConfig(link: VimeoLink, signal: AbortSignal | undefined): Promise<VimeoConfig> {
   const url = vimeoPlayerUrl(link.id, link.hash);
   let page: { status: number; text: string };
@@ -159,7 +128,6 @@ async function readConfig(link: VimeoLink, signal: AbortSignal | undefined): Pro
   return readInWindow(link, signal);
 }
 
-/** Fresh signed links (`config_refresh_url`, the reader's session): null when there are none to have. */
 async function refreshConfig(config: VimeoConfig, signal: AbortSignal | undefined): Promise<VimeoConfig | null> {
   if (!config.refreshUrl) return null;
   const answer = await fetchRawResponse(config.refreshUrl, {
@@ -169,13 +137,11 @@ async function refreshConfig(config: VimeoConfig, signal: AbortSignal | undefine
     signal,
   });
   if (answer.status !== 200) throw new Error(`the refresh answered ${answer.status}`);
-  // It answers with the configuration's `request` part alone.
   const fresh = readPlayerConfig({ video: {}, request: JSON.parse(answer.text) as unknown });
   sendLog(`[Ytdl] Vimeo: signed links refreshed for a long download${fresh ? '' : ' (nothing readable)'}`);
   return fresh;
 }
 
-/** A failure while reading the streams for the menu, in the person's words. */
 function infoFailure(err: unknown, signal: AbortSignal | undefined): unknown {
   if (signal?.aborted || err instanceof FlowUserError) return err;
   if (err instanceof ProtectedStreamError) {
@@ -185,7 +151,6 @@ function infoFailure(err: unknown, signal: AbortSignal | undefined): unknown {
   return new FlowUserError('flow.error.ytdlInfoUnreadable', { site: site() }, `Could not read the Vimeo streams: ${errorText(err)}`);
 }
 
-/** The chosen caption track as timed cues (a WebVTT file, fetched plainly). */
 async function readSubtitles(track: VimeoTextTrack, signal?: AbortSignal): Promise<TimedSubtitles> {
   try {
     const { text } = await fetchStreamText(track.url, { isAllowedHost: isCaptionHost, ...(signal ? { signal } : {}) }, 5_000_000);
@@ -201,7 +166,6 @@ interface VimeoRead {
   renditions: VimeoRendition[];
 }
 
-/** What the menu's read found, for the download that follows it (`SelfDownloadRequest.info`). */
 const reads = new WeakMap<VideoInfo, VimeoRead>();
 
 async function vimeoInfo(ref: VideoRef, signal?: AbortSignal): Promise<VideoInfo> {
@@ -229,10 +193,8 @@ async function vimeoInfo(ref: VideoRef, signal?: AbortSignal): Promise<VideoInfo
     durationS,
     cover: config.cover,
     summary: false,
-    // Known silent already: the menu offers no MP3 the download would turn away.
     ...(renditions.some(hasSound) ? {} : { noSound: true as const }),
     ...(track ? { subtitles: (subtitlesSignal?: AbortSignal) => readSubtitles(track, subtitlesSignal) } : {}),
-    // Each variant's bandwidth covers its sound, so nothing is added for the separate track.
     choices: (_destination, includeSmall = false) => renditionChoices(renditions, 0, durationS, { includeSmall, aac: true }),
   };
   reads.set(info, { config, renditions });

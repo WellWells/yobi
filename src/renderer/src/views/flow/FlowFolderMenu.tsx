@@ -2,27 +2,22 @@ import React from 'react';
 import { Menu } from '@mantine/core';
 import { Pencil, Play, Power, PowerOff, Square, Trash } from 'lucide-react';
 import { ContextMenuPortal } from '../../components/ContextMenuPortal';
+import type { MenuAnchor } from '../../components/ContextMenuPortal';
 import { DangerMenuItem } from '../../components/DangerMenuItem';
 import { fillTemplate } from '../../../../shared/fillTemplate';
 import type { FlowFolderRunState } from '../../../../shared/flowFolderRun';
 
-export interface FlowFolderMenuState {
-  x: number;
-  y: number;
+export interface FlowFolderMenuState extends MenuAnchor {
   name: string;
-  /** The flows in it, as drawn. */
   flowIds: string[];
 }
 
 interface FlowFolderMenuProps {
   menu: FlowFolderMenuState | null;
-  /** Whether any flow in it is off, and any on: 「全部啟用」 and 「全部停用」 have something to do. */
   anyOff: boolean;
   anyOn: boolean;
-  /** Its 「全部執行」 batch, while one runs. */
   run: FlowFolderRunState | null;
   onClose: () => void;
-  /** Opens the confirmation that lists what will run. */
   onRunFolder: (name: string) => void;
   onStopFolderRun: (name: string) => void;
   onRename: (name: string) => void;
@@ -31,17 +26,12 @@ interface FlowFolderMenuProps {
   t: (key: string) => string;
 }
 
-/**
- * A flow folder's right-click menu and "⋯": run its flows one after another (stop while they run),
- * rename, turn every flow in it on or off, delete. Deleting does not ask: the flows go back to the
- * top level, and the notice has an undo.
- */
 export const FlowFolderMenu: React.FC<FlowFolderMenuProps> = ({
   menu, anyOff, anyOn, run, onClose, onRunFolder, onStopFolderRun, onRename, onSetEnabled, onDelete, t,
 }) => {
   if (!menu) return null;
   return (
-    <ContextMenuPortal position={{ x: menu.x, y: menu.y }} onClose={onClose}>
+    <ContextMenuPortal position={menu} onClose={onClose}>
       {run ? (
         <Menu.Item leftSection={<Square size={13} />} onClick={() => { onClose(); onStopFolderRun(menu.name); }}>
           {fillTemplate(t('flow.folder.run.stop'), { done: String(run.done), total: String(run.flowIds.length) })}

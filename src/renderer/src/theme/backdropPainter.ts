@@ -3,32 +3,12 @@ import type { ThemeDef } from '../../../shared/themes';
 import { hexToRgb } from './colorUtils';
 import { BACKDROP_SHEEN_ALPHA } from './backdrop';
 
-/*
- * Paints a theme's backdrop on a canvas with a fragment shader, and lets it flow.
- *
- * A shader and not CSS gradients, for one reason: banding. A dark gradient that crosses a wide
- * window changes by one 8-bit step every few dozen pixels, and each step shows as a flat block of
- * colour. Only dithering hides that, and it has to happen where the colour is still a float, before
- * it is rounded: here, per pixel. Noise laid over a finished gradient
- * does not remove the steps, it only adds visible speckle.
- *
- * Every colour drawn is a `mix` of the theme's page colour, sheets and sheen, nothing brighter or
- * darker than those: that is what the contrast maths (`backdropColors`) relies on.
- */
-
-/**
- * Frames are drawn at half the display's rate (the motion is slow), and at a sixth of it while
- * another window has the focus: still plainly flowing, for a fraction of the work.
- */
 const PAINT_EVERY = { on: 2, idle: 6 } as const;
 
-/** The most pixels the canvas is given: a 3840×2160 window, whatever the display's scale. */
 const MAX_CANVAS_PIXELS = 3_840 * 2_160;
 
-/** Seconds of shader time per second: how fast the sheets flow, before a theme's own `flow`. */
 export const BACKDROP_FLOW_SPEED = 0.12;
 
-/** Where the flow stands while it is not moving, so a still backdrop is a composed picture. */
 const RESTING_TIME = 12;
 
 const VERTEX_SHADER = `
@@ -91,7 +71,6 @@ function unit(hex: string): Rgb {
   return [r / 255, g / 255, b / 255];
 }
 
-/** A theme's backdrop colours as the shader takes them, or null for a theme without one. */
 export function backdropPalette(def: ThemeDef): BackdropPalette | null {
   if (!def.backdrop) return null;
   const [a, b, c] = def.backdrop.sheets;
@@ -125,7 +104,6 @@ function createPainter(canvas: HTMLCanvasElement): Painter | null {
   gl.linkProgram(program);
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return null;
   gl.useProgram(program);
-  // One triangle that covers the whole canvas.
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
   const corner = gl.getAttribLocation(program, 'aCorner');
@@ -134,12 +112,6 @@ function createPainter(canvas: HTMLCanvasElement): Painter | null {
   return { gl, uniform: (name) => gl.getUniformLocation(program, name) };
 }
 
-/**
- * Draws the current theme's backdrop on `canvas` and keeps it in step with <html>: the theme
- * (`data-theme`) and whether it moves (`data-backdrop-motion`: `on` and `idle` flow, `paused` and
- * absent hold the picture). Without WebGL the canvas hides itself and the CSS layers under it show.
- * Returns the function that stops it.
- */
 export function mountBackdropPainter(canvas: HTMLCanvasElement): () => void {
   const root = document.documentElement;
   let painter = createPainter(canvas);
@@ -173,7 +145,6 @@ export function mountBackdropPainter(canvas: HTMLCanvasElement): () => void {
 
   const step = (now: number): void => {
     frame = requestAnimationFrame(step);
-    // A long gap (the window was hidden, the machine slept) does not make the flow jump.
     clock += Math.min((now - last) / 1_000, 0.1) * BACKDROP_FLOW_SPEED * flow;
     last = now;
     tick += 1;
@@ -202,8 +173,6 @@ export function mountBackdropPainter(canvas: HTMLCanvasElement): () => void {
   };
 
   const resize = (): void => {
-    // Device pixels, so the dither is one noise value per pixel on screen (stretched, it shows as
-    // speckle and lets the steps back in), up to a ceiling a 4K window stays under.
     const area = canvas.clientWidth * canvas.clientHeight;
     const scale = area === 0 ? 1 : Math.min(window.devicePixelRatio, Math.sqrt(MAX_CANVAS_PIXELS / area));
     const width = Math.round(canvas.clientWidth * scale);

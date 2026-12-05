@@ -12,45 +12,26 @@ import {
 import { fillTemplate } from '../shared/fillTemplate';
 import type { ProviderFallbackReason, TurnProviderSwitch } from '../shared/providerFallback';
 
-/**
- * Failures that leave the user with no answer at all, and that another provider does not share:
- * decided before the message reached the provider, or certain that it produced nothing. Only
- * these move a send on. Anything that may still have an answer or a side effect — a timeout while
- * waiting, a send the page never confirmed, a generation that never visibly started — is
- * reported as before, so a message is never answered twice. Matched anywhere in the text, since
- * a page script's error arrives wrapped as "<provider> automation failed: …".
- */
 const NO_ANSWER_FAILURES: ReadonlyArray<readonly [RegExp, ProviderFallbackReason]> = [
-  // Checked by the runner from the session and the landed page, before anything is typed.
   [/\b(?:CHATGPT|CLAUDE|DEEPSEEK)_LOGIN_REQUIRED\b/, 'signIn'],
-  // After the send: Gemini went idle with no answer text and no generation running — on a
-  // signed-out session (or a page that lost its composer to a sign-in link) a sign-in error,
-  // signed in a plain no-answer, which is not called a sign-in problem.
   [/\bGEMINI_LOGIN_REQUIRED\b/, 'signIn'],
   [/\bGEMINI_NO_ANSWER\b/, 'busy'],
-  // After the send: the whole reply was Perplexity's "sign up and repeat your request" wall.
   [/^Perplexity asked to sign in$/, 'signIn'],
-  // Claude refuses before the send, or rejects the click itself with the upgrade dialog.
   [/\bCLAUDE_USAGE_LIMIT:/, 'limit'],
-  // After the send: Claude's reply ended in its over-capacity error, with no answer.
   [/\bCLAUDE_BUSY\b/, 'busy'],
-  // After the send: DeepSeek drew the user's row, then refused it (too many messages) with no answer.
   [/\bDEEPSEEK_SEND_REFUSED:/, 'busy'],
   [/\b(?:Gemini|ChatGPT|Perplexity) input area not found\b/, 'notReady'],
   [/\bTimeout waiting for: (?:ChatGPT|Perplexity|DeepSeek) input area\b/, 'notReady'],
-  // Thrown when the composer would not take the text, before the send control is clicked.
   [/\b(?:ChatGPT|Claude|DeepSeek) composer never registered the prompt\b/, 'notReady'],
   [/\bPerplexity never registered the prompt\b/, 'notReady'],
   [/\b(?:Claude|DeepSeek) send button is not available\b/, 'notReady'],
 ];
 
-/** Uploads run before the prompt is typed. */
 const UPLOAD_PHASE_REASONS: Record<string, ProviderFallbackReason> = {
   'not-signed-in': 'signIn',
   'composer-missing': 'notReady',
 };
 
-/** Why another provider may take this message instead, or null when it must not move on. */
 export function providerFallbackReason(err: unknown): ProviderFallbackReason | null {
   const message = err instanceof Error ? err.message : String(err ?? '');
   const upload = parseUploadFailure(message);
@@ -61,11 +42,6 @@ export function providerFallbackReason(err: unknown): ProviderFallbackReason | n
   return null;
 }
 
-/**
- * Chat-window sends and the hotkey only. Bots, flows and `/agent` name their provider on purpose
- * (or reach it through other paths); a BYOK key is not a web page; a provider the app picked for
- * what only it can do (Gemini reading a video link) stays.
- */
 export function taskMayFallBack(task: Task, targetUrl: string, enabled: boolean): boolean {
   if (!enabled || task.providerPinned) return false;
   if (task.source !== 'ui' && task.source !== 'hotkey') return false;
@@ -79,7 +55,6 @@ export interface CandidateNeeds {
   temporary: boolean;
 }
 
-/** A cookie read in the worker's session: nothing is loaded, and an unreadable store counts as signed out. */
 async function readSignedIn(provider: Provider): Promise<boolean> {
   try {
     return await getAccountStatus(provider);
@@ -88,10 +63,6 @@ async function readSignedIn(provider: Provider): Promise<boolean> {
   }
 }
 
-/**
- * The providers to try after `tried`, best first: signed in as far as the app can tell, visible
- * in the model menu, and able to take this message.
- */
 export async function nextFallbackProviders(
   tried: readonly Provider[],
   needs: CandidateNeeds,
@@ -114,19 +85,12 @@ export type FallbackOutcome<T> =
 
 export interface FallbackSendArgs<T> {
   targetUrl: string;
-  /** False keeps today's single send exactly, sign-in window included. */
   enabled: boolean;
   send: (targetUrl: string) => Promise<T>;
-  /** The providers still worth trying after `tried`, best first; read again before each switch. */
   candidates: (tried: readonly Provider[]) => Promise<Provider[]>;
   onSwitch?: (failed: FallbackAttempt, next: Provider) => void;
 }
 
-/**
- * Sends, and on a no-answer failure moves on to the next candidate — each provider at most once.
- * When every candidate fails that way, the outcome carries the first provider's error. A candidate
- * that fails any other way ends the chain with its own error.
- */
 export async function sendWithProviderFallback<T>(args: FallbackSendArgs<T>): Promise<FallbackOutcome<T>> {
   const first = webProviderOf(args.targetUrl);
   if (!args.enabled || !first) {
@@ -138,7 +102,6 @@ export async function sendWithProviderFallback<T>(args: FallbackSendArgs<T>): Pr
   }
 
   const { value: outcome, prompts } = await withDeferredSignIn(() => runChain(args, first));
-  // Nothing answered: the first sign-in window is what the user acts on, as without the chain.
   if (!outcome.ok && prompts.length > 0) await prompts[0]();
   return outcome;
 }
@@ -168,10 +131,6 @@ async function runChain<T>(args: FallbackSendArgs<T>, first: Provider): Promise<
   }
 }
 
-/**
- * What a failed send adds after its error: which provider it was moved to, or which ones were
- * tried; '' when it never moved on.
- */
 export function describeFallbackFailure(
   outcome: { targetUrl: string; attempts: readonly FallbackAttempt[] },
   t: (key: string) => string,

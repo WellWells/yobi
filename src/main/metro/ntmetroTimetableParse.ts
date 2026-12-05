@@ -1,33 +1,12 @@
-/**
- * Reading New Taipei Metro's per-station timetables (淡海 / 安坑 搭乘時刻表 pages, the "詳細資料"
- * ODT next to each station's PDF). Every file is the operator's own typing, so the format drifts
- * from file to file (read 2026-10-22, all 23 stations, old and new 淡海 versions):
- *
- * - A section heading names the day type — "平常日" or "週六、週日及國定假日" — and usually the
- *   platform's direction ("2月台往紅樹林站平常日", "平常日往雙城發車時刻"). Headings that name both
- *   淡海 branches ("1月台往崁頂及淡水漁人碼頭站") leave the direction to each line; a heading with no
- *   "往" keeps the previous heading's direction (K09's 假日 heading), else the terminus's only one
- *   (K01's "雙城站發車時刻-【平常日】").
- * - An hour line is "6時：15、30分往崁頂站，22、47分往淡水漁人碼頭站", "6時12、28、40分", "7時 05、14…",
- *   "17時：01、8、18…" (one digit), with optional "分" and tabs. Hours after midnight are written
- *   "00時" in the new files and "24時" in the old V01 one: both are 24:xx of the same service day.
- * - Direction words: 往崁頂, 往淡水漁人碼頭 / 往漁人碼頭 (old files), 往紅樹林, 往雙城, 往十四張.
- *
- * The page puts the files in document order; when the 淡海 pages list two, a paragraph reading
- * exactly "新時刻表" sits between the old and the new one, and the page says when the new one starts
- * ("舊時刻表使用至23日止，24日起使用新時刻表" — a day of the month, no month: see `effectiveFrom`).
- */
 import AdmZip from 'adm-zip';
 import { load } from 'cheerio';
 
 export type DayKind = 'weekday' | 'offday';
 
-/** Terminus code → departures in minutes after the service day's midnight, sorted (00:15 after midnight = 1455). */
 export type DirectionTimes = Readonly<Record<string, readonly number[]>>;
 
 export type StationTimetable = Readonly<Record<DayKind, DirectionTimes>>;
 
-/** The termini a train can be signed for, with the words the files use for them. */
 const TERMINI = [
   [/崁頂/u, 'V11'],
   [/漁人碼頭/u, 'V26'],
@@ -38,17 +17,14 @@ const TERMINI = [
 
 export const TERMINUS_ZH: Readonly<Record<string, string>> = { V11: '崁頂', V26: '淡水漁人碼頭', V01: '紅樹林', K01: '雙城', K09: '十四張' };
 
-/** A terminus station's file may name no direction at all: trains leave it one way only. */
 const ONLY_WAY: Readonly<Record<string, string>> = { V11: 'V01', V26: 'V01', K01: 'K09', K09: 'K01' };
 
-/** Hours this early belong to the previous service day (the files' last trains leave at 00:xx). */
 const SERVICE_DAY_STARTS_HOUR = 4;
 
 function termini(text: string): string[] {
   return TERMINI.filter(([pattern]) => pattern.test(text)).map(([, code]) => code);
 }
 
-/** The ODT's paragraphs, one per line, with tabs and spaces as typed. */
 export function odtText(buffer: Buffer): string {
   let xml: string;
   try {
@@ -71,7 +47,6 @@ function dayKind(heading: string): DayKind | null {
   return null;
 }
 
-/** The heading's direction: one terminus, null for "both branches", undefined when it names none. */
 function headingToward(heading: string): string | null | undefined {
   const at = heading.indexOf('往');
   if (at < 0) return undefined;
@@ -79,7 +54,6 @@ function headingToward(heading: string): string | null | undefined {
   return named.length === 1 ? named[0] : null;
 }
 
-/** "15、30、35分往崁頂站" → minutes and the line's own direction, if any. */
 function lineGroups(body: string): { minutes: number[]; toward?: string }[] {
   return body.split(/[，,；;]/u).flatMap((part) => {
     const at = part.indexOf('往');
@@ -91,11 +65,6 @@ function lineGroups(body: string): { minutes: number[]; toward?: string }[] {
   });
 }
 
-/**
- * One station's ODT text as departures per day type and direction. `station` is the file's station
- * code (for a terminus that names no direction). Throws when a line cannot be read: a wrong table
- * is worse than none.
- */
 export function parseStationTimetable(text: string, station: string): StationTimetable {
   const out: Record<DayKind, Record<string, Set<number>>> = { weekday: {}, offday: {} };
   let day: DayKind | null = null;
@@ -136,15 +105,11 @@ export function parseStationTimetable(text: string, station: string): StationTim
 }
 
 export interface TimetableFiles {
-  /** The file in force until the new one starts, when the page still lists both. */
   previous?: string;
-  /** The newest file (the only one on most pages). */
   latest: string;
-  /** Day of the month the latest file starts on, when the page lists two. */
   fromDay?: number;
 }
 
-/** The page's ODT links (paths as written), split at the "新時刻表" paragraph. */
 export function parseTimetablePage(html: string): TimetableFiles {
   const $ = load(html);
   const content = $('#is-content');
@@ -168,11 +133,6 @@ export function parseTimetablePage(html: string): TimetableFiles {
   return { previous: old[0].href, latest: fresh[0].href, fromDay: Number(day[1]) };
 }
 
-/**
- * The date a "N日起" switch means: the page gives only the day of the month, so it is read as the
- * date with that day nearest to when the new file was uploaded (Last-Modified, Taipei). The 淡海
- * files of 2026-10-19 → 2026-10-24, as the news (node 911) says: "10月24日（六）起實施全新列車時刻表".
- */
 export function effectiveFrom(day: number, uploadedOn: string): string {
   const [y, m] = uploadedOn.split('-').map(Number);
   const anchor = Date.parse(`${uploadedOn}T00:00:00Z`);

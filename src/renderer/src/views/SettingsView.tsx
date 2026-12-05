@@ -73,21 +73,12 @@ import { LinkRecognitionSetting } from './settings/sections/LinkRecognitionSetti
 import { YtdlToolsSetting } from './settings/sections/YtdlToolsSetting';
 import type { DangerAction } from './settings/sections/SystemSection';
 
-/** The settings nav's entries, for its arrow-key walk. */
 const NAV_ITEM_SELECTOR = '[data-nav-item]';
 
 const SECTION_GAP = 12;
 
-/**
- * Below this width of Settings itself the nav is a row of tabs above the page, as Claude's
- * settings on a narrow window: beside a 240px nav the column would be under ~480px.
- */
 export const SETTINGS_NAV_COMPACT_BELOW = 760;
 
-/**
- * Reads the language folder again each time the Settings page shows, so a pack dropped in since
- * is offered. Its own component: it is what follows the dialog opening, so SettingsView does not.
- */
 function LocaleRefreshOnShow({ refresh }: { refresh: () => Promise<void> }): null {
   const onSettingsPage = useAppStore((s) => s.currentView === 'settings');
   useEffect(() => {
@@ -139,25 +130,15 @@ export const SettingsView: React.FC = () => {
   const lineSelf = useSocketBotSettings('lineSelf');
   const botAccess = useBotAccess({ telegram, line, discord, slack, lineSelf, memory: userMemory, mcp, t });
   const nav = useSettingsNav();
-  // Logs and About are pages of Settings (Alt+3, Alt+5, an error notice's 查看日誌 and the update
-  // notice open them): the nav stays beside them.
   const page = useAppStore((s) => (s.currentView === 'logs' || s.currentView === 'about' ? s.currentView : 'settings'));
-  // Not whether the dialog is open, nor which view is behind it: opening, closing and switching
-  // chat and flow must not redraw Settings. The freeze and the locale refresh read that themselves.
   const onSettingsPage = page === 'settings';
 
-  // Back to the top when the category changes: the view never unmounts, so any entry point would
-  // land at the previous offset. Keyed on `isSearching`, not the query, or it scrolls per keystroke.
   const contentRef = useRef<HTMLDivElement>(null);
-  // The nav becomes a row of tabs when the dialog itself is narrow — its own width, not the
-  // window's: the column keeps room to read.
   const [rootRef, compactNav] = useWidthBelow(SETTINGS_NAV_COMPACT_BELOW);
   useLayoutEffect(() => {
     contentRef.current?.scrollTo({ top: 0 });
   }, [nav.activeCategory, nav.isSearching]);
 
-  // Only the scopes that live in this view light up a nav entry; SMTP and data keys are
-  // configured inside flow steps, so their alerts belong there instead.
   const secretScopes = useSecretHealthStore(useShallow((s) => s.failures.map((failure) => failure.scope)));
   const alertCategories = useMemo(
     () => new Set<string>(secretScopes.map((scope) => SECRET_SCOPE_META[scope].category)),
@@ -176,19 +157,14 @@ export const SettingsView: React.FC = () => {
       snapshot.launchAtStartup,
       snapshot.notifyEvents,
     );
-    // The stats page reads its counters and its switch afresh each time it shows.
     applyOneShotTemporaryChatReset(snapshot.oneShotTemporaryChat);
     applyProviderFallbackReset(snapshot.providerFallback);
     setTheme(resolveThemePreference(snapshot.theme));
-    // Reading prefs are not in the snapshot: re-read them so the store, mirror and root attributes follow the restored config.
     initReadingFromConfig();
     initSidebarViewFromConfig();
     initChatDisplayFromConfig();
-    // The restored config already holds the language and whether the user picked it: applying it
-    // must not mark it user-picked, or an auto-detected zh-TW would make the user a Taiwan user.
     await setLocale(snapshot.locale, { persist: false });
     await window.electronAPI.setLocaleAuto(snapshot.locale);
-    // After the language: the link switches' defaults follow it.
     initLinkRecognitionFromConfig();
     await telegram.loadTelegramSettings();
     await line.loadLineSettings();
@@ -244,7 +220,6 @@ export const SettingsView: React.FC = () => {
     else if (action === 'clear-history') await handleClearHistory();
   }, [dangerAction, handleResetSettings, handleClearHistory]);
 
-  // Every category stays mounted; the ones not on screen keep what they drew last.
   const categoryBlock = (category: Category, content: React.ReactNode): React.ReactNode => {
     const shown = nav.showCategory(category);
     return (
@@ -257,8 +232,6 @@ export const SettingsView: React.FC = () => {
 
   const anyBotEnabled = anyRosterBotEnabled(botAccess.roster);
 
-  /* The dialog opens on the search, as Claude's: typing finds a setting. Atop the nav, or atop
-     the row of tabs. */
   const searchInput = (
     <ToolbarSearchInput
       dialogFocus
@@ -266,7 +239,6 @@ export const SettingsView: React.FC = () => {
       value={nav.searchQuery}
       onChange={(query) => {
         nav.setSearchQuery(query);
-        // Results are settings: searching from Logs or About shows them.
         if (query && page !== 'settings') setView('settings');
       }}
       placeholder={t('settings.search.placeholder')}
@@ -274,8 +246,6 @@ export const SettingsView: React.FC = () => {
     />
   );
 
-  /* The same entries either way: a column of rows beside the page, or a row of tabs above it. One
-     Tab stop — the active page, or the first category while searching — and the arrows walk them. */
   const activeNavKey = page === 'settings' ? (nav.isSearching ? '' : nav.activeCategory) : page;
   const firstNavKey = nav.navCategoryDefs[0]?.id ?? '';
   const tabbableNavKey = activeNavKey || firstNavKey;
@@ -294,7 +264,7 @@ export const SettingsView: React.FC = () => {
           onClick={() => { nav.setSearchQuery(''); nav.setActiveCategory(cat.id); setView('settings'); }}
         />
       ))}
-      {/* Not settings categories but the app's own pages, shown in the same pane. */}
+      {}
       {compactNav ? <Divider orientation="vertical" my={6} mx={4} /> : <Divider my={4} />}
       <NavItem
         icon={<ScrollText size={14} />}
@@ -332,8 +302,7 @@ export const SettingsView: React.FC = () => {
           bg="var(--mantine-color-default)"
           style={{ borderRight: '1px solid var(--mantine-color-default-border)', overflow: 'hidden', flexShrink: 0 }}
         >
-          {/* No bottom border: the pane beside it has none either, so the rule would stop dead at
-              the divider. No way back: the dialog's ✕ and Escape close Settings. */}
+          {}
           <PanelToolbar withBottomBorder={false}>{searchInput}</PanelToolbar>
           <Box px="8px" py="8px" flex={1} style={{ overflowY: 'auto', minHeight: 0 }}>
             <Stack gap={4} onKeyDown={(e) => handleRovingKey(e, NAV_ITEM_SELECTOR, 'vertical')}>{navEntries}</Stack>
@@ -350,17 +319,14 @@ export const SettingsView: React.FC = () => {
           </SettingsTabStrip>
         </>
       )}
-      {/* All three stay mounted, as the views do: opening Logs or About must not rebuild every
-          section, and the log keeps its filter and place. */}
+      {}
       <Flex display={page === 'logs' ? 'flex' : 'none'} direction="column" flex={1} mih={0}>
         <LogPanel />
       </Flex>
       <Flex display={page === 'about' ? 'flex' : 'none'} flex={1} mih={0}>
         <AboutView />
       </Flex>
-      {/* The scrollbar's lane is kept even on pages too short to scroll, so the centred column does
-          not shift sideways when switching between a short page and a long one. The top padding
-          separates the page title from the dialog header. */}
+      {}
       <Box
         display={page === 'settings' ? 'block' : 'none'}
         flex={1}
@@ -369,11 +335,10 @@ export const SettingsView: React.FC = () => {
         p="24px 20px 40px"
         style={{ overflowY: 'auto', scrollbarGutter: 'stable' }}
       >
-        {/* Blocks follow CATEGORY_IDS (the nav order): multi-category search results stack this way. */}
-        {/* 720px, the width ChatGPT's and Claude's settings give their content: wide enough for
-            two connector tiles side by side, and the same on every page so nothing jumps. */}
+        {}
+        {}
         <Box maw={720} mx="auto">
-          {/* The page names itself, like every big app's settings; search results carry a header per category instead. */}
+          {}
           {!nav.isSearching && (
             <Title order={1} fz="var(--font-size-3xl)" fw={700} c="var(--mantine-color-text)" mb={16}>
               {t(`settings.group.${nav.activeCategory}`)}

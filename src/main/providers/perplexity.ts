@@ -30,8 +30,6 @@ export async function runPerplexityAutomation(
 
   applyWorkerUserAgent(wc, WORKER_USER_AGENTS.perplexity);
 
-  // Reset only for a new conversation (a follow-up would lose its thread), and never while a
-  // sign-in window shares this partition.
   const freshVisitor = !continuingThread && !isSignInWindowOpen();
   if (freshVisitor && (await forgetPerplexityVisitor(wc.session, wc))) {
     sendLog('🧹 Perplexity (signed out): new conversation starts as a fresh visitor');
@@ -40,10 +38,6 @@ export async function runPerplexityAutomation(
   const result = await askPerplexity(workerWin, prompt, timeoutMs, targetUrl, continuingThread);
   if (!isPerplexitySignInWall(result.response)) return result;
 
-  // Never handed over as the answer. A new conversation repeats the request where it was asked:
-  // a fresh visitor's first question can be refused while the same visitor's next one is answered.
-  // Only then does it try as another fresh visitor. A walled follow-up cannot change visitor
-  // without leaving its thread.
   if (freshVisitor && !(await isPerplexitySignedIn(wc.session))) {
     const thread = wc.getURL();
     if (isPerplexityPage(thread)) {
@@ -86,8 +80,6 @@ async function askPerplexity(
   await dispatchFocusEvents(wc);
   await syncPerplexityModel(wc);
 
-  // Only a freshly loaded conversation can still be rendering earlier answers in; a kept page
-  // settled on the previous turn and a new conversation's landing page has none.
   const [baseline = 0] = await anchorCounts(
     wc, [PPLX_RESPONSE_SELECTOR], landingMayStillRender(wc, landing, { continuingThread }),
   );
@@ -161,7 +153,6 @@ function buildPerplexityAutomationScript(
 
   ${PPLX_SUBMIT_JS}
 
-  // Taken before the send: in a thread long enough to unmount old answers the count never moves.
   var seen = snapshotLatestAnswer();
   await perplexitySubmit(${escapedPrompt});
 

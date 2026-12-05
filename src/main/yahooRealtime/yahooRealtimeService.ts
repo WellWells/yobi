@@ -1,11 +1,3 @@
-/**
- * Yahoo! JAPAN Realtime Search, read as a visitor: a search (newest or most popular), the trending
- * words with Yahoo's topic summaries, and one post's replies. The first page of each comes from
- * the server-rendered page; more come from the API the page itself calls
- * (`/realtime/api/v1<path>`, 10 posts a call), paged the way the page pages it: newest-first
- * searches by `oldestTweetId`, popular searches and a post's replies by `start` (an offset
- * timeline given `oldestTweetId` answers its first page again).
- */
 import {
   parseTimelineJson, parseTimelinePage, parseTopics, parseTrends, readPageData, searchErrorOf, YAHOO_REALTIME_ORIGIN,
   type YahooRealtimePost, type YahooRealtimeTimeline, type YahooRealtimeTopic, type YahooRealtimeTrend,
@@ -13,7 +5,6 @@ import {
 
 export type YahooRealtimeSort = 'latest' | 'popular';
 
-/** One GET: the status and body. `json` asks for the API's JSON instead of a page. */
 export type YahooRealtimeFetch = (url: string, kind: 'page' | 'json', signal?: AbortSignal) => Promise<{ status: number; text: string }>;
 
 export interface YahooRealtimeSearch {
@@ -23,7 +14,6 @@ export interface YahooRealtimeSearch {
 
 export interface YahooRealtimeReplies {
   post: YahooRealtimePost;
-  /** Replies Yahoo holds in all. */
   total: number;
   replies: YahooRealtimePost[];
 }
@@ -31,14 +21,11 @@ export interface YahooRealtimeReplies {
 export interface YahooRealtimeService {
   search: (query: string, sort: YahooRealtimeSort, limit: number, signal?: AbortSignal) => Promise<YahooRealtimeSearch>;
   trends: (signal?: AbortSignal) => Promise<{ trends: YahooRealtimeTrend[]; topics: YahooRealtimeTopic[] }>;
-  /** null when the post does not exist, was deleted or is protected (Yahoo's `zeromatch`, no `bestTweet`). */
   replies: (postId: string, limit: number, signal?: AbortSignal) => Promise<YahooRealtimeReplies | null>;
 }
 
 const REALTIME = `${YAHOO_REALTIME_ORIGIN}/realtime`;
-/** The API's page size: a call never adds more than this. */
 const API_PAGE = 10;
-/** Calls after the first page, whatever the limit: 100 posts at most for a search. */
 const MAX_API_CALLS = 8;
 
 export class YahooRealtimeError extends Error {
@@ -54,10 +41,6 @@ async function pageData(fetch: YahooRealtimeFetch, url: string, signal?: AbortSi
   return data;
 }
 
-/**
- * Adds API pages to a first page until `limit` posts, an empty page, or a page with nothing new.
- * `offset` pages by count (`start`), otherwise by the oldest id read so far.
- */
 async function pageOn(
   fetch: YahooRealtimeFetch,
   first: YahooRealtimeTimeline,

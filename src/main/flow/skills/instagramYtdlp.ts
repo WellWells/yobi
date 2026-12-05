@@ -10,28 +10,11 @@ import { cdnUrl, idOf } from './metaMedia';
 import type { XMedia, XPost, XThread } from './xPosts';
 import type { XRead } from './xReader';
 
-/*
- * Signed out, Instagram videos go through yt-dlp first; it only takes videos, so photos fall to
- * Yobi's own reader. Only yt-dlp's progressive mp4s are used (its DASH formats need FFmpeg). The
- * run itself (safety flags, JS runtime, environment, proxy, Stop) is `downloader/ytdlpInvoke.ts`'s.
- *
- * Signed in, yt-dlp does not run: the sign-in's cookies never leave Yobi's own browser
- * (`downloader/siteCookies.ts`), and Yobi's reader reads everything signed in.
- */
-
 export interface YtdlpInstagramRead {
   thread: XThread;
-  /**
-   * Whether this holds everything the link shows: one video. A carousel or a set of stories may
-   * hold photos yt-dlp leaves out.
-   */
   complete: boolean;
 }
 
-/**
- * Instagram's own yt-dlp options, for a link rebuilt from its parts (anything else throws). One
- * story, or one post, is not widened to the account's whole set.
- */
 export function ytdlpInstagramArgs(ref: InstagramRef): string[] {
   if (parseInstagramUrl(ref.url)?.url !== ref.url) throw new Error('yt-dlp only takes a rebuilt Instagram link');
   return [
@@ -42,7 +25,6 @@ export function ytdlpInstagramArgs(ref: InstagramRef): string[] {
   ];
 }
 
-/** Progressive mp4s only — sound and picture in one file — which yt-dlp lists without the `dash-` prefix. */
 function videoOf(entry: Json): XMedia | null {
   const width = num(entry.width);
   const height = num(entry.height);
@@ -56,7 +38,6 @@ function videoOf(entry: Json): XMedia | null {
     return [{ url, bitrate: Math.round(num(format.tbr) * 1_000), width: num(format.width) || width, height: num(format.height) || height }];
   });
   if (variants.length === 0) return null;
-  // Its thumbnails mix the poster's own shape with square crops, which cut the picture.
   const copies = arr(entry.thumbnails)
     .map((t) => ({ url: cdnUrl(obj(t)?.url), width: num(obj(t)?.width), height: num(obj(t)?.height) }))
     .filter((c) => c.url && c.width > 0 && c.height > 0)
@@ -78,7 +59,6 @@ function commentOf(raw: unknown, link: string): XPost | null {
   };
 }
 
-/** yt-dlp's `--dump-single-json` for an Instagram link; null when it held no video. */
 export function readYtdlpInstagram(body: unknown, ref: InstagramRef): YtdlpInstagramRead | null {
   const info = obj(body);
   if (!info) return null;
@@ -108,10 +88,6 @@ export function readYtdlpInstagram(body: unknown, ref: InstagramRef): YtdlpInsta
   return { thread: { focal, replies }, complete: !playlist && media.length === 1 };
 }
 
-/**
- * The link read by yt-dlp, as a visitor (no cookies); null when yt-dlp is not installed, failed,
- * or found no video. A Stop throws (an error named AbortError).
- */
 export async function readInstagramWithYtdlp(ref: InstagramRef, signal?: AbortSignal): Promise<YtdlpInstagramRead | null> {
   const siteArgs = ytdlpInstagramArgs(ref);
   const dir = await createYtdlJobDir();
@@ -139,15 +115,6 @@ export async function readInstagramWithYtdlp(ref: InstagramRef, signal?: AbortSi
   }
 }
 
-/**
- * An Instagram link. Signed in, Yobi's own reader alone. Signed out, yt-dlp first: its answer
- * stands when it holds the whole link (one video); otherwise Yobi's own reader, which also reads
- * photos, and yt-dlp's videos only when that fails. `signal` (a flow's Stop) kills the yt-dlp probe
- * and aborts the reader's request: a stopped read throws rather than falling to the next reader.
- * `signedIn` false: read as signed out even when Instagram is signed in
- * (`SiteReadOptions.signedIn`). `forOthers`: the sign-in reads it for someone else
- * (`SiteReadOptions.forOthers`).
- */
 export async function readInstagramLink(
   url: string,
   signal?: AbortSignal,
@@ -157,10 +124,7 @@ export async function readInstagramLink(
 ): Promise<XRead<XThread>> {
   const parsed = parseInstagramUrl(url);
   if (!parsed) return { status: 400, value: null };
-  // A share link is read as the post it leads to, by yt-dlp too (it does not take `/share/`).
   const ref = await resolveInstagramShare(parsed, signal);
-  // Stories and a profile are not read for anyone but the owner: refused there, before any probe.
-  // A profile is Yobi's own reader's alone: yt-dlp has no use for it.
   if (ref.kind !== 'post' && !signedIn) return readInstagramThread(ref.url, signal, comments, false);
   if (ref.kind === 'profile' || (signedIn && await getSiteAccountStatus('instagram').catch(() => false))) {
     return readInstagramThread(ref.url, signal, comments, signedIn, forOthers);

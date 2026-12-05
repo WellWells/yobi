@@ -19,7 +19,6 @@ export interface InvoiceStepDeps {
   loadDraws: () => Promise<InvoiceDraw[]>;
 }
 
-/** Said to the model with every check: the one prize family this list cannot cover. */
 const CLOUD_PRIZE_NOTE = 'Cloud-invoice exclusive prizes (雲端發票專屬獎) are drawn separately and not in this list; the e-invoice platform matches and notifies those itself.';
 
 const pad2 = (n: number): string => String(n).padStart(2, '0');
@@ -42,7 +41,6 @@ function prizeLine(prize: PrizeId, numbers: string, strings: Strings): string {
   return t(strings, 'invoice.prizeLine', { prize: prizeName(prize, strings), numbers, amount: money(PRIZES[prize].amount) });
 }
 
-/** The winning numbers of one period as message-ready lines. */
 export function formatInvoiceDraw(draw: InvoiceDraw, strings: Strings): string {
   return [
     t(strings, 'invoice.heading', { period: periodLabel(draw, strings), date: draw.drawnAt }),
@@ -78,7 +76,6 @@ function badPeriod(value: string): FlowUserError {
   return new FlowUserError('flow.error.invoicePeriod', { value }, `Not an invoice period: "${value}"; use "latest", "all", a period like "115-07" / "2026-07", or an invoice date YYYY-MM-DD`);
 }
 
-/** The periods a request is about. A named period the feed does not list says why. */
 function selectDraws(sel: PeriodSelection, draws: InvoiceDraw[], checking: boolean, today: string, strings: Strings): InvoiceDraw[] {
   if (sel.kind === 'all') return draws;
   if (sel.kind === 'latest') return [draws[0]];
@@ -134,7 +131,6 @@ function hitJson({ draw, match }: Hit, today: string): Record<string, unknown> {
   };
 }
 
-/** The period whose draw date is in this calendar month (Taiwan), else "" — a draw-day gate for a schedule. */
 function newThisMonth(latest: InvoiceDraw, today: string): string {
   return latest.drawnAt.slice(0, 7) === today.slice(0, 7) ? latest.period : '';
 }
@@ -151,12 +147,6 @@ function subjectVars(draw: InvoiceDraw): Record<string, string> {
   };
 }
 
-/**
- * The receipt-lottery step. No numbers: the winning numbers of the latest (or the named, or every
- * listed) period. With numbers: each one checked in code against the chosen periods — by default
- * every period whose prizes can still be claimed, so a receipt from either of the last two
- * periods is covered without the user knowing which period is which.
- */
 export async function runInvoiceStep(config: Record<string, string>, deps: InvoiceStepDeps): Promise<string> {
   const periodRaw = (config.period ?? '').trim();
   const sel = parsePeriodInput(periodRaw);

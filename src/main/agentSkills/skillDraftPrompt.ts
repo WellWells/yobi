@@ -5,49 +5,28 @@ import { SKILL_DRAFT_DESCRIPTION_MAX } from '../../shared/skillAuthoring';
 import type { SkillOtherFile, SkillTextFiles } from '../../shared/skillAuthoring';
 import { AGENT_ALLOWED_SKILLS } from '../flow/agent/agentTools';
 
-/*
- * The drafting prompt: SKILL.md and, for work with one right answer, scripts — the shape OpenAI's
- * and Anthropic's skill-creators write. A skill is run later by whatever model the user picks,
- * weak ones included, so that work goes into a script: a check digit left to the model comes out
- * wrong. No plan, fact list or test cases are asked for: they would be half of every draft's
- * output, and model-written tests share the model's beliefs. What checks a draft is its own
- * example run, and the user's try on a model.
- */
-
 const TOOLS_TEXT_MAX = 1_500;
 
 export interface SkillDraftPriorInput {
   questions: readonly string[];
   answers: readonly string[];
-  /** The user chose "write it with your assumptions" instead of answering. */
   useAssumptions: boolean;
 }
 
 export interface SkillDraftPromptInput {
   mode: 'describe' | 'conversation' | 'revise';
-  /** The user's own words; for a conversation draft, what they typed (or nothing). */
   request: string;
-  /** The language the instructions are written in: the app's, since the user reads and edits them. */
   language: string;
-  /** Skills already installed, so a new one gets a name of its own. */
   installed: readonly string[];
-  /** The skill being revised, its text files by path. */
   files?: SkillTextFiles;
-  /** Its other files, listed by name only. */
   others?: readonly SkillOtherFile[];
-  /** The conversation a draft is made from, already cut to fit. */
   conversation?: string;
-  /** The first round's questions and the user's answers. */
   prior?: SkillDraftPriorInput;
-  /** What the checks found in the files being revised, when the request is to fix it. */
   problems?: readonly string[];
-  /** AVAILABLE TOOLS: the agent's tool ids, one line each. */
   tools: string;
 }
 
-/** What the user asked for when they only clicked "save as skill". */
 const SAVE_CONVERSATION_REQUEST = 'Turn the way this conversation got the task done into a skill, so the next request of this kind is done the same way.';
-/** What the user asked for when they clicked "fix" under the checks. */
 const FIX_REQUEST = 'Fix the PROBLEMS above. Change nothing else.';
 
 function firstSentence(text: string): string {
@@ -55,7 +34,6 @@ function firstSentence(text: string): string {
   return end < 0 ? text : text.slice(0, end + 1);
 }
 
-/** The agent's tools by id, so the draft knows which steps a tool already does. */
 export function availableToolsText(): string {
   const lines: string[] = [];
   let used = 0;
@@ -69,8 +47,6 @@ export function availableToolsText(): string {
   return lines.join('\n');
 }
 
-// Placeholders of several words: a lone `<word>` line reads like the fence of untrusted text. The
-// markers hold no `<`: ChatGPT's renderer drops `<<<FILE` as an HTML tag (see skillDraftFormat).
 const OUTPUT_EXAMPLE = [
   '@@@ FILE SKILL.md @@@',
   '````markdown',
@@ -182,12 +158,10 @@ function requestOf(input: SkillDraftPromptInput): string {
   return input.mode === 'conversation' ? SAVE_CONVERSATION_REQUEST : '';
 }
 
-/** One prompt for every start: describe, a conversation, or a change to the open skill. */
 export function buildSkillDraftPrompt(input: SkillDraftPromptInput): string {
   return [...rules(input), '', ...material(input), 'REQUEST:', requestOf(input)].join('\n');
 }
 
-/** The rewrite turn in a kept thread: only why the reply could not be used. */
 export function buildSkillRepairDelta(error: string): string {
   return [
     `YOUR LAST REPLY COULD NOT BE USED: ${error}`,
@@ -197,7 +171,6 @@ export function buildSkillRepairDelta(error: string): string {
   ].join('\n');
 }
 
-/** The rewrite prompt when there is no thread to lean on (a browser one-off): the whole prompt again, with why. */
 export function buildSkillRepairFull(input: SkillDraftPromptInput, error: string): string {
   return [...rules(input), '', ...material(input), `YOUR LAST REPLY COULD NOT BE USED: ${error}`, '', 'REQUEST:', requestOf(input)].join('\n');
 }

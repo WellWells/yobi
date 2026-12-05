@@ -47,10 +47,6 @@ export function queriesFor(query: string): string[] {
   return [normalizeQuery(query)];
 }
 
-/**
- * A plan's queries with the near-duplicates dropped: the same words in another order, spacing or
- * case would cost a request for the same results. A query of symbols only is compared as typed.
- */
 export function distinctQueries(queries: readonly string[]): string[] {
   const seen = new Set<string>();
   return queries.filter((query) => {

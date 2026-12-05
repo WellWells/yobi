@@ -16,7 +16,6 @@ function fieldsOf(post: Cheerio<Element>): { author: string; date: string } {
   };
 }
 
-/** A thread on 巴哈姆特's forum. Each floor is a post; a later page does not start with floor 1. */
 export const bahamutReader: PageSiteReader = {
   matches: (url) => url.hostname === 'forum.gamer.com.tw' && /^\/Co?\.php$/.test(url.pathname),
   read(html, url) {

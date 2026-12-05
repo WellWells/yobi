@@ -1,9 +1,3 @@
-/**
- * Read side of the law index (see lawIndexBuild.ts for the schema): finds laws by name, reads
- * articles, outlines a law's chapters, searches article text, lists recent amendments. Opened
- * read-only; every query is a few milliseconds, except a search with only one- or two-letter
- * words, which the trigram index cannot serve and scans (~0.2 s over everything).
- */
 import { DatabaseSync } from 'node:sqlite';
 import { LAW_INDEX_SCHEMA_VERSION } from './lawIndexBuild';
 import { articleOrder, rankLawNames, type ArticleSpecItem, type LawNameEntry } from './lawText';
@@ -12,7 +6,6 @@ export interface LawRow extends LawNameEntry {
   pcode: string;
   source: 'law' | 'order';
   category: string;
-  /** YYYYMMDD of the last amendment. */
   modified: string;
   articles: number;
 }
@@ -46,7 +39,6 @@ export interface IndexMeta {
   updates: Record<string, string>;
 }
 
-/** The trigram tokenizer matches words of three letters or more; shorter ones are scanned. */
 const TRIGRAM_MIN = 3;
 
 function escapeLike(term: string): string {
@@ -134,7 +126,6 @@ export class LawIndex {
     };
   }
 
-  /** The articles in the given numbers and ranges, in the law's order. */
   articles(lawId: number, items: readonly ArticleSpecItem[], limit: number): ArticleRow[] {
     const stmt = this.db.prepare('SELECT no, chapter, body FROM art WHERE law = ? AND ord BETWEEN ? AND ? ORDER BY ord LIMIT ?');
     const seen = new Set<string>();
@@ -151,16 +142,11 @@ export class LawIndex {
     return out;
   }
 
-  /** Every article's number and chapter, in order: the law's outline. */
   articleList(lawId: number): { no: string; chapter: string }[] {
     const rows = this.db.prepare('SELECT no, chapter FROM art WHERE law = ? ORDER BY seq').all(lawId) as Row[];
     return rows.map((row) => ({ no: str(row.no), chapter: str(row.chapter) }));
   }
 
-  /**
-   * Articles whose text holds every term. Terms of three letters or more go through the index and
-   * rank by bm25; shorter ones filter by scanning. With only short terms, laws come before orders.
-   */
   search(options: SearchOptions): ArticleRow[] {
     const long = options.terms.filter((term) => Array.from(term).length >= TRIGRAM_MIN);
     const short = options.terms.filter((term) => Array.from(term).length < TRIGRAM_MIN);
@@ -192,7 +178,6 @@ export class LawIndex {
     return rows.map((row) => ({ law: Number(row.law), no: str(row.no), chapter: str(row.chapter), body: str(row.body) }));
   }
 
-  /** Laws amended on or after a YYYYMMDD date, newest first. */
   recent(sinceYmd: string, includeOrders: boolean, limit: number): LawRow[] {
     return this.laws
       .filter((law) => law.modified >= sinceYmd && (includeOrders || law.source === 'law'))

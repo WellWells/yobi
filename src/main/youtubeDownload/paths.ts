@@ -3,11 +3,6 @@ import { mkdtempSync } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-/*
- * Where the download tools and job folders live: under userData, never inside the outputs folder
- * or the backup set.
- */
-
 let dataDirOverride: string | null = null;
 let testDataDir: string | null = null;
 
@@ -24,18 +19,12 @@ export function ytdlDataDir(): string {
   return app.getPath('userData');
 }
 
-/** `<userData>/tools/ytdl`: managed tools and `state.json`. Factory reset deletes it. */
 export function ytdlToolsRoot(): string {
   return path.join(ytdlDataDir(), 'tools', 'ytdl');
 }
 
-/**
- * The managed tools' folders under the tools root. Fixed, never one per version: Windows Firewall
- * remembers "allow" per program path, so a new path asked the user again after every update.
- */
 export const MANAGED_DIRS = { ytdlp: 'yt-dlp', ffmpeg: 'ffmpeg' } as const;
 
-/** Each managed folder's own record of the version it holds. */
 export const VERSION_FILE = 'version.txt';
 
 export { isInsideDir } from '../managedTools/paths';

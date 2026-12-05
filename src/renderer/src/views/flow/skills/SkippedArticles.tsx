@@ -8,12 +8,10 @@ import { FeedItemRow } from '../FeedPreview';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
 import { SKIPPED_LOG_DAYS, SKIPPED_LOG_MAX, type SkippedArticle } from '../../../../../shared/feedSkip';
 
-/** Rows shown before "show all". */
 const FIRST_ROWS = 5;
 
 const REASON_STYLE = { overflowWrap: 'anywhere' } as const;
 
-/** The articles a run's skip rules held back, read again after every run (`rss_skipped-<stepId>`). */
 function useSkippedArticles(stepId: string, active: boolean): SkippedArticle[] {
   const [items, setItems] = useState<SkippedArticle[]>([]);
   useEffect(() => {
@@ -34,7 +32,6 @@ function useSkippedArticles(stepId: string, active: boolean): SkippedArticle[] {
   return items;
 }
 
-/** One skipped article: its title linked, the rule, when, and the model's reason — to check the call. */
 export const SkippedArticleRow: React.FC<{
   item: { title: string; link: string; rule?: number; reason?: string; ruleText?: string; at?: string };
   locale: string;
@@ -54,11 +51,6 @@ export const SkippedArticleRow: React.FC<{
   );
 };
 
-/**
- * "Recently skipped": what the step's rules held back on real runs, newest first, with the rule and
- * the model's reason, so a wrong call can be found and the rules changed. Nothing is drawn until a
- * run has skipped something.
- */
 export const SkippedArticles: React.FC<{ stepId: string; active: boolean; t: (key: string) => string }> = ({ stepId, active, t }) => {
   const locale = useI18nStore((s) => s.locale);
   const items = useSkippedArticles(stepId, active);

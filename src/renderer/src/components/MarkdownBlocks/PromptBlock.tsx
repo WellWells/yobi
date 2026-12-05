@@ -34,7 +34,6 @@ export const PromptBlock = React.memo<PromptBlockProps>(({
     [normalizedPrompt],
   );
 
-  // Only a preview that actually cut text gets the toggle: one that fits shows in full.
   const needsClamp = previewPrompt !== normalizedPrompt;
   const displayPrompt = needsClamp && !expanded ? previewPrompt : normalizedPrompt;
 
@@ -49,8 +48,7 @@ export const PromptBlock = React.memo<PromptBlockProps>(({
     }}>
       <GroupHeader variant="plain" icon={<PencilLine size={12} />} label={label} mb={6} />
 
-      {/* Expanded shows the whole prompt inline, with no nested scroll container; the collapse
-          button below is the way back. */}
+      {}
       <Box
         className="md-content md-prompt"
         style={{

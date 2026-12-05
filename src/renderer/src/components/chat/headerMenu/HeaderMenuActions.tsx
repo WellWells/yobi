@@ -28,39 +28,20 @@ export interface HeaderMenuActionsProps {
   conversation: ConversationDoc | null;
   captureBusy: boolean;
   onOpenCaptureDialog: () => void;
-  /** The share-link dialog; the menu's Export ▸ is the only way to it. */
   onOpenShareDialog: () => void;
-  /** Absent where re-asking means nothing (a Notion document): the row is left out. */
   onStartRewrite?: (url: string) => void;
-  /** The caller's own first row (search id `leading`); nothing is drawn without it. */
   leadingAction?: React.ReactNode;
-  /**
-   * Version history; the row is left out without a handler. A file with neither a title nor a
-   * thread marker cannot be given an id, so its row is disabled with the reason.
-   */
   onOpenHistory?: () => void;
-  /** "Save as skill…": drafts a skill from this conversation; the row is left out without a handler. */
   onSaveAsSkill?: () => void;
-  /** Slot for "translate the whole conversation ▸", a top-level row; nothing is drawn without it. */
   translateMenu?: React.ReactNode;
-  /** The slot's own label, which the search box matches it by. */
   translateMenuLabel?: string;
-  /** Something is typed in the search box: Export ▸ is drawn as flat rows. */
   searching: boolean;
-  /** Whether a row (by its search id) is drawn. */
   show: (id: string) => boolean;
   onClose: () => void;
 }
 
-/** How faded a disabled row's icon and label are; Mantine's own value, applied to them alone. */
 const DISABLED_FADE = 0.6;
 
-/**
- * A disabled row that says why on the row itself, not in a tooltip. Mantine fades the whole
- * disabled item, which leaves the muted reason unreadable, so the item stays at full opacity and
- * only the icon and label fade; the reason keeps `--text-muted`. Still `disabled`: not clickable,
- * not focusable.
- */
 const DisabledReasonItem: React.FC<{ icon: LucideIcon; label: string; reason: string }> = ({ icon: Icon, label, reason }) => (
   <MMenu.Item leftSection={<Icon size={14} opacity={DISABLED_FADE} />} disabled style={{ opacity: 1 }}>
     <Stack gap={2}>
@@ -70,7 +51,6 @@ const DisabledReasonItem: React.FC<{ icon: LucideIcon; label: string; reason: st
   </MMenu.Item>
 );
 
-/** The ⋮ menu's actions on this conversation, above the divider. */
 export const HeaderMenuActions: React.FC<HeaderMenuActionsProps> = ({
   t, filePath, fileContent, conversation, captureBusy,
   onOpenCaptureDialog, onOpenShareDialog, onStartRewrite, leadingAction, onOpenHistory, onSaveAsSkill, translateMenu, searching, show, onClose,
@@ -90,15 +70,12 @@ export const HeaderMenuActions: React.FC<HeaderMenuActionsProps> = ({
     void exportConversationMarkdown(filePath, t);
   };
 
-  // Export ▸'s three items, drawn inside the submenu or, while searching, as flat rows named "Export › …".
   const exportItems: Array<{ id: string; icon: LucideIcon; labelKey: string; run: () => void }> = [
     { id: 'export.card', icon: FileImage, labelKey: 'header.menu.export.card', run: () => { onOpenCaptureDialog(); onClose(); } },
     { id: 'export.markdown', icon: FileCode, labelKey: 'header.menu.export.markdown', run: exportMarkdown },
     { id: 'export.share', icon: Share2, labelKey: 'header.menu.export.share', run: () => { onOpenShareDialog(); onClose(); } },
   ];
 
-  // Only the card capture is busy while one runs; Markdown and the share link do not use it, so
-  // they stay available (the sidebar's Export ▸ does the same).
   const renderExportItem = (item: (typeof exportItems)[number], label: string): React.ReactNode => (
     item.id === 'export.card' && captureBusy
       ? <DisabledReasonItem key={item.id} icon={item.icon} label={label} reason={t('capture.exporting')} />
@@ -128,7 +105,7 @@ export const HeaderMenuActions: React.FC<HeaderMenuActionsProps> = ({
     <>
       {leadingAction && show('leading') && leadingAction}
 
-      {/* Long or dynamic submenus stay submenus while searching, found by their own label. */}
+      {}
       {hasContent && onStartRewrite && show('reask') && (
         <MMenu.Sub position={SUB_POSITION}>
           <MMenu.Sub.Target>
@@ -154,7 +131,7 @@ export const HeaderMenuActions: React.FC<HeaderMenuActionsProps> = ({
         </MMenu.Item>
       )}
 
-      {/* Only a conversation that lives on a provider's website has one; otherwise the row is left out. */}
+      {}
       {link.available && show('threadUrl') && (
         <MMenu.Item leftSection={<Globe size={14} />} onClick={() => copy(link.url, 'header.menu.copied.threadUrl')}>
           {fillTemplate(t('header.menu.copyThreadUrl'), { provider: link.provider })}

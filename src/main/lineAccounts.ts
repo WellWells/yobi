@@ -1,8 +1,3 @@
-/**
- * The LINE account changes the settings page and the bot's own `/users` and `/invite` both make,
- * written once so the two can never differ: unpairing (pairing and grants) and issuing or revoking
- * a pairing code. Each one tells the settings page, which refetches on the runtime broadcast.
- */
 import { IPC } from '../shared/types';
 import type { PendingPairingCode } from '../shared/types';
 import { config, saveConfig } from './config';
@@ -15,7 +10,6 @@ function announce(): void {
   sendToRenderer(IPC.LINE_RUNTIME, getLineRuntimeSnapshot());
 }
 
-/** Unpairs one account with its grants. */
 export function unpairLineAccount(userId: string): boolean {
   const id = String(userId ?? '').trim();
   if (!id) return false;
@@ -26,7 +20,6 @@ export function unpairLineAccount(userId: string): boolean {
   return true;
 }
 
-/** A new pairing code in the one store the settings page lists. */
 export function issueLineAccountCode(): { code: string; expiresAt: string } {
   const issued = issueLinePairingCode(config.line.pairing);
   config.line.pairing = issued.nextState;
@@ -42,7 +35,6 @@ export function revokeLineAccountCode(code: string): void {
   announce();
 }
 
-/** The codes still valid, expired ones pruned (and the prune saved) first. */
 export function validLinePairingCodes(): PendingPairingCode[] {
   const pruned = normalizeLinePairingState(config.line.pairing);
   if (pruned.pendingCodes.length !== config.line.pairing.pendingCodes.length) {

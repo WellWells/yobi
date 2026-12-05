@@ -1,9 +1,3 @@
-/**
- * The handle the model passes back to read, reply to or move one message. IMAP addresses a message
- * by folder + UIDVALIDITY + UID; Gmail also gives every message one id across all its labels
- * (X-GM-MSGID), which survives the message being archived or relabelled.
- */
-
 export class MailIdError extends Error {
   constructor(message: string) {
     super(message);
@@ -20,14 +14,8 @@ export function encodeMailId(ref: MailRef): string {
   return `m${ref.uid}.${ref.uidValidity}.${Buffer.from(ref.folder, 'utf8').toString('base64url')}`;
 }
 
-/** The id the one account from before multiple mailboxes gets on upgrade. */
 export const LEGACY_MAIL_ACCOUNT_ID = 'main';
 
-/**
- * With several mailboxes a message id starts with its account's id: `<account>~<message>`. An id
- * without one comes from before multiple mailboxes, so it belongs to the upgraded account
- * (`LEGACY_MAIL_ACCOUNT_ID`) — never to whichever mailbox is the default now.
- */
 export function qualifyMailId(accountId: string, messageId: string): string {
   return `${accountId}~${messageId}`;
 }

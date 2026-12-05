@@ -35,11 +35,6 @@ function titleFor(job: RewriteJob, t: (key: string) => string): string {
   return text.length > INSTRUCTION_LABEL_MAX ? `${text.slice(0, INSTRUCTION_LABEL_MAX)}…` : text;
 }
 
-/**
- * A rewrite's result, under the passage it reworks. Nothing changes until "replace" or "insert
- * below" is pressed; until then the result can be copied, quoted into the composer, retried or
- * dropped.
- */
 export const RewriteResultCard: React.FC<RewriteResultCardProps> = ({ job, t }) => {
   const { extraModels } = useProviderModels(job.providerUrl);
   const pending = useAppStore((s) => s.pendingTurns[job.target.path]?.length ?? 0);
@@ -51,7 +46,6 @@ export const RewriteResultCard: React.FC<RewriteResultCardProps> = ({ job, t }) 
   const awaiting = useAgentRunStore((s) => Boolean(turnRun) && s.pendingQuestion?.runId === turnRun);
   const translating = useTranslateStore((s) => translateBusy(s.jobs[turnKey(job.target.path, job.target.turnIndex)]));
   const notionDoc = useAppStore((s) => s.selectedFile?.path === job.target.path && s.selectedFile.notion === true);
-  // A table or child page in a Notion document is edited in Notion; replacing into it is not offered.
   const locked = useMemo(() => {
     const { target } = job;
     if (!notionDoc) return false;
@@ -62,8 +56,6 @@ export const RewriteResultCard: React.FC<RewriteResultCardProps> = ({ job, t }) 
   const [putting, setPutting] = useState<PutMode | null>(null);
 
   const busy = rewriteBusy(job);
-  // A passage that goes back in place is shown against the original, so a change of meaning shows;
-  // a summary, list or table is a new block and is shown as it will read.
   const diff = useMemo(
     () => (job.status === 'done' && job.result && !isReshape(job.action) ? diffText(job.text.trim(), job.result.trim()) : null),
     [job.status, job.result, job.action, job.text],
@@ -97,7 +89,6 @@ export const RewriteResultCard: React.FC<RewriteResultCardProps> = ({ job, t }) 
         size="compact-sm"
         variant={primary ? 'light' : 'default'}
         loading={putting === mode}
-        // data-disabled keeps pointer events, so the tooltip saying why can still show.
         data-disabled={blocked !== null || undefined}
         onClick={() => { if (!blocked) put(mode); }}
       >

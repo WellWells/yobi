@@ -11,7 +11,6 @@ interface Props {
   w?: number | string;
 }
 
-/** How opaque the card under the text is; shared by the quick-export panel, the export dialog and Settings. */
 export const CardOpacitySlider: React.FC<Props> = ({ value, ...props }) => (
   <CaptureSlider
     {...props}
@@ -21,7 +20,6 @@ export const CardOpacitySlider: React.FC<Props> = ({ value, ...props }) => (
     step={CARD_OPACITY_STEP}
     marks={CARD_OPACITY_MARKS}
     format={(current) => `${current}%`}
-    // Bare numbers under the track, like the margin slider: "40%" and "100%" ran past both ends.
     markFormat={String}
   />
 );

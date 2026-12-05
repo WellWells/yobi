@@ -1,25 +1,10 @@
-/**
- * Splits a document's text into the passages the knowledge base indexes and cites.
- *
- * Each chunk carries a header the program writes, not a model: the file's name, the Markdown
- * heading path it sits under, and its PDF page. Measured on 4,262 chunks of real project
- * documents (20 paraphrased questions): that header, indexed in its own column at twice the body's
- * weight, cut retrieval failures at rank 20 from 20% to 15% and raised MRR 0.539 → 0.619, while a
- * model-written context per chunk (Contextual Retrieval) added nothing measurable on top of it for
- * keyword search and cost a model call per batch of chunks.
- */
-
 export interface KbChunk {
-  /** Position in the file, from 0. */
   ord: number;
-  /** `name › heading › sub-heading · p.12`. */
   head: string;
   body: string;
 }
 
-/** Aim for passages of about this many characters; a paragraph is never split below it. */
 export const CHUNK_TARGET_CHARS = 900;
-/** A single paragraph longer than this is cut at sentence ends. */
 const CHUNK_MAX_CHARS = 1_400;
 
 const PAGE_MARKER = /^--- page (\d+) ---$/;
@@ -32,7 +17,6 @@ interface Block {
   headings: string[];
 }
 
-/** Paragraphs with the heading path and page each one sits under. */
 function blocks(text: string): Block[] {
   const out: Block[] = [];
   const headings: string[] = [];
@@ -53,12 +37,10 @@ function blocks(text: string): Block[] {
     }
     const heading = HEADING.exec(line);
     if (heading) {
-      // Headings with nothing under them yet ride along with the text that follows.
       if (lines.some((kept) => !HEADING.test(kept))) flush();
       const level = heading[1].length;
       headings.length = Math.min(headings.length, level - 1);
       headings[level - 1] = heading[2].slice(0, 80);
-      // A skipped level leaves a hole; keep the path dense.
       for (let i = 0; i < headings.length; i++) if (headings[i] === undefined) headings[i] = '';
       lines.push(line);
       continue;
@@ -73,7 +55,6 @@ function blocks(text: string): Block[] {
   return out;
 }
 
-/** A paragraph too long to cite as one passage, cut at sentence ends (or hard, when it has none). */
 function splitLong(text: string): string[] {
   if (text.length <= CHUNK_MAX_CHARS) return [text];
   const pieces: string[] = [];
@@ -99,11 +80,6 @@ function headFor(title: string, block: Block, lastPage = block.page): string {
   return [title, ...path].join(' › ') + pages;
 }
 
-/**
- * The file's chunks, in order. `title` is what the user knows the file by (its name). Short pages
- * share a passage; its header then names every page it spans (`p.1–2`), so a citation of the second
- * page's words is not pinned on the first.
- */
 export function chunkDocument(title: string, text: string): KbChunk[] {
   const chunks: KbChunk[] = [];
   let body = '';
@@ -115,7 +91,6 @@ export function chunkDocument(title: string, text: string): KbChunk[] {
     first = null;
   };
   for (const block of blocks(text)) {
-    // A new heading or page starts a new passage once the current one is worth citing on its own.
     if (body && first && headFor(title, block) !== headFor(title, first) && body.length >= CHUNK_TARGET_CHARS / 3) push();
     for (const piece of splitLong(block.text)) {
       if (body && body.length + piece.length > CHUNK_TARGET_CHARS) push();

@@ -1,13 +1,6 @@
 import { fillTemplate } from '../../../../shared/fillTemplate';
 import type { FlowExecutionLog, SkillInstance } from '../../../../shared/types';
 
-/**
- * The quiet line a step card shows about the last run besides its mark: why a step was skipped on
- * purpose (a stop, a break, a continue; the same `note` the run panel prints), whether a condition
- * held, whether an on_change let its value through, a video transcript step that finished with no
- * words (its `.isFailed` is 1, so a following condition takes the other branch). Read from the log
- * the renderer already has; nothing for a failure (the card prints the error) or a plain skip.
- */
 export function stepRunNote(
   step: Pick<SkillInstance, 'type'>,
   log: Pick<FlowExecutionLog, 'status' | 'output' | 'error' | 'note'> | undefined,

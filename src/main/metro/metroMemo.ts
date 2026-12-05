@@ -1,12 +1,5 @@
-/**
- * The metro tools' cache: one upstream answer serves everyone asking while it is young (a bot in
- * a busy group must not multiply requests to an operator's site), and questions arriving together
- * wait on the same request. Unlike the rail timetables there is no stale fallback: an old arrival
- * board is a wrong answer, so a failed refresh fails. Memory only — nothing here outlives the app.
- */
 import type { MetroMemo } from './metroTypes';
 
-/** Past this many entries, expired ones are dropped on the next store. */
 const SWEEP_AT = 400;
 
 export function createMetroMemo(now: () => number = Date.now): MetroMemo {

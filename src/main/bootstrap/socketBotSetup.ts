@@ -1,17 +1,13 @@
-/**
- * Creates the socket platforms' runtimes (Discord, Slack, LINE PC) with the shared router wiring
- * (`botChatDeps`) and what the socket platforms have in common: pairing by code in the shared
- * bridge, pairing requests the settings page allows, the agent's question buttons, and the
- * notice when someone addresses the bot in a group still waiting for approval.
- */
 import { IPC, SOCKET_BOT_PLATFORMS, SOCKET_BOT_SECRET_FIELDS } from '../../shared/types';
 import type { SocketBotPlatform } from '../../shared/types';
 import { notifyBotGroupJoined, noteBotPairingRequest, registerBotPairer } from '../botPermissions';
 import { clearBotPairingRequest, listBotContacts } from '../botDirectory';
 import { config, getHiddenSources } from '../config';
+import { pcInUse } from '../../shared/lineAccountsConfig';
 import { uploadFallbackUrl } from '../botChat/attachmentPlan';
 import { sweepOrphanTempAttachments } from '../botChat/mediaTemp';
-import { sendLog, sendToRenderer } from '../helpers';
+import { sendActionNeededNotification, sendLog, sendToRenderer } from '../helpers';
+import { getLangCache, t } from '../i18n';
 import { botChatKey, markAgentAskShown, pendingAgentAskRunId } from '../botBuiltinCommands';
 import type { BotChatEvent } from '../botChat/types';
 import type { SocketBotRuntime, SocketBotRuntimeDeps } from '../botChat/socketRuntime';
@@ -28,8 +24,12 @@ import type { DiscordTextEvent } from '../discord/events';
 import { SlackRuntime } from '../slack/runtime';
 import type { SlackTextEvent } from '../slack/events';
 import { isLineDirectChat } from '../lineSelf/chats';
+import { parseLineSelfChatKey, PC_ACCOUNT } from '../lineSelf/accountKeys';
+import { botAccountSources, type LineSelfAccounts, type LineSelfAccountSource } from '../lineSelf/accountWatchers';
+import type { LineAccountInfo } from '../line/lineAccountResolve';
+import { onLineLoginEnded } from '../line/loginEnded';
 import { pairLineSelfOwner } from '../lineSelf/owner';
-import { LineSelfRuntime, type LineSelfTextEvent } from '../lineSelf/runtime';
+import { LineSelfRuntime, type LineSelfService, type LineSelfTextEvent } from '../lineSelf/runtime';
 import { onLineReaderSwitched } from '../line/readerSwitch';
 import { getLineBotUserId } from '../lineBridge';
 import { deliverChatMessage, heardChats, onHeardChatsChanged } from '../flow/messageTriggers';
@@ -70,7 +70,6 @@ function socketDeps<E extends BotChatEvent>(platform: SocketBotPlatform, getFlow
   };
 }
 
-/** The settings page's "Allow" on a pairing request pairs through the running bot, which tells the person. */
 function registerPairer(platform: SocketBotPlatform, runtime: SocketBotRuntime<BotChatEvent>): void {
   registerBotPairer(platform, async (profile) => {
     const outcome = await runtime.pairWithoutCode({
@@ -82,28 +81,31 @@ function registerPairer(platform: SocketBotPlatform, runtime: SocketBotRuntime<B
   });
 }
 
-/**
- * LINE PC: the user's own account, read through the LINE connector. Nothing to pair or bind: the
- * account pairs itself as the user's when the bot connects, "Yobi" works in any group and in any
- * 1:1 chat from either side, and anyone else's "Yobi" asks the owner to let them in. The LINE
- * modules load the native database driver, so they are imported when first used.
- */
 function createLineSelfRuntime(getFlowManager: () => FlowManager | null): LineSelfRuntime {
   const shared = socketDeps<LineSelfTextEvent>('lineSelf', getFlowManager);
-  // A request's photos are scratch copies deleted when its run ends; a run cut short leaves some.
   void sweepOrphanTempAttachments().then((removed) => {
     if (removed > 0) sendLog(`[lineSelf] swept ${removed} orphaned media temp file(s)`);
   });
   return new LineSelfRuntime({
     ...shared,
-    // A 1:1 chat the user said "Yobi" in is no group for the settings page to list.
     onGroupSeen: (group) => {
-      if (!isLineDirectChat(group.chatId)) shared.onGroupSeen?.(group);
+      if (!isLineDirectChat(parseLineSelfChatKey(group.chatId).chatId)) shared.onGroupSeen?.(group);
     },
     readerEnabled: () => config.lineReaderEnabled,
     service: async () => (await import('../line/sharedService')).getSharedLineService(),
     scanTokens: async () => (await import('../line/tokenExtractor')).extractAccessTokens(),
     coreProblem: async () => (await import('../line/nativeLineCore')).nativeCoreProblem(),
+    accounts: lineSelfAccounts,
+    followEnded: onLineLoginEnded,
+    loginEnded: (name) => {
+      const strings = getLangCache();
+      sendActionNeededNotification(
+        t(strings, 'bot.lineSelf.loginEnded.title'),
+        t(strings, 'bot.lineSelf.loginEnded', { name }),
+        'warning',
+        { id: 'open-bot-settings', label: t(strings, 'bot.group.notify.action') },
+      );
+    },
     pictureFile: async (url) => (await import('../lineSelf/pictures')).appLinePictureFile(url, sendLog),
     photoFile: async (file) => (await import('../lineSelf/pictures')).appLinePhotoFile(file, sendLog),
     uploadFallbackUrl: () => uploadFallbackUrl(getHiddenSources()),
@@ -114,17 +116,47 @@ function createLineSelfRuntime(getFlowManager: () => FlowManager | null): LineSe
     knownChats: async () => (await listBotContacts({ platform: 'lineSelf', kind: 'chat' }))
       .filter((contact) => contact.reachability !== 'removed')
       .map((contact) => contact.id),
-    // Any group or friend LINE PC has: what the flow editor's recipient list offers.
-    liveChat: async (chatId) => {
-      if (!config.lineReaderEnabled || process.platform !== 'win32') return null;
-      const [{ getSharedLineService }, { findLineSelfTarget }] = await Promise.all([
-        import('../line/sharedService'),
+    liveChat: async (key) => {
+      if (!config.lineReaderEnabled) return null;
+      const { account, chatId } = parseLineSelfChatKey(key);
+      if (account === PC_ACCOUNT && (process.platform !== 'win32' || !pcInUse(config.lineAccounts))) return null;
+      const [{ lineTargetStore }, { findLineSelfTarget }] = await Promise.all([
+        import('../lineSelf/targetStore'),
         import('../lineSelf/targets'),
       ]);
-      return findLineSelfTarget(getSharedLineService(), chatId);
+      return findLineSelfTarget(await lineTargetStore(account), chatId);
     },
     admin: lineSelfAdminSource(),
   });
+}
+
+function botService(id: string, name: string, make: () => LineSelfService): LineSelfAccountSource {
+  const own = make();
+  return { id, name, service: async () => own, scanTokens: async () => [] };
+}
+
+const PC_INFO: LineAccountInfo = { id: PC_ACCOUNT, kind: 'pc', me: '', email: '', name: '', label: '', handle: PC_ACCOUNT, signedOut: false, conflict: false };
+
+async function lineSelfAccounts(): Promise<LineSelfAccounts> {
+  const [{ getSharedLineAccounts, getSharedLineService }, { normalizeLineAccounts }] = await Promise.all([
+    import('../line/sharedService'),
+    import('../../shared/lineAccountsConfig'),
+  ]);
+  const settings = normalizeLineAccounts(config.lineAccounts);
+  const pcTokens = async (): Promise<string[]> => (await import('../line/tokenExtractor')).extractAccessTokens();
+  const registry = getSharedLineAccounts();
+  const { LineService } = await import('../line/lineService');
+  const { NativeBacking } = await import('../line/nativeBacking');
+  let accounts: readonly LineAccountInfo[];
+  try {
+    accounts = await registry.list();
+  } catch (err: unknown) {
+    sendLog(`[lineSelf] could not list the LINE accounts; answering in LINE for PC alone: ${err instanceof Error ? err.message : String(err)}`);
+    accounts = pcInUse(settings) ? [PC_INFO] : [];
+  }
+  return botAccountSources(accounts, settings, (a, name) => (a.kind === 'pc'
+    ? { id: PC_ACCOUNT, name, service: async () => getSharedLineService(), scanTokens: pcTokens }
+    : botService(a.id, name, () => new LineService(new NativeBacking(a.id)))));
 }
 
 export function createSocketBotRuntimes(deps: { getFlowManager: () => FlowManager | null }): SocketBotRuntimes {
@@ -139,11 +171,6 @@ export function createSocketBotRuntimes(deps: { getFlowManager: () => FlowManage
   return runtimes;
 }
 
-/**
- * LINE chats as a source for flows' message triggers (`lineSelf/messageSource.ts`): reads only while
- * some enabled flow hears a LINE chat and the LINE connector is on. The module loads the native
- * database driver, so it is imported when first needed.
- */
 function startLineMessageSource(runtime: LineSelfRuntime): void {
   let source: import('../lineSelf/messageSource').LineMessageSource | null = null;
   const refresh = async (): Promise<void> => {
@@ -151,7 +178,7 @@ function startLineMessageSource(runtime: LineSelfRuntime): void {
       if (heardChats('lineSelf').length === 0) return;
       const { LineMessageSource } = await import('../lineSelf/messageSource');
       source ??= new LineMessageSource({
-        enabled: () => config.lineReaderEnabled && process.platform === 'win32',
+        enabled: () => config.lineReaderEnabled && process.platform === 'win32' && pcInUse(config.lineAccounts),
         service: async () => (await import('../line/sharedService')).getSharedLineService(),
         scanTokens: async () => (await import('../line/tokenExtractor')).extractAccessTokens(),
         sentByYobi: (id) => runtime.sentByYobi(id),

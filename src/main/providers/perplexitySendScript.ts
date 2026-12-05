@@ -5,18 +5,8 @@ import {
   PPLX_STOP_ICON_ID,
 } from './perplexityReadScript';
 
-/** Icon ids of the send control. Matched whole: a substring match also hits autocomplete rows. */
 export const PPLX_SUBMIT_ICON_IDS = ['#pplx-icon-arrow-up', '#pplx-icon-arrow-right'];
 
-/**
- * Fills Perplexity's composer and sends. The send control is recognised positively or not at all,
- * and the send must be confirmed by the page or this throws.
- *
- * The page has drawn that control two ways. One wears an icon id. The other is a single button
- * with its drawing inline and no id, which is the voice button while the box is empty and the
- * send button once it holds text: it counts as send only after it has changed from what it was
- * over the empty box (another label, or no longer disabled).
- */
 export const PPLX_SUBMIT_JS = `async function perplexitySubmit(promptText, opts) {
   opts = opts || {};
   var FIND_MS    = opts.findMs    === undefined ? 15000 : opts.findMs;
@@ -30,8 +20,6 @@ export const PPLX_SUBMIT_JS = `async function perplexitySubmit(promptText, opts)
   var INPUT_SELECTORS = ${JSON.stringify(PPLX_INPUT_SELECTORS)};
   var SUBMIT_ICON_IDS = ${JSON.stringify(PPLX_SUBMIT_ICON_IDS)};
   var STOP_ICON_ID = ${JSON.stringify(PPLX_STOP_ICON_ID)};
-  // Sampled at the click, not at the top: filling can take seconds, and an answer from the
-  // previous turn finishing in that window would otherwise look like proof of this one.
   var answersAtClick = -1;
 
   function getComposer() {
@@ -70,7 +58,6 @@ export const PPLX_SUBMIT_JS = `async function perplexitySubmit(promptText, opts)
     return button.disabled || button.getAttribute('aria-disabled') === 'true';
   }
 
-  /** The one button drawn inline; null when the box has none, or more than one to choose from. */
   function inlineActionButton() {
     var container = askContainer();
     if (!container) return null;
@@ -86,10 +73,8 @@ export const PPLX_SUBMIT_JS = `async function perplexitySubmit(promptText, opts)
     return found;
   }
 
-  // What the inline button was over an empty box; see the note above the script.
   var idleAction = null;
   function noteIdleAction() {
-    // Once: right after a draft is cleared the button can still be showing its send state.
     if (idleAction) return;
     var button = inlineActionButton();
     if (button) idleAction = { label: button.getAttribute('aria-label') || '', off: isOff(button) };
@@ -102,7 +87,6 @@ export const PPLX_SUBMIT_JS = `async function perplexitySubmit(promptText, opts)
     return label !== idleAction.label || idleAction.off ? button : null;
   }
 
-  /** Perplexity puts a stop control where the send button was for as long as it answers. */
   function isGenerating() {
     var container = askContainer();
     if (!container) return false;
@@ -117,7 +101,6 @@ export const PPLX_SUBMIT_JS = `async function perplexitySubmit(promptText, opts)
     return document.querySelectorAll(${JSON.stringify(PPLX_RESPONSE_SELECTOR)}).length;
   }
 
-  /** The send control only when the page says it can be pressed; null is a real answer. */
   function readySubmitControl() {
     var container = askContainer();
     if (!container) return null;
@@ -131,7 +114,6 @@ export const PPLX_SUBMIT_JS = `async function perplexitySubmit(promptText, opts)
     return inlineSubmitControl();
   }
 
-  /** Lexical reverts direct \`textContent\` writes; delete over a full selection via \`beforeinput\`. */
   function clearComposer(el) {
     el.focus();
     var range = document.createRange();
@@ -159,7 +141,6 @@ export const PPLX_SUBMIT_JS = `async function perplexitySubmit(promptText, opts)
     }
   }
 
-  /** True once the editor itself holds the prompt — not merely the DOM under it. */
   async function fillOnce() {
     if (!await emptyComposer()) return false;
     var el = getComposer();
@@ -192,7 +173,6 @@ export const PPLX_SUBMIT_JS = `async function perplexitySubmit(promptText, opts)
     return false;
   }
 
-  /** Any of three signals means the prompt went; relying on the composer emptying alone risks a second send. */
   function sendLanded() {
     if (answersAtClick >= 0 && answerCount() > answersAtClick) return true;
     if (isGenerating()) return true;
@@ -219,10 +199,7 @@ export const PPLX_SUBMIT_JS = `async function perplexitySubmit(promptText, opts)
   var clicks = 0;
   var deadline = Date.now() + SEND_MS;
   while (!sent && clicks < CLICK_TRIES && Date.now() < deadline) {
-    // A click that landed late still landed: re-filling here would send the prompt twice.
     if (clicks > 0 && sendLanded()) { sent = true; break; }
-    // The composer can be re-mounted under us between turns, which drops the prompt and
-    // leaves the send control disabled forever. Put it back rather than wait on a dead page.
     if (!composerText() && !await fillComposer()) break;
     var button = readySubmitControl();
     if (!button) {

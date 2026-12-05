@@ -76,13 +76,11 @@ export interface UsePromptAttachmentsResult {
   attachments: PromptAttachment[];
   maxFiles: number;
   unsupportedReason: string | null;
-  /** What the target takes when it takes only some files (a BYOK key: pictures); null = no limit. */
   restriction: string | null;
   accept: string;
   notice: string | null;
   addFiles: (files: File[]) => void;
   addFromClipboard: () => void;
-  /** A file main already wrote (the region hotkey's picture), under the same rules as a paste. */
   addStashed: (stashed: StashedAttachment) => void;
   removeAttachment: (id: string) => void;
   clearAttachments: () => void;
@@ -101,7 +99,6 @@ export function usePromptAttachments(
   const isByokTarget = isByokTargetUrl(modelUrl);
   const provider = providerFromUrl(modelUrl);
   const byokOption = isByokTarget ? [...byokModels, ...byokGroupModels].find((m) => m.url === modelUrl) : undefined;
-  /** A BYOK key that reads pictures takes them and nothing else. */
   const imagesOnly = byokOption?.imageInput === true;
   const maxFiles = isByokTarget
     ? (imagesOnly ? BYOK_IMAGE_MAX_FILES : 0)
@@ -126,7 +123,6 @@ export function usePromptAttachments(
     [imagesOnly, providerLabel, t],
   );
 
-  /** What the web page itself would refuse (its measured size and format limits); BYOK has its own rules. */
   const pageRefusal = useCallback(
     (name: string, size: number): AttachmentRefusal | null => (isByokTarget ? null : attachmentRefusalFor(provider, name, size)),
     [isByokTarget, provider],
@@ -189,7 +185,6 @@ export function usePromptAttachments(
     })();
   }, [commit, imagesOnly, limitNotice, maxFiles, pageRefusal, refusalNotice, restriction, t, unsupportedReason]);
 
-  /** Why the composer cannot take one more file right now, or null when it can. */
   const refusal = useCallback((): string | null => {
     if (unsupportedReason) return unsupportedReason;
     if (attachmentsRef.current.length >= maxFiles) return limitNotice();
@@ -256,7 +251,6 @@ export function usePromptAttachments(
       setNotice(unsupportedReason);
       return;
     }
-    // Switched to a key that takes only pictures: a PDF chosen for Gemini cannot come along.
     const allowed = imagesOnly ? current.filter((item) => isByokImageFile(item.mimeType, item.name)) : current;
     const kept = allowed.slice(0, maxFiles);
     if (kept.length === current.length) return;

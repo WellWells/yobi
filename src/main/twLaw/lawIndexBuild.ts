@@ -1,17 +1,7 @@
-/**
- * Builds the law index file from the Ministry of Justice's JSON exports, in a worker thread: the
- * two files are 26 MB and 112 MB of JSON and 220k articles, which take ~20 s and ~250 MB of heap
- * to index (measured) — far too long to hold the main process.
- *
- * Schema (version in `meta`): `law` one row per law or order, `art` one row per article with the
- * chapter path it sits under, `fts` an FTS5 trigram index over the article text (`detail=full`:
- * phrase matching and bm25 ranking need it; `column`/`none` saved only 7–27% and lose both).
- */
 import { Worker } from 'node:worker_threads';
 
 export const LAW_INDEX_SCHEMA_VERSION = '1';
 
-/** One downloaded export: which file it was and its JSON text as bytes. */
 export interface LawExportPart {
   source: 'law' | 'order';
   json: Uint8Array;
@@ -20,13 +10,11 @@ export interface LawExportPart {
 export interface LawBuildResult {
   laws: number;
   articles: number;
-  /** Each export's own UpdateDate, as it wrote it. */
   updates: Record<string, string>;
 }
 
 const BUILD_TIMEOUT_MS = 5 * 60_000;
 
-// Plain JavaScript: it runs as the worker's source (eval), where nothing is bundled or imported.
 const WORKER_SOURCE = `
 const { parentPort, workerData } = require('node:worker_threads');
 const { DatabaseSync } = require('node:sqlite');
@@ -108,7 +96,6 @@ interface WorkerReply {
   error?: string;
 }
 
-/** Writes a complete index to `out` (a new file); rejects, leaving whatever it wrote, on failure. */
 export async function buildLawIndex(parts: readonly LawExportPart[], out: string, builtAt: number): Promise<LawBuildResult> {
   const worker = new Worker(WORKER_SOURCE, {
     eval: true,

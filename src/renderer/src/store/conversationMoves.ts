@@ -14,18 +14,9 @@ import { useAgentRunStore } from './useAgentRunStore';
 import { useRecapStore } from './recapStore';
 import type { RecapState } from '../utils/recapState';
 
-/*
- * A conversation moved into (or out of) a folder keeps everything the renderer holds for it: the
- * open conversation stays open, a draft stays a draft, a waiting Agent question still answers it.
- * Every path-keyed store is re-keyed here, once per CONVERSATION_MOVED from main; component state
- * keyed by path (row selection, the title being edited, sends in flight) listens with
- * `useConversationMoves`.
- */
-
 type Listener = (moves: readonly ConversationMove[]) => void;
 const listeners = new Set<Listener>();
 
-/** Re-points, in place, each value that is a moved path (a send's origin by its send id). */
 export function remapPathValues(map: Map<string, string>, moves: readonly ConversationMove[]): void {
   for (const [key, path] of map) {
     const to = movedPathFor(moves, path);
@@ -33,7 +24,6 @@ export function remapPathValues(map: Map<string, string>, moves: readonly Conver
   }
 }
 
-/** The record with each key's path part re-keyed; the same object when nothing moved. */
 export function remapKeyed<T>(
   record: Record<string, T>,
   moves: readonly ConversationMove[],
@@ -56,7 +46,6 @@ export function remapKeyed<T>(
 
 const wholeKey = (key: string) => ({ path: key, rebuild: (path: string) => path });
 
-/** `${turnIndex}\0${path}` (answer drafts). */
 function draftKeyParts(key: string): { path: string; rebuild: (path: string) => string } | null {
   const cut = key.indexOf('\u0000');
   if (cut < 0) return null;
@@ -64,7 +53,6 @@ function draftKeyParts(key: string): { path: string; rebuild: (path: string) => 
   return { path: key.slice(cut + 1), rebuild: (path) => `${turn}\u0000${path}` };
 }
 
-/** `${path}#${turnIndex}` (translations); the last `#` is the turn's. */
 function turnKeyParts(key: string): { path: string; rebuild: (path: string) => string } | null {
   const cut = key.lastIndexOf('#');
   if (cut < 0) return null;
@@ -72,7 +60,6 @@ function turnKeyParts(key: string): { path: string; rebuild: (path: string) => s
   return { path: key.slice(0, cut), rebuild: (path) => `${path}#${turn}` };
 }
 
-/** `${path}\n${at}` (closed recap lines). */
 function recapKeyParts(key: string): { path: string; rebuild: (path: string) => string } | null {
   const cut = key.indexOf('\n');
   if (cut < 0) return null;
@@ -123,7 +110,6 @@ function applyToTranslations(moves: readonly ConversationMove[]): void {
 }
 
 function applyToWritingTools(moves: readonly ConversationMove[]): void {
-  // Read first, then set: synchronous, and the rewrite's `target` is not an event's.
   const { job } = useWritingToolsStore.getState();
   const to = job ? movedPathFor(moves, job.target.path) : null;
   if (!job || !to) return;
@@ -151,7 +137,6 @@ function applyToAgentRuns(moves: readonly ConversationMove[]): void {
   });
 }
 
-/** The recap state with its paths re-keyed. */
 export function remapRecapState(state: RecapState, moves: readonly ConversationMove[]): RecapState {
   const armedTo = state.armed ? movedPathFor(moves, state.armed.path) : null;
   const pendingTo = movedPathFor(moves, state.pendingOpen);
@@ -172,7 +157,6 @@ function applyToRecap(moves: readonly ConversationMove[]): void {
   });
 }
 
-/** Re-keys every path-keyed store, then tells the listeners. */
 export function applyConversationMoves(moves: readonly ConversationMove[]): void {
   if (moves.length === 0) return;
   applyToAppStore(moves);
@@ -192,7 +176,6 @@ export function subscribeConversationMoves(listener: Listener): () => void {
   };
 }
 
-/** Calls `listener` (the latest one rendered) on every move, for state a component keeps by path. */
 export function useConversationMoves(listener: Listener): void {
   const latest = useRef(listener);
   latest.current = listener;
@@ -201,7 +184,6 @@ export function useConversationMoves(listener: Listener): void {
 
 let stopSync: (() => void) | null = null;
 
-/** Subscribes once to main's CONVERSATION_MOVED; later calls do nothing. */
 export function startConversationMoveSync(): void {
   if (stopSync) return;
   stopSync = ipcEvents.onConversationMoved((event) => applyConversationMoves(event.moves));

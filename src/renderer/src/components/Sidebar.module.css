@@ -1,4 +1,3 @@
-/* One line, as ChatGPT's, Claude's and Perplexity's sidebar rows: the provider's mark and the title. */
 .fileItem {
   position: relative;
   padding: 7px 10px 7px 9px;
@@ -28,12 +27,6 @@
   cursor: text;
 }
 
-/* The row's "⋯" sits over the right end of the line, so showing it moves nothing: the mark and the
-   title keep their places, the title only gives up its last few characters to an earlier ellipsis.
-   It is a pointer affordance, so it shows only while the mouse is over the row or its menu is open
-   — not for the open row or a focused one (the keyboard has the context-menu key and the shortcuts)
-   — plus when Tab lands on the button itself, so focus is never on something invisible. Otherwise
-   it is invisible and takes no clicks. Centred like the folder row's (no transform: see there). */
 .rowMore {
   position: absolute;
   top: 0;
@@ -58,7 +51,6 @@
   padding-right: 22px;
 }
 
-/* The provider's mark: muted, the accent on the open row (as the old provider pill was). */
 .providerMark {
   display: flex;
   align-items: center;
@@ -70,24 +62,18 @@
   color: var(--mantine-color-accent-text);
 }
 
-/* The unread dot at the end of the line. A flex box, so the inline icon does not open a text line
-   of its own and make an unread row taller than the others. */
 .unreadDot {
   display: flex;
   align-items: center;
   flex-shrink: 0;
 }
 
-/* The unread dot lives where the "⋯" appears; the button covers it rather than sharing the spot. */
 .fileItem:hover .unreadDot,
 .fileItem[data-menu-open='true'] .unreadDot,
 .fileItem:has(.rowMore:focus-visible) .unreadDot {
   visibility: hidden;
 }
 
-/* A folder row: one line, the same padding, hover and focus as a conversation row, so its icon
-   stands in the same column as the conversations' provider marks. Its "⋯" sits over the count at
-   the right end, so showing it moves nothing. */
 .folderItem {
   position: relative;
   padding: 7px 10px 7px 9px;
@@ -107,8 +93,6 @@
   outline-offset: -2px;
 }
 
-/* Conversations dragged over it would be filed here; files dragged over a knowledge base would be
-   added to it; a knowledge base whose page is open is the selection. */
 .folderItem[data-drop-target='true'],
 .folderItem[data-selected='true'] {
   background: var(--mantine-color-accent-dim);
@@ -118,8 +102,6 @@
   cursor: text;
 }
 
-/* Centred without `transform`: Mantine's pressed ActionIcon sets its own transform (a 1px nudge),
-   which replaced a translateY(-50%) here and dropped the button half its height on every click. */
 .folderMore {
   position: absolute;
   top: 0;
@@ -131,7 +113,6 @@
   transition: opacity 0.1s ease;
 }
 
-/* Same as a conversation row's "⋯": the mouse over the row, its menu open, or Tab on the button. */
 .folderItem:hover .folderMore,
 .folderItem[data-menu-open='true'] .folderMore,
 .folderMore:focus-visible {
@@ -139,9 +120,6 @@
   pointer-events: auto;
 }
 
-/* The count's slot reaches as far left as the "⋯" over it (24px button at right: 6px, the row's
-   right padding 10px: 20px), so the closed flow folder's warning and running marks left of it are
-   never covered. A one-digit count alone is ~7px wide, which would put the button on the warning icon. */
 .folderCount {
   min-width: 20px;
   flex-shrink: 0;
@@ -154,17 +132,12 @@
   visibility: hidden;
 }
 
-/* Metadata (provider, time) is dimmed by color alone; an extra opacity layer makes it illegible.
-   UI face with tabular figures: the mono face has no CJK glyphs. */
 .timestamp {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   color: var(--mantine-color-dimmed);
 }
 
-/* The row's title: this is the document's H1 (renameable in place), and the only
-   thing that tells one saved chat from another. One line, cut with an ellipsis; the whole
-   title is in the row's hover card. Regular weight: every row is a title, none is louder. */
 .preview {
   flex: 1;
   min-width: 0;
@@ -175,9 +148,6 @@
   line-height: 1.4;
 }
 
-/* A section heading (Pinned, Folders, Recent): its name and a chevron, the whole row a toggle. */
-/* A section heading: the toggle (name, detail, chevron) fills the row, its buttons sit at the
-   right end. The row, not the toggle, lights up, so the buttons are inside the lit area. */
 .sectionRow {
   display: flex;
   align-items: center;

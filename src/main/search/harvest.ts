@@ -21,19 +21,12 @@ const MAX_PER_HOST = 2;
 const MIN_TEXT_CHARS = 400;
 const PER_PAGE_TIMEOUT_MS = 35_000;
 
-/** About the p95 for reading a search's pages: slower than this is the tail, not the norm. */
 export const HEDGE_DELAY_MS = 5_000;
 
-/** The page is not there; any other error status may still render (a 403 to a plain request). */
 const GONE_STATUSES: ReadonlySet<number> = new Set([404, 410]);
 
 const SKIPPED_EXTENSIONS = /\.(pdf|zip|rar|7z|exe|dmg|pkg|iso|jpe?g|png|gif|webp|svg|mp3|mp4|webm|mov|avi)$/i;
 
-/*
- * Video pages are a player plus a few hundred characters of chrome, so reading skips them. A link
- * list keeps them: a video is a fine answer to "find me a video", and the youtube tool reads its
- * transcript.
- */
 const VIDEO_HOSTS: readonly string[] = [
   'youtube.com', 'youtu.be', 'bilibili.com', 'b23.tv', 'tiktok.com', 'douyin.com',
   'vimeo.com', 'dailymotion.com', 'twitch.tv', 'nicovideo.jp',
@@ -49,17 +42,11 @@ export function isVideoPage(url: string): boolean {
   return VIDEO_HOSTS.some((video) => host === video || host.endsWith(`.${video}`));
 }
 
-/** `forReading`: the hits become pages to read as sources, not links to hand back. */
 export function selectTargets(hits: SerpHit[], limit: number, forReading = false): SerpHit[] {
   if (!forReading) return dedupeHits(hits).slice(0, limit);
   return groupCopies(dedupeHits(hits.filter((hit) => !isVideoPage(hit.url)))).slice(0, limit);
 }
 
-/**
- * Copies of one Reddit post on its mirrors become one target, the highest-ranked copy, carrying
- * the others as `alternates`: a post is lost only when every copy fails, and the copies do not
- * take the slots of different pages.
- */
 function groupCopies(hits: SerpHit[]): SerpHit[] {
   const first = new Map<string, SerpHit>();
   const grouped: SerpHit[] = [];
@@ -80,28 +67,14 @@ function groupCopies(hits: SerpHit[]): SerpHit[] {
 interface RunningRead {
   controller: AbortController;
   hedgeTimer: ReturnType<typeof setTimeout>;
-  /** Past `HEDGE_DELAY_MS`: it keeps running, but a spare now covers its slot too. */
   slow: boolean;
 }
 
 export interface HarvestOptions {
-  /**
-   * Reuse a page read (or failed) moments ago. Off for pages the user named: they asked for these
-   * pages now, and may have just changed one.
-   */
   recall?: boolean;
-  /**
-   * Once `after` pages are read, the rest get `graceMs` before they are cancelled: reading more
-   * pages must not make the answer wait on the slowest site.
-   */
   settle?: { after: number; graceMs: number };
 }
 
-/**
- * Reads pages in rank order until `maxSources` are read. A failed page is replaced at once; a page
- * still running after `HEDGE_DELAY_MS` gets a spare started beside it and whichever reads first
- * takes the slot. Once enough are read the rest are cancelled, render windows included.
- */
 export function harvest(
   targets: SerpHit[],
   maxSources: number = DEFAULT_MAX_SOURCES,
@@ -113,7 +86,6 @@ export function harvest(
   const docs: SourceDoc[] = [];
   if (maxSources <= 0 || targets.length === 0) return Promise.resolve(docs);
   const recall = options.recall ?? true;
-  // A caller's progress callback that throws must not stop the harvest from refilling or finishing.
   const notify = <T>(callback: ((value: T) => void) | undefined, value: T): void => {
     try {
       callback?.(value);
@@ -124,7 +96,6 @@ export function harvest(
 
   return new Promise((resolve) => {
     const running = new Map<number, RunningRead>();
-    /** The next copy of a post whose read failed: it takes that slot before any other page. */
     const copies: SerpHit[] = [];
     let cursor = 0;
     let started = 0;
@@ -232,10 +203,6 @@ interface PageRead {
   recalled: boolean;
 }
 
-/**
- * With `recall`, a page read moments ago comes back as it was and one that could not be read fails
- * again without a request. What is remembered does not depend on `recall`.
- */
 async function readPage(hit: SerpHit, signal: AbortSignal, recall: boolean): Promise<PageRead> {
   const recalled = recall ? recalledPage(hit.url) : undefined;
   if (recalled) {
@@ -247,16 +214,11 @@ async function readPage(hit: SerpHit, signal: AbortSignal, recall: boolean): Pro
     if (cacheable) rememberPage(hit.url, page);
     return { page: withHitFallbacks(page, hit), recalled: false };
   } catch (err) {
-    // Only the page's own failures: a cancel, a timeout or the network says nothing about the page.
     if (err instanceof PageUnreadableError && !signal.aborted) rememberFailure(hit.url, err.message);
     throw err;
   }
 }
 
-/**
- * What the page did not say about itself, taken from its search result: the title, and the date the
- * engine showed beside it. The page's own date wins; the remembered page keeps only what it said.
- */
 export function withHitFallbacks(page: ReadPage, hit: SerpHit): ReadPage {
   return {
     ...page,
@@ -296,21 +258,10 @@ function dedupeHits(hits: SerpHit[]): SerpHit[] {
   return unique;
 }
 
-/**
- * The page itself cannot be read (it is gone, or has no text): the same answer on another try soon.
- * Anything else (the network, a timeout, a window that would not open) may be this computer's
- * moment, not the page's.
- */
 class PageUnreadableError extends Error {}
 
-/** What the log says of a page that was a human-verification wall even in the window. */
 export const VERIFICATION_WALL_FAILURE = 'human-verification wall — skipped';
 
-/**
- * `title` is the page's own, or empty: the caller falls back to its own search result's title.
- * `cacheable` is false when the raw answer was an error status: a long "you have been blocked" page
- * may still serve as a source now, but it is not the page to hand back to the next search.
- */
 async function fetchClean(hit: SerpHit, signal: AbortSignal): Promise<{ page: ReadPage; cacheable: boolean }> {
   assertPublicHttpUrl(hit.url);
   const host = new URL(hit.url).hostname.toLowerCase();
@@ -323,12 +274,10 @@ async function fetchClean(hit: SerpHit, signal: AbortSignal): Promise<{ page: Re
   let publishedAt = '';
   let status = 0;
   let scripted = false;
-  // A host whose bot wall refused a plain request goes straight to the window.
   if (policy.readsRaw(host)) {
     try {
       const raw = await readRawPage(hit.url, host, policy, assertPublicHost, signal);
       ({ status, scripted, text, title, publishedAt } = raw);
-      // A wall to a plain request is no source; the window may still pass it silently.
       if (raw.walled) {
         text = '';
         title = '';
@@ -337,9 +286,6 @@ async function fetchClean(hit: SerpHit, signal: AbortSignal): Promise<{ page: Re
     } catch {
     }
   }
-  // A 404/410 page with text is the error page, never the article: rendering it would only hold a
-  // render slot. A short one renders unless it has no script at all (most carry an analytics tag),
-  // since it may be a single-page app that answers every deep link with 404 and draws the page.
   if (GONE_STATUSES.has(status)) {
     if (text.length >= MIN_TEXT_CHARS || !scripted) throw new PageUnreadableError(`HTTP ${status}`);
     text = '';
@@ -349,9 +295,7 @@ async function fetchClean(hit: SerpHit, signal: AbortSignal): Promise<{ page: Re
 
   if (text.length < MIN_TEXT_CHARS) {
     if (signal.aborted) throw new Error('page fetch cancelled (deadline exceeded)');
-    // A 429 just now: a window would be one more request to the site that asked for fewer.
     assertNotPaused(policy, host);
-    // Paced before the render slot is taken: a page waiting its host's turn must not hold one.
     await policy.waitTurn(host, signal);
     await searchRenderLane.acquire(signal);
     let html: string;
@@ -362,7 +306,6 @@ async function fetchClean(hit: SerpHit, signal: AbortSignal): Promise<{ page: Re
       searchRenderLane.release();
     }
     const rendered = await readPageText(html, hit.url);
-    // Nobody answers the wall on a search: the page is skipped and the next result read instead.
     if (isVerificationWall(html, rendered.cleanedText.length)) {
       throw new PageUnreadableError(VERIFICATION_WALL_FAILURE);
     }
@@ -375,7 +318,6 @@ async function fetchClean(hit: SerpHit, signal: AbortSignal): Promise<{ page: Re
 
   if (text.length < MIN_TEXT_CHARS) {
     const message = `too little readable text (${text.length} chars)`;
-    // Rate-limited or a server error: the site's moment, not the page's.
     throw status === 429 || status >= 500 ? new Error(message) : new PageUnreadableError(message);
   }
   return {
@@ -384,7 +326,6 @@ async function fetchClean(hit: SerpHit, signal: AbortSignal): Promise<{ page: Re
   };
 }
 
-/** A site that answered 429 gets no request at all, raw or window, until its pause is over. */
 function assertNotPaused(policy: HostPolicy, host: string): void {
   const paused = policy.pausedFor(host);
   if (paused > 0) throw new Error(`${host} asked for fewer requests — ${Math.ceil(paused / 1_000)} s left`);

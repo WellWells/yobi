@@ -28,27 +28,14 @@ import {
 import type { CuratePromptInput, CurationUndo } from '../memory';
 import { ensureWorkerWindow, getWorkerWin } from '../windows';
 
-/**
- * Tidying the personal memory. The model proposes, the user confirms each change, and only the
- * confirmed ones are written — nothing here changes the memory on the model's word alone.
- *
- * Main keeps the latest proposal itself and the renderer sends back only which changes to apply:
- * the entries a change touches and the text it was checked against are never taken from the
- * renderer's copy.
- */
 let latest: MemoryCurateProposal | null = null;
 let running: AbortController | null = null;
-/**
- * What "undo" puts back. In memory only, and dropped the moment the memory changes any other way:
- * after "forget X" or "clear all", X must be gone — not waiting in a file, or in a backup of it.
- */
 let undo: CurationUndo | null = null;
 
 function curateModelUrl(): string {
   return config.memoryCurateUrl.trim() || config.targetUrl;
 }
 
-/** Remembered only when it differs from what would be used anyway, so "follow the chat model" survives picking it. */
 function rememberModel(providerUrl: string): void {
   if (providerUrl === curateModelUrl()) return;
   config.memoryCurateUrl = providerUrl;
@@ -90,7 +77,6 @@ async function propose(request: MemoryCurateProposeRequest): Promise<MemoryCurat
   const feedback = clip(request?.feedback);
   const input: CuratePromptInput = {
     entries: state.entries,
-    // The user's calendar day: "next week" is judged against the date on their wall.
     today: toIsoDate(new Date()),
     language: languageForLocale(config.locale),
     ...(instruction ? { instruction } : {}),
@@ -110,7 +96,6 @@ async function propose(request: MemoryCurateProposeRequest): Promise<MemoryCurat
     });
     if (controller.signal.aborted) return { ok: false, reason: 'cancelled' };
     if (!result.ok || !result.value) {
-      // The validator's text is the repair instruction written for the model; the log keeps it.
       sendLog(`⚠️ [Memory] tidy failed: ${result.error ?? 'no usable proposal'}`);
       return { ok: false, reason: 'failed', error: t(getLangCache(), 'settings.memory.curate.invalidOutput') };
     }
@@ -136,11 +121,9 @@ async function apply(proposalId: unknown, rawPicks: unknown): Promise<MemoryCura
     const outcome = applyCuration(state, proposal.changes, picks, new Date().toISOString());
     Object.assign(tally, { applied: outcome.applied, skipped: outcome.skipped, failed: outcome.failed });
     if (outcome.applied === 0) return null;
-    // Set before the write, so the change listener sees the memory it describes and keeps it.
     undo = { before: state.entries, after: outcome.state.entries };
     return { state: outcome.state, result: true };
   });
-  // A proposal is applied once: its checks were against the memory as it was before.
   latest = null;
   sendLog(`🧠 [Memory] tidy applied ${tally.applied}, skipped ${tally.skipped}, failed ${tally.failed}`);
   return { ok: true, ...tally, undoable: tally.applied > 0 && undo !== null };

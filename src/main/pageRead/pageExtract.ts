@@ -1,15 +1,3 @@
-/**
- * One page's text, from its HTML: no network, no Electron. An article has three sources, best
- * first: the outlet's own text container (`shared/pageSites.ts`), the page's JSON-LD `articleBody`,
- * the reader view. The reader view alone can keep a related-story stream (Yahoo, Storm) or pick a
- * fragment (EBC); JSON-LD alone is an excerpt on CTEE, CTWANT, Storm and LINE TODAY.
- *
- * A page with no row says what it is. A discussion is read whole, its replies being the content
- * (Stack Overflow's reader view keeps the accepted answer and loses the question). A page
- * that calls itself an article is read as one, past the reader view's own check, which said no to
- * LTN, TVBS and Business Today. Anything else gets that check, and what fails it is read whole, so
- * a list or a documentation index still gives its text.
- */
 import { load, type CheerioAPI } from 'cheerio';
 import type { AnyNode } from 'domhandler';
 import type { PageSite } from '../../shared/pageSites';
@@ -18,16 +6,14 @@ import { MIN_ARTICLE_CHARS, isDiscussionPage } from '../search/pageText';
 import { extractPublishedAt } from '../search/publishedAt';
 import { MAX_CONTENT_CHARS, parseHtml } from '../urlParser';
 
-/** Short breaking news is real: Newtalk ran a 102-character item. Below this a match is a caption. */
 const MIN_BODY_CHARS = 60;
-/** JSON-LD shorter than this share of the reader view's text is an excerpt, not the article. */
 const EXCERPT_RATIO = 0.6;
 const MIN_HEADING_CHARS = 6;
+export const MIN_COMPLETE_CHARS = 400;
 
 const NEVER_TEXT = 'script, style, noscript, iframe, figure, figcaption, form, button, svg, video, audio';
 const BLOCKS = 'p, div, li, h1, h2, h3, h4, h5, h6, blockquote, pre, tr, section, article';
 
-/** Lines an outlet adds to every article: app and follow prompts, reprint notices, ad markers. */
 const BOILERPLATE_LINE: readonly RegExp[] = [
   /^※\s*歡迎用「轉貼」/,
   /^(?:不用抽\s*)?不用搶\s*現在用APP看新聞/,
@@ -42,24 +28,17 @@ const BOILERPLATE_LINE: readonly RegExp[] = [
   /^聽新聞\b/,
 ];
 
-/** How the text was found; anything but `site` on a row with a `body` means that selector missed. */
 export type PageReadMethod = 'site' | 'structured data' | 'reader view' | 'discussion' | 'whole page' | 'plain text';
 
 export interface PageText {
   title: string;
-  /** Who wrote it, as the page says; empty when it does not. */
   author: string;
-  /** The page's own publication date; empty when it gives none. */
   publishedAt: string;
   text: string;
-  /** The page says it is for subscribers: `text` may be its public opening only. */
   preview: boolean;
   method: PageReadMethod;
-  /** The name the page gives itself, for a site the table has no row for. */
   siteName: string;
-  /** The page went on past `MAX_CONTENT_CHARS`. */
   truncated: boolean;
-  /** The page calls itself an article, or a row found its text: more than the reader view's opinion. */
   selfDeclared: boolean;
 }
 
@@ -86,11 +65,6 @@ function authorName(value: unknown): string {
   return first && typeof first === 'object' ? asText((first as { name?: unknown }).name) : '';
 }
 
-/**
- * JSON-LD text with its character references (`&rsquo;`, `&#8217;`, The Verge's older articles)
- * read as the characters they stand for. A textarea's content is not markup, so an article that
- * quotes `<div>` keeps it.
- */
 function withReferencesRead(text: string): string {
   if (!/&(?:#\d+|#x[\da-f]+|[a-z]+\d*);/i.test(text)) return text;
   return load(`<textarea>${text.replace(/<\/textarea/gi, '&lt;/textarea')}</textarea>`)('textarea').text();
@@ -100,12 +74,6 @@ function saysNotFree(node: unknown): boolean {
   return !!node && typeof node === 'object' && String((node as Record<string, unknown>).isAccessibleForFree).toLowerCase() === 'false';
 }
 
-/**
- * The page says part of it is for subscribers: it is marked not free and names the hidden part
- * (`hasPart`), or gives no body to show it is all there. The Verge marks every article not free and
- * names no part, its whole text in `articleBody` (a metered wall); the Atlantic, WSJ, the Washington
- * Post and CommonWealth name the part.
- */
 function keepsPartForSubscribers(node: Record<string, unknown>): boolean {
   if (!saysNotFree(node)) return false;
   const parts: unknown[] = Array.isArray(node.hasPart) ? node.hasPart : [node.hasPart];
@@ -117,7 +85,6 @@ function isArticleNode(node: Record<string, unknown>): boolean {
   return (Array.isArray(type) ? type : [type]).some((entry) => typeof entry === 'string' && /Article|BlogPosting|Report/.test(entry));
 }
 
-/** Every object in a JSON-LD block, `@graph` and `mainEntity` nesting included. */
 function structuredNodes(root: unknown): Record<string, unknown>[] {
   const found: Record<string, unknown>[] = [];
   const pending: unknown[] = [root];
@@ -139,7 +106,6 @@ function structuredArticle($: CheerioAPI): StructuredArticle | null {
   $('script[type="application/ld+json"]').each((_, script) => {
     let parsed: unknown;
     try {
-      // Raw line breaks inside strings are common here and invalid JSON.
       parsed = JSON.parse($(script).text().replace(/[\u0000-\u001f]+/g, ' '));
     } catch {
       return;
@@ -166,7 +132,6 @@ function cleanText(raw: string): string {
   return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
-/** The readable text of one element, paragraphs on their own lines. */
 export function textOf($: CheerioAPI, element: AnyNode, drop?: string): string {
   const copy = $(element).clone();
   copy.find(drop ? `${NEVER_TEXT}, ${drop}` : NEVER_TEXT).remove();
@@ -184,13 +149,11 @@ function siteBody($: CheerioAPI, site: PageSite | null): string {
       const longest = texts.reduce((best, text) => (text.length > best.length ? text : best), '');
       if (longest.length >= MIN_BODY_CHARS) return longest;
     } catch {
-      // A row the page's markup trips up is a row that missed: the next way of reading takes over.
     }
   }
   return '';
 }
 
-/** Firefox's reader view. `isArticle`: the page is known to be one, so its own check is skipped. */
 function readerBody(html: string, isArticle: boolean): string {
   try {
     const content = readArticle(html, { skipArticleCheck: isArticle })?.content;
@@ -204,8 +167,6 @@ function readerBody(html: string, isArticle: boolean): string {
 }
 
 function pageTitle($: CheerioAPI, structured: StructuredArticle | null): string {
-  // A heading is the title without the outlet's name that `headline` and og:title often add. A
-  // short one is the site's logo.
   const heading = $('h1').first().text().trim();
   const named = structured?.headline || asText($('meta[property="og:title"]').attr('content'));
   if (named) return heading && named.startsWith(heading) ? heading : named;
@@ -231,7 +192,6 @@ function callsItselfArticle($: CheerioAPI, structured: StructuredArticle | null)
   return structured !== null || asText($('meta[property="og:type"]').attr('content')).toLowerCase() === 'article';
 }
 
-/** A page with no row, read by what it says about itself. */
 function bodyByItsOwnAccount($: CheerioAPI, html: string, url: string, structured: StructuredArticle | null): PageBody {
   if (isDiscussionPage(html, url)) return wholePage(html, url, true);
   if (callsItselfArticle($, structured)) {
@@ -247,7 +207,6 @@ function withinCap(page: PageText): PageText {
   return { ...page, text: page.text.slice(0, MAX_CONTENT_CHARS), truncated: true };
 }
 
-/** The block a row's outlet puts where the rest of a subscribers' story would be. */
 function showsPaywall($: CheerioAPI, site: PageSite | null): boolean {
   if (!site?.paywall) return false;
   try {
@@ -264,10 +223,6 @@ function saysItIsArticle($: CheerioAPI, site: PageSite | null, structured: Struc
 
 const HIDDEN_INLINE = /(?:^|;)\s*display\s*:\s*none\b/i;
 
-/**
- * An app's shell keeps its retry message in a block its own markup hides (onlyfans.com's
- * `#recovery_mode`, 63 characters): that is not what the page says.
- */
 function showsNextToNothing(html: string, url: string): boolean {
   const $ = load(html);
   $('[hidden]').remove();
@@ -275,10 +230,6 @@ function showsNextToNothing(html: string, url: string): boolean {
   return wholePage($.html(), url, false).text.length < MIN_BODY_CHARS;
 }
 
-/**
- * The page without its templates, which no browser draws: Mail.ru keeps an ad's markup, its script
- * included, in one, and the reader view chose that over the story. A shadow root's is drawn.
- */
 function withoutTemplates(html: string): string {
   if (!/<template\b/i.test(html)) return html;
   const $ = load(html);
@@ -286,7 +237,6 @@ function withoutTemplates(html: string): string {
   return $.html();
 }
 
-/** A page's text, or null when it holds next to none (an app shell, an empty page). */
 export function extractPageText(raw: string, url: string, site: PageSite | null): PageText | null {
   const html = withoutTemplates(raw);
   const $ = load(html);
@@ -307,7 +257,6 @@ export function extractPageText(raw: string, url: string, site: PageSite | null)
   });
 }
 
-/** A link that serves text or Markdown: there is no page around it to take away. */
 export function extractPlainText(raw: string, url: string): PageText | null {
   const text = raw.trim();
   if (text.length < MIN_BODY_CHARS) return null;

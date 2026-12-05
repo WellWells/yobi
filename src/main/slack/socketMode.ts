@@ -1,10 +1,3 @@
-/**
- * Slack's Socket Mode over the WebSocket Node ships: this computer opens the connection with the
- * app-level token, so the app needs no public Request URL. Every envelope is acknowledged at once
- * (Slack retries one left unacknowledged for three seconds). Slack asks for a fresh connection
- * every few hours (`disconnect`), and any drop reconnects with a new URL, backing off; a URL Slack
- * refuses to hand out because the token is wrong stops it for good.
- */
 import { openBotWebSocket, type BotWebSocket, type BotWebSocketFactory } from '../botChat/webSocket';
 
 const MAX_BACKOFF_MS = 60_000;
@@ -13,16 +6,13 @@ export interface SlackEnvelope {
   envelopeId: string;
   type: string;
   payload: unknown;
-  /** Slack sent it again: the first delivery was not acknowledged in time. */
   retried: boolean;
 }
 
 export interface SlackSocketOptions {
-  /** A fresh WebSocket URL (`apps.connections.open`); a rejection with `fatal` stops reconnecting. */
   openUrl: () => Promise<string>;
   isFatal: (err: unknown) => boolean;
   onEnvelope: (envelope: SlackEnvelope) => void;
-  /** The first `hello` of a connection. */
   onConnected: () => void;
   onFatal: (err: unknown) => void;
   onLog: (message: string) => void;
@@ -51,7 +41,6 @@ export class SlackSocketMode {
     try {
       socket?.close(1000, 'stopped');
     } catch {
-      // Already closed.
     }
   }
 
@@ -84,7 +73,6 @@ export class SlackSocketMode {
       this.scheduleReconnect();
     };
     socket.onerror = () => {
-      // The close that follows reconnects.
     };
   }
 
@@ -99,13 +87,11 @@ export class SlackSocketMode {
     }, wait);
   }
 
-  /** Swaps to a new connection right away (Slack's `disconnect` asks for one). */
   private refresh(socket: BotWebSocket): void {
     if (this.socket === socket) this.socket = null;
     try {
       socket.close(1000, 'refresh');
     } catch {
-      // Already closed.
     }
     this.backoffMs = 1_000;
     void this.connect();

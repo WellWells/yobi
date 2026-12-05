@@ -13,10 +13,6 @@ interface Props {
   sectionGap: number;
 }
 
-/**
- * The connectors whose ordinary edits run without asking. The same switch as the one on each
- * connector's form; here it can only be turned off, so this page never widens anything.
- */
 export const TrustedConnectorsCard: React.FC<Props> = ({ t, shown, sectionGap }) => {
   const servers = useMcpStore((s) => s.servers);
   const trusted = servers.filter((server) => server.autoApproveWrites === true);
@@ -36,12 +32,10 @@ export const TrustedConnectorsCard: React.FC<Props> = ({ t, shown, sectionGap })
               <SettingRow
                 label={server.name}
                 control={(
-                  // Words, not a trash can: beside a connector's name that reads as deleting the connector.
                   <AppButton
                     variant="default"
                     size="xs"
                     aria-label={`${t('settings.trustedCommands.remove')}: ${server.name}`}
-                    // The status broadcast that follows updates the store.
                     onClick={() => { void mcpApi.askBeforeWrites(server.id); }}
                   >
                     {t('settings.trustedCommands.remove')}

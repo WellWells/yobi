@@ -1,18 +1,13 @@
-/**
- * The line_get_history and line_get_unread tools: argument checks, the read itself (with LINE's server for open chats and
- * threads unless offline), and every note line-cli prints on stderr for them, in its order.
- */
 import { LineError } from './errors';
 import type { LineReader } from './reader';
 import { saneLimit, type ParsedMessage } from './schema';
-import { chatFreshness, historyNote, isThreadChat, MAX_READ_THREADS, onlineNotes, staleFor, staleNote, threadsNotReadNote, type ServerHint } from './lineFreshness';
+import { chatFreshness, historyHint, historyNote, isThreadChat, MAX_READ_THREADS, onlineNotes, staleFor, staleNote, threadsNotReadNote } from './lineFreshness';
 import { limitNote, pageNote, resolvedNote, TOOL_WORDS } from './lineNotes';
 import { effectiveReadLimit } from './lineReadRange';
 import { readChat, readContext } from './lineOnline';
 import { OnlineServer, type SquareCaller } from './lineSquareServer';
 import { DEFAULT_UNREAD_CHATS, DEFAULT_UNREAD_PER_CHAT, readUnread, type LineUnreadChat } from './lineUnread';
 
-/** What reaching LINE's server needs; without `connect` an online read reports the server unavailable. */
 export interface OnlineDeps {
   connect?: () => Promise<SquareCaller>;
   signal?: AbortSignal;
@@ -25,7 +20,6 @@ export interface ToolOutput<T> {
   notes: string[];
 }
 
-/** max_threads: 0 or absent = the default; otherwise 1 to 100. */
 export function checkMaxThreads(value: unknown): number {
   if (value === undefined || value === null) return 0;
   const n = typeof value === 'number' ? value : Number.NaN;
@@ -37,38 +31,37 @@ export function checkMaxThreads(value: unknown): number {
 
 export interface HistoryArgs {
   chat: string;
-  /** Unix seconds, 0 = open. */
   sinceSec: number;
   untilSec: number;
   limit?: number;
   offline: boolean;
   maxThreads: number;
+  savedHistory?: boolean;
+  namedBoundary?: boolean;
 }
 
 function push(notes: string[], note: string): void {
   if (note) notes.push(note);
 }
 
-/** A range of one chat (line-cli `read` without --around), with its notes. */
 export async function readHistory(reader: LineReader, args: HistoryArgs, deps: OnlineDeps = {}): Promise<ToolOutput<ParsedMessage[]>> {
   const { sinceSec: st, untilSec: ut } = args;
   if (st !== 0 && ut !== 0 && st > ut) throw new LineError('INVALID_ARGUMENT', `${TOOL_WORDS.since} is later than ${TOOL_WORDS.until}`);
   const resolved = reader.resolveChatInfo(args.chat, false);
   const acc = reader.access();
-  const server = new OnlineServer({ ...deps, enabled: !args.offline, maxThreads: args.maxThreads });
+  const server = new OnlineServer({ ...deps, enabled: !args.offline, maxThreads: args.maxThreads, savedHistory: args.savedHistory });
   const opt = { sinceSec: st, untilSec: ut, limit: args.limit };
   const res = await readChat(readContext(acc), resolved, opt, server);
   const fr = chatFreshness(acc.all, resolved.chat_id);
   const notes: string[] = [];
   push(notes, resolvedNote(args.chat, resolved));
   notes.push(...onlineNotes(server.finalReport()));
-  const hint: ServerHint = args.offline ? 'offline' : 'none';
+  const hint = historyHint('none', { saved: args.savedHistory, offline: args.offline });
   push(notes, threadsNotReadNote(resolved.chat_id, res.threadsNotRead ?? 0, res.repliesNotRead ?? 0, hint));
   const thread = isThreadChat(resolved.chat_id);
   const ids = res.counted.map((m) => m.id);
   if (!res.complete && fr && staleFor(fr, ut)) {
     notes.push(staleNote(resolved.chat_id, fr, hint));
-    // A thread's stale note already says its replies are not stored.
     if (!thread) push(notes, historyNote(resolved.chat_id, fr, ids, st, ut, hint));
   } else if (!res.complete || !thread) {
     push(notes, historyNote(resolved.chat_id, fr, ids, st, ut, hint));
@@ -76,7 +69,7 @@ export async function readHistory(reader: LineReader, args: HistoryArgs, deps: O
   const next = st !== 0 ? `newer: rerun with ${TOOL_WORDS.since} <last sent_at>` : `older: rerun with ${TOOL_WORDS.until} <first sent_at>`;
   const first = res.counted[0]?.sent_at ?? '';
   const last = res.counted[res.counted.length - 1]?.sent_at ?? '';
-  push(notes, pageNote(res.counted.length, effectiveReadLimit(opt), first, last, next));
+  push(notes, pageNote(res.counted.length, effectiveReadLimit(opt), first, last, next, args.namedBoundary === true));
   return { value: res.messages, notes };
 }
 
@@ -86,20 +79,19 @@ export interface UnreadArgs {
   includeOfficial: boolean;
   includeHidden: boolean;
   offline: boolean;
-  /** LINE is not running, so nothing counts as fully synced. */
   lineStopped?: boolean;
+  savedHistory?: boolean;
 }
 
-/** Chats with unread messages and those messages (line-cli `unread`), with its notes. */
 export async function readUnreadChats(reader: LineReader, args: UnreadArgs, deps: OnlineDeps = {}): Promise<ToolOutput<LineUnreadChat[]>> {
-  const server = new OnlineServer({ ...deps, enabled: !args.offline });
+  const server = new OnlineServer({ ...deps, enabled: !args.offline, savedHistory: args.savedHistory });
   const entries = await readUnread(
     reader.access(),
-    { limitChats: args.limitChats, perChatLimit: args.perChatLimit, includeOfficial: args.includeOfficial, includeHidden: args.includeHidden, lineStopped: args.lineStopped },
+    { limitChats: args.limitChats, perChatLimit: args.perChatLimit, includeOfficial: args.includeOfficial, includeHidden: args.includeHidden, lineStopped: args.lineStopped === true || args.savedHistory === true },
     server,
   );
   const notes = onlineNotes(server.finalReport());
-  const hint: ServerHint = args.offline ? 'offline' : 'none';
+  const hint = historyHint('none', { saved: args.savedHistory, offline: args.offline });
   push(notes, limitNote(entries.length, saneLimit(args.limitChats, DEFAULT_UNREAD_CHATS), `raise ${TOOL_WORDS.limitChats}`));
   let cut = 0;
   for (const e of entries) {

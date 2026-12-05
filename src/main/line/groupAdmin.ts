@@ -1,15 +1,3 @@
-/**
- * Managing the bot's groups from LINE itself: `/groups` in a manager's private chat lists the
- * groups the bot is in, and each one opens a card with "Allow" (pending) or its grants as toggles
- * plus "Revoke" (allowed) — the same writes the settings page makes. When the bot joins a group
- * still waiting for approval, the managers get that group's card in their private chat.
- *
- * The managers are the owner ("me") and the admin-grant holders, still paired, in their own
- * private chat. Every tap is checked again: postback data comes back from the client as it likes,
- * so it only ever names a group and a grant index, never a right. Answers go through the reply
- * token (free); only the join card is a push (the owner's monthly quota), once per group per run
- * and within today's pushes to managers (`LINE_MANAGER_PUSHES_DAILY`, owner first).
- */
 import type { messagingApi } from '@line/bot-sdk';
 import { t } from '../i18n';
 import type { BotGroupGrant } from '../../shared/botPermissions';
@@ -33,13 +21,9 @@ export {
 export type { LineGroupCardEnv } from './groupCards';
 
 export interface LineGroupAdminSource {
-  /** The groups the bot is in (the settings page's list). */
   listGroups: () => Promise<ManagedGroup[]>;
-  /** Allows a group with these grants, or (`null`) puts it back to pending. False = not saved. */
   setGrants: (chatId: string, grants: BotGroupGrant[] | null) => boolean;
-  /** Whether a built-in connector is switched on; an off one is offered only to take it away. */
   isConnectorOn: (serverId: string) => boolean;
-  /** The private chats that get a joined group's card: the managers, paired, owner first. */
   getManagerIds: () => Promise<string[]>;
 }
 
@@ -49,18 +33,13 @@ export interface LineGroupAdminDeps {
   getStrings: () => Record<string, string>;
   onLog: (message: string) => void;
   isPairedUser: (userId: string) => boolean;
-  /** An admin in their own private chat (`botFlowAdminAllowed`); absent = nobody. */
   isFlowAdmin?: (chatId: string, userId: string) => Promise<boolean>;
-  /** Takes one push to a manager from today's allowance (`takeLineManagerPush` unless a test gives its own). */
   takePush?: () => boolean;
 }
 
 export interface LineGroupAdmin {
-  /** `/groups` typed in a paired account's private chat. */
   handleCommand: (event: LineTextEvent) => Promise<void>;
-  /** A tap on one of this module's buttons; `payload` is the data after `gm:`. */
   handlePostback: (event: LinePostbackEvent, payload: string) => Promise<void>;
-  /** Pushes a just-joined pending group's card to the owner; returns how many got it. */
   offerJoinedGroup: (group: { chatId: string; title?: string }) => Promise<number>;
 }
 
@@ -92,7 +71,6 @@ export function createLineGroupAdmin(deps: LineGroupAdminDeps): LineGroupAdmin {
   }
 
   async function handlePostback(event: LinePostbackEvent, payload: string): Promise<void> {
-    // A card is only ever sent to the owner's private chat; a tap anywhere else is not one of ours.
     if (event.chatKind !== 'user') {
       onLog(`[line] group-management tap in ${event.chatKind} ${event.chatId} — ignored`);
       return;
@@ -128,7 +106,6 @@ export function createLineGroupAdmin(deps: LineGroupAdminDeps): LineGroupAdmin {
         notice = t(s, change.done ?? 'telegram.groups.toast.saved');
       }
     }
-    // LINE cannot edit the tapped card, so the answer is the card redrawn, with what the tap did on top.
     const fresh = (await source.listGroups()).find((entry) => entry.id === group.id) ?? group;
     await reply(event.replyToken, lineGroupCardMessage(fresh, env(), notice ? { notice } : {}));
   }
@@ -168,12 +145,6 @@ export function createLineGroupAdmin(deps: LineGroupAdminDeps): LineGroupAdmin {
   return { handleCommand, handlePostback, offerJoinedGroup };
 }
 
-/**
- * The join hook: `notice` reports the join (the desktop notification) and says whether this was
- * the first notice of a pending group this run — only then is the card pushed, so a re-sent join
- * never costs the owner a second push — and only within the day's allowance across all groups
- * (`takeLineJoinCard`); past it the notification alone tells the owner.
- */
 export function withJoinCard<G extends { chatId: string; title?: string }>(
   notice: ((group: G) => boolean | void) | undefined,
   admin: Pick<LineGroupAdmin, 'offerJoinedGroup'> | null,

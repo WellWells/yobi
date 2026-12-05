@@ -19,11 +19,6 @@ function placed(response: string | null): RewritePlan {
   return response === null ? { ok: false, reason: 'partial' } : { ok: true, response };
 }
 
-/**
- * The answer with the rewrite put in place, or why it cannot be. A saved answer must be exactly
- * what the rewrite started from; a draft may have changed elsewhere, as long as the block being
- * rewritten is still there, once.
- */
 export function planRewriteWrite(current: string, target: RewriteTarget, result: string, mode: PutMode): RewritePlan {
   if (target.kind === 'draft') {
     const block = target.original.slice(target.range.start, target.range.end);
@@ -42,19 +37,14 @@ export function planRewriteWrite(current: string, target: RewriteTarget, result:
   return placed(applyRewrite(current, { start: at, end: at }, result, 'insertBelow'));
 }
 
-/** Why "replace" or "insert below" cannot be pressed right now; null when it can. */
 export type PutBlock = 'temp' | 'sending' | 'awaiting' | 'translating' | 'editing' | 'unmapped' | 'partial' | 'locked';
 
 export function putBlockReason(target: RewriteTarget, mode: PutMode, state: {
   pending: number;
   draftOpen: boolean;
-  /** The agent that wrote this answer is waiting for the user's reply to its question. */
   awaiting: boolean;
-  /** The answer is being translated: the translation is saved against the answer it started from. */
   translating: boolean;
-  /** The result, once there is one: a list or table cannot replace part of a list or table. */
   result?: string;
-  /** The passage is in a Notion block edited in Notion (a table, a child page). */
   locked?: boolean;
 }): PutBlock | null {
   if (mode === 'replace' && state.locked) return 'locked';
@@ -72,20 +62,12 @@ export function putBlockReason(target: RewriteTarget, mode: PutMode, state: {
 
 const HIGHLIGHT_SOURCE = 'yobi-rewrite-source';
 
-/**
- * Keeps the passage being rewritten marked once the selection is gone (focus moved to the panel),
- * in the selection colour, so it reads as "still selected".
- */
 export function markRewriteSource(range: Range | null): void {
   if (typeof CSS === 'undefined' || !('highlights' in CSS) || typeof Highlight === 'undefined') return;
   if (range) CSS.highlights.set(HIGHLIGHT_SOURCE, new Highlight(range));
   else CSS.highlights.delete(HIGHLIGHT_SOURCE);
 }
 
-/**
- * The question and the whole answer on both sides of `range` (the draft, while editing), so the
- * rewrite is judged against everything the passage sits in. Main trims it to fit the model.
- */
 export function contextAround(source: string, range: { start: number; end: number }, question?: string): WritingContext {
   const before = source.slice(0, range.start);
   const after = source.slice(range.end);
@@ -105,11 +87,6 @@ function failureMessage(result: Extract<WritingToolsResult, { ok: false }>): str
   return result.error || t('chat.rewrite.error.failed');
 }
 
-/**
- * The model the panel shows and a rewrite uses: the one picked in the panel, else main's answer
- * now — the last model used, or the chat model when none was — read afresh, since the chat model
- * can change between rewrites.
- */
 export async function ensureWritingModel(): Promise<string> {
   const store = useWritingToolsStore.getState();
   if (store.modelChosen && store.modelUrl) return store.modelUrl;
@@ -119,7 +96,6 @@ export async function ensureWritingModel(): Promise<string> {
   return useWritingToolsStore.getState().modelUrl || url;
 }
 
-/** Starts a rewrite, replacing any before it: one card, one request. */
 export async function startRewrite(args: {
   action: WritingAction;
   instruction?: string;
@@ -171,7 +147,6 @@ export async function startRewrite(args: {
   current.patchJob(id, { status: 'error', error: failureMessage(result) });
 }
 
-/** Follows the queue: "waiting behind another request" until this one's turn comes. */
 export function subscribeRewriteProgress(): () => void {
   return writingToolsApi.onProgress(({ id, phase }) => {
     const job = useWritingToolsStore.getState().job;
@@ -209,7 +184,6 @@ function putFailed(id: string, reason: 'unmapped' | 'changed' | 'partial' | 'fai
   useWritingToolsStore.getState().patchJob(id, { error: t(`chat.rewrite.put.${reason}`) });
 }
 
-/** Puts the result in place: into the saved answer (an edit, with undo) or into the editor's draft. */
 export async function putRewrite(mode: PutMode): Promise<void> {
   const job = useWritingToolsStore.getState().job;
   if (!job || job.status !== 'done' || !job.result) return;
@@ -234,7 +208,6 @@ export async function putRewrite(mode: PutMode): Promise<void> {
     putFailed(job.id, 'changed');
     return;
   }
-  // The card's button already says so; this covers a translation started after it was drawn.
   if (translateBusy(useTranslateStore.getState().jobs[turnKey(target.path, target.turnIndex)])) {
     const { t } = useI18nStore.getState();
     useWritingToolsStore.getState().patchJob(job.id, { error: t('chat.rewrite.blocked.translating') });

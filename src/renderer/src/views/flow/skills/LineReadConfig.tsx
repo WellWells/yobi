@@ -3,6 +3,7 @@ import { Group, SimpleGrid, Stack, Text } from '@mantine/core';
 import { AppTextInput } from '../../../components/AppTextInput';
 import { AppNumberInput } from '../../../components/AppNumberInput';
 import { LineChatPicker } from '../../../components/LineChatPicker';
+import { LineAccountSelect } from '../../../components/LineAccountSelect';
 import { SelectDropdown } from '../../../components/SelectDropdown';
 import { ToggleSwitch } from '../../../components/ToggleSwitch';
 import { lineReadApi } from '../../../api/electronApi';
@@ -13,23 +14,14 @@ import { fillTemplate } from '../../../../../shared/fillTemplate';
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
-/** A card at least this wide puts the keyword and the message limit side by side. */
 const SIDE_BY_SIDE_FROM = '640px';
 
-/**
- * A literal date is checked here so a typo is caught while editing; a {{variable}} can only be
- * judged at run time, where resolveLineRange() aborts the run rather than reading all of history.
- */
 function dateError(value: string, invalid: string): string | undefined {
   const trimmed = value.trim();
   if (!trimmed || trimmed.includes('{{')) return undefined;
   return DATE_ONLY.test(trimmed) ? undefined : invalid;
 }
 
-/**
- * What the run would refuse about a custom range, said on the field while editing: both ends
- * blank, or an end before the start. Same words as the run's errors (`resolveLineRange`).
- */
 export function customRangeErrors(
   since: string,
   until: string,
@@ -56,7 +48,14 @@ export const LineReadConfig: React.FC<SkillConfigProps> = ({ step, onChange, t, 
 
   return (
     <Stack gap="xs">
+      <LineAccountSelect
+        value={step.config.account ?? ''}
+        onChange={(account) => onChange({ ...step.config, account })}
+        label={t('flow.skill.line_read.account')}
+        hint={t('flow.skill.line_read.account.hint')}
+      />
       <LineChatPicker
+        account={step.config.account ?? ''}
         value={step.config.chat ?? ''}
         onChange={(chat) => onChange({ ...step.config, chat })}
         label={t('flow.skill.line_read.chat')}

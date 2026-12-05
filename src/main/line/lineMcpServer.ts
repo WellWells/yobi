@@ -1,9 +1,3 @@
-/**
- * In-process MCP server exposing the LINE reader as tools.
- *
- * Native-free: it imports only the LineServiceLike type and takes an injected service. The native
- * wiring that builds a real LineService lives in lineConnection.ts.
- */
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { createToolServer, ToolError, ToolResultWithNotes, type ToolServer } from '../mcp/inProcessServer';
 import { ALSO_NAMED } from '../mcp/schemaAliases';
@@ -11,13 +5,19 @@ import { isLineError } from './errors';
 import { REACTION_NAMES } from './lineMessageParts';
 import { argOf, boolArg, invalid, limitArg, stringArg } from './lineArgs';
 import type { LineServiceLike } from './lineService';
+import type { LineReader } from './reader';
+import { routeTool, type LineAccountsLike } from './lineAccountRouter';
+import { callLineAccountTool, LINE_ACCOUNT_TOOL_NAMES, LINE_ACCOUNT_TOOLS, type LineAccountToolHost } from './lineAccountTools';
 import { replyToArgument } from './lineSendReply';
+import { fieldsArg, fieldsParam, selectFields, selects } from './lineFields';
 import { callLineDownload, callLinePreview, LINE_MEDIA_TOOLS } from './lineMediaTools';
 import { shapeReadMessages, shapeUnreadChats } from './lineOutput';
 import { callLineReadTool, LINE_READ_TOOL_DEFS } from './lineReadTools';
 import { checkMaxThreads, readHistory, readUnreadChats, type OnlineDeps } from './lineReadTool';
 import { parseLineRange } from './lineTimeRange';
 import { LINE_TIMELINE_DOWNLOAD_TOOLS, LINE_TIMELINE_GET_TOOLS, LINE_TIMELINE_WRITE_TOOLS } from './lineTimelineToolDefs';
+import { callLinePollTool, LINE_POLL_TOOL_NAMES } from './linePolls';
+import { LINE_POLL_TOOLS } from './linePollToolDefs';
 import { callLineTimelineTool } from './lineTimelineTools';
 
 export const SERVER_NAME = 'LINE';
@@ -30,8 +30,6 @@ const IDS_READ = {
   description: 'Give every message its id and sender_id (by default ids only where another message replies to it, sender_id only where two senders share a name); needed for line_read_around, line_download or reply_to',
 };
 
-// The tools that only describe the data directory, listed last: a connector's summary names the
-// nouns of its first tools only, and these would spend that on "paths" and "storage".
 const STORAGE_TOOLS: Tool[] = [
   {
     name: 'line_locate_paths',
@@ -49,10 +47,18 @@ const STORAGE_TOOLS: Tool[] = [
   },
 ];
 
-// Notes and albums come right after the stats, so "notes" and "albums" are among those nouns.
 const STATS_AT = LINE_READ_TOOL_DEFS.findIndex((tool) => tool.name === 'line_get_stats') + 1;
 
-export const LINE_TOOLS: Tool[] = [
+const ACCOUNT = {
+  type: 'string',
+  description: 'The LINE account: its number, pc, id, email, label or name from line_accounts (default: the accounts line_switch_account chose, every account at first). With several accounts signed in, a change (not a dry_run) gives it exactly as line_accounts names it',
+};
+
+function withAccount(tools: Tool[]): Tool[] {
+  return tools.map((tool) => ({ ...tool, inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, account: ACCOUNT } } }));
+}
+
+export const LINE_TOOLS: Tool[] = withAccount([
   ...LINE_READ_TOOL_DEFS.slice(0, STATS_AT),
   ...LINE_TIMELINE_GET_TOOLS,
   ...LINE_READ_TOOL_DEFS.slice(STATS_AT),
@@ -61,7 +67,7 @@ export const LINE_TOOLS: Tool[] = [
     description:
       "Read one LINE chat's messages, oldest first: the newest ones by default, or a since/until range. " +
       "Without since/until: the newest limit messages (default 200). With since: the first N from since on; with only until: the last N up to until (default 500 with a range). Page older with until = the first sent_at, newer with since = the last sent_at (the boundary second repeats, so dedupe by id, or without ids: true by sent_at, sender and content); if a full page shares one sent_at, raise limit instead. This always returns a window, never the whole chat, so absence of something here is not evidence it was never said — use line_search_messages to look across all of history and all chats. Messages the user sent themselves carry from_me: true. Notes before the JSON say which chat a name resolved to, when the limit was reached and what this computer does not store. " +
-      "Open chats (m…) and threads (t…): LINE for PC never stores thread replies, and stores an open chat's messages only as far as it has synced, so this tool reads the rest from LINE's server (LINE must be running and signed in; it only reads, nothing changes on LINE). A thread: its first message and every reply. An open chat: its messages, including the ones this computer lacks, with the replies of its threads active in the span merged in by sent_at. A reply has thread_id; the message that starts a thread has thread_id and thread_replies. limit counts the open chat's own messages, not replies. At most max_threads threads are read (default 20), most recently active first, about one second per call to LINE's server: read only what the user needs. LINE's server keeps thread replies for only about 5 months, so a thread can have fewer replies than thread_replies (a note says so): tell the user rather than retrying. If LINE's server cannot be reached, it still returns what this computer stores and a note says what is missing; offline: true never contacts LINE's server. Messages read from LINE's server are not stored on this computer: line_search_messages and line_get_stats do not see them, and line_read_around cannot find their ids. Windows only.",
+      "Open chats (m…) and threads (t…): LINE for PC never stores thread replies, and stores an open chat's messages only as far as it has synced, so this tool reads the rest from LINE's server (LINE must be running and signed in; an account signed in from Yobi reads with its own sign-in, first its open chat's newest messages; it only reads, nothing changes on LINE). A thread: its first message and every reply. An open chat: its messages, including the ones this computer lacks, with the replies of its threads active in the span merged in by sent_at. A reply has thread_id; the message that starts a thread has thread_id and thread_replies. limit counts the open chat's own messages, not replies. At most max_threads threads are read (default 20), most recently active first, about one second per call to LINE's server: read only what the user needs. LINE's server keeps thread replies for only about 5 months, so a thread can have fewer replies than thread_replies (a note says so): tell the user rather than retrying. If LINE's server cannot be reached, it still returns what this computer stores and a note says what is missing; offline: true never contacts LINE's server. Messages read from LINE's server are not stored on this computer: line_search_messages and line_get_stats do not see them, and line_read_around cannot find their ids. Windows only.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -76,6 +82,7 @@ export const LINE_TOOLS: Tool[] = [
         max_threads: { type: 'number', description: 'Open chats: how many threads to read replies of (default 20, max 100)' },
         offline: OFFLINE,
         ids: IDS_READ,
+        fields: fieldsParam('line_get_history'),
       },
       required: ['chat_id'],
     },
@@ -102,17 +109,17 @@ export const LINE_TOOLS: Tool[] = [
     description:
       'Send a LINE text or files AS THE USER to a one-to-one chat or group: dry_run first, then the real send (the app asks the user). '
       + 'Steps: (1) call with dry_run: true; (2) call again with the same to, message, file and reply_to, without dry_run: the app shows the user the recipient, the text and the files and asks before anything is sent, so never ask the user to approve it yourself. '
-      + 'Prefer the chat_id for to; a name must match exactly one chat. Open chats and threads are refused (INVALID_ARGUMENT lists that chat as the candidate). '
+      + 'Prefer the chat_id for to; a name must match exactly one chat. An open chat (m…) gets text only, as LINE\'s apps send it there: not encrypted, and everyone in it sees it from the user\'s profile in that community (from is that member id); file, reply_to and mention are refused there. A thread is refused (INVALID_ARGUMENT lists that chat as the candidate). '
       + "reply_to sends it as LINE's Reply, quoting a message someone sent in the same chat: an id from line_search_messages or line_read_around, or from line_get_history / line_get_unread with ids: true. "
       + 'mention tags group members with a word written in the text: write @Name in message, and pass a member id, a member\'s exact name, or <word>=<id> when the word differs from the name here; mention_all with @All in the text tags everyone. Each person gets a notification, so tag only who the user asked for. '
-      + 'End-to-end encrypted. Text: at most 10000 characters; a leading BOM is removed, CRLF and CR become LF, trailing line breaks are trimmed; other control characters are refused. '
-      + "Files: up to 50 in file, each at most 1 GB (1 GB a day in all), each its own message, after the text when message is given too. JPEG and PNG go as photos (kind image), H.264 MP4 as videos (kind video), other videos as files (a note says why; as_file sends them all as files); a JPEG goes without its location (gps_removed). Only types LINE allows: an INVALID_ARGUMENT naming types such as .exe means put them in a ZIP file. LINE deletes a file from its server after 7 days (expires_at). A send that stops at a failed file still returns every file, with error and message at the top: files with status sent were delivered, never resend them; not_sent ones were not tried. "
+      + 'End-to-end encrypted (Letter Sealing). A chat without it, as many official accounts, gets text as LINE\'s apps send it there, not encrypted (e2ee_version 0, with a note); files cannot go there (E2EE_DISABLED). Text: at most 10000 characters; a leading BOM is removed, CRLF and CR become LF, trailing line breaks are trimmed; other control characters are refused. '
+      + "Files: up to 50 in file, each at most 1 GB (1 GB a day in all), each its own message, after the text when message is given too. JPEG, PNG and GIF go as photos (kind image; a GIF that moves plays in the chat), H.264 MP4 as videos (kind video), other videos as files (a note says why; as_file sends them all as files); a JPEG goes without its location (gps_removed). as_voice sends each file as a voice message instead (kind audio), which plays in the chat: it must be AAC sound in an MP4 (.m4a) file; anything else (MP3, WAV, a video ...) is INVALID_ARGUMENT and nothing is sent, so convert it first. Only types LINE allows: an INVALID_ARGUMENT naming types such as .exe means put them in a ZIP file. LINE deletes a file from its server after 7 days (expires_at). A send that stops at a failed file still returns every file, with error and message at the top: files with status sent were delivered, never resend them; uncertain (SEND_UNCERTAIN) may have been delivered, so check line_get_history before sending it again; not_sent ones were not tried. "
       + 'sent:true means LINE accepted it, even with verified:false: never resend. SEND_UNCERTAIN: check line_get_history before any retry. DUPLICATE_SEND: the same text or file went to this chat within 10 minutes; pass allow_duplicate only if the user really wants it sent again. '
       + 'Send at a human pace, never in bulk: LINE can restrict accounts that use unofficial clients. If the error says Windows blocked the connection, tell the user (the firewall must allow the program it names); do not retry. Windows only.',
     inputSchema: {
       type: 'object',
       properties: {
-        to: { type: 'string', description: 'Chat id (preferred) or exact name of a one-to-one chat or group' },
+        to: { type: 'string', description: 'Chat id (preferred) or exact name of a one-to-one chat, group or open chat (text only)' },
         message: { type: 'string', description: 'The text to send (UTF-8, at most 10000 characters); with file, sent first. Needed unless file is given' },
         file: {
           type: 'array',
@@ -120,6 +127,7 @@ export const LINE_TOOLS: Tool[] = [
           description: 'Optional: paths of files on this computer to send, in order (up to 50; in the workspace folder (Downloads/Yobi), Documents, Downloads, Desktop or chat-media)',
         },
         as_file: { type: 'boolean', description: 'Send photos and videos in file as files (default false)' },
+        as_voice: { type: 'boolean', description: 'Send each file in file as a voice message: AAC sound in an MP4 (.m4a) file (default false)' },
         reply_to: {
           type: 'string',
           description: "Optional: id (digits) of a message in the same chat to reply to, quoting it as LINE's Reply does; from line_search_messages, line_read_around, or line_get_history / line_get_unread with ids: true",
@@ -178,15 +186,12 @@ export const LINE_TOOLS: Tool[] = [
     },
   },
   ...LINE_TIMELINE_WRITE_TOOLS,
+  ...LINE_POLL_TOOLS,
   ...LINE_MEDIA_TOOLS,
   ...LINE_TIMELINE_DOWNLOAD_TOOLS,
   ...STORAGE_TOOLS,
-];
+]).concat(LINE_ACCOUNT_TOOLS);
 
-/**
- * A tool's JSON plus the notes line-cli prints on stderr (paging hints, resolved names, what LINE's
- * server could not give), each one line starting `note:` or `warning:`. No notes = the bare JSON.
- */
 export function withNotes(value: unknown, notes: readonly string[]): unknown {
   return notes.length > 0 ? new ToolResultWithNotes(value, notes) : value;
 }
@@ -196,12 +201,20 @@ function requireString(value: unknown, field: string): string {
   return value;
 }
 
-// LINE's server for the reads of open chats and threads; a cancelled call makes no further calls.
 function onlineDeps(service: LineServiceLike, signal?: AbortSignal): OnlineDeps {
   return { connect: service.connectSquare ? () => service.connectSquare!() : undefined, signal };
 }
 
+async function fetchOpenChatFirst(service: LineServiceLike, reader: LineReader, chat: string, offline: boolean): Promise<{ reader: LineReader; notes: string[] }> {
+  if (offline || !service.nativeLogin || !service.fetchOpenChat) return { reader, notes: [] };
+  const resolved = reader.resolveChatInfo(chat, false);
+  if (resolved.type !== 'open') return { reader, notes: [] };
+  const notes = await service.fetchOpenChat(resolved.chat_id);
+  return { reader: await service.getReader(), notes };
+}
+
 async function getHistory(service: LineServiceLike, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
+  const fields = fieldsArg('line_get_history', args.fields);
   const chat = stringArg(argOf(args, 'chat_id', 'chat'));
   if (!chat.trim()) throw invalid('line_get_history requires a chat_id or name');
   const limit = limitArg(args.limit);
@@ -209,10 +222,16 @@ async function getHistory(service: LineServiceLike, args: Record<string, unknown
   const offline = boolArg(args.offline, 'offline');
   const ids = boolArg(args.ids, 'ids');
   const { sinceTs, untilTs } = parseLineRange(stringArg(args.since), stringArg(args.until));
-  const reader = await service.getReader();
-  const stopped = (await service.stoppedNotes?.()) ?? [];
-  const out = await readHistory(reader, { chat, sinceSec: sinceTs, untilSec: untilTs, limit, offline, maxThreads }, onlineDeps(service, signal));
-  return withNotes(shapeReadMessages(out.value, ids), [...stopped, ...out.notes]);
+  const fetched = await fetchOpenChatFirst(service, await service.getReader(), chat, offline);
+  const reader = fetched.reader;
+  const stopped = [...((await service.stoppedNotes?.()) ?? []), ...fetched.notes];
+  const out = await readHistory(
+    reader,
+    { chat, sinceSec: sinceTs, untilSec: untilTs, limit, offline, maxThreads, savedHistory: service.nativeLogin === true, namedBoundary: fields !== null },
+    onlineDeps(service, signal),
+  );
+  const keep = { senderIds: selects(fields, 'sender_id'), messageIds: selects(fields, 'id') };
+  return withNotes(selectFields(shapeReadMessages(out.value, ids, keep), fields), [...stopped, ...out.notes]);
 }
 
 async function getUnread(service: LineServiceLike, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
@@ -229,13 +248,12 @@ async function getUnread(service: LineServiceLike, args: Record<string, unknown>
   const stopped = (await service.stoppedNotes?.()) ?? [];
   const out = await readUnreadChats(
     reader,
-    { limitChats, perChatLimit, includeOfficial, includeHidden, offline, lineStopped: stopped.length > 0 },
+    { limitChats, perChatLimit, includeOfficial, includeHidden, offline, lineStopped: stopped.length > 0, savedHistory: service.nativeLogin === true },
     onlineDeps(service, signal),
   );
   return withNotes(shapeUnreadChats(out.value, ids), [...stopped, ...out.notes]);
 }
 
-/** `file`: one path or a list (line-cli's repeated --file); an empty string is not a path given. */
 function fileArgs(value: unknown): string[] {
   if (value === undefined || value === null) return [];
   const list = Array.isArray(value) ? value : [value];
@@ -245,7 +263,6 @@ function fileArgs(value: unknown): string[] {
   }).filter((entry) => entry !== '');
 }
 
-// Send: text, or files (each its own message, after the text when there is one).
 async function callLineSend(service: LineServiceLike, args: Record<string, unknown>): Promise<unknown> {
   const notes: string[] = [];
   const notify = (note: string): number => notes.push(note);
@@ -255,6 +272,9 @@ async function callLineSend(service: LineServiceLike, args: Record<string, unkno
   if (!hasText && files.length === 0) throw invalid('line_send requires message or file');
   const asFile = boolArg(args.as_file, 'as_file');
   if (asFile && files.length === 0) throw invalid('as_file applies to file; give the files to send with file');
+  const asVoice = boolArg(args.as_voice, 'as_voice');
+  if (asVoice && files.length === 0) throw invalid('as_voice applies to file; give the recordings to send with file');
+  if (asVoice && asFile) throw invalid('give only one of as_file and as_voice');
   const replyTo = replyToArgument(args.reply_to);
   const mention = listArgument(args.mention);
   const mentionAll = boolArg(args.mention_all, 'mention_all');
@@ -270,22 +290,18 @@ async function callLineSend(service: LineServiceLike, args: Record<string, unkno
     notify,
   };
   if (files.length === 0) {
-    // An empty text is the send's own INVALID_ARGUMENT ("message text is empty"), as in line-cli.
     return withNotes(await service.send({ ...common, text: args.message as string, mention, mentionAll }), notes);
   }
   if (!service.sendFiles) throw invalid('sending files is not available here');
   const text = hasText && args.message !== '' ? (args.message as string) : undefined;
-  return withNotes(await service.sendFiles({ ...common, files, ...(text !== undefined ? { text } : {}), asFile }), notes);
+  return withNotes(await service.sendFiles({ ...common, files, ...(text !== undefined ? { text } : {}), asFile, asVoice }), notes);
 }
 
-// A list argument: one value is a list of one (models often send a bare string).
 function listArgument(value: unknown): string[] {
   if (value === undefined || value === null) return [];
   return (Array.isArray(value) ? value : [value]).map((entry) => (typeof entry === 'string' ? entry : ''));
 }
 
-// line_react and line_unsend name a message by a string id: an 18-digit number has already lost its
-// last digits to JSON, and could name another message.
 function messageIdArgument(value: unknown): string {
   if (typeof value === 'string' && value !== '') return value;
   throw invalid('id needs a LINE message id (digits), as a string');
@@ -317,6 +333,11 @@ async function dispatch(service: LineServiceLike, name: string, args: Record<str
     const answer = await timeline;
     return withNotes(answer.value, answer.notes);
   }
+  if (LINE_POLL_TOOL_NAMES.has(name)) {
+    if (!service.pollHost) throw invalid('polls are not available here');
+    const answer = await callLinePollTool(service.pollHost(), name, args);
+    return withNotes(answer.value, answer.notes);
+  }
   switch (name) {
     case 'line_locate_paths':
       return service.locate();
@@ -345,10 +366,6 @@ async function dispatch(service: LineServiceLike, name: string, args: Record<str
   }
 }
 
-// The shared server reports a thrown error's `name` as the body's `error`. LINE callers read a
-// LineError's code there (UNSUPPORTED_PLATFORM, DB_LOCKED…) and 'ERROR' for anything else, so the
-// throw is re-raised as a fresh error carrying that name and, like line-cli's
-// `{"error","message","candidates"}`, the candidates when there are any; a LineError is never mutated.
 function lineToolError(err: unknown): Error {
   const message = err instanceof Error ? err.message : String(err);
   if (!isLineError(err)) return new ToolError('ERROR', message);
@@ -356,13 +373,14 @@ function lineToolError(err: unknown): Error {
   return new ToolError(err.code, message, candidates.length > 0 ? { candidates } : {});
 }
 
-export function createLineMcpServer(service: LineServiceLike): ToolServer {
+export function createLineMcpServer(accounts: LineAccountsLike & LineAccountToolHost): ToolServer {
   return createToolServer({
     name: SERVER_NAME,
     tools: LINE_TOOLS,
     dispatch: async (name, args, signal) => {
       try {
-        return await dispatch(service, name, args, signal);
+        if (LINE_ACCOUNT_TOOL_NAMES.has(name)) return await callLineAccountTool(accounts, name, args);
+        return await routeTool(accounts, name, args, signal, dispatch);
       } catch (err) {
         throw lineToolError(err);
       }

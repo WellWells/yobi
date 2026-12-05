@@ -16,18 +16,13 @@ export interface UrlShortcutOutcome {
   answer: string;
   title?: string;
   providerUrl: string;
-  /** A bare Maps link's place photos, in the chat's media folder: shown before the answer. */
   leadPhotos?: string[];
 }
 
 export interface UrlShortcutOptions {
-  /** Also take a Maps link with a question around it; only for callers whose words cannot be a task. */
   mapQuestions?: boolean;
-  /** A bare Agoda hotel link is its reviews, as in the desktop chat; the agent's `agoda_reviews` takes one with a question. */
   hotelReviews?: boolean;
-  /** The "AI responses" settings, sent ahead of the prompt the way a chat send carries them. */
   instruction?: string;
-  /** A provider command names the target for this request. */
   preserveTarget?: boolean;
 }
 
@@ -72,7 +67,6 @@ export async function runUrlShortcut(
       {
         prompt: withInstruction(resolved.prompt, options.instruction),
         provider: providerUrl,
-        // The picture a picture link was: a file this send made, allowed as such.
         ...(picture ? { attachments: picture, __attachmentAllowlist: JSON.stringify([picture]) } : {}),
       },
       deps,

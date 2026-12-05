@@ -32,10 +32,6 @@ function getStore(): Store<AuthStoreShape> {
   return store;
 }
 
-/**
- * Records saved but still being encrypted. Reads return them at once, so the read-merge-write
- * callers (`{ ...getAuthRecord(id), tokens }`) never merge into the record before last.
- */
 const unsaved = new Map<string, McpAuthRecord>();
 
 export function getAuthRecord(serverId: string): McpAuthRecord | null {
@@ -52,7 +48,6 @@ export function getAuthRecord(serverId: string): McpAuthRecord | null {
 async function writeAuthRecord(serverId: string, record: McpAuthRecord): Promise<void> {
   try {
     const encrypted = await encryptSecret(serializeAuthRecord(record));
-    // A later save or a clear for this server owns the entry now.
     if (unsaved.get(serverId) !== record) return;
     getStore().set('records', { ...getStore().store.records, [serverId]: encrypted });
   } finally {
@@ -75,11 +70,6 @@ export function clearAuthRecord(serverId: string): void {
   getStore().set('records', records);
 }
 
-/**
- * Drops every stored authorization. Only a factory reset does this: the records live in their
- * own file, so clearing `config.mcpServers` leaves the OAuth tokens behind, orphaned by an id
- * nothing references — and re-adding a server under that id would silently reuse them.
- */
 export function clearAllAuthRecords(): void {
   unsaved.clear();
   for (const serverId of Object.keys(getStore().store.records)) {
@@ -88,15 +78,10 @@ export function clearAllAuthRecords(): void {
   getStore().set('records', {});
 }
 
-/**
- * Decrypts every stored record at startup purely to file failures. Without it a dead OAuth
- * token only surfaces mid-run, as a connection error that reads like the server's fault.
- */
 export function probeAuthRecords(): void {
   for (const serverId of Object.keys(getStore().store.records)) getAuthRecord(serverId);
 }
 
-/** What the file holds, for decrypting it ahead of the synchronous reads. */
 export function storedAuthRecords(): AuthStoreShape {
   return getStore().store;
 }
@@ -108,8 +93,6 @@ export async function reEncryptAuthRecords(): Promise<void> {
     const plaintext = decryptToken(encrypted, `mcp.authRecord (${serverId})`);
     next[serverId] = plaintext ? await encryptSecret(plaintext, { fresh: true }) : encrypted;
   }
-  // Read after the awaits: a record saved or cleared meanwhile keeps what was done to it, so only
-  // the ones still holding the value read above take the re-encrypted copy.
   const latest = { ...getStore().store.records };
   for (const [serverId, encrypted] of Object.entries(next)) {
     if (latest[serverId] === current[serverId]) latest[serverId] = encrypted;

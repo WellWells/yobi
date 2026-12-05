@@ -1,8 +1,3 @@
-/**
- * The rows of the Settings page the Yobi connector can read and change (`yobiSettings.ts`). Each
- * writer is the one the page's own IPC handler calls (`ipc/settingsApply.ts` and friends), never a
- * second copy. What is left out, and why, is `SETTINGS_NOT_HERE`.
- */
 import {
   AGENT_ASK_TTL_MAX_MINUTES, AGENT_ASK_TTL_MIN_MINUTES, BYOK_CONCURRENCY_MAX, BYOK_CONCURRENCY_MIN, DEFAULT_LINK_ANALYSIS,
   MAPS_PHOTO_COUNT_MAX, MAPS_PHOTO_STANDARD_SIDE, MAX_CAPTURE_MARGIN, MAX_CAPTURE_WIDTH, MAX_CARD_OPACITY, MIN_CARD_OPACITY,
@@ -36,7 +31,6 @@ import type { SettingSpec } from './yobiSettings';
 
 const CUSTOM_INSTRUCTIONS_MAX = 4_000;
 const NICKNAME_MAX = 60;
-/** The editor setting as the user sees it: '' is stored for "pick one by itself". */
 const EDITOR_AUTO = 'auto';
 
 function hotkeyRefusal(result: HotkeyBindResult): string | void {
@@ -97,7 +91,6 @@ function cardRow<K extends keyof typeof config.captureSettings>(key: K, id: stri
   };
 }
 
-/** One row per saved model key (byok:<id>): how many requests it sends at once. Never the key itself. */
 function keyConcurrencyRows(): SettingSpec[] {
   return config.byokInstances.map((key): SettingSpec => ({
     id: `models.requests_at_once.${key.id}`, section: 'models', kind: 'number',
@@ -112,7 +105,6 @@ function keyConcurrencyRows(): SettingSpec[] {
 }
 
 function connectorRows(): SettingSpec[] {
-  // Yobi Control itself is not a row: switching it off from here would cut the line it came in on.
   return BUILTIN_CONNECTORS.filter((builtin) => builtin.id !== 'builtin-yobi').map((builtin) => ({
     id: `connector.${builtin.id.replace(/^builtin-/, '')}`,
     section: 'connectors' as const,
@@ -166,11 +158,9 @@ function linkAnalysis(): LinkAnalysisPreferences {
   return { ...DEFAULT_LINK_ANALYSIS, ...config.linkAnalysis };
 }
 
-/** Built when asked: the languages, keys and sites on offer change while Yobi runs. */
 export async function buildSettingsCatalog(): Promise<SettingSpec[]> {
   const languages = await listLanguagePacks();
   return [
-    // AI models
     {
       id: 'models.hidden', section: 'models', kind: 'list', choices: hiddenChoices,
       about: 'Models hidden from the model pickers (providers, byok:<key id>, byokgroup:<group id>)',
@@ -190,7 +180,6 @@ export async function buildSettingsCatalog(): Promise<SettingSpec[]> {
       write: (on: boolean) => applyPlainFlag('providerFallback', on),
     },
     ...keyConcurrencyRows(),
-    // AI responses
     {
       id: 'answers.tone', section: 'answers', kind: 'choice', choices: () => ['default', 'professional', 'casual', 'direct'],
       about: 'Tone of the answers', read: () => config.promptPreferences.tone,
@@ -237,9 +226,7 @@ export async function buildSettingsCatalog(): Promise<SettingSpec[]> {
       about: 'Seconds to wait for an AI site\'s answer before giving up', read: () => Math.round(config.responseTimeout / 1000),
       write: (seconds: number) => (applyResponseTimeout(Math.round(seconds) * 1000) ? undefined : 'not a number of seconds'),
     },
-    // Connectors
     ...connectorRows(),
-    // Bots
     {
       id: 'bots.search_command', section: 'bots', kind: 'boolean',
       about: 'The bots\' built-in web search command is on', read: () => config.builtinCommands.search.enabled,
@@ -268,7 +255,6 @@ export async function buildSettingsCatalog(): Promise<SettingSpec[]> {
       about: 'Minutes a bot waits for the user\'s reply after the AI asks a question', read: () => config.builtinCommands.askTtlMinutes,
       write: async (minutes: number) => { await applyBuiltinCommands({ ...config.builtinCommands, askTtlMinutes: minutes }); },
     },
-    // General
     {
       id: 'general.language', section: 'general', kind: 'choice', choices: () => languages,
       about: 'Yobi\'s interface language', read: () => config.locale,
@@ -291,7 +277,6 @@ export async function buildSettingsCatalog(): Promise<SettingSpec[]> {
       read: () => config.externalEditor || EDITOR_AUTO,
       write: (choice: string) => { applyEditorSettings({ choice: choice === EDITOR_AUTO ? '' : choice }); },
     },
-    // Appearance
     {
       id: 'appearance.theme', section: 'appearance', kind: 'choice', choices: () => ['auto', ...Object.keys(THEME_DEFS)],
       about: 'Colour theme (auto follows the system)', read: () => config.theme,
@@ -332,7 +317,6 @@ export async function buildSettingsCatalog(): Promise<SettingSpec[]> {
       about: 'The recap icon at the bottom of a conversation', read: () => config.showRecap,
       write: (on: boolean) => applyPlainFlag('showRecap', on),
     },
-    // Notifications
     {
       id: 'notify.all', section: 'notifications', kind: 'boolean',
       about: 'Desktop notifications at all (the switch above the ones below)', read: () => config.notifyOnComplete,
@@ -343,7 +327,6 @@ export async function buildSettingsCatalog(): Promise<SettingSpec[]> {
     notifyRow('flowSuccess', 'notify.flow_success', 'Notify when a flow run succeeds'),
     notifyRow('flowFailure', 'notify.flow_failure', 'Notify when a flow run fails'),
     notifyRow('botRequests', 'notify.bot_requests', 'Notify when someone asks to use a bot or a bot is added to a group'),
-    // Links and downloads
     ...linkRows(),
     {
       id: 'links.downloads_keep', section: 'links', kind: 'choice', choices: () => DOWNLOADS_KEEP_CHOICES,
@@ -356,7 +339,6 @@ export async function buildSettingsCatalog(): Promise<SettingSpec[]> {
       read: () => normalizeBotDownloadCap(config.botDownloadCap),
       write: (cap: string) => { setBotDownloadCap(cap); },
     },
-    // Export
     {
       id: 'export.quick_format', section: 'export', kind: 'choice', choices: () => ['png', 'webp', 'pdf', 'text'],
       about: 'Default format of the quick export panel (text = share link)', read: () => config.quickExport.format,
@@ -396,7 +378,6 @@ export async function buildSettingsCatalog(): Promise<SettingSpec[]> {
       about: 'A share link is deleted once opened', read: () => config.share.burnAfterReading,
       write: (on: boolean) => { applyShareSettings({ burnAfterReading: on }); },
     },
-    // Keyboard shortcuts
     {
       id: 'shortcuts.ask_hotkey', section: 'shortcuts', kind: 'text', maxLength: 60,
       about: 'Global hotkey that sends the selected text to the AI (Electron accelerator such as Alt+Space; "" = none)',
@@ -412,7 +393,6 @@ export async function buildSettingsCatalog(): Promise<SettingSpec[]> {
       about: 'Global hotkey that opens the quick export panel ("" = none)',
       read: () => config.quickExport.hotkey, write: (hotkey: string) => hotkeyRefusal(applyQuickExport({ ...config.quickExport, hotkey: hotkey.trim() })),
     },
-    // Statistics
     {
       id: 'statistics.enabled', section: 'statistics', kind: 'boolean',
       about: 'Yobi counts requests, tokens and flow runs for the statistics page', read: () => config.metricsEnabled,

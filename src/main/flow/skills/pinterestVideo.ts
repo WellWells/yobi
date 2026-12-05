@@ -7,14 +7,7 @@ import { siteLabel } from '../../../shared/linkSites/rows';
 import type { PinVideo } from './pinterestMedia';
 import type { XVideoVariant } from './xPosts';
 
-/*
- * Where a newer pin's video can be had: the pin names only its playlist, but the same video lies
- * beside it as one mp4 (H.264 and AAC), under one of three folders by when it was uploaded. A file
- * needs no FFmpeg and LINE takes its address; the playlist is put together when none answers.
- */
-
 const VIDEO_HOST = 'v1.pinimg.com';
-/** `/videos/iht/hls/[v2/]ab/cd/ef/<signature>.m3u8` */
 const PLAYLIST_PATH = /^\/videos\/[a-z]+\/hls\/(v\d+\/)?((?:[0-9a-f]{2}\/){3}[0-9a-f]{32})\.m3u8$/;
 
 function fileAddresses(playlist: string): string[] {
@@ -32,7 +25,6 @@ async function fileVersion(video: PinVideo, request: StreamRequestOptions): Prom
   return [];
 }
 
-/** The playlist's best H.264 version, with its sound; none when it has neither. */
 export async function streamVersion(video: PinVideo, request: StreamRequestOptions): Promise<XVideoVariant[]> {
   const { master } = await readHlsPlaylist(video.playlist, request);
   const best = (master?.variants ?? []).filter((v) => isH264(v.codecs)).sort((a, b) => b.bandwidth - a.bandwidth)[0];
@@ -55,7 +47,6 @@ export function pinVideoRequest(signal: AbortSignal | undefined): StreamRequestO
   return { isAllowedHost: hostAllowlist([VIDEO_HOST]), ...(signal ? { signal } : {}) };
 }
 
-/** Fills in the video's file, else its streams; none when neither can be had. A Stop ends the read. */
 export async function findPinVideo(video: PinVideo, signal: AbortSignal | undefined): Promise<void> {
   const request = pinVideoRequest(signal);
   for (const source of [fileVersion, streamVersion]) {

@@ -83,6 +83,7 @@ const DefinitionRow: React.FC<DefinitionRowProps> = ({
           value={variable.key}
           onChange={(e) => onPatch({ key: e.currentTarget.value.trim() })}
           error={keyError}
+          data-find-skip=""
           size="xs"
           tone="body"
           mono
@@ -111,6 +112,7 @@ const DefinitionRow: React.FC<DefinitionRowProps> = ({
           label={t('flow.variables.label')}
           value={variable.label}
           onChange={(e) => onPatch({ label: e.currentTarget.value })}
+          data-find-skip=""
           size="xs"
           style={{ flex: 1 }}
         />
@@ -119,6 +121,7 @@ const DefinitionRow: React.FC<DefinitionRowProps> = ({
           placeholder={t('flow.variables.question.placeholder')}
           value={variable.question ?? ''}
           onChange={(e) => onPatch({ question: e.currentTarget.value })}
+          data-find-skip=""
           size="xs"
           style={{ flex: 1 }}
         />
@@ -129,6 +132,7 @@ const DefinitionRow: React.FC<DefinitionRowProps> = ({
         placeholder={t('flow.variables.hint.placeholder')}
         value={variable.hint ?? ''}
         onChange={(e) => onPatch({ hint: e.currentTarget.value })}
+        data-find-skip=""
         size="xs"
       />
 
@@ -151,6 +155,7 @@ const DefinitionRow: React.FC<DefinitionRowProps> = ({
               })
               .filter((o) => o.value),
           })}
+          data-find-skip=""
           size="xs"
           tone="body"
           mono
@@ -159,7 +164,7 @@ const DefinitionRow: React.FC<DefinitionRowProps> = ({
 
       <Divider my={2} />
 
-      {/* No `steps`: the value list stays mounted under its Collapse and already previews the feed. */}
+      {}
       <VariableField variable={variable} onChange={(value) => onPatch({ value })} t={t} />
 
       <Group justify="space-between" align="center">
@@ -254,7 +259,7 @@ export const FlowVariablesPanel: React.FC<FlowVariablesPanelProps> = ({ flow, t,
                 {editing ? t('flow.variables.doneEditing') : t('flow.variables.edit')}
               </Button>
             )}
-            {/* With no settings yet the card is this one row; what a setting is waits in the tooltip. */}
+            {}
             <Tooltip label={t('flow.variables.empty')} multiline maw={300} position="bottom-end" disabled={variables.length > 0}>
               <Button variant="default" size="xs" leftSection={<Plus size={14} />} onClick={handleAdd}>
                 {t('flow.variables.add')}

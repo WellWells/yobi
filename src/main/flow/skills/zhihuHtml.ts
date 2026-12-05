@@ -1,19 +1,10 @@
 import { load } from 'cheerio';
 import { str } from './jsonPick';
 
-/*
- * The HTML of a Zhihu answer, article, pin or comment as plain text and the pictures in it. A
- * picture comes twice in an answer (once inside `noscript`, once lazy) and once in an article; a
- * formula is a picture whose `alt` is its TeX; outside links go through `link.zhihu.com`.
- */
-
-/** A picture as the page names it, whatever size that is (`zhihuPhoto` makes the sizes of it). */
 export interface ZhihuImage {
   url: string;
-  /** The original's size; 0 where the page names none. */
   width: number;
   height: number;
-  /** What makes two addresses the same picture. */
   key: string;
 }
 
@@ -22,12 +13,10 @@ export interface ZhihuHtml {
   images: ZhihuImage[];
 }
 
-/** Where Zhihu's pictures live. */
 export function isZhihuImageHost(host: string): boolean {
   return /(?:^|\.)zhimg\.com$/i.test(host);
 }
 
-/** An https address on a host `allowed` takes (an old `http:` one becomes https); "" for anything else. */
 export function httpsUrlOn(value: unknown, allowed: (host: string) => boolean): string {
   const raw = str(value).trim().replace(/^\/\//, 'https://').replace(/^http:\/\//i, 'https://');
   try {
@@ -43,18 +32,12 @@ export function zhihuImageUrl(value: unknown): string {
   return httpsUrlOn(value, isZhihuImageHost);
 }
 
-/** The picture an address names, whatever its size, host and signature. */
 export function imageKey(url: string): string {
   return /v2-[0-9a-f]{32}/.exec(url)?.[0] ?? url.split('?')[0];
 }
 
 const SIZED_PATH = /(\/v2-[0-9a-f]{32})(?:_[0-9a-z]+)?(\.\w+)$/;
 
-/**
- * A picture's address at another size: the part after its hash names one (`_720w`, `_1440w`, `_r`
- * the original; never scaled up), and `.jpg` for a GIF is its still. "" when the address names its
- * picture otherwise.
- */
 export function sizedZhihuImage(url: string, size: '720w' | '1440w' | 'r', still = false): string {
   const [address, query] = url.split('?');
   if (!SIZED_PATH.test(address)) return '';
@@ -66,7 +49,6 @@ export function isGifAddress(url: string): boolean {
   return /\.gif$/i.test(url.split('?')[0]);
 }
 
-/** A link's own web address: what `link.zhihu.com/?target=` wraps; "" for anything but http(s). */
 export function unwrapZhihuLink(href: string): string {
   const raw = href.trim().replace(/^\/\//, 'https://');
   try {
@@ -87,7 +69,6 @@ interface HtmlNode {
   children?: HtmlNode[];
 }
 
-/** Links Zhihu adds to the words themselves: a mentioned person, a topic, a search for the word. */
 function isWordLink(href: string): boolean {
   try {
     const url = new URL(href);
@@ -99,7 +80,6 @@ function isWordLink(href: string): boolean {
   }
 }
 
-/** Whether a link's words are only its address, whole or cut short by the page. */
 function isAddress(words: string, href: string): boolean {
   const bare = (value: string): string => value.replace(/^https?:\/\//i, '').replace(/[/…]+$/, '');
   const shown = bare(words);
@@ -119,12 +99,10 @@ const num = (value: string | undefined): number => {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
 };
 
-/** The picture an `<img>` of a body is; null for a formula and for anything not Zhihu's. */
 function imageOf(attribs: Record<string, string>): ZhihuImage | null {
   if (attribs.eeimg !== undefined) return null;
   const shown = zhihuImageUrl(attribs['data-actualsrc']) || zhihuImageUrl(attribs.src);
   const original = zhihuImageUrl(attribs['data-original']);
-  // An article's GIF plays only in the copy the page shows: its "original" is a still.
   const url = isGifAddress(shown) ? shown : original || shown;
   if (!url) return null;
   return {
@@ -158,7 +136,6 @@ class Reader {
     }
     if (classes.includes('comment_sticker')) return this.words(node, inPre);
     const href = unwrapZhihuLink(attribs.href ?? '');
-    // Its inside is a title, a caption and the address again.
     if (classes.includes('video-box')) return href ? `\n\n${href}\n\n` : '';
     const words = this.words(node, inPre).trim();
     if (!href || classes.includes('member_mention') || isWordLink(href)) return words;
@@ -206,9 +183,7 @@ function tidy(text: string): string {
   return text.split(ZERO_WIDTH).join('').replace(/[\t\xa0 ]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim();
 }
 
-/** The text a piece of Zhihu's HTML shows, and its pictures, each once, in order. */
 export function readZhihuHtml(html: string): ZhihuHtml {
-  // Out of `noscript`, so the copy it holds is read like the other one.
   const $ = load(html.replace(/<\/?noscript[^>]*>/gi, ''), null, false);
   const reader = new Reader();
   const root = $.root()[0] as unknown as HtmlNode;

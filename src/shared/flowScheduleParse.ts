@@ -62,7 +62,6 @@ function parseCronWeekdays(field: string): number[] | null {
   return sorted.length > 0 ? sorted : null;
 }
 
-/** Day-of-month list, where `L` is the month-end sentinel. Rejects `L-n`, which the editor cannot show. */
 function parseCronMonthDays(field: string): number[] | null {
   const days = new Set<number>();
   for (const raw of field.split(',')) {

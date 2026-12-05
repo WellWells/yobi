@@ -30,9 +30,6 @@ export function buildInputStyles({
   resize = 'none',
 }: BuildInputStylesOptions = {}) {
   return {
-    // The border colour is a variable on the wrapper, never `borderColor` on the input: an inline
-    // colour outranks Mantine's :focus rule, and focused fields then look exactly like idle ones.
-    // The default comes from globals.css (`--border-control`, `--focus-ring`).
     wrapper: (tone === 'accent' || tone === 'recording'
       ? { '--input-bd': 'var(--mantine-color-accent)' }
       : {}) as CSSProperties,
@@ -66,10 +63,6 @@ export function buildInputStyles({
 
 type InputStyleSlots = Record<string, CSSProperties>;
 
-/**
- * Merges the shared input styling with the caller's `styles`, slot by slot, so an override adds to
- * the shared styles instead of replacing them. Object form only, like `SelectDropdown`.
- */
 export function mergeInputStyles(base: InputStyleSlots, override: unknown): InputStyleSlots {
   const merged: InputStyleSlots = { ...base };
   if (!override || typeof override !== 'object') return merged;

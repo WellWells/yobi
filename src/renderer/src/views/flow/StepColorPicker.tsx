@@ -12,7 +12,6 @@ interface StepColorPickerProps {
   t: (key: string) => string;
 }
 
-/** A long flow mounts a popover only after this card's palette has been opened. */
 export function StepColorPicker({ color: value, onChange, t }: StepColorPickerProps) {
   const [armed, setArmed] = useState(false);
   const [opened, setOpened] = useState(false);

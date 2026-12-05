@@ -15,9 +15,7 @@ export interface PlaceData {
   placeUrl: string;
   reviews: MapReview[];
   stats: PlaceStats | null;
-  /** The place's own photos, addresses without a size suffix (`placePhotoUrl` picks one). */
   photos: string[];
-  /** Address, phone, website and opening hours from the place page; null or absent when unread. */
   facts?: PlaceFacts | null;
   fetchedAt: number;
 }
@@ -94,7 +92,6 @@ async function fetchPlace(ref: PlaceRef, key: string, opts: LoadPlaceOptions): P
   return data;
 }
 
-/** The review sample and overall stats of the place behind `url`, from memory when still fresh. */
 export async function loadPlaceData(url: string, opts: LoadPlaceOptions): Promise<PlaceData> {
   const aliasKey = `${url.trim()}|${opts.hl}`;
   const aliased = aliases.get(aliasKey);

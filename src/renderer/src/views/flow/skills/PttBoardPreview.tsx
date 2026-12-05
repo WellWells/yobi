@@ -34,11 +34,6 @@ const OpenOnPtt: React.FC<{ url: string; t: (key: string) => string }> = ({ url,
   </Anchor>
 );
 
-/**
- * The newest articles the step's fields match, read in main through the step's own read. Every
- * edit drops what was shown; the read waits for typing to pause and a newer one stops it.
- * `query` is null while a field is incomplete or holds a variable.
- */
 export const PttBoardPreview: React.FC<{ query: PttBoardPreviewQuery | null; t: (key: string) => string }> = ({ query, t }) => {
   const slot = useId();
   const locale = useI18nStore((s) => s.locale);
@@ -72,7 +67,6 @@ export const PttBoardPreview: React.FC<{ query: PttBoardPreviewQuery | null; t: 
       clearTimeout(timer);
       if (sent) void pttBoardApi.cancelPreview(slot);
     };
-    // `t` is left out on purpose: a language switch must not re-read the board.
   }, [ready, board, keyword, scoreMode, score, slot]);
 
   if (!shown) return null;

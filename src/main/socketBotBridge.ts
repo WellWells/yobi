@@ -1,8 +1,3 @@
-/**
- * What the settings page, the IPC handlers, the flow engine and the running bots share about the
- * socket platforms (Discord, Slack): the last runtime snapshot, the pairing, and the account
- * changes the settings page makes. One module for both platforms; everything takes the platform.
- */
 import { IPC, SOCKET_BOT_PLATFORMS, SOCKET_BOT_SECRET_FIELDS } from '../shared/types';
 import type { SocketBotPlatform, SocketBotRuntimeSnapshot, SocketBotSettingsSnapshot } from '../shared/types';
 import { config, saveConfig } from './config';
@@ -52,7 +47,6 @@ export function getSocketBotRuntimeSnapshot(platform: SocketBotPlatform): Socket
   return snapshots.get(platform) ?? idleSnapshot(platform);
 }
 
-/** The settings page refetches its snapshot of this platform on this broadcast. */
 export function announceSocketBotRuntime(platform: SocketBotPlatform): void {
   sendToRenderer(IPC.SOCKET_BOT_RUNTIME, getSocketBotRuntimeSnapshot(platform));
 }
@@ -66,12 +60,10 @@ export function consumeSocketBotPairingCode(platform: SocketBotPlatform, code: s
   return bridgeOf(platform).consumePairingCode(code, user);
 }
 
-/** Pairs without a code, as `/pair <code>` would; false = already paired, nothing changed. */
 export function pairSocketBotUserWithoutCode(platform: SocketBotPlatform, user: BotPairingUserProfile): boolean {
   return bridgeOf(platform).pairWithoutCode(user);
 }
 
-/** Unpairs one account with its grants. */
 export function unpairSocketBotAccount(platform: SocketBotPlatform, userId: string): boolean {
   const id = String(userId ?? '').trim();
   if (!id) return false;
@@ -97,7 +89,6 @@ export function revokeSocketBotPairingCode(platform: SocketBotPlatform, code: st
   announceSocketBotRuntime(platform);
 }
 
-/** A secret field's value, by name (`SOCKET_BOT_SECRET_FIELDS`). */
 export function socketBotSecret(platform: SocketBotPlatform, field: string): string {
   const value = (config[platform] as unknown as Record<string, unknown>)[field];
   return typeof value === 'string' ? value : '';

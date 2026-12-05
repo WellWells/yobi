@@ -7,7 +7,6 @@ import { FlowEditRows } from './FlowEditRows';
 import { useI18nStore } from '../store/i18nStore';
 import { AppButton } from './AppButton';
 
-/** A one-time flow's local `YYYY-MM-DDTHH:mm`, in the interface's language with its weekday. */
 function formatRunAt(runAt: string, locale: string): string {
   const date = new Date(runAt);
   if (Number.isNaN(date.getTime())) return runAt;
@@ -20,11 +19,6 @@ function rowValue(row: AgentConfirmRow, t: (key: string) => string): string {
   return row.valueKey ? fillTemplate(t(row.valueKey), row.vars ?? {}) : row.value;
 }
 
-/**
- * The facts behind an action, each on its own line: a connector's JSON stays one click away, a
- * shell command stays in full below them. Labels are `agent.mcp.confirm.row.*` or, for a command,
- * `agent.shell.confirm.row.*`.
- */
 function ConfirmRows({ rows, shell, t }: { rows: AgentConfirmRow[]; shell: boolean; t: (key: string) => string }) {
   return (
     <Stack gap={8}>
@@ -42,14 +36,12 @@ function ConfirmRows({ rows, shell, t }: { rows: AgentConfirmRow[]; shell: boole
   );
 }
 
-/** Shell is dangerous by construction; a flow only when one of its steps is, a connector when main says so. */
 export function isDangerousConfirm(request: AgentConfirmPayload): boolean {
   if (request.kind === 'shell') return true;
   if (request.kind === 'flow') return request.sensitiveTypes.length > 0;
   return request.danger === true;
 }
 
-/** The request's title and icon, the same in the modal's title bar and at the top of the card in the chat. */
 export function confirmHeading(request: AgentConfirmPayload): { titleKey: string; icon: React.ReactNode } {
   const titleKey = request.kind === 'flow'
     ? (request.edit ? 'agent.flow.edit.title' : 'agent.flow.confirm.title')
@@ -67,11 +59,6 @@ interface AgentConfirmContentProps {
   onRespond: (choice: AgentConfirmChoice) => void;
 }
 
-/**
- * Everything the user reads and answers, wherever it is shown (the modal, or the card inside the
- * run's turn). Callers key it by the request's id, so a request swapped in starts with its details
- * folded and cannot inherit a click travelling toward the previous one.
- */
 export function AgentConfirmContent({ request: current, onRespond: respond }: AgentConfirmContentProps) {
   const t = useI18nStore((s) => s.t);
   const locale = useI18nStore((s) => s.locale);
@@ -80,19 +67,14 @@ export function AgentConfirmContent({ request: current, onRespond: respond }: Ag
   const isFlow = current.kind === 'flow';
   const flowEdit = current.kind === 'flow' ? current.edit : undefined;
   const isShell = current.kind === 'shell';
-  // Shell is dangerous by construction — there is no "safe" arbitrary command — where a flow is
-  // only dangerous when one of its steps is.
   const isMcp = current.kind === 'mcp';
   const rows = current.kind === 'mcp' || current.kind === 'shell' ? current.rows ?? [] : [];
   const summary = current.kind === 'mcp' || current.kind === 'shell' ? current.summary ?? '' : '';
   const dangerous = isDangerousConfirm(current);
-  // A command offers it only for the programs and actions main could vouch for.
   const alwaysFor = current.kind === 'shell' ? current.alwaysFor ?? [] : [];
-  // A payload without the flag allows it; only an explicit false hides the button.
   const allowAlways = (isMcp && current.allowAlways !== false) || alwaysFor.length > 0;
   const flowMessageKey = flowEdit ? 'agent.flow.edit.message' : 'agent.flow.confirm.message';
   const flowSaveKey = flowEdit ? 'agent.flow.edit.save' : 'agent.flow.confirm.save';
-  // A one-time flow is switched on by this approval — unless a step acts on the computer.
   const runAt = current.kind === 'flow' && !flowEdit ? current.runAt : undefined;
   const flowNewDetail = runAt && current.kind === 'flow' && current.sensitiveTypes.length === 0
     ? 'agent.flow.confirm.detailOnce'
@@ -157,7 +139,6 @@ export function AgentConfirmContent({ request: current, onRespond: respond }: Ag
           </ScrollArea.Autosize>
         </Stack>
       ) : (rows.length > 0 || summary) && !isShell ? (
-        // Something readable is above, so the arguments fold away behind "Details".
         <Stack gap={10}>
           {rows.length > 0 && <ConfirmRows rows={rows} shell={false} t={t} />}
           <AppButton
@@ -179,13 +160,12 @@ export function AgentConfirmContent({ request: current, onRespond: respond }: Ag
         </Stack>
       ) : (
         <Stack gap={6}>
-          {/* Above the command, never instead of it: what is shown is what runs. */}
+          {}
           {isShell && rows.length > 0 && <ConfirmRows rows={rows} shell t={t} />}
           <ScrollArea.Autosize mah={220}>
             <Code
               block
               fz="var(--font-size-xs)"
-              // Wrap rather than scroll, so the tail of a long command is never hidden.
               style={{ background: 'var(--bg-tertiary)', whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}
             >
               {isShell ? current.command : current.argsPreview}
@@ -224,7 +204,7 @@ export function AgentConfirmContent({ request: current, onRespond: respond }: Ag
         <AppButton variant="default" onClick={() => respond('deny')}>
           {t(denyKey)}
         </AppButton>
-        {/* A command's "always" covers only its own programs and actions — see confirmShell. */}
+        {}
         {allowAlways && (
           <AppButton variant="subtle" onClick={() => respond('approveAlways')}>
             {isShell ? t('agent.shell.confirm.always') : t('agent.mcp.confirm.always')}

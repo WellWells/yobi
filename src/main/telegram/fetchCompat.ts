@@ -23,11 +23,9 @@ export function telegramFetchCompat(
   if (source.aborted) relayAbort();
   else source.addEventListener?.('abort', relayAbort);
 
-  const result = fetch(input, { ...patchedInit, signal: controller.signal });
-  result.finally(() => {
+  return fetch(input, { ...patchedInit, signal: controller.signal }).finally(() => {
     source.removeEventListener?.('abort', relayAbort);
   });
-  return result;
 }
 
 function isNativeAbortSignal(value: unknown): value is AbortSignal {

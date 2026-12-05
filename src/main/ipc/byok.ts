@@ -40,12 +40,6 @@ function buildByokSnapshot(): ByokSettingsSnapshot {
   };
 }
 
-/**
- * Sets how many requests a saved key sends at once (`ByokInstance.concurrency`) and saves the key
- * list: stored only when it differs from the preset's default, absent keeps what is saved. The key
- * form's save and the Yobi connector both come here; the next request on that key uses it
- * (`byokKeySlot`). False when no saved key has that id.
- */
 export function applyByokConcurrency(id: string, raw: unknown): boolean {
   const instance = config.byokInstances.find((entry) => entry.id === id);
   if (!instance) return false;
@@ -155,7 +149,6 @@ export function registerByokHandlers(ctx: IpcContext): void {
       savedId = instance.id;
     }
 
-    // Saves the whole key list, the fields above included.
     applyByokConcurrency(savedId, req?.concurrency);
     sendLog(`🔑 BYOK instance ${existing ? 'updated' : 'added'}: ${name}`);
     refreshTelegramMenu();

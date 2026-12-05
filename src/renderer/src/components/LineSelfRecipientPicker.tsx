@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Group, Stack, Text } from '@mantine/core';
 import { RefreshCw, Settings } from 'lucide-react';
 import { AppButton } from './AppButton';
@@ -24,15 +24,12 @@ export interface LineSelfRecipientPickerProps {
   offerStepChoices?: boolean;
   variables?: readonly FlowVariable[];
   onBeforeNavigate?: () => void;
+  account?: string;
+  ownChatsOnly?: boolean;
 }
 
-/**
- * Recipients of a LINE PC bot step: the user themself, any group or friend LINE PC has on this
- * computer, and everyone who asked Yobi. Searchable, since one account can have hundreds of chats.
- * There is no text field: every value the step holds is a named choice (see `withOtherRecipients`).
- */
 export const LineSelfRecipientPicker: React.FC<LineSelfRecipientPickerProps> = ({
-  value, onChange, label, hint, blankHint, error, offerStepChoices, variables, onBeforeNavigate,
+  value, onChange, label, hint, blankHint, error, offerStepChoices, variables, onBeforeNavigate, account = '', ownChatsOnly = false,
 }) => {
   const t = useI18nStore((s) => s.t);
   const openSettingsCategory = useAppStore((s) => s.openSettingsCategory);
@@ -40,11 +37,15 @@ export const LineSelfRecipientPicker: React.FC<LineSelfRecipientPickerProps> = (
   const [result, setResult] = useState<LineSelfTargetListResult | null>(null);
   const [paired, setPaired] = useState<LinePairedUser[]>([]);
 
+  const latest = useRef(0);
   const load = useCallback(() => {
     setResult(null);
-    void lineApi.listSelfTargets().then(setResult);
-    void socketBotApi.getSettings('lineSelf').then((s) => setPaired(s?.pairing.pairedUsers ?? []));
-  }, []);
+    const asked = ++latest.current;
+    void lineApi.listSelfTargets(account.trim() || undefined).then((next) => {
+      if (asked === latest.current) setResult(next);
+    });
+    if (!ownChatsOnly) void socketBotApi.getSettings('lineSelf').then((s) => setPaired(s?.pairing.pairedUsers ?? []));
+  }, [account, ownChatsOnly]);
 
   useEffect(() => {
     if (currentView !== 'flow') return;
@@ -53,13 +54,17 @@ export const LineSelfRecipientPicker: React.FC<LineSelfRecipientPickerProps> = (
 
   const loading = result === null;
   const tokens = useMemo(() => recipientTokens(value), [value]);
-  const base = useMemo(() => lineSelfRecipientOptions(result?.ok ? result : null, paired, t), [result, paired, t]);
+  const base = useMemo(
+    () => lineSelfRecipientOptions(result?.ok ? result : null, ownChatsOnly ? [] : paired, t, { self: !ownChatsOnly }),
+    [result, paired, t, ownChatsOnly],
+  );
   const ctx = useMemo(
-    () => ({ platform: 'lineSelf' as const, t, offerStepChoices, variables, loading }),
-    [t, offerStepChoices, variables, loading],
+    () => (ownChatsOnly
+      ? { platform: 'lineSelf' as const, t, loading }
+      : { platform: 'lineSelf' as const, t, offerStepChoices, variables, loading }),
+    [t, offerStepChoices, variables, loading, ownChatsOnly],
   );
   const options = useMemo(() => withOtherRecipients(base, tokens, ctx), [base, tokens, ctx]);
-  // A list that failed to load has not said a saved chat is missing.
   const unlisted = useMemo(() => (result?.ok ? unlistedRecipientCount(base, tokens, ctx) : 0), [result, base, tokens, ctx]);
 
   const goToConnectors = (): void => {
@@ -74,7 +79,7 @@ export const LineSelfRecipientPicker: React.FC<LineSelfRecipientPickerProps> = (
     <Stack gap={4}>
       <MultiSelectDropdown
         {...nameProps(label, t('flow.recipient.lineSelf.pick'))}
-        options={withTypedRecipient(options, search, t)}
+        options={ownChatsOnly ? options : withTypedRecipient(options, search, t)}
         value={tokens}
         onChange={(next) => onChange(next.join(','))}
         searchable

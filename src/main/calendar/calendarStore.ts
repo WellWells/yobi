@@ -9,13 +9,6 @@ import {
 import { CALENDAR_NAME_MAX, calendarNameKey, normalizeCalendarUrl } from '../../shared/calendars';
 import type { CalendarSaveRequest, CalendarSaveResult, CalendarSummary } from '../../shared/calendars';
 
-/**
- * Calendar subscriptions, in their own file next to config.json (like the data-source keys and
- * MCP tokens): the .ics address is encrypted with the OS key, the name and id are not. Flows
- * hold only the id or the name, so an exported or shared flow carries no address. The calendars
- * of CalDAV accounts (`calDavStore.ts`) share the file and join the list every reader sees.
- */
-
 function stored(): StoredCalendar[] {
   const list = calendarFile().store.calendars;
   if (!Array.isArray(list)) return [];
@@ -47,7 +40,6 @@ function summaryOf(entry: StoredCalendar): CalendarSummary {
   return { id: entry.id, name: entry.name, host: hostOf(url), unreadable: failed || !url, kind: 'ics', account: '', writable: false };
 }
 
-/** Subscriptions first, then each CalDAV account's calendars in Settings order. */
 export function listCalendars(): CalendarSummary[] {
   return [
     ...stored().map(summaryOf),
@@ -63,7 +55,6 @@ export function listCalendars(): CalendarSummary[] {
   ];
 }
 
-/** How many calendars there are, without opening an address or a password. */
 export function calendarCount(): number {
   return stored().length + davCalendarEntries().length;
 }
@@ -73,10 +64,8 @@ export type ResolvedCalendar =
   | { kind: 'caldav'; id: string; name: string; accountId: string; account: string; url: string; writable: boolean; unreadable: false };
 
 export type CalendarLookup =
-  /** The one named, or every calendar for a blank field. */
   | { kind: 'found'; calendars: ResolvedCalendar[] }
   | { kind: 'none' }
-  /** The name is shared by calendars of different accounts ("Home"); the id tells them apart. */
   | { kind: 'ambiguous' }
   | { kind: 'unknown' };
 
@@ -94,11 +83,6 @@ function allResolved(): ResolvedCalendar[] {
   ];
 }
 
-/**
- * What a step's `calendar` field points at: an id (what the editor stores), else a name as the
- * person or the AI wrote it. Blank reads every calendar there is: a morning summary wants the
- * whole day, and an iCloud account alone brings several calendars.
- */
 export function findCalendar(ref: string): CalendarLookup {
   if (calendarCount() === 0) return { kind: 'none' };
   const all = allResolved();
@@ -109,13 +93,11 @@ export function findCalendar(ref: string): CalendarLookup {
   const key = calendarNameKey(wanted);
   const named = all.filter((item) => calendarNameKey(item.name) === key);
   if (named.length === 0) return { kind: 'unknown' };
-  // A subscription's name is unique among subscriptions and wins over an account's calendar.
   const icsNamed = named.filter((item) => item.kind === 'ics');
   if (icsNamed.length === 1) return { kind: 'found', calendars: icsNamed };
   return named.length === 1 ? { kind: 'found', calendars: named } : { kind: 'ambiguous' };
 }
 
-/** The decrypted address of one stored subscription ('' when unknown or unreadable). */
 export function calendarUrl(id: string): string {
   const entry = stored().find((item) => item.id === id);
   return entry ? decryptUrl(entry).url : '';
@@ -137,7 +119,6 @@ export async function saveCalendar(request: CalendarSaveRequest): Promise<Calend
   if (!existing && !url) return { ok: false, error: 'url' };
 
   const urlEncrypted = url ? await encryptSecret(url) : '';
-  // Read again after the await: a calendar written meanwhile stays.
   const current = stored();
   if (existing) {
     const next = current.map((item) => (item.id === id
@@ -158,26 +139,22 @@ export function removeCalendar(id: string): CalendarSummary[] {
   return listCalendars();
 }
 
-/** Drops an address that can no longer be decrypted; the calendar stays so flows still name it. */
 export function clearCalendarUrl(id: string): void {
   write(stored().map((item) => (item.id === id ? { ...item, urlEncrypted: '' } : item)));
   clearSecretFailures('calendar', id);
 }
 
-/** The settings warning's "remove": a subscription loses its address, an account its password. */
 export function clearBrokenCalendarSecret(id: string): void {
   if (isDavAccountId(id)) clearDavPassword(id);
   else clearCalendarUrl(id);
 }
 
-/** Factory reset only: the file sits beside config.json, so resetting config alone leaves it. */
 export function clearAllCalendars(): void {
   for (const item of stored()) clearSecretFailures('calendar', item.id);
   write([]);
   clearAllDavAccounts();
 }
 
-/** Decrypts every secret at startup purely to file failures, before a morning flow needs one. */
 export function probeCalendars(): void {
   for (const item of stored()) decryptUrl(item);
   probeDavAccounts();

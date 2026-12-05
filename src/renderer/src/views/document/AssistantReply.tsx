@@ -12,14 +12,11 @@ import { fillTemplate } from '../../../../shared/fillTemplate';
 
 interface AssistantReplyProps {
   message: AssistantMessage;
-  /** Why an edit cannot go in or come out right now (the editor is open, a sync is running); null when it can. */
   applyBlocked: string | null;
-  /** Answering is possible: no request is out. */
   canAnswer: boolean;
   onApply: (editIds: string[]) => void;
   onSkip: (editIds: string[]) => void;
   onRevert: (editIds: string[]) => void;
-  /** The pointer is on an edit's row (null: it left), to mark its place on the page. */
   onHover: (edit: AssistantEditCard | null) => void;
   onReveal: (edit: AssistantEditCard) => void;
   onAnswer: (answer: string) => void;
@@ -32,14 +29,12 @@ const STATE_BADGE: Record<Exclude<AssistantEditCard['state'], 'pending' | 'appli
   stale: 'notion.assistant.edit.stale',
 };
 
-/** A button that says why it does nothing right now, instead of going grey without a word. */
 const BlockedButton: React.FC<React.ComponentProps<typeof AppButton> & { blocked: string | null; onPress: () => void }> = ({
   blocked, onPress, ...props
 }) => (
   <Tooltip label={blocked ?? ''} disabled={!blocked} position="bottom" multiline maw={260}>
     <AppButton
       {...props}
-      // data-disabled keeps the tooltip reachable; a disabled button gets no pointer events.
       data-disabled={blocked !== null || undefined}
       aria-disabled={blocked !== null || undefined}
       onClick={(event) => {
@@ -50,11 +45,6 @@ const BlockedButton: React.FC<React.ComponentProps<typeof AppButton> & { blocked
   </Tooltip>
 );
 
-/**
- * One edit as a row: where it is, and what came of it. The pointer on the row marks its place on
- * the page; a click goes there. The before/after opens below it — at once for an edit still
- * waiting to go in, which the user has to judge from it.
- */
 const EditRow: React.FC<{
   edit: AssistantEditCard;
   applyBlocked: string | null;
@@ -66,7 +56,6 @@ const EditRow: React.FC<{
   t: (key: string) => string;
 }> = ({ edit, applyBlocked, onApply, onSkip, onRevert, onHover, onReveal, t }) => {
   const pending = edit.state === 'pending';
-  // Follows the state until the user opens or closes it: a row mounts pending and goes in a moment later.
   const [toggled, setOpen] = useState<boolean | null>(null);
   const open = toggled ?? pending;
   const [before, after] = dedentPair(edit.before, edit.after);
@@ -77,7 +66,6 @@ const EditRow: React.FC<{
       className="yobi-assistant-edit"
       px={10}
       py={7}
-      // Border, background and hover in globals.css (.yobi-assistant-edit): an inline background would beat :hover.
       style={{ cursor: 'pointer', opacity: settled ? 0.65 : 1 }}
       onMouseEnter={() => onHover(edit)}
       onMouseLeave={() => onHover(null)}
@@ -149,12 +137,6 @@ const EditRow: React.FC<{
   );
 };
 
-/**
- * One reply of the document assistant: its message, then either its question (with answers to
- * pick) or the edits it made, already in the document, each one a row to find it by or undo it.
- * Edits that waited (the editor was open) are applied from here. Places it named but that are
- * nowhere in the document are listed apart, to copy.
- */
 export const AssistantReply: React.FC<AssistantReplyProps> = ({
   message, applyBlocked, canAnswer, onApply, onSkip, onRevert, onHover, onReveal, onAnswer, t,
 }) => {
@@ -184,7 +166,6 @@ export const AssistantReply: React.FC<AssistantReplyProps> = ({
                   h="auto"
                   py={5}
                   maw="100%"
-                  // An answer is a sentence at times: it wraps instead of being cut off.
                   styles={{ label: { whiteSpace: 'normal', textAlign: 'left', lineHeight: 1.45 } }}
                 >
                   {option}

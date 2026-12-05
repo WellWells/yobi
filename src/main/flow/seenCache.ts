@@ -72,30 +72,20 @@ export function dedupeLinks(
   return { fresh, entries };
 }
 
-/**
- * A link handed on but not yet known to have gone through. While its run is still going it is in
- * flight: neither seen nor new, so an overlapping run of the same flow does not take it again.
- * Released (it failed, or the run never reached it) or left by an earlier app session (the app
- * quit or crashed mid-run), it is new again; `attempts` counts the failures.
- */
 export interface PendingEntry {
   link: string;
   handedAt: string;
   attempts: number;
-  /** The app session that handed it on. */
   boot: string;
   released?: boolean;
 }
 
-/** Failures before an item is given up on and marked seen: a paywalled page would otherwise spend the model every run. */
 export const MAX_SEEN_ATTEMPTS = 3;
-/** A pending link still held past this (a run that never settled) is new again. */
 const PENDING_LEASE_MS = 12 * 3_600_000;
 const BOOT_ID = randomUUID();
 
 const fileLocks = new WeakMap<CheckpointStore<SeenCheckpoint>, Map<string, Mutex>>();
 
-/** Read-modify-write of one checkpoint is serialized: two runs of a flow settle the same file. */
 function lockFor(store: CheckpointStore<SeenCheckpoint>, stepId: string): Mutex {
   let byStep = fileLocks.get(store);
   if (!byStep) fileLocks.set(store, byStep = new Map());
@@ -139,31 +129,20 @@ function toCheckpoint(state: SeenState, nowIso: string): SeenCheckpoint {
 }
 
 export interface SeenCommit {
-  /** Every key this read saw: marked seen unless handed on, deferred, or in flight in another run. */
   observed: string[];
-  /** Handed downstream: pending until the run settles them (seen at once outside a flow run). */
   handed: string[];
-  /** New but held back (over a cap): left new for the next run. */
   deferred?: string[];
-  /** The link a handed key's item travels under, where they differ (rss keys by feed id): the run settles links. */
   linkOf?: ReadonlyMap<string, string>;
 }
 
 export interface SeenSession {
   isFirstRun: boolean;
-  /** Every entry expired (no run for longer than the window): the step's own keys look new too. */
   lapsed: boolean;
-  /** Seen within the window, or handed on by a run still going. */
   isKnown: (key: string) => boolean;
-  /** The keys not known, trimmed, in order, each once. */
   freshOf: (keys: string[]) => string[];
   commit: (change: SeenCommit) => Promise<void>;
 }
 
-/**
- * A list step's view of its seen cache. Nothing is written until `commit`, and what is handed on
- * becomes seen only once the run settles it (`SeenLedger`).
- */
 export async function openSeenCache(store: CheckpointStore<SeenCheckpoint>, stepId: string): Promise<SeenSession> {
   const checkpoint = await store.load(stepId);
   const nowIso = new Date().toISOString();
@@ -224,7 +203,6 @@ async function commitSeen(store: CheckpointStore<SeenCheckpoint>, stepId: string
   )));
 }
 
-/** What became of handed-on links: seen, released to retry, or given up on after `MAX_SEEN_ATTEMPTS`. */
 export async function settleSeen(
   store: CheckpointStore<SeenCheckpoint>,
   stepId: string,

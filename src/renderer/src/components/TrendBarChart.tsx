@@ -11,7 +11,6 @@ export interface TrendBarSeries {
 }
 
 interface Props {
-  /** What the chart counts (the card's title): the start of the chart's accessible name. */
   title: string;
   labels: string[];
   series: TrendBarSeries[];
@@ -26,7 +25,6 @@ const PAD_TOP = 12;
 const PAD_BOTTOM = 22;
 const VIEW_W = 520;
 
-/** A rare failure is 0.02% of a busy day. Without a floor its segment never draws at all. */
 const MIN_SEGMENT_H = 2.5;
 const SEGMENT_GAP = 1;
 
@@ -42,11 +40,6 @@ function niceAxisMax(value: number): number {
   return nice * pow;
 }
 
-/**
- * What a screen reader hears for the chart (WCAG 1.1.1 / 4.1.2: the svg needs a
- * name): the title, the date span and each series' total over it, written out in full like the
- * legend (only the axis and the hover card abbreviate).
- */
 export function trendChartSummary(
   title: string,
   labels: string[],
@@ -66,7 +59,6 @@ export function trendChartSummary(
   });
 }
 
-/** Stacked day columns: the series are parts of one day's total, and grouped bars hide the small series. */
 export const TrendBarChart: React.FC<Props> = ({
   title,
   labels,

@@ -77,9 +77,11 @@ import { setupAppMenu } from './bootstrap/appMenuSetup';
 import { initFlowManager, broadcastMergedQueueState, yobiControlHostFor } from './bootstrap/flowSetup';
 import { setYobiControlHost } from './yobiControl/yobiControlHost';
 import { createTelegramRuntime } from './bootstrap/telegramSetup';
-import { handleDiscardedTask } from './taskReporting';
+import { handleDiscardedTask, keepQueuedQuestions } from './taskReporting';
+import { holdQuitForUnansweredSends, keepQuestionAtQuit } from './chat/unansweredAtQuit';
 import { createLineRuntime } from './bootstrap/lineSetup';
 import { createSocketBotRuntimes } from './bootstrap/socketBotSetup';
+import { startLineFollows } from './line/lineFollows';
 import { initMcp } from './bootstrap/mcpSetup';
 import { applyChatTargetDefault } from './bootstrap/chatTargetSetup';
 import { holdQuitForSecretWrites, initSecretHealthBridge, probeStoredSecrets, reportSecretHealth } from './bootstrap/secretHealthSetup';
@@ -87,24 +89,10 @@ import { holdQuitForSecretWrites, initSecretHealthBridge, probeStoredSecrets, re
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
-/*
- * Windows marks a window parked off screen (the AI worker, every hidden page reader) as occluded and
- * may stop giving it frames, whatever the switches above say; an answer revealed frame by frame
- * then stalls. Without the occlusion check the parked window keeps its frames.
- */
 if (process.platform === 'win32') {
   app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 }
 
-/*
- * Fixed at 9981, away from Chrome's default 9222, so attaching to "the dev app" can never land on a
- * browser instead. YOBI_CDP_PORT is only for throwaway instances (screenshots, demos) that must run
- * next to the dev app.
- *
- * Release builds never expose CDP: Chromium also honours the switch from the command line
- * (`Yobi.exe --remote-debugging-port=…`) and no Electron fuse turns that off, so a packaged build
- * strips it before the DevTools HTTP handler starts.
- */
 const DEV_CDP_PORT = '9981';
 
 if (app.isPackaged) {
@@ -141,6 +129,7 @@ let powerSaveBlockerId: number | null = null;
 
 let flowManager: FlowManager | null = null;
 let stopOutputFileWatch: (() => void) | null = null;
+let stopLineFollows: (() => Promise<void>) | null = null;
 
 const queue = new QueueManager(
   async (task: Task) => {
@@ -159,6 +148,7 @@ queue.onUpdate(() => {
 });
 
 queue.onDiscard(handleDiscardedTask);
+keepQuestionAtQuit((reason) => keepQueuedQuestions(queue.inFlight(), reason));
 
 const telegramRuntime = createTelegramRuntime({
   queue,
@@ -173,7 +163,6 @@ const socketBots = createSocketBotRuntimes({
   getFlowManager: () => flowManager,
 });
 
-// Has to be registered before the app is ready.
 registerTurnMediaScheme();
 
 app.whenReady().then(async () => {
@@ -187,7 +176,6 @@ app.whenReady().then(async () => {
   await applyPendingFactoryReset();
 
   session.fromPartition('persist:gemini').setUserAgent(CLEAN_UA);
-  // A cookie-store read, not a page load: a send that comes first is sized signed out.
   setGeminiCookieReader(() => getAccountStatus('gemini'));
   void refreshGeminiSignIn();
   session.fromPartition('persist:url-parser').setUserAgent(CLEAN_UA);
@@ -195,23 +183,18 @@ app.whenReady().then(async () => {
   session.fromPartition('persist:youtube').setUserAgent(userAgentForUrl('https://www.youtube.com/'));
   session.fromPartition('persist:gmaps').setUserAgent(userAgentForUrl('https://www.google.com/maps'));
   session.fromPartition(LYRICS_VIEWER_PARTITION).setUserAgent(userAgentForUrl(YOUTUBE_MUSIC_ORIGIN));
-  // A YouTube Music search link in an answer opens the song's lyrics in Yobi's lyrics window.
   setAppLinkOpener((url) => {
     const query = lyricsViewerQuery(url);
     if (!query) return false;
     void import('./lyrics/lyricsViewer').then(({ openLyricsViewer }) => openLyricsViewer(query)).catch(() => shell.openExternal(url));
     return true;
   });
-  // The sign-ins' partitions and the signed-out readers' (bilibili has one of each), each once.
-  // The sign-in sessions also send Chrome's whole Accept-Language, as their windows report it.
   const siteLanguages = systemAcceptLanguages();
   const sitePartitions = [...new Set([...SITE_PARTITIONS, ...READER_PARTITIONS])];
   for (const partition of sitePartitions) session.fromPartition(partition).setUserAgent(CLEAN_UA, siteLanguages);
 
   installPageRequestFilters((partition) => session.fromPartition(partition));
 
-  // Client hints on every page-loading session, not just the worker. They hook onBeforeSendHeaders
-  // and the request filter hooks onBeforeRequest, so neither displaces the other.
   registerWorkerClientHints(session.fromPartition('persist:gemini'));
   registerWorkerClientHints(session.fromPartition('persist:url-parser'));
   registerWorkerClientHints(session.fromPartition('persist:browser-flow'));
@@ -223,25 +206,19 @@ app.whenReady().then(async () => {
   refusePageReaderDownloads((partition) => session.fromPartition(partition), sendLog);
 
   initSecretHealthBridge();
-  // safeStorage decrypts asynchronously; every synchronous secret read after this line relies on it.
   await Promise.all([initSensitiveConfig(), probeStoredSecrets()]);
-  // After the secrets are open: it may save the config, and a save before them wrote the
-  // Telegram token fields from their still-empty plaintext.
   applyChatTargetDefault();
 
   setupPlatformIcons();
   await loadInitialLanguages();
   setupWindows();
 
-  // Drained only now: the config store is built at import time and the secret stores just
-  // above, both before there is any window or language pack to report through.
   reportStoreRecoveries();
 
   flowManager = initFlowManager({ queue, telegramRuntime, lineRuntime, socketBots });
   setYobiControlHost(yobiControlHostFor(flowManager, queue));
   initMcp();
 
-  // focus() orders a hidden macOS window front, which would undo a tray start.
   if (process.platform === 'darwin' && getMainWin()?.isVisible()) {
     getMainWin()?.focus();
   }
@@ -268,28 +245,22 @@ app.whenReady().then(async () => {
   bindQuickExportHotkey();
   void bindRegionHotkeyAtLaunch(loadFlowsFromDisk);
   void reportSecretHealth();
-  // A failed start is logged and shown by the runtime itself.
   telegramRuntime.syncWithConfig().catch(() => undefined);
   lineRuntime.syncWithConfig().catch(() => undefined);
   for (const runtime of Object.values(socketBots)) void runtime.syncWithConfig();
   startModelCatalogRefresh();
-  // The download tools' dated folders from before become the fixed ones a firewall rule can name.
   void migrateLegacyToolFolders().catch((err) => sendLog(`⚠️ Could not move the download tools into fixed folders: ${err instanceof Error ? err.message : String(err)}`));
   startYtdlUpdateSchedule();
-  // The other programs Yobi downloaded (OfficeCLI) are kept up to date the same way, daily.
   startManagedToolUpdates();
-  // Records of downloads already cleaned up, or scratch left by a run the app closed on.
   void cleanupYtdlJobs().catch(() => {});
-  // Downloads/Yobi keeps each download as long as Settings › Downloader says (three days unless changed).
   startDownloadsSweep();
-  // Recently Deleted keeps a conversation for TRASH_RETENTION_DAYS, then deletes it for good.
   startTrashSweep(() => { void broadcastTrashChanged(); });
-  // Bot conversations from before folders existed go into Telegram/ and LINE/, once.
   void fileBotConversationsOnce().catch((err: unknown) => {
     sendLog(`⚠️ Could not file the bot conversations into folders: ${err instanceof Error ? err.message : String(err)}`);
   });
   startPerplexityVisitorWipe();
   stopOutputFileWatch = startOutputFileWatch();
+  stopLineFollows = startLineFollows(sendLog);
   sendLog(config.hotkey
     ? `✅ Ready — copy text and press ${config.hotkey}`
     : '✅ Ready — the ask hotkey is switched off');
@@ -297,6 +268,7 @@ app.whenReady().then(async () => {
 
 app.on('before-quit', (event) => {
   if (holdQuitForSecretWrites(event, () => app.quit())) return;
+  if (holdQuitForUnansweredSends(event, () => app.quit())) return;
   sendLog('🔄 App closing — shutting down services...');
   setAppQuitting(true);
   flushMetrics();
@@ -306,8 +278,7 @@ app.on('before-quit', (event) => {
   stopYtdlUpdateSchedule();
   stopManagedToolUpdates();
   stopOutputFileWatch?.();
-  // The browser Netflix is read in asks to close over its pipe; one that misses it exits by itself
-  // once Yobi's end of the pipe is gone.
+  void stopLineFollows?.();
   void closeAllBrowsers();
   void telegramRuntime.shutdown();
   void lineRuntime.shutdown();

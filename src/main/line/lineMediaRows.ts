@@ -1,19 +1,12 @@
-/**
- * The message rows line_download and line_preview work on, up to the network and file steps:
- * the SQL, "first N from since, else the newest N up to until, always printed oldest first", the
- * statuses a row gets without a fetch (expired, no_oid, unsupported, server_only, not_cached), and
- * the refusal of an id with nothing to download. The SQL lives here rather than in reader.ts; the
- * reader lends its guarded query and name tables through `mediaSource()`.
- */
 import { LineError } from './errors';
 import { plainKindSql, type HasColumn } from './lineSearchSql';
 import { CONTENT_TYPE, contentTypeName, saneLimit, tsToIso } from './schema';
 
-/** What the media queries borrow from a LineReader (see LineReader.mediaSource). */
 export interface MediaSource {
   all(sql: string, params?: unknown[]): Record<string, unknown>[];
   hasColumn: HasColumn;
   chatName(chatId: string): string;
+  chatType(chatId: string): string;
   contacts: ReadonlyMap<string, string>;
   ownMids: ReadonlySet<string>;
   resolveChatId(arg: string): string;
@@ -22,17 +15,28 @@ export interface MediaSource {
 export const DEFAULT_DOWNLOAD_LIMIT = 200;
 export const DEFAULT_PREVIEW_LIMIT = 50;
 
-/**
- * Why open-chat (Square) media can never be recovered: those rows carry no keyMaterial and no
- * SID/OID, and their cached thumbnails are encrypted with a client-wide key, not a per-message one.
- */
-export const OPEN_CHAT_MEDIA_NOTE =
-  'open-chat media: LINE stores no per-message key or server object id for it on this PC, so this tool cannot recover it; view it in LINE';
+export const OPEN_CHAT_MEDIA_NOTE = "open-chat media: its cached preview cannot be opened; line_download fetches the media from LINE's server";
+
+export function officialAddress(chatType: string, chatId: string, from: string, meta: Record<string, unknown>, key: string): string {
+  if (chatType !== 'official' || from !== chatId) return '';
+  return metaString(meta, key);
+}
+
+export function directMediaUrl(s: string): { url: string; why: string } {
+  if (!s) return { url: '', why: '' };
+  let https = false;
+  try {
+    const u = new URL(s);
+    https = u.protocol === 'https:' && u.host !== '';
+  } catch {
+    https = false;
+  }
+  return https ? { url: s, why: '' } : { url: '', why: 'the sender gave an address that is not HTTPS; Yobi does not fetch it' };
+}
 
 export type DownloadStatus = 'downloaded' | 'expired' | 'http_error' | 'decrypt_failed' | 'no_oid' | 'unsupported' | 'write_failed';
 export type PreviewStatus = 'saved' | 'not_cached' | 'server_only' | 'unsupported' | 'write_failed';
 
-/** A download result, keys in line-cli's order; optional keys are left out when empty. */
 export interface DownloadResult {
   id: string;
   chat_id: string;
@@ -49,7 +53,6 @@ export interface DownloadResult {
   note?: string;
 }
 
-/** A preview result, keys in line-cli's order; optional keys are left out when empty. */
 export interface PreviewResult {
   id: string;
   chat_id: string;
@@ -81,26 +84,37 @@ export interface PreviewQuery {
   limit: number;
 }
 
-/** One download row; `sid` is '' when the row already has its final status. */
+export type DownloadFetch = '' | 'object' | 'open_chat' | 'url';
+
 export interface DownloadJob {
   res: DownloadResult;
+  fetch: DownloadFetch;
   sid: string;
   oid: string;
   keyMaterial: string;
+  url: string;
 }
 
-/** One preview row; `pending` while it still needs its cached thumbnail read (status not final yet). */
+export type PreviewFetch = '' | 'cache' | 'server' | 'address';
+
 export interface PreviewJob {
   res: PreviewResult;
-  pending: boolean;
+  fetch: PreviewFetch;
   ct: number;
   keyMaterial: string;
   thumbPath: string;
+  sid: string;
+  oid: string;
+  address: string;
+}
+
+export interface PreviewReach {
+  server?: boolean;
+  address?: boolean;
 }
 
 const OPTIONAL_KEYS = ['sender_id', 'filename', 'sent_at', 'from_me', 'saved_as', 'bytes', 'note'] as const;
 
-/** Drops the optional keys that are empty (Go's omitempty: '', 0, false), keeping the others' order. */
 export function omitEmpty<T extends DownloadResult | PreviewResult>(row: T): T {
   const rec = row as unknown as Record<string, unknown>;
   for (const key of OPTIONAL_KEYS) {
@@ -141,7 +155,6 @@ function metaString(meta: Record<string, unknown>, ...keys: string[]): string {
   return '';
 }
 
-// A JSON number (truncated) or a base-10 integer string.
 function metaNumber(meta: Record<string, unknown>, key: string): number | null {
   const v = meta[key];
   if (typeof v === 'number') return Math.trunc(v);
@@ -149,12 +162,10 @@ function metaNumber(meta: Record<string, unknown>, key: string): number | null {
   return null;
 }
 
-// _toType 4 is an open chat, 7 one of its threads.
 function isOpenChatMessage(toType: number): boolean {
   return toType === 4 || toType === 7;
 }
 
-// The sender as read shows it: a contact or member name, else the name LINE stored on the row, else the id.
 function displaySender(src: MediaSource, from: string, contentInfo: Record<string, unknown>): string {
   const known = src.contacts.get(from);
   if (known && known !== from) return known;
@@ -165,12 +176,10 @@ function sentAtOf(ms: number): string {
   return ms === 0 ? '' : (tsToIso(ms) ?? '');
 }
 
-// A missing column reads as NULL, so an older schema or a minimal fixture still lists its rows.
 function columns(has: HasColumn, names: readonly string[]): string {
   return names.map((name) => (has(name) ? name : `NULL AS ${name}`)).join(',');
 }
 
-// Like read: the first `limit` from since when given, otherwise the newest `limit` up to until.
 function rangeClause(where: string[], params: unknown[], sinceTs: number, untilTs: number): boolean {
   if (sinceTs !== 0) {
     where.push('_createdTime>=?');
@@ -183,7 +192,6 @@ function rangeClause(where: string[], params: unknown[], sinceTs: number, untilT
   return sinceTs === 0;
 }
 
-/** An id with nothing to download (unsent, an event, or not a file/image/video/voice message) is INVALID_ARGUMENT. */
 export function refuseNothingToDownload(id: string, ct: number, type: number, attribute: number): void {
   let kind = contentTypeName(ct);
   if (attribute === 1) {
@@ -196,7 +204,6 @@ export function refuseNothingToDownload(id: string, ct: number, type: number, at
 
 const DOWNLOAD_COLUMNS = ['_id', '_chatId', '_from', '_toType', '_contentType', '_contentInfo', '_contentMetadata', '_createdTime', '_type', '_attribute'];
 
-/** The rows of one download run, oldest first, with the statuses known before any fetch. */
 export function downloadJobs(src: MediaSource, q: DownloadQuery, nowMs: number): DownloadJob[] {
   let where = [`_contentType IN (${q.media ? '1,2,3,14' : '14'})`];
   const params: unknown[] = [];
@@ -237,40 +244,57 @@ export function downloadJobs(src: MediaSource, q: DownloadQuery, nowMs: number):
       bytes: 0,
       note: '',
     };
+    const none = { sid: '', oid: '', keyMaterial: '', url: '' };
     const expires = metaNumber(meta, 'FILE_EXPIRE_TIMESTAMP');
     if (expires !== null && nowMs > expires) {
-      jobs.push({ res: { ...res, status: 'expired', note: 'LINE deleted the file from its server (expired)' }, sid: '', oid: '', keyMaterial: '' });
+      jobs.push({ res: { ...res, status: 'expired', note: 'LINE deleted the file from its server (expired)' }, fetch: '', ...none });
       continue;
     }
     const sid = metaString(meta, 'SID');
     const oid = metaString(meta, 'OID');
     const keyMaterial = metaString(ci, 'keyMaterial');
     if (!sid || !oid || !keyMaterial) {
-      const open = isOpenChatMessage(int(row._toType));
-      res.status = open ? 'unsupported' : 'no_oid';
-      res.note = open ? OPEN_CHAT_MEDIA_NOTE : 'message has no server object id or key';
-      jobs.push({ res, sid: '', oid: '', keyMaterial: '' });
+      const direct = directMediaUrl(officialAddress(src.chatType(chatId), chatId, from, meta, 'DOWNLOAD_URL'));
+      if (direct.url) {
+        jobs.push({ res, fetch: 'url', ...none, url: direct.url });
+      } else if (direct.why) {
+        jobs.push({ res: { ...res, status: 'unsupported', note: direct.why }, fetch: '', ...none });
+      } else if (isOpenChatMessage(int(row._toType))) {
+        jobs.push({ res, fetch: 'open_chat', ...none });
+      } else {
+        jobs.push({ res: { ...res, status: 'no_oid', note: 'message has no server object id or key' }, fetch: '', ...none });
+      }
       continue;
     }
-    jobs.push({ res, sid, oid, keyMaterial });
+    jobs.push({ res, fetch: 'object', sid, oid, keyMaterial, url: '' });
   }
   if (q.id && jobs.length === 0) throw invalid(`no message with id: ${q.id}`);
   if (newest) jobs.reverse();
   return jobs;
 }
 
-const PREVIEW_COLUMNS = ['_id', '_from', '_toType', '_contentType', '_contentInfo', '_createdTime'];
+const PREVIEW_COLUMNS = ['_id', '_from', '_toType', '_contentType', '_contentInfo', '_createdTime', '_contentMetadata'];
 
-// The status a preview row gets without touching the cache; null when its thumbnail must be read.
-function offlinePreviewStatus(toType: number, ct: number, keyMaterial: string, thumbPath: string): { status: PreviewStatus; note: string } | null {
-  if (isOpenChatMessage(toType)) return { status: 'unsupported', note: OPEN_CHAT_MEDIA_NOTE };
-  if (ct === 14) return { status: 'server_only', note: "file is not cached locally; only on LINE's server" };
-  if (!thumbPath || !keyMaterial) return { status: 'not_cached', note: 'no cached thumbnail on this PC' };
-  return null;
+interface PreviewRow {
+  open: boolean;
+  ct: number;
+  keyMaterial: string;
+  thumbPath: string;
+  sid: string;
+  oid: string;
+  address: string;
 }
 
-/** The media rows of one chat for preview, oldest first; statuses known offline filled in, the rest pending. */
-export function previewJobs(src: MediaSource, q: PreviewQuery): PreviewJob[] {
+function previewSource(r: PreviewRow, reach: PreviewReach): { fetch: PreviewFetch; status?: PreviewStatus; note?: string } {
+  if (reach.address && !r.thumbPath && !r.keyMaterial && r.address && r.ct !== 14) return { fetch: 'address' };
+  if (r.open) return { fetch: '', status: 'unsupported', note: OPEN_CHAT_MEDIA_NOTE };
+  if (r.ct === 14) return { fetch: '', status: 'server_only', note: "file is not cached locally; only on LINE's server" };
+  if (reach.server && !r.thumbPath && r.keyMaterial && r.sid && r.oid) return { fetch: 'server' };
+  if (!r.thumbPath || !r.keyMaterial) return { fetch: '', status: 'not_cached', note: 'no cached thumbnail on this PC' };
+  return { fetch: 'cache' };
+}
+
+export function previewJobs(src: MediaSource, q: PreviewQuery, reach: PreviewReach = {}): PreviewJob[] {
   const chatId = src.resolveChatId(q.chat);
   const where = ['_chatId=?', '_contentType IN (1,2,14)', plainKindSql(src.hasColumn)];
   const params: unknown[] = [chatId];
@@ -280,28 +304,36 @@ export function previewJobs(src: MediaSource, q: PreviewQuery): PreviewJob[] {
     [...params, saneLimit(q.limit, DEFAULT_PREVIEW_LIMIT)],
   );
   const chatName = src.chatName(chatId);
+  const chatType = src.chatType(chatId);
   const jobs = rows.map((row): PreviewJob => {
     const from = text(row._from);
     const ci = parseMeta(text(row._contentInfo));
-    const ct = int(row._contentType);
-    const keyMaterial = metaString(ci, 'keyMaterial');
-    const thumbPath = metaString(ci, 'thumbPath');
-    const offline = offlinePreviewStatus(int(row._toType), ct, keyMaterial, thumbPath);
+    const meta = parseMeta(text(row._contentMetadata));
+    const r: PreviewRow = {
+      open: isOpenChatMessage(int(row._toType)),
+      ct: int(row._contentType),
+      keyMaterial: metaString(ci, 'keyMaterial'),
+      thumbPath: metaString(ci, 'thumbPath'),
+      sid: metaString(meta, 'SID'),
+      oid: metaString(meta, 'OID'),
+      address: officialAddress(chatType, chatId, from, meta, 'PREVIEW_URL'),
+    };
+    const source = previewSource(r, reach);
     const res: PreviewResult = {
       id: text(row._id),
       chat_id: chatId,
       chat_name: chatName,
-      type: CONTENT_TYPE[ct] ?? 'type',
+      type: CONTENT_TYPE[r.ct] ?? 'type',
       sender: displaySender(src, from, ci),
       sender_id: from,
       sent_at: sentAtOf(int(row._createdTime)),
       from_me: from !== '' && src.ownMids.has(from),
-      status: offline?.status ?? 'saved',
+      status: source.status ?? 'saved',
       saved_as: '',
       bytes: 0,
-      note: offline?.note ?? '',
+      note: source.note ?? '',
     };
-    return { res, pending: offline === null, ct, keyMaterial, thumbPath };
+    return { res, fetch: source.fetch, ct: r.ct, keyMaterial: r.keyMaterial, thumbPath: r.thumbPath, sid: r.sid, oid: r.oid, address: r.address };
   });
   if (newest) jobs.reverse();
   return jobs;

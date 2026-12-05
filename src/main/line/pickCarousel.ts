@@ -1,23 +1,12 @@
 import type { messagingApi } from '@line/bot-sdk';
 
-/**
- * A menu's items as a LINE carousel (a person's stories), so each item can be previewed:
- * one small portrait card per item, its picture and label, and tapping it sends the item's line —
- * the same text the person would otherwise type back. LINE fetches each picture itself.
- */
-
 export interface LineCarouselItem {
-  /** The button's label: number, photo or video and length. */
   label: string;
-  /** An https jpeg or png. */
   image: string;
-  /** What a tap sends as the person's own message. */
   text: string;
 }
 
-/** A carousel holds at most 12 cards. */
 export const LINE_CAROUSEL_MAX = 12;
-/** The text a tap sends, at most. */
 export const LINE_ACTION_TEXT_MAX = 300;
 const ALT_TEXT_MAX = 400;
 

@@ -5,14 +5,11 @@ type Opener = 'if' | 'loop';
 export type StructureIssue =
   | { kind: 'unclosed' }
   | { kind: 'unmatched' }
-  /** A closer met another kind of block still open (at `open`). */
   | { kind: 'crossed'; open: number }
   | { kind: 'outsideLoop' };
 
 export interface StepPlace {
-  /** The if/loop steps open around this step, outermost first. */
   enclosing: ReadonlyArray<{ type: Opener; index: number }>;
-  /** For an end marker: the opener it closes; for an opener: its end marker. */
   partner: number | null;
   issue: StructureIssue | null;
 }
@@ -20,11 +17,6 @@ export interface StepPlace {
 const CLOSES: Partial<Record<SkillType, Opener>> = { end_if: 'if', end_loop: 'loop' };
 const cache = new WeakMap<readonly SkillInstance[], StepPlace[]>();
 
-/**
- * Where each step sits in the if/loop nesting, with every structure problem rather than only the
- * first: the same single stack as `checkBlockStructure` (blocks close in nesting order), so the
- * outline marks what the runner would refuse or misread, row by row.
- */
 export function flowPlaces(steps: readonly SkillInstance[]): StepPlace[] {
   const cached = cache.get(steps);
   if (cached) return cached;
@@ -64,7 +56,6 @@ export function placeOf(steps: readonly SkillInstance[], index: number): StepPla
   return flowPlaces(steps)[index] ?? { enclosing: [], partner: null, issue: null };
 }
 
-/** The innermost open loop around a step, or null. */
 export function innermostLoop(steps: readonly SkillInstance[], index: number): number | null {
   return [...placeOf(steps, index).enclosing].reverse().find((block) => block.type === 'loop')?.index ?? null;
 }

@@ -22,7 +22,6 @@ import {
 } from './deepseekSession';
 
 const COMPOSER_WAIT_MS = 10_000;
-/** Upload plus the server reading the file (a long PDF takes a while); separate from the answer's timeout. */
 const UPLOAD_TIMEOUT_MS = 180_000;
 
 interface DeepseekReadResult {
@@ -30,7 +29,6 @@ interface DeepseekReadResult {
   title: string;
 }
 
-/** The app is client-rendered: at `load` there is no composer yet, and a signed-out visit is sent to /sign_in. */
 async function waitForComposer(wc: WebContents): Promise<void> {
   const deadline = Date.now() + COMPOSER_WAIT_MS;
   while (Date.now() < deadline) {
@@ -39,7 +37,6 @@ async function waitForComposer(wc: WebContents): Promise<void> {
       const found = await wc.executeJavaScript(`!!document.querySelector(${JSON.stringify(DEEPSEEK_INPUT_SELECTOR)})`, false);
       if (found) return;
     } catch {
-      // Mid-navigation; the next poll answers.
     }
     await sleep(250);
   }
@@ -61,7 +58,6 @@ export async function runDeepseekAutomation(
   attachments?: string[],
   _wantTitle = false,
   continuingThread = false,
-  /** DeepSeek always deletes new conversations after reading, including ordinary chat and agents. */
   _temporary = false,
 ): Promise<ProviderRunResult> {
   const wc = workerWin.webContents;
@@ -91,8 +87,6 @@ export async function runDeepseekAutomation(
   }
   noteDeepseekSignedIn(true);
 
-  // runAutomation validated the thread already; a reload here needs the same proof, or a thread
-  // that just died (DeepSeek sends it to the home page) would take the prompt into a fresh chat.
   if (continuingThread && !reused && (await waitForThreadSettled(wc, targetUrl, PAGE_REUSE.deepseek)) === 'left') {
     throw new Error('DeepSeek conversation is no longer available');
   }
@@ -122,7 +116,6 @@ export async function runDeepseekAutomation(
     throw new Error('DeepSeek returned empty response');
   }
   const answer = { response: result.response.trim(), title: (result.title || '').trim() };
-  // Delete only a conversation this send opened. Follow-ups replay Yobi's local context.
   if (!continuingThread && !deepseekConversationId(targetUrl) && (await discardDeepseekConversation(wc))) {
     return { ...answer, discarded: true };
   }

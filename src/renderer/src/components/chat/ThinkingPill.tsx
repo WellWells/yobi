@@ -17,7 +17,6 @@ import { chooseGeminiModel } from './GeminiModelMenu';
 import { chooseClaudeModel } from './ClaudeModelMenu';
 import { chooseChatgptModel } from './ChatgptModelMenu';
 
-/** Same layer as the model menu beside it: under anything modal, above the page. */
 const MENU_Z = 20;
 
 function setThinking(provider: ThinkingProvider, on: boolean): void {
@@ -31,11 +30,6 @@ function setLevel(provider: ThinkingLevelProvider, id: string): void {
   else chooseChatgptModel({ effort: id });
 }
 
-/**
- * The composer's thinking control for the provider being sent to: one click where the page offers
- * only a switch, a small menu where it also offers levels, and disabled where there is nothing to
- * set. It edits the same per-provider setting the hotkey, flows and bots run on.
- */
 export const ThinkingPill: React.FC<{ url: string; menuDirection: MenuDirection }> = ({ url, menuDirection }) => {
   const t = useI18nStore((s) => s.t);
   const gemini = useAppStore((s) => s.geminiModels);
@@ -46,7 +40,6 @@ export const ThinkingPill: React.FC<{ url: string; menuDirection: MenuDirection 
     return provider !== null && s.accountStatuses[provider] === false;
   });
   const [open, setOpen] = useState(false);
-  // A menu left open for one provider must not pop open again on the way back to it.
   useEffect(() => setOpen(false), [url]);
 
   const control = thinkingControl(url, { gemini, claude, chatgpt, signedOut });

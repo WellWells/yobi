@@ -1,9 +1,3 @@
-/**
- * What the Telegram bot's account management (`/users`, request cards, `/invite`) reads and writes,
- * from the config, the contact directory and the memory file — through the same writes as the
- * settings page. Also registers Telegram's pairer with the platform-neutral pairing requests
- * (`registerBotPairer`), so the settings page's "Allow" pairs through the running bot too.
- */
 import { IPC } from '../../shared/types';
 import type { BotGrant } from '../../shared/botPermissions';
 import {
@@ -39,7 +33,6 @@ const TELEGRAM_ACCOUNTS: ManagedAccountSource = {
   isUserId: (id) => /^\d{1,20}$/.test(id),
 };
 
-/** The account cards' source; `getRuntime` is read at press time (the runtime is built after this). */
 export function telegramAccountAdmin(
   getRuntime: () => TelegramRuntime | null,
   getManagerIds: () => Promise<number[]>,
@@ -55,7 +48,6 @@ export function telegramAccountAdmin(
       sendToRenderer(IPC.TELEGRAM_RUNTIME, getTelegramRuntimeSnapshot());
       return true;
     },
-    // The settings page's write; it refetches on the broadcast, and the "/" menus follow the grants.
     setGrants: (userId, grants: BotGrant[]) => {
       const result = setBotPermissions({ platform: 'telegram', userId, grants });
       if (!result.ok) {
@@ -78,7 +70,6 @@ export function telegramAccountAdmin(
         ...(profile.firstName ? { firstName: profile.firstName } : {}),
         ...(profile.lastName ? { lastName: profile.lastName } : {}),
       });
-      // A new request shows on the settings page at once, cards or not.
       const after = (await findBotContact('telegram', 'user', id))?.pairingRequestedAt;
       if (after && after !== before) sendToRenderer(IPC.TELEGRAM_RUNTIME, getTelegramRuntimeSnapshot());
       return announce;
@@ -86,7 +77,6 @@ export function telegramAccountAdmin(
   };
 }
 
-/** `/invite`'s codes: the settings page's store. */
 export function telegramInvites(): Omit<InviteDeps, 'rememberIssuer'> {
   return {
     issue: () => {
@@ -105,10 +95,6 @@ export function telegramInvites(): Omit<InviteDeps, 'rememberIssuer'> {
   };
 }
 
-/**
- * Telegram's pairer for `approveBotPairingRequest`: the running bot pairs the id (default grants,
- * directory, save, broadcast, menus) and tells the person.
- */
 export function registerTelegramPairer(runtime: TelegramRuntime): void {
   registerBotPairer('telegram', (profile) => {
     const userId = Number(profile.userId);

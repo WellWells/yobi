@@ -9,17 +9,8 @@ import { ProtectedStreamError, StreamFormatError, progressivePlan } from '../../
 import type { SegmentPlan } from '../../downloader/streamTypes';
 import type { VimeoConfig } from './vimeoParse';
 
-/*
- * A Vimeo video's streams as the quality menu and a download use them: the H.264 variants of the
- * HLS master, each with its sound in its own AUDIO group (the variant's BANDWIDTH covers both), and
- * any progressive mp4s, which win over the same HLS size. `SignedLinks` keeps the signed links
- * fresh through a long download.
- */
-
-/** Vimeo's media, caption and thumbnail hosts (`vod-adaptive-ak.`, `skyfire.`, `vod-progressive-ak.`, `i.` …). */
 export const isVimeoMediaHost = hostAllowlist(['vimeocdn.com']);
 
-/** Where a rendition comes from. */
 export type VimeoSource =
   | { kind: 'hls'; variant: HlsVariant; audio?: string }
   | { kind: 'progressive'; url: string };
@@ -28,13 +19,8 @@ export interface VimeoRendition extends StreamRendition {
   source: VimeoSource;
 }
 
-/**
- * Vimeo's progressive files are H.264 with AAC, but the configuration names no codec: the
- * menu's H.264 check is given the family alone.
- */
 const PROGRESSIVE_CODECS = ['avc1.', 'mp4a.40.2'] as const;
 
-/** A path under a DRM asset: refused before anything is fetched. */
 function checkNotDrm(url: string): void {
   if (/\/drm\//i.test(new URL(url).pathname)) throw new ProtectedStreamError('Vimeo DRM');
 }
@@ -49,7 +35,6 @@ async function hlsRenditions(url: string, request: StreamRequestOptions): Promis
     return {
       ...(variant.width && variant.height ? { width: variant.width, height: variant.height } : {}),
       ...(variant.frameRate ? { frameRate: variant.frameRate } : {}),
-      // The average estimates a file's size better than the peak; either covers the sound too.
       bandwidth: variant.averageBandwidth ?? variant.bandwidth,
       codecs: variant.codecs,
       source: { kind: 'hls', variant, ...(sound ? { audio: sound } : {}) },
@@ -62,7 +47,6 @@ async function progressiveRenditions(config: VimeoConfig, request: StreamRequest
   const sizes = await Promise.all(files.map((file) => contentLength(file.url, request)));
   return files.flatMap((file, index) => {
     const bytes = sizes[index];
-    // Without a size the HLS rendition of that size, which has an estimate, is the better pick.
     if (!bytes || config.durationS <= 0) return [];
     return [{
       width: file.width,
@@ -75,10 +59,6 @@ async function progressiveRenditions(config: VimeoConfig, request: StreamRequest
   });
 }
 
-/**
- * Every rendition the menu may offer: the HLS variants, and the progressive files that took
- * their size's place. Throws `ProtectedStreamError` for DRM, the stream errors otherwise.
- */
 export async function readVimeoRenditions(config: VimeoConfig, request: StreamRequestOptions): Promise<VimeoRendition[]> {
   if (config.drm) throw new ProtectedStreamError('Vimeo DRM');
   const [hls, progressive] = await Promise.all([
@@ -89,7 +69,6 @@ export async function readVimeoRenditions(config: VimeoConfig, request: StreamRe
   return [...progressive, ...hls.filter((r) => !taken.has(shortSide(r)))];
 }
 
-/** The plans for one video download: the picture (with its sound when progressive) and the separate sound. */
 export async function videoPlans(
   rendition: VimeoRendition,
   durationS: number,
@@ -106,16 +85,10 @@ export async function videoPlans(
   return { video, ...(audio ? { audio } : {}) };
 }
 
-/** Whether a rendition carries sound: a progressive file always does; a variant's CODECS name it (`avc1…,mp4a.40.2`), a silent video's none. */
 export function hasSound(rendition: VimeoRendition): boolean {
   return rendition.source.kind === 'progressive' || isAac(rendition.codecs);
 }
 
-/**
- * What an MP3 is made from: the sound of the largest variant (its group is the best sound), a
- * variant that carries its own sound, or else the largest progressive file; null when the video
- * has no sound at all.
- */
 export async function soundPlan(
   renditions: readonly VimeoRendition[],
   durationS: number,
@@ -134,9 +107,7 @@ export async function soundPlan(
   return file?.source.kind === 'progressive' ? { video: progressivePlan(file.source.url, durationS) } : null;
 }
 
-/** `https://<host>/<signature>/<rest>`: Akamai's `exp=<s>~acl=…~hmac=…`, skyfire's `<s>-0x<hex>`. */
 const SIGNED = /^(https:\/\/[^/]+\/(?:exp=(\d+)~[^/]+|(\d{9,11})-0x[\da-f]+)\/)(.+)$/i;
-/** Fresh signatures are fetched this long before the old ones run out. */
 const REFRESH_AHEAD_S = 120;
 
 interface Signed {
@@ -152,15 +123,11 @@ function signed(url: string): Signed | null {
 }
 
 interface Signatures {
-  /** The signature of one file, by its path. */
   exact: Map<string, string>;
-  /** An adaptive signature covers the whole asset folder (`acl=/<asset>/psid=…/*`), by the asset. */
   byAsset: Map<string, string>;
-  /** When the first of them runs out. */
   expiresS: number;
 }
 
-/** Every signed link of a configuration, by what each signature covers. */
 function signatures(config: VimeoConfig): Signatures {
   const table: Signatures = { exact: new Map(), byAsset: new Map(), expiresS: Number.POSITIVE_INFINITY };
   for (const url of [config.hlsUrl, ...config.progressive.map((p) => p.url)]) {
@@ -173,11 +140,6 @@ function signatures(config: VimeoConfig): Signatures {
   return table;
 }
 
-/**
- * Keeps a download's links signed: a link about to expire gets the matching fresh signature from
- * the player's `config_refresh_url` (one refresh at a time; the same file, or the same asset
- * folder, re-signed). Without a refresh, or when it fails, the link goes as it was.
- */
 export class SignedLinks {
   private fresh: Promise<VimeoConfig | null> | null = null;
   private latest: Signatures | null = null;
@@ -203,7 +165,6 @@ export class SignedLinks {
     return this.latest;
   }
 
-  /** A fetch that sends each request on its current signature (the URL checked again: the host may change). */
   fetch(base: FetchLike, isAllowedHost: (host: string) => boolean): FetchLike {
     return async (url, init) => {
       const now = await this.current(url);

@@ -1,7 +1,3 @@
-/**
- * Every TRA station as TDX lists it (`v3/Rail/TRA/Station`): id, Chinese name, English name.
- * The ODS timetables use the same ids.
- */
 export const TRA_STATION_ROWS: readonly (readonly [id: string, zh: string, en: string])[] = [
   ["0900", "基隆", "Keelung"],
   ["0910", "三坑", "Sankeng"],

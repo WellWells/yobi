@@ -23,11 +23,6 @@ interface Props {
   t: (key: string) => string;
 }
 
-/**
- * The grant list is taller than a short window: capped to the room on its side of the button, it scrolls
- * inside. Scrolling the settings page instead carries the button out of view, and the menu hides with it.
- * Only the height is set — Mantine's default `size` apply also widens the max width to the whole window.
- */
 export const GRANT_MENU_MIDDLEWARES: NonNullable<MenuProps['middlewares']> = {
   flip: true,
   shift: true,
@@ -56,7 +51,6 @@ interface EditorProps {
   chips: GrantItem[];
   groups: GrantMenuGroup[];
   onChange: (next: BotGrant[]) => void;
-  /** Shown first in the row, before the chips. */
   leading?: React.ReactNode;
   t: (key: string) => string;
 }
@@ -70,7 +64,6 @@ export function matchesGrant(entry: { grant: string; label: string }, query: str
   return `${entry.label} ${entry.grant}`.normalize('NFKC').toLowerCase().includes(query.trim().normalize('NFKC').toLowerCase());
 }
 
-/** A removable chip per grant and a "+ Permission" menu of what is left. */
 const BotGrantEditor: React.FC<EditorProps> = ({ grants, chips, groups, onChange, leading, t }) => {
   const [query, setQuery] = useState('');
   const filtered = groups.map((group) => ({ ...group, items: group.items.filter((entry) => matchesGrant(entry, query)) })).filter((group) => group.items.length);
@@ -81,7 +74,6 @@ const BotGrantEditor: React.FC<EditorProps> = ({ grants, chips, groups, onChange
       <Tooltip
         key={chip.grant}
         label={chip.limits.length === 0 ? chip.description : (
-          // Text, not tags: a tooltip inverts the colour scheme, and gray tags lose contrast on it.
           <Stack gap={2}>
             <Text inherit>{chip.description}</Text>
             <Text inherit fw={600}>{chip.limits.map((limit) => t(GRANT_LIMIT_KEYS[limit])).join(' · ')}</Text>
@@ -148,7 +140,6 @@ const BotGrantEditor: React.FC<EditorProps> = ({ grants, chips, groups, onChange
   </Group>;
 };
 
-/** Top right of a paired account's row in both platforms' lists; the caller confirms before unpairing. */
 export const UnpairButton: React.FC<{ label: string; onClick: () => void }> = ({ label, onClick }) => (
   <AppButton
     variant="subtle"
@@ -162,10 +153,6 @@ export const UnpairButton: React.FC<{ label: string; onClick: () => void }> = ({
   </AppButton>
 );
 
-/**
- * The owner ("me") mark is a switch, not a grant: outlined "Mark as me" while off and filled with a
- * check once on, so it never reads like the grey removable grant chips beside it.
- */
 export function ownerToggleLook(isOwner: boolean): { variant: 'light' | 'outline'; labelKey: string } {
   return isOwner
     ? { variant: 'light', labelKey: 'settings.bot.perm.owner' }
@@ -174,10 +161,6 @@ export function ownerToggleLook(isOwner: boolean): { variant: 'light' | 'outline
 
 const FOLLOW_GENERAL_CAP = 'default';
 
-/**
- * This account's own download cap in place of the one for everyone (Settings › Downloader): shown
- * for an account that holds the downloader. "Default" stores nothing, so it follows that setting.
- */
 const BotUserDownloadCap: React.FC<{ platform: string; userId: string; t: (key: string) => string }> = ({ platform, userId, t }) => {
   const [caps, setCaps] = useState<Record<string, BotDownloadCap> | null>(null);
   useEffect(() => { void ytdlToolsApi.getBotUserDownloadCaps().then(setCaps); }, []);
@@ -204,11 +187,6 @@ const BotUserDownloadCap: React.FC<{ platform: string; userId: string; t: (key: 
   );
 };
 
-/**
- * One paired account's extra rights, under its row in the Telegram or LINE paired list: the
- * owner ("me") toggle and the grant editor. The only editor of an account's grants; every other
- * page shows them read-only and points here.
- */
 export const BotUserPermissions: React.FC<Props> = ({ access, userId, t }) => {
   const [confirmOwner, setConfirmOwner] = useState(false);
   const grants = access.grantsFor(userId);
@@ -247,7 +225,7 @@ export const BotUserPermissions: React.FC<Props> = ({ access, userId, t }) => {
         )}
       />
 
-      {/* The owner is never capped; anyone who may download is, by their own cap or the one for everyone. */}
+      {}
       {!isOwner && grants.includes('download') && <BotUserDownloadCap platform={access.platform} userId={userId} t={t} />}
 
       {isOwner && (
@@ -273,11 +251,6 @@ export const BotUserPermissions: React.FC<Props> = ({ access, userId, t }) => {
   );
 };
 
-/**
- * What a platform's accounts are given the moment they pair (with a code, or let in), above the
- * paired list; `hint` says who that is where it is not a code. Shell and admin are never offered;
- * accounts already paired keep their own grants.
- */
 export const BotDefaultGrants: React.FC<{ access: BotAccessControls; t: (key: string) => string; hint?: string }> = ({ access, t, hint }) => {
   const grants = access.defaultGrants;
   const view = useMemo(

@@ -9,12 +9,6 @@ import { stayOnHosts } from './siteFetch';
 import type { XThread } from './xPosts';
 import type { XRead } from './xReader';
 
-/*
- * Reads a 4chan thread through the site's public JSON API: one plain request, no cookie, no window,
- * the replies in the same answer. An archived thread reads the same until it is pruned (404); the
- * number of a reply is no thread (404). Third-party archives are never asked.
- */
-
 const API_HOST = 'a.4cdn.org';
 const stayOnApi = stayOnHosts('4chan', (host) => host.toLowerCase() === API_HOST);
 
@@ -26,10 +20,6 @@ function parseJson(text: string): unknown {
   }
 }
 
-/**
- * The opening post, with its replies when the analysis wants them; `value` null when there is no
- * thread (404). `signal` (a flow's Stop) aborts the request in flight.
- */
 export async function readFourChanThread(
   { url }: Pick<PostLink, 'url'>,
   { comments, signal }: Pick<SiteReadOptions, 'comments' | 'signal'>,

@@ -12,10 +12,8 @@ import { getLangCache, localizeUserFacingError, t } from '../i18n';
 import { isAllowedFilePath } from './context';
 import { config } from '../config';
 
-/** One name at a time: a new request (another box, another model) drops the one before it. */
 let running: { id: string; controller: AbortController } | null = null;
 
-/** Only a markdown file in the outputs folder is read: the box names a conversation or a document there. */
 async function readOutputMarkdown(filePath: string): Promise<string | null> {
   if (!/\.md$/i.test(filePath) || !await isAllowedFilePath(filePath)) return null;
   try {

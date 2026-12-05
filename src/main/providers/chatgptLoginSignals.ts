@@ -8,17 +8,11 @@ export interface ChatgptAuthSignals {
 export interface ChatgptPageSignals {
   isAuthHost: boolean;
   hasComposer: boolean;
-  /** The page's own session endpoint answered, without an access token. */
   sessionSignedOut: boolean;
 }
 
 const SESSION_TIMEOUT_MS = 5_000;
 
-/*
- * Read in the page, never from its words (they follow the account's language). Signed out or
- * expired, `/api/auth/session` answers without an `accessToken`; a fetch that fails, an error
- * status or a body that is not JSON says nothing, so a network blip is not "signed out".
- */
 export const CHATGPT_PAGE_SIGNALS_JS = `(async () => {
   const host = (location.hostname || '').toLowerCase();
   const isAuthHost = host.includes('auth.openai.com');

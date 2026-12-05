@@ -10,14 +10,8 @@ interface FlowTemplatesModalProps {
   t: (key: string) => string;
   onClose: () => void;
   onPick: (template: FlowTemplate) => void;
-  /** Creates an empty flow. The gallery is the "new flow" page, so starting blank lives here too. */
   onBlank: () => void;
-  /** Opens "Create with AI", seeded with an unmatched search (`FlowTemplateGallery`). */
   onGenerate: (seed: string) => void;
-  /**
-   * Mantine gives each Modal its own Escape listener, so with the setup wizard stacked on top
-   * one keypress closes both and the gallery never gets to be the thing you come back to.
-   */
   escapeDisabled?: boolean;
 }
 
@@ -26,8 +20,6 @@ export const FlowTemplatesModal: React.FC<FlowTemplatesModalProps> = ({
 }) => {
   const [query, setQuery] = useState('');
 
-  // A gallery that reopens still filtered to the last search looks empty for no stated reason.
-  // Keyed on `open` only, so returning from the wizard keeps the search the user typed.
   useEffect(() => {
     if (open) setQuery('');
   }, [open]);

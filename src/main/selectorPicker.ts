@@ -96,7 +96,6 @@ export async function pickSelector(args: ScraperPickRequest): Promise<ScraperPic
     height: 900,
     show: false,
     title: t(strings, 'flow.skill.scraper.pickWindowTitle'),
-    // Same as the sign-in window: Yobi's icon, and no native menu bar on Windows.
     icon: getWindowIcon(),
     autoHideMenuBar: true,
     webPreferences: {

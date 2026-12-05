@@ -1,15 +1,8 @@
-/**
- * The words the markdown renderer itself adds to an answer: the footnote section's label and the
- * callout titles. They live in the language files like every other string; the capture window
- * has no language loaded, so main resolves them and sends them along with the request.
- */
-
 export const ALERT_KINDS = ['note', 'tip', 'important', 'warning', 'caution'] as const;
 export type AlertKind = typeof ALERT_KINDS[number];
 
 export interface MarkdownLabels {
   footnotes: string;
-  /** Accessible name of a footnote's back link; `{{n}}` is the reference number. */
   footnoteBack: string;
   alerts: Record<AlertKind, string>;
 }

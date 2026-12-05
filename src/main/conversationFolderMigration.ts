@@ -8,16 +8,6 @@ import { getOutputDir } from './files';
 import { getFlowDataDir } from './flow/paths';
 import { sendLog } from './helpers';
 
-/*
- * Once, at start-up: the bot chats' conversations written before folders existed (`tg-….md`,
- * `line-….md` at the top of outputs) are filed into `Telegram/` and `LINE/`, where new ones now go.
- * Through `moveConversations`, so a busy one is left and tried again at the next start; the flag is
- * written only when nothing was left. Flow results from before carry no sign of being one: they stay.
- * The flag lives in the flow data folder (`conversation-folders.json`): a factory reset deletes it
- * with the outputs, and restoring conversations from a backup clears it, since that can bring old
- * top-level bot files back.
- */
-
 export { FOLDER_STATE_FILE, folderStatePath };
 
 const BOT_FILE_RE = /^(tg|line)-.+\.md$/i;
@@ -31,17 +21,12 @@ async function botFilesFiled(): Promise<boolean> {
   }
 }
 
-/** The folder a top-level bot conversation file belongs in, by its name, or null. */
 export function botFolderForFileName(fileName: string): string | null {
   const match = BOT_FILE_RE.exec(fileName);
   if (!match) return null;
   return match[1].toLowerCase() === 'tg' ? SYSTEM_FOLDERS.telegram : SYSTEM_FOLDERS.line;
 }
 
-/**
- * Files the top-level bot conversations, once. Resolves to how many moved and how many were left
- * (busy, or failed), or null when it had already run.
- */
 export async function fileBotConversationsOnce(): Promise<{ moved: number; left: number } | null> {
   if (await botFilesFiled()) return null;
   const root = await getOutputDir();

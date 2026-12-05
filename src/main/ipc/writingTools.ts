@@ -6,7 +6,6 @@ import { runWritingTools } from '../chat/writingTools';
 import { oneShotIo, quickActionModelUrl, rememberQuickActionModel } from '../chat/oneShotRequest';
 import { sendLog, sendToRenderer } from '../helpers';
 
-/** One request at a time: a new one replaces the one before it, which is dropped. */
 let running: { id: string; controller: AbortController } | null = null;
 
 function sendProgress(progress: WritingToolsProgress): void {
@@ -14,7 +13,6 @@ function sendProgress(progress: WritingToolsProgress): void {
 }
 
 export async function handleWritingToolsRun(raw: unknown): Promise<WritingToolsResult> {
-  // Too long is its own answer, not a malformed request: the user is told to select less.
   const rawText = raw && typeof raw === 'object' ? (raw as Record<string, unknown>).text : undefined;
   if (typeof rawText === 'string' && rawText.length > WRITING_TEXT_MAX_CHARS) return { ok: false, reason: 'tooLong' };
   const request = parseWritingToolsRequest(raw);

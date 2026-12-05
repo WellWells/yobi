@@ -39,11 +39,6 @@ import { fetchLineItem, lineNotes } from './xMediaLine';
 import { chatLimitBytes, downloadLimitBytes, ytdlAccessFor } from './ytdlAccess';
 import type { PostPicks, XMedia, XPost } from './xPosts';
 
-/**
- * A post's files, all fetched at once (a 10-photo post is one round trip, not ten) and returned in
- * the post's order. The first failure stops the rest and is the one thrown, never the stops it
- * caused: the caller reads it to decide whether a kept read is read again.
- */
 async function fetchItems(
   plan: FetchPlan,
   media: XMedia[],
@@ -79,7 +74,6 @@ async function fetchItem(
 ): Promise<Delivered> {
   const { post, site, stem, destination, jobDir, folder } = plan;
   if (destination === 'line') return fetchLineItem(plan, count, item, index, signal);
-  // A chat's limit is a hard stop; the desktop preview may fall back to a version over it.
   const cap = destination === 'preview' ? null : destinationLimitBytes(destination, chatLimitBytes);
   if (item.kind === 'photo') {
     const size = destination === 'local' ? 'orig' : 'large';
@@ -100,23 +94,17 @@ async function fetchItem(
   return { target: earlier?.target ?? file, preview: item.image, kind: item.kind, bytes, source, ...(earlier?.reused ? { reused: true } : {}) };
 }
 
-/** An earlier paste's file used again: noted anew, so it stays as long from now as a fresh download would. */
 async function keptAgain(file: string): Promise<string> {
   await recordDownloads([file]).catch(() => {});
   return file;
 }
 
-/** The step's reader, `auto` meaning the first Gemini API key; "" when none is set or found. */
 function readerUrl(raw: string | undefined): string {
   const choice = (raw ?? '').trim();
   if (choice.toLowerCase() !== 'auto') return choice;
   return autoGeminiReader(appConfig.byokInstances, appConfig.byokGroups);
 }
 
-/**
- * What the first video says and shows, read by Gemini. Asked only for a question about the post:
- * a bare link is forwarded as it is, and costs no request.
- */
 async function readVideoContent(media: XMedia[], reader: string, signal?: AbortSignal): Promise<string> {
   const video = media.find((m) => m.kind !== 'photo');
   if (!video) return '';
@@ -124,7 +112,6 @@ async function readVideoContent(media: XMedia[], reader: string, signal?: AbortS
     sendLog('🎞️ [Media] No Gemini API key to watch the video — answering from the post text');
     return '';
   }
-  // Gemini fetches the URL itself: a version only Yobi's session can fetch is no use to it.
   const fetchable = (await sizedVariants(video, signal)).filter((v) => !isLocked(v));
   if (fetchable.length === 0) {
     sendLog('🎞️ [Media] The video answers only Yobi, not Gemini — answering from the post text');
@@ -152,7 +139,6 @@ function mediaKind(items: readonly Delivered[]): string {
   return kinds.size > 1 ? 'mixed' : [...kinds][0];
 }
 
-/** The menu's picture in the desktop chat's cache, named after the picture: another item opened gets its own. */
 function menuCoverForChat(post: XPost, cover: string): Promise<string> {
   let name = '';
   try {
@@ -163,27 +149,13 @@ function menuCoverForChat(post: XPost, cover: string): Promise<string> {
   return coverForChat({ prefix: 'pick', id: `${post.id}-${name}`, url: cover, host: /(^|\.)(?:fbcdn\.net|cdninstagram\.com)$/i });
 }
 
-/** What the menu sends besides its text and buttons. */
 interface MenuPictures {
-  /** The step's media: the album's files for Telegram, the picture's URL, or none. */
   media: string[];
-  /** Each item's picture by its button's input (none for no picture): what the desktop chat and LINE draw them with. */
   itemImages: Map<string, string>;
-  /** The album numbers the items it shows, from and to. */
   album?: { from: number; to: number };
-  /** The desktop chat's one picture above the menu, from its cache: an account's profile picture. */
   shown?: string;
 }
 
-/**
- * The pictures of a menu's items (`postPickMenu.ts`). The desktop chat draws each button as its
- * item's picture, kept in its cache; a button whose picture cannot be fetched stays a word.
- * Telegram gets them as one album in the buttons' order, from the same cache, so a bot step can
- * send them after this step is done — every one or none, or the numbers would not match, else
- * the linked item's picture by URL. LINE fetches each URL itself, as a carousel to tap. LINE PC
- * sends every picture as a message of its own, ringing everyone's phone in the chat: its menu is
- * the numbered lines alone. An account's menu (an Instagram profile) shows only its profile picture.
- */
 async function menuPictures(post: XPost, picks: PostPicks, destination: XMediaDestination): Promise<MenuPictures> {
   if (destination === 'lineSelf') return { media: [], itemImages: new Map() };
   if (picks.account) {
@@ -194,7 +166,6 @@ async function menuPictures(post: XPost, picks: PostPicks, destination: XMediaDe
   const items = pickWindow(picks.items);
   const thumbs = items.map(pickThumb);
   const byInput = (images: string[]) => new Map(items.flatMap((item, index) => (images[index] ? [[item.link, images[index]] as const] : [])));
-  // The carousel shows the linked item among the others: no picture of its own above them.
   if (destination === 'line') return { media: [], itemImages: byInput(thumbs) };
   const cached = await Promise.all(thumbs.map((thumb) => (thumb ? menuCoverForChat(post, thumb) : Promise.resolve(''))));
   if (destination === 'preview') return { media: [], itemImages: byInput(cached) };
@@ -204,24 +175,16 @@ async function menuPictures(post: XPost, picks: PostPicks, destination: XMediaDe
   return { media: [pickCover(picks)].filter(Boolean), itemImages: new Map() };
 }
 
-/**
- * The menu of a link offering several items: who and how many, each item's picture, and a button
- * per item plus "all" (`postPickMenu.ts`). Nothing is downloaded but the pictures, which the chat
- * only shows: no Downloader use.
- */
 async function pickMenu(post: XPost, picks: PostPicks, destination: XMediaDestination): Promise<string> {
   const strings = getLangCache();
   const pictures = await menuPictures(post, picks, destination);
   const count = String(picks.items.length);
-  // An account's menu (an Instagram profile) carries its bio above the choice.
   const text = picks.account
     ? [post.text, t(strings, 'xMedia.profile.menu')].filter(Boolean).join('\n\n')
     : pictures.album
       ? t(strings, 'xMedia.story.menuAlbum', { count, from: String(pictures.album.from), to: String(pictures.album.to) })
       : t(strings, 'xMedia.story.menu', { count });
   const message = xPostMessage({ name: post.name, author: post.author, text, link: post.link });
-  // The desktop chat has its own "analyze" button under the turn; a bot chat's is in the menu.
-  // Pictures follow the buttons' inputs, not their places: an account's starts with "analyze".
   const buttons = pickMenuButtons(picks, post.media.length, strings, destination !== 'preview').map((button) => {
     const image = pictures.itemImages.get(button.input);
     return image ? { ...button, image } : button;
@@ -230,9 +193,6 @@ async function pickMenu(post: XPost, picks: PostPicks, destination: XMediaDestin
   sendLog(`🐦 [Media] ${picks.items.length} items to choose from — menu sent with ${pictures.album ? `an album of ${pictures.media.length}` : `${pictures.itemImages.size || (shown ? 1 : 0)} pictures`}, nothing downloaded`);
   const photos = pictures.media;
   return JSON.stringify({
-    // The desktop chat writes a turn only for a step with output: its menu is the text (an
-    // account's, its profile picture), the pictures are its buttons. A bot step reads the fields
-    // below, never a text as a file.
     output: destination === 'preview' ? shown || message : photos.join('\n'),
     previews: '',
     count: String(photos.length || (shown ? 1 : 0)),
@@ -262,18 +222,11 @@ async function pickMenu(post: XPost, picks: PostPicks, destination: XMediaDestin
   });
 }
 
-/**
- * The post's text and media, with no progress reported: unlike a YouTube download, a forwarded
- * post shows no status line — quality, percentage or time left — only the post itself.
- */
 export async function execXMedia(config: Record<string, string>, signal?: AbortSignal): Promise<string> {
   const raw = (config.input ?? '').trim();
   const input = parseXMediaInput(raw);
   if (!input) throw new FlowUserError('flow.error.xPostUrl', { url: raw }, `X media: no post link of a site it reads (${postSiteNames()}) in: ${raw}`);
-  // The "MP3" built-ins: the post's videos as MP3s, one Downloader use as a video's MP3 is.
   if (config.audio === 'mp3') return countDownload(input.source, signal, () => postAudio(input, config, signal));
-  // A question about the post is answered, not downloaded: no Downloader use. Nor is a menu of a
-  // person's stories, which only offers the download a button then runs.
   const done = await countDownload(input.prompt === '' ? input.source : null, signal, () => postMedia(input, config, signal), (r) => !r.menu);
   return done.json;
 }
@@ -289,30 +242,19 @@ async function postMedia(
   const access = readAccessOf(config);
   const read = await readLinkedThreadCached(input, 'media', signal, access);
   let post = read.value.focal;
-  // A post that only quotes a video: the video it quotes is what the person wants.
   let media = post.media.length > 0 ? post.media : post.quoteMedia;
-  // Words besides the link ask about the post: that is answered, not forwarded, so nothing is
-  // downloaded — a video too large to send must not stop the answer.
   const forwarding = input.prompt === '';
   const account = isAccountLink(input);
-  // A link offering a choice (a person's stories): a chat gets the menu; a step saving to this
-  // computer, which cannot ask, takes them all.
   if (forwarding && post.picks && destination !== 'local') return { json: await pickMenu(post, post.picks, destination), menu: true };
 
   void cleanupYtdlJobs().catch(() => {});
   const jobDir = await createYtdlJobDir();
   try {
-    // A chat a file is sent to (Telegram, LINE PC) gets the best version under the person's limit:
-    // the owner's cap without the admin right (or, on LINE PC, being the owner), and never more
-    // than the chat takes now (`chatLimitBytes`).
     const chatLimit = destination === 'telegram' || destination === 'lineSelf'
       ? chatLimitBytes(await ytdlAccessFor(config), destination)
       : undefined;
-    // What LINE cannot fetch is kept on the computer: within this person's limit, as any download.
     const lineAccess = destination === 'line' ? await ytdlAccessFor(config) : null;
     const keptLimitBytes = lineAccess ? downloadLimitBytes(lineAccess, 'local') : null;
-    // Downloads go to the downloads folder, what a Telegram or LINE PC bot step sends too; the
-    // folder's cleanup removes them.
     const saves = destination === 'local' || destination === 'telegram' || destination === 'lineSelf';
     const planFor = (from: XPost, items: XMedia[]): FetchPlan => ({
       post: from,
@@ -326,7 +268,6 @@ async function postMedia(
     });
     let plan = planFor(post, media);
     const fetched = !forwarding ? [] : await fetchItems(plan, media, signal, chatLimit).catch(async (err: unknown) => {
-      // A kept read's media addresses may have expired: forget it, read the post once more and try again.
       if (!read.cached || signal?.aborted || err instanceof FlowUserError) throw err;
       forgetLinkedThread(input, 'media', access);
       sendLog(`♻️ [${site}] The media of a kept read failed (${err instanceof Error ? err.message : String(err)}) — reading the post again`);
@@ -335,7 +276,6 @@ async function postMedia(
       plan = planFor(post, media);
       return fetchItems(plan, media, signal, chatLimit);
     });
-    // LINE only: a file kept on the computer, or sent as a link, is nothing to hand the chat.
     let saved = fetched.filter((item) => item.target);
     if (destination === 'preview' && fetched.length > 0) {
       saved = [];
@@ -356,12 +296,12 @@ async function postMedia(
       kept.push(item.reused ? await keptAgain(item.kept) : await saveIntoFolder(item.kept, plan.keptFolder, path.basename(item.kept), item.source));
     }
     const videoText = forwarding ? '' : await readVideoContent(media, readerUrl(config.reader), signal);
-    const parts = { name: post.name, author: post.author, text: post.text, link: post.link, heading: post.heading };
+    const strings = getLangCache();
+    const words = post.preview ? [post.text, t(strings, 'xMedia.notice.preview', { site })].filter(Boolean).join('\n\n') : post.text;
+    const parts = { name: post.name, author: post.author, text: words, link: post.link, heading: post.heading };
     const split = splitCaption(parts, destination, saved.length > 0);
     const opening = split.overflow ? telegramCaptionLead(parts, TELEGRAM_CAPTION_CHARS) : { lead: split.caption, rest: '' };
-    const strings = getLangCache();
     const notes = lineAccess ? lineNotes(fetched, kept, { site, showPath: lineAccess.showPath, keptLimitBytes }) : '';
-    // Over the limit only in Markdown: counted as Telegram counts, it all goes under the media.
     const whole = split.overflow && !opening.rest ? { caption: opening.lead, overflow: '' } : split;
     const caption = [whole.caption, notes].filter(Boolean).join('\n\n');
     const { overflow } = whole;
@@ -369,7 +309,6 @@ async function postMedia(
       ? t(strings, 'xMedia.summary.saved', { count: String(saved.length), folder: `\`${path.dirname(saved[0].target)}\`` })
       : '';
     const json = JSON.stringify({
-      // One per line: a bot step sends several as one album.
       output: saved.map((i) => i.target).join('\n'),
       previews: saved.map((i) => i.preview).join('\n'),
       count: String(saved.length),
@@ -387,24 +326,15 @@ async function postMedia(
       prompt: input.prompt,
       videoText,
       savedLocally: destination === 'local' && saved.length > 0 ? '1' : '0',
-      // Shown in the desktop chat, not kept: the cache the chat reads from.
       chatMedia: destination === 'preview' ? saved.map((i) => i.target).join('\n') : '',
       summary,
       notice: media.length === 0 ? t(strings, 'xMedia.notice.none') : '',
-      // The "analyze" button's line; a story has no caption or comments to analyze. An account's
-      // (an Instagram profile's "all") is named for the account, so it rides in `buttons`.
       analyze: isStoryLink(input) || account ? '' : xAnalyzeInput(post.link),
-      // The "MP3" button's line, for a forwarded post with a video. A story keeps its own link
-      // (`?yobi=one` names the one story); an account's many posts get none.
       mp3: forwarding && !account && postHasSound(media) ? postAudioInput(isStoryLink(input) ? input.url : post.link) : '',
-      // A menu's choices and their pictures (`pickMenu`); none here but an account's "analyze",
-      // and the forward's bot step reads the fields.
       buttons: account && destination !== 'preview'
         ? formatFlowButtons([{ label: t(strings, 'x.analyze.account'), input: xAnalyzeInput(post.link) }])
         : '',
       buttonImages: '',
-      // A forum article's title, which names the chat, and its header as a card for the desktop
-      // chat to draw in place of the message's opening block (`h`).
       title: post.title || post.card?.title || '',
       card: post.card && post.heading ? JSON.stringify({ ...post.card, h: post.heading }) : '',
     });

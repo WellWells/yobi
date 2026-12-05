@@ -6,12 +6,9 @@ export interface SettingFieldProps {
   label: string;
   hint?: string;
   children: React.ReactNode;
-  /** A small control at the right end of the label row (the custom instructions' "Tidy"). */
   action?: React.ReactNode;
 }
 
-// Like SettingRow, a field's label carries no icon. The label names the text field inside
-// (`FieldLabelContext`): a plain Text above an input is not its label to a screen reader.
 export const SettingField: React.FC<SettingFieldProps> = ({ label, hint, children, action }) => {
   const labelId = useId();
   const title = <Text id={labelId} fz="var(--font-size-base)" fw={600} c="var(--mantine-color-default-color)">{label}</Text>;

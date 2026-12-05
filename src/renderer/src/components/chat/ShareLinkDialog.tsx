@@ -21,7 +21,6 @@ interface ShareLinkDialogProps {
   open: boolean;
   onClose: () => void;
   markdown: string;
-  /** Turns the paste carries; 0 for a document that is not a conversation. */
   turnCount: number;
   t: (key: string) => string;
 }

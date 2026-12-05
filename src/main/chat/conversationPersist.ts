@@ -21,18 +21,14 @@ export async function appendOrCreateConversation(args: {
   threadUrl: string | null;
   targetUrl: string;
   onLog: (message: string) => void;
-  /** Send time of a message that started a new provider thread. */
   threadAt?: string;
-  /** The Maps place this turn carried reviews of. */
   map?: MapPlaceRef;
-  /** Name prefix for a new file (a bot chat's conversation). */
   fileLabel?: string;
 }): Promise<string> {
   const { plan, conversationPath, threadUrl, targetUrl, onLog, map } = args;
 
   if (plan && conversationPath) {
     try {
-      // Moved into a folder while the answer was coming: found again by its id, not started over.
       const target = await resolveConversationPath({ path: conversationPath }) ?? conversationPath;
       await recordConversationTurn({
         conversationPath: target,

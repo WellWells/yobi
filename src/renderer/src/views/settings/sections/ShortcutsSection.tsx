@@ -19,7 +19,6 @@ type RowWiring =
   Pick<ShortcutRowProps, 'combos' | 'message'>
   & Partial<Pick<ShortcutRowProps, 'modified' | 'onCommit' | 'onReset' | 'onStartRecording'>>;
 
-/** Puts each changed OS hotkey back to its default, first clearing any that holds another's default. */
 export async function restoreOsHotkeyDefaults(slots: readonly LegacySlot[]): Promise<void> {
   const changed = slots.filter((slot) => slot.modified);
   for (const slot of changed) {
@@ -57,9 +56,6 @@ export const ShortcutsSection: React.FC<Props> = ({
     'global.quickExport': quickExport,
     'global.regionAsk': region,
   };
-  // "Restore defaults" puts every default back, the OS hotkeys included — which also turns back on
-  // any of them that was cleared. Main checks each against the others' current combos, so a slot
-  // holding another slot's default is cleared first; otherwise a swapped pair would stay put.
   const resetEverything = async (): Promise<void> => {
     shortcuts.resetAll();
     await restoreOsHotkeyDefaults([hotkey, quickExport, region]);

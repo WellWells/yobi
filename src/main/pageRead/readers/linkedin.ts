@@ -24,9 +24,7 @@ function repliesOf(comments: unknown): ReaderReply[] {
   });
 }
 
-/** A post's page says all of it in JSON-LD to a visitor, with the first few of its comments. */
 export const linkedinReader: PageSiteReader = {
-  // Pulse is an article, and the general reader's.
   matches: (url) => /(?:^|\.)linkedin\.com$/.test(url.hostname) && /^\/(?:posts|feed\/update)\//.test(url.pathname),
   read(html, url) {
     const post = jsonLdNodes(html).find((node) => POST_TYPES.has(node['@type']) && stringOf(node.articleBody).trim());

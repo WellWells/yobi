@@ -28,7 +28,6 @@ const DIRECTION_ICON: Record<MemoryCurateDirection, React.ReactNode> = {
 
 interface Props {
   open: boolean;
-  /** The direction the tidy starts with — what the user asked for in a chat, or nothing. */
   focus: string;
   snapshot: UserMemorySnapshot;
   onClose: () => void;
@@ -45,10 +44,6 @@ function initialPicks(proposal: MemoryCurateProposal): Record<string, CardPick> 
   ]));
 }
 
-/**
- * The model proposes, the user decides. Nothing reaches the memory until "apply", and then only
- * the ticked changes, each checked again against the memory as it is at that moment.
- */
 export const MemoryCurateModal: React.FC<Props> = ({ open, focus, snapshot, onClose, t, locale }) => {
   const [screen, setScreen] = useState<Screen>('start');
   const [modelUrl, setModelUrl] = useState('');
@@ -61,14 +56,12 @@ export const MemoryCurateModal: React.FC<Props> = ({ open, focus, snapshot, onCl
   const [applied, setApplied] = useState<Applied | null>(null);
   const [undone, setUndone] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
-  // A result that arrives after the window was closed or a newer request started is dropped.
   const requestSeq = useRef(0);
 
   useEffect(() => {
     if (!open) return;
     requestSeq.current += 1;
     setScreen('start');
-    // A tidy asked for in a chat already carries its own words, so it starts on the custom row.
     setDirection(focus.trim() ? 'custom' : 'all');
     setInstruction(focus);
     setFeedback('');
@@ -90,7 +83,6 @@ export const MemoryCurateModal: React.FC<Props> = ({ open, focus, snapshot, onCl
     onClose();
   }, [screen, onClose]);
 
-  /** The chosen row as the model reads it: a preset's own words, or the user's. */
   const directive = useMemo(() => (direction === 'custom'
     ? instruction.trim()
     : MEMORY_CURATE_PRESETS.find((preset) => preset.key === direction)?.instruction ?? ''), [direction, instruction]);
@@ -119,8 +111,6 @@ export const MemoryCurateModal: React.FC<Props> = ({ open, focus, snapshot, onCl
     setScreen('failed');
   }, [modelUrl, directive, feedback, proposal, t]);
 
-  // A web page already writing its answer cannot be interrupted, so the window does not wait for
-  // it: it goes back at once and drops whatever arrives later.
   const cancelRun = useCallback(() => {
     requestSeq.current += 1;
     void userMemoryApi.cancelCuration();

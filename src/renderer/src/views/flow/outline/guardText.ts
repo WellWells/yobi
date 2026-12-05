@@ -3,10 +3,6 @@ import type { SkillInstance } from '../../../../../shared/types';
 import { stepDisplayName } from '../stepSummary';
 import type { GuardBlock, OutlineRow } from './outlineModel';
 
-/**
- * What a closed guard's condition says under its name, in the editor and the outline alike:
- * "成立時：略過這一輪「逐篇處理」" (the skip's own summary, `flow.summary.exit.*`).
- */
 export function guardTexts(
   rows: readonly OutlineRow[],
   guards: ReadonlyMap<string, GuardBlock>,

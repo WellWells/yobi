@@ -18,7 +18,6 @@ const LINE_STYLE = {
   textOverflow: 'ellipsis',
 };
 
-/** Used, read, could not be read; a page never opened keeps its slot empty, so titles line up. */
 function ResultMark({ result, t }: { result: ResearchResult; t: Translate }) {
   const label = result.state ? t(`agent.research.mark.${result.state}`) : undefined;
   return (
@@ -91,10 +90,6 @@ function SearchRow({ search, t }: { search: ResearchSearch; t: Translate }) {
   );
 }
 
-/**
- * Every query a research step sent, closed by default; opening one lists every result it returned,
- * read or not, marked by what became of it.
- */
 export function ResearchResults({ searches, t }: { searches: readonly ResearchSearch[]; t: Translate }) {
   return (
     <Stack gap={1} style={{ minWidth: 0 }}>

@@ -1,5 +1,3 @@
-/* Two-finger swipe on a list row (macOS). Nothing here applies until the row is revealed, so an
-   idle row looks exactly like the row without the swipe layer (its focus ring is not clipped). */
 .root {
   position: relative;
 }
@@ -9,8 +7,6 @@
   border-radius: var(--radius);
 }
 
-/* The row slides over the actions; its own fill may be translucent (selected = accent-dim), so it
-   gets the list's background underneath while revealed. */
 .content {
   position: relative;
   z-index: 1;
@@ -37,7 +33,6 @@
   flex-direction: row-reverse;
 }
 
-/* Past the open width the cells share the revealed space, like Mail. */
 .cell {
   flex: 1 1 0;
   min-width: 0;
@@ -49,7 +44,6 @@
   overflow: hidden;
 }
 
-/* Armed full swipe: the full-swipe action takes the whole space and its icon rides the row's edge. */
 .actions[data-armed='true'] .cell:not([data-full='true']) {
   flex: 0 0 0;
 }
@@ -79,7 +73,6 @@
   color: var(--mantine-color-white);
 }
 
-/* The theme's brand fill and its label (brandFill): white on the raw accent was 1.54:1 (Cyberpunk). */
 .circle[data-tone='accent'] {
   background: var(--mantine-primary-color-filled);
   color: var(--mantine-primary-color-contrast);

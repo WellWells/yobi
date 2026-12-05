@@ -2,16 +2,7 @@ import { createHash } from 'node:crypto';
 import { FlowUserError } from '../flow/userError';
 import { PACK_MAX_STICKERS } from '../lineSticker/meta';
 
-/*
- * A Kakao emoticon pack as the shop's own page loads it: `https://e.kakao.com/api/items/<slug>`,
- * public JSON. Only its structure is read, never its wording: the title is whatever the shop calls the
- * pack (Korean only — the shop has no other language), each emoticon is its `animatedUrl` (an
- * animated WebP for a moving pack, a PNG for a still one: what it is is read from its bytes), and
- * a sound pack's sound is left out, as LINE's is.
- */
-
 export const KAKAO_API_HOST = 'e.kakao.com';
-/** The CDN every picture of a pack is on. */
 export const KAKAO_CDN_HOST = 'item.kakaocdn.net';
 
 export function kakaoItemUrl(slug: string): string {
@@ -20,19 +11,13 @@ export function kakaoItemUrl(slug: string): string {
 
 export interface KakaoItem {
   slug: string;
-  /** The shop's own id of the pack (what its share link carries); "" when the answer has none. */
   hashedId: string;
   title: string;
   author: string;
-  /** The price as the shop gives it: an ISO currency and an amount; null when there is none. */
   price: { currency: string; value: number } | null;
-  /** The pack's picture, as the shop shows it in lists; "" when there is none. */
   cover: string;
-  /** Each emoticon's picture, in the shop's order. */
   pictures: string[];
-  /** Each emoticon's still picture (a PNG), in the same order; "" for one that has none. */
   stills: string[];
-  /** A pack of small emoticons (180 px), the kind KakaoTalk sends inline with text. */
   mini: boolean;
 }
 
@@ -48,7 +33,6 @@ function text(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
 }
 
-/** A picture's address, kept only when it is on the shop's CDN. */
 function cdnUrl(value: unknown): string {
   const raw = text(value);
   try {
@@ -66,7 +50,6 @@ function priceOf(value: unknown): KakaoItem['price'] {
   return /^[A-Z]{3}$/.test(currency) && Number.isFinite(amount) && amount >= 0 ? { currency, value: amount } : null;
 }
 
-/** The pack from the shop's answer; a pack with no emoticons is one the shop does not have. */
 export function parseKakaoItem(slug: string, json: unknown): KakaoItem {
   const root = record(json);
   const hero = record(root.hero);
@@ -94,7 +77,6 @@ export function parseKakaoItem(slug: string, json: unknown): KakaoItem {
   };
 }
 
-/** The price in the interface's language ("₩3,750", "KRW 3,750"); "" when there is none or it is free. */
 export function kakaoPrice(item: KakaoItem, locale: string): string {
   if (!item.price || item.price.value === 0) return '';
   try {
@@ -104,11 +86,6 @@ export function kakaoPrice(item: KakaoItem, locale: string): string {
   }
 }
 
-/**
- * The pack's part of a Telegram set name (`setKey('kakao', …)`): a slug may be 120 characters and a
- * set's key 26, so the pack is named by 20 hex digits of a hash of the shop's own id (its slug when
- * the answer gives none). The same pack always gets the same key, so a set made once is found again.
- */
 export function kakaoSetId(item: Pick<KakaoItem, 'hashedId' | 'slug'>): string {
   return createHash('sha256').update(item.hashedId || `slug:${item.slug}`).digest('hex').slice(0, 20);
 }

@@ -11,12 +11,6 @@ import type { SkillConfigProps } from './types';
 const SORTS = ['price', 'unit', 'relevance'] as const;
 const PRICE = /^\d[\d,]*(\.\d+)?$/;
 
-/**
- * The price search step: the product, the words and price range that keep accessories out, how
- * to order the offers, and whether to remember the lowest price between runs. Every field is
- * free text so a `{{variable}}` fits; a price that is neither a number nor a variable is flagged
- * before the run refuses it.
- */
 export const PriceSearchConfig: React.FC<SkillConfigProps> = ({ step, onChange, t }) => {
   const set = (key: string, value: string): void => onChange({ ...step.config, [key]: value });
   const priceError = (key: 'minPrice' | 'maxPrice'): string | undefined => {

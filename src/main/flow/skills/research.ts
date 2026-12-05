@@ -27,7 +27,6 @@ function resolveSources(raw: string): number | undefined {
   return Math.min(Math.max(parsed, MIN_SOURCES), MAX_SOURCES);
 }
 
-/** Keeps the checklist for one research call and sends a snapshot each time it changes. */
 function progressReporter(deps: FlowExecutorDeps) {
   const emit = deps.onResearchProgress;
   let state: ResearchProgress = EMPTY_RESEARCH;
@@ -59,10 +58,10 @@ export async function execResearch(
 
   const scope = maxSources === undefined ? '' : `, sources=${maxSources}`;
   const given = urls.length > 0 ? `, ${urls.length} given url(s)` : '';
-  sendLog(`🔬 [Flow] Research step — "${query}" (depth=${mode}${scope}${given})`);
+  const part = deps.researchAsker?.part === true ? ', one part of the request' : '';
+  sendLog(`🔬 [Flow] Research step — "${query}" (depth=${mode}${scope}${given}${part})`);
   const progress = progressReporter(deps);
   try {
-    // Set by the agent, never by a flow: its question was already worked out from the user's goal.
     const plannedQuestion = skillConfig.plannedQuestion === 'true';
     const outcome = await runWebSearch(
       query, providerUrl, config.locale, progress.onProgress, mode, maxSources, '', urls, plannedQuestion, deps.researchAsker,
@@ -77,8 +76,6 @@ export async function execResearch(
       output: outcome.answer,
       sources: JSON.stringify(outcome.sources.map((doc) => ({ title: doc.title, link: doc.url }))),
       count: String(outcome.sources.length),
-      // A field, not part of the answer: a flow may send `output` straight to the user, while the
-      // agent reads every field beside it.
       ...(outcome.partiallyBlocked ? { note: SEARCH_PARTIAL_BLOCK_NOTE } : {}),
       ...(foreign ? { languageNote: RESEARCH_FOREIGN_LANGUAGE_NOTE } : {}),
     });
@@ -88,7 +85,6 @@ export async function execResearch(
       ? t(getLangCache(), err.i18nKey)
       : err instanceof Error ? err.message : String(err);
     sendLog(`⚠️ [Flow] Research failed: ${message}`);
-    // Keyed on the pipeline's own error, never on the translated text.
     if (err instanceof SearchPipelineError && err.i18nKey === SEARCH_BLOCKED_KEY) throw new SearchBlockedError(message);
     throw new Error(message);
   }

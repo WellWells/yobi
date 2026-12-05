@@ -56,10 +56,6 @@ export function attachTelegramHandlers(
   bot: Bot<TelegramContext>,
   options: TelegramCommandOptions,
 ): MediaIntake {
-  // Someone the owner blocked, and anyone in a group the owner has not allowed yet (paired
-  // accounts and the owner too), gets nothing at all — no reply, no pairing, no button, no
-  // download — before any handler sees the update. The group itself is registered earlier
-  // (presence tracking, or `onPendingGroupSeen` here), so it still shows in settings.
   const pendingSeen = new Set<number>();
   bot.use(async (ctx, next) => {
     if (ctx.from && options.isBlocked?.(ctx.from.id)) {
@@ -76,11 +72,8 @@ export function attachTelegramHandlers(
       return;
     }
     if (chat) pendingSeen.delete(chat.id);
-    // After the two refusals above: a blocked person's words and a pending group's talk are never
-    // kept, and nothing is while the bot does not answer in groups at all.
     const said = ctx.message ?? ctx.editedMessage;
     if (said && options.allowGroupCommands()) options.groupChat?.record(said);
-    // A flow hears its groups whether or not the bot answers there: the owner asked for it.
     offerTelegramMessage(ctx, () => options.getBotToken?.() ?? '', options.onLog);
     await next();
   });
@@ -126,7 +119,6 @@ export function attachTelegramHandlers(
     return next();
   });
 
-  // Every inline button goes through one router: each kind registers its own prefix.
   const callbacks = options.callbacks;
   if (callbacks) {
     const answered = (handle: (ctx: TelegramContext, opts: TelegramCommandOptions) => Promise<boolean>) =>
@@ -155,7 +147,6 @@ export function attachTelegramHandlers(
   }
 
   const media = createMediaIntake(options);
-  // Lines one person sends together (a comment and what they forwarded with it) are one request.
   const burst = createMessageBurst<TelegramRequestLine>((_key, lines) => startRequestLines(options, lines)
     .catch((err: unknown) => options.onLog(`[telegram] request failed: ${getErrorMessage(err)}`)));
   const hold = (line: TelegramRequestLine): void => {
@@ -166,19 +157,16 @@ export function attachTelegramHandlers(
   bot.on('message:text', async (ctx) => {
     const text = ctx.message?.text ?? '';
     const hasLeadingCommand = ctx.message?.entities?.some((e) => e.type === 'bot_command' && e.offset === 0);
-    // Anything an unpaired person writes in private asks the managers to let them in.
     if (isUnpairedPrivate(ctx, options)) {
       await handlePairingRequest(ctx, options);
       return;
     }
-    // A path ("/tmp what is this folder") is a question once no command took it, not an unknown command.
     if (hasLeadingCommand && !looksLikePath(text)) {
       if (ctx.chat?.type === 'private' && ctx.from && options.isPairedUser(ctx.from.id)) {
         await ctx.reply(t(options.getStrings(), 'telegram.cmd.unknownCommand'));
       }
       return;
     }
-    // Telegram marks no command after a full-width "／": this bot's own names still are one.
     if (!hasLeadingCommand) {
       const typed = parseBotCommand(text, (name) => knowsChatCommand(options, name));
       if (typed && await runChatCommand(ctx, options, typed.name)) return;
@@ -198,7 +186,6 @@ export function attachTelegramHandlers(
     ['message:animation', 'message:sticker'],
     orRequest((ctx) => media.handleUnsupported(ctx)),
   );
-  // A video is handled like any file: the plan refuses it unless the caption asks for a conversion.
   bot.on(
     ['message:photo', 'message:document', 'message:voice', 'message:audio', 'message:video', 'message:video_note'],
     orRequest((ctx) => media.handle(ctx)),
@@ -215,13 +202,6 @@ export function attachTelegramHandlers(
   };
 }
 
-/**
- * A line from someone whose last request is still being worked on: they are told at once (with
- * how long it has been, and in their private chat the step it is on), instead of a silence that
- * reads as a hung bot. True = the line is dropped: it only repeats that request, or the sender is
- * not paired and a request the pace took from them still runs (it would refuse this one once that
- * ends); otherwise it waits for the run as before (`messageBurst.ts`).
- */
 function tellStillWorking(line: TelegramRequestLine, options: TelegramCommandOptions): boolean {
   const { ctx } = line;
   const chatId = ctx.chat?.id;
@@ -229,7 +209,6 @@ function tellStillWorking(line: TelegramRequestLine, options: TelegramCommandOpt
   if (chatId === undefined || userId === undefined) return false;
   const run = activeBotRun(botRunKey('telegram', String(chatId), String(userId)));
   if (!run) return false;
-  // A forward or a quoted link is new material, never the request again.
   const repeat = !line.forwardedFrom && !line.linkFromReply && repeatsRunningRequest(line.said, run);
   const paceRefuses = !options.isPairedUser(userId) && (options.pace?.holdsTurn(String(userId)) ?? false);
   const outcome = botBusyOutcome(repeat, paceRefuses);
@@ -253,24 +232,14 @@ function readLeadingCommand(ctx: TelegramContext, botUsername: string): string |
   return name.toLowerCase();
 }
 
-/**
- * Names the Telegram handlers keep for themselves: a provider alias never takes one ("/start" is
- * pairing even when a provider's default command were "start").
- */
 const TELEGRAM_RESERVED: ReadonlySet<string> = new Set([
   'start', 'init', 'status', 'restart', 'groups', 'users', 'invite', BUILTIN_NEW_COMMAND,
 ]);
 
-/** A provider's own command name ("/gemini", or "/ai" when the ChatGPT command is renamed). */
 function providerTargetFor(options: TelegramCommandOptions, name: string): ResolvedProviderCommand | null {
   return resolveProviderTarget({ name, argument: '' }, options.getProviderCommands(), TELEGRAM_RESERVED);
 }
 
-/**
- * One of the provider's names (`PROVIDER_ALIASES`: "/gpt" when the ChatGPT command is renamed), as
- * LINE, Discord and Slack answer them — and like them, only after the built-in and flow commands:
- * a flow named "gpt" stays that flow.
- */
 function providerAliasFor(options: TelegramCommandOptions, name: string): ResolvedProviderCommand | null {
   return resolveProviderAlias({ name, argument: '' }, options.getProviderCommands(), TELEGRAM_RESERVED);
 }
@@ -279,7 +248,6 @@ function providerCommandFor(options: TelegramCommandOptions, name: string): Reso
   return providerTargetFor(options, name) ?? providerAliasFor(options, name);
 }
 
-/** A name `runChatCommand` (or /new, /help) answers. */
 function knowsChatCommand(options: TelegramCommandOptions, name: string): boolean {
   if (name === BUILTIN_NEW_COMMAND || name === BOT_HELP_COMMAND) return true;
   return providerCommandFor(options, name) !== null
@@ -287,10 +255,6 @@ function knowsChatCommand(options: TelegramCommandOptions, name: string): boolea
     || (options.onFlowCommand !== undefined && (options.getFlowCommands?.() ?? []).some((fc) => fc.command === name));
 }
 
-/**
- * Runs the chat command `name` (a model, a built-in, a flow; /new and /help when typed with a
- * full-width slash, which Telegram does not route to `bot.command`); false when there is none.
- */
 async function runChatCommand(ctx: TelegramContext, options: TelegramCommandOptions, name: string): Promise<boolean> {
   if (name === BOT_HELP_COMMAND) {
     await handleHelpCommand(ctx, options);
@@ -326,51 +290,31 @@ async function runChatCommand(ctx: TelegramContext, options: TelegramCommandOpti
 export interface MenuFlowCommand {
   command: string;
   description: string;
-  /**
-   * 'users': only allowedUserIds may run it (none when empty); 'admins': the accounts whose
-   * `flowAdmin` is set. Either way only their own chats list it.
-   */
   access?: BotCommandAccessMode;
-  /** Without `access`, a non-empty list alone restricts the command (the legacy reading). */
   allowedUserIds?: readonly string[];
 }
 
-/** What one paired account may run beyond what every paired account can, in its private chat. */
 export interface MenuAccountAccess {
   userId: number;
-  /** Built-in commands its grants allow (`/search` needs the web grant). */
   builtins: readonly BotBuiltinCommandKey[];
-  /** May run the Telegram admin commands. */
   admin: boolean;
-  /** May run flow commands limited to admins (the owner, or the admin grant). Absent = no. */
   flowAdmin?: boolean;
 }
 
 export interface CommandMenuOptions {
-  /** Paired accounts; a chat of theirs that no longer needs its own menu is reset to the shared one. */
   pairedUserIds?: readonly number[];
-  /** Per-account grants; an account left out gets only the shared menu. */
   accounts?: readonly MenuAccountAccess[];
   onLog?: (message: string) => void;
 }
 
 type MenuEntry = { command: string; description: string };
 
-/** The admin commands, in menu order; only an admin's own chat lists them. */
 const ADMIN_MENU_COMMANDS = ['status', 'restart'] as const;
 
-/** The managers' commands (the owner or an admin-grant holder), in menu order. */
 const MANAGER_MENU_COMMANDS = ['groups', 'users', 'invite'] as const;
 
-/** Private chats given their own menu by this process, so a later sync can take a stale one back. */
 const chatScopedMenus = new Set<number>();
 
-/**
- * Telegram's "/" menu is visible to every user of the bot, paired or not, so the shared menus list
- * only what every paired account can run. Commands that need a grant (`/search`, admin commands,
- * `/groups`, `/users`, `/invite`, restricted flow commands) appear only in the private chats of accounts allowed to run them.
- * Groups never get one: a group menu is shared by everyone in it.
- */
 export async function syncPrivateCommands(
   bot: Bot<TelegramContext>,
   allowGroupCommands: boolean,
@@ -410,7 +354,6 @@ export async function syncPrivateCommands(
   } else {
     await bot.api.setMyCommands([], { scope: { type: 'all_group_chats' } });
   }
-  // A chat's own menu replaces the shared one there, so it carries the shared commands too.
   const ownMenu = (chatId: number): MenuEntry[] | null => {
     const access = menuOptions.accounts?.find((entry) => entry.userId === chatId);
     const builtins = builtinCommands
@@ -420,7 +363,6 @@ export async function syncPrivateCommands(
       .filter((fc) => isBotCommandAllowed(fc, String(chatId), { admin: access?.flowAdmin === true }))
       .map(toMenu);
     const isAdmin = access?.admin === true;
-    // Managing groups and accounts is for the owner too, who holds no admin grant (`flowAdmin` covers both).
     const manages = access?.flowAdmin === true;
     if (builtins.length === 0 && flows.length === 0 && !isAdmin && !manages) return null;
     return [...head, ...(isAdmin ? admin : []), ...(manages ? manage : []), ...common, ...builtins, ...openFlows, ...flows];
@@ -428,7 +370,6 @@ export async function syncPrivateCommands(
   await syncChatMenus(bot, restricted, ownMenu, menuOptions);
 }
 
-/** Telegram ids are numeric; a LINE id in a shared allowlist names nobody here. */
 function telegramChatId(id: string): number | null {
   if (!/^\d+$/.test(id)) return null;
   const chatId = Number(id);
@@ -475,7 +416,6 @@ async function syncChatMenus(
   }
 }
 
-/** Telegram takes 3 to 256 characters; a long one is cut between whole characters. */
 export function clampDescription(raw: string): string {
   const text = raw.trim();
   if (text.length < 3) return `AI: ${text}`;

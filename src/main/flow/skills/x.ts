@@ -8,6 +8,7 @@ import { parseXHandle, splitXAccountLines } from '../../../shared/xHandles';
 import { postSiteNames } from '../../../shared/linkSites/rows';
 import { parseXMediaInput, photoUrl } from '../../../shared/xMedia';
 import { X_POSTS_MAX_PER_RUN } from '../../../shared/flowFeedCaps';
+import { sealThreadText } from '../../../shared/builtin/prompts';
 import { readLinkedThread, siteName } from './postReader';
 import { readAccessOf } from './readAccess';
 import { buildPushThreadEnvelope } from './pushThread';
@@ -19,7 +20,6 @@ export { formatPostTime };
 
 const xPostsCheckpoints = makeCheckpointStore<SeenCheckpoint>('x_posts');
 
-/** Profiles fetched at once; X rate-limits aggressively. */
 const X_FETCH_CONCURRENCY = 2;
 const MAX_NEW_PER_RUN = X_POSTS_MAX_PER_RUN;
 const DEFAULT_PER_ACCOUNT = 5;
@@ -141,12 +141,10 @@ export async function execXPosts(config: Record<string, string>, stepId: string)
     emitted.push(...fresh);
   }
 
-  // Every account failing is not "nothing new": a flow that reports nothing would go quiet for good.
   if (readable === 0) {
     throw new FlowUserError('flow.error.xUnreadable', {}, 'X Posts: none of the listed accounts could be read');
   }
   let out = [...emitted].sort((a, b) => b.createdAt - a.createdAt);
-  // Over the cap: left new, so the next run hands them on.
   let deferred: XPost[] = [];
   if (out.length > MAX_NEW_PER_RUN) {
     sendLog(`🐦 [Flow] X Posts: capping to the latest ${MAX_NEW_PER_RUN} new post(s)`);
@@ -166,7 +164,6 @@ export async function execXPosts(config: Record<string, string>, stepId: string)
   return JSON.stringify(out.map(postItem));
 }
 
-/** "@handle"; "" for someone with only a display name — most Facebook commenters. */
 function handleOf(post: XPost): string {
   return post.author ? `@${post.author}` : '';
 }
@@ -177,19 +174,10 @@ function byline(post: XPost): string {
   return [who, formatPostTime(post.createdAt)].filter(Boolean).join(' · ');
 }
 
-/**
- * A post's own opening block when it says what the text does not (an App Store app's card: price,
- * in-app purchases); "" otherwise. A PTT article's heading only repeats its card.
- */
 function ownOpening(post: XPost): string {
   return post.heading?.trim() && !post.card ? post.heading : '';
 }
 
-/**
- * The post's own videos and GIFs, which an analysis is never shown (`analysisPhotoUrls`), named so
- * the model does not take a video post with only a title for a link post: `MEDIA: 1 video (not
- * attached)`; "" when it has none.
- */
 export function unshownMediaLine(post: Pick<XPost, 'media'>): string {
   const count = (kind: XPost['media'][number]['kind']) => post.media.filter((item) => item.kind === kind).length;
   const videos = count('video');
@@ -201,12 +189,14 @@ export function unshownMediaLine(post: Pick<XPost, 'media'>): string {
   return parts.length > 0 ? `MEDIA: ${parts.join(', ')} (not attached)` : '';
 }
 
-/** The post as the analysis reads it: its own opening block, else who wrote it and when. */
-function postBlock(post: XPost): string {
-  return [ownOpening(post) || byline(post), post.text, unshownMediaLine(post), post.link].filter(Boolean).join('\n');
+function accessLine(post: Pick<XPost, 'preview'>): string {
+  return post.preview ? 'ACCESS: paid post; the site shows a visitor only part of it (its opening or summary), not the whole text' : '';
 }
 
-/** A reply as the analysis reads it: who and what. Its own link says nothing about either. */
+function postBlock(post: XPost): string {
+  return [ownOpening(post) || byline(post), post.text, unshownMediaLine(post), accessLine(post), post.link].filter(Boolean).join('\n');
+}
+
 function replyBlock(post: XPost): string {
   return [byline(post), post.text].filter(Boolean).join('\n');
 }
@@ -222,11 +212,6 @@ function postRecord(post: XPost): Record<string, string> {
   };
 }
 
-/**
- * The post's own photos for an analysis to look at, at the medium size, one URL per line — the
- * quoted post's when it has none of its own. Videos and GIFs stay out: a model reads a picture,
- * not a clip, and a poster frame says little.
- */
 export function analysisPhotoUrls(post: Pick<XPost, 'media' | 'quoteMedia'>): string {
   const photosOf = (media: XPost['media']) => media.filter((item) => item.kind === 'photo' && item.image);
   const own = photosOf(post.media);
@@ -238,21 +223,16 @@ export function analysisPhotoUrls(post: Pick<XPost, 'media' | 'quoteMedia'>): st
     .join('\n');
 }
 
-/**
- * The step's output. `subject` says what was read — `post` and its replies, or a whole `account`
- * (an Instagram profile, `account` its summed-up text) — so the analysis picks its prompt.
- * `photos` are the post's pictures for the analysis to look at; an account has none.
- */
 export function buildXThreadEnvelope(focal: XPost, replies: XPost[], platform = 'X', account?: XThread['account']): string {
   const replyText = replies.map(replyBlock).join('\n\n---\n\n');
   return JSON.stringify({
-    output: account ? account.text : [postBlock(focal), replyText].filter(Boolean).join('\n\n---\n\n'),
+    output: sealThreadText(account ? account.text : [postBlock(focal), replyText].filter(Boolean).join('\n\n---\n\n')),
     subject: account ? 'account' : 'post',
     ...(account ? { posts: String(account.posts) } : {}),
     photos: account ? '' : analysisPhotoUrls(focal),
     platform,
-    // Only a post whose opening block says more than its text (App Store): a page read forwards it.
     ...(ownOpening(focal) ? { opening: ownOpening(focal) } : {}),
+    ...(focal.preview ? { preview: '1' } : {}),
     text: focal.text,
     author: handleOf(focal),
     name: focal.name,
@@ -267,7 +247,6 @@ export function buildXThreadEnvelope(focal: XPost, replies: XPost[], platform = 
 }
 
 export async function execXThread(config: Record<string, string>, signal?: AbortSignal): Promise<string> {
-  // The link is the first word: the built-in "analyze" passes the button's line, `<link> analyze`.
   const url = (config.url ?? '').trim().split(/\s+/)[0] ?? '';
   const link = parseXMediaInput(url);
   if (!link) {
@@ -279,7 +258,6 @@ export async function execXThread(config: Record<string, string>, signal?: Abort
   const site = siteName(link.source);
   sendLog(`🐦 [Flow] ${site} Thread step — ${link.id}`);
   const thread = await readLinkedThread(link, 'Thread', signal, readAccessOf(config));
-  // An article's pushes (PTT) are read by a character budget, sampled past it.
   if (thread.pushes) {
     sendLog(`🐦 [Flow] ${site} Thread: ${thread.pushes.lines.length} push(es) read`);
     return buildPushThreadEnvelope(thread.focal, thread.pushes, maxReplies, site);
@@ -291,17 +269,10 @@ export async function execXThread(config: Record<string, string>, signal?: Abort
 
 const DEFAULT_MAX_TRENDS = 20;
 const DEFAULT_POSTS_PER_TREND = 5;
-/** A search page holds about 20 posts before it is scrolled; that first page is what a trend gets. */
 const MAX_POSTS_PER_TREND = 20;
-/** A long-form post is cut here: twenty trends' worth of essays would not fit one llm prompt. */
 const TREND_POST_MAX_CHARS = 500;
-/** No search starts this close to the step's timeout: one slow page takes up to ~45 s, and a timed-out step returns nothing at all. */
 const TREND_SEARCH_RESERVE_MS = 60_000;
 
-/**
- * Each trend's top posts, one search at a time — each is a request on the user's own account. A
- * trend whose search fails, or that the step's time runs out before, keeps an empty list.
- */
 async function readPostsPerTrend(trends: XTrend[], perTrend: number, deadline: number): Promise<XPost[][]> {
   const out: XPost[][] = trends.map(() => []);
   let read = 0;
@@ -322,7 +293,6 @@ async function readPostsPerTrend(trends: XTrend[], perTrend: number, deadline: n
   return out;
 }
 
-/** A snapshot, like gmap_reviews: no seen-cache — a trend still trending tomorrow is still news tomorrow. */
 export async function execXTrends(config: Record<string, string>): Promise<string> {
   const started = Date.now();
   const parsedMax = parseInt(config.maxItems ?? '', 10);

@@ -5,18 +5,11 @@ import type { ClaudeModelState } from '../../../shared/claudeModels';
 import { selectedChatgptEffort, selectedChatgptModel } from '../../../shared/chatgptModels';
 import type { ChatgptModelState } from '../../../shared/chatgptModels';
 
-/*
- * The composer's thinking control, derived from what each provider's page offers. Nothing is
- * offered that the page has not shown: an unread catalog or unknown options mean no control.
- */
-
 export type ThinkingProvider = 'gemini' | 'claude' | 'chatgpt';
 export type ThinkingLevelProvider = 'claude' | 'chatgpt';
 
 export interface ThinkingLevel {
-  /** The page's language-independent id for the level. */
   id: string;
-  /** The page's own label — only shown for an id this app has no translation for. */
   pageLabel: string;
 }
 
@@ -26,12 +19,9 @@ export type ThinkingControl =
   | {
     kind: 'menu';
     provider: ThinkingLevelProvider;
-    /** The model's on/off switch, when it has one besides its levels. */
     toggle: { on: boolean } | null;
     levels: ThinkingLevel[];
-    /** The chosen level's id; empty while none of the listed levels is chosen. */
     level: string;
-    /** Whether the send will think — what tints the pill. */
     active: boolean;
   };
 
@@ -39,7 +29,6 @@ export interface ThinkingSources {
   gemini: GeminiModelState | null;
   claude: ClaudeModelState | null;
   chatgpt: ChatgptModelState | null;
-  /** The provider needs a sign-in it does not have, so its cached options are not current. */
   signedOut: boolean;
 }
 
@@ -71,7 +60,6 @@ function claudeControl(state: ClaudeModelState | null): ThinkingControl {
     toggle,
     levels: options.efforts.map((effort) => ({ id: effort.id, pageLabel: effort.label })),
     level: selectedClaudeEffort(state)?.id ?? '',
-    // Levels without a switch would be the model's only way to think, so they count as on.
     active: toggle ? toggle.on : true,
   };
 }
@@ -85,7 +73,6 @@ function chatgptControl(state: ChatgptModelState | null): ThinkingControl {
       : NONE;
   }
   const efforts = selectedChatgptModel(state)?.efforts ?? [];
-  // A single step is no choice.
   if (efforts.length < 2) return NONE;
   const level = selectedChatgptEffort(state)?.id ?? '';
   return {
@@ -98,15 +85,10 @@ function chatgptControl(state: ChatgptModelState | null): ThinkingControl {
   };
 }
 
-/** A ChatGPT preset key is `lane` or `lane:effort`; the `instant` lane does not think. */
 export function isInstantEffort(id: string): boolean {
   return id.split(':')[0] === 'instant';
 }
 
-/*
- * Levels are labelled in the app's language, keyed by the page's language-independent ids; an id
- * with no translation here keeps the page's label.
- */
 const LEVEL_KEYS: Record<ThinkingLevelProvider, Record<string, string>> = {
   claude: {
     low: 'chat.thinkingMode.level.low',
@@ -117,7 +99,6 @@ const LEVEL_KEYS: Record<ThinkingLevelProvider, Record<string, string>> = {
   },
   chatgpt: {
     instant: 'chat.thinkingMode.level.instant',
-    // Medium, high and extra high, matching the page's own slider.
     'thinking:standard': 'chat.thinkingMode.level.medium',
     'thinking:extended': 'chat.thinkingMode.level.high',
     'thinking:max': 'chat.thinkingMode.level.xhigh',
@@ -133,7 +114,6 @@ export function thinkingLevelLabel(
   return key ? t(key) : level.pageLabel;
 }
 
-/** "Thinking", or "Thinking · High" while a level decides how hard it thinks. */
 export function thinkingPillLabel(control: ThinkingControl, t: (key: string) => string): string {
   const base = t('chat.thinkingMode.label');
   if (control.kind !== 'menu' || !control.active) return base;

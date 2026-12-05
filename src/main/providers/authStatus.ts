@@ -13,11 +13,9 @@ const WORKER_PARTITION = 'persist:gemini';
 
 interface AuthProviderConfig {
   loginUrl: string;
-  /** Runs once loginUrl has loaded, when that page is only where the sign-in starts. */
   startSignIn?: (contents: WebContents) => Promise<void>;
   userAgent: string;
   isSessionCookie: (cookie: Cookie) => boolean;
-  /** For a provider that keeps its sign-in outside cookies; replaces the cookie check. */
   readSignedIn?: (ses: Session) => Promise<boolean>;
 }
 
@@ -94,7 +92,6 @@ const AUTH_CONFIG: Record<AuthProvider, AuthProviderConfig> = {
   deepseek: {
     loginUrl: DEEPSEEK_SIGN_IN_URL,
     userAgent: WORKER_USER_AGENTS.deepseek,
-    // The sign-in is the page's localStorage token; no cookie says anything about it.
     isSessionCookie: () => false,
     readSignedIn: isDeepseekSignedIn,
   },

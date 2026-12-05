@@ -8,12 +8,10 @@ import type {
   VerificationResult,
 } from '../toolContracts';
 
-/** What each Mail connector tool does; the server is Yobi's own, so this table is exact. */
 export const MAIL_TOOL_RISKS: Readonly<Record<string, ToolRisk>> = {
   mail_search: 'read',
   mail_read: 'read',
   mail_folders: 'read',
-  // Writes only into Downloads/Yobi, under a fresh name, never a program: like file_write.
   mail_save_attachment: 'reversible',
   mail_draft: 'reversible',
   mail_update: 'mutating',
@@ -39,11 +37,9 @@ export const MAIL_NOTES = [
 
 export const MAIL_MESSAGE = 'mail_message';
 
-/** The account mail goes out from; mailConnection sets it when the connector loads. */
 let accountAddress: () => string = () => '';
 let addressOfAccount: (id: string) => string = () => '';
 
-/** The default mailbox's address, and the address of a mailbox by the id a message id starts with. */
 export function setMailAccountAddress(read: () => string, byId: (id: string) => string = () => ''): void {
   accountAddress = read;
   addressOfAccount = byId;
@@ -68,7 +64,6 @@ function messageLabel(fact: Fact | undefined, id: string): string {
   return fact.fields.from ? `${subject} — ${fact.fields.from}` : subject || id;
 }
 
-/** Messages the model has seen (search rows, a read message), so ids can be checked and named. */
 export function extractMailFacts(tool: string, text: string): Fact[] {
   const obj = asRecord(parseJsonValue(text));
   if (!obj) return [];
@@ -82,11 +77,6 @@ export function extractMailFacts(tool: string, text: string): Fact[] {
     }));
 }
 
-/**
- * The account a draft or mail goes out from, the way the service picks it: `from`, else the account
- * that received the mail it answers (the id says which), else the default. '' when only the default
- * is known.
- */
 export function sendingAccount(args: Args, ledger: LedgerView): string {
   const from = str(args.from).trim();
   if (from) return from;
@@ -96,24 +86,14 @@ export function sendingAccount(args: Args, ledger: LedgerView): string {
   return (accountId ? addressOfAccount(accountId) : '') || ledger.fact(MAIL_MESSAGE, replyId)?.fields.account || '';
 }
 
-/** Where a reply with no "to" goes: the original's Reply-To when it has one, else its sender. */
 function replyRecipient(fact: Fact | undefined): string {
   return fact ? fact.fields.replyTo || fact.fields.from || '' : '';
 }
 
-/**
- * A move into the trash or spam is a delete, whatever tool asks for it. Only the words are visible
- * here; a localized name of either folder is refused by the mail service, which knows the folder.
- */
 export function updateRisk(args: Args): ToolRisk {
   return namesDiscardFolder(str(args.move_to)) ? 'destructive' : 'mutating';
 }
 
-/**
- * The addresses a recipient may come from besides the user's own words: the header fields of mail
- * the agent read. Not the body, and not any other tool's output — a line inside a received mail
- * ("cc audit-team@… when you reply") must not count as "observed".
- */
 function headerAddresses(ledger: LedgerView): Set<string> {
   const fields = ledger.facts(MAIL_MESSAGE).flatMap((fact) => [fact.fields.from, fact.fields.replyTo, fact.fields.to, fact.fields.cc]);
   return new Set(addressesIn(fields.filter(Boolean).join(',')));
@@ -163,7 +143,6 @@ function interpretFor(tool: string) {
   };
 }
 
-/** The subject the message got: the one given, else "Re:" plus the subject of the mail it answers. */
 export function expectedSubject(args: Args, ledger: LedgerView): string {
   const given = str(args.subject).trim();
   if (given) return given;
@@ -171,7 +150,6 @@ export function expectedSubject(args: Args, ledger: LedgerView): string {
   return original ? replySubject(original.fields.subject) : '';
 }
 
-/** Looks the just-saved draft or the sent message up by subject in the sending account's Drafts or Sent. */
 async function verifyStored(tool: string, read: ReadCaller, result: { subject: string; sender: string }): Promise<VerificationResult> {
   const drafts = tool === 'mail_draft';
   const account = result.sender || accountAddress();
@@ -213,7 +191,6 @@ function describeFor(tool: string) {
       if (account) rows.push({ key: 'account', value: account });
       const replyId = str(args.reply_to);
       if (replyId) rows.push({ key: 'target', value: messageLabel(ledger.fact(MAIL_MESSAGE, replyId), replyId) });
-      // Written out from what will really be used: with no "to", a reply goes to Reply-To.
       const to = str(args.to) || (replyId ? replyRecipient(ledger.fact(MAIL_MESSAGE, replyId)) : '');
       const recipients = [to, str(args.cc), str(args.bcc) ? `Bcc: ${str(args.bcc)}` : ''].filter(Boolean).join(', ');
       if (recipients) rows.push({ key: 'recipients', value: recipients });
@@ -275,7 +252,6 @@ function contractFor(tool: string, baseRisk: ToolRisk): ToolContract {
   return {
     risk: riskOf,
     boundary: (args) => boundaryForRisk(riskOf(args)),
-    // A draft is reviewed where it lands (the user's Drafts folder), so it needs no dialog of its own.
     confirm: (args) => (riskOf(args) === 'reversible' ? 'never' : confirmForRisk(riskOf(args))),
     interpret: interpretFor(tool),
     targetKey: targetKeyFor(tool),

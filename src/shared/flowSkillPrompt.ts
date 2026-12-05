@@ -10,16 +10,10 @@ export const ALWAYS_INCLUDED_SKILLS: readonly SkillType[] = [
 
 export const MAX_SELECTED_SKILLS = 8;
 
-/**
- * The most of a rejected reply a generation or revision repair prompt quotes back. Less is quoted
- * when the provider cannot hold this much on top of the full prompt (`fitRepairExcerpt`).
- */
 export const REPAIR_EXCERPT_MAX_CHARS = 2_000;
 
-/** The assessment's own ceiling: its reply is a short object, and a long one is mostly chatter. */
 const ASSESS_REPAIR_EXCERPT_MAX_CHARS = 1_000;
 
-/** The head of a rejected reply, never ending on half a surrogate pair. */
 export function repairExcerpt(previousResponse: string, maxChars: number): string {
   const cut = previousResponse.trim().slice(0, Math.max(0, maxChars));
   return /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut;
@@ -100,12 +94,6 @@ const ASSESS_EXAMPLE = JSON.stringify(
 
 export const MAX_ASSESS_QUESTIONS = 3;
 
-/**
- * The request with the answers the user gave folded in, so assessment and generation read the
- * same text. One helper rather than a parameter on each builder: the "MUST be []" rule in the
- * assess prompt keys off this exact wording, and a second place to write it is a second place
- * for it to drift out of step.
- */
 export function withClarifications(
   goal: string,
   answered: readonly FlowClarification[],
@@ -177,13 +165,10 @@ export function buildFlowAssessPrompt(goal: string): string {
     ASSESS_EXAMPLE,
     '',
     'USER REQUEST:',
-    // Already carries the answers when there are any: they are the user's words too, so they
-    // belong inside this block. Only a RULE after them would be one their text could talk over.
     goal.trim(),
   ].join('\n');
 }
 
-/** The worked example in the generation prompt; it must pass our own flow validation. */
 export const EXAMPLE_FLOW_JSON = JSON.stringify(
   {
     name: 'RSS Digest to Telegram',
@@ -209,12 +194,6 @@ export const EXAMPLE_FLOW_JSON = JSON.stringify(
   2,
 );
 
-/**
- * The compiler's rules, from the output contract to the last RULES line — everything a generation
- * and a revision share. `edit` changes only the lines that would contradict a revision: a new flow
- * carries no ids, a revised one keeps its steps' ids, and "include only what the request needs"
- * would invite the model to drop the steps a change never mentioned.
- */
 export function flowCompilerRules(
   skills: readonly string[],
   triggerHint: string | undefined,
@@ -307,12 +286,6 @@ export function buildFlowGenerationPrompt(
   ].join('\n');
 }
 
-/**
- * Ask again after a rejected assessment. Same shape as `buildFlowRepairPrompt`: what was wrong,
- * what was said, then the whole original prompt — so the retry still ends with the user request
- * and still carries every rule, rather than being a bare "that was not JSON, try again" that has
- * lost the skill list it was supposed to choose from.
- */
 export function buildFlowAssessRepairPrompt(
   goal: string,
   previousResponse: string,

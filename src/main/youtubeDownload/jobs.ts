@@ -1,4 +1,3 @@
-/* The job folders of `downloader/jobs.ts`, under the names this folder (and its index) exports. */
 export {
   cleanupDownloadJobs as cleanupYtdlJobs,
   createDownloadJobDir as createYtdlJobDir,

@@ -15,21 +15,10 @@ interface MetricsData {
 
 const EMPTY: MetricsData = { snapshot: null, flowSnapshot: null, enabled: true, conversationTokens: null, byokInstances: [] };
 
-/** Resolves to undefined on failure: a part that cannot be read keeps what it had. */
 function settle<T>(promise: Promise<T>): Promise<T | undefined> {
   return promise.catch(() => undefined);
 }
 
-/**
- * The stats page's counters, held by the page itself (`LiveStatsSection`) and read only while it
- * is on screen, afresh each time it shows (a backup restore included). Held by SettingsView and
- * read on every opening of Settings, each answer redrew the page on screen; read on every opening
- * by the page itself, each answer redrew the hidden stats page in full. Counters also broadcast
- * per step and per model call: subscribed while hidden, the page would redraw throughout every run.
- *
- * The five reads land together, in one state: one at a time, the page drew five times over as it
- * came into view. The returned object only changes with them, so the page skips other redraws.
- */
 export function useMetrics() {
   const [data, setData] = useState<MetricsData>(EMPTY);
   const onScreen = usePageOnScreen();
@@ -40,8 +29,6 @@ export function useMetrics() {
     const merge = (part: Partial<MetricsData>) => {
       if (live) setData((prev) => ({ ...prev, ...part }));
     };
-    // Key counters are stored by id; names come from the live BYOK list, so a deleted key
-    // simply stops being listed instead of lingering under a remembered name.
     void Promise.all([
       settle(metricsApi.getEnabled()),
       settle(metricsApi.get()),

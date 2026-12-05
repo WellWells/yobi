@@ -1,9 +1,3 @@
-/**
- * Preparing a LINE text message to send: validate
- * and normalize the text, resolve the recipient, check the E2EE key state, and build the plan.
- * Sealing, the request body and the POST all happen in the native core; this file
- * holds no send crypto or wire format. Pure and offline.
- */
 import { createHash } from 'node:crypto';
 import { LineError, type LineErrorCode } from './errors';
 import { goQuote, isGoBlank } from './lineGoText';
@@ -16,21 +10,13 @@ import type { NativeKeysRequest, NativeKeysResult, NativeSendKeys } from './nati
 
 const MAX_TEXT_CHARS = 10_000;
 
-/** A control character other than line feed and tab (which LINE does not display). */
 function isHiddenControl(cp: number): boolean {
   if (cp === 0x0a || cp === 0x09) return false;
   return cp < 0x20 || cp === 0x7f || (cp >= 0x80 && cp <= 0x9f);
 }
 
-// A lone UTF-16 surrogate has no UTF-8 encoding: the JS form of Go's invalid UTF-8.
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
-/**
- * Validates and normalizes send text: strips a leading BOM, converts CRLF/CR to LF, trims trailing
- * line breaks. Throws INVALID_ARGUMENT for text that is not valid UTF-8, NUL, a hidden control
- * character, empty text, or text over 10000 Unicode characters. `normalized` is true when the BOM
- * or line-break rewrite changed the text (trimming trailing line breaks alone does not count).
- */
 export function normalizeSendText(input: string): { text: string; normalized: boolean } {
   if (LONE_SURROGATE.test(input)) {
     throw new LineError('INVALID_ARGUMENT', 'message text is not valid UTF-8; pass UTF-8 text');
@@ -55,31 +41,29 @@ export function normalizeSendText(input: string): { text: string; normalized: bo
   return { text: out, normalized };
 }
 
-/** Message content types (LINE's ContentType enum) a send uses. */
 export const CONTENT_TEXT = 0;
 export const CONTENT_IMAGE = 1;
 export const CONTENT_VIDEO = 2;
+export const CONTENT_AUDIO = 3;
 export const CONTENT_FILE = 14;
 
-/** Picks the keys to seal to a chat from its stored columns; the native core reads the stored format. */
 export type NativeKeyPicker = (req: NativeKeysRequest) => Promise<NativeKeysResult>;
 
-/** The keys a send seals with. Key material: it goes into the native request and nowhere else. */
 export interface ReadyKeys {
-  /** 1 for a one-to-one chat, 2 for a group. */
-  version: 1 | 2;
+  version: 0 | 1 | 2;
   keys: NativeSendKeys;
 }
 
-/**
- * The keys to seal to a chat, or why there are none: disabled -> E2EE_DISABLED,
- * no_key -> E2EE_KEY_MISSING, stored keys that cannot be read -> DB_UNREADABLE.
- */
-export async function readySendKeys(reader: LineReader, chatId: string, pick: NativeKeyPicker | undefined): Promise<ReadyKeys> {
+export const NO_SEND_KEYS: NativeSendKeys = { myPrivB64: '', myKeyId: 0, recvKeyId: 0 };
+
+export async function readySendKeys(reader: LineReader, chatId: string, pick: NativeKeyPicker | undefined, opt: { plain?: boolean } = {}): Promise<ReadyKeys> {
   if (!pick) throw new LineError('NATIVE_CORE_UNAVAILABLE', 'LINE native send core is not wired in');
   const km = await pick({ chatId, ...reader.sendKeyRows(chatId) });
   if (km.code) throw new LineError(km.code as LineErrorCode, km.reason || km.code);
-  if (km.state === 'disabled') throw new LineError('E2EE_DISABLED', LINE_SEALING_OFF_TEXT);
+  if (km.state === 'disabled') {
+    if (opt.plain) return { version: 0, keys: km.keys ?? NO_SEND_KEYS };
+    throw new LineError('E2EE_DISABLED', LINE_SEALING_OFF_TEXT);
+  }
   if (km.state === 'no_key') {
     throw new LineError('E2EE_KEY_MISSING', km.version === 2 ? LINE_GROUP_KEY_MISSING_TEXT : LINE_CHAT_KEY_MISSING_TEXT);
   }
@@ -87,7 +71,6 @@ export async function readySendKeys(reader: LineReader, chatId: string, pick: Na
   return { version: km.version === 2 ? 2 : 1, keys: km.keys };
 }
 
-/** What a send did or (for a dry run) would do; keys in line-cli's order. Never key material or the token. */
 export interface SendPlan {
   to: string;
   to_name: string;
@@ -97,9 +80,7 @@ export interface SendPlan {
   text_length: number;
   text_sha256: string;
   normalized: boolean;
-  /** The message this one replies to (reply_to), as LINE quotes it. */
   reply_to?: ReplyTarget;
-  /** The words the message tags (mention, mention_all). */
   mentions?: MentionSpan[];
   mentions_all?: boolean;
   sender_key_id: number;
@@ -115,22 +96,19 @@ export interface SendPlan {
   sent_at?: string;
 }
 
-/** Everything a send needs: the plan to show (sealing vectors filled in by the native core). */
 export interface PreparedSend {
   plan: SendPlan;
   clientId: string;
   createdTime: number;
   chatId: string;
   from: string;
+  account: string;
   text: string;
   keys: ReadyKeys;
-  /** What the duplicate guard compares: the text, plus who it tags. */
+  openChat?: boolean;
   dedupeKey: string;
-  /** The MENTION metadata value; '' when the message tags no one. */
   mentionMeta: string;
-  /** The id of the message this one replies to; '' for none. */
   replyTo: string;
-  /** Set when the recipient is not a friend in contacts, to warn before sending. */
   contactWarning?: string;
 }
 
@@ -138,25 +116,18 @@ export function sha256Hex(text: string): string {
   return createHash('sha256').update(text, 'utf-8').digest('hex');
 }
 
-/** Who a send goes to, resolved: the chat, its type as a send names it, and my id. */
 export interface SendTarget {
   chatId: string;
-  /** The chat's name for the plan: a group's name, a person's display name. */
   toName: string;
-  /** Its type, `self` for my own chat. */
   chatType: string;
   from: string;
-  /** Set when the recipient is not a friend in contacts, to warn before sending. */
   contactWarning: string;
 }
 
-/**
- * Resolves the recipient of a send exactly (by id or name). Only one-to-one chats and groups are
- * allowed; anything else is INVALID_ARGUMENT with the chat as the candidate.
- */
-export function resolveSendTarget(reader: LineReader, to: string, cmd = 'send'): SendTarget {
+export function resolveSendTarget(reader: LineReader, to: string, cmd = 'send', openChats = false): SendTarget {
   const chat = reader.resolveChatInfo(to, true);
   const chatId = chat.chat_id;
+  if (openChats && chat.type === 'open') return { chatId, toName: chat.name || chatId, chatType: chat.type, from: '', contactWarning: '' };
   const group = chatId.startsWith('c');
   if (!chatId.startsWith('u') && !group) {
     throw new LineError(
@@ -175,13 +146,11 @@ export function resolveSendTarget(reader: LineReader, to: string, cmd = 'send'):
 }
 
 export interface PrepareOptions {
-  /** A stored message id of the same chat: the message then replies to it. */
   replyTo?: string;
-  /** Where replyTo is looked up; the main reader when absent. */
   replyReader?: LineReader;
-  /** People to tag: a member id, a member's exact name, or <word>=<id>. */
   mention?: readonly string[];
   mentionAll?: boolean;
+  native?: boolean;
 }
 
 function planChatMentions(reader: LineReader, chatId: string, text: string, opt: PrepareOptions): MentionSpan[] {
@@ -197,11 +166,6 @@ function planChatMentions(reader: LineReader, chatId: string, text: string, opt:
   return planMentions(text, targets, opt.mentionAll === true);
 }
 
-/**
- * Resolves the recipient, checks the E2EE key state and builds the plan. The sealing vectors
- * (chunk_sizes, body_bytes) start empty: the native core computes them (dry run) or returns them
- * (real send). Does not touch the network.
- */
 export async function prepareSend(
   reader: LineReader,
   pick: NativeKeyPicker | undefined,
@@ -211,11 +175,13 @@ export async function prepareSend(
   now: number,
   opt: PrepareOptions = {},
 ): Promise<PreparedSend> {
-  const { chatId, toName, chatType, from, contactWarning } = resolveSendTarget(reader, to);
+  const target = resolveSendTarget(reader, to, 'send', true);
+  if (target.chatType === 'open') return prepareOpenChatSend(reader, target, text, normalized, now, opt);
+  const { chatId, toName, chatType, from, contactWarning } = target;
   const replyTo = opt.replyTo ?? '';
   const reply = replyTo ? replyTarget(opt.replyReader ?? reader, chatId, replyTo) : undefined;
   const spans = planChatMentions(reader, chatId, text, opt);
-  const { version, keys } = await readySendKeys(reader, chatId, pick);
+  const { version, keys } = await readySendKeys(reader, chatId, pick, { plain: true });
   const clientId = newClientMessageID();
   const plan: SendPlan = {
     to: chatId,
@@ -240,9 +206,51 @@ export async function prepareSend(
     verified: false,
   };
   const prepared: PreparedSend = {
-    plan, clientId, createdTime: now, chatId, from, text, replyTo, keys: { version, keys },
+    plan, clientId, createdTime: now, chatId, from, account: from, text, replyTo, keys: { version, keys },
     dedupeKey: dedupeKey(text, spans), mentionMeta: spans.length > 0 ? mentionMeta(spans) : '',
   };
   if (contactWarning) prepared.contactWarning = contactWarning;
   return prepared;
+}
+
+export const OPEN_CHAT_OPTIONS_TEXT = 'reply_to, mention and mention_all are not supported in open chats';
+
+function openChatMember(reader: LineReader, chatId: string, native: boolean): string {
+  const row = reader.access().get(
+    "SELECT coalesce(s._myMemberId,'') AS me FROM _squareChat c JOIN _square s ON s._mid=c._squareMid WHERE c._squareChatMid=?",
+    [chatId],
+  );
+  const me = typeof row?.me === 'string' ? row.me : '';
+  if (me) return me;
+  const cure = native ? 'run line_sync with full: true (it reads the list of your open chats again)' : 'open the chat in LINE once';
+  throw new LineError('DB_UNREADABLE', `your member id in the open chat's community is not stored; ${cure}, then retry`);
+}
+
+function prepareOpenChatSend(reader: LineReader, target: SendTarget, text: string, normalized: boolean, now: number, opt: PrepareOptions): PreparedSend {
+  if (opt.replyTo || (opt.mention?.length ?? 0) > 0 || opt.mentionAll) throw new LineError('INVALID_ARGUMENT', OPEN_CHAT_OPTIONS_TEXT);
+  const account = reader.myMid();
+  const from = openChatMember(reader, target.chatId, opt.native === true);
+  const plan: SendPlan = {
+    to: target.chatId,
+    to_name: target.toName,
+    chat_type: target.chatType,
+    from,
+    text,
+    text_length: [...text].length,
+    text_sha256: sha256Hex(text),
+    normalized,
+    sender_key_id: 0,
+    receiver_key_id: 0,
+    e2ee_version: 0,
+    chunk_sizes: [],
+    body_bytes: 0,
+    endpoint: '',
+    dry_run: true,
+    sent: false,
+    verified: false,
+  };
+  return {
+    plan, clientId: newClientMessageID(), createdTime: now, chatId: target.chatId, from, account, text, replyTo: '',
+    keys: { version: 0, keys: NO_SEND_KEYS }, openChat: true, dedupeKey: dedupeKey(text, []), mentionMeta: '',
+  };
 }

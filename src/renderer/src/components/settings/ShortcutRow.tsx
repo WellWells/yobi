@@ -22,10 +22,6 @@ export interface ShortcutRowProps {
   onReset?: () => void;
 }
 
-/**
- * One row of Keyboard shortcuts. A rebindable row is its capsule and ↺ — no on/off switch, no
- * column kept for one: an empty combo is how a shortcut is off. A locked row shows muted keycaps.
- */
 export const ShortcutRow: React.FC<ShortcutRowProps> = ({
   def, label, hint, combos, message, modified, t,
   onCommit, onReset, onStartRecording,

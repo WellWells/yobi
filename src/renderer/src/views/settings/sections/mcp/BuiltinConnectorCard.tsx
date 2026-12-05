@@ -17,27 +17,18 @@ interface Props {
   description: string;
   toggleLabel: string;
   onOpenTools: (id: string) => void;
-  /** The error meaning "waiting for another app to start" rather than a failure; it gets no error badge. */
   waitingError?: string;
-  /** Shown under the card while the connector is on but not connected. */
   setup?: React.ReactNode;
-  /** Always shown under the card, on or off — for what other features use too (X's sign-in serves flows). */
   footer?: React.ReactNode;
-  /** Shown under the card while the connector is on, connected or not (the program it runs). */
   whenOn?: React.ReactNode;
-  /** Who may use this connector through the bots (read-only); omitted while no bot is on. */
   botAccess?: string;
-  /** Why this connector has no slash command, or which connector went without the name it kept. */
   commandNotice?: readonly string[];
 }
 
-// An opt-in connector hosted by the app. Once on it behaves like any other connector (its tools
-// drive chat and its slash command), but it is switched rather than added by URL.
 export const BuiltinConnectorCard: React.FC<Props> = ({
   mcp, t, id, title, description, toggleLabel, onOpenTools, waitingError, setup, footer, whenOn, botAccess, commandNotice,
 }) => {
   const server = mcp.servers.find((s) => s.id === id);
-  // The same mark and colour the chat menus show, from the one resolver both read.
   const url = findBuiltinConnector(id)?.descriptor().url ?? '';
   const enabled = Boolean(server);
   const connected = server?.status === 'connected';
@@ -79,9 +70,9 @@ export const BuiltinConnectorCard: React.FC<Props> = ({
                 </Badge>
               )}
             </Group>
-            {/* The descriptions carry the setup requirements, so they are never cut; a server error can be long. */}
+            {}
             <Text fz="var(--font-size-sm)" c="dimmed" lh={1.5} lineClamp={server?.error && !connected ? 2 : undefined}>
-              {/* Yobi's own messages arrive as i18n keys; `t()` returns anything else unchanged. */}
+              {}
               {server?.error && !connected ? t(server.error) : description}
             </Text>
             {commandNotice && <CommandClashNotice lines={commandNotice} />}

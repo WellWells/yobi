@@ -7,29 +7,18 @@ import { writeFileAtomic } from './atomicWrite';
 import { generatedImageFileName } from './providers/generatedImages';
 import type { GeneratedImage } from './providers/generatedImages';
 
-/**
- * Photos and videos the desktop chat shows without the person having asked to keep them: a
- * pasted post's media, a video's cover, a file sent to a bot or pasted into the composer. They
- * live here, not in the Downloads folder — "download" is a button — and the oldest go once the
- * folder passes its cap, so a conversation opened much later may show the post without its media.
- */
 export const CHAT_MEDIA_MAX_BYTES = 1_000_000_000;
 
 export function chatMediaDir(): string {
   return path.join(app.getPath('userData'), 'chat-media');
 }
 
-/** Moves `file` into the chat media folder under `fileName` (numbered when taken). */
 export async function keepForChat(file: string, fileName: string): Promise<string> {
   const kept = await saveIntoFolder(file, chatMediaDir(), fileName);
   void pruneChatMedia().catch(() => {});
   return kept;
 }
 
-/**
- * A copy of `file` in the chat media folder under its own name, already unique (a temp file's);
- * null when it cannot be written, so what asked for it carries on without.
- */
 export async function copyForChat(file: string): Promise<string | null> {
   const dir = chatMediaDir();
   try {
@@ -43,10 +32,6 @@ export async function copyForChat(file: string): Promise<string | null> {
   }
 }
 
-/**
- * Pictures a provider drew for an answer, written into the chat media folder; the paths in the
- * answer's order. One that cannot be written is logged and left out, so the answer still lands.
- */
 export async function keepImagesForChat(images: readonly GeneratedImage[], prefix: string): Promise<string[]> {
   if (images.length === 0) return [];
   const dir = chatMediaDir();
@@ -71,21 +56,12 @@ const COVER_TIMEOUT_MS = 10_000;
 const COVER_MAX_BYTES = 5_000_000;
 
 export interface ChatCover {
-  /** The file name's prefix for the site (`yt`). */
   prefix: string;
-  /** The video's id on its site: one cover per video. */
   id: string;
-  /** The cover's URL as the site gave it; only https is fetched. */
   url: string;
-  /** The hosts the site serves its covers from. */
   host: RegExp;
 }
 
-/**
- * A video's cover for the desktop menu, fetched once per video and kept with the chat's media;
- * "" when it is not an https image on the site's own cover hosts or cannot be fetched (the menu
- * goes without). A site whose covers come as `http:` or `//host` links turns them into https first.
- */
 export async function coverForChat(cover: ChatCover): Promise<string> {
   let url: URL;
   try {
@@ -112,12 +88,10 @@ export async function coverForChat(cover: ChatCover): Promise<string> {
   }
 }
 
-/** A YouTube video's cover for the menu: one of YouTube's https thumbnails. */
 export function youtubeCoverForChat(videoId: string, image: string): Promise<string> {
   return coverForChat({ prefix: 'yt', id: videoId, url: image, host: /(^|\.)ytimg\.com$/i });
 }
 
-/** Deletes the oldest files until the folder is under `maxBytes`; returns how many went. */
 export async function pruneChatMedia(maxBytes = CHAT_MEDIA_MAX_BYTES, dir = chatMediaDir()): Promise<number> {
   const names = await fs.readdir(dir).catch(() => [] as string[]);
   const files: Array<{ file: string; size: number; at: number }> = [];

@@ -1,8 +1,8 @@
-import { botStepTargets, isRecipientId, namesEveryone, namesSelf, splitTargets } from '../../../../../shared/botRecipients';
+import { LINE_SELF_MAX_RECIPIENTS, botStepTargets, isRecipientId, namesEveryone, namesSelf, splitTargets } from '../../../../../shared/botRecipients';
 import { isShareLinkFormat } from '../../../../../shared/shareFormat';
 import { BOT_PLATFORMS, type BotPlatform } from '../../../../../shared/types';
 import { cut, firstLine, flagged, lines, outputPart, parts, someOf, t, unset, value, wholeRef } from './core';
-import { looksLikeId } from './feeds';
+import { accountByVariable, chatNames, looksLikeId } from './feeds';
 import { describeRef, sourceOf } from './refs';
 import { named } from './web';
 import type { StepSummaryContext, Summarizer } from './types';
@@ -15,10 +15,6 @@ function platformName(ctx: StepSummaryContext, raw: string): { name: string; pla
   return { name: t(ctx, 'flow.summary.bot.platformAuto'), platform: null };
 }
 
-/**
- * Recipients the way the recipient picker names them: 你自己, 所有已配對的人, a setting by its
- * name, a paired chat by its name. An ID never shows, only "清單外的聊天 N".
- */
 function recipients(ctx: StepSummaryContext, platform: BotPlatform | null, raw: string): string {
   const tokens = splitTargets(raw);
   if (tokens.length === 0) return t(ctx, 'flow.summary.bot.everyone');
@@ -56,7 +52,24 @@ const bot: Summarizer = (step, ctx) => {
   const choices = buttons > 0
     ? t(ctx, platform === 'line' || platform === 'lineSelf' ? 'flow.summary.bot.options' : 'flow.summary.bot.buttons', { count: buttons })
     : undefined;
-  return named(step, ctx, who, parts(message ? firstLine(message, 40) : attachmentLine(ctx, attachment), choices));
+  const summary = named(step, ctx, who, parts(message ? firstLine(message, 40) : attachmentLine(ctx, attachment), choices));
+  return platform === 'lineSelf' ? accountByVariable(summary, ctx, value(step, 'account')) : summary;
+};
+
+const lineSend: Summarizer = (step, ctx) => {
+  const to = value(step, 'to');
+  const tokens = [...new Set(splitTargets(to))];
+  const message = value(step, 'message');
+  const attachment = value(step, 'attachment');
+  const chats = tokens.length > 0 ? chatNames(ctx, 'lineSelf', tokens, 'chats').text : undefined;
+  const absent = [chats ? '' : 'to', message || attachment ? '' : 'message'].filter(Boolean);
+  if (!chats || absent.length > 0) return unset(ctx, 'line_send', absent, chats);
+  const summary = named(step, ctx, chats, message ? firstLine(message, 40) : attachmentLine(ctx, attachment));
+  if (to.includes('{{')) return flagged(summary, 'error', t(ctx, 'flow.error.lineSendVariableRecipient'));
+  if (tokens.length > LINE_SELF_MAX_RECIPIENTS) {
+    return flagged(summary, 'error', t(ctx, 'flow.error.lineSendTooManyRecipients', { count: tokens.length, max: LINE_SELF_MAX_RECIPIENTS }));
+  }
+  return accountByVariable(summary, ctx, value(step, 'account'));
 };
 
 const emailSend: Summarizer = (step, ctx) => {
@@ -77,7 +90,6 @@ const notify: Summarizer = (step, ctx) => {
   const title = value(step, 'title');
   const body = value(step, 'body');
   if (!title && !body) return unset(ctx, 'notify', ['body']);
-  // A body that is one reference reads as where it comes from ("← #2 讀取訂閱"), not as `{{article}}`.
   const bodyLine = !body ? undefined : wholeRef(body) ? sourceOf(ctx, body) ?? body : firstLine(body, 40);
   if (title) return named(step, ctx, cut(title, 40), bodyLine);
   return named(step, ctx, firstLine(body, 40), sourceOf(ctx, body));
@@ -94,7 +106,6 @@ const clipboard: Summarizer = (step, ctx) => {
 
 const EXPIRES = new Set(['5min', '10min', '1hour', '1day', '1week', '1month', '1year', 'never']);
 
-/** The format as the form names it; a zipped one reads "PDF（已壓縮）", as the run result says. */
 function formatName(ctx: StepSummaryContext, raw: string, zip: boolean): string {
   const zipped = zip || raw.startsWith('zip');
   const base = raw.replace(/^zip/, '') || 'pdf';
@@ -124,4 +135,4 @@ const share: Summarizer = (step, ctx) => {
   return named(step, ctx, t(ctx, 'flow.summary.share.file', { format: label, title }), filename || outputPart(ctx, step));
 };
 
-export const SEND_SUMMARIES = { bot, email_send: emailSend, notify, clipboard, share } as const;
+export const SEND_SUMMARIES = { bot, line_send: lineSend, email_send: emailSend, notify, clipboard, share } as const;

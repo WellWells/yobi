@@ -2,11 +2,6 @@ import { getLangCache, t } from '../../../i18n';
 import { asRecord, parseJsonValue } from '../toolContracts';
 import type { Args, Fact, LedgerView } from '../toolContracts';
 
-/**
- * What the Thunderbird add-on's read tools tell us about the user's mailbox, reduced to the three
- * things the gate reasons about: who the user can send as, where folders are, and which messages
- * the model has actually seen. Shapes follow the add-on's `api.js`.
- */
 export const TB_IDENTITY = 'tb.identity';
 export const TB_FOLDER = 'tb.folder';
 export const TB_MESSAGE = 'tb.message';
@@ -110,13 +105,11 @@ export function identityLabel(identity: MailIdentity): string {
   return identity.name ? `${identity.name} <${identity.email}>` : identity.email;
 }
 
-/** The accounts the user can send as, once a lookup has read them. '' before that. */
 export function renderIdentityContext(ledger: LedgerView): string {
   const all = identities(ledger);
   return all.length === 0 ? '' : `thunderbird accounts: ${all.map((identity) => `${identityLabel(identity)} [${identity.accountId}]`).join(' · ')}`;
 }
 
-/** The identity whose account owns a folder — what the add-on itself sends a reply as. */
 export function accountForFolder(ledger: LedgerView, folderPath: string): MailIdentity | undefined {
   const all = identities(ledger);
   const accountId = ledger.fact(TB_FOLDER, folderPath)?.fields.accountId;
@@ -154,7 +147,6 @@ export function normalizeSubject(subject: string): string {
 
 const STOP_TOKENS = new Set(['thanks', 'regards', 'dear', 'hello', 'http', 'https', 'www', 'mail', 'gmail', 'outlook']);
 
-/** Tokens distinctive enough that finding one in the user's words means they named this message. */
 export function distinctiveTokens(text: string): string[] {
   const lower = text.toLowerCase();
   const latin = (lower.match(/[a-z0-9][a-z0-9_-]{3,}/g) ?? []).filter((token) => !STOP_TOKENS.has(token));

@@ -21,7 +21,6 @@ interface FlowVersionsDialogProps {
   onClose: () => void;
   flowId: string;
   flowName: string;
-  /** The editor holds changes not saved yet; restoring replaces them, so it asks first. */
   dirty: boolean;
   t: (key: string) => string;
 }
@@ -31,10 +30,6 @@ const Summary: React.FC<{ summary: FlowChangeSummary | null; t: (key: string) =>
   return <FlowEditRows edit={summary} t={t} maxHeight={220} />;
 };
 
-/**
- * The flow editor's ⋮ "Version history": every save that changed the flow, who made it, what it
- * changed, and what putting it back would change now.
- */
 export const FlowVersionsDialog: React.FC<FlowVersionsDialogProps> = ({ open, onClose, flowId, flowName, dirty, t }) => {
   const locale = useI18nStore((s) => s.locale);
   const { replaceSavedFlow } = useFlowStore(useShallow((s) => ({ replaceSavedFlow: s.replaceSavedFlow })));

@@ -7,7 +7,6 @@ export const MY_TELEGRAM_URL = 'https://my.telegram.org';
 
 export type LargeUploadTestStatus = 'idle' | 'testing' | 'ok' | 'error';
 
-/** The large-file upload block of the Telegram card: two fields, Save, Clear and Test. */
 export function useTelegramLargeUpload(saved: TelegramLargeUploadSnapshot | undefined, reload: () => Promise<void>) {
   const [apiIdInput, setApiIdInput] = useState('');
   const [apiHashInput, setApiHashInput] = useState('');

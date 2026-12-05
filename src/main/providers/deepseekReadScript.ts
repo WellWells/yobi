@@ -1,24 +1,12 @@
 import { DEEPSEEK_ANSWER_CONTENT_SELECTOR } from './deepseekSendScript';
 
 export const DEEPSEEK_LEFT_CONVERSATION = 'DEEPSEEK_LEFT_CONVERSATION';
-/** The page drew the user's row, then refused it (e.g. too many messages) and never answered. */
 export const DEEPSEEK_SEND_REFUSED = 'DEEPSEEK_SEND_REFUSED';
-/** The retry control a refused user row gains; a design-system class, unlike the notice text. */
 const DEEPSEEK_REFUSED_MARK_SELECTOR = '.ds-button--warning';
 
-/** How long the text must sit still, stop control gone, before an answer without its action row counts as done. */
 const QUIET_MS = 3_000;
-/** A new conversation is named a moment after its first answer. */
 const TITLE_WAIT_MS = 3_000;
 
-/**
- * Waits for the answer above `baseline`, then reads it.
- *
- * Done = the stop control is gone and the answer's action row is drawn (it only appears once the
- * last token lands). The copy control yields Markdown through the async clipboard or a legacy
- * selected textarea. Both paths are intercepted without touching the system clipboard. A copy
- * that yields nothing falls back to the rendered answer, which excludes the thinking block.
- */
 export const DEEPSEEK_READ_JS = `
   var DS_ANSWER_CONTENT = ${JSON.stringify(DEEPSEEK_ANSWER_CONTENT_SELECTOR)};
 
@@ -27,7 +15,6 @@ export const DEEPSEEK_READ_JS = `
     return content ? (content.innerText || '').trim() : '';
   }
 
-  /** The answer's own controls: role=button nodes in its row, outside the message body. */
   function dsActionButtons(row) {
     if (!row) return [];
     var out = [];
@@ -40,7 +27,6 @@ export const DEEPSEEK_READ_JS = `
     return out;
   }
 
-  /** The copy control is the one whose icon cross-fades to a tick; the first control otherwise. */
   function dsCopyControl(row) {
     var buttons = dsActionButtons(row);
     for (var i = 0; i < buttons.length; i++) {
@@ -97,7 +83,6 @@ export const DEEPSEEK_READ_JS = `
           });
         }
       } catch (e) {
-        // Do not click if either available clipboard path could still write to the user's clipboard.
         finish('');
         return;
       }
@@ -106,10 +91,6 @@ export const DEEPSEEK_READ_JS = `
     });
   }
 
-  /**
-   * This send's user row once the page refused it: it carries the retry control, no answer came
-   * and nothing is generating. Returns the page's notice (localized, quoted back as-is) or null.
-   */
   function dsRefusalAfter(baseline) {
     if (dsAnswerAfter(baseline) || dsIsGenerating()) return null;
     var rows = document.querySelectorAll(DS_TURN);
@@ -159,7 +140,6 @@ export const DEEPSEEK_READ_JS = `
       if (leftConversation()) throw new Error('${DEEPSEEK_LEFT_CONVERSATION}: DeepSeek page moved to another conversation');
     }
 
-    // waitFor swallows a throw from its condition, so leaving or a refusal ends the wait and is raised after it.
     var left = false;
     var refusal = null;
     await waitFor(function() {

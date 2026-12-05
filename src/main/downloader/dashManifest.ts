@@ -3,20 +3,11 @@ import { ProtectedStreamError, StreamFormatError } from './streamTypes';
 import type { ByteRange, SegmentPlan, SegmentRef } from './streamTypes';
 import { expandTemplate, templateSegments } from './dashTemplate';
 
-/*
- * A DASH manifest (MPD), parsed without fetching anything: each representation of the first
- * period with its segments as a `SegmentPlan` — a single file (BaseURL, SegmentBase), a
- * SegmentList, or a SegmentTemplate with $Number$ or $Time$ and a SegmentTimeline. Any
- * `ContentProtection` means DRM: `ProtectedStreamError`. A dynamic (live) manifest is refused.
- */
-
 export interface DashRepresentation {
   id: string;
   contentType: 'video' | 'audio' | 'text' | 'other';
   mimeType: string;
-  /** `avc1.64001f`, `mp4a.40.2`. */
   codecs: string;
-  /** Bits per second. */
   bandwidth: number;
   width?: number;
   height?: number;
@@ -30,7 +21,6 @@ export interface DashManifest {
   representations: DashRepresentation[];
 }
 
-/** An element as the parser reads it: its local name (`mpd:Period` → `Period`), attributes, child elements and text. */
 interface XmlNode {
   name: string;
   attrs: Readonly<Record<string, string>>;
@@ -38,7 +28,6 @@ interface XmlNode {
   text: string;
 }
 
-/** The parts of htmlparser2's nodes read here. */
 interface DomLike {
   type: string;
   name?: string;
@@ -59,7 +48,6 @@ function toNode(dom: DomLike): XmlNode {
   return { name: name.slice(name.indexOf(':') + 1), attrs: dom.attribs ?? {}, children, text: text.trim() };
 }
 
-/** The document's root element, entities decoded (a BaseURL's `&amp;` included). */
 function parseXml(xml: string): XmlNode | undefined {
   const $ = load(xml, { xml: true });
   const root = $.root().toArray()[0] as unknown as DomLike | undefined;
@@ -89,7 +77,6 @@ function num(value: string | undefined): number | undefined {
   return Number.isFinite(n) ? n : undefined;
 }
 
-/** `30000/1001` or `25`. */
 function frameRate(value: string | undefined): number | undefined {
   if (!value) return undefined;
   const [a, b] = value.split('/').map(Number);
@@ -97,7 +84,6 @@ function frameRate(value: string | undefined): number | undefined {
   return Number.isFinite(rate) && rate > 0 ? Math.round(rate * 100) / 100 : undefined;
 }
 
-/** ISO 8601 durations as MPDs write them: `PT1H2M3.5S`, `P1DT0S`. */
 export function parseIsoDuration(text: string | undefined): number {
   const match = /^P(?:(\d+(?:\.\d+)?)D)?(?:T(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?)?$/.exec((text ?? '').trim());
   if (!match) return 0;
@@ -105,7 +91,6 @@ export function parseIsoDuration(text: string | undefined): number {
   return d * 86_400 + h * 3_600 + m * 60 + s;
 }
 
-/** `100-199` → bytes 100–199. */
 function parseRange(text: string | undefined): ByteRange | undefined {
   const match = /^(\d+)-(\d+)$/.exec((text ?? '').trim());
   if (!match) return undefined;
@@ -123,13 +108,11 @@ function resolve(uri: string, base: string): string {
   }
 }
 
-/** The element's own BaseURL resolved against its parent's. */
 function baseOf(node: XmlNode, parentBase: string): string {
   const text = first(node, 'BaseURL')?.text ?? '';
   return text ? resolve(text, parentBase) : parentBase;
 }
 
-/** The same-named element on the representation, its adaptation set and period, attributes inherited downwards. */
 function inherited(name: string, levels: readonly XmlNode[]): { attrs: Record<string, string>; node?: XmlNode; timeline?: XmlNode } {
   const attrs: Record<string, string> = {};
   let node: XmlNode | undefined;
@@ -150,10 +133,8 @@ function contentTypeOf(mimeType: string, declared: string): DashRepresentation['
 }
 
 interface RepContext {
-  /** Representation, adaptation set, period: the most specific first. */
   levels: readonly XmlNode[];
   base: string;
-  /** Where the manifest came from: a base still equal to it means no BaseURL was given. */
   manifestUrl: string;
   durationS: number;
   id: string;
@@ -189,17 +170,13 @@ function representationPlan(ctx: RepContext): SegmentPlan {
   }
   const list = inherited('SegmentList', ctx.levels).node;
   if (list) return { segments: segmentListRefs(list, ctx.base), durationS: ctx.durationS };
-  // BaseURL alone (with or without SegmentBase): the whole file, which holds its own index.
-  // Without any BaseURL the "file" would be the manifest itself.
   if (ctx.base === ctx.manifestUrl) throw new StreamFormatError(`Representation ${ctx.id} has no media URL`);
   return { segments: [{ url: ctx.base }], durationS: ctx.durationS };
 }
 
-/** The representations of the manifest's first period; URLs resolved against `baseUrl` (where it was fetched from). */
 export function parseDashManifest(xml: string, baseUrl: string): DashManifest {
   const mpd = parseXml(xml);
   if (mpd?.name !== 'MPD') throw new StreamFormatError('Not a DASH manifest (no MPD)');
-  // Anywhere in the manifest: a protected adaptation set is never picked, so none is downloaded.
   const protection = find(mpd, 'ContentProtection');
   if (protection) throw new ProtectedStreamError(`DASH ${protection.attrs.schemeIdUri ?? 'ContentProtection'}`);
   if ((mpd.attrs.type ?? 'static') === 'dynamic') throw new StreamFormatError('The manifest is live', true);

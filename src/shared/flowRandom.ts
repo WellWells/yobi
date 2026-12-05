@@ -1,4 +1,3 @@
-/** The Random step's bounds, shared by the runner and the editor so both say the same thing. */
 export const RANDOM_MAX_COUNT = 10_000;
 export const RANDOM_DEFAULT_MIN = 1;
 export const RANDOM_DEFAULT_MAX = 100;
@@ -7,7 +6,6 @@ export const RANDOM_DEFAULT_COUNT = 1;
 const WHOLE_VARIABLE = /^\{\{[^{}]+\}\}$/;
 const INTEGER = /^-?\d+$/;
 
-/** What a min, max or count field holds: blank (the default), a whole number, one variable, or neither. */
 export type RandomFieldValue =
   | { kind: 'blank' }
   | { kind: 'number'; value: number }
@@ -22,20 +20,15 @@ export function readRandomField(raw: string | undefined): RandomFieldValue {
   return { kind: 'number', value: Number(text) };
 }
 
-/** `format`: not a whole number or one variable; `unsafe`: past the safe integers; `countRange`: below 1. */
 export type RandomFieldIssue = 'format' | 'unsafe' | 'countRange';
 
 export interface RandomFormFacts {
   min?: RandomFieldIssue;
   max?: RandomFieldIssue;
   count?: RandomFieldIssue;
-  /** How many numbers are drawn, when the count is known before the run (blank = 1). */
   countValue?: number;
-  /** min is above max: the runner swaps them. */
   swapped: boolean;
-  /** Unique numbers asked for beyond the range: the runner draws only this many. */
   uniqueCap?: number;
-  /** More than `RANDOM_MAX_COUNT` asked for: the runner draws that many. */
   countCapped: boolean;
 }
 
@@ -50,12 +43,6 @@ function boundIssue(field: RandomFieldValue): RandomFieldIssue | undefined {
   return undefined;
 }
 
-/**
- * What the editor can tell from a Random step's fields before it runs, by the runner's own rules
- * (`execRandom`): a decimal or a word is an error, a variable is only known at run time, an unsafe
- * integer fails the run, and a swapped range, a unique draw wider than the range and a count over
- * the cap are each quietly adjusted.
- */
 export function randomFormFacts(config: Record<string, string>): RandomFormFacts {
   const minField = readRandomField(config.min);
   const maxField = readRandomField(config.max);

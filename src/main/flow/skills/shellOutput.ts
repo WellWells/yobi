@@ -3,13 +3,6 @@ import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
 
-/**
- * What a command printed, as text. Windows console programs (cmd built-ins, ipconfig, PowerShell 5.1
- * writing to a pipe) print in the OEM code page, e.g. Big5 (950). Valid UTF-8 is kept as is; anything
- * else is decoded with the OEM code page.
- */
-
-/** Windows OEM code pages → WHATWG encoding labels `TextDecoder` knows. */
 const OEM_ENCODINGS: Record<string, string> = {
   '950': 'big5',
   '936': 'gbk',
@@ -32,7 +25,6 @@ export function oemEncodingLabel(codePage: string): string | null {
   return OEM_ENCODINGS[codePage.trim()] ?? null;
 }
 
-/** `reg query …\Nls\CodePage /v OEMCP` → the code page number. */
 export function parseOemCodePage(stdout: string): string {
   return /^\s+OEMCP {4}REG_\w+ {4}(\d+)\s*$/m.exec(stdout)?.[1] ?? '';
 }
@@ -42,13 +34,11 @@ export function decodeShellOutput(bytes: Buffer, fallbackEncoding: string | null
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   } catch {
-    // Not UTF-8: fall through to the console's own code page.
   }
   if (fallbackEncoding) {
     try {
       return new TextDecoder(fallbackEncoding).decode(bytes);
     } catch {
-      // An ICU build without this encoding: lossy UTF-8 below is still better than nothing.
     }
   }
   return bytes.toString('utf8');
@@ -56,7 +46,6 @@ export function decodeShellOutput(bytes: Buffer, fallbackEncoding: string | null
 
 let oemEncoding: Promise<string | null> | undefined;
 
-/** The console code page's decoder label on Windows, read once; null elsewhere or when unknown. */
 export function consoleFallbackEncoding(): Promise<string | null> {
   if (process.platform !== 'win32') return Promise.resolve(null);
   oemEncoding ??= execFileAsync(

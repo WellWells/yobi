@@ -12,11 +12,6 @@ import type { PostSiteId } from '../../../../../shared/linkSites/types';
 
 const SIGN_IN_SITES: ReadonlySet<PostSiteId> = new Set<PostSiteId>(['x', 'threads', 'instagram', 'facebook', 'zhihu']);
 
-/**
- * What the sign-in line above the link says: the site's own sign-in for a fixed link of a site
- * that has one, one line naming every such site for a variable or a blank field, nothing for a
- * site read signed out alone (PTT, Dcard…).
- */
 export function threadSignIn(url: string): { site: PostSignInSite } | 'any' | null {
   if (url.includes('{{') || !url.trim()) return 'any';
   const site = postSiteOf(url);
@@ -28,7 +23,6 @@ export const XThreadConfig: React.FC<SkillConfigProps> = ({ step, onChange, t })
   const urlError = !isValidXPostUrlOrVar(url);
   const maxReplies = step.config.maxReplies ?? '20';
   const signIn = threadSignIn(url);
-  // PTT's replies are pushes, written out up to a length budget rather than one by one.
   const pushes = postSiteOf(url) === 'ptt';
 
   return (

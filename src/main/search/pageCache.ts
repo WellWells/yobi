@@ -3,16 +3,10 @@ import type { SourceDoc } from './types';
 
 export type ReadPage = Omit<SourceDoc, 'id'>;
 
-/**
- * A follow-up question reads the same pages again within a minute or two. Kept
- * short so a flow on a frequent schedule still reads a page that changes (a status or price page),
- * and so a page that failed for a moment is tried again soon.
- */
 const PAGE_TTL_MS = 5 * 60_000;
 
 const MAX_ENTRIES = 100;
 
-/** Cleaned text kept across all entries (a long page is tens of thousands of characters); oldest go first. */
 const MAX_TOTAL_CHARS = 4_000_000;
 
 type Entry =
@@ -22,16 +16,10 @@ type Entry =
 const entries = new Map<string, Entry>();
 let totalChars = 0;
 
-/**
- * A read under a chat-app message (`isPublicWebOnly`) checks every redirect hop's address; one from
- * the desktop checks only literal addresses, so a page it read may have come from the local
- * network. Each kind of read recalls only its own pages.
- */
 function keyOf(url: string): string {
   return `${isPublicWebOnly() ? 'public' : 'desktop'} ${url}`;
 }
 
-/** The page as last read, or why it failed, while that is still fresh. */
 export function recalledPage(url: string): Entry | undefined {
   const key = keyOf(url);
   const entry = entries.get(key);

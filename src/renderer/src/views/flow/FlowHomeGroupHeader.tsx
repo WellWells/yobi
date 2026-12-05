@@ -12,21 +12,14 @@ interface FlowHomeGroupHeaderProps {
   label: string;
   count: number;
   open: boolean;
-  /** What the closed group hides: its flows' warnings and runs (the sidebar's closed folder). */
   attention: FlowAttention;
-  /** Its 「全部執行」 batch, while one runs. */
   run: FlowFolderRunState | null;
   t: (key: string) => string;
   onToggle: () => void;
-  /** Unset for 未分類: only a category runs as one. */
   onRun?: () => void;
   onStop?: () => void;
 }
 
-/**
- * A category on the flow home: its name opens and closes it; on the right, 「全部執行」, which
- * becomes the stop with how far it got while the category runs.
- */
 export const FlowHomeGroupHeader: React.FC<FlowHomeGroupHeaderProps> = ({
   label, count, open, attention, run, t, onToggle, onRun, onStop,
 }) => {

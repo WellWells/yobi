@@ -1,25 +1,15 @@
-/*
- * What the download tools are and where they come from. FFmpeg is pinned by digest (ffmpeg-static
- * publishes no checksums, so these are computed from the release files). yt-dlp follows the
- * latest release and is checked against its signed SHA2-256SUMS instead.
- */
-
 export const FFMPEG_RELEASE = 'b6.1.1';
 export const FFMPEG_VERSION = '6.1.1';
 
 export interface PinnedAsset {
-  /** The release file name, e.g. `ffmpeg-win32-x64.gz`. */
   name: string;
   bytes: number;
   sha256: string;
 }
 
 export interface YtdlpAsset {
-  /** The release zip, e.g. `yt-dlp_win.zip`. */
   zip: string;
-  /** The executable inside the zip, at its top level. */
   exe: string;
-  /** About how large the zip is, for the size shown before downloading. */
   approxBytes: number;
 }
 
@@ -53,7 +43,6 @@ const FFMPEG_ASSETS: Record<string, { ffmpeg: PinnedAsset; ffprobe: PinnedAsset 
   },
 };
 
-/** Executable names as each release zip's central directory lists them. */
 const YTDLP_ASSETS: Record<string, YtdlpAsset> = {
   'win32-x64': { zip: 'yt-dlp_win.zip', exe: 'yt-dlp.exe', approxBytes: 18_087_041 },
   'darwin-x64': { zip: 'yt-dlp_macos.zip', exe: 'yt-dlp_macos', approxBytes: 53_923_637 },
@@ -70,7 +59,6 @@ const YTDLP_REPOS = {
 export const YTDLP_SUMS_FILE = 'SHA2-256SUMS';
 export const YTDLP_SIG_FILE = 'SHA2-256SUMS.sig';
 
-/** `win32-x64` and the like, or null when no pinned build exists for this machine. */
 export function ytdlPlatformKey(platform: string = process.platform, arch: string = process.arch): string | null {
   const key = `${platform}-${arch}`;
   return FFMPEG_ASSETS[key] && YTDLP_ASSETS[key] ? key : null;
@@ -84,7 +72,6 @@ export function platformTools(key: string | null = ytdlPlatformKey()): PlatformT
   return { key, ytdlp, ffmpeg: ffmpeg.ffmpeg, ffprobe: ffmpeg.ffprobe };
 }
 
-/** Bytes downloaded by a full install: the yt-dlp zip plus both FFmpeg archives. */
 export function toolsDownloadBytes(tools: PlatformTools | null): number {
   if (!tools) return 0;
   return tools.ytdlp.approxBytes + tools.ffmpeg.bytes + tools.ffprobe.bytes;
@@ -94,7 +81,6 @@ export function ffmpegAssetUrl(asset: PinnedAsset): string {
   return `https://github.com/eugeneware/ffmpeg-static/releases/download/${FFMPEG_RELEASE}/${asset.name}`;
 }
 
-/** Redirects to `/releases/download/<version>/<file>`, which is how the latest version is found. */
 export function ytdlpLatestUrl(nightly: boolean, file: string): string {
   return `https://github.com/${YTDLP_REPOS[nightly ? 'nightly' : 'stable']}/releases/latest/download/${file}`;
 }

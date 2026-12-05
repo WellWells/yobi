@@ -16,15 +16,10 @@ const MARK_STYLE: Record<'removed' | 'added', React.CSSProperties> = {
   },
 };
 
-/**
- * One side of a before/after comparison: the text that side has, with what only it has marked.
- * The rewrite card and the Notion sync preview show changes the same way.
- */
 export const DiffLine: React.FC<{
   label: string;
   parts: DiffPart[];
   side: 'removed' | 'added';
-  /** Read out before each marked part, so the change is not told by colour alone. */
   srLabel?: string;
 }> = ({ label, parts, side, srLabel }) => (
   <Group align="flex-start" gap={10} wrap="nowrap">

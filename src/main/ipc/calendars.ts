@@ -18,10 +18,6 @@ import { FlowUserError, localizeStepError } from '../flow/userError';
 import { getLangCache } from '../i18n';
 import { sendLog } from '../helpers';
 
-/**
- * "Test" reads the feed once and counts what falls in the next week. It answers with the
- * user-facing reason when it fails; the address itself never leaves main.
- */
 export async function testCalendar(request: CalendarTestRequest, now: Date = new Date()): Promise<CalendarTestResult> {
   const typed = String(request?.url ?? '').trim();
   const url = typed || (typeof request?.id === 'string' ? calendarUrl(request.id) : '');

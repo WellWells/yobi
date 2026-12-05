@@ -5,9 +5,7 @@ import { guardedFetch } from '../net/ssrfGuard';
 import { safeResolveWithin } from '../backup/fsUtils';
 import { isSkippedName } from './skillFiles';
 
-/** A whole repository archive (anthropics/skills is 4.3 MB); far above any skill, far below a disk problem. */
 export const SKILL_DOWNLOAD_MAX_BYTES = 100 * 1_048_576;
-/** Unpacked, for the same archive: a zip bomb stops here, before anything is written. */
 export const SKILL_UNPACK_MAX_BYTES = 300 * 1_048_576;
 export const SKILL_ARCHIVE_MAX_ENTRIES = 20_000;
 const DOWNLOAD_TIMEOUT_MS = 120_000;
@@ -22,16 +20,10 @@ export class SkillArchiveError extends Error {
 export interface GithubSkillUrl {
   owner: string;
   repo: string;
-  /**
-   * The words after `tree/` or `blob/`: a ref and then a path, with no telling where one ends —
-   * a branch may hold slashes. Empty for the repository root (its default branch).
-   */
   rest: string[];
-  /** `blob/` names a file, so the skill is the folder it sits in. */
   file: boolean;
 }
 
-/** github.com URLs a skill is shared as: the repository, a folder (`tree/`) or its SKILL.md (`blob/`). */
 export function parseGithubSkillUrl(raw: string): GithubSkillUrl | null {
   let url: URL;
   try {
@@ -49,7 +41,6 @@ export function parseGithubSkillUrl(raw: string): GithubSkillUrl | null {
     return null;
   }
   if (parts.length < 2 || parts.some((part) => part === '..' || part === '.')) return null;
-  // raw.githubusercontent.com/<owner>/<repo>/<ref…>/<path>/SKILL.md: a file, like blob/.
   if (isRaw) {
     const [owner, repo, ...rest] = parts;
     return rest.length >= 2 ? { owner, repo, rest, file: true } : null;
@@ -61,13 +52,11 @@ export function parseGithubSkillUrl(raw: string): GithubSkillUrl | null {
   return { owner, repo, rest, file: kind === 'blob' };
 }
 
-/** Each way the words could split into a ref and a path, the shortest ref first (most branches have no slash). */
 export function githubRefCandidates(rest: readonly string[], file: boolean): { ref: string; dir: string }[] {
   if (rest.length === 0) return [{ ref: 'HEAD', dir: '' }];
   const out: { ref: string; dir: string }[] = [];
   for (let cut = 1; cut <= Math.min(3, rest.length); cut += 1) {
     const pathParts = rest.slice(cut);
-    // A blob names a file: the skill is its folder.
     const dirParts = file ? pathParts.slice(0, -1) : pathParts;
     if (file && pathParts.length === 0) continue;
     out.push({ ref: rest.slice(0, cut).join('/'), dir: dirParts.join('/') });
@@ -79,11 +68,6 @@ export function githubArchiveUrl(owner: string, repo: string, ref: string): stri
   return `https://codeload.github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/zip/${ref.split('/').map(encodeURIComponent).join('/')}`;
 }
 
-/**
- * Downloads to a file, counting bytes as they arrive: a missing or false Content-Length cannot
- * get past `SKILL_DOWNLOAD_MAX_BYTES`. Every hop is checked for a public address (`guardedFetch`).
- * Resolves false on 404, so a caller trying ref splits can move on to the next.
- */
 export async function downloadSkillArchive(url: string, dest: string, fetchImpl: typeof guardedFetch = guardedFetch): Promise<boolean> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), DOWNLOAD_TIMEOUT_MS);
@@ -122,16 +106,10 @@ export async function downloadSkillArchive(url: string, dest: string, fetchImpl:
   }
 }
 
-/** Unix mode bits a zip made on macOS or Linux keeps in the entry's external attributes. */
 function isLinkEntry(entry: AdmZip.IZipEntry): boolean {
   return ((entry.attr >>> 16) & 0o170000) === 0o120000;
 }
 
-/**
- * Unpacks a zip into `destDir`. `stripTop` drops the one folder a GitHub archive wraps everything
- * in (`skills-HEAD/`); `within` keeps only entries under that path (after stripping). Links, `..`
- * paths and the names a skill never carries are skipped; the sizes are checked before writing.
- */
 export async function extractSkillArchive(
   zipFile: string,
   destDir: string,

@@ -6,12 +6,6 @@ import type { McpCommandOwner } from './mcpCommand';
 import { isUsableWatchFolder } from './flowFileTrigger';
 import { isMessageSourcePlatform, messageTriggerChats } from './flowMessageTrigger';
 
-/**
- * Flow states that silently break a flow at runtime, or silently change what one of its commands
- * reaches, named in one place so the UI can surface them. Detection mirrors
- * `FlowManager.getBotCommands()` (main) and `useChatCommands()` (renderer); keep them in sync or
- * the UI reports something the app does not do.
- */
 export type FlowIssueKind =
   | 'commandMissing'
   | 'commandInvalid'
@@ -21,27 +15,21 @@ export type FlowIssueKind =
   | 'commandShadowsConnector'
   | 'watchFolderUnset'
   | 'watchFolderMissing'
-  | 'messageChatsUnset';
+  | 'messageChatsUnset'
+  | 'messageLinePcOff';
 
 export type FlowIssueScope = 'bot' | 'chat';
 
 export interface FlowIssue {
   kind: FlowIssueKind;
-  /** Command surface the issue belongs to; absent for issues about the flow itself. */
   scope?: FlowIssueScope;
-  /** Normalised command without the leading slash. */
   command?: string;
-  /** Names of the other flows claiming the same command, or of the connectors this flow beat to it. */
   otherNames?: string[];
-  /** Duplicate only: true for the flow that actually answers the command. */
   wins?: boolean;
-  /** missingRequiredVars only: labels of the unfilled required variables. */
   varNames?: string[];
-  /** watchFolderMissing only: the folder as the trigger names it. */
   folder?: string;
 }
 
-/** Most actionable first, so a row with several issues leads with the one to fix. */
 const KIND_RANK: Record<FlowIssueKind, number> = {
   commandDuplicate: 0,
   commandInvalid: 1,
@@ -50,9 +38,9 @@ const KIND_RANK: Record<FlowIssueKind, number> = {
   watchFolderUnset: 4,
   watchFolderMissing: 5,
   messageChatsUnset: 6,
-  missingRequiredVars: 7,
-  // Last: the flow still answers its command; only the connector went without one.
-  commandShadowsConnector: 8,
+  messageLinePcOff: 7,
+  missingRequiredVars: 8,
+  commandShadowsConnector: 9,
 };
 
 interface Claim {
@@ -60,14 +48,12 @@ interface Claim {
   flowName: string;
 }
 
-/** A connector left without a slash command, as `assignMcpCommandNames` reports it in `clashes`. */
 export interface ConnectorCommandClash {
   command: string;
   owner: McpCommandOwner;
   server: { name: string };
 }
 
-/** Normalised command a trigger claims; null for trigger types that claim none. */
 export function triggerCommand(trigger: TriggerConfig): { scope: FlowIssueScope; command: string } | null {
   if (trigger.type !== 'bot' && trigger.type !== 'chat') return null;
   const raw = trigger.type === 'bot' ? trigger.botCommand : trigger.chatCommand;
@@ -87,11 +73,6 @@ function push(issues: Map<string, FlowIssue[]>, flowId: string, issue: FlowIssue
   issues.set(flowId, [issue]);
 }
 
-/**
- * Connectors that lost their slash command to a flow's chat command, one issue per flow and
- * command. Who won is taken from the assignment, not decided again here: it already ranks the
- * chat's built-ins over flows, and only the first flow claiming a chat command holds it.
- */
 function pushShadowedConnectors(
   issues: Map<string, FlowIssue[]>,
   flows: FlowDefinition[],
@@ -111,10 +92,6 @@ function pushShadowedConnectors(
   }
 }
 
-/**
- * An enabled flow's folder triggers: one with no usable folder never fires; one whose folder the
- * main process cannot find (`watchMissing`, its broadcast) waits for the folder to come back.
- */
 function pushWatchFolderIssues(
   issues: Map<string, FlowIssue[]>,
   flows: FlowDefinition[],
@@ -133,37 +110,27 @@ function pushWatchFolderIssues(
   }
 }
 
-/**
- * An enabled flow's message triggers with no app or no chat to listen to (an imported flow: the
- * chats are the sender's own and do not travel) never fire.
- */
-function pushMessageTriggerIssues(issues: Map<string, FlowIssue[]>, flows: FlowDefinition[]): void {
+function pushMessageTriggerIssues(issues: Map<string, FlowIssue[]>, flows: FlowDefinition[], linePcOff: boolean): void {
   for (const flow of flows) {
     if (!flow.enabled) continue;
-    const unset = triggersOf(flow).some((trigger) => trigger.type === 'message'
-      && (!isMessageSourcePlatform(trigger.messagePlatform) || messageTriggerChats(trigger).length === 0));
-    if (unset) push(issues, flow.id, { kind: 'messageChatsUnset' });
+    const messages = triggersOf(flow).filter((trigger) => trigger.type === 'message');
+    if (messages.some((trigger) => !isMessageSourcePlatform(trigger.messagePlatform) || messageTriggerChats(trigger).length === 0)) {
+      push(issues, flow.id, { kind: 'messageChatsUnset' });
+    }
+    if (linePcOff && messages.some((trigger) => trigger.messagePlatform === 'lineSelf')) push(issues, flow.id, { kind: 'messageLinePcOff' });
   }
 }
 
-/**
- * `flows` must be in the same order the app registers them: for a duplicated
- * command the first claimant wins, exactly as `getBotCommands()` decides it.
- * `connectorClashes` is the `clashes` list of the chat's connector command assignment;
- * `watchMissing` the flows whose watched folder the main process cannot find.
- */
 export function collectFlowIssues(
   flows: FlowDefinition[],
   connectorClashes: readonly ConnectorCommandClash[] = [],
   watchMissing: readonly string[] = [],
+  linePcOff = false,
 ): Map<string, FlowIssue[]> {
   const issues = new Map<string, FlowIssue[]>();
-  // Keyed by `${scope} ${command}` so a bot /gmr never collides with a chat /gmr.
   const claims = new Map<string, Claim[]>();
 
   for (const flow of flows) {
-    // Command issues only exist for enabled flows: a disabled flow registers
-    // nothing, so flagging it would light up the nav over a parked draft.
     if (!flow.enabled) continue;
     for (const trigger of triggersOf(flow)) {
       const claim = triggerCommand(trigger);
@@ -177,14 +144,11 @@ export function collectFlowIssues(
         push(issues, flow.id, { kind: 'commandInvalid', scope, command });
         continue;
       }
-      // Limited to listed accounts with nobody listed: registered, but it answers no one.
       if (trigger.type === 'bot' && isBotCommandClosed(botTriggerAccess(trigger))) {
         push(issues, flow.id, { kind: 'commandClosed', scope, command });
       }
       const key = `${scope} ${command}`;
       const claimants = claims.get(key) ?? [];
-      // One flow claiming the same command twice answers it either way, so
-      // collapse to a single claim rather than reporting a self-conflict.
       if (claimants.some((c) => c.flowId === flow.id)) continue;
       claimants.push({ flowId: flow.id, flowName: flow.name });
       claims.set(key, claimants);
@@ -205,9 +169,6 @@ export function collectFlowIssues(
     });
   }
 
-  // Unlike the command checks this covers disabled flows too: `setEnabledMany()`
-  // refuses to turn such a flow on and only writes a log line, so the user sees
-  // the switch spring back with no explanation anywhere in the UI.
   for (const flow of flows) {
     const missing = missingRequiredVariables(flow);
     if (missing.length === 0) continue;
@@ -219,7 +180,7 @@ export function collectFlowIssues(
 
   pushShadowedConnectors(issues, flows, connectorClashes);
   pushWatchFolderIssues(issues, flows, new Set(watchMissing));
-  pushMessageTriggerIssues(issues, flows);
+  pushMessageTriggerIssues(issues, flows, linePcOff);
 
   for (const list of issues.values()) {
     list.sort((a, b) => KIND_RANK[a.kind] - KIND_RANK[b.kind]);
@@ -227,20 +188,14 @@ export function collectFlowIssues(
   return issues;
 }
 
-/** True when any flow has an issue — the nav highlight's only input. */
 export function hasAnyFlowIssue(issues: Map<string, FlowIssue[]>): boolean {
   return issues.size > 0;
 }
 
-/** A bot trigger limited to listed accounts with nobody listed, for the inline editor error. */
 export function isTriggerClosed(trigger: TriggerConfig): boolean {
   return trigger.type === 'bot' && isBotCommandClosed(botTriggerAccess(trigger));
 }
 
-/**
- * The clashes a single trigger's command is part of — another flow claiming it, or a connector
- * that lost it to this flow — for the inline editor warning under that command field.
- */
 export function findTriggerConflicts(issues: FlowIssue[], trigger: TriggerConfig): FlowIssue[] {
   const claim = triggerCommand(trigger);
   if (!claim?.command) return [];

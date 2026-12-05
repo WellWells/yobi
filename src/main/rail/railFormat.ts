@@ -1,8 +1,3 @@
-/**
- * The shapes the model reads. Keys are English, values keep the operators' own station and train
- * names (that is what the rider sees on the platform), times are Taipei clock times with "(+1)"
- * past midnight, and every answer carries the operators' own query pages to point the rider to.
- */
 import { formatClock, formatDuration } from './railTime';
 import { stationName } from './stations';
 import { nodeMode } from './railTypes';
@@ -30,11 +25,8 @@ export function officialLinks(modes: Iterable<RailMode>, opts: { train?: boolean
 export interface LegLive {
   delay?: TraDelay;
   seats?: SeatInfo;
-  /** THSR's adult fares for this leg's two stations. */
   fares?: ThsrFares;
-  /** THSR's discounts on this train (early-bird, as THSR words them). */
   discounts?: string[];
-  /** In a plan that also rides THSR: TRA's fare for this leg as a ticket of its own, and its distance. */
   traFare?: TraFare & { km: number };
 }
 
@@ -57,7 +49,6 @@ export function formatLeg(leg: Leg, live: LegLive = {}): Record<string, unknown>
   };
 }
 
-/** TRA's fare for every class between two stations, classes with the same fare merged. */
 export function formatTraFares(table: { from: RailNode; to: RailNode; fares: TraFares }): Record<string, unknown> {
   const classes: { types: string[]; adult: number; child_senior_disabled: number }[] = [];
   for (const [type, fare] of Object.entries(table.fares.byType)) {
@@ -96,8 +87,6 @@ function formatTicket(ticket: TraTicket): Record<string, unknown> {
 
 export function formatJourney(j: Journey, liveFor: (leg: Leg) => LegLive, ticket?: TraTicket): Record<string, unknown> {
   const lives = j.legs.map(liveFor);
-  // A late last train makes the arrival late; a late first train may still make its connection,
-  // which the timetable alone cannot tell, so only the last leg's delay moves the arrival.
   const lastDelay = lives.at(-1)?.delay?.minutes ?? 0;
   return {
     depart: formatClock(j.dep),

@@ -6,7 +6,6 @@ import { StatusLine } from '../../../components/StatusLine';
 import { useTabPickerFacts, type TabChainStep } from './browserTabs';
 import { shortUrl } from '../stepSummary/core';
 
-/** The "other" choice: a value no page field holds (it would be a tab handle or a variable). */
 const OTHER = '\u0000other';
 const ALL = 'all';
 
@@ -15,10 +14,6 @@ export interface TabChoice {
   opener?: TabChainStep;
 }
 
-/**
- * The picker's choices: the Open page steps before this one (their `{{tab}}`), "all open tabs" for
- * a Close page step, then "other" for a variable or a typed handle.
- */
 export function tabChoices(openers: readonly TabChainStep[], withAll: boolean): TabChoice[] {
   return [
     ...openers.map((opener) => ({ value: `{{${opener.tab}}}`, opener })),
@@ -27,7 +22,6 @@ export function tabChoices(openers: readonly TabChainStep[], withAll: boolean): 
   ];
 }
 
-/** The listed choice the stored value is, or null when it is blank or not one of them (shown as "other"). */
 export function chosenTab(value: string, choices: readonly TabChoice[]): string | null {
   const trimmed = value.trim();
   if (!trimmed) return null;
@@ -40,16 +34,10 @@ interface TabPickerProps {
   value: string;
   onChange: (value: string) => void;
   label: string;
-  /** Close page steps can close every tab the run opened. */
   withAll?: boolean;
   t: (key: string) => string;
 }
 
-/**
- * Which tab an Operate or Close page step works on, picked from the Open page steps before it. A
- * stored value that is none of them (a variable, a handle, a step since renamed or deleted) shows
- * as "other" with its text untouched; nothing is rewritten by opening the form.
- */
 export const TabPicker: React.FC<TabPickerProps> = ({ stepId, value, onChange, label, withAll = false, t }) => {
   const { openers, issue } = useTabPickerFacts(stepId, t);
   const choices = tabChoices(openers, withAll);

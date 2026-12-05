@@ -34,12 +34,6 @@ export function toSummary(state: AgentRunState): AgentRunSummary {
   };
 }
 
-/**
- * Whether a Telegram/LINE message started this run. `botScope` and `botGrants` are written on every
- * bot run, and `connectors: 'none'` only ever by the bot grants; any one of them is enough. Such a
- * run continues only through the bot, which re-reads the account's rights: the desktop resumes with
- * its own full tool kit and the owner's memory, so it must neither offer nor resume one.
- */
 export function isBotRun(state: AgentRunState): boolean {
   return state.botScope !== undefined || state.botGrants !== undefined || state.connectors === 'none';
 }
@@ -53,13 +47,7 @@ function isPendingAsk(turn: AgentTurnRecord): boolean {
   return turn.tool === AGENT_ASK_TOOL && turn.observation === '';
 }
 
-/** How the question being answered was shown to the user. */
 export interface AskShown {
-  /**
-   * Its choices were listed with numbers (the text form: LINE, the desktop chat, a bot message
-   * without buttons), so a typed "2" means the second. Buttons show no numbers: there a typed "2"
-   * stays "2", and so never approves anything.
-   */
   numbered: boolean;
 }
 
@@ -72,19 +60,8 @@ function readAskChoices(turn: AgentTurnRecord): string[] {
   }
 }
 
-/**
- * Said with a bare number typed under buttons. Left as "1" beside the ordered choices the run had
- * saved, the model would read it as the first choice — a pick the user could not have meant, since
- * the buttons showed no numbers.
- */
 const UNNUMBERED_PICK_NOTE = '(typed; the choices were shown as buttons without numbers, so this number picks none of them)';
 
-/**
- * A user answers a numbered question with "2". The model would have to line that up with a list
- * it may no longer see, so the pick is spelled out next to the number the user sent. An answer that
- * is a choice word for word (a pressed button or chip, even one reading "2") stays that choice.
- * Under buttons the number is kept as typed, with a note that it picks none of them.
- */
 function expandChoice(turn: AgentTurnRecord, answer: string, shown: AskShown): string {
   const picked = /^\s*(\d{1,2})\s*[.)。]?\s*$/.exec(answer);
   if (!picked) return answer;
@@ -93,12 +70,9 @@ function expandChoice(turn: AgentTurnRecord, answer: string, shown: AskShown): s
   if (!shown.numbered) return choices.length > 0 ? `${answer.trim()} ${UNNUMBERED_PICK_NOTE}` : answer;
   const number = Number(picked[1]);
   const choice = choices[number - 1];
-  // Spelled out as the choice's own number ("01" → "1."), the form every reader of a pick compares
-  // against.
   return choice === undefined ? answer : `${number}. ${choice}`;
 }
 
-/** `shown` omitted = the text form, whose choices are numbered. */
 export function applyAnswer(turns: AgentTurnRecord[], answer: string, shown: AskShown = { numbered: true }): AgentTurnRecord[] {
   const index = turns.findIndex(isPendingAsk);
   if (index < 0) return turns.slice();
@@ -124,24 +98,16 @@ function isRunState(value: unknown): value is AgentRunState {
   );
 }
 
-/** The connectors a run disclosed, trimmed and without blanks or duplicates. */
 export function readRunConnectors(state: AgentRunState): string[] {
   return [...new Set((state.mcpServerIds ?? []).map((id) => id.trim()).filter(Boolean))];
 }
 
-/** Normalises a loaded run's connector list so nothing downstream sees blanks or duplicates. */
 function normalizeRunState(state: AgentRunState): AgentRunState {
   const ids = readRunConnectors(state);
   const { mcpServerIds: _stored, ...rest } = state;
   return { ...rest, ...(ids.length > 0 ? { mcpServerIds: ids } : {}) };
 }
 
-/**
- * In-place writeFile that serializes after the await, unlike atomicWrite: a call_tools batch saves
- * one state object several times in a tick, and late serialization makes those overlapping writes
- * identical. Temp+rename would need a per-file queue, since concurrent renames fail with EPERM on
- * Windows.
- */
 export async function saveRunState(state: AgentRunState): Promise<void> {
   await fs.mkdir(runsDir(), { recursive: true });
   await fs.writeFile(runFile(state.runId), JSON.stringify(state), 'utf-8');
@@ -184,7 +150,6 @@ async function readAllStates(): Promise<AgentRunState[]> {
 export async function listResumableRuns(): Promise<AgentRunSummary[]> {
   const states = await readAllStates();
   const offered = states.filter(shouldOfferOnRestart);
-  // "Continue" reopens the conversation: one moved outside Yobi is found again by its id.
   for (const state of offered) {
     if (!state.conversationPath) continue;
     const found = await resolveConversationPath({ path: state.conversationPath, id: state.conversationId });
@@ -195,20 +160,15 @@ export async function listResumableRuns(): Promise<AgentRunSummary[]> {
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
-/**
- * A run that will not go on: it finished, or it was cancelled — stopped, or its question let go
- * when the conversation it waited in was deleted. An answer to it starts nothing.
- */
+export async function listInterruptedRuns(): Promise<AgentRunState[]> {
+  const states = await readAllStates();
+  return states.filter((state) => state.status === 'running' && !isBotRun(state) && !activeRuns.has(state.runId));
+}
+
 export function runHasEnded(state: AgentRunState): boolean {
   return state.status === 'done' || state.status === 'cancelled';
 }
 
-/**
- * Lets go of the questions runs left waiting in conversations that were just deleted: each such
- * run is cancelled. Nobody is asked to answer first, and an answer arriving later — the desktop's, or a
- * bot chat's that still holds the question — would otherwise bring the conversation back as a new
- * file. A run in progress is skipped, as in `repointRunConversations`.
- */
 export async function cancelAwaitingRunsIn(filePaths: readonly string[], now = new Date()): Promise<number> {
   if (filePaths.length === 0) return 0;
   const gone = new Set(filePaths.map(conversationPathKey));
@@ -222,17 +182,11 @@ export async function cancelAwaitingRunsIn(filePaths: readonly string[], now = n
       await writeFileAtomic(runFile(state.runId), JSON.stringify(next));
       cancelled += 1;
     } catch {
-      // Left waiting; its answer finds the conversation gone and starts a new file, as before.
     }
   }
   return cancelled;
 }
 
-/**
- * Points the saved runs of conversations that were just moved at the files' new place, so an
- * answer, "Continue" and the trace still find them — a run waiting for an answer too. A run in
- * progress is skipped: it saves its own state in place, and a conversation with one is never moved.
- */
 export async function repointRunConversations(
   moves: ReadonlyArray<{ from: string; to: string; id?: string }>,
 ): Promise<number> {
@@ -250,13 +204,11 @@ export async function repointRunConversations(
       await writeFileAtomic(runFile(state.runId), JSON.stringify(next));
       changed += 1;
     } catch {
-      // The run keeps its old path; its id still finds the file when it is read.
     }
   }
   return changed;
 }
 
-/** Runs are reclaimed by age only; finished runs are kept too, so their record can be checked. */
 export async function pruneOldRuns(nowMs: number): Promise<void> {
   const states = await readAllStates().catch(() => []);
   for (const state of states) {

@@ -6,7 +6,6 @@ export interface SectionTitleProps {
   label: string;
   mb?: number;
   c?: string;
-  /** Actions pinned to the right of the heading, so a long list never buries them. */
   rightSection?: React.ReactNode;
 }
 

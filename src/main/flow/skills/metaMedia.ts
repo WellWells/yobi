@@ -2,22 +2,11 @@ import type { PhotoCopy } from '../../../shared/xMedia';
 import { arr, num, obj, scriptJson, str, type Json } from './jsonPick';
 import type { XMedia } from './xPosts';
 
-/**
- * Threads and Instagram describe a photo or video in the same shape — `image_versions2`,
- * `video_versions`, `carousel_media` — whether a page prefetched it or the API answered with it.
- * Both sites' readers share this. The JSON is parsed, never run.
- */
-
-/** An id the site sends as a number or a string; "" when it sent neither. */
 export function idOf(value: unknown): string {
   if (typeof value === 'string') return value;
   return typeof value === 'number' && Number.isSafeInteger(value) ? String(value) : '';
 }
 
-/**
- * Every prefetched query result on the page, `data` by query name. `marker` picks the blocks
- * worth parsing: most of them are the page's own modules.
- */
 export function readPrefetchedQueries(html: string, marker: string): Map<string, Json> {
   const out = new Map<string, Json>();
   const visit = (node: unknown, depth: number): void => {
@@ -43,7 +32,6 @@ export function queryData(queries: Map<string, Json>, prefix: string): Json | un
   return undefined;
 }
 
-/** Only Meta's own CDN over https: these URLs are handed to Telegram, LINE and Gemini as they are. */
 export function cdnUrl(raw: unknown): string {
   const value = str(raw);
   try {
@@ -56,7 +44,6 @@ export function cdnUrl(raw: unknown): string {
   }
 }
 
-/** The copies in the original's shape, widest first: the sites also serve square crops, which cut the picture. */
 function photoCopies(media: Json): PhotoCopy[] {
   const width = num(media.original_width);
   const height = num(media.original_height);
@@ -69,15 +56,10 @@ function photoCopies(media: Json): PhotoCopy[] {
   return (shaped.length > 0 ? shaped : copies).sort((a, b) => b.width - a.width);
 }
 
-/**
- * The picture when no copy says its size: Instagram's signed-out page lists a photo post's
- * candidates without one, the first being the original.
- */
 function unsizedImage(media: Json): string {
   return cdnUrl(obj(arr(obj(media.image_versions2)?.candidates)[0])?.url) || cdnUrl(media.display_uri);
 }
 
-/** One photo or video; null for anything else (a GIF sticker, a post without media). */
 export function mediaItem(media: Json): XMedia | null {
   const copies = photoCopies(media);
   const width = num(media.original_width);
@@ -87,7 +69,6 @@ export function mediaItem(media: Json): XMedia | null {
     const url = cdnUrl(obj(v)?.url);
     if (!url || seen.has(url)) return [];
     seen.add(url);
-    // Sizes come from the server; the page gives no bitrate.
     return [{ url, bitrate: 0, width: num(obj(v)?.width) || width, height: num(obj(v)?.height) || height }];
   });
   const image = copies[0]?.url || unsizedImage(media);
@@ -97,7 +78,6 @@ export function mediaItem(media: Json): XMedia | null {
   return null;
 }
 
-/** A post's own photos and videos, in order: a carousel's items, else the post itself. */
 export function ownMedia(media: Json): XMedia[] {
   const carousel = arr(media.carousel_media).map(obj).filter((m): m is Json => m !== undefined);
   const items = carousel.length > 0 ? carousel.map(mediaItem) : [mediaItem(media)];

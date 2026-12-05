@@ -6,7 +6,6 @@ import { PathInput } from '../../../components/PathInput';
 import { FieldPair } from './FieldPair';
 import type { SkillConfigProps } from './types';
 
-/** A file name that is a whole path on its own: the runner then ignores the folder. */
 export function isAbsoluteFileName(raw: string): boolean {
   return /^(?:[a-zA-Z]:[\\/]|[\\/])/.test(raw.trim());
 }
@@ -25,7 +24,7 @@ export const FileWriteConfig: React.FC<SkillConfigProps> = ({ step, onChange, t 
         autosize
         size="sm"
       />
-      {/* Where first, then what to call it: the order of the path it writes. */}
+      {}
       <FieldPair>
         <PathInput
           label={t('flow.skill.file_write.folder')}

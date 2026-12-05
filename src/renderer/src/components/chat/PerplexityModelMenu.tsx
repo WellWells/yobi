@@ -6,7 +6,6 @@ import type { PerplexityModelChoice, PerplexityModelState } from '../../../../sh
 import { ProviderModelSubmenu, SubmenuSummaryText } from './ProviderModelSubmenu';
 import type { ProviderSubmenuRowProps } from './ProviderModelSubmenu';
 
-/** Reflected in the menu at once; main's answer — and its broadcast to every window — settles it. */
 export function choosePerplexityModel(patch: Partial<PerplexityModelChoice>): void {
   const { perplexityModels, setPerplexityModels } = useAppStore.getState();
   if (perplexityModels) setPerplexityModels({ ...perplexityModels, choice: { ...perplexityModels.choice, ...patch } });
@@ -21,7 +20,6 @@ interface PerplexityModelSubmenuProps extends ProviderSubmenuRowProps {
   state: PerplexityModelState;
 }
 
-/** The Perplexity row, opening the models the signed-in page offers. Picking one also picks Perplexity. */
 export const PerplexityModelSubmenu: React.FC<PerplexityModelSubmenuProps> = ({ state, ...row }) => {
   if (!state.catalog) return null;
   return (

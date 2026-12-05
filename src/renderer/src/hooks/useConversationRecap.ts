@@ -8,21 +8,16 @@ import { useWindowAway } from './useWindowAway';
 
 export interface ConversationRecap extends RecapPresentation {
   recap: RecapView | null;
-  /** Closes the `/recap` line, or marks the icon's recap as seen once its card has opened. */
   dismiss: () => void;
-  /** `/recap`: show it now, whatever the thresholds say. */
   showNow: () => void;
 }
 
-/** Feeds the open conversation and the window's comings and goings into the recap state machine. */
 export function useConversationRecap(args: {
   path: string;
   conversation: ConversationDoc | null;
   pendingCount: number;
 }): ConversationRecap {
   const { path, conversation, pendingCount } = args;
-  // The view drawn, not `currentView`: Settings is a dialog over the chat, which stays drawn behind
-  // it. Read whole, opening and closing Settings redrew the chat view, sidebar and composer.
   const currentView = useAppStore(drawnView);
   const enabled = useAppStore((s) => s.showRecap);
   const state = useRecapStore((s) => s.state);
@@ -35,7 +30,6 @@ export function useConversationRecap(args: {
     turnCount: conversation?.turns.length ?? 0,
     pending: pendingCount > 0,
   };
-  // Events arrive from listeners and effects; they must read the conversation as it is now.
   const ctxRef = useRef(ctx);
   ctxRef.current = ctx;
 
@@ -51,7 +45,6 @@ export function useConversationRecap(args: {
     if (conversation) dispatch({ kind: 'loaded', ctx: ctxRef.current, now: Date.now() });
   }, [dispatch, conversation, path]);
 
-  // Any send starting here closes the line, the one that brought it up included.
   const previousPending = useRef(pendingCount);
   useEffect(() => {
     if (pendingCount > previousPending.current) dispatch({ kind: 'sendStarted' });

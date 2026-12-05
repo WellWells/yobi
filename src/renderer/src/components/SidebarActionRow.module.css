@@ -1,6 +1,3 @@
-/* Fills the sidebar toolbar ahead of its icon buttons, at their 30px height (`ACTION_ROW_HEIGHT`).
-   The 6px sidebar edge plus the button's 9px left padding put the icon in the rows' icon column,
-   which is the folded rail's centre line. */
 .row {
   flex: 1;
   min-width: 0;

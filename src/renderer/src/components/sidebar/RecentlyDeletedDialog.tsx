@@ -22,10 +22,6 @@ interface RecentlyDeletedDialogProps {
 
 const META_STYLE = { fontVariantNumeric: 'tabular-nums' } as const;
 
-/**
- * Recently Deleted: each conversation with when it was deleted and how long it stays, to restore
- * or delete for good. Deleting everything asks first; it cannot be undone.
- */
 export const RecentlyDeletedDialog: React.FC<RecentlyDeletedDialogProps> = ({ opened, onClose }) => {
   const { t, locale } = useI18nStore(useShallow((state) => ({ t: state.t, locale: state.locale })));
   const [items, setItems] = useState<TrashedConversation[] | null>(null);
@@ -52,8 +48,9 @@ export const RecentlyDeletedDialog: React.FC<RecentlyDeletedDialogProps> = ({ op
   };
 
   const purge = async (which: string[] | 'all'): Promise<void> => {
+    const asked = which === 'all' ? (items?.length ?? 0) : which.length;
     const purged = await trashApi.purge(which).catch(() => 0);
-    if (purged === 0) showAppNotice({ level: 'error', message: t('trash.deleteFailed') });
+    if (purged < asked) showAppNotice({ level: 'error', message: t('trash.deleteFailed') });
     await refresh();
   };
 

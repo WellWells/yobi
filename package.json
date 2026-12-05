@@ -1,6 +1,6 @@
 {
   "name": "yobi",
-  "version": "1.14.0",
+  "version": "1.15.0",
   "description": "Desktop AI automation: scheduled flows, chat, global hotkeys and Telegram/LINE bots that drive the Gemini, Claude, ChatGPT and Perplexity web apps without an API key (or with your own).",
   "author": "WellsTsai",
   "repository": {

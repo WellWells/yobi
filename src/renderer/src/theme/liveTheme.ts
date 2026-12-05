@@ -12,16 +12,6 @@ import { buildCssVariablesResolver } from './cssVariablesResolver';
 import { brandPalette, buildMantineTheme, getMantineTheme } from './mantineTheme';
 import { STATUS_TOKEN, TEXT_VARIANTS, readableVariantColors } from './variantColors';
 
-/*
- * Switching the theme repaints, it does not re-render. A new Mantine theme object (or colour
- * scheme) handed to MantineProvider re-renders every Mantine component in every always-mounted
- * View: about 300 ms of main thread per theme on 9,000 DOM nodes, once per row the pointer crossed
- * in the theme picker's hover preview (measured). So the provider gets one theme for
- * the life of the window, and everything that differs between Yobi themes is a CSS variable on
- * <html>, projected from the per-theme reference (`getMantineTheme`) and checked against it.
- */
-
-/** The label Mantine's autoContrast picks for the brand fill, per theme (black on a light accent). */
 const BRAND_CONTRAST = 'var(--mantine-primary-color-contrast)';
 
 function isBrand(color: string, theme: MantineTheme): boolean {
@@ -29,7 +19,6 @@ function isBrand(color: string, theme: MantineTheme): boolean {
   return parsed.isThemeColor && parsed.color === theme.primaryColor && parsed.shade === undefined;
 }
 
-/** The variable that carries a palette colour's or status token's lifted label in one variant. */
 export function variantLabelVar(color: string, variant: string, theme: MantineTheme): string | null {
   if (!TEXT_VARIANTS.has(variant)) return null;
   const status = STATUS_TOKEN.exec(color);
@@ -39,10 +28,6 @@ export function variantLabelVar(color: string, variant: string, theme: MantineTh
   return `--yobi-${parsed.color}-${variant}-label`;
 }
 
-/**
- * `readableVariantColors` with every theme-dependent label read from a variable: a lifted label
- * is defined only in the themes that lift it, else Mantine's own label stands (the fallback).
- */
 const liveVariantColors: VariantColorsResolver = (input) => {
   const result = defaultVariantColorsResolver(input);
   const { color, theme, variant } = input;
@@ -63,13 +48,7 @@ interface ContrastProps {
   variant?: string;
 }
 
-/**
- * Components whose vars resolver picks a black or white label for their colour in JS
- * (`getContrastColor`): on the brand colour that pick follows the theme, so it is replaced by the
- * variable. `iconLike`: Checkbox and Radio skip it for an explicit icon colour and the light variant.
- */
 interface ContrastVar {
-  /** The part the component's own vars resolver writes the label to. */
   selector: 'root' | 'indicator';
   variable: string;
   iconLike: boolean;
@@ -84,7 +63,6 @@ function brandContrast({ selector, variable, iconLike }: ContrastVar) {
   };
 }
 
-/** Mantine theme keys and the label variable each one's vars resolver computes from the colour. */
 export const BRAND_CONTRAST_VARS: Record<string, ContrastVar> = {
   Checkbox: { selector: 'root', variable: '--checkbox-icon-color', iconLike: true },
   CheckboxIndicator: { selector: 'indicator', variable: '--checkbox-icon-color', iconLike: true },
@@ -100,10 +78,6 @@ export const BRAND_CONTRAST_VARS: Record<string, ContrastVar> = {
 const contrastComponents = Object.fromEntries(Object.entries(BRAND_CONTRAST_VARS)
   .map(([name, entry]) => [name, { vars: brandContrast(entry) }])) as MantineThemeOverride['components'];
 
-/**
- * The window's one Mantine theme. Its brand palette is a placeholder (the dark theme's): every
- * colour drawn from it is overridden per theme on <html> by `applyRootThemeVars`.
- */
 export const APP_MANTINE_THEME: MantineThemeOverride = buildMantineTheme(
   brandPalette(themeDef('dark')),
   liveVariantColors,
@@ -114,7 +88,6 @@ const APP_MERGED = mergeMantineTheme(DEFAULT_THEME, APP_MANTINE_THEME);
 
 type Scheme = 'light' | 'dark';
 
-/** What one scheme's `:root` ends up with: Mantine's generator merged with ours, scheme block last. */
 function effective(blocks: ConvertCSSVariablesInput[], scheme: Scheme): Record<string, string> {
   const variables = Object.assign({}, ...blocks.map((b) => b.variables)) as Record<string, string>;
   const schemeVars = Object.assign({}, ...blocks.map((b) => b[scheme])) as Record<string, string>;
@@ -123,14 +96,12 @@ function effective(blocks: ConvertCSSVariablesInput[], scheme: Scheme): Record<s
 
 export interface ThemeRoot {
   scheme: Scheme;
-  /** Every variable whose value in this theme differs from what the provider's stylesheet gives. */
   vars: Record<string, string>;
 }
 
 const PALETTE_STATUS = ['success', 'warning', 'error'] as const;
 const rootCache = new Map<Theme, ThemeRoot>();
 
-/** The labels `readableVariantColors` lifts in this theme, under their `variantLabelVar` names. */
 function liftedLabels(theme: Theme, reference: MantineTheme): Record<string, string> {
   const resolve = readableVariantColors(themeDef(theme));
   const colors = [
@@ -149,10 +120,6 @@ function liftedLabels(theme: Theme, reference: MantineTheme): Record<string, str
   return labels;
 }
 
-/**
- * What a theme with a drawn backdrop adds: its two gradient layers, a see-through page (the views
- * let the backdrop show) and a part see-through sidebar. Other themes keep the stylesheet's defaults.
- */
 export function backdropVars(theme: Theme): Record<string, string> {
   const def = themeDef(theme);
   const layers = backdropLayers(def);
@@ -165,7 +132,6 @@ export function backdropVars(theme: Theme): Record<string, string> {
   };
 }
 
-/** The variables one Yobi theme sets on <html>, and its colour scheme. Computed once per theme. */
 export function themeRootVars(theme: Theme): ThemeRoot {
   const cached = rootCache.get(theme);
   if (cached) return cached;
@@ -183,11 +149,9 @@ export function themeRootVars(theme: Theme): ThemeRoot {
   return root;
 }
 
-/** The names last set on <html>, kept on the element so a hot reload of this module still clears them. */
 const APPLIED = Symbol.for('yobi.themeRootVars');
 type RootWithApplied = HTMLElement & { [APPLIED]?: Record<string, string> };
 
-/** Applies a theme by updating <html>: changed variables only, the colour scheme and `data-theme`. */
 export function applyRootThemeVars(theme: Theme): void {
   const { scheme, vars } = themeRootVars(theme);
   const root = document.documentElement as RootWithApplied;
@@ -204,10 +168,6 @@ export function applyRootThemeVars(theme: Theme): void {
   root.setAttribute('data-mantine-color-scheme', scheme);
 }
 
-/**
- * The provider reads the colour scheme `applyRootThemeVars` already wrote and never writes one:
- * no `forceColorScheme`, whose every change re-renders the tree like a new theme does.
- */
 export const rootColorSchemeManager: MantineColorSchemeManager = {
   get: (fallback) => {
     const scheme = document.documentElement.getAttribute('data-mantine-color-scheme');

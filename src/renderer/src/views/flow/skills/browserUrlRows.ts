@@ -1,7 +1,6 @@
 import { looksLikeWebUrl, parseJsonStringArray, splitUrlListText } from '../../../../../shared/urlRows';
 import { isFetchableWebUrl } from '../../../../../shared/webUrl';
 
-/** Read older URL lists without rewriting the saved flow just by opening its editor. */
 export function parseBrowserUrlRows(value: string): string[] {
   const trimmed = value.trim();
   if (trimmed.startsWith('[')) {
@@ -13,11 +12,6 @@ export function parseBrowserUrlRows(value: string): string[] {
   return rows.length > 0 ? rows : [''];
 }
 
-/**
- * JSON keeps commas inside an individual row's URL distinct from legacy list separators. A blank
- * row lives only in the editor (a row just added, not filled in yet): saved, it would be a page
- * every run fails to read.
- */
 export function serializeBrowserUrlRows(rows: string[]): string {
   const filled = rows.filter((row) => row.trim() !== '');
   if (filled.length === 0) return '';
@@ -25,11 +19,6 @@ export function serializeBrowserUrlRows(rows: string[]): string {
   return JSON.stringify(filled);
 }
 
-/**
- * `.pageN` only where the runtime puts page N: the editor's own rows (JSON) keep every position;
- * an older free-text list keeps only its web addresses, so it is listed only when all of them
- * are. A variable's list has a length nobody knows yet.
- */
 export function browserPages(config: Record<string, string>): string[] {
   const url = config.url ?? '';
   const rows = parseBrowserUrlRows(url);
@@ -38,7 +27,6 @@ export function browserPages(config: Record<string, string>): string[] {
   return rows.map((_, index) => `page${index + 1}`);
 }
 
-/** A multi-URL paste replaces the selection, keeping text on either side of that selection. */
 export function pasteBrowserUrlRows(value: string, start: number, end: number, pasted: string): string[] | null {
   const trimmed = pasted.trim();
   const lines = pasted.split(/\r\n|[\r\n]/).map((line) => line.trim()).filter(Boolean);

@@ -34,15 +34,10 @@ function stopSources(
   };
 }
 
-/** For event handlers: the list as it stands right now, without subscribing. */
 export function modelStopSources(state: AppStoreState): ModelStopSources {
   return stopSources(state, selectHiddenSources(state));
 }
 
-/**
- * Makes a stop's model the provider's pick, exactly as its row in the model menu does. The
- * provider itself is switched by the caller, which owns the login prompt.
- */
 export function chooseModelStop(stop: ModelStop): void {
   if (!stop.sub) return;
   const { geminiModels, claudeModels, chatgptModels, perplexityModels } = useAppStore.getState();
@@ -65,7 +60,6 @@ export function chooseModelStop(stop: ModelStop): void {
 
 export interface ModelStops {
   stops: ModelStop[];
-  /** `stopKey` of the one the chat is on, or `null` when it is on none of them. */
   currentKey: string | null;
 }
 

@@ -1,9 +1,3 @@
-/**
- * In-process MCP server exposing Threads reading as a tool for `/agent`.
- *
- * Takes an injected reader; the real one, which reads threads.com with the user's sign-in, is
- * wired in threadsConnection.ts.
- */
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { parseThreadsPostUrl } from '../../shared/threadsLinks';
 import { localIso } from '../x/xMcpServer';
@@ -13,7 +7,6 @@ import type { XMedia, XPost, XThread } from '../flow/skills/xPosts';
 export const THREADS_SERVER_NAME = 'Threads';
 
 export interface ThreadsServiceLike {
-  /** The post at a rebuilt threads.com URL; throws what the person can act on. */
   read: (url: string) => Promise<XThread>;
 }
 

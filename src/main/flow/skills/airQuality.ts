@@ -29,7 +29,6 @@ interface Reading {
   observedAt: string;
 }
 
-// A missing reading (null from Open-Meteo, "" from an offline MOENV station) stays null, never 0.
 const num = parseNumberField;
 
 function str(value: number | null): string {

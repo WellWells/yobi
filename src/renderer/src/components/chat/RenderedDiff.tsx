@@ -5,12 +5,10 @@ import { changedRanges, clearDiffHighlights, setDiffHighlights, visibleText } fr
 import { MessageMarkdown } from './MessageMarkdown';
 
 interface RenderedDiffProps {
-  /** Notion-flavored Markdown on each side; an empty side is not drawn. */
   before: string;
   after: string;
   beforeLabel: string;
   afterLabel: string;
-  /** Read out with the changed words, so the change is not told by colour alone. */
   srRemoved: string;
   srAdded: string;
 }
@@ -32,12 +30,6 @@ const Side: React.FC<{ label: string; boxRef: React.RefObject<HTMLDivElement | n
   </Group>
 );
 
-/**
- * A change shown as it will read in the document: both sides rendered as the page renders them,
- * the deleted words marked on the old side and the new words on the new side. Markdown and Notion
- * tags never appear as text here; the marks are recomputed when a code block or formula finishes
- * drawing.
- */
 export const RenderedDiff: React.FC<RenderedDiffProps> = ({ before, after, beforeLabel, afterLabel, srRemoved, srAdded }) => {
   const owner = useId();
   const beforeRef = useRef<HTMLDivElement>(null);

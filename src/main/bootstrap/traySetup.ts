@@ -40,7 +40,6 @@ export function setupTrayAndCloseBehavior(): void {
 
   applyLaunchAtStartup(config.launchAtStartup, config.closeToTray);
 
-  // The window was created unmapped for this; hiding it again only matters if something showed it.
   if (shouldStartHidden()) {
     const win = getMainWin();
     win?.hide();
@@ -87,7 +86,6 @@ export function buildTrayIpcCallbacks(): {
         destroyTray();
       }
     },
-    // Fired on a language change, so the macOS menu bar is rebuilt with the tray menu.
     onTrayMenuRebuild: () => {
       if (isTrayCreated()) updateTrayMenu(getTrayDeps());
       setupAppMenu();

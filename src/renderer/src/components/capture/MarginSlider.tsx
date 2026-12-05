@@ -16,16 +16,10 @@ interface CaptureSliderProps extends Props {
   max: number;
   step: number;
   marks: readonly number[];
-  /** How a value reads on the thumb and to a screen reader. */
   format: (value: number) => string;
-  /** How a mark under the track reads; defaults to `format`. */
   markFormat?: (value: number) => string;
 }
 
-/**
- * The look of every card slider (margin, opacity) in the quick-export panel, the export dialog and
- * Settings. Mantine draws the marks outside the element's box, so the slider reserves its own room.
- */
 export const CaptureSlider: React.FC<CaptureSliderProps> = ({
   value, onChange, label, w, min, max, step, marks, format, markFormat = format,
 }) => (

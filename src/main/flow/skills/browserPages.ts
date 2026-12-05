@@ -47,8 +47,6 @@ function revealPage(win: BrowserWindow): void {
   muteWindow(win, false);
   win.setBounds({ x: 100, y: 100, width: 1_280, height: 900 });
   if (process.platform !== 'darwin') win.setSkipTaskbar(false);
-  // Opacity stays untouched: the window was never transparent, and on Windows any opacity call makes
-  // it layered for good, which costs it its title bar and frame (see hideBeforeMapping).
   win.show();
   win.focus();
 }
@@ -85,8 +83,6 @@ export async function openPage(url: string, opts: OpenPageOptions): Promise<Open
     );
   }
   assertHttpUrl(url);
-  // A run that reads the public web only (a non-owner admin's flow) opens no local address; the
-  // window's own requests are checked as a page read's are, and so is where it ended up.
   const publicOnly = isPublicWebOnly();
   if (publicOnly) await assertPublicWebUrl(url);
 

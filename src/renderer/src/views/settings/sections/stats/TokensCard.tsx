@@ -15,8 +15,6 @@ interface Props {
 
 export const TokensCard: React.FC<Props> = ({ stats, t }) => {
   const total = stats.tokens.input + stats.tokens.output;
-  // Days recorded before tokens were split by domain only carry a day total, so a scoped view
-  // of that history is legitimately empty. Same rule as the other cards: nothing to say, no card.
   if (total === 0) return null;
   return (
     <SectionCard>
@@ -25,8 +23,7 @@ export const TokensCard: React.FC<Props> = ({ stats, t }) => {
         <HelpDot hint={t('settings.stats.tokens.hint')} />
       </Group>
       <Stack gap={16}>
-        {/* Exact, like every other figure on the page and the input/output numbers under the
-            chart; only the chart's axis and tooltip abbreviate (589.9k), where space is short. */}
+        {}
         <Figure
           value={total.toLocaleString()}
           caption={

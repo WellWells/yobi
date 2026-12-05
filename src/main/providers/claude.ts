@@ -38,7 +38,6 @@ async function hasClaudeSession(wc: WebContents): Promise<boolean> {
   return cookies.some(isClaudeSessionCookie);
 }
 
-/** A fresh load hydrates for a moment before the composer exists; a signed-out one never grows it. */
 async function waitForComposer(wc: WebContents): Promise<void> {
   const deadline = Date.now() + COMPOSER_WAIT_MS;
   while (Date.now() < deadline) {
@@ -66,7 +65,6 @@ function usageLimitReached(state: Pick<ClaudeUsageLimitState, 'resetsAt' | 'noti
   return claudeUsageLimitError(state);
 }
 
-/** Rebuilds a reply that published an artifact; the copied chat text stands when that fails. */
 async function withArtifacts(wc: WebContents, copied: string): Promise<string> {
   try {
     const leaf = (await wc.executeJavaScript(CLAUDE_FETCH_LEAF_JS, false)) as ClaudeLeafFetch;
@@ -119,8 +117,6 @@ export async function runClaudeAutomation(
     throw new Error(`${CLAUDE_LOGIN_REQUIRED}: Claude has no signed-in session`);
   }
 
-  // runAutomation validated the thread already; a reload here needs the same proof, or a thread
-  // that just died would take the prompt into a fresh chat with none of its history.
   if (continuingThread && !reused && (await waitForThreadSettled(wc, targetUrl, PAGE_REUSE.claude)) === 'left') {
     throw new Error('Claude conversation is no longer available');
   }
@@ -137,7 +133,6 @@ export async function runClaudeAutomation(
 
   await dispatchFocusEvents(wc);
 
-  // A new chat shows a placeholder title ("New chat", localized) until Claude names it.
   const placeholder = continuingThread ? '' : await readDocumentTitle(wc);
 
   let result: ClaudeReadResult;

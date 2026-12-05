@@ -11,24 +11,12 @@ export function muteWindow(win: BrowserWindow, muted = true): void {
   }
 }
 
-// Off every display arrangement, though macOS may still clamp it back onto one.
 const OFFSCREEN_COORD = -10_000;
 
-/**
- * Whether opacity takes part in hiding. Not on Windows: Electron makes a window WS_EX_LAYERED on its
- * first `setOpacity()` and never clears it, and a layered Chromium window has no title bar or frame
- * from then on — the revealed worker had no caption, no close button and white borders (Electron
- * 45). Windows keeps an off-screen position as given, so the position alone hides it there.
- */
 function hidesWithOpacity(): boolean {
   return process.platform !== 'win32';
 }
 
-/**
- * Call right BEFORE `showInactive()`, so the window never flashes at its default spot before
- * {@link parkWindowOffscreen} moves it: transparent where the position only sticks once mapped,
- * already off screen on Windows.
- */
 export function hideBeforeMapping(win: BrowserWindow): void {
   try {
     if (win.isDestroyed()) return;
@@ -38,13 +26,6 @@ export function hideBeforeMapping(win: BrowserWindow): void {
   }
 }
 
-/**
- * Hides a window that still has to render (a never-shown window stalls Chromium's rendering).
- *
- * macOS clamps a window's frame back onto a display, so the off-screen position is best-effort;
- * `setIgnoreMouseEvents` lets clicks pass through whatever part stays on screen.
- * Call AFTER `showInactive()`: the position only takes effect once mapped.
- */
 export function parkWindowOffscreen(win: BrowserWindow): void {
   try {
     if (win.isDestroyed()) return;
@@ -55,7 +36,6 @@ export function parkWindowOffscreen(win: BrowserWindow): void {
   }
 }
 
-/** Undoes {@link parkWindowOffscreen} for a window being deliberately shown to the user. */
 export function unparkWindow(win: BrowserWindow): void {
   try {
     if (win.isDestroyed()) return;

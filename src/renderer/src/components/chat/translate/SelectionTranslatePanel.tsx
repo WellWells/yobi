@@ -13,18 +13,15 @@ import { MICROSOFT_TRANSLATOR } from '../../../../../shared/lyricsTranslation';
 import { useProviderLabel } from './useTurnTranslation';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
 
-/** Tall enough for a few lines of result; the selection bar uses it to choose above or below. */
 export const SELECTION_TRANSLATE_HEIGHT = 460;
 
 interface SelectionTranslatePanelProps {
   state: SelectionTranslation;
   onRetarget: (to: TranslateLanguage) => void;
-  /** Absent where there is no composer to quote into (a Notion document). */
   onQuote?: (text: string) => void;
   t: (key: string) => string;
 }
 
-/** The selection bar's unfolded area for a translation: the result, copy, and quote into the composer. */
 export const SelectionTranslatePanel: React.FC<SelectionTranslatePanelProps> = ({ state, onRetarget, onQuote, t }) => {
   const locale = useI18nStore((s) => s.locale);
   const providerLabel = useProviderLabel();
@@ -32,7 +29,6 @@ export const SelectionTranslatePanel: React.FC<SelectionTranslatePanelProps> = (
   const busy = state.status !== 'done' && state.status !== 'error';
 
   return (
-    // As wide as the bar allows up to 560px; the result takes whatever height the bar was given.
     <Box w={560} maw="100%" px={12} py={10} style={{ display: 'flex', flexDirection: 'column', gap: 8, minHeight: 0, flex: '1 1 auto' }}>
       <Group justify="space-between" wrap="nowrap" gap={8}>
         <Menu position="bottom-start" withinPortal shadow="md" withInitialFocusPlaceholder={false}>

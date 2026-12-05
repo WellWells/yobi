@@ -8,16 +8,13 @@ import { useAppStore } from '../../store/appStore';
 import { useUserMemoryStore } from '../../store/userMemoryStore';
 import { fillTemplate } from '../../../../shared/fillTemplate';
 
-/** One text line; the icon box takes this height so the icon centres on the first line. */
 const NOTE_LINE_HEIGHT = 'calc(var(--font-size-sm) * 1.55)';
 
 interface Props {
-  /** Straight from the turn's meta, which comes from a file the user can edit. */
   raw: unknown;
   t: (key: string) => string;
 }
 
-/** Settings may not be loaded yet, so the request waits in the store for the Memory page to take. */
 function openCuration(focus: string): void {
   useUserMemoryStore.getState().requestCurate(focus);
   useAppStore.getState().openSettingsCategory('memory');
@@ -28,12 +25,6 @@ function noteText(note: MemoryNote, t: (key: string) => string): string {
   return fillTemplate(t(MEMORY_NOTE_KEYS[note.op]), { text: note.text });
 }
 
-/**
- * What a reply changed in the user's memory, written by the program rather than by the model.
- * "Undo" appears only while the memory still looks the way the note left it, so a reopened
- * conversation never offers to undo something that has since moved on. A request to tidy the
- * memory changed nothing: its line opens the review, where each change is confirmed.
- */
 export const MemoryNotes: React.FC<Props> = ({ raw, t }) => {
   const notes = normalizeMemoryNotes(raw);
   const entries = useUserMemoryStore((s) => s.snapshot?.entries ?? null);

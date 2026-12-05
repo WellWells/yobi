@@ -1,5 +1,5 @@
-import { stripConversationMarkers } from '../../../shared/conversationDoc';
-import type { ConversationDoc } from '../../../shared/conversationDoc';
+import { isFailedTurn, stripConversationMarkers } from '../../../shared/conversationDoc';
+import type { ConversationDoc, ConversationTurn } from '../../../shared/conversationDoc';
 import { formatCardTime } from '../../../shared/captureCard';
 import { resolveCardTitle } from '../../../shared/markdownTitle';
 import { notionDocParts } from '../../../shared/notion/notionDoc';
@@ -21,13 +21,6 @@ import type { CaptureLook } from './captureRequest';
 
 type Translate = (key: string) => string;
 
-/**
- * One conversation file turned into a capture card. The export dialog and the sidebar's batch
- * export both build their request here, so a conversation exported on its own and the same one
- * exported in a batch come out as the same card.
- */
-
-/** The card's look, straight from the saved Card style. */
 export function captureLookFrom(capture: CaptureSettings): CaptureLook {
   return {
     background: captureBackgroundCss(
@@ -48,6 +41,10 @@ export function captureLookFrom(capture: CaptureSettings): CaptureLook {
   };
 }
 
+function exportedTurns(conversation: ConversationDoc | null): ConversationTurn[] {
+  return (conversation?.turns ?? []).filter((turn) => !isFailedTurn(turn));
+}
+
 export function captureTurnsFor(
   conversation: ConversationDoc | null,
   blocks: MarkdownBlocks | null,
@@ -56,8 +53,9 @@ export function captureTurnsFor(
 ): CaptureTurn[] {
   const docProvider = blocks?.provider || '';
   const docTime = formatCardTime(blocks?.time || '', locale);
-  if (conversation && conversation.turns.length > 0) {
-    return conversation.turns.map((turn) => ({
+  const turns = exportedTurns(conversation);
+  if (turns.length > 0) {
+    return turns.map((turn) => ({
       prompt: turn.prompt,
       response: turn.response,
       provider: turn.meta.p || docProvider,
@@ -74,18 +72,12 @@ export function captureTurnsFor(
   }];
 }
 
-/**
- * What the export dialog opens with: the card title and the file name are both the document's H1,
- * so a note imported as `report-2026-11-12.md` exports under its heading; without an H1 both are
- * the file name less `.md`. Main makes the name safe for the disk.
- */
 export function exportDefaultNames(fileName: string, docTitle: string | null): { title: string; fileName: string } {
   const name = docTitle?.trim() || fileName.replace(/\.md$/i, '');
   return { title: name, fileName: name };
 }
 
 export interface ConversationCaptureSource {
-  /** The file as stored, markers and all. */
   content: string;
   blocks: MarkdownBlocks;
   conversation: ConversationDoc | null;
@@ -102,10 +94,6 @@ export interface ConversationCaptureChoice {
   t: Translate;
 }
 
-/**
- * A Notion document's card is the page as it reads in Yobi, not Notion's own Markdown: one answer
- * with no question, from Notion, timed at the last sync. Anything else is left as it is.
- */
 export function readableCaptureSource(source: ConversationCaptureSource, t: Translate): ConversationCaptureSource {
   const doc = notionDocParts(source.content);
   if (!doc) return source;
@@ -114,7 +102,6 @@ export function readableCaptureSource(source: ConversationCaptureSource, t: Tran
   return {
     ...source,
     content: body,
-    // A title left as the dialog filled it in is the page's own, whose bold runs Notion splits.
     title: source.title === doc.title ? plainNotionTitle(doc.title) : source.title,
     blocks: { ...source.blocks, title: plainNotionTitle(doc.title), prompt: '', response: body, provider: 'Notion', time: at },
     conversation: {
@@ -133,12 +120,10 @@ export function conversationCaptureRequest(
 ): MarkdownCaptureRequest {
   const source = readableCaptureSource(original, choice.t);
   const { blocks, conversation } = source;
-  // A note with no answer section is captured whole, its own H1 at the top: the card prints that
-  // title once (`resolveCardTitle`, the rule every other card follows).
   const contentToCapture = blocks.response
     ? stripConversationMarkers(blocks.response)
     : resolveCardTitle(source.title, stripConversationMarkers(source.content)).body;
-  const turnMetas = conversation?.turns ?? [];
+  const turnMetas = exportedTurns(conversation);
   return buildCaptureRequest({
     ...choice.look,
     title: source.title,

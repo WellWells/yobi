@@ -7,7 +7,6 @@ import { commentCountOf, jsonLdNodes, readerPage } from './readerPage';
 const QUOTED = '.bbCodeBlock--quote';
 
 function bodyOf($: CheerioAPI, post: Cheerio<Element>, drop?: string): string {
-  // Under `.message-body`: a signature has a `.bbWrapper` of its own.
   const body = post.find('.message-body .bbWrapper').get(0);
   return body ? textOf($, body, drop) : '';
 }
@@ -16,7 +15,6 @@ function dateOf(post: Cheerio<Element>): string {
   return post.find('.message-attribution time.u-dt, time.u-dt').first().attr('datetime')?.slice(0, 10) ?? '';
 }
 
-/** Any XenForo forum's thread page. A later page of a thread does not start with the thread's own post. */
 export const xenforoReader: PageSiteReader = {
   matches: (_url, html) => /\bdata-template="thread_view"/.test(html) && /\bdata-xf="/.test(html),
   read(html, url) {

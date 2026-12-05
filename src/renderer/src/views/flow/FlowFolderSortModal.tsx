@@ -18,9 +18,7 @@ import { fillTemplate } from '../../../../shared/fillTemplate';
 type Screen = 'start' | 'running' | 'review' | 'done' | 'failed';
 
 interface GroupPick {
-  /** The ticked flows of the group. */
   flowIds: string[];
-  /** A new folder's name as the user may have edited it. */
   folder: string;
 }
 
@@ -28,9 +26,7 @@ type Applied = Extract<FlowSortApplyResult, { ok: true }>;
 
 interface Props {
   open: boolean;
-  /** Every flow, for the names on the review screen. */
   flows: FlowDefinition[];
-  /** Flows in no folder right now. */
   unfiledCount: number;
   onClose: () => void;
   t: (key: string) => string;
@@ -41,10 +37,6 @@ function initialPicks(proposal: FlowSortProposal): Record<string, GroupPick> {
   return Object.fromEntries(proposal.groups.map((group) => [group.key, { flowIds: [...group.flowIds], folder: group.folder }]));
 }
 
-/**
- * Sorting the flows that are in no folder ("智慧分類"). The chosen model proposes folders; nothing
- * moves until "apply", and then only the ticked flows, each still unfiled at that moment.
- */
 export const FlowFolderSortModal: React.FC<Props> = ({ open, flows, unfiledCount, onClose, t, locale }) => {
   const [screen, setScreen] = useState<Screen>('start');
   const [modelUrl, setModelUrl] = useState('');
@@ -56,7 +48,6 @@ export const FlowFolderSortModal: React.FC<Props> = ({ open, flows, unfiledCount
   const [applied, setApplied] = useState<Applied | null>(null);
   const [undone, setUndone] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
-  // A result that arrives after the window was closed or a newer request started is dropped.
   const requestSeq = useRef(0);
 
   useEffect(() => {
@@ -107,8 +98,6 @@ export const FlowFolderSortModal: React.FC<Props> = ({ open, flows, unfiledCount
     setScreen('failed');
   }, [modelUrl, instruction, feedback, proposal, t]);
 
-  // A web page already writing its answer cannot be interrupted, so the window does not wait for
-  // it: it goes back at once and drops whatever arrives later.
   const cancelRun = useCallback(() => {
     requestSeq.current += 1;
     void flowFolderApi.cancelSort();

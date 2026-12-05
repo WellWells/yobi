@@ -11,10 +11,6 @@ const VAR_ONLY = /^\{\{[^}]+\}\}$/;
 const VAR_FIRST = /^\{\{[^}]+\}\}/;
 const HTTP = /^https?:\/\//i;
 
-/**
- * An address, a variable, or one that starts with a variable (`{{var.site}}/news`): the runner
- * fills the variable in before it reads the address, so the scheme is whatever the variable holds.
- */
 export function isValidUrlOrVar(url: string): boolean {
   const trimmed = url.trim();
   if (!trimmed) return true;
@@ -22,25 +18,16 @@ export function isValidUrlOrVar(url: string): boolean {
   return HTTP.test(trimmed);
 }
 
-/**
- * A download URL the runner will fetch: https, a variable, or one written without a scheme (the
- * runner puts https:// in front). `http://` and any other scheme are refused there, so here too.
- */
 export function isValidDownloadUrlOrVar(url: string): boolean {
   const trimmed = url.trim();
   if (!trimmed || trimmed.includes('{{')) return true;
   if (/\s/.test(trimmed)) return false;
   if (/^https:\/\/./i.test(trimmed)) return true;
-  // No scheme: a host with a dot ("example.com/a.pdf") is fetched as https.
   return !/^[a-z][a-z\d+.-]*:\/\//i.test(trimmed) && /^[^/]+\.[^/]/.test(trimmed);
 }
 
 const MAIL_ADDRESS = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/;
 
-/**
- * The parts of an email step's "To" that are neither an address (bare or `Name <address>`) nor a
- * variable, split on commas and semicolons as the mailer splits them.
- */
 export function invalidMailRecipients(to: string): string[] {
   return to.split(/[,;]/).map((part) => part.trim()).filter(Boolean).filter((part) => {
     if (part.includes('{{')) return false;
@@ -67,11 +54,6 @@ export function isValidUrlListOrVar(url: string): boolean {
   return parts.every((p) => isValidUrlOrVar(p));
 }
 
-/**
- * The first line (1-based) of a research step's page list the runner would drop without a word:
- * not a web address, a whole `{{variable}}` or a JSON array of them. A line with a variable inside
- * is only known at run time, so it passes. `null` when every line reads.
- */
 export function firstUnreadableUrlLine(text: string): number | null {
   const rows = parseJsonStringArray(text.trim());
   if (rows) return rows.every((row) => VAR_ONLY.test(row.trim()) || looksLikeWebUrl(row.trim())) ? null : 1;
@@ -86,7 +68,6 @@ export function firstUnreadableUrlLine(text: string): number | null {
 
 const YT_HANDLE = /^@[\w.-]+$/;
 
-/** A channel page or feed on YouTube's own hosts; any other site's page holds no channel. */
 function isYoutubeChannelUrl(line: string): boolean {
   if (!HTTP.test(line)) return false;
   try {
@@ -97,10 +78,6 @@ function isYoutubeChannelUrl(line: string): boolean {
   }
 }
 
-/**
- * The 1-based number of the first non-blank line that is no channel (`@handle`, a YouTube
- * channel or feed URL, or a `{{variable}}`), or 0 when every line is one.
- */
 export function firstBadYoutubeChannelLine(text: string): number {
   const lines = text.split(/\r?\n/);
   const index = lines.findIndex((raw) => {
@@ -110,7 +87,6 @@ export function firstBadYoutubeChannelLine(text: string): number {
   return index + 1;
 }
 
-/** The 1-based number of the first non-blank line that is no X account or variable, or 0 when there is none. */
 export function firstBadXAccountLine(text: string): number {
   const lines = text.split(/\r?\n/);
   const index = lines.findIndex((raw) => {
@@ -120,10 +96,6 @@ export function firstBadXAccountLine(text: string): number {
   return index + 1;
 }
 
-/**
- * A post URL of any post row of the link-site table, which `x_thread` reads alike. An App Store or
- * Google Play link is refused here: it has its own step (`app_store`).
- */
 export function isValidXPostUrlOrVar(url: string): boolean {
   const trimmed = url.trim();
   if (!trimmed || VAR_ONLY.test(trimmed)) return true;
@@ -131,18 +103,12 @@ export function isValidXPostUrlOrVar(url: string): boolean {
   return match !== null && match.prompt === '' && !STORE_SITES.has(match.ref.site);
 }
 
-/** The post rows with a step of their own. */
 const STORE_SITES: ReadonlySet<PostSiteId> = new Set(['appstore', 'googleplay']);
 
-/** An App Store or Google Play app link pasted into a post step: the editor points to the app store step. */
 export function isAppStoreLink(url: string): boolean {
   return parseAppStoreUrl(url.trim()) !== null || parsePlayUrl(url.trim()) !== null;
 }
 
-/**
- * HTTP headers as the runner takes them: a JSON object. `[1]`, `"x"` and `123` are JSON too, and
- * failed only when the step ran. Text with a `{{…}}` that does not parse yet may once it is filled.
- */
 export function isValidJsonObjectOrEmpty(text: string): boolean {
   const trimmed = text.trim();
   if (!trimmed) return true;
@@ -155,21 +121,12 @@ export function isValidJsonObjectOrEmpty(text: string): boolean {
   }
 }
 
-/**
- * A link any video row of the link-site table takes (YouTube, bilibili, SoundCloud, Vimeo, an
- * `.m3u8`), the same `matchVideoRef` the video steps run on, or a field with a `{{variable}}` in
- * it, whose site only the run knows.
- */
 export function isValidVideoUrlOrVar(url: string): boolean {
   const trimmed = url.trim();
   if (!trimmed || trimmed.includes('{{')) return true;
   return matchVideoRef(trimmed) !== null;
 }
 
-/**
- * A quality the download step takes (`best`, a number of lines, `mp3`, `srt`, or a word the menu
- * reads as one of them), a `{{variable}}`, or blank (the run says what is missing).
- */
 export function isValidDownloadQuality(quality: string): boolean {
   const trimmed = quality.trim();
   if (!trimmed || trimmed.includes('{{')) return true;
@@ -177,14 +134,12 @@ export function isValidDownloadQuality(quality: string): boolean {
   return parsed !== null && parsed !== 'summary' && parsed !== DOWNLOAD_MENU;
 }
 
-/** The video row a fixed link belongs to; null for a blank field, a variable or no video link. */
 export function videoSiteOf(url: string): VideoSiteId | null {
   const trimmed = url.trim();
   if (!trimmed || trimmed.includes('{{')) return null;
   return matchVideoRef(trimmed)?.site ?? null;
 }
 
-/** The post row a fixed link belongs to; null for a blank field, a variable or no post link. */
 export function postSiteOf(url: string): PostSiteId | null {
   const trimmed = url.trim();
   if (!trimmed || trimmed.includes('{{')) return null;

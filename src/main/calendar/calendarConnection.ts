@@ -1,7 +1,3 @@
-/**
- * Builds the live, in-process Calendar MCP connection. Loaded lazily by the registry; nothing
- * connects to a calendar server until a tool is called.
- */
 import { randomUUID } from 'node:crypto';
 import { connectInProcess, type InProcessConnection } from '../mcp/inProcessServer';
 import { davClientFor } from './calDavAccounts';

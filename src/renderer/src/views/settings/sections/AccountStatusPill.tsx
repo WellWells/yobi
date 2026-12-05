@@ -8,7 +8,6 @@ export function pillStateOf(loggedIn: boolean | null): PillState {
   return loggedIn ? 'in' : 'out';
 }
 
-/** The pill never gives up width to the text beside it, so a long hint cannot shrink it to an ellipsis. */
 export const AccountStatusPill: React.FC<{ state: PillState; t: (key: string) => string }> = ({ state, t }) => {
   if (state === 'checking') {
     return (

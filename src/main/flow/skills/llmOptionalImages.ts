@@ -9,22 +9,12 @@ import { loadByokImages } from '../../providers/byokImages';
 import type { ByokImage } from '../../providers/byokClient';
 import { downloadTo } from './postMediaFetch';
 
-/*
- * Pictures an `llm` step may send but does not need (a post analysis's photos, `imageUrls`):
- * fetched into a folder of the step's own, sent if the model takes them, and deleted when the step
- * ends. Nothing here fails the step — a picture that cannot be fetched is left out, and the
- * step answers from its text.
- */
-
-/** As many as the analysis offers; the provider's own cap may cut it further. */
 export const OPTIONAL_IMAGES_MAX = 4;
 
-/** A post's medium-size photo is a few hundred KB; anything near this is not one. */
 const OPTIONAL_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 
 const EXTENSIONS = { png: '.png', jpeg: '.jpg', webp: '.webp' } as const;
 
-/** A public https address: no credentials, no port, no bare IP or local host name. */
 function fetchableImageUrl(raw: string): string | null {
   try {
     const url = new URL(raw);
@@ -42,7 +32,6 @@ export interface OptionalImages {
   files: string[];
 }
 
-/** One picture into `dir`, named by what its bytes are; null when it is not a PNG, JPEG or WebP. */
 async function fetchOne(url: string, dir: string, index: number, signal?: AbortSignal): Promise<string | null> {
   const part = path.join(dir, `.image-${index}.part`);
   await downloadTo(url, part, OPTIONAL_IMAGE_MAX_BYTES, signal);
@@ -63,10 +52,6 @@ async function fetchOne(url: string, dir: string, index: number, signal?: AbortS
   return file;
 }
 
-/**
- * Fetches the pictures listed in `raw` (one URL per line or comma) at once, in their order. A
- * picture that fails is logged and left out; stopping the step stops them all and is thrown.
- */
 export async function fetchOptionalImages(raw: string, signal?: AbortSignal): Promise<OptionalImages | null> {
   const urls = parseAttachmentList(raw)
     .map(fetchableImageUrl)
@@ -82,7 +67,6 @@ export async function fetchOptionalImages(raw: string, signal?: AbortSignal): Pr
   const files: string[] = [];
   for (const [index, result] of results.entries()) {
     if (result.status === 'fulfilled' && result.value) {
-      // The attachment guard hands back real paths: these are told apart from the step's own files by them.
       const file = result.value;
       files.push(await fs.realpath(file).catch(() => file));
       continue;
@@ -100,10 +84,6 @@ export async function fetchOptionalImages(raw: string, signal?: AbortSignal): Pr
   return { dir, files };
 }
 
-/**
- * The step's config with the fetched pictures after its own attachments, and allowed as files
- * this run made — so the provider's limits (count, size, type) apply to them as to any other.
- */
 export function withOptionalFiles(config: Record<string, string>, files: readonly string[]): Record<string, string> {
   if (files.length === 0) return config;
   let allowed: string[] = [];
@@ -118,10 +98,6 @@ export function withOptionalFiles(config: Record<string, string>, files: readonl
   };
 }
 
-/**
- * The pictures for a BYOK request. A picture the step needs that cannot be read fails it, as
- * before; when only optional ones are the trouble, the request goes without them.
- */
 export async function byokImagesFor(
   attachments: readonly string[],
   required: readonly string[],

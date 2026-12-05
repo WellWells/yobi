@@ -7,10 +7,6 @@ import { AppButton } from '../../AppButton';
 import { cancelConversationTranslation } from './conversationTranslateActions';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
 
-/**
- * "Translating the whole conversation: 3/12" with a cancel, above the composer while it runs.
- * The copy is written only at the end, so cancelling leaves nothing behind.
- */
 export const ConversationTranslateStrip: React.FC<{ t: (key: string) => string }> = ({ t }) => {
   const job = useTranslateStore((s) => s.conversation);
   const locale = useI18nStore((s) => s.locale);

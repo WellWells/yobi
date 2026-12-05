@@ -69,7 +69,6 @@ export function createTelegramRuntime(deps: {
     if (removed > 0) sendLog(`[telegram] swept ${removed} orphaned media temp file(s)`);
   });
 
-  // Files over the Bot API's 50 MB go up over MTProto as the same bot (Settings › Telegram).
   registerTelegramLargeUploader({
     getCredentials: () => ({
       apiId: config.telegram.apiId,
@@ -79,7 +78,6 @@ export function createTelegramRuntime(deps: {
     log: sendLog,
   });
 
-  // The private chats a group's or a pairing request's card goes to: the owner and admin-grant holders, paired.
   const getManagerIds = async (): Promise<number[]> => (await pairedMenuAccess('telegram'))
     .filter((entry) => entry.flowAdmin)
     .map((entry) => Number(entry.userId))
@@ -133,7 +131,6 @@ export function createTelegramRuntime(deps: {
         pending,
         grants,
       })),
-      // The same write as the settings page; the page refetches on the runtime broadcast.
       setGrants: (chatId, grants) => {
         const result = setBotGroupPermissions({ platform: 'telegram', chatId, grants });
         if (!result.ok) {
@@ -166,9 +163,6 @@ export function createTelegramRuntime(deps: {
     getByokContextBudgetChars: () => config.byokContextBudgetChars,
     onTaskRequest: async (request) => {
       const requestTarget = request.targetUrl || config.targetUrl;
-      // A link sent with a photo or file is read for the chat: the public web only. The model was
-      // picked to take these files (the upload fallback included), so a Maps link in the caption
-      // keeps it instead of moving to the Maps analysis model, which may take no uploads.
       const resolved = await withPublicWebOnly(() => resolveUrlPrompt(request.prompt, {
         langData: getLangCache(),
         youtubePrompt: config.youtubePrompt,
@@ -270,13 +264,10 @@ export function createTelegramRuntime(deps: {
         [inputVariable]: input,
         'bot.triggerChatId': String(chatId),
         ...(messageId ? { 'bot.triggerMessageId': String(messageId) } : {}),
-        // Off in Settings: the answer quotes the pasted link instead of taking its place.
         ...(messageId && messageIsInput && config.telegram.replaceLinkMessage ? { [TRIGGER_IS_INPUT_VARIABLE]: '1' } : {}),
         'bot.triggerUserId': String(userId),
         'bot.triggerPlatform': 'telegram',
-        // A LINE emoji pack's menu offers a custom emoji set only to someone with Premium.
         ...(premium ? { 'bot.triggerPremium': '1' } : {}),
-        // A quality picked on a preview: the downloaded video takes the preview's place.
         ...(messageId && pressedVideo ? { [TRIGGER_IS_VIDEO_VARIABLE]: '1' } : {}),
         [BOT_MODEL_VARIABLE]: resolveLlmDirectTarget(config.telegram.llmDirect, getHiddenSources()).targetUrl,
       };
@@ -296,12 +287,10 @@ export function createTelegramRuntime(deps: {
       return execution;
     },
   });
-  // The settings page's "Allow" on a pairing request pairs through this runtime.
   registerTelegramPairer(runtime);
   return runtime;
 }
 
-/** A flow command that was never queued, reported the way a failed run is. */
 function notRun(flowId: string, error: string, displayError?: string): { taskId: string; result: Promise<FlowExecutionResult> } {
   return {
     taskId: createTaskId(),
@@ -324,7 +313,6 @@ function collectFlowRecipientIds(flowManager: FlowManager | null): number[] {
   for (const flow of flowManager.getAll()) {
     for (const step of flow.steps) {
       if (step.type !== 'bot') continue;
-      // Another bot's ids are not Telegram chats (a flow variable or `auto` may still mean Telegram).
       const platform = parseBotPlatform(step.config.platform);
       if (platform && platform !== 'telegram') continue;
       raw.push(String(step.config.chatIds ?? ''), String(step.config.chatId ?? ''));

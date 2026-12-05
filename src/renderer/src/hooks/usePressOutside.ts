@@ -1,12 +1,7 @@
 import { useEffect, useRef, type RefObject } from 'react';
 
-/** Menus and tooltips are portalled out of whatever opened them; a press in one still belongs to it. */
 const PORTALLED = '.mantine-Menu-dropdown, .mantine-Popover-dropdown, .mantine-Tooltip-tooltip';
 
-/**
- * Calls `onOutside` for a press outside every element in `refs` while `active`. Presses in a
- * portalled menu (the model picker inside the writing tools) count as inside.
- */
 export function usePressOutside(
   refs: ReadonlyArray<RefObject<HTMLElement | null>>,
   onOutside: (target: Element) => void,

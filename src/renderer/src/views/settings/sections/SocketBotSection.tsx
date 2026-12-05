@@ -12,6 +12,7 @@ import type { SocketBotPlatform } from '../../../../../shared/types';
 import { TAG_SETS } from '../hooks/useSettingsNav';
 import { SecretHealthAlert } from '../../../components/SecretHealthAlert';
 import { LinePairedUsers } from './LinePairedUsers';
+import { LineBotAccounts } from './LineBotAccounts';
 import { BotDefaultGrants } from './BotUserPermissions';
 import { BotGroupList, BotUserList, useBotAudience } from './BotAudienceSection';
 import { SocketBotPairingPanel } from './SocketBotPairingPanel';
@@ -21,24 +22,12 @@ import type { SocketBotSettingsControls } from '../hooks/useSocketBotSettings';
 import type { BotAccessControls } from '../hooks/useBotAccessControls';
 
 interface PlatformCopy {
-  /** How the platform connects. */
   hint: string;
-  /** Where a pairing code is sent; null = the platform pairs without codes. */
   pairingHint: string | null;
-  /** Who starts with the defaults; absent = those pairing with a code. */
   defaultsHint?: string;
-  /**
-   * The bot runs as the user's own account (LINE PC): it is the first paired row, which it cannot
-   * leave, so its name is not repeated above the list.
-   */
   ownAccount?: true;
 }
 
-/**
- * What the card says per platform. Discord and Slack are bots the user made, each person pairing
- * with a code sent to it. LINE PC is the user's own account, paired as them when it connects, and
- * anyone else asks by saying "Yobi", with no pairing code.
- */
 const PLATFORM_COPY: Readonly<Record<SocketBotPlatform, PlatformCopy>> = {
   discord: { hint: 'settings.discord.hint', pairingHint: 'settings.socketBot.pairing.hint' },
   slack: { hint: 'settings.slack.hint', pairingHint: 'settings.socketBot.pairing.hint' },
@@ -47,7 +36,6 @@ const PLATFORM_COPY: Readonly<Record<SocketBotPlatform, PlatformCopy>> = {
 
 interface Props {
   bot: SocketBotSettingsControls;
-  /** Each paired account's grants and owner mark, edited under its row. */
   access: BotAccessControls;
   t: (key: string) => string;
   showSection: (tags: readonly string[], category: 'bots') => boolean;
@@ -55,11 +43,6 @@ interface Props {
   sectionGap: number;
 }
 
-/**
- * A socket platform's card (Discord, Slack, LINE PC): connect with the platform's token(s) — LINE PC
- * has none — pair with a code (LINE PC: none, see `PLATFORM_COPY`), then the same grants, groups and
- * reply settings as the other bots. Only the token fields, the copy and the setup guide differ.
- */
 export const SocketBotSection: React.FC<Props> = ({ bot, access, t, showSection, isSearching, sectionGap }) => {
   const { platform, settings } = bot;
   const audience = useBotAudience(platform, settings, t);
@@ -143,6 +126,7 @@ export const SocketBotSection: React.FC<Props> = ({ bot, access, t, showSection,
               )}
 
               <BotConnectionNotice platform={platform} runtime={runtime} t={t} />
+              {platform === 'lineSelf' && <LineBotAccounts t={t} />}
             </Stack>
 
             <SettingDivider my={16} />

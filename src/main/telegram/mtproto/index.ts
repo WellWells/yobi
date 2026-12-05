@@ -9,10 +9,6 @@ export type { BotIdentity, MtprotoCredentials } from './uploader';
 
 let instance: MtprotoUploader | null = null;
 
-/**
- * Registers the MTProto uploader as the send path's large-file route. The credentials are read
- * on every call, so a saved or cleared API id, API hash or bot token takes effect at once.
- */
 export function registerTelegramLargeUploader(deps: {
   getCredentials: () => MtprotoCredentials;
   log: (message: string) => void;

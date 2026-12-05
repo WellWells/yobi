@@ -1,7 +1,3 @@
-/**
- * Builds the live, in-process Yobi Control connection: the flows, models, conversations, statistics
- * and updater of this app behind an MCP server linked to an SDK Client. Loaded lazily by the registry.
- */
 import * as path from 'node:path';
 import {
   IPC, PROVIDERS, PROVIDER_LABELS, PROVIDER_URLS, buildByokGroupUrl, buildByokUrl, isModelUrlHidden,
@@ -28,7 +24,6 @@ import { checkForUpdates, installUpdate, updateState } from '../updater';
 import { getYobiControlHost, type YobiControlHost } from './yobiControlHost';
 import { createYobiMcpServer, type ModelChoice, type ModelTarget, type YobiControlDeps } from './yobiMcpServer';
 
-/** A bot model target and the platform whose `llmDirect` it is. */
 const BOT_TARGETS: Readonly<Partial<Record<ModelTarget, BotPlatform>>> = {
   telegram: 'telegram',
   line: 'line',
@@ -37,18 +32,14 @@ const BOT_TARGETS: Readonly<Partial<Record<ModelTarget, BotPlatform>>> = {
   slack: 'slack',
 };
 
-/** An analysis model target and its field in `config.linkAnalysis`. */
 const ANALYSIS_FIELD_OF: Readonly<Partial<Record<ModelTarget, keyof LinkAnalysisPreferences>>> = {
   maps_analysis: 'mapsTargetUrl',
   article_analysis: 'articleTargetUrl',
   sticker_emoji: 'stickerEmojiTargetUrl',
 };
 
-/** Polled while waiting to restart: a task finishing is noticed within this. */
 const IDLE_POLL_MS = 2_000;
-/** After the last task ends: the answer that asked for the restart is still being sent. */
 const IDLE_GRACE_MS = 3_000;
-/** A task that never ends does not hold the restart for good. */
 const IDLE_WAIT_MAX_MS = 10 * 60_000;
 
 let restartScheduled = false;
@@ -59,7 +50,6 @@ function host(): YobiControlHost {
   return live;
 }
 
-/** Runs `action` once no task is running or waiting (or the wait gives up), once per app run. */
 function whenIdle(reason: string, action: () => void): void {
   if (restartScheduled) return;
   restartScheduled = true;

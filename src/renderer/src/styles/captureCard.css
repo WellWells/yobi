@@ -1,8 +1,3 @@
-/*
- * The exported card. Colours come from `--cap-*` variables on the card root (hooks/captureTheme.ts);
- * the fallbacks are the dark card. Imported by both the capture window and the export dialog's
- * preview (same markup, scaled down), so every selector is class-scoped.
- */
 .capture-scene {
   padding: 40px;
 }
@@ -15,7 +10,6 @@
   padding: 28px 30px;
 }
 
-/* `--cap-font-reading` is set inline on the card root only when the reading font is serif. */
 .capture-title {
   margin: 0;
   font-family: var(--cap-font-reading, inherit);
@@ -24,8 +18,6 @@
   color: var(--cap-title, #f0f6fc);
 }
 
-/* Sits directly under the title in both layouts, quiet enough not to compete with
-   it. Shown for the whole export; the per-turn counts live in each meta row. */
 .capture-total-tokens {
   margin-top: 6px;
   font-variant-numeric: tabular-nums;
@@ -55,13 +47,10 @@
   padding: 2px 10px;
 }
 
-/* Dates and counts are in the card's own face; tabular figures keep the digits even. */
 .capture-time {
   font-variant-numeric: tabular-nums;
 }
 
-/* Tabular figures so a column of exported turns lines its counts up. Sits quieter
-   than the time: it is the least important thing in the row. */
 .capture-tokens {
   font-variant-numeric: tabular-nums;
   font-size: 13px;
@@ -85,7 +74,6 @@
   overflow-wrap: anywhere;
 }
 
-/* UA-default block spacing, explicit because the preview sits under Mantine's reset and the capture window does not. */
 .capture-md-content p {
   margin: 1em 0;
 }
@@ -148,7 +136,6 @@
   border: 1px solid var(--cap-table-border, rgba(201, 209, 217, 0.2));
 }
 
-/* A block without a language is plain text, not inline-code green */
 .capture-md-content pre code {
   padding: 0;
   color: inherit;
@@ -194,12 +181,10 @@
   background: var(--cap-table-head-bg, rgba(33, 38, 45, 0.8));
 }
 
-/* Short columns (rehypeTightTableColumns) stay on one line */
 .capture-md-content .md-col-tight {
   white-space: nowrap;
 }
 
-/* Footnotes, keys, collapsible sections and callouts (markdownHtmlTags, markdownAlerts) */
 .capture-md-content .footnotes {
   margin-top: 1.2em;
   padding-top: 0.5em;
@@ -261,7 +246,6 @@
   margin-right: 0.3em;
 }
 
-/* Document layout (a single answer is one turn) */
 .capture-doc {
   margin-top: 20px;
 }
@@ -272,12 +256,10 @@
   padding-top: 26px;
 }
 
-/* The question panel leads its answer, so it only needs a small gap below. */
 .capture-doc-turn .capture-prompt {
   margin-bottom: 14px;
 }
 
-/* Bubble layout: question in a neutral bubble on the right, answer accent-tinted on the left. */
 .capture-card-bubble {
   padding: 28px 26px;
 }
@@ -308,14 +290,12 @@
   padding: 12px 18px;
 }
 
-/* A question is usually a line or two; the answer is the body text. */
 .capture-bubble-user .capture-md-content {
   font-size: 16px;
   line-height: 1.7;
   color: var(--cap-text-secondary, #c9d1d9);
 }
 
-/* Faint accent tint (answers are long) and wider than the question for headings, lists and code. */
 .capture-bubble-ai {
   max-width: 92%;
   background: var(--cap-assistant-bg, rgba(88, 166, 255, 0.12));
@@ -329,12 +309,10 @@
   margin-bottom: 10px;
 }
 
-/* The gap alone separates exchanges; no rule between them. */
 .capture-turn + .capture-turn {
   padding-top: 4px;
 }
 
-/* Code panels follow the card theme (captureContentTheme picks the Shiki theme); ShikiCodeBlock's variables come from --cap-*. */
 .capture-md-content .code-block-wrapper {
   --bg-tertiary: var(--cap-table-head-bg, rgba(33, 38, 45, 0.8));
   --border: var(--cap-table-border, rgba(201, 209, 217, 0.2));
@@ -345,7 +323,6 @@
   --font-mono: 'Cascadia Code', 'Consolas', 'Courier New', monospace;
 }
 
-/* Strip Shiki's inline background; mimic globals.css rules */
 .capture-md-content .code-block-wrapper .shiki,
 .capture-md-content .code-block-wrapper .shiki pre {
   background: transparent !important;
@@ -367,12 +344,10 @@
   font-family: inherit !important;
 }
 
-/* Hide copy button in export */
 .capture-md-content .code-block-wrapper button {
   display: none !important;
 }
 
-/* Diagram chrome follows the card theme via --cap-*: a dark slab inside a light card reads as a rendering bug. */
 .capture-md-content .mermaid-block {
   position: relative;
   margin: 0.75em 0;
@@ -381,7 +356,6 @@
   box-shadow: 0 0 0 1px var(--cap-table-border, rgba(201, 209, 217, 0.2));
 }
 
-/* No toolbar in an export, so no room needs reserving for it */
 .capture-md-content .mermaid-figure {
   overflow-x: hidden;
   padding: 14px;

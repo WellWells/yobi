@@ -16,15 +16,11 @@ function targetLabel(target: LineSelfTargetOption, t: Translate): string {
   return fillTemplate(t('flow.recipient.lineSelf.needsOpen'), { name: target.name });
 }
 
-/**
- * The LINE PC recipient choices: the user themself first (their own id sends to the group that has
- * only them), then groups, then people — LINE PC's friends and everyone who asked Yobi — each newest
- * first as the list arrives. What the field holds beyond these is `withOtherRecipients`' to name.
- */
 export function lineSelfRecipientOptions(
   list: LineSelfTargetList | null,
   paired: readonly LinePairedUser[],
   t: Translate,
+  { self = true }: { self?: boolean } = {},
 ): RecipientOptions {
   const seen = new Set<string>();
   const take = (option: RecipientOption): RecipientOption[] => {
@@ -33,7 +29,7 @@ export function lineSelfRecipientOptions(
     return [option];
   };
   const out: RecipientOptions = [];
-  if (list?.ownId) {
+  if (self && list?.ownId) {
     const name = list.ownName || t('flow.recipient.lineSelf.meUnnamed');
     out.push(...take({ value: list.ownId, label: fillTemplate(t('flow.recipient.lineSelf.me'), { name }) }));
   }

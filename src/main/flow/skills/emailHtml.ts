@@ -4,23 +4,6 @@ import { flattenFootnotes } from '../../../shared/markdownFootnotes';
 import { htmlAsPlainText } from '../../../shared/markdownHtmlWhitelist';
 import { mathTokenExtensions } from '../../markdownMathTokens';
 
-/**
- * Renders an `email_send` body — markdown, usually an llm step's answer — as an HTML email.
- *
- * Mail clients are the constraint, not browsers:
- *  - Every style is an inline attribute. Gmail and most webmail strip `<style>` blocks.
- *  - No text colour and no solid fills anywhere. A client in dark mode either recolours the
- *    message itself or leaves it alone; a hard-coded dark text or light box breaks the second
- *    kind. Lines are a mid grey and fills are translucent, so they read on either background
- *    (and a client that cannot do rgba simply draws no fill).
- *
- * The body is untrusted: it is interpolated from feeds, web pages and model output. The app's
- * markdown policy applies — raw HTML is shown as text, `<br>` becomes a line break, and the few
- * bare tags the app renders (`<kbd>`, `<sub>`, `<details>`…) keep only their words.
- * Links keep only http(s) and mailto, images only https; anything else degrades to its text.
- * A link whose label is written as an address on another site shows the real address instead.
- */
-
 const FONT_STACK = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif";
 const MONO_STACK = "ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace";
 const LINE = '#d0d7de';
@@ -59,23 +42,16 @@ const HTML_ESCAPES: Record<string, string> = {
   "'": '&#39;',
 };
 
-/** Every special character: attribute values, code, and raw HTML shown as text. */
 function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (char) => HTML_ESCAPES[char] ?? char);
 }
 
-/** Prose keeps an entity it already spells (`&amp;`, `&#169;`) as written — markdown's own rule. */
 const PROSE_SPECIAL = /[<>"']|&(?!#\d{1,7};|#[xX][\da-fA-F]{1,6};|\w+;)/g;
 
 function escapeProse(text: string): string {
   return text.replace(PROSE_SPECIAL, (char) => HTML_ESCAPES[char] ?? char);
 }
 
-/**
- * The normalized URL when its scheme is allowed, otherwise null. Relative URLs have no meaning in
- * a mail. Neither does a user name before the host: `https://bank.example@evil.example` opens
- * evil.example, so the only thing it can do in a mail is mislead.
- */
 function safeUrl(raw: string, protocols: ReadonlySet<string>): string | null {
   const href = raw.trim();
   if (!href) return null;
@@ -88,20 +64,12 @@ function safeUrl(raw: string, protocols: ReadonlySet<string>): string | null {
   }
 }
 
-/** A label written as a web address, which a reader takes for where the link goes. */
 const URL_LABEL = /^(?:https?:\/\/|www\.)/i;
 
-/** `www.example.com` and `example.com` read as the same site. */
 function siteOf(url: URL): string {
   return url.hostname.replace(/^www\./, '');
 }
 
-/**
- * True when the label is an address on another site than the link's own —
- * `[https://bank.example](https://evil.example)`. The mail goes out under the user's name, so
- * the label is the only thing most recipients check. A label that does not parse, or carries a
- * user name of its own, cannot be shown to match and counts as hiding the target.
- */
 function labelHidesTarget(label: string, target: string): boolean {
   const text = label.trim();
   if (!URL_LABEL.test(text)) return false;
@@ -137,7 +105,6 @@ class EmailRenderer extends Renderer {
     return `<h${level} style="${style}">${this.parser.parseInline(tokens)}</h${level}>\n`;
   }
 
-  // `escaped` is ignored on purpose: a highlighter extension is the only thing that sets it.
   override code({ text }: Tokens.Code): string {
     return preBlock(text);
   }
@@ -169,7 +136,6 @@ class EmailRenderer extends Renderer {
     return `<li style="${style}">${this.parser.parse(item.tokens).trim()}</li>\n`;
   }
 
-  // marked's default is a disabled <input>, which mail clients strip — the item would lose its state.
   override checkbox({ checked }: Tokens.Checkbox): string {
     return checked ? '☑ ' : '☐ ';
   }
@@ -184,7 +150,6 @@ class EmailRenderer extends Renderer {
   override tablecell(cell: Tokens.TableCell): string {
     const tag = cell.header ? 'th' : 'td';
     const base = cell.header ? STYLE.headCell : STYLE.cell;
-    // A browser centres <th> on its own; a column with no alignment reads left like its cells.
     const align = cell.align ?? (cell.header ? 'left' : null);
     const style = align ? `${base}text-align:${align};` : base;
     return `<${tag} style="${style}">${this.parser.parseInline(cell.tokens)}</${tag}>`;
@@ -194,7 +159,6 @@ class EmailRenderer extends Renderer {
     const label = this.parser.parseInline(tokens);
     const url = safeUrl(href, LINK_PROTOCOLS);
     if (!url) return label;
-    // An address-shaped label pointing at another site is replaced by the real address.
     const shown = labelHidesTarget(this.parser.parseInline(tokens, this.parser.textRenderer), url)
       ? escapeHtml(url)
       : label;
@@ -210,7 +174,6 @@ class EmailRenderer extends Renderer {
     return `<img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}"${titleAttr} style="${STYLE.image}">`;
   }
 
-  // `<kbd>Ctrl</kbd>`, `<details>` and comments keep only their words; any other HTML stays visible text.
   override html({ text, block }: Tokens.HTML | Tokens.Tag): string {
     const shown = htmlAsPlainText(text) ?? text;
     if (!block) return escapeHtml(shown).replace(/\n/g, '<br>');
@@ -218,21 +181,16 @@ class EmailRenderer extends Renderer {
     return body ? `<p style="${STYLE.paragraph}">${escapeHtml(body).replace(/\n/g, '<br>')}</p>\n` : '';
   }
 
-  // marked trusts a text token's `escaped` flag, and sets it on text that follows an inline
-  // <pre> or <script> tag; its default then writes that text out unescaped. Prose is always
-  // escaped here, whatever the flag says.
   override text(token: Tokens.Text | Tokens.Escape): string {
     if (token.type === 'text' && token.tokens?.length) return this.parser.parseInline(token.tokens);
     return escapeProse(token.text);
   }
 }
 
-// Mail cannot typeset math, so a formula goes out as its TeX, set like code.
 const emailMarked = new Marked({
   extensions: mathTokenExtensions({ display: preBlock, inline: inlineCode }),
 });
 
-/** A complete HTML document for the message; the caller sends the markdown itself as the plain-text part. */
 export function renderEmailHtml(markdown: string): string {
   const source = promoteInlineMath(promoteDisplayMath(flattenFootnotes(markdown.replace(/\r\n?/g, '\n'))));
   const rendered = emailMarked.parse(source, {

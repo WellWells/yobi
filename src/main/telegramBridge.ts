@@ -23,7 +23,6 @@ export function setTelegramRuntimeSnapshot(snapshot: TelegramRuntimeSnapshot): v
   _telegramRuntimeSnapshot = snapshot;
 }
 
-/** Admin is the `admin` grant on a still-paired account; `adminUserIds` is only its mirror. */
 export function isTelegramAdminUser(userId: number): boolean {
   return isTelegramAdminGrant(userId);
 }
@@ -39,7 +38,6 @@ export async function buildTelegramSettingsSnapshot(): Promise<TelegramSettingsS
     config.telegram.pairing = normalizedPairing;
     saveConfig({ telegram: config.telegram });
   }
-  // Keeps the mirror in step with the grants; never the other way round.
   const mirror = config.telegram.adminUserIds;
   if (normalizedAdmins.length !== mirror.length || normalizedAdmins.some((id) => !mirror.includes(id))) {
     config.telegram.adminUserIds = normalizedAdmins;
@@ -67,12 +65,6 @@ export async function buildTelegramSettingsSnapshot(): Promise<TelegramSettingsS
   };
 }
 
-/**
- * The admin /status reply, built from the same merged queue as the title bar (`appQueueState`),
- * so a running flow or /agent run is reported as running. No "Telegram: running" line — the bot
- * answering is already the proof — and no overall queue line repeating the two below it.
- * The prompt queue and the flow queue run side by side, so each running item gets its own line.
- */
 export function buildTelegramStatusText(state: QueueState): string {
   const s = getLangCache();
   const running = state.items.filter((item) => item.status === 'running');

@@ -5,13 +5,8 @@ import type {
 
 export type PhaseStatus = 'active' | 'done' | 'failed';
 
-/**
- * What one build looks like right now. Assembled from the events the main process broadcasts,
- * never from a timer: a phase is shown as running because the phase is running.
- */
 export interface FlowBuildState {
   phases: Partial<Record<FlowBuildPhase, PhaseStatus>>;
-  /** Extra wording for the phase in flight, e.g. the generator being asked to fix its output. */
   detail?: string;
   skills: SkillType[];
   blocked: FlowBuildBlocker[];
@@ -19,7 +14,6 @@ export interface FlowBuildState {
   questions: string[];
   report?: FlowBuildReport;
   flowName?: string;
-  /** Whichever model the build actually reached; the panel names it so nobody has to guess. */
   provider?: string;
   error?: { phase: FlowBuildPhase; message: string };
 }
@@ -34,7 +28,6 @@ export const EMPTY_BUILD: FlowBuildState = {
 
 interface FlowBuildStore {
   builds: Record<string, FlowBuildState>;
-  /** Opens a slot so the panel can render the checklist before the first event lands. */
   startBuild: (buildId: string) => void;
   clearBuild: (buildId: string) => void;
   applyBuild: (payload: FlowBuildPayload) => void;
@@ -45,7 +38,6 @@ export function reduceBuild(state: FlowBuildState, event: FlowBuildPayload['even
     return {
       ...state,
       phases: { ...state.phases, [event.phase]: event.status },
-      // The detail belongs to the phase that is running; a finished phase carries none.
       ...(event.status === 'active' ? { detail: event.detail } : { detail: undefined }),
     };
   }
@@ -76,8 +68,6 @@ export const useFlowBuildStore = create<FlowBuildStore>((set) => ({
     return { builds };
   }),
 
-  // Events for a build nobody opened a slot for still land: an `/agent` run starts building
-  // without the chat turn knowing it was going to.
   applyBuild: ({ buildId, event }) => set((state) => ({
     builds: { ...state.builds, [buildId]: reduceBuild(state.builds[buildId] ?? EMPTY_BUILD, event) },
   })),

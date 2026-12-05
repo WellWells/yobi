@@ -1,7 +1,3 @@
-/**
- * What the two tools answer. "Now" is decided here — Taipei time when the question gives none —
- * and echoed as `query_time`, because the model only knows today's date, not the clock.
- */
 import { errorText } from '../../shared/errorText';
 import { RailData } from './railData';
 import type { Live, RailDataDeps } from './railData';
@@ -17,15 +13,10 @@ import { seatKey } from './tdxSources';
 import type { SeatInfo, TraDelay } from './tdxSources';
 import type { TraTrainLive } from './traWebSource';
 
-/** How far ahead the operators publish: THSR about four weeks, TRA about two months. */
 export const PUBLISHED_DAYS: Readonly<Record<RailMode, number>> = { thsr: 28, tra: 60 };
 const LIVE_AHEAD_MIN = 180;
 const MAX_LIMIT = 8;
 
-/**
- * Without TDX, the THSR searches that list the day's full-length trains, both ways: 南港–左營, and
- * 台北–左營 for the trains that start or end at 台北 instead of 南港.
- */
 const THSR_WHOLE_LINE: readonly [RailNode, RailNode][] = [
   ['thsr:0990', 'thsr:1070'], ['thsr:1070', 'thsr:0990'],
   ['thsr:1000', 'thsr:1070'], ['thsr:1070', 'thsr:1000'],
@@ -41,20 +32,11 @@ function uniquePairs(pairs: readonly [RailNode, RailNode][]): [RailNode, RailNod
   });
 }
 
-/** Without TDX, TRA's train page is asked about trains leaving within this many minutes, at most this many. */
 const TRA_PAGE_AHEAD_MIN = 30;
 const TRA_PAGE_MAX_TRAINS = 3;
 
-/**
- * Until when the previous service day's TRA trains may still be on their way: ODS keeps a train in
- * the file of the day it starts, its calls after midnight past 1440 (the real files run to 07:52).
- */
 const OVERNIGHT_REACH_MIN = 8 * 60;
 
-/**
- * The trains of service day `serviceDay` from midnight on, as times of the next day, each marked
- * with the day it started; trains done by then are left out.
- */
 function afterMidnight(trains: readonly RailTrain[], serviceDay: string): RailTrain[] {
   return trains.flatMap((train) => {
     const stops = train.stops
@@ -64,7 +46,6 @@ function afterMidnight(trains: readonly RailTrain[], serviceDay: string): RailTr
   });
 }
 
-/** TRA's own page's "誤點 5 分" / "準點" as a delay report; null when the train is not running. */
 export function pageDelay(page: TraTrainLive | null): TraDelay | null {
   if (!page?.position) return null;
   const late = /誤點\s*(\d+)\s*分/u.exec(page.position.status);
@@ -76,7 +57,6 @@ export function pageDelay(page: TraTrainLive | null): TraDelay | null {
   };
 }
 
-/** One entry per train number: several searches list the same train, the one with the most stops is kept. */
 export function mergeTrains(trains: readonly RailTrain[]): RailTrain[] {
   const byNo = new Map<string, RailTrain>();
   for (const train of trains) {
@@ -118,7 +98,6 @@ function checkDate(date: string, today: string, modes: readonly RailMode[]): voi
   }
 }
 
-/** The TRA stations the question names: the first TRA match on each side, the exact name before neighbours. */
 function askedTraPair(from: readonly RailNode[], to: readonly RailNode[]): { from: RailNode; to: RailNode } | undefined {
   const start = from.find((node) => nodeMode(node) === 'tra');
   const end = to.find((node) => nodeMode(node) === 'tra');
@@ -136,18 +115,12 @@ export function createRailService(deps: RailDataDeps) {
   const data = new RailData(deps);
   let sweptFor = '';
 
-  /** Drops earlier days' timetables once a day: Yobi stays on for weeks, a day's TRA file is ~2 MB. */
   function sweepOnNewDay(today: string): void {
     if (sweptFor === today) return;
     sweptFor = today;
     void data.sweep(today).catch(() => undefined);
   }
 
-  /**
-   * The TRA trains of the service day before `date`, for a question about its small hours; a note
-   * says so when that file cannot be read (ODS lists today onward only, so after a first launch
-   * past midnight there is no copy to fall back on).
-   */
   async function previousDayTra(date: string, notes: string[], signal?: AbortSignal): Promise<RailTrain[]> {
     const previous = addDays(date, -1);
     return data.traTimetable(previous, signal).then((r) => r.value, (err: unknown) => {
@@ -156,7 +129,6 @@ export function createRailService(deps: RailDataDeps) {
     });
   }
 
-  /** The day's trains for the modes asked, with a note for each source that could not be read. */
   async function dayTrains(date: string, modes: readonly RailMode[], thsrPairs: [RailNode, RailNode][], notes: string[], signal?: AbortSignal): Promise<RailTrain[]> {
     const trains: RailTrain[] = [];
     const today = taipeiClock(deps.now()).date;
@@ -167,9 +139,6 @@ export function createRailService(deps: RailDataDeps) {
     }
     if (modes.includes('thsr') && ahead <= PUBLISHED_DAYS.thsr) {
       tasks.push(data.thsrTimetable(date, signal).then((r) => { trains.push(...r.value); }, async (err) => {
-        // THSR's own search lists each train with every station it calls at, so the whole-line
-        // searches give the day's full-length trains (and a change to or from TRA anywhere on
-        // the line); the pairs asked about add the trains that do not run end to end.
         const pairs = uniquePairs([...thsrPairs, ...THSR_WHOLE_LINE]);
         const fallback = await Promise.all(pairs.map(([from, to]) => data.thsrWeb(from, to, date, signal).then((r) => r.value.trains, () => [] as RailTrain[])));
         const found = mergeTrains(fallback.flat());
@@ -188,7 +157,6 @@ export function createRailService(deps: RailDataDeps) {
     const live: Record<string, string> = {};
     const now = deps.now().getTime();
     const thsrLegs = legs.filter((leg) => nodeMode(leg.from) === 'thsr');
-    // Fares and offers: one THSR search per THSR pair in the answer, cached for hours.
     const searches = await byPair(thsrLegs, (from, to) => data.thsrWeb(from, to, date, signal));
     for (const leg of thsrLegs) {
       const search = searches.get(pairKey(leg));
@@ -200,10 +168,6 @@ export function createRailService(deps: RailDataDeps) {
 
     const traLegs = legs.filter((leg) => nodeMode(leg.from) === 'tra' && leg.dep <= nowMin + LIVE_AHEAD_MIN && leg.arr >= nowMin);
     if (traLegs.length > 0 && !data.hasTdxKey()) {
-      // No TDX key: TRA's own train-status page, one request per train, for the few trains
-      // already running or about to leave (a train not yet out has no position to report).
-      // The page reports one run, picked by its ride date: a train still running from last night
-      // is asked about by the day it started, or the page answers for today's run of that number.
       const runOf = (leg: Leg) => ({ no: leg.train.no, day: leg.train.serviceDay ?? date });
       const runKey = (run: { no: string; day: string }) => `${run.day}|${run.no}`;
       const runs = new Map(traLegs.filter((leg) => leg.dep <= nowMin + TRA_PAGE_AHEAD_MIN).map((leg) => [runKey(runOf(leg)), runOf(leg)] as const));
@@ -271,7 +235,6 @@ export function createRailService(deps: RailDataDeps) {
     const notes: string[] = [];
     let trains = await dayTrains(date, modes, thsrPairs, notes, signal);
     if (modes.includes('tra') && time < OVERNIGHT_REACH_MIN) {
-      // Asked for the small hours: last night's trains are still running (THSR stops before midnight).
       trains = [...afterMidnight(await previousDayTra(date, notes, signal), addDays(date, -1)), ...trains];
     }
     if (trains.length === 0) throw new Error(`No timetable could be read for ${date}. ${notes.join('; ')}`);
@@ -328,7 +291,6 @@ export function createRailService(deps: RailDataDeps) {
     const trains = await dayTrains(date, modes, [], notes, signal);
     const wanted = (train: RailTrain) => (train.mode === 'thsr' ? train.no === raw.padStart(4, '0') : train.no === raw.replace(/^0+(?=\d)/u, ''));
     const isToday = date === clock.date;
-    // In the small hours a train of the previous service day may still be running (its file holds it).
     const previousDay = isToday && modes.includes('tra') && clock.minutes < OVERNIGHT_REACH_MIN
       ? (await previousDayTra(date, notes, signal)).filter((train) => wanted(train) && (train.stops.at(-1)?.arr ?? 0) > DAY_MINUTES + clock.minutes)
       : [];

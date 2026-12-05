@@ -10,13 +10,11 @@ import {
 export interface PresenceEvent {
   contact: BotContactInput;
   reachability: BotReachability;
-  /** The bot was just added to a group (it was not a member before; channels excluded). */
   joinedGroup: boolean;
 }
 
 const OUTSIDE_STATUSES: readonly string[] = ['left', 'kicked'];
 
-/** A membership change that took the bot from outside a group to inside it. */
 export function isGroupJoin(chatType: string, oldStatus: string, reachability: BotReachability): boolean {
   return (chatType === 'group' || chatType === 'supergroup') && OUTSIDE_STATUSES.includes(oldStatus) && reachability === 'ok';
 }
@@ -26,12 +24,6 @@ export interface PresenceOptions {
   onLog: (message: string) => void;
 }
 
-/**
- * my_chat_member is the only push Telegram gives about reachability: it fires when a user blocks or
- * unblocks the bot in a private chat, and when the bot is added to or thrown out of a group or
- * channel. Catching it here means a dead recipient is known before the next send fails, and a user
- * who unblocks is picked back up without anyone touching the settings page.
- */
 export function attachPresenceTracking(bot: Bot<TelegramContext>, options: PresenceOptions): void {
   bot.on('my_chat_member', (ctx, next) => {
     const update = ctx.myChatMember;

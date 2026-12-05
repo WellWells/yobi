@@ -14,7 +14,6 @@ interface Detail {
   imageResources?: Array<{ url?: string }>;
 }
 
-/** Its pages draw the article from this one call, in a shadow tree a page's HTML does not show. */
 export const msnReader: PageApiReader = {
   address(url) {
     const article = /^(?:www\.)?msn\.com$/.test(url.hostname) ? ARTICLE_PATH.exec(url.pathname) : null;

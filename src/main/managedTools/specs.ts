@@ -3,40 +3,24 @@ import * as path from 'node:path';
 import { MANAGED_TOOL_ROWS } from '../../shared/managedTools';
 import type { ManagedToolId } from '../../shared/managedTools';
 
-/*
- * What each managed program is and where it comes from. A program is a single executable attached
- * to its author's GitHub releases with a SHA256SUMS file beside it; adding one is a row in
- * `shared/managedTools.ts` plus a spec here.
- */
-
 export interface ToolAsset {
-  /** The release file for this machine, e.g. `officecli-win-x64.exe`. */
   name: string;
-  /** About how large it is, for the size shown before downloading. */
   approxBytes: number;
 }
 
 export interface ManagedToolSpec {
   id: ManagedToolId;
   name: string;
-  /** `owner/repo` on GitHub. */
   repo: string;
-  /** The command's name on PATH and of the downloaded file (`.exe` added on Windows). */
   command: string;
   asset: (platform: string, arch: string) => ToolAsset | null;
-  /** The checksum file attached to every release. */
   sumsFile: string;
   versionArgs: readonly string[];
-  /** The version a `versionArgs` run printed, or null when it is not this program. */
   parseVersion: (stdout: string) => string | null;
   minVersion: string;
-  /** Variables Yobi's own copy always runs with: its self-updater stays off, Yobi updates it. */
   managedEnv: Readonly<Record<string, string>>;
-  /** More of Yobi's environment the program needs, beyond the shared whitelist. */
   passEnv: readonly string[];
-  /** Where the program's own installer puts it, for when PATH has not caught up yet. */
   usualLocations: (platform: string, env: NodeJS.ProcessEnv) => string[];
-  /** A release is taken only once it has been out this long (an account takeover is usually caught within hours). */
   releaseAgeMs: number;
 }
 
@@ -66,10 +50,7 @@ const OFFICECLI: ManagedToolSpec = {
   sumsFile: 'SHA256SUMS',
   versionArgs: ['--version'],
   parseVersion: (stdout) => /^\s*v?(\d+\.\d+\.\d+)\b/.exec(stdout)?.[1] ?? null,
-  // The first version Yobi was checked against; `mcp` and `--json` are both in it.
   minVersion: '1.0.160',
-  // OFFICECLI_SKIP_UPDATE=1 returns at the top of its update check: no download, no rewrite of
-  // ~/.officecli/config.json, no refresh of other agents' skill files (UpdateChecker.cs).
   managedEnv: { OFFICECLI_SKIP_UPDATE: '1' },
   passEnv: ['LOCALAPPDATA', 'APPDATA', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME'],
   usualLocations: (platform, env) => {

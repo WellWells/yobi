@@ -12,11 +12,6 @@ function showsItself(file: string): boolean {
   return kind === 'image' || kind === 'video';
 }
 
-/**
- * Photos and videos draw themselves. Anything else is a chip with its name, and so is a turn from
- * before files were kept, or a picture whose file is gone since (`gone`): the name still says what
- * was sent.
- */
 export function splitTurnAttachments(
   attachments: readonly TurnAttachment[],
   gone: ReadonlySet<string>,
@@ -31,7 +26,6 @@ export function splitTurnAttachments(
   return { media, chips };
 }
 
-/** What was sent with a prompt, inside its bubble. */
 export const TurnAttachments: React.FC<{ attachments: readonly TurnAttachment[] }> = ({ attachments }) => {
   const t = useI18nStore((s) => s.t);
   const [gone, setGone] = useState<ReadonlySet<string>>(() => new Set());

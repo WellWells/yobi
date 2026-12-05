@@ -8,11 +8,6 @@ import { nameExcerpt } from '../shared/nameExcerpt';
 import type { MarkdownHeading } from '../shared/markdownTitle';
 import { stripConversationMarkers } from '../shared/conversationDoc';
 
-/**
- * Naming uses bounded content excerpts as well as headings: section labels alone often say
- * nothing about the subject. One request, with a fixed input budget even for long documents.
- */
-
 export const NAME_OUTLINE_MAX_CHARS = 400;
 export const NAME_HEADING_MAX_CHARS = 80;
 export const NAME_EXCERPT_MAX_CHARS = 2_000;
@@ -30,7 +25,6 @@ function outlineLength(headings: readonly MarkdownHeading[]): number {
   return headings.reduce((sum, heading) => sum + outlineLine(heading).length + 1, 0);
 }
 
-/** The headings as `#` lines within `maxChars`; when they do not all fit, the deepest level goes first. */
 export function nameOutline(headings: readonly MarkdownHeading[], maxChars = NAME_OUTLINE_MAX_CHARS): string {
   let kept = headings;
   for (let deepest = 5; deepest >= 1 && outlineLength(kept) > maxChars; deepest -= 1) {
@@ -77,7 +71,6 @@ const LEADING_LABEL = /^(?:file\s*name|filename|name|檔名|檔案名稱|文件�
 const EXTENSION = /\.(?:png|webp|pdf|zip|md|markdown|txt)$/i;
 const TRAILING_STOP = /[\s.。．!！?？]+$/u;
 
-/** The reply as a file name stem: its first line, without a label, quotes, an extension or a closing stop; '' when nothing usable is left. */
 export function cleanSuggestedName(reply: string): string {
   const line = cleanOneShotReply(reply).split('\n').map((entry) => entry.trim()).find(Boolean) ?? '';
   const unwrapped = cleanOneShotReply(line.replace(/^#+\s*/, '').replace(/[`*]/g, '').replace(LEADING_LABEL, ''));
@@ -86,7 +79,6 @@ export function cleanSuggestedName(reply: string): string {
 
 export type ExportNameOutcome = { name: string } | { error: string };
 
-/** null: cancelled (the panel closed), nothing to report. */
 export async function suggestExportName(
   material: NameMaterial,
   providerUrl: string,

@@ -9,7 +9,6 @@ import { getMainWindow, sendLog, sendToRenderer } from '../helpers';
 import { openEditorSession, type EditorSession } from '../externalEditor';
 import { editorChoiceFor, editorSettingsSnapshot, normalizeEditorChoice } from '../editorPresets';
 
-/** One composer, one draft in an editor: opening again drops the previous one. */
 let active: { id: string; session: EditorSession } | null = null;
 
 async function dropActive(): Promise<void> {
@@ -18,17 +17,13 @@ async function dropActive(): Promise<void> {
   await previous?.session.finish();
 }
 
-/** Closing the editor hands the draft back, so Yobi comes forward the way a terminal would. */
 function returnToComposer(): void {
   const win = getMainWindow();
   if (!win || win.isMinimized() || win.isFocused()) return;
-  // A window of a background app cannot become key on macOS until the app is active again.
-  // The user just closed the editor to come back, so this is the one place taking focus is asked for.
   if (process.platform === 'darwin') app.focus({ steal: true });
   win.focus();
 }
 
-/** `choice` is the editor; `command` (only for `custom`) is left as it is when absent. */
 export function applyEditorSettings(update: unknown): ExternalEditorSettings {
   const next = update && typeof update === 'object' ? update as { choice?: unknown; command?: unknown } : {};
   config.externalEditor = normalizeEditorChoice(next.choice);
@@ -42,7 +37,6 @@ export function registerComposerEditorHandlers(): void {
     if (typeof text !== 'string') return null;
     await dropActive();
     const id = randomUUID();
-    // Read at every press, so a change in Settings applies to the next Ctrl+G.
     const choice = editorChoiceFor(config.externalEditor, config.externalEditorCommand);
     if (config.externalEditor && config.externalEditor !== 'custom' && choice.kind === 'auto') {
       sendLog(`⚠️ External editor "${config.externalEditor}" not found — using the automatic choice`);
@@ -55,7 +49,6 @@ export function registerComposerEditorHandlers(): void {
         const payload: ComposerEditorEventPayload = { id, ...event };
         sendToRenderer(IPC.COMPOSER_EDITOR_EVENT, payload);
       }, { choice });
-      // A launch that failed on the spot has already reported, before this id reached the composer.
       if (!session.isOpen()) return null;
       active = { id, session };
       return id;
@@ -77,7 +70,6 @@ export function registerComposerEditorHandlers(): void {
 
   ipcMain.handle(IPC.COMPOSER_EDITOR_SETTINGS_SET, (_event, update: unknown): ExternalEditorSettings => applyEditorSettings(update));
 
-  // The draft may be private; it does not outlive the app in the temp folder.
   app.on('will-quit', () => {
     if (!active) return;
     rmSync(path.dirname(active.session.file), { recursive: true, force: true });

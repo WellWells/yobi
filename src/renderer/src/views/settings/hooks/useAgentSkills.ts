@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from 'react';
 import { skillsApi } from '../../../api/electronApi';
 import type { AgentSkillView } from '../../../../../shared/agentSkills';
 
-/** The installed Agent Skills, kept current by main's change broadcast (imports, edits, restores). */
 export function useAgentSkills() {
   const [skills, setSkills] = useState<AgentSkillView[] | null>(null);
 

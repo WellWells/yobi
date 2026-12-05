@@ -3,28 +3,20 @@ import { fenceUntrusted } from './promptFencing';
 
 export interface AgodaPromptRefs {
   hotel: string;
-  /** Agoda's overall score, scale and review count as the site states them; '' when unread. */
   score: string;
   scoreMax: string;
   total: string;
-  /** English lines describing what the sample is, from `agodaSamplingLines`. */
   sampling: string;
-  /** The reviews' JSON array. */
   reviews: string;
 }
 
-/** How many of each kind the sample holds and why each read stopped, for the model's caveats. */
 export interface AgodaSamplingFacts {
   newest: number;
   lowest: number;
-  /** Reviews read but left out to fit the model's input limit. */
   dropped: number;
-  /** Oldest and newest posting date among the kept reviews, YYYY-MM-DD; '' when none. */
   from: string;
   to: string;
-  /** Kept reviews per source site ("Agoda", "Booking.com"). */
   bySource: Record<string, number>;
-  /** A read that ended on an error, English, '' when every read finished. */
   incomplete: string;
 }
 

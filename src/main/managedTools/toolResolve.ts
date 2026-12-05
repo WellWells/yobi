@@ -11,15 +11,7 @@ import { toolSpec } from './specs';
 import { findOnSystemPath } from './systemPath';
 import { managedExecutable, readToolState, setActiveCopy, toolRoot } from './toolStore';
 
-/*
- * Which copy of a program Yobi runs, in order: the path the user chose, the one Yobi downloaded,
- * one already on this computer (PATH, then the program's usual install folder). A copy counts only
- * when it starts and reports at least the spec's minimum version.
- */
-
-/** The first start of a freshly downloaded build can wait on an antivirus scan. */
 export const SELF_TEST_TIMEOUT_MS = 120_000;
-/** A lookup is reused this long; the settings card and an explicit "look again" skip it. */
 const LOOKUP_REUSE_MS = 60_000;
 
 export interface ToolRunner {
@@ -38,7 +30,6 @@ function defaultRunner(): ToolRunner {
 
 let runner: ToolRunner = defaultRunner();
 
-/** Swaps the process and PATH dependencies for tests; `null` restores the real ones. */
 export function setToolRunner(partial: Partial<ToolRunner> | null): void {
   runner = partial ? { ...defaultRunner(), ...partial } : defaultRunner();
   versions.clear();
@@ -49,11 +40,6 @@ export function toolRunner(): ToolRunner {
   return runner;
 }
 
-/**
- * The environment a copy runs with: the shared whitelist, the spec's extra names, and for Yobi's
- * own copy the variables that keep its self-updater off. A copy installed some other way updates
- * itself as its owner set it up; Yobi never turns that off.
- */
 export function toolRunEnv(spec: ManagedToolSpec, source: ManagedToolSource, sourceEnv: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const extra: Record<string, string> = {};
   for (const name of spec.passEnv) {
@@ -64,7 +50,6 @@ export function toolRunEnv(spec: ManagedToolSpec, source: ManagedToolSource, sou
   return toolEnv({ ...extra, ...(source === 'managed' ? spec.managedEnv : {}) }, sourceEnv);
 }
 
-/** Starts `exe` with the spec's version arguments; its version, or throws saying why not. */
 export async function testCopy(spec: ManagedToolSpec, exe: string, source: ManagedToolSource): Promise<string> {
   let result: ToolResult;
   try {
@@ -88,13 +73,8 @@ interface VersionMemo {
   at: number;
 }
 
-/**
- * A copy that would not start is tried again after this long: its first start may have been held
- * up (an antivirus scan), and the lookup runs often enough that retrying every time would stall it.
- */
 const FAILED_COPY_RETRY_MS = 10 * 60_000;
 
-/** Versions of copies found on this computer, by path, until the file changes. */
 const versions = new Map<string, VersionMemo>();
 const lookups = new Map<ManagedToolId, { at: number; copy: ManagedToolCopy | undefined }>();
 
@@ -107,7 +87,6 @@ async function stampOf(file: string): Promise<string | null> {
   }
 }
 
-/** A copy's version once per file state; null when it does not start or is too old. */
 async function versionOf(spec: ManagedToolSpec, exe: string, source: ManagedToolSource): Promise<string | null> {
   const stamp = await stampOf(exe);
   if (!stamp) return null;
@@ -140,7 +119,6 @@ async function lookUp(spec: ManagedToolSpec): Promise<ManagedToolCopy | undefine
   const state = readToolState(spec.id);
   if (state.customPath) {
     const version = await versionOf(spec, state.customPath, 'custom');
-    // A chosen path that stopped working is not silently swapped for another copy.
     return version ? { source: 'custom', path: state.customPath, version } : undefined;
   }
   if (state.managedVersion) {
@@ -154,7 +132,6 @@ async function lookUp(spec: ManagedToolSpec): Promise<ManagedToolCopy | undefine
   return undefined;
 }
 
-/** The copy to run, looked up again after `LOOKUP_REUSE_MS` or when `fresh`. */
 export async function resolveTool(id: ManagedToolId, options: { fresh?: boolean } = {}): Promise<ManagedToolCopy | undefined> {
   const reused = lookups.get(id);
   if (!options.fresh && reused && Date.now() - reused.at < LOOKUP_REUSE_MS) return reused.copy;
@@ -164,7 +141,6 @@ export async function resolveTool(id: ManagedToolId, options: { fresh?: boolean 
   return copy;
 }
 
-/** Drops the reused lookup, after an install, a removal or a new custom path. */
 export function forgetLookup(id: ManagedToolId): void {
   lookups.delete(id);
 }

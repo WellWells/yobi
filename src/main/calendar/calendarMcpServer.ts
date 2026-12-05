@@ -1,7 +1,3 @@
-/**
- * In-process MCP server for the user's calendars (.ics subscriptions read only, CalDAV accounts
- * read and write), backed by `calendarService.ts`, which it takes as a parameter.
- */
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { createToolServer, type ToolServer } from '../mcp/inProcessServer';
 import { EVENTS_LIMIT_DEFAULT, EVENTS_LIMIT_MAX } from './calendarService';
@@ -85,7 +81,6 @@ function optionalBoolean(args: Record<string, unknown>, key: string): boolean | 
   throw new CalendarArgumentError(`${key} must be true or false`);
 }
 
-/** A count models write as 5 or "5"; anything else is the default. */
 function optionalCount(args: Record<string, unknown>, key: string): number | undefined {
   const raw = args[key];
   const value = typeof raw === 'string' ? (raw.trim() ? Number(raw) : undefined) : raw;

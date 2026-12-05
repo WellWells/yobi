@@ -1,8 +1,3 @@
-/**
- * What the PTT connector's tool descriptions cannot say on their own. Facts only: when to reach for
- * PTT is the model's call. Its tools need no contract table: all are read-only and say so in their
- * annotations. Paid for in the shared connector catalog budget, so kept short.
- */
 export const PTT_NOTES = [
   'PTT NOTES:',
   '- PTT (批踢踢) is a Taiwanese forum made of boards. Use these tools when the user is talking about PTT; they are not a web search.',

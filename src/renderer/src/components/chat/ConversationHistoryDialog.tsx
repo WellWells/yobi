@@ -38,10 +38,6 @@ const RESTORE_FAILURE_KEYS: Record<RestoreFailure, string> = {
   tooLarge: 'history.restoreTooLarge',
 };
 
-/**
- * ⋮ "Version history" of the open conversation: the versions kept before an edit in the App,
- * another app's change or a restore, each compared with the text as it is now.
- */
 export const ConversationHistoryDialog: React.FC<ConversationHistoryDialogProps> = ({
   open, onClose, filePath, content, conversation,
 }) => {
@@ -104,7 +100,6 @@ export const ConversationHistoryDialog: React.FC<ConversationHistoryDialogProps>
       showAppNotice({ level: 'error', message: t(RESTORE_FAILURE_KEYS[result.reason]) });
       return;
     }
-    // An undo of an earlier answer edit would now write over the restored text.
     if (useAnswerEditStore.getState().saved?.path === filePath) useAnswerEditStore.getState().setSaved(null);
     showSavedContent(filePath, result.content);
     showAppNotice({ level: 'success', message: t('history.restored') });

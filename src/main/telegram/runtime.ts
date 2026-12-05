@@ -74,39 +74,24 @@ export interface TelegramRuntimeDeps {
   getLlmDirect: () => BotLlmDirectConfig;
   getPairing: () => TelegramPairingState;
   savePairing: (next: TelegramPairingState) => void;
-  /** An id has just paired with a code: give it the default grants (saved with the pairing). */
   grantPairingDefaults?: (userId: number) => void;
   getChannels: () => TelegramChannel[];
   saveChannels: (next: TelegramChannel[]) => void;
   getDirectorySources: () => Promise<Omit<DirectorySources, 'channels' | 'pairedUserIds'>>;
   isAdminUser: (userId: number) => boolean;
-  /** Whether an account may type a built-in command in a chat (its grants). */
   canUseBuiltin?: (key: BotBuiltinCommandKey, userId: number, chatId: number) => Promise<boolean>;
-  /** Whether an account's pasted link may run the downloader in a chat (its download grant). */
   canUseDownloader?: (userId: number, chatId: number) => Promise<boolean>;
-  /** Whether the analysis buttons work for an account in a chat (its analyze grant, or the group's). */
   canAnalyze?: (userId: number, chatId: number) => Promise<boolean>;
-  /** Which sites' pasted links run their built-in (Settings › Recognize links). */
   linkSites?: () => LinkSiteFilter;
-  /** Whether someone may talk to the bot in a chat (paired, or a group's grant). */
   canChat?: (userId: number, chatId: number) => Promise<boolean>;
-  /** Whether an account may run a flow command limited to admins in a chat. */
   isFlowAdmin?: (userId: number, chatId: number) => Promise<boolean>;
-  /** Blocked by the owner. */
   isBlocked?: (userId: number) => boolean;
-  /** A group the owner has not allowed yet: the bot ignores everything in it. */
   isGroupPending?: (chatId: number) => boolean;
-  /** The bot was just added to a group (not a channel). */
   onGroupJoined?: (group: { id: string; title?: string }) => void;
-  /** `/groups`, and a joined group's card sent to the admins. Absent = groups are managed in settings only. */
   groupAdmin?: GroupAdminSource;
-  /** `/users`, pairing requests and their cards. Absent = accounts are managed in settings only. */
   accountAdmin?: AccountAdminDeps;
-  /** `/invite`: the settings page's pairing-code store. */
   invites?: Omit<InviteDeps, 'rememberIssuer'>;
-  /** An unpaired person addressed the bot in a chat. */
   onUse?: (user: PairingUserProfile, chatId: number) => void;
-  /** Per paired account, what its own private-chat "/" menu should add to the shared one. */
   getMenuAccess?: () => Promise<MenuAccountAccess[]>;
   onTaskRequest: (request: TelegramTaskRequest) => Promise<{ taskId: string }>;
   onStatusRequest: () => string;
@@ -134,7 +119,6 @@ export interface TelegramRuntimeDeps {
   ) => Promise<BotBuiltinRunResult | null>;
   hasPendingAgentAsk: (chatId: number, userId: number, sent?: BotMessageSent) => boolean;
   pendingAgentAskRunId: (chatId: number, userId: number) => string | null;
-  /** The question went out: its message, and whether its choices were numbered (buttons are not). */
   markAgentAskShown?: (chatId: number, userId: number, shown: AgentAskShown) => void;
   onDropAgentAsk: (chatId: number, userId: number) => void;
   onNewConversation: (chatId: number, userId: number) => Promise<boolean>;
@@ -163,7 +147,6 @@ export interface TelegramRuntimeDeps {
   getByokContextBudgetChars: () => number;
 }
 
-/** What Telegram answers when no retry helps: a token it does not know, or a second poller. */
 const REFUSED_KEYS: Readonly<Record<number, string>> = {
   401: 'telegram.runtime.tokenRejected',
   404: 'telegram.runtime.tokenRejected',
@@ -174,21 +157,16 @@ export class TelegramRuntime {
   private bot: Bot<TelegramContext> | null = null;
   private status: TelegramRuntimeStatus = 'idle';
   private botUsername = '';
-  /** What was said lately in each group: a request's context, and what `telegram_read` summarises. */
   private readonly groupChat = sharedGroupChatLog();
-  /** How often each person may start work; kept across restarts of the bot, so a restart is no reset. */
   private readonly pace = createBotRequestPace();
   private readsAllGroupMessages: boolean | undefined;
-  /** Groups whose approval card the admins already got this run. */
   private readonly offeredGroups = new Set<string>();
-  /** Who issued each pairing code sent from Telegram (`/invite`). */
   private readonly inviteIssuers = new InviteIssuers();
   private readonly pairingBridge: PairingBridge;
   private errorMessage = '';
   private currentToken = '';
   private currentAllowGroupCommands = false;
   private pollerActive = false;
-  /** The failure last logged: the same one is not logged again on every retry. */
   private loggedFailure = '';
   private readonly retry = new BotRetry({
     connect: () => this.sync(true).catch(() => undefined),
@@ -206,7 +184,6 @@ export class TelegramRuntime {
       onLog: (message) => this.deps.onLog(message),
       onAgentAskShown: (target, shown) => this.deps.markAgentAskShown?.(target.chatId, target.userId, shown),
       pendingAgentAskRunId: (chatId, userId) => this.deps.pendingAgentAskRunId(chatId, userId),
-      // The platform's WebP decoder, loaded on first use: it pulls in Electron.
       webpToJpeg: async (bytes, width, height, quality) => {
         const { webpAsJpeg } = await import('../line/lineImageCodec');
         return webpAsJpeg(bytes, width, height, quality);
@@ -225,7 +202,6 @@ export class TelegramRuntime {
           ...(user.lastName ? { lastName: user.lastName } : {}),
           pairedAt: new Date().toISOString(),
         }).catch(() => undefined);
-        // Its private "/" menu lists what its grants allow, the defaults it was just given too.
         void this.refreshBotCommands();
       },
       (userId) => this.deps.grantPairingDefaults?.(userId),
@@ -233,11 +209,6 @@ export class TelegramRuntime {
     this.emitRuntime();
   }
 
-  /**
-   * A manager let this person in without a code (`/users`, a request card, the settings page):
-   * paired with every effect a code pairing has, then told so in their private chat when the bot
-   * is running. Idempotent: an id already paired changes nothing and is not messaged again.
-   */
   pairWithoutCode(user: PairingUserProfile): 'paired' | 'alreadyPaired' | 'failed' {
     if (!Number.isSafeInteger(user.userId) || user.userId <= 0) return 'failed';
     if (!this.pairingBridge.pairWithoutCode(user)) return 'alreadyPaired';
@@ -250,7 +221,6 @@ export class TelegramRuntime {
     return 'paired';
   }
 
-  /** A code was used: when a manager issued it from Telegram, they get the new account's card. */
   private afterCodePairing(bot: Bot<TelegramContext>, code: string, userId: number): void {
     const issuerId = this.inviteIssuers.take(code);
     const deps = this.deps.accountAdmin;
@@ -295,7 +265,6 @@ export class TelegramRuntime {
     ));
   }
 
-  /** The bot's own video message `messageId` takes this MP4, caption and buttons (`editVideo.ts`). */
   async editProactiveVideo(chatId: number, messageId: number, filePath: string, caption?: string, authorizedPaths?: string[], extras?: BotSendExtras): Promise<void> {
     await this.retry.ready();
     await this.tracked(chatId, () => editProactiveVideo(this.msgCtx, chatId, messageId, filePath, caption, authorizedPaths, extras));
@@ -306,12 +275,6 @@ export class TelegramRuntime {
     await this.tracked(chatId, () => messaging.sendProactiveAlbum(this.msgCtx, chatId, filePaths, caption, authorizedPaths, replyTo));
   }
 
-  /**
-   * Deletes one message: true when it went. Telegram lets a bot delete what others send only in a
-   * private chat, or in a group where it may delete messages; anything else is refused, as is a
-   * message over 48 hours old.
-   */
-  /** The running bot as what making a sticker set needs, read now: a restarted bot is the new one. */
   stickerApi(): TelegramStickerApi {
     return stickerApiOf(this.bot?.api ?? null, this.botUsername, telegramOwnerId);
   }
@@ -330,10 +293,6 @@ export class TelegramRuntime {
     return this.tracked(target.chatId, () => messaging.sendDocumentReply(this.msgCtx, target, file, caption));
   }
 
-  /**
-   * A negative id is a group or channel, a positive one a user — the directory keeps them apart so
-   * "blocked" is never reported against a channel, nor "kicked" against a person.
-   */
   private async tracked<T>(chatId: number, send: () => Promise<T>): Promise<T> {
     const kind: BotContactKind = chatId < 0 ? 'chat' : 'user';
     return trackBotSend('telegram', kind, String(chatId), send);
@@ -343,14 +302,12 @@ export class TelegramRuntime {
     await this.sync(false);
   }
 
-  /** Connects again now with the same settings (the settings page's button). */
   async reconnect(): Promise<void> {
     this.currentToken = '';
     this.retry.stop();
     await this.sync(false);
   }
 
-  /** `automatic` = a retry on its own: the status stays "reconnecting" until it changes. */
   private sync(automatic: boolean): Promise<void> {
     return this.retry.track(this.lock.runExclusive(async () => {
       const enabled = this.deps.getEnabled();
@@ -384,7 +341,6 @@ export class TelegramRuntime {
             this.deps.onLog(`[telegram] failed to refresh localized commands: ${getErrorMessage(err)}`);
           }
         }
-        // A replacement that could not connect is no longer wanted: the running bot is the right one.
         if (this.status !== 'running') this.markRunning();
         return;
       }
@@ -405,7 +361,6 @@ export class TelegramRuntime {
     try {
       accounts = (await this.deps.getMenuAccess?.()) ?? [];
     } catch (err: unknown) {
-      // Fails closed: without the grants every chat gets the shared menu only.
       this.deps.onLog(`[telegram] could not read per-account command access: ${getErrorMessage(err)}`);
     }
     return {
@@ -446,10 +401,6 @@ export class TelegramRuntime {
     await this.tracked(target.chatId, () => messaging.sendTaskError(this.msgCtx, target, payload));
   }
 
-  /**
-   * The run's status message and its entry among the runs going (`botChat/activeRuns.ts`), so a
-   * message the same person sends meanwhile is told it is still working. `end` drops the entry.
-   */
   private startRunStatus(target: TelegramReplyTarget, input: string): { status: TelegramRunStatus; end: () => void } {
     const status = createTelegramRunStatus(this.msgCtx, target);
     const end = beginBotRun(botRunKey('telegram', String(target.chatId), String(target.userId)), {
@@ -462,23 +413,18 @@ export class TelegramRuntime {
   }
 
   private async deliverBuiltinResult(target: TelegramReplyTarget, result: BotBuiltinRunResult): Promise<void> {
-    // A picture reply sends no text: the buttons of the question the request dropped come off here.
     await messaging.clearStaleAskButtons(this.msgCtx, target);
     const answered = result.ok && !result.question && !result.verbatim;
-    // A Maps place's photos go first, in a message of their own; the answer follows.
     const replyTarget = await sendLeadPhotos(this, target, answered ? result.leadPhotos ?? [] : []);
     const sendText = async (): Promise<void> => {
       const shown = await messaging.sendBuiltinReply(this.msgCtx, replyTarget, result);
-      // A question the user never saw whole cannot be answered: no "1" may approve it.
       if (!shown) this.dropAgentAsk(target.chatId, target.userId);
     };
-    // A drawn picture or a made file is the reply itself, its words the caption (`sendAnswerToTelegram`).
     const files = answered ? result.files ?? [] : [];
     const documents = answered ? result.documents ?? [] : [];
     await sendAnswerToTelegram(this, replyTarget, result.text, files, this.deps.getStrings(), sendText, documents);
   }
 
-  /** The question stops waiting, and its buttons come off with it (best effort, not awaited). */
   private dropAgentAsk(chatId: number, userId: number): void {
     this.deps.onDropAgentAsk(chatId, userId);
     void clearRetiredButtons(this.bot?.api, retireAskButtons(chatId, userId), this.deps.getStrings());
@@ -496,7 +442,6 @@ export class TelegramRuntime {
     try {
       me = await connectWithin(candidate.api.getMe());
     } catch (err: unknown) {
-      // The boot call does not wait for this: without the line the log never says the bot is down.
       this.wentDown(err, 'could not start');
       throw err;
     }
@@ -546,11 +491,6 @@ export class TelegramRuntime {
     this.updateStatus('running');
   }
 
-  /**
-   * The bot could not connect, or its polling ended. Telegram refusing the token, or another
-   * program polling the same bot, stops it until the settings change or the user reconnects;
-   * anything else (no network, Telegram down) is tried again on its own.
-   */
   private wentDown(err: unknown, what: string): void {
     const s = this.deps.getStrings();
     const refusedKey = REFUSED_KEYS[Number((err as { error_code?: unknown } | null)?.error_code)];
@@ -566,11 +506,6 @@ export class TelegramRuntime {
     this.updateStatus(status);
   }
 
-  /**
-   * Fire-and-forget: my_chat_member only fires when the bot's own status changes, so a chat it was
-   * already sitting in can never re-announce itself. Asking Telegram about the ids we still hold is
-   * the only way back from a cleared config.
-   */
   private async backfillDirectory(bot: Bot<TelegramContext>, botId: number): Promise<void> {
     try {
       const extra = await this.deps.getDirectorySources();
@@ -603,10 +538,6 @@ export class TelegramRuntime {
     }
   }
 
-  /**
-   * A channel's direct-messages chat recorded before it could be told from a group leaves the
-   * group list and the recipients: nobody can approve it, and a plain send to it fails.
-   */
   private forgetChannelDirectMessages(chatId: number): void {
     const channels = this.deps.getChannels();
     if (channels.some((item) => item.chatId === chatId)) this.deps.saveChannels(forgetChannel(channels, chatId));
@@ -622,10 +553,6 @@ export class TelegramRuntime {
     };
   }
 
-  /**
-   * The bot was just added to a group still waiting for approval: each admin gets its card in
-   * their private chat, once per group per run (a re-sent join does not send it again).
-   */
   private async offerGroupCard(bot: Bot<TelegramContext>, group: { id: string; title?: string }): Promise<void> {
     const source = this.deps.groupAdmin;
     if (!source || this.offeredGroups.has(group.id) || !this.deps.isGroupPending?.(Number(group.id))) return;
@@ -674,7 +601,6 @@ export class TelegramRuntime {
           .catch((err: unknown) => {
             this.deps.onLog(`[telegram] could not record presence: ${getErrorMessage(err)}`);
           })
-          // After the group is on the list, so "Allow" on the card finds it.
           .then(() => (joinedGroup ? this.offerGroupCard(bot, group) : undefined));
       },
       onLog: this.deps.onLog,
@@ -685,7 +611,6 @@ export class TelegramRuntime {
       saveChannels: (next) => this.deps.saveChannels(next),
       onLog: this.deps.onLog,
     });
-    // One router per bot; the handlers register their own kinds of button on it.
     const callbacks = new TelegramCallbackRouter(this.deps.onLog);
     const intake = attachTelegramHandlers(bot, {
       groupChat: this.groupChat,
@@ -752,8 +677,6 @@ export class TelegramRuntime {
             },
           );
         } finally {
-          // Not awaited: the answer deletes the acknowledgement, so an edit still in flight
-          // can only fail quietly, and a hung edit must not hold the answer back.
           void status.close();
           end();
         }
@@ -792,8 +715,6 @@ export class TelegramRuntime {
       onFlowCommand: this.deps.onFlowCommand,
     });
 
-    // One update's handler failing leaves polling running (grammY moves on to the next update), so it
-    // is logged, not reported as the bot being down.
     bot.catch((err) => {
       if (this.bot !== bot) return;
       this.deps.onLog(`[telegram] middleware error: ${getErrorMessage(err)}`);
@@ -805,7 +726,6 @@ export class TelegramRuntime {
     this.mediaIntake?.dispose();
     this.mediaIntake = null;
     void this.groupChat.flush();
-    // A menu sent under the old token must not start a run on a bot that has been stopped or swapped.
     clearFlowButtons();
     clearAskButtons();
     clearMemoryUndoButtons();

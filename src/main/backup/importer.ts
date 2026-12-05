@@ -5,7 +5,13 @@ import { sendLog } from '../helpers';
 import { importConfigFromJson } from '../config';
 import type { Config } from '../config';
 import { saveFlowsToDisk } from '../flow/flowPersistence';
-import type { BackupCategoryId, BackupInspectItem, BackupInspectResult, FlowDefinition } from '../../shared/types';
+import type {
+  BackupCategoryId,
+  BackupInspectItem,
+  BackupInspectResult,
+  BackupStrandedCategory,
+  FlowDefinition,
+} from '../../shared/types';
 import { errorText } from '../../shared/errorText';
 import {
   CATEGORY_DEFS,
@@ -16,7 +22,7 @@ import {
 } from './manifest';
 import type { BackupManifest, CategoryDef } from './manifest';
 import { countCategoryItems } from './fsUtils';
-import { readIncomingFiles, replaceDirFiles } from './restoreDir';
+import { RestoreStrandedError, readIncomingFiles, replaceDirFiles } from './restoreDir';
 import { resetFlowVersionCache } from '../flow/flowVersions';
 import { notionSyncRoot } from '../notion/notionSyncStore';
 import { FOLDER_STATE_FILE } from '../conversationFolderPaths';
@@ -30,6 +36,8 @@ interface ApplyBackupDeps {
 
 interface ApplyBackupResult {
   restored: BackupCategoryId[];
+  failed: BackupCategoryId[];
+  stranded: BackupStrandedCategory[];
   importedConfig: Config | null;
 }
 
@@ -109,18 +117,12 @@ async function restoreFlows(zip: AdmZip, deps: ApplyBackupDeps): Promise<boolean
     return false;
   }
   if (!Array.isArray(parsed)) return false;
-  // Elements are not validated here: reloadFlows() migrates and normalizes them, as it does on start.
   await saveFlowsToDisk(parsed as FlowDefinition[]);
   await restoreFlowFolders(zip);
   await deps.reloadFlows();
   return true;
 }
 
-/**
- * The sidebar folders the backup's flows were sorted into. A backup without them (made before
- * flow folders) or with a file that does not parse leaves today's folders: ids of flows the backup
- * does not have are simply not listed.
- */
 async function restoreFlowFolders(zip: AdmZip): Promise<void> {
   const entry = zip.getEntry(FLOW_FOLDERS_FILE);
   if (!entry) return;
@@ -139,7 +141,6 @@ async function restoreFlowFolders(zip: AdmZip): Promise<void> {
 
 async function restoreDir(zip: AdmZip, def: CategoryDef): Promise<boolean> {
   const targetDir = await def.resolveSource();
-  // Decoded before anything is touched: a damaged entry fails the category with the data intact.
   const incoming = readIncomingFiles(zip, def, targetDir);
   if (incoming.length === 0) return false;
   await replaceDirFiles(targetDir, def, incoming);
@@ -153,14 +154,14 @@ export async function applyBackup(
 ): Promise<ApplyBackupResult> {
   const zip = new AdmZip(zipPath);
   const restored: BackupCategoryId[] = [];
+  const failed: BackupCategoryId[] = [];
+  const stranded: BackupStrandedCategory[] = [];
   let importedConfig: Config | null = null;
 
-  // The zip may have changed since it was inspected, and the request comes from the renderer:
-  // only categories the manifest still declares are restored.
   const manifest = readManifest(zip);
   if (typeof manifest === 'string') {
     sendLog(`⚠️ Backup restore refused: ${manifest}`);
-    return { restored, importedConfig };
+    return { restored, failed, stranded, importedConfig };
   }
   const declared = new Set(manifestCategories(manifest));
 
@@ -175,20 +176,17 @@ export async function applyBackup(
       } else if (id === 'flows') {
         if (await restoreFlows(zip, deps)) restored.push('flows');
       } else if (await restoreDir(zip, CATEGORY_DEFS[id])) {
-        // Pruning keeps the checkpoints of steps a version still has: read the restored versions.
         if (id === 'history') resetFlowVersionCache();
-        // Restored Notion documents no longer match what Yobi last knew of their pages: without a
-        // state, their next read shows every difference as a conflict to decide, never as a change
-        // of the user's to send (which would revert the page to the backup's text).
         if (id === 'outputs') await fs.rm(notionSyncRoot(), { recursive: true, force: true }).catch(() => undefined);
-        // An older backup may bring bot conversations back to the top level: file them at the next start.
         if (id === 'outputs') await fs.rm(path.join(getFlowDataDir(), FOLDER_STATE_FILE), { force: true }).catch(() => undefined);
         restored.push(id);
       }
     } catch (err: unknown) {
       sendLog(`⚠️ Backup restore failed for "${id}": ${errorText(err)}`);
+      failed.push(id);
+      if (err instanceof RestoreStrandedError) stranded.push({ category: id, folder: err.holding });
     }
   }
 
-  return { restored, importedConfig };
+  return { restored, failed, stranded, importedConfig };
 }

@@ -13,10 +13,6 @@ interface KeysViewProps {
   onDismiss: () => void;
 }
 
-/**
- * The proposed output names, each ticked by default: the new `{{name}}`, then which step and what
- * it replaces, and how many places in the flow read it (all of them follow on Apply).
- */
 export const AssistKeysView: React.FC<KeysViewProps> = ({ flowId, result, t, onDismiss }) => {
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set(result.rows.map((row) => row.stepId)));
   const toggle = (id: string): void => setPicked((before) => {

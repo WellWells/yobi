@@ -13,7 +13,6 @@ const FLOW_STEPS_SHOWN = 10;
 const FLOW_ISSUES_SHOWN = 4;
 const FLOW_RECIPIENTS_SHOWN = 8;
 
-/** Why a change switches an enabled flow off, as the question says it. */
 const PAUSED_TEXT: Record<AgentPendingFlowHold, string> = {
   sensitive: 'agent.flow.edit.detailPaused',
   issues: 'agent.flow.edit.detailPaused',
@@ -21,7 +20,6 @@ const PAUSED_TEXT: Record<AgentPendingFlowHold, string> = {
   ownerActs: 'agent.flow.approve.pausedOwnerActs',
 };
 
-/** A name or label the model wrote, as one plain line a person reads as what it says. */
 function plainLine(text: string, max: number): string {
   const line = withoutUnseen(text).replace(/^>+/, '').trim();
   return compactPreview(line, max);
@@ -58,11 +56,6 @@ function stepLines(flow: FlowDefinition, strings: Strings): string[] {
   return rest > 0 ? [...lines, t(strings, 'agent.flow.approve.moreSteps', { count: String(rest) })] : lines;
 }
 
-/**
- * The chat question that stands in for the save dialog on a bot admin's run. Top down: what is saved, when it runs, its steps, who it sends to,
- * what still needs filling in, and whether it switches on. Names and labels are the model's, so each
- * is one plain line (`withoutUnseen`). Every list is capped, so the question always fits one message.
- */
 export function flowApprovalText(req: FlowSaveRequest, strings: Strings): ShellApprovalText {
   const { pending } = req;
   const { flow } = pending;

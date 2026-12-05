@@ -49,7 +49,6 @@ export function isBlockedAddress(ip: string): boolean {
   return false;
 }
 
-/** The URL is, or resolves to, this computer or a local network: never requested. */
 export class BlockedAddressError extends Error {
   constructor(message: string) {
     super(message);

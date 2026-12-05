@@ -4,23 +4,12 @@ import { sendLog } from '../../helpers';
 import { buildHoldReason, describeSavedEdit, describeSavedFlow, oneTimeMomentPassed, ownerOnlyReason } from './agentFlowShared';
 import type { FlowHold, SavedFlowState } from './agentFlowShared';
 
-/**
- * Saves a flow a bot admin approved in the chat: the flow held on the run when the question was
- * asked, never one rebuilt after the answer. A new flow is switched on unless it was held off; a
- * change is written over the saved flow only if nothing else saved it since the change was made.
- *
- * Why it stays off is worked out again here, for the person answering now: a question asked by an
- * older build, before a check existed, must not switch on a flow that check would keep off.
- */
-
 export interface HeldFlowContext {
   saveFlow?: (flow: FlowDefinition) => Promise<FlowDefinition>;
   replaceFlow?: (flow: FlowDefinition) => Promise<FlowDefinition>;
   enableFlow?: (flowId: string) => Promise<FlowDefinition | null>;
   listFlows?: () => readonly FlowDefinition[];
-  /** Appended to on success: what a later "change it" in this conversation refers to. */
   recentFlows?: FlowRef[];
-  /** Who is answering, read again on this resume. */
   holdFlows?: FlowHold;
 }
 
@@ -29,10 +18,6 @@ export interface HeldFlowOutcome {
   status: 'ok' | 'error';
 }
 
-/**
- * The flow as an admin's answer saves it. One who is not the owner gets it marked to read the public
- * web only: a page step pointed at the router or a NAS would otherwise post it to them every run.
- */
 function asSavedBy(flow: FlowDefinition, ctx: HeldFlowContext): FlowDefinition {
   return ctx.holdFlows?.owner === true ? flow : { ...flow, publicWebOnly: true };
 }
@@ -41,11 +26,9 @@ async function commitBuild(pending: AgentPendingFlow, ctx: HeldFlowContext): Pro
   if (!ctx.saveFlow) return { observation: 'ERROR: This run cannot save flows. Tell the user to save it from the desktop.', status: 'error' };
   const off = pending.off ?? (ctx.holdFlows ? buildHoldReason(pending.flow, pending.issues, ctx.holdFlows) : undefined);
   let saved = await ctx.saveFlow(asSavedBy(pending.flow, ctx));
-  // The answer can come long after the question: a one-time moment that went by meanwhile stays off.
   const passed = !off && oneTimeMomentPassed(saved);
   let state: SavedFlowState = off ? { how: 'off', why: off } : { how: 'off', why: passed ? 'passed' : 'settings' };
   if (!off && !passed && ctx.enableFlow) {
-    // Read back rather than assumed: a flow missing a required setting stays off.
     const enabled = await ctx.enableFlow(saved.id);
     if (enabled?.enabled) {
       saved = enabled;
@@ -62,8 +45,6 @@ async function commitEdit(pending: AgentPendingFlow, ctx: HeldFlowContext): Prom
   if (!current || !ctx.replaceFlow) {
     return { observation: 'ERROR: That flow no longer exists, so the change was not saved. Tell the user — do not build a new one unasked.', status: 'error' };
   }
-  // The approval covered a change to the flow as it was then. Saved since (on the desktop, or by an
-  // earlier answer), writing this over it would silently throw that save away.
   if (pending.baseUpdatedAt && current.updatedAt !== pending.baseUpdatedAt) {
     return {
       observation: `ERROR: "${current.name}" was saved again after this change was made, so the change was not saved over it. Call "edit_flow" again to make the change on the flow as it is now.`,
@@ -87,7 +68,6 @@ export async function commitHeldFlow(pending: AgentPendingFlow, ctx: HeldFlowCon
   }
 }
 
-/** Whether a run file's `pendingFlow` is one this build can save; anything else is dropped unread. */
 export function isPendingFlow(value: unknown): value is AgentPendingFlow {
   if (!value || typeof value !== 'object') return false;
   const pending = value as Partial<AgentPendingFlow>;

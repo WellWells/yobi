@@ -3,7 +3,6 @@ import { isCitationLabel } from '../../../shared/citations';
 import { isHttpUrl } from '../../../shared/webUrl';
 import { isKbCitationUrl } from '../../../shared/knowledgeBase';
 
-/** The element a run of citations becomes; Markdown cannot write one itself, raw HTML never reaches the page. */
 export const CITATION_RUN_TAG = 'cite';
 export const CITATION_RUN_CLASS = 'md-cite-run';
 
@@ -15,7 +14,6 @@ function textOf(node: ElementContent): string {
   return node.children.map(textOf).join('');
 }
 
-/** The link itself when `node` is a citation (`[1]` pointing at a web page), else null. */
 function citationLink(node: RootContent | undefined): Element | null {
   if (node?.type !== 'element' || node.tagName !== 'a') return null;
   const href = node.properties.href;
@@ -26,7 +24,6 @@ function isBlank(node: RootContent): boolean {
   return node.type === 'text' && node.value.trim() === '';
 }
 
-/** Wraps each run of citation links — side by side, or apart by whitespace only — in one element. */
 function wrapRuns(parent: Parent): void {
   const out: RootContent[] = [];
   const children = parent.children as RootContent[];
@@ -63,7 +60,6 @@ function wrapRuns(parent: Parent): void {
   parent.children = out as typeof parent.children;
 }
 
-/** Chat answers only (`citationChips`): exports and every other surface keep plain links. */
 export function rehypeCitationChips() {
   return (tree: Root): void => wrapRuns(tree);
 }

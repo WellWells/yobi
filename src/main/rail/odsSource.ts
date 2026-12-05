@@ -1,8 +1,3 @@
-/**
- * TRA's own open-data timetables (ODS): one JSON file per service day, about 2 MB, listed on a page
- * that links each `YYYYMMDD.json` to an opaque download id. No key and no quota — this is why the
- * TRA timetable never spends TDX calls.
- */
 import { browserHeaders, railJson, railText } from './railHttp';
 import type { FetchFn } from './railHttp';
 import { clockMinutes, rollStops } from './railTime';
@@ -52,7 +47,6 @@ export function parseOdsTimetable(json: unknown): RailTrain[] {
   return (infos as OdsTrainInfo[]).map(parseTrain).filter((train): train is RailTrain => train !== null);
 }
 
-/** The download link the list page gives `YYYYMMDD.json` for this date, or null when it is not out yet. */
 export function findOdsFileLink(listHtml: string, date: string): string | null {
   const file = `${date.replaceAll('-', '')}.json`;
   const match = new RegExp(`<a[^>]+href="([^"]+)"[^>]*>\\s*${file}\\s*</a>`, 'u').exec(listHtml);
@@ -60,7 +54,6 @@ export function findOdsFileLink(listHtml: string, date: string): string | null {
   return new URL(match[1].replaceAll('&amp;', '&'), ODS_ORIGIN).toString();
 }
 
-/** The dates the list page offers, as `YYYY-MM-DD`. */
 export function listOdsDates(listHtml: string): string[] {
   return [...listHtml.matchAll(/>\s*(\d{4})(\d{2})(\d{2})\.json\s*</gu)].map((m) => `${m[1]}-${m[2]}-${m[3]}`);
 }

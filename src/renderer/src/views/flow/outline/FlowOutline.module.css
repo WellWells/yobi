@@ -1,5 +1,3 @@
-/* The flow's outline: the sidebar rows' vocabulary (flat, transparent, accent-dim when selected,
-   default-hover under the pointer), denser. */
 .list {
   outline: none;
 }
@@ -26,7 +24,6 @@
   background: var(--mantine-color-accent-dim);
 }
 
-/* A search hit's block, drawn so the hit shows where it sits; not a result itself. */
 .row[data-context='true'] {
   opacity: 0.55;
   cursor: default;
@@ -37,14 +34,11 @@
   outline-offset: -2px;
 }
 
-/* An end marker: low and faint, still a place to jump to. */
 .row[data-end='true'] {
   padding-top: 1px;
   padding-bottom: 1px;
 }
 
-/* A block's line: every row inside it draws its part over its whole height, so the line is
-   unbroken from under the block's chevron to the corner of its end. */
 .guide {
   position: absolute;
   top: 0;

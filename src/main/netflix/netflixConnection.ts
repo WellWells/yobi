@@ -1,8 +1,3 @@
-/**
- * Builds the live, in-process Netflix MCP connection: the title reader (a reading window of the
- * user's browser, on the profile folder the connector signed in to) behind an McpServer, linked to
- * an SDK Client over InMemoryTransport (no network, no port). Loaded lazily by the registry.
- */
 import { readNetflixWords, searchNetflix } from '../flow/skills/netflixVideo';
 import { cuesText, trackLabel, trackTag } from '../flow/skills/netflixParse';
 import { netflixSearchUrl } from '../../shared/linkSites/netflixLinks';

@@ -12,7 +12,7 @@ import type {
   BackupInspectResult,
 } from '../../../../../shared/types';
 import { Z_MODAL } from '../../../config/zLayers';
-import { backupImpactLabel } from './backupLabels';
+import { backupImpactLabel, backupRestoreFailure } from './backupLabels';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
 
 interface Props {
@@ -95,13 +95,15 @@ export const BackupImportModal: React.FC<Props> = ({ open, t, onClose, onImporte
     try {
       const ordered = BACKUP_CATEGORY_IDS.filter((id) => selected.has(id));
       const result = await backupApi.import(zipPath, ordered);
-      if (!result.ok) {
-        setError(t('settings.backup.import.failed'));
-        return;
+      if (result.restored.length > 0) {
+        try {
+          await onImported(result);
+        } catch {
+        }
       }
-      try {
-        await onImported(result);
-      } catch {
+      if (!result.ok) {
+        setError(backupRestoreFailure(t, result));
+        return;
       }
       onClose();
     } finally {
@@ -194,7 +196,12 @@ export const BackupImportModal: React.FC<Props> = ({ open, t, onClose, onImporte
               {t('settings.backup.import.submit')}
             </AppButton>
           </Group>
-          {error && <Text fz="xs" c="var(--error-text)">{error}</Text>}
+          {}
+          {error && (
+            <Text className="selectable" fz="xs" c="var(--error-text)" style={{ whiteSpace: 'pre-line', wordBreak: 'break-word' }}>
+              {error}
+            </Text>
+          )}
         </Stack>
       )}
     </AppModal>

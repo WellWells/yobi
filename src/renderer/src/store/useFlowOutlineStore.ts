@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { parseOutlineWidth } from '../views/flow/outline/outlineWidth';
+import type { FindStop, FindTarget } from '../views/flow/flowFind';
 
-/** Where "show the outline" is kept: a view preference of this window, like the sidebar's fold. */
 export const OUTLINE_OPEN_KEY = 'flow.outline.open';
 export const OUTLINE_WIDTH_KEY = 'flow.outline.width';
 
@@ -21,26 +21,34 @@ function readOpen(): boolean {
   }
 }
 
+export interface FindRequest {
+  flowId: string;
+  target: FindTarget;
+  query: string;
+  stops?: number;
+}
+
+export interface FindAt extends FindStop {
+  of?: number;
+}
+
+export interface FlowFindState {
+  flowId: string;
+  query: string;
+  at: FindAt | null;
+}
+
 interface FlowOutlineState {
-  /** Beside the editor when it is wide enough. */
   open: boolean;
-  /** Preferred width, retained when a smaller editor temporarily constrains the pane. */
   width: number;
-  /** The drawer, when the editor is too narrow to have it beside. */
   drawerOpen: boolean;
-  /** The step being worked on, per flow; only in memory, never in the flow. */
   selected: Record<string, string | undefined>;
-  /** Loops and conditions folded in the outline (not in the editor), per flow. */
   folded: Record<string, readonly string[] | undefined>;
-  /** Loops and conditions folded in the editor (their steps hidden under the card), per flow. */
   editorFolded: Record<string, readonly string[] | undefined>;
-  /**
-   * Skip-only conditions the user opened, per flow (`guardBlocks`): the rest read as one row in the
-   * editor and the outline. Shared by both, so opening one shows its steps in both places.
-   */
   openGuards: Record<string, readonly string[] | undefined>;
-  /** Bumped to ask the outline's search box for focus (Ctrl+F). */
   focusSearch: number;
+  find: FindRequest | null;
+  search: FlowFindState | null;
   setOpen: (open: boolean) => void;
   setWidth: (width: number) => void;
   setDrawerOpen: (open: boolean) => void;
@@ -48,13 +56,15 @@ interface FlowOutlineState {
   toggleFold: (flowId: string, stepId: string) => void;
   unfold: (flowId: string, stepIds: readonly string[]) => void;
   toggleEditorFold: (flowId: string, stepId: string) => void;
-  /** Opens the editor's folded blocks around a step a jump lands on. */
   unfoldEditor: (flowId: string, stepIds: readonly string[]) => void;
   toggleGuard: (flowId: string, stepId: string) => void;
-  /** Opens the guards among `stepIds` (a jump to a step inside one). */
   openGuardsOf: (flowId: string, stepIds: readonly string[]) => void;
   requestSearchFocus: () => void;
-  /** Drops ids no longer in the flow (discard, version restore, an AI edit, a delete). */
+  requestFind: (request: FindRequest) => void;
+  clearFind: () => void;
+  setSearchQuery: (flowId: string, query: string) => void;
+  setSearchAt: (flowId: string, at: FindAt | null) => void;
+  keepSearchOf: (flowId: string) => void;
   prune: (flowId: string, stepIds: ReadonlySet<string>) => void;
 }
 
@@ -67,13 +77,15 @@ export const useFlowOutlineStore = create<FlowOutlineState>((set) => ({
   editorFolded: {},
   openGuards: {},
   focusSearch: 0,
+  find: null,
+  search: null,
   setOpen: (open) => {
-    try { globalThis.localStorage?.setItem(OUTLINE_OPEN_KEY, String(open)); } catch { /* not kept */ }
+    try { globalThis.localStorage?.setItem(OUTLINE_OPEN_KEY, String(open)); } catch { }
     set({ open });
   },
   setWidth: (value) => {
     const width = parseOutlineWidth(String(value));
-    try { globalThis.localStorage?.setItem(OUTLINE_WIDTH_KEY, String(width)); } catch { /* not kept */ }
+    try { globalThis.localStorage?.setItem(OUTLINE_WIDTH_KEY, String(width)); } catch { }
     set({ width });
   },
   setDrawerOpen: (drawerOpen) => set({ drawerOpen }),
@@ -97,6 +109,18 @@ export const useFlowOutlineStore = create<FlowOutlineState>((set) => ({
     return added.length === 0 ? state : { openGuards: { ...state.openGuards, [flowId]: [...current, ...added] } };
   }),
   requestSearchFocus: () => set((state) => ({ focusSearch: state.focusSearch + 1 })),
+  requestFind: (request) => set({
+    find: { ...request },
+    search: { flowId: request.flowId, query: request.query, at: { target: request.target, nth: 0, of: request.stops } },
+  }),
+  clearFind: () => set((state) => (state.find ? { find: null } : state)),
+  setSearchQuery: (flowId, query) => set((state) => (
+    state.search?.flowId === flowId && state.search.query === query && !state.search.at ? state : { search: { flowId, query, at: null } }
+  )),
+  setSearchAt: (flowId, at) => set((state) => (
+    state.search?.flowId === flowId ? { search: { ...state.search, at } } : state
+  )),
+  keepSearchOf: (flowId) => set((state) => (state.search && state.search.flowId !== flowId ? { search: null } : state)),
   prune: (flowId, stepIds) => set((state) => {
     const selected = state.selected[flowId];
     const keepSelection = !selected || stepIds.has(selected);
@@ -122,7 +146,6 @@ function toggled(map: FoldMap, flowId: string, stepId: string): FoldMap {
   return { ...map, [flowId]: next };
 }
 
-/** The same map when none of `stepIds` is folded, so a no-op does not redraw anything. */
 function without(map: FoldMap, flowId: string, stepIds: readonly string[]): FoldMap {
   const current = map[flowId] ?? [];
   if (!stepIds.some((id) => current.includes(id))) return map;

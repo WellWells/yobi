@@ -11,8 +11,6 @@ interface Props {
   t: (key: string) => string;
 }
 
-// The connector relays to an add-on that runs inside Thunderbird, so nothing connects until that
-// add-on is installed. The card shows these steps whenever the connector is on but not connected.
 export const ThunderbirdSetup: React.FC<Props> = ({ t }) => (
   <List type="ordered" size="sm" spacing={8} c="dimmed">
     <List.Item>

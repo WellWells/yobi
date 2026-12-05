@@ -1,21 +1,12 @@
-/**
- * Session orchestration for LINE access: locate → preflight → extract key → open reader.
- *
- * The key is kept between launches in the encrypted data-key store, because scanning it out of
- * LINE's memory is slow. It is never logged and never reaches config.json or a backup archive.
- * Loads the native driver, so it is imported lazily; the tool surface works against
- * LineServiceLike.
- */
 import { join } from 'node:path';
-import { openEncryptedQueryable, preflightDbAccess, probeKey, type EncryptedHandle } from './cipherDb';
-import { LineError } from './errors';
-import { extractLineKey } from './keyExtractor';
-import { forgetStoredLineKey, loadStoredLineKey, rememberLineKey } from './lineKeyStore';
+import type { EncryptedHandle } from './cipherDb';
+import { LineError, isLineError } from './errors';
+import { PcBacking, type LineBacking, type OpenedDb } from './lineBacking';
 import { inspectStorage, locateLinePaths, type InspectResult, type LocateResult } from './locator';
 import { LineReader } from './reader';
-import { extractAccessTokens } from './tokenExtractor';
 import { checkSendInput, sendText, type SendDeps } from './lineSend';
-import { prepareFiles } from './lineSendFilePrep';
+import { sourceKeyPicker, withStoredKeyColumns } from './lineSendNative';
+import { prepareFiles, prepareVoiceFiles } from './lineSendFilePrep';
 import { sendFiles, type SendFilesPlan } from './lineSendFiles';
 import { checkReplyId } from './lineSendReply';
 import { trackLineSend } from './sentMessages';
@@ -23,6 +14,8 @@ import type { SendPlan } from './lineSendText';
 import { nativeAction, nativeDownloadFile, nativeSend, nativeSendFile, nativeSendKeys, nativeSquareFetch, nativeTimeline } from './nativeLineCore';
 import { runTimeline, timelineChat, type TimelineCall, type TimelineReply } from './lineTimeline';
 import type { TimelineHost } from './lineTimelineRun';
+import { pollChat, type PollHost } from './linePolls';
+import { nativePoll } from './nativeAccountCalls';
 import type { NativeClientEnv } from './nativeContract';
 import { reactToMessage, unsendMessage, type ActionPlan, type ReactOptions, type UnsendOptions } from './lineAction';
 import { runDownload } from './lineDownload';
@@ -30,173 +23,154 @@ import { downloadChatMessage, type MessageDownloadRequest } from './lineMessageD
 import type { DownloadQuery, DownloadResult, PreviewQuery, PreviewResult } from './lineMediaRows';
 import { runPreview } from './linePreview';
 import { connectSquare, type SquareCaller } from './lineSquareServer';
-import { lineRunning } from './lineProcess';
-import { buildStatus, statDbFiles, stoppedNote, type LineStatusReport } from './lineStatus';
+import { adaptMessage } from './nativeMessageAdapt';
+import type { LineStatusReport } from './lineStatus';
 
 export interface SendRequest {
   to: string;
   text: string;
   dryRun: boolean;
   allowDuplicate?: boolean;
-  /** A stored message id of the same chat to reply to. */
   replyTo?: string;
-  /** People to tag in a group: a member id, an exact name, or <word>=<id>. */
   mention?: readonly string[];
   mentionAll?: boolean;
-  /** Receives the notes line-cli prints on stderr (`note: …` / `warning: …`). */
   notify?: (note: string) => void;
-  /** Where the access-token candidates come from; absent = a fresh scan of LINE's memory. */
   tokens?: () => Promise<string[]>;
 }
 
-/** line-cli's send --file: files on this computer, each its own message, after the text when given. */
 export interface SendFilesRequest {
   to: string;
-  /** Paths of the files to send, in order (at most 50). */
   files: readonly string[];
-  /** Sent as a message before the files ('' or absent: none). */
   text?: string;
-  /** Send photos and videos as files. */
   asFile?: boolean;
+  asVoice?: boolean;
   dryRun: boolean;
   allowDuplicate?: boolean;
-  /** A stored message id of the same chat; the first message sent quotes it. */
   replyTo?: string;
-  /** The photos among the files go as one album (two or more). */
   album?: boolean;
   notify?: (note: string) => void;
-  /** Where the access-token candidates come from; absent = a fresh scan of LINE's memory. */
   tokens?: () => Promise<string[]>;
 }
 
 export interface LineServiceLike {
   locate(): Promise<LocateResult>;
   inspect(): Promise<InspectResult>;
-  /** `scan: false` = the key kept from an earlier run only: an error rather than a scan of LINE's memory. */
   getReader(options?: { scan?: boolean }): Promise<LineReader>;
   send(req: SendRequest): Promise<SendPlan>;
-  /** Sends files (absent = this service cannot). */
   sendFiles?(req: SendFilesRequest): Promise<SendFilesPlan>;
-  /** Reacts to a stored message (absent = this service cannot). */
   react?(req: ReactOptions): Promise<ActionPlan>;
-  /** Takes back the user's own message (absent = this service cannot). */
   unsend?(req: UnsendOptions): Promise<ActionPlan>;
   download(q: DownloadQuery): Promise<DownloadResult[]>;
   preview(q: PreviewQuery): Promise<PreviewResult[]>;
-  /** LINE's server for reading open chats and threads (tokens from LINE's memory); absent = never online. */
   connectSquare?(): Promise<SquareCaller>;
-  /** Status: a cached key only, never a memory scan or LINE's server. */
+  readonly nativeLogin?: boolean;
+  fetchOpenChat?(chatId: string): Promise<string[]>;
   status(): Promise<LineStatusReport>;
-  /** "note: LINE is not running; data is as of …" when LINE is known to be stopped, else none (absent = none). */
   stoppedNotes?(): Promise<string[]>;
-  /** A group's notes and albums on LINE's server: the ops and what the tools keep (absent = this service cannot). */
   timelineHost?(): TimelineHost;
+  pollHost?(): PollHost;
+  beginCall?(): void;
+  endCall?(): void;
 }
 
-/** How long one LINE-running answer is reused: listing processes costs a PowerShell start. */
-const RUNNING_TTL_MS = 10_000;
-
-async function sendStoreDir(): Promise<string> {
-  const { app } = await import('electron');
-  return join(app.getPath('userData'), 'line');
-}
-
-// Downloads/Yobi and its cleanup ledger, the same as every other download (loaded lazily: Electron).
 async function downloadsFolder(): Promise<{ dir: string; record: (files: string[]) => Promise<void> }> {
   const { recordDownloads, yobiDownloadsDir } = await import('../downloadsCache');
   return { dir: yobiDownloadsDir(), record: (files) => recordDownloads(files) };
 }
 
 export class LineService implements LineServiceLike {
-  private cachedKey: string | null = null;
-  private handle: EncryptedHandle | null = null;
+  private opened: OpenedDb | null = null;
   private reader: LineReader | null = null;
-  private dbPath: string | null = null;
-  private dataDir: string | null = null;
+  private opening: Promise<LineReader> | null = null;
+  private users = 0;
+
+  readonly connectSquare: () => Promise<SquareCaller>;
+
+  constructor(private readonly backing: LineBacking = new PcBacking()) {
+    this.connectSquare = () => connectSquare({
+      tokens: () => this.backing.tokens(), clientEnv: this.clientEnv(), fetch: nativeSquareFetch, source: this.backing.coreSource(),
+    });
+  }
+
+  get nativeLogin(): boolean {
+    return this.backing.kind === 'native';
+  }
+
+  async fetchOpenChat(chatId: string): Promise<string[]> {
+    if (!this.backing.fetchOpenChat) return [];
+    if (this.users > 1) return [openChatNotRead('another tool call is reading this account\'s history')];
+    this.release();
+    try {
+      return await this.backing.fetchOpenChat(chatId);
+    } catch (err) {
+      const why = isLineError(err) ? `${err.code}: ${err.message}` : err instanceof Error ? err.message : String(err);
+      return [openChatNotRead(adaptMessage(why))];
+    }
+  }
 
   async locate(): Promise<LocateResult> {
+    await this.storageAllowed();
     return locateLinePaths();
   }
 
   async inspect(): Promise<InspectResult> {
+    await this.storageAllowed();
     const loc = await locateLinePaths();
     if (!loc.dataDir) throw new LineError('DB_NOT_FOUND', 'LINE data directory not found on this machine.');
     return inspectStorage(loc.dataDir);
   }
 
+  private async storageAllowed(): Promise<void> {
+    if (this.backing instanceof PcBacking) await this.backing.allowed();
+  }
+
   async getReader(options: { scan?: boolean } = {}): Promise<LineReader> {
     if (this.reader) return this.reader;
-    const mainEdb = await this.locateDb();
-    if (options.scan === false && !this.cachedKey) {
-      const reader = this.openCached(mainEdb);
-      if (!reader) throw new LineError('NO_KEY_DECRYPTED', 'No key kept from an earlier run opens the LINE database.');
-      return reader;
-    }
-    return this.open(mainEdb, this.cachedKey ?? (await this.resolveKey(mainEdb)));
+    if (this.backing.kind !== 'native') return this.openReader(options);
+    this.opening ??= this.openReader(options).finally(() => {
+      this.opening = null;
+    });
+    return this.opening;
   }
 
-  async status(): Promise<LineStatusReport> {
-    const mainEdb = await this.locateDb();
-    const files = statDbFiles(mainEdb);
-    const running = await this.running();
-    const reader = this.reader ?? this.openCached(mainEdb);
-    return buildStatus({ dbPath: mainEdb, files, running, span: reader ? reader.status() : null });
-  }
-
-  async stoppedNotes(): Promise<string[]> {
-    return stoppedNote(await this.running(), () => (this.dbPath ? statDbFiles(this.dbPath) : null));
-  }
-
-  private runningAt = 0;
-  private runningValue: boolean | null = null;
-
-  private async running(): Promise<boolean | null> {
-    if (Date.now() - this.runningAt < RUNNING_TTL_MS) return this.runningValue;
-    this.runningValue = await lineRunning();
-    this.runningAt = Date.now();
-    return this.runningValue;
-  }
-
-  // The main database, checked readable; Windows only (reading needs the key from LINE's memory).
-  private async locateDb(): Promise<string> {
-    const loc = await locateLinePaths();
-    if (!loc.keyExtractionSupported) {
-      throw new LineError('UNSUPPORTED_PLATFORM', 'Reading LINE messages is only available on Windows.');
-    }
-    if (!loc.mainEdb) throw new LineError('DB_NOT_FOUND', 'LINE message database (.edb) not found.');
-    preflightDbAccess(loc.mainEdb);
-    this.dbPath = loc.mainEdb;
-    this.dataDir = loc.dataDir;
-    return loc.mainEdb;
-  }
-
-  // A reader on the key kept from an earlier run, or null when none decrypts: never scans memory.
-  private openCached(mainEdb: string): LineReader | null {
-    const stored = loadStoredLineKey();
-    if (!stored || !probeKey(mainEdb, stored)) return null;
-    return this.open(mainEdb, stored);
-  }
-
-  private open(mainEdb: string, key: string): LineReader {
-    this.cachedKey = key;
-    const handle = openEncryptedQueryable(mainEdb, key);
-    this.handle = handle;
-    // A broken handle (LINE re-keyed or replaced the DB) is dropped with the key, so the next
-    // request re-probes the stored key and rescans only if it no longer decrypts. A reader kept
-    // from an earlier handle must not tear down the one that replaced it.
-    this.reader = new LineReader(handle.queryable, () => {
-      if (this.handle === handle) this.reset();
+  private async openReader(options: { scan?: boolean }): Promise<LineReader> {
+    const opened = await this.backing.open({ scan: options.scan !== false });
+    this.opened = opened;
+    this.reader = new LineReader(opened.handle.queryable, () => {
+      if (this.opened !== opened) return;
+      this.release();
+      this.backing.forget();
     });
     return this.reader;
   }
 
-  /**
-   * Sends a text message as the user (or, with dryRun, returns the plan without sending). Builds the
-   * live dependencies — the access-token scan, the POST, the send-log folder, the client env, and a
-   * fresh reader per verify poll (so a newly stored row is visible) — and runs sendText. A bad
-   * reply_to or text fails before the LINE database is opened. The send log never
-   * records the body; the token is only in the request headers, never logged.
-   */
+  async status(): Promise<LineStatusReport> {
+    return this.backing.status(() => this.cachedReader());
+  }
+
+  private async cachedReader(): Promise<LineReader | null> {
+    try {
+      return await this.getReader({ scan: false });
+    } catch (err) {
+      if (isLineError(err) && err.code === 'NO_KEY_DECRYPTED') return null;
+      throw err;
+    }
+  }
+
+  async stoppedNotes(): Promise<string[]> {
+    return this.backing.stoppedNotes();
+  }
+
+  beginCall(): void {
+    this.users += 1;
+  }
+
+  endCall(): void {
+    if (this.backing.kind !== 'native') return;
+    this.users = Math.max(0, this.users - 1);
+    if (this.users === 0) this.release();
+  }
+
   async send(req: SendRequest): Promise<SendPlan> {
     checkSendInput(req.text, req.replyTo);
     const reader = await this.getReader();
@@ -210,7 +184,6 @@ export class LineService implements LineServiceLike {
     }
   }
 
-  /** Reacts to a stored message, or removes the user's reaction. */
   async react(req: ReactOptions): Promise<ActionPlan> {
     const reader = await this.getReader();
     const { deps, close } = await this.sendDeps();
@@ -221,7 +194,6 @@ export class LineService implements LineServiceLike {
     }
   }
 
-  /** Takes back one of the user's own messages. */
   async unsend(req: UnsendOptions): Promise<ActionPlan> {
     const reader = await this.getReader();
     const { deps, close } = await this.sendDeps();
@@ -232,21 +204,17 @@ export class LineService implements LineServiceLike {
     }
   }
 
-  // Where the native core reads LINE's client version and locale.
   private clientEnv(): NativeClientEnv {
-    return this.dataDir ? { dataDir: this.dataDir } : {};
+    const dataDir = this.opened?.dataDir;
+    return dataDir ? { dataDir } : {};
   }
 
-  /**
-   * Sends files, photos and videos as the user, each its own message, after the text when there is
-   * one (line-cli's send --file). A bad reply_to, text or file fails before the LINE database is
-   * opened; previews are made with Electron's nativeImage.
-   */
   async sendFiles(req: SendFilesRequest): Promise<SendFilesPlan> {
     if (req.text) checkSendInput(req.text, req.replyTo);
     else if (req.replyTo !== undefined) checkReplyId(req.replyTo);
-    const { electronImageCodec } = await import('./lineImageCodec');
-    const files = await prepareFiles(req.files, req.asFile === true, req.allowDuplicate === true, electronImageCodec, req.notify);
+    const files = req.asVoice === true
+      ? await prepareVoiceFiles(req.files, req.allowDuplicate === true)
+      : await prepareFiles(req.files, req.asFile === true, req.allowDuplicate === true, (await import('./lineImageCodec')).electronImageCodec, req.notify);
     const reader = await this.getReader();
     const { deps, close } = await this.sendDeps(req.tokens);
     try {
@@ -258,61 +226,55 @@ export class LineService implements LineServiceLike {
     }
   }
 
-  // The live dependencies of a send: the access-token scan, the POST, the send-log folder, the
-  // client env, and a fresh reader per verify poll (so a newly stored row is visible), whose
-  // handles `close` releases.
   private async sendDeps(tokens?: () => Promise<string[]>): Promise<{ deps: SendDeps; close: () => void }> {
-    const dbPath = this.dbPath;
-    const key = this.cachedKey;
-    if (!dbPath || !key) throw new LineError('DB_UNREADABLE', 'the LINE database is not open');
-    const storeDir = await sendStoreDir();
+    const opened = this.opened;
+    if (!opened) throw new LineError('DB_UNREADABLE', 'the LINE database is not open');
+    const storeDir = await this.backing.sendStoreDir();
     const verifyHandles: EncryptedHandle[] = [];
+    const native = this.backing.kind === 'native';
     const deps: SendDeps = {
-      tokens: tokens ?? (() => extractAccessTokens()),
-      nativeKeys: nativeSendKeys,
+      tokens: tokens ?? (() => this.backing.tokens()),
+      nativeKeys: native ? sourceKeyPicker : withStoredKeyColumns(nativeSendKeys),
       nativeDryRun: nativeSend,
       nativeSend,
       nativeSendFile,
       now: () => Date.now(),
       storeDir,
       clientEnv: () => this.clientEnv(),
-      verifyReader: () => {
-        const handle = openEncryptedQueryable(dbPath, key);
-        verifyHandles.push(handle);
-        return new LineReader(handle.queryable);
-      },
+      coreSource: () => this.backing.coreSource(),
+      ...(native ? {} : {
+        verifyReader: () => {
+          const handle = opened.reopen();
+          verifyHandles.push(handle);
+          return new LineReader(handle.queryable);
+        },
+      }),
     };
     return { deps, close: () => verifyHandles.forEach((handle) => handle.close()) };
   }
 
-  /**
-   * A new read-only handle on the database, for a reader that must see what LINE wrote since the
-   * shared handle opened (the same as a send's verify reads). The caller closes it.
-   */
   async openFresh(options: { scan?: boolean } = {}): Promise<{ reader: LineReader; close: () => void }> {
+    if (this.backing.kind === 'native') {
+      const lend = await this.backing.open({ scan: options.scan !== false });
+      return { reader: new LineReader(lend.handle.queryable), close: () => giveBack(lend) };
+    }
     await this.getReader(options);
-    const dbPath = this.dbPath;
-    const key = this.cachedKey;
-    if (!dbPath || !key) throw new LineError('DB_UNREADABLE', 'the LINE database is not open');
-    const handle = openEncryptedQueryable(dbPath, key);
+    const opened = this.opened;
+    if (!opened) throw new LineError('DB_UNREADABLE', 'the LINE database is not open');
+    const handle = opened.reopen();
     return { reader: new LineReader(handle.queryable), close: () => handle.close() };
   }
 
-  /**
-   * One op on a group's notes or albums (one page, one item or one write). The user's id and the
-   * channel tokens come from a fresh handle each call: LINE PC renews the tokens while it runs.
-   */
   async timeline(call: TimelineCall): Promise<TimelineReply> {
     const reader = await this.getReader();
-    return runTimeline(reader, call, { nativeTimeline, clientEnv: () => this.clientEnv(), fresh: () => this.openFresh() });
+    return runTimeline(reader, call, { nativeTimeline, clientEnv: () => this.clientEnv(), fresh: () => this.openFresh(), coreSource: () => this.backing.coreSource() });
   }
 
-  /** What the notes and albums tools run on: one op at a time, the send log, Downloads/Yobi, the clock. */
   timelineHost(): TimelineHost {
     return {
       run: (call) => this.timeline(call),
       chat: async (arg, write, tool) => timelineChat(await this.getReader(), arg, write, tool),
-      storeDir: () => sendStoreDir(),
+      storeDir: () => this.backing.sendStoreDir(),
       downloads: () => downloadsFolder(),
       exePath: process.execPath,
       now: () => Date.now(),
@@ -320,25 +282,38 @@ export class LineService implements LineServiceLike {
     };
   }
 
-  /** The database file once located (the files whose write times say LINE stored something). */
+  pollHost(): PollHost {
+    return {
+      chat: async (arg, write, tool) => pollChat(await this.getReader(), arg, write, tool),
+      names: async () => Object.fromEntries((await this.getReader()).access().contacts()),
+      credentials: async () => {
+        const { reader, close } = await this.openFresh();
+        let ownMid: string;
+        try {
+          ownMid = reader.myMid();
+        } finally {
+          close();
+        }
+        return { ownMid, tokens: await this.backing.tokens() };
+      },
+      source: () => this.backing.coreSource(),
+      clientEnv: () => this.clientEnv(),
+      poll: nativePoll,
+      storeDir: () => this.backing.sendStoreDir(),
+      now: () => Date.now(),
+      pause: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    };
+  }
+
   databasePath(): string | null {
-    return this.dbPath;
+    return this.opened?.dbPath ?? this.backing.databasePath();
   }
 
-  /** Called on the first read that needs LINE's server, after getReader located the data directory. */
-  async connectSquare(): Promise<SquareCaller> {
-    return connectSquare({ tokens: () => extractAccessTokens(), clientEnv: this.clientEnv(), fetch: nativeSquareFetch });
-  }
-
-  /**
-   * line_download: obs fetch + E2EE file decryption into Downloads/Yobi. The token scan runs only
-   * when some row is fetched; the token never leaves the request header.
-   */
   async download(q: DownloadQuery): Promise<DownloadResult[]> {
     const reader = await this.getReader();
     const folder = await downloadsFolder();
     return runDownload(reader.mediaSource(), q, {
-      tokens: () => extractAccessTokens(),
+      tokens: () => this.backing.tokens(),
       nativeDownloadFile,
       clientEnv: () => this.clientEnv(),
       now: () => Date.now(),
@@ -346,13 +321,10 @@ export class LineService implements LineServiceLike {
       dir: folder.dir,
       record: folder.record,
       exePath: process.execPath,
+      coreSource: () => this.backing.coreSource(),
     });
   }
 
-  /**
-   * One message's picture or file for a bot request, read on a fresh handle (it was just stored):
-   * only from the chat named, into the caller's folder and name, with the caller's tokens.
-   */
   async downloadMessage(req: MessageDownloadRequest): Promise<DownloadResult> {
     const { reader, close } = await this.openFresh();
     try {
@@ -362,36 +334,46 @@ export class LineService implements LineServiceLike {
         now: () => Date.now(),
         pause: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
         exePath: process.execPath,
+        coreSource: () => this.backing.coreSource(),
       });
     } finally {
       close();
     }
   }
 
-  /** line_preview: cached thumbnails, decrypted into Downloads/Yobi/previews. Offline. */
   async preview(q: PreviewQuery): Promise<PreviewResult[]> {
     const reader = await this.getReader();
     const folder = await downloadsFolder();
-    return runPreview(reader.mediaSource(), q, { dir: join(folder.dir, 'previews'), record: folder.record });
+    return runPreview(reader.mediaSource(), q, {
+      dir: join(folder.dir, 'previews'),
+      record: folder.record,
+      fetch: {
+        nativeDownloadFile,
+        clientEnv: () => this.clientEnv(),
+        exePath: process.execPath,
+        coreSource: () => this.backing.coreSource(),
+        pause: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      },
+    });
   }
 
-  /**
-   * A stored key is probed before use, so a rotated LINE passphrase costs one extra scan instead
-   * of a flow silently reporting "no messages".
-   */
-  private async resolveKey(dbPath: string): Promise<string> {
-    const stored = loadStoredLineKey();
-    if (stored && probeKey(dbPath, stored)) return stored;
-    if (stored) await forgetStoredLineKey();
-    const scanned = await extractLineKey(dbPath, probeKey);
-    await rememberLineKey(scanned);
-    return scanned;
+  private release(): void {
+    const opened = this.opened;
+    this.opened = null;
+    this.reader = null;
+    if (opened) giveBack(opened);
   }
 
   reset(): void {
-    this.handle?.close();
-    this.handle = null;
-    this.reader = null;
-    this.cachedKey = null;
+    if (this.backing.kind !== 'native' || this.users === 0) this.release();
+    this.backing.forget();
   }
+}
+
+function openChatNotRead(why: string): string {
+  return `note: could not read this open chat from LINE (${why}); showing what was read before`;
+}
+
+function giveBack(opened: OpenedDb): void {
+  void opened.release().catch(() => undefined);
 }

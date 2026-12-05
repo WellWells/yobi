@@ -34,11 +34,6 @@ export function resolveContextMode(
   return thread.threadTurns === turnCount ? 'native' : 'replay';
 }
 
-/**
- * Whether a replay stands in for a provider thread this conversation already has: the model was
- * switched, the thread fell behind the file, or it was gone. BYOK, temporary chat and a
- * conversation that never had a thread replay as their normal path.
- */
 export function replayReplacesThread(thread: ThreadMeta, targetUrl: string): boolean {
   return !isByokTargetUrl(targetUrl) && Boolean(thread.threadUrl?.trim());
 }
@@ -88,14 +83,6 @@ export function truncateByMeasure(text: string, max: number, measure: (text: str
   return text.slice(0, lo);
 }
 
-/**
- * How many of `turns` sit behind a summary that covered `covered` of the overflow.
- *
- * The overflow only holds turns worth replaying — one with an empty response (an image-only
- * reply, or an answer that was nothing but a title marker) is filtered out before it. Counting
- * the overflow therefore under-counts the document, and the offset persisted as
- * `summarizedTurns` shifts: a turn ends up both summarised AND replayed, for good.
- */
 export function turnsConsumedBySummary(
   turns: ConversationTurn[],
   overflow: ConversationTurn[],
@@ -113,13 +100,11 @@ export function packReplayPrompt(args: {
   newPrompt: string;
   budget: number;
   measure: (text: string) => number;
-  /** Reference data sent ahead of the history, inside the same budget. */
   preamble?: string;
 }): PackedReplay {
   const { turns, summary, newPrompt, budget, measure } = args;
   const preamble = args.preamble ?? '';
 
-  // A `!` command stays without an answer: its output is still what a later question refers to.
   const usable = turns.filter((turn) => promptAsSent(turn).trim() !== ''
     && (turn.response.trim() !== '' || readTurnShell(turn.meta) !== null));
 
@@ -128,8 +113,6 @@ export function packReplayPrompt(args: {
     : '';
   const summaryBlock = summaryText ? wrapTag(TAG_SUMMARY, summaryText) : '';
 
-  // What the model was given, not the stand-in the record shows: a pasted link's turn would
-  // otherwise come back as a bare URL, without the transcript or page text it was answered from.
   const turnBlock = (turn: ConversationTurn): string => formatExchange(promptAsSent(turn), turn.response);
 
   const historyBlock = (summaryPart: string, blocks: string[]): string => {

@@ -1,13 +1,5 @@
 import { createHash } from 'node:crypto';
 
-/**
- * Answers a built-in analysis already got, kept in memory so the same question is not put to the
- * model twice: a second person pressing "analyze" under the same post gets the answer the first
- * one did. The key is everything the model would be sent — the model, the whole prompt, the
- * pictures — so an answer only ever goes back to a request that would have asked exactly the
- * same thing: a post read again with new replies, or read with another person's access, asks anew.
- * Nothing is written to disk; a restart forgets it all.
- */
 const ANSWER_TTL_MS = 6 * 60 * 60_000;
 const MAX_ANSWERS = 100;
 
@@ -29,13 +21,11 @@ export function cachedLlmAnswer(key: string, now = Date.now()): string | null {
     answers.delete(key);
     return null;
   }
-  // Most recently used last: the oldest entry is the one dropped.
   answers.delete(key);
   answers.set(key, hit);
   return hit.answer;
 }
 
-/** An empty answer is never kept: the next press should ask again. */
 export function rememberLlmAnswer(key: string, answer: string, now = Date.now()): void {
   if (!answer.trim()) return;
   answers.delete(key);

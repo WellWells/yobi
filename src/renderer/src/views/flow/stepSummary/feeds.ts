@@ -3,14 +3,12 @@ import { BOT_PLATFORMS, type BotPlatform } from '../../../../../shared/types';
 import { flagged, isHttpUrl, num, outputPart, parts, shortUrl, someOf, t, unset, value, wholeRef } from './core';
 import { describeRef } from './refs';
 import { named } from './web';
-import type { StepSummaryContext, Summarizer } from './types';
+import type { StepSummary, StepSummaryContext, Summarizer } from './types';
 
-/** A token that is an ID on some platform (a Telegram number, a LINE `C…`/`u…` hex id). */
 export function looksLikeId(token: string): boolean {
   return BOT_PLATFORMS.some((platform) => isRecipientId(token, platform)) || /^-?\d{5,}$/.test(token) || /^[0-9a-f]{16,}$/i.test(token);
 }
 
-/** The flow setting a whole-field `{{var.x}}` names, with its current value. */
 function settingOf(ctx: StepSummaryContext, raw: string): { name: string; value: string } | null {
   const ref = wholeRef(raw);
   if (!ref?.startsWith('var.')) return null;
@@ -43,11 +41,7 @@ const ptt: Summarizer = (step, ctx) => {
   return summary;
 };
 
-/**
- * Chats by name, never by ID: a paired chat's name from the directory, a name typed as a name,
- * and an ID nobody has named only as how many of them there are.
- */
-function chatNames(ctx: StepSummaryContext, platform: BotPlatform, tokens: readonly string[], noun: 'chats' | 'groups'): { text: string; unknown: number } {
+export function chatNames(ctx: StepSummaryContext, platform: BotPlatform, tokens: readonly string[], noun: 'chats' | 'groups'): { text: string; unknown: number } {
   let unknown = 0;
   const names = tokens.map((token) => {
     const ref = wholeRef(token);
@@ -59,6 +53,10 @@ function chatNames(ctx: StepSummaryContext, platform: BotPlatform, tokens: reado
     return t(ctx, `flow.summary.chat.unknown.${noun}`, { number: unknown });
   });
   return { text: someOf(ctx, names, noun), unknown };
+}
+
+export function accountByVariable(summary: StepSummary, ctx: StepSummaryContext, account: string): StepSummary {
+  return account.includes('{{') ? flagged(summary, 'error', t(ctx, 'flow.error.lineAccountVariable')) : summary;
 }
 
 const LINE_RANGES = new Set(['today', 'yesterday', 'last7d', 'last30d']);
@@ -84,7 +82,7 @@ const lineRead: Summarizer = (step, ctx) => {
   ) ?? source, outputPart(ctx, step));
   if (range === 'custom' && !since && !until) return flagged(summary, 'error', t(ctx, 'flow.summary.line.noDates'));
   if (range === 'custom' && [since, until].some((date) => date && !DATE_RE.test(date))) return flagged(summary, 'error', t(ctx, 'flow.summary.issue.badDate'));
-  return summary;
+  return accountByVariable(summary, ctx, value(step, 'account'));
 };
 
 const TELEGRAM_RANGES = new Set(['last24h', 'today', 'yesterday', 'last3d']);

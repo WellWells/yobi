@@ -18,10 +18,8 @@ interface FileItemProps {
   selected: boolean;
   unread: boolean;
   unreadLabel: string;
-  /** A run in this conversation waits for the user's OK (the request is in the conversation itself). */
   awaiting?: boolean;
   awaitingLabel?: string;
-  /** The title (H1) is being edited in place; an editing row always shows its input. */
   isEditing: boolean;
   editingText: string;
   setEditingText: (title: string) => void;
@@ -30,37 +28,22 @@ interface FileItemProps {
   onToggleSelect: (path: string) => void;
   onRowClick: (f: OutputFile, mods: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) => void;
   onOpenMenu: (e: React.MouseEvent<HTMLElement>, f: OutputFile) => void;
-  /** The hover "⋯" button and the swipe's "More": the same menu as a right-click, at a point. */
   onOpenMenuAt: (f: OutputFile, at: MenuAnchor) => void;
-  /** This row's menu is open (the "⋯" stays visible). */
   menuOpen: boolean;
   moreLabel: string;
-  /** The row is being dragged out of the window; the OS takes over from here. */
   onDragOut: (f: OutputFile) => void;
-  /** The context menu's delete path. */
   onDelete: (f: OutputFile) => void;
-  /** The context menu's pin toggle (the right swipe). */
   onTogglePin: (f: OutputFile) => void;
   swipeLabels: ConversationSwipeLabels;
   onCommitEdit: () => Promise<void>;
   onCancelEdit: () => void;
-  /** Whose answer it holds (`providerIconFor`). */
   providerIcon: ModelIcon;
-  /** The hover card's second line: provider · time · turns, whichever are known. */
   detail: string;
   registerItemRef: (path: string, node: HTMLDivElement | null) => void;
-  /** The list's one Tab stop (roving focus: the arrows walk the rest). */
   tabbable: boolean;
-  /** Its depth in the tree: 2 under a section heading, 3 inside a folder. */
   level: number;
 }
 
-/**
- * A saved conversation in the sidebar, one line as in ChatGPT's, Claude's and Perplexity's
- * sidebars: the provider's mark and the title. The provider's name, the time and the number of
- * turns are in the card that opens on hover (and in the conversation itself, ⋮ › info, and the
- * search palette); the row never grows to show them.
- */
 export const FileItem: React.FC<FileItemProps> = React.memo(({
   file, selected, unread, unreadLabel, awaiting, awaitingLabel, isEditing, editingText, setEditingText,
   selectMode, checked, onToggleSelect,
@@ -69,7 +52,6 @@ export const FileItem: React.FC<FileItemProps> = React.memo(({
 }) => {
   const highlighted = selectMode ? checked : selected;
   const rowRef = useRef<HTMLDivElement | null>(null);
-  // Left swipe (macOS): More, Delete.
   const trailing = useMemo(() => conversationTrailingActions(swipeLabels, {
     onMore: () => {
       const row = rowRef.current;
@@ -77,7 +59,6 @@ export const FileItem: React.FC<FileItemProps> = React.memo(({
     },
     onDelete: () => onDelete(file),
   }), [swipeLabels, onOpenMenuAt, onDelete, file]);
-  // Right swipe (macOS): pin or unpin, as in Apple Notes.
   const leading = useMemo(() => conversationLeadingActions(swipeLabels, {
     onTogglePin: () => onTogglePin(file),
     pinned: Boolean(file.pinned),
@@ -108,7 +89,6 @@ export const FileItem: React.FC<FileItemProps> = React.memo(({
         </Text>
       )}
       {awaiting ? (
-        // Where the unread dot goes, and ahead of it: this one needs an answer, not just a look.
         <Box className={styles.unreadDot}>
           <Badge size="sm" variant="light" color="var(--mantine-color-warning)" c="var(--warning-text)">
             {awaitingLabel}
@@ -144,8 +124,6 @@ export const FileItem: React.FC<FileItemProps> = React.memo(({
         rowRef.current = node as HTMLDivElement | null;
         registerItemRef(file.path, node as HTMLDivElement | null);
       }}
-      // A tree item (WCAG 4.1.2): aria-selected is only valid on such a role, and a tree item may
-      // hold the "⋯" and the select-mode checkbox (a button may not: axe nested-interactive).
       role="treeitem"
       aria-level={level}
       tabIndex={tabbable ? 0 : -1}
@@ -156,7 +134,6 @@ export const FileItem: React.FC<FileItemProps> = React.memo(({
       onContextMenu={(e) => onOpenMenu(e, file)}
       draggable={!isEditing}
       onDragStart={(e) => {
-        // The browser's own drag would carry text, not the file; main starts a native one.
         e.preventDefault();
         onDragOut(file);
       }}
@@ -164,7 +141,6 @@ export const FileItem: React.FC<FileItemProps> = React.memo(({
       data-selected={String(highlighted)}
       data-editing={String(isEditing)}
       data-menu-open={menuOpen || undefined}
-      // Which file the row is, for finding it from outside the list.
       data-file={file.name}
       className={styles.fileItem}
     >

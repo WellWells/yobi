@@ -10,32 +10,19 @@ import { FlowUserError } from '../userError';
 import { clampIntField, parseNumberField } from './numberField';
 import { envelope } from './dataSources';
 
-/*
- * The `price_search` step and /agent tool: one product name in, every reachable Taiwan shop asked
- * at once, one JSON document out (statistics, each source's state, the offers) for a model or a
- * later step to judge. With `track` a scheduled flow also learns whether the lowest price fell
- * since its last run, without a model.
- */
-
-/** What a tracking step remembers between runs. */
 interface PriceCheckpoint {
   lowest: number;
-  /** The source the lowest came from: a run where it failed proves nothing about the price. */
   source: string;
   at: string;
   recordLow: number;
   recordAt: string;
 }
 
-/** Titles are cut here in the JSON: the document has to fit one browser-provider observation. */
 const TITLE_MAX = 60;
-/** A source's description of a product is cut here: enough to tell the variant. */
 const ABOUT_MAX = 80;
-/** The newest earlier prices listed per offer. */
 const HISTORY_MAX = 6;
 const TEXT_LINES = 10;
 const SORTS: readonly PriceSort[] = ['price', 'unit', 'relevance'];
-/** The step id every /agent call shares: nothing is remembered under it. */
 const AGENT_STEP_ID = 'agent';
 
 export interface PriceStepDeps extends PriceSearchDeps {
@@ -106,7 +93,6 @@ function notesOf(result: PriceSearchResult): string[] {
   ];
 }
 
-/** `typed`: the name as the user wrote it, when the search was made under the shops' spelling of it. */
 export function priceDocument(result: PriceSearchResult, typed = ''): Record<string, unknown> {
   const notes = [
     ...(typed ? [`The name was typed "${typed}"; the shops spell this product "${result.query}", so that is what was searched. The answer must say so in one line right after the verdict: the name as typed, the name searched, and that typing the exact name finds more shops and more precise prices. Write the product's name as the titles do.`] : []),
@@ -126,10 +112,6 @@ export function priceDocument(result: PriceSearchResult, typed = ''): Record<str
   };
 }
 
-/**
- * Message-ready lines: price, shop, title. No words of the app's own to translate, and no links:
- * the lowest offer's is `lowestUrl`, the rest stay in the JSON for whoever asks.
- */
 export function priceText(offers: readonly PriceOffer[]): string {
   return offers.slice(0, TEXT_LINES).map((offer) => {
     const price = offer.priceMax ? `${money(offer.price)}–${money(offer.priceMax)}` : money(offer.price);
@@ -145,10 +127,8 @@ function readCheckpoint(raw: unknown): PriceCheckpoint | null {
   return { lowest, source, at, recordLow, recordAt };
 }
 
-/** `news` is what a watch flow gates on: "first" on the first run, "drop" when the lowest fell, else "". */
 const UNTRACKED = { previousLowest: '', change: '', dropped: '0', isFirstRun: '0', recordLow: '', recordLowAt: '', isRecordLow: '0', news: '' };
 
-/** What changed since this step's last run, and the new memory; a run that cannot tell keeps the old one. */
 async function tracked(result: PriceSearchResult, stepId: string, store: CheckpointStore<unknown>): Promise<Record<string, string>> {
   const previous = readCheckpoint(await store.load(stepId));
   const cheapest = result.offers.find((offer) => offer.inStock !== false && offer.price === result.stats?.lowest);
@@ -159,8 +139,6 @@ async function tracked(result: PriceSearchResult, stepId: string, store: Checkpo
   if (lowest === undefined) return { ...UNTRACKED, ...past };
   const sourceOf = (name: string): StoreResult | undefined => result.stores.find((entry) => entry.store === name || entry.id === name);
   const lastSource = previous ? sourceOf(previous.source) : undefined;
-  // The shop that held the lowest price could not be read this time: a higher lowest is its
-  // absence, not a price rise, and writing it down would report a fall when the shop is back.
   const blind = previous !== null && lowest > previous.lowest && lastSource !== undefined && !['ok', 'empty'].includes(lastSource.status);
   if (blind) return { ...UNTRACKED, ...past };
   const now = taipeiStamp(result.checkedAt);
@@ -206,9 +184,6 @@ export async function runPriceSearchStep(config: Record<string, string>, stepId:
     limit: clampIntField(config.limit, PRICE_LIMIT_DEFAULT, 1, PRICE_LIMIT_MAX),
   };
   const first = await searchPrices(asked, deps);
-  // A name one character off what the shops' titles agree on (輝業 for 輝葉) is searched again as
-  // they spell it: a shop that does not correct a typo itself answers only to the right name. Done
-  // here, not left to a model: told to do it, a model answered from the first result and kept quiet.
   const typed = first.suggestion && first.suggestion !== query ? query : '';
   const result = typed && first.suggestion ? await searchPrices({ ...asked, query: first.suggestion }, deps) : first;
 

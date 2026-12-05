@@ -20,13 +20,6 @@ import { busyReasonReader } from './conversationBusyCheck';
 import { sendLog, sendToRenderer } from './helpers';
 import { newConversationId } from './history/conversationHistory';
 
-/*
- * The only way Yobi moves a conversation file. Everything that kept the old path is told: the bot
- * chats' map, saved Agent runs, the id index, and the renderer's path-keyed state. A conversation
- * something is about to write to is refused, never moved under it.
- */
-
-/** One drop or one menu action; a longer list is not something the user picked. */
 export const MOVE_MAX_FILES = 500;
 
 function isInside(root: string, target: string): boolean {
@@ -34,10 +27,6 @@ function isInside(root: string, target: string): boolean {
   return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
 }
 
-/**
- * The folder a move may go to, or null: the outputs folder itself, or one folder directly inside
- * it (one level only) whose name does not start with a dot. A relative name is a folder in outputs.
- */
 export function resolveMoveTarget(outputDir: string, target: string): string | null {
   if (typeof target !== 'string') return null;
   const root = path.resolve(outputDir);
@@ -54,12 +43,10 @@ export function resolveMoveTarget(outputDir: string, target: string): string | n
   return resolved;
 }
 
-/** A conversation file the move may take: a .md inside outputs (any folder). */
 function isMovableSource(root: string, filePath: string): boolean {
   return typeof filePath === 'string' && /\.md$/i.test(filePath) && isInside(root, path.resolve(filePath));
 }
 
-/** The target folder exists as a real folder inside outputs (created when missing, never through a link). */
 async function ensureTargetFolder(root: string, target: string): Promise<boolean> {
   if (target === root) return true;
   try {
@@ -81,11 +68,6 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/**
- * Moves each file into `targetDir` (the outputs folder or a folder directly in it), one at a time,
- * under a free name there. A file something is writing to is reported busy and left; a file with
- * no id is given one first, inside its write queue, so it can be found again after the move.
- */
 export async function moveConversations(paths: readonly string[], targetDir: string): Promise<ConversationMoveResult> {
   const root = path.resolve(await getOutputDir());
   const target = resolveMoveTarget(root, targetDir);
@@ -122,7 +104,6 @@ export async function moveConversations(paths: readonly string[], targetDir: str
           if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { from, status: 'missing' };
           throw err;
         }
-        // A send may have started while this waited for the file's queue.
         const busy = conversationBusyReason(source);
         if (busy) return { from, status: 'busy', reason: busy };
         const stamped = stampConversationId(raw, newConversationId);
@@ -143,11 +124,6 @@ export async function moveConversations(paths: readonly string[], targetDir: str
   return { outcomes };
 }
 
-/**
- * Tells everything that kept the old paths where the files went: the id index, the bot chats' map,
- * saved Agent runs, then the renderer (the moves first, the refreshed list after). Shared by moving
- * files and renaming a folder, which moves every file in it at once.
- */
 export async function announceConversationMoves(moved: ReadonlyArray<ConversationMove & { id?: string }>): Promise<void> {
   if (moved.length === 0) return;
   for (const move of moved) {
@@ -161,7 +137,6 @@ export async function announceConversationMoves(moved: ReadonlyArray<Conversatio
     sendLog(`⚠️ Could not update saved Agent runs for moved conversations: ${errorText(err)}`);
   });
   sendLog(`📁 Moved ${moved.length} conversation file(s)`);
-  // Ahead of the list: the renderer re-keys the open conversation first, so the list keeps it open.
   sendToRenderer(IPC.CONVERSATION_MOVED, {
     moves: moved.map(({ from, to }) => ({ from, to })),
   } satisfies ConversationMovedEvent);

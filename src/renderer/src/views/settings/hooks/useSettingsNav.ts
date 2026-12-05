@@ -11,7 +11,6 @@ import { useShortcutAction } from '../../../shortcuts/useShortcutAction';
 export { TAG_SETS } from './settingsSearch';
 export type { Category } from './settingsSearch';
 
-// The nav lists categories in CATEGORY_IDS order; this only says which glyph each one wears.
 const CATEGORY_ICON: Record<Category, LucideIcon> = {
   accounts: Cpu,
   ai: Sparkles,
@@ -72,8 +71,6 @@ export function useSettingsNav() {
     [translations, enTranslations, t],
   );
 
-  // The field shows each keystroke at once; the results follow in a pass that a newer keystroke
-  // interrupts, so typing never waits for the pages it filters.
   const resultsQuery = useDeferredValue(searchQuery);
   const searchPending = resultsQuery !== searchQuery;
   const q = resultsQuery.trim().toLowerCase();

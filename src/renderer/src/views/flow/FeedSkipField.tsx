@@ -27,27 +27,19 @@ const KIND_EXAMPLE_STYLE = { overflowWrap: 'anywhere' } as const;
 export interface FeedSkipFieldProps {
   rules: string;
   onRulesChange: (value: string) => void;
-  /** The address the rss step reads, as it will be read; not a literal http(s) one = no analysis. */
   feedUrl: string;
-  /** The model that judges; "" = the current model. Given `onProviderChange`, the field picks it. */
   provider: string;
   onProviderChange?: (value: string) => void;
   label: string;
   t: (key: string) => string;
 }
 
-/**
- * "Skip these kinds of articles": the rules, one per line in the user's words, and two helpers
- * that read the feed's latest articles — the kinds they fall into for the user to tick, and what
- * the rules would skip among them, judged exactly as a run judges.
- */
 export const FeedSkipField: React.FC<FeedSkipFieldProps> = ({
   rules, onRulesChange, feedUrl, provider, onProviderChange, label, t,
 }) => {
   const slot = useId();
   const locale = useI18nStore((s) => s.locale);
   const [work, setWork] = useState<Work>({ kind: 'idle' });
-  // The request in flight, if any: an answer is shown only while it is still the latest one asked.
   const pending = useRef<{ id: number; what: 'analyze' | 'try' } | null>(null);
   const nextId = useRef(0);
   const address = feedUrl.trim();
@@ -60,13 +52,10 @@ export const FeedSkipField: React.FC<FeedSkipFieldProps> = ({
     pending.current = null;
   };
 
-  // Other rules make a try about something else; the kinds do not depend on the rules.
   useEffect(() => {
     if (pending.current?.what === 'try') drop();
     setWork((current) => (current.kind === 'kinds' || (current.kind === 'busy' && current.what === 'analyze') ? current : { kind: 'idle' }));
-    // `drop` only reads refs and the stable slot.
   }, [rules]);
-  // Another address or model makes every answer about something else.
   useEffect(() => {
     drop();
     setWork({ kind: 'idle' });
@@ -239,7 +228,6 @@ export const FeedSkipField: React.FC<FeedSkipFieldProps> = ({
   );
 };
 
-/** The model that judges, mounted only once there are rules to judge with (it reads the model list). */
 const JudgeModelPicker: React.FC<{ provider: string; onChange: (value: string) => void; t: (key: string) => string }> = ({
   provider, onChange, t,
 }) => {

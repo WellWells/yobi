@@ -5,27 +5,21 @@ export interface LineBotInfo {
   basicId: string;
   displayName: string;
   chatMode: 'chat' | 'bot';
-  /** The bot's own user id: what LINE clients store as the sender of what it posts. */
   userId?: string;
 }
 
 export interface LineClient {
   pushText: (userId: string, text: string) => Promise<void>;
   pushImage: (userId: string, imageUrl: string) => Promise<void>;
-  /** LINE fetches both itself: an https mp4 (up to 200 MB) and an https jpeg/png preview (up to 1 MB). */
   pushVideo: (userId: string, videoUrl: string, previewUrl: string) => Promise<void>;
   pushFlex: (userId: string, message: messagingApi.FlexMessage) => Promise<void>;
   replyText: (replyToken: string, text: string) => Promise<void>;
-  /** Answers the event of this token (free, once, shortly after the event); a push costs quota. */
   replyFlex: (replyToken: string, message: messagingApi.FlexMessage) => Promise<void>;
-  /** Up to five messages in one (free) reply. */
   replyMessages: (replyToken: string, messages: messagingApi.Message[]) => Promise<void>;
   getBotInfo: () => Promise<LineBotInfo>;
   getWebhookActive: () => Promise<boolean | undefined>;
   getDisplayName: (userId: string) => Promise<string | undefined>;
-  /** A group's name (multi-person chats have none). */
   getGroupName: (groupId: string) => Promise<string | undefined>;
-  /** Someone's name as a group or multi-person chat shows it — works without them adding the bot as a friend. */
   getMemberName: (chatKind: 'group' | 'room', chatId: string, userId: string) => Promise<string | undefined>;
 }
 

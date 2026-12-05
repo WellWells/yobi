@@ -7,7 +7,6 @@ import { UploadError, probeDropTarget, withTrustedFileDrop } from './fileDrop';
 const TILE_APPEAR_TIMEOUT_MS = 10_000;
 const POLL_MS = 300;
 
-/** What a provider's tile-state script must report back from the page. */
 export interface TileState {
   composer: boolean;
   total: number;
@@ -16,16 +15,10 @@ export interface TileState {
 
 export interface TileUploadSpec {
   provider: Provider;
-  /** Tried in order; the first one with a non-degenerate rect receives the drop. */
   dropTargets: string[];
-  /** Page script evaluating to a `TileState`. Provider-specific: the DOM signals differ. */
   stateScript: string;
 }
 
-/**
- * Shared upload wait loop for Claude and ChatGPT, which mount one tile per dropped file; only the
- * drop target and the tile-state script differ per provider.
- */
 export async function uploadViaTiles(
   wc: WebContents,
   spec: TileUploadSpec,

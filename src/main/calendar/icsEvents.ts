@@ -2,14 +2,8 @@ import ICAL from 'ical.js';
 import { IcsParseError, isIcsText, stripByteOrderMark } from './calendarFormat';
 import type { CalendarEvent, CalendarWindow } from './calendarFormat';
 
-/**
- * Occurrences one recurring event may generate. Expansion always starts at the event's first
- * DTSTART, so a daily event from 30 years ago needs ~11,000 steps to reach today; a minutely or
- * secondly rule (or a hostile file) would otherwise spin the main process.
- */
 export const MAX_ITERATIONS_PER_EVENT = 20_000;
 
-/** The same guard for the whole file: thousands of recurring events add up. */
 export const MAX_ITERATIONS_PER_FILE = 200_000;
 
 function zoneOffsetMs(utcMs: number, tzid: string): number {
@@ -32,21 +26,12 @@ function isKnownTimeZone(tzid: string): boolean {
   }
 }
 
-/**
- * A wall-clock time in an IANA zone the file named but did not define (no VTIMEZONE): the
- * offset is read at the guess and once more at the result, which settles across a DST change.
- */
 function wallClockInZone(time: ICAL.Time, tzid: string): Date {
   const guess = Date.UTC(time.year, time.month - 1, time.day, time.hour, time.minute, time.second);
   const first = guess - zoneOffsetMs(guess, tzid);
   return new Date(guess - zoneOffsetMs(first, tzid));
 }
 
-/**
- * Absolute time of an ical.js value. A DATE is local midnight; UTC and VTIMEZONE-backed times
- * carry their own offset; a TZID the file never defined is looked up by name; a floating time
- * (no zone at all) is this computer's wall clock.
- */
 export function toJsDate(time: ICAL.Time, tzidHint: string): Date {
   if (time.isDate) return new Date(time.year, time.month - 1, time.day);
   const zone = time.zone;
@@ -72,7 +57,6 @@ function isCancelled(component: ICAL.Component): boolean {
 }
 
 function overlaps(event: CalendarEvent, window: CalendarWindow): boolean {
-  // A zero-length event (end == start) is a moment: it belongs to the window it falls in.
   if (event.end.getTime() <= event.start.getTime()) return event.start >= window.start && event.start < window.end;
   return event.start < window.end && event.end > window.start;
 }
@@ -144,19 +128,12 @@ function expandMaster(
     if (isCancelled(item.component)) continue;
     pushIfInWindow(eventFrom(item, details.startDate, details.endDate, true), window, out);
   }
-  // An instance moved here from past the point expansion stopped (or one the rule never
-  // generates) still stands on its own RECURRENCE-ID entry.
   for (const exception of exceptions) {
     if (seen.has(exception) || isCancelled(exception.component)) continue;
     pushIfInWindow(eventFrom(exception, exception.startDate, exception.endDate, true), window, out);
   }
 }
 
-/**
- * Every occurrence that overlaps the window, sorted by start (all-day before timed at the same
- * moment). RRULE/RDATE/EXDATE expand through ical.js, RECURRENCE-ID entries replace the
- * instance they name, and STATUS:CANCELLED events and instances are left out.
- */
 export function readIcsEvents(ics: string, window: CalendarWindow): CalendarEvent[] {
   if (!isIcsText(ics)) throw new IcsParseError('missing BEGIN:VCALENDAR');
   const out: CalendarEvent[] = [];
@@ -177,7 +154,6 @@ export function readIcsEvents(ics: string, window: CalendarWindow): CalendarEven
       bucket.set(uid, [...(bucket.get(uid) ?? []), event]);
     }
     for (const [uid, list] of masters) {
-      // Exceptions belong to the first master of a UID; a duplicate master stands alone.
       list.forEach((master, index) => expandMaster(master, index === 0 ? exceptions.get(uid) ?? [] : [], window, budget, out));
     }
     for (const [uid, list] of exceptions) {

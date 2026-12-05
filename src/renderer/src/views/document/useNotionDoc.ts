@@ -10,11 +10,9 @@ import { canPull, NOTION_FOCUS_PULL_GAP_MS, NOTION_PULL_INTERVAL_MS } from './do
 export interface NotionDocSync {
   status: NotionDocStatus | null;
   busy: boolean;
-  /** Someone else's changes were just merged in: how many places, until dismissed. */
   updated: number;
   dismissUpdated: () => void;
   pull: () => void;
-  /** `title`: the H1 the preview showed, to send as the page title; null leaves it alone. */
   push: (ids: string[], title: string | null) => void;
   revert: (id: string) => void;
   resolve: (key: string, choice: 'mine' | 'theirs') => void;
@@ -25,11 +23,6 @@ function errorNotice(reason: NotionSyncError): void {
   showAppNotice({ level: 'error', message: t(`notion.error.${reason}`) });
 }
 
-/**
- * One Notion document's sync as the document view sees it: the status main computes, reading the
- * page on open, on focus and every two minutes, and the user's own sends. Never sends by itself.
- * Mounted per document (the view is keyed by path), so nothing carries over from another one.
- */
 export function useNotionDoc(path: string, content: string | null, editing: boolean): NotionDocSync {
   const [status, setStatus] = useState<NotionDocStatus | null>(null);
   const [busy, setBusy] = useState(false);
@@ -42,7 +35,6 @@ export function useNotionDoc(path: string, content: string | null, editing: bool
     setStatus(await notionApi.status(path).catch(() => null));
   }, [path]);
 
-  // The file changes under every sync and every save: the list of changes follows it.
   useEffect(() => {
     void refresh();
   }, [content, refresh]);
@@ -60,10 +52,7 @@ export function useNotionDoc(path: string, content: string | null, editing: bool
   }, [refresh]);
 
   const pull = useCallback((quiet: boolean): void => {
-    // A rewrite card for this document is matched against the text it was made from: a merge
-    // under it would make "replace" fail.
     const rewriting = useWritingToolsStore.getState().job?.target.path === path;
-    // The same for the assistant: its edits are placed in the text the request was sent with.
     const asking = Boolean(useDocAssistantStore.getState().threads[path]?.job);
     if (rewriting || asking || !canPull({ ...blockedRef.current, visible: document.visibilityState === 'visible' })) return;
     lastPullRef.current = Date.now();
@@ -77,7 +66,6 @@ export function useNotionDoc(path: string, content: string | null, editing: bool
     });
   }, [path, run]);
 
-  // On open, when the window comes back (not more than twice a minute), and every two minutes in front.
   useEffect(() => {
     pull(true);
     const onFocus = (): void => {

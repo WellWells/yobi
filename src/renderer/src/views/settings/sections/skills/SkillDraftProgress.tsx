@@ -40,7 +40,6 @@ export function draftRowLabel(row: DraftRow, t: T): string {
   }
 }
 
-/** After a model row's label: how long the call has taken and, from the second call on, how many of the budget. */
 const CallTrailing: React.FC<{ row: Extract<DraftRow, { kind: 'model' }>; t: T }> = ({ row, t }) => (
   <>
     <Text component="span" style={TRAILING_STYLE}>
@@ -69,7 +68,6 @@ const Row: React.FC<{ row: DraftRow; t: T }> = ({ row, t }) => (
   </Box>
 );
 
-/** What a screen reader hears of the list: the last step reached, or that the draft is done. */
 export function draftAnnouncement(progress: DraftProgress | null, t: T): string {
   if (!progress || progress.outcome === 'questions' || progress.rows.length === 0) return '';
   if (draftEndedClean(progress)) return t('settings.skills.progress.done');
@@ -77,12 +75,6 @@ export function draftAnnouncement(progress: DraftProgress | null, t: T): string 
   return reached ? draftRowLabel(reached, t) : '';
 }
 
-/**
- * What a draft is doing while the user waits: each model call with its seconds, then the checks on
- * this computer, example run by example run. A draft whose last round passed shrinks to one line; one that failed
- * or was stopped keeps the list. Gone while the questions are asked. The list is not a live region
- * (its timer ticks every second): each step reached goes to the window's one live region instead.
- */
 export const SkillDraftProgress: React.FC<{ progress: DraftProgress | null; t: T }> = ({ progress, t }) => {
   const spoken = draftAnnouncement(progress, t);
   useEffect(() => { announce(spoken); }, [spoken]);
@@ -102,7 +94,6 @@ export const SkillDraftProgress: React.FC<{ progress: DraftProgress | null; t: T
   return (
     <Stack gap={4}>
       {progress.rows.map((row, index) => (
-        // A listed row keeps its place (a waiting one is replaced where it stood), so the position is its identity.
         <Row key={`${index}-${row.kind}`} row={row} t={t} />
       ))}
     </Stack>

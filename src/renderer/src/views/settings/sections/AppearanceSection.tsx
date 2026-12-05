@@ -28,8 +28,6 @@ export const AppearanceSection: React.FC<Props> = ({ t, showSection, sectionGap 
   })));
   const reading = useReadingStore((s) => s.prefs);
   const setReadingPrefs = useReadingStore((s) => s.setReadingPrefs);
-  // A preview ends when its page leaves the screen. Its page's, not Settings': opening Settings on
-  // another page then leaves this one alone.
   const onScreen = usePageOnScreen();
   React.useEffect(() => {
     if (!onScreen) previewTheme(null);
@@ -58,7 +56,7 @@ export const AppearanceSection: React.FC<Props> = ({ t, showSection, sectionGap 
         <SectionTitle icon={<Palette size={15} />} label={t('settings.theme')} />
         <ThemePicker preference={preference} onPick={setTheme} onPreview={previewTheme} t={t} />
         <SettingDivider my={14} />
-        {/* The way to stop a moving background (WCAG 2.2.2). */}
+        {}
         <SettingRow
           label={t('settings.theme.motion')}
           hint={t('settings.theme.motion.hint')}

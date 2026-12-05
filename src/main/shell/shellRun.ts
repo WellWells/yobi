@@ -8,36 +8,19 @@ import { consoleFallbackEncoding, decodeShellOutput } from '../flow/skills/shell
 import { cleanTerminalText, lastLines, OutputCapture, type OutputText } from './shellOutputText';
 import type { ResolvedShell } from './defaultShell';
 
-/*
- * Runs one chat `!` command the way the user's terminal would, then reports where it left the
- * shell. Each command is a fresh shell process; the folder carries over because the wrapper writes
- * the final working directory to a file after the command, which the next run starts in.
- *
- * On Windows 11 `-EncodedCommand` makes PowerShell serialize every error as
- * `#< CLIXML` on stderr, and `-File` names the temporary script in each error, so the script goes
- * in as `-Command` text (Node's argument quoting round-trips quotes, backslashes and newlines).
- * Profiles are not loaded (`-NoProfile`, cmd `/d`): a banner or a slow profile would land in every
- * output the model reads. stdin is closed, so a command that waits for input gets end-of-input.
- */
-
 export interface ShellInvocation {
   file: string;
   args: string[];
-  /** cmd's own quoting: the argument string goes to the process exactly as written. */
   verbatim: boolean;
-  /** Its own process group, so stopping it reaches every child (macOS, Linux). */
   detached: boolean;
 }
 
 export interface WrapperFiles {
-  /** Receives the working directory after the command. */
   cwd: string;
-  /** Receives cmd's ERRORLEVEL, since cmd's own exit code is its last builtin's. */
   code: string;
 }
 
 function powershellLiteral(text: string): string {
-  // PowerShell also closes a single-quoted string on the typographic quotes.
   return `'${text.replace(/['‘’‚‛]/g, (quote) => quote + quote)}'`;
 }
 
@@ -53,7 +36,6 @@ export function shellInvocation(shell: ResolvedShell, command: string, cwd: stri
   switch (shell.kind) {
     case 'pwsh':
     case 'powershell': {
-      // One line ahead of the command: PowerShell's errors number the script's lines.
       const script = [
         [
           "$ProgressPreference = 'SilentlyContinue'",
@@ -76,7 +58,6 @@ export function shellInvocation(shell: ResolvedShell, command: string, cwd: stri
       };
     }
     case 'cmd': {
-      // `%^errorlevel%` survives the first expansion and `call` expands it after the command ran.
       const lines = command.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
       const line = `${lines.join(' & ')} & call echo %^errorlevel%> "${files.code}" & cd> "${files.cwd}"`;
       return { file: shell.path, args: ['/d', '/s', '/c', `"${line}"`], verbatim: true, detached: false };
@@ -104,14 +85,12 @@ export function shellInvocation(shell: ResolvedShell, command: string, cwd: stri
   }
 }
 
-/** The app's environment minus Electron's own switches, which would change how child programs start. */
 export function commandEnvironment(source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(source)) {
     if (value === undefined || /^ELECTRON_/i.test(key)) continue;
     env[key] = value;
   }
-  // A git that asks for a password would wait on a console nobody can see.
   env.GIT_TERMINAL_PROMPT = '0';
   return env;
 }
@@ -121,16 +100,13 @@ export interface ShellRunOptions {
   command: string;
   cwd: string;
   signal: AbortSignal;
-  /** The latest lines, while it runs. */
   onProgress?: (latest: string) => void;
 }
 
 export interface ShellRunResult {
   output: OutputText;
-  /** null when it was stopped or killed. */
   exitCode: number | null;
   stopped: boolean;
-  /** Where the command left the shell; the starting folder when that could not be read. */
   cwdAfter: string;
 }
 
@@ -147,7 +123,6 @@ const PROGRESS_LINES = 40;
 
 const running = new Set<ChildProcess>();
 
-/** Ends every command still running (the app is quitting). */
 export function stopAllShellRuns(): void {
   for (const child of running) {
     if (child.pid) killProcessTree(child.pid);

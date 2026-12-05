@@ -1,7 +1,3 @@
-/**
- * What the Instagram connector's tool descriptions cannot say on their own. Its tools need no
- * contract table: both are read-only and say so in their annotations.
- */
 export const INSTAGRAM_NOTES = [
   'INSTAGRAM NOTES:',
   '- Cite every post or story you mention with its link, as a Markdown link.',

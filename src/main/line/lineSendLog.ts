@@ -1,22 +1,16 @@
-/**
- * Send log and duplicate guard.
- *
- * Every real send attempt is logged — time, recipient, the text's sha256 and length, the result —
- * but never the text. A PENDING line is written before the request; a later line with the same
- * client id records the outcome. An identical text to the same chat within 10 minutes that was (or
- * may have been) delivered is refused, so an interrupted send is not silently repeated.
- */
-import { appendFile, readFile, mkdir } from 'node:fs/promises';
+import { mkdir, open, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { LineError } from './errors';
 import { tsToIso } from './schema';
 
 export const DUPLICATE_WINDOW_MS = 10 * 60_000;
 export const RESULT_PENDING = 'PENDING';
+export const ACTION_FILE = 'file';
 
 export interface SendLogEntry {
   time?: string;
+  account?: string;
   to: string;
-  /** A reaction or unsend names its action and message; they are not text sends. */
   action?: string;
   message_id?: string;
   sha256: string;
@@ -27,25 +21,40 @@ export interface SendLogEntry {
   client_message_id?: string;
 }
 
+export interface SendKey {
+  account?: string;
+  to: string;
+  action?: string;
+  sha256: string;
+}
+
 function logPath(dir: string): string {
   return join(dir, 'line-send-log.jsonl');
+}
+
+export function matchesKey(k: SendKey, e: SendLogEntry): boolean {
+  if (e.to !== k.to || e.sha256 !== k.sha256) return false;
+  const legacy = !e.account;
+  if (!legacy && k.account && e.account !== k.account) return false;
+  const action = e.action ?? '';
+  const want = k.action ?? '';
+  return action === want || (legacy && action === '' && want === ACTION_FILE);
 }
 
 function mayHaveSent(e: SendLogEntry): boolean {
   return e.result === 'OK' || e.result === 'SEND_UNCERTAIN' || e.result === RESULT_PENDING || e.maybe_delivered === true;
 }
 
-/** How a logged attempt ended, as the duplicate messages word it. */
 export function outcome(e: SendLogEntry): string {
   if (e.result === 'OK') return 'result OK';
   if (e.result === RESULT_PENDING) return 'interrupted before LINE answered, so it may have been delivered';
   return `result ${e.result}, so it may have been delivered`;
 }
 
-// One log line in line-cli's field order, leaving out the empty optional fields as Go's omitempty does.
 function logLine(e: SendLogEntry, time: string): string {
   return JSON.stringify({
     time,
+    ...(e.account ? { account: e.account } : {}),
     to: e.to,
     ...(e.action ? { action: e.action } : {}),
     ...(e.message_id ? { message_id: e.message_id } : {}),
@@ -58,22 +67,47 @@ function logLine(e: SendLogEntry, time: string): string {
   });
 }
 
-/** Appends one entry; `now` (epoch ms) stamps it unless the entry already has a time. */
 export async function appendSendLog(dir: string, entry: SendLogEntry, now: number = Date.now()): Promise<void> {
   await mkdir(dir, { recursive: true });
-  await appendFile(logPath(dir), `${logLine(entry, entry.time || (tsToIso(now) ?? ''))}\n`, 'utf-8');
+  let line = `${logLine(entry, entry.time || (tsToIso(now) ?? ''))}\n`;
+  const fh = await open(logPath(dir), 'a+', 0o600);
+  try {
+    const { size } = await fh.stat();
+    if (size > 0) {
+      const last = Buffer.alloc(1);
+      await fh.read(last, 0, 1, size - 1);
+      if (last[0] !== 0x0a) line = `\n${line}`;
+    }
+    await fh.appendFile(line, 'utf-8');
+  } finally {
+    await fh.close();
+  }
 }
 
-/**
- * The newest logged send of the same text to the same chat within the window that was, or may have
- * been, delivered. A line with an outcome replaces the PENDING line of the same client id.
- */
-export async function recentDuplicate(dir: string, to: string, sha256: string, now: number): Promise<SendLogEntry | null> {
+export async function appendSendOutcome(dir: string, pending: SendLogEntry, outcome: SendLogEntry, now: number): Promise<void> {
+  const first = pending.client_message_id;
+  if (first && outcome.client_message_id && outcome.client_message_id !== first) {
+    await appendSendLog(dir, { ...pending, result: 'SEND_FAILED', client_message_id: first }, now);
+  }
+  await appendSendLog(dir, outcome, now);
+}
+
+async function readLog(dir: string): Promise<string> {
+  try {
+    return await readFile(logPath(dir), 'utf-8');
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return '';
+    throw err;
+  }
+}
+
+export async function recentDuplicate(dir: string, key: SendKey, now: number): Promise<SendLogEntry | null> {
   let raw: string;
   try {
-    raw = await readFile(logPath(dir), 'utf-8');
-  } catch {
-    return null;
+    raw = await readLog(dir);
+  } catch (err) {
+    throw new LineError('SEND_FAILED', `not sent: could not read the send log, which guards against sending twice: ${err instanceof Error ? err.message : String(err)}`);
   }
   const entries: SendLogEntry[] = [];
   const byClient = new Map<string, number>();
@@ -85,7 +119,7 @@ export async function recentDuplicate(dir: string, to: string, sha256: string, n
     } catch {
       continue;
     }
-    if (e.to !== to || e.sha256 !== sha256) continue;
+    if (!matchesKey(key, e)) continue;
     const clientId = e.client_message_id;
     if (clientId && byClient.has(clientId)) {
       entries[byClient.get(clientId) as number] = e;
@@ -104,12 +138,18 @@ export async function recentDuplicate(dir: string, to: string, sha256: string, n
   return hit;
 }
 
-/** The DUPLICATE_SEND message for a prior send; the caller throws the LineError with it. */
+export async function dryRunDuplicate(dir: string, key: SendKey, now: number): Promise<SendLogEntry | null> {
+  try {
+    return await recentDuplicate(dir, key, now);
+  } catch {
+    return null;
+  }
+}
+
 export function duplicateMessage(dup: SendLogEntry): string {
   return `the same text was already sent, or possibly sent, to ${dup.to} at ${dup.time} (${outcome(dup)}); check with line_get_history with chat_id ${dup.to} and add allow_duplicate only if you really mean to send it again`;
 }
 
-/** The dry-run note for a text that a real send would refuse as a duplicate. */
 export function duplicateNote(dup: SendLogEntry): string {
   return `note: the same text went to this chat at ${dup.time} (${outcome(dup)}); a real send will be refused with DUPLICATE_SEND unless allow_duplicate`;
 }

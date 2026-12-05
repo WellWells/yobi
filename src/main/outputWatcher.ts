@@ -5,19 +5,9 @@ import { getOutputDir } from './files';
 import { invalidateConversationIndex } from './conversationIndex';
 import { sendLog, sendToRenderer } from './helpers';
 
-/*
- * Conversations are plain .md files the user may edit in another app. The renderer re-reads on
- * each event and compares, so Yobi's own writes cost only a list read.
- */
-
 export const OUTPUT_WATCH_DEBOUNCE_MS = 300;
 const OUTPUT_WATCH_RETRY_MS = 5_000;
 
-/**
- * A change worth a re-read: a visible .md. `atomicWrite` stages `.<name>.<pid>-<n>.tmp` beside
- * the target, and editors keep their own dot/backup files; the rename onto the .md is the event
- * that counts. A missing filename (some platforms omit it) is treated as "something changed".
- */
 export function isConversationFileEvent(filename: string | null): boolean {
   if (filename === null) return true;
   const base = path.basename(filename);
@@ -26,11 +16,6 @@ export function isConversationFileEvent(filename: string | null): boolean {
 
 type WatchOptions = { debounceMs?: number; retryMs?: number; onError?: (err: unknown) => void };
 
-/**
- * Watches `resolveDir()` recursively and calls `onChange` once per burst of .md changes (one
- * answer is several back-to-back writes). On a watcher error — the folder deleted or moved
- * under it — it closes and starts over after `retryMs`, resolving the folder again.
- */
 export function watchOutputDir(
   resolveDir: () => Promise<string>,
   onChange: () => void,
@@ -89,7 +74,6 @@ export function startOutputFileWatch(): () => void {
   return watchOutputDir(
     getOutputDir,
     () => {
-      // A file moved or renamed outside Yobi: the id index is rebuilt the next time a path is missing.
       invalidateConversationIndex();
       sendToRenderer(IPC.OUTPUT_FILES_CHANGED);
     },

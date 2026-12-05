@@ -7,9 +7,7 @@ export type ToggleSwitchProps = {
   onChange: React.ChangeEventHandler<HTMLInputElement>;
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
   disabled?: boolean;
-  /** Secondary line under the label. */
   description?: React.ReactNode;
-  /** -1 when the switch only shows a row's state (a menu row that toggles on click). */
   tabIndex?: number;
 } & AccessibleNameProps;
 
@@ -39,7 +37,6 @@ export const ToggleSwitch: React.FC<ToggleSwitchProps> = ({
     styles={{
       track: {
         cursor: disabled ? 'not-allowed' : 'pointer',
-        // Off, the track is the control's only outline: --border-control keeps it ≥3:1 (WCAG 1.4.11).
         borderColor: checked ? 'var(--mantine-color-success)' : 'var(--border-control)',
         backgroundColor: checked ? 'var(--mantine-color-success)' : 'var(--border-control)',
       },

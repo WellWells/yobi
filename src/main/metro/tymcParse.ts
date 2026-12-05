@@ -1,38 +1,25 @@
-/**
- * Reading TYMC's own pages: the timetable-and-fare search result, its station list and the
- * homepage's service status. Pure functions over the HTML the site serves (captures 2026-10-22).
- */
 import { load } from 'cheerio';
 import type { CheerioAPI } from 'cheerio';
 import { DAY_MINUTES, clockMinutes } from '../rail/railTime';
 import type { TicketPrice } from './metroTypes';
 
-/** One train of the search result; minutes after the asked day's midnight, rolled past 1440 after midnight. */
 export interface TymcRow {
-  /** 直達車 or 普通車, as printed. */
   type: string;
   depart: number;
   arrive: number;
-  /** 行車時間, in minutes. */
   minutes: number;
 }
 
 export interface TymcSearchPage {
-  /** The date TYMC says it answered for (it falls back to today, silently, for a date it rejects). */
   date: string | null;
-  /** The last date TYMC has published a timetable for (banner "時刻表更新至115/11/30"). */
   horizon: string | null;
-  /** How many days ahead TYMC tells riders to check a date past the horizon (banner "行前3天"). */
   checkDaysAhead: number | null;
-  /** The whole service day for the pair, in departure order (較早/較晚班次 only pages it client-side). */
   rows: TymcRow[];
-  /** Every ticket kind of the fare table, in page order; the first is 全票. */
   fares: TicketPrice[];
 }
 
 const MIDNIGHT_JUMP = 6 * 60;
 
-/** "115/11/30" (ROC year) → "2026-11-30"; null for anything else. */
 export function rocDate(text: string): string | null {
   const match = /(\d{2,3})\s*\/\s*(\d{1,2})\s*\/\s*(\d{1,2})/u.exec(text);
   if (!match) return null;
@@ -45,13 +32,11 @@ function squash(text: string): string {
   return text.replace(/\s+/gu, '');
 }
 
-/** "1,280元" → 1280; NaN for "-" (the kind is not sold for this pair). */
 function priceOf(text: string): number {
   const match = /^([\d,]+)元$/u.exec(squash(text));
   return match ? Number(match[1].replaceAll(',', '')) : Number.NaN;
 }
 
-/** The fare table's own column label; "7天" sits under the 定期票 group, so it reads "7天定期票" (TYMC's word). */
 function ticketKind(label: string): string {
   return /^\d+天$/u.test(label) ? `${label}定期票` : label;
 }
@@ -76,10 +61,6 @@ function parseFares($: CheerioAPI): TicketPrice[] {
   return fares;
 }
 
-/**
- * Rows as printed (each clock in 0..1439) → one service day: a departure hours earlier than the one
- * before passed midnight (A12 → A13 ends 23:58, 00:13, 00:28). A few minutes back is left alone.
- */
 function parseRows($: CheerioAPI): TymcRow[] {
   const rows: TymcRow[] = [];
   let offset = 0;
@@ -101,16 +82,11 @@ function parseRows($: CheerioAPI): TymcRow[] {
   return rows;
 }
 
-/**
- * The search result page. Throws when it is the blank form — what TYMC serves (HTTP 200) when the
- * request has no Referer on its own site, or when the form was not accepted.
- */
 export function parseTymcSearch(html: string): TymcSearchPage {
   const $ = load(html);
   const date = $('li.date').first().text().trim() || null;
   const fares = parseFares($);
   if (!date && fares.length === 0) throw new Error('TYMC timetable search returned the blank form, not a result');
-  // Comments are not text, so the commented-out 2023 banner ("更新至112/8/10") is not read.
   const bodyText = $('body').text();
   const banner = /時刻表更新至\s*([\d/]+)(?:[^。]*?行前\s*(\d+)\s*天)?/u.exec(bodyText);
   return {
@@ -122,7 +98,6 @@ export function parseTymcSearch(html: string): TymcSearchPage {
   };
 }
 
-/** The search form's station list: internal id and label ("1", "A1 台北車站"). */
 export function parseTymcStationOptions(html: string): { ref: string; label: string }[] {
   const $ = load(html);
   return $('select[name="start_station"] option').map((_, el) => ({
@@ -131,7 +106,6 @@ export function parseTymcStationOptions(html: string): { ref: string; label: str
   })).get().filter((option) => option.ref !== '');
 }
 
-/** The homepage's 最新營運狀態 (the page repeats it for narrow and wide layouts; the first is read). */
 export function parseTymcStatus(html: string): { normal: boolean | null; text: string } {
   const $ = load(html);
   const block = $('.operation').filter((_, el) => $(el).text().includes('營運狀態')).first();

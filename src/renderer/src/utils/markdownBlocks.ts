@@ -5,18 +5,8 @@ import remarkMath from 'remark-math';
 import type { Nodes, Root, RootContent } from 'mdast';
 import { isMermaidLanguage } from '../../../shared/mermaidFences';
 
-/**
- * An answer's Markdown as top-level blocks, and the way back from what the reader selected on
- * screen to the Markdown that produced it.
- *
- * Offsets are JS string indices into the source, straight from the parser's positions. Parsing
- * uses the same GFM and math syntax the renderer does (`singleDollarTextMath: false`), so a block
- * here is a block on screen.
- */
-
 export type BlockKind = 'paragraph' | 'heading' | 'list' | 'table' | 'code' | 'math' | 'blockquote'
   | 'html' | 'thematicBreak' | 'definition' | 'other'
-  /** A Notion block Yobi does not edit (a table, a child page): it is edited in Notion. */
   | 'locked';
 
 export interface MarkdownBlock {
@@ -30,11 +20,8 @@ export interface SourceRange {
   end: number;
 }
 
-/** Where on the page the selection was, to tell two equal passages apart. */
 export interface SelectionHint {
-  /** Text of the paragraph (or cell, item) the selection sits in. */
   context?: string;
-  /** Visible, non-whitespace characters in the answer before the selection. */
   before?: number;
 }
 
@@ -81,11 +68,6 @@ function detailsDepthChange(value: string): number {
   return opens - closes;
 }
 
-/**
- * Top-level blocks in source order. A `<details>` block is one block from its opening tag to its
- * matching close: the renderer pairs the two tags only when they arrive together, so a block that
- * holds one of them alone would render as stray tag text.
- */
 export function splitMarkdownBlocks(source: string): MarkdownBlock[] {
   const nodes = parse(source).children.filter((node) => startOf(node) >= 0 && endOf(node) >= 0);
   const blocks: MarkdownBlock[] = [];
@@ -110,10 +92,6 @@ export function splitMarkdownBlocks(source: string): MarkdownBlock[] {
   return blocks;
 }
 
-/**
- * Every link and footnote definition in the answer, so a block shown on its own still resolves
- * `[^1]` and `[text][ref]`. The renderer drops definitions nothing in the block refers to.
- */
 export function definitionsSource(source: string, blocks: readonly MarkdownBlock[]): string {
   return blocks
     .filter((block) => block.kind === 'definition')
@@ -121,7 +99,6 @@ export function definitionsSource(source: string, blocks: readonly MarkdownBlock
     .join('\n\n');
 }
 
-/** The block holding `offset`, or the last one starting before it; -1 before the first. */
 export function blockIndexAt(blocks: readonly MarkdownBlock[], offset: number): number {
   let found = -1;
   for (let i = 0; i < blocks.length; i++) {
@@ -131,7 +108,6 @@ export function blockIndexAt(blocks: readonly MarkdownBlock[], offset: number): 
   return found;
 }
 
-/** The visible text of an answer without whitespace, each character tied to its source offset (-1: not in the source). */
 export interface Skeleton {
   chars: string;
   offsets: number[];
@@ -141,14 +117,8 @@ const WHITESPACE = /\s/;
 const ESCAPABLE = /[!-/:-@[-`{-~]/;
 const TAG_ONLY = /^(?:<\/?[a-z][a-z0-9-]*(?:\s[^>]*)?\/?>|<!--[\s\S]*-->)$/i;
 const FENCE_OPEN = /^(?:`{3,}|~{3,})/;
-/** Fences the renderer may draw as a formula instead of code (`latexFenceMath`). */
 const MATH_FENCE = /^(?:math|latex|tex)$/i;
 
-/**
- * Ties each character of a parsed value to where it sits in the source. The value is the source
- * minus syntax (escapes, entities, fences), in order, so a forward scan finds every character; one
- * that cannot be found maps to -1 and the selection holding it does not resolve.
- */
 function alignValue(source: string, value: string, from: number, to: number, skeleton: Skeleton): void {
   let cursor = from;
   for (const char of value) {
@@ -165,7 +135,6 @@ function alignValue(source: string, value: string, from: number, to: number, ske
 
 function buildSkeleton(source: string, root: Root): Skeleton {
   const skeleton: Skeleton = { chars: '', offsets: [] };
-  // GFM numbers footnotes by first reference, and that number is what the page shows.
   const footnoteNumbers = new Map<string, number>();
 
   const walk = (node: Nodes): void => {
@@ -178,14 +147,11 @@ function buildSkeleton(source: string, root: Root): Skeleton {
       case 'inlineCode':
         alignValue(source, node.value, start, end, skeleton);
         return;
-      // The page shows a formula as KaTeX and a diagram as SVG, neither of them the source's
-      // characters; the selection snapshot skips them too, so the two counts stay in step.
       case 'math':
       case 'inlineMath':
         return;
       case 'code': {
         if (isMermaidLanguage(node.lang ?? '') || MATH_FENCE.test(node.lang ?? '')) return;
-        // Skip the opening fence line, or its info string ("ts") would claim the code's letters.
         const slice = source.slice(start, end);
         const bodyFrom = FENCE_OPEN.test(slice) ? start + slice.indexOf('\n') + 1 : start;
         alignValue(source, node.value, bodyFrom, end, skeleton);
@@ -212,7 +178,6 @@ function buildSkeleton(source: string, root: Root): Skeleton {
   return skeleton;
 }
 
-/** The characters `source` shows on the page, without whitespace, each tied to where it sits in `source`. */
 export function visibleSkeleton(source: string): Skeleton {
   return buildSkeleton(source, parse(source));
 }
@@ -225,10 +190,8 @@ function occurrences(haystack: string, needle: string): number[] {
 }
 
 const INLINE_SPANS = new Set(['strong', 'emphasis', 'delete', 'link', 'linkReference', 'inlineCode', 'inlineMath', 'footnoteReference']);
-/** The bare inline tags the renderer turns into elements (`remarkHtmlTags`); in the tree each is two `html` nodes. */
 const PAIRED_TAG = /^<(kbd|sub|sup|mark|u|ins|s)>$/i;
 
-/** Each whitelisted `<tag>` with its `</tag>` among the same parent's children, as one span. */
 function pairedTagSpans(children: readonly Nodes[], spans: SourceRange[]): void {
   children.forEach((child, index) => {
     if (child.type !== 'html') return;
@@ -240,11 +203,6 @@ function pairedTagSpans(children: readonly Nodes[], spans: SourceRange[]): void 
   });
 }
 
-/**
- * Widens a range that cuts through inline markup so it holds the whole of it: half of a bold run
- * replaced would leave a stray `**`, half of a `<kbd>` pair a stray tag. A range wholly inside the
- * markup is left alone, so the markup stays around the replacement.
- */
 function expandInline(root: Root, range: SourceRange): SourceRange {
   const spans: SourceRange[] = [];
   const collect = (node: Nodes): void => {
@@ -258,7 +216,6 @@ function expandInline(root: Root, range: SourceRange): SourceRange {
   return widenToSpans(spans, range);
 }
 
-/** The range grown until it cuts none of `spans`: each one it reaches into is taken whole. */
 export function widenToSpans(spans: readonly SourceRange[], range: SourceRange): SourceRange {
   let { start, end } = range;
   let changed = true;
@@ -287,9 +244,6 @@ function pickCandidate(candidates: number[], skeleton: Skeleton, needleLength: n
   if (pool.length === 1) return pool[0];
   const { before } = hint;
   if (typeof before !== 'number') return null;
-  // The count can still drift from the source (a footnote's back link, an image's alt text), so the
-  // nearest candidate only wins clearly: close to the count, and well closer than the runner-up.
-  // Anything less is no answer — a replace in the wrong place is worse than none.
   const ranked = [...pool].sort((a, b) => Math.abs(a - before) - Math.abs(b - before));
   const best = Math.abs(ranked[0] - before);
   const next = Math.abs(ranked[1] - before);
@@ -297,16 +251,9 @@ function pickCandidate(candidates: number[], skeleton: Skeleton, needleLength: n
   return ranked[0];
 }
 
-/** How far the page's character count may sit from the source's and still name a candidate. */
 const BEFORE_TOLERANCE = 8;
 const ENTITY = /^&(?:#\d+|#x[0-9a-f]+|[a-z][a-z0-9]*);/i;
 
-/**
- * Where in the source the selected text came from, or null when it cannot be told for sure: the
- * text is not in the source as written (a rendered formula, a diagram) or it appears more than
- * once and the hint does not settle which. `shown` is what the page shows when that is not `source`
- * rendered as it is (a Notion document, see `locateNotionSelection`).
- */
 export function locateSelection(source: string, selected: string, hint: SelectionHint = {}, shown?: Skeleton): SourceRange | null {
   const needle = selected.replace(/\s+/g, '');
   if (!needle) return null;
@@ -320,14 +267,11 @@ export function locateSelection(source: string, selected: string, hint: Selectio
   const last = skeleton.offsets[at + needle.length - 1];
   if (first < 0 || last < 0) return null;
   for (let i = at; i < at + needle.length; i++) if (skeleton.offsets[i] < 0) return null;
-  // `\*` shows as `*`: the escape belongs with it, or the replacement would start escaped.
   const start = first > 0 && source[first - 1] === '\\' && ESCAPABLE.test(source[first]) ? first - 1 : first;
-  // `&amp;` shows as `&`: a range ending on its `&` must take the whole reference.
   const entity = source[last] === '&' ? ENTITY.exec(source.slice(last)) : null;
   return expandInline(root, { start, end: entity ? last + entity[0].length : last + 1 });
 }
 
-/** The range grown to whole blocks: from the start of the first block it touches to the end of the last. */
 export function expandToBlocks(blocks: readonly MarkdownBlock[], range: SourceRange): SourceRange {
   const first = blockIndexAt(blocks, range.start);
   const last = blockIndexAt(blocks, Math.max(range.start, range.end - 1));
@@ -339,14 +283,12 @@ export function expandToBlocks(blocks: readonly MarkdownBlock[], range: SourceRa
 
 const BLOCK_LINE = /^\s*(?:[-*+]\s|\d+[.)]\s|#{1,6}\s|>|\|.*\||`{3,}|~{3,}|\$\$)/;
 
-/** Text that is blocks of its own (paragraphs, a list, a table): it replaces whole blocks, never part of a sentence. */
 export function isBlockLevelText(text: string): boolean {
   const body = text.trim();
   if (/\n\s*\n/.test(body)) return true;
   return body.split('\n').some((line) => BLOCK_LINE.test(line));
 }
 
-/** The range holds the whole of every block it touches (give or take surrounding whitespace). */
 function coversWholeBlocks(source: string, blocks: readonly MarkdownBlock[], range: SourceRange): boolean {
   const grown = expandToBlocks(blocks, range);
   return source.slice(grown.start, range.start).trim() === '' && source.slice(range.end, grown.end).trim() === '';
@@ -355,12 +297,6 @@ function coversWholeBlocks(source: string, blocks: readonly MarkdownBlock[], ran
 const MARKER_ONLY = /^[ \t]*(?:[-*+]|\d+[.)])[ \t]+$/;
 const INSIDE_LIST = /^(?:[ \t]+\S|[ \t]*(?:[-*+]|\d+[.)])[ \t])/;
 
-/**
- * List items selected whole, as the page shows them: from just after the first item's bullet (the
- * bullet is never part of a selection) to the end of a line. The rewrite takes their place as long
- * as each of its lines after the first stays in the list — indented, or an item of its own — since
- * a bare line there would run into the item above, and a blank one would loosen the list.
- */
 function wholeListItems(source: string, range: SourceRange, body: string): { start: number; end: number; text: string } | null {
   const lineStart = source.lastIndexOf('\n', range.start - 1) + 1;
   if (!MARKER_ONLY.test(source.slice(lineStart, range.start))) return null;
@@ -371,21 +307,12 @@ function wholeListItems(source: string, range: SourceRange, body: string): { sta
   return { start: range.start, end: range.end, text: body };
 }
 
-/**
- * Where a replacement goes, or null when it cannot go anywhere without losing text the user did
- * not select. A phrase replaces the selected words. Block-level text (paragraphs, a list, a table)
- * replaces the blocks the selection covers whole; inside one paragraph it splits it, keeping the
- * words before and after the selection as paragraphs of their own. Whole items of a list take a
- * rewrite that is still list items. Any other part of a list, or of a table, a quote or a
- * `<details>`, cannot hold a new block, so that is refused — insert below instead.
- */
 export function planReplace(source: string, range: SourceRange, text: string): { start: number; end: number; text: string } | null {
   const body = text.trim();
   const blocks = splitMarkdownBlocks(source);
   const first = blockIndexAt(blocks, range.start);
   const last = blockIndexAt(blocks, Math.max(range.start, range.end - 1));
   const block = blocks[first];
-  // Lines over lines of a list: plain lines in place of items would run into the item above.
   const overItems = block?.kind === 'list' && body.includes('\n') && source.slice(range.start, range.end).includes('\n');
   if (!isBlockLevelText(body) && !overItems) return { start: range.start, end: range.end, text: body };
   if (coversWholeBlocks(source, blocks, range)) {
@@ -400,10 +327,6 @@ export function planReplace(source: string, range: SourceRange, text: string): {
   return { start: block.start, end: block.end, text: [before, body, after].filter(Boolean).join('\n\n') };
 }
 
-/**
- * The source with `text` in place of `range` (see `planReplace`; null when it cannot be placed),
- * or after the block where the range ends, as a block of its own.
- */
 export function applyRewrite(source: string, range: SourceRange, text: string, mode: 'replace' | 'insertBelow'): string | null {
   const body = text.trim();
   if (mode === 'replace') {

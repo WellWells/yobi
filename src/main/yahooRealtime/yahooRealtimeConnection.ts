@@ -1,8 +1,3 @@
-/**
- * Builds the live, in-process Yahoo Realtime MCP connection: the service on Electron's network
- * stack (a plain GET, no cookies: Yahoo serves a visitor everything these tools read), behind an
- * MCP server linked to an SDK Client. Loaded lazily by the registry.
- */
 import { fetchRawResponse } from '../pageLoader';
 import { userAgentForUrl } from '../userAgent';
 import { NAVIGATION_HEADERS, stayOnHosts } from '../flow/skills/siteFetch';
@@ -28,7 +23,6 @@ const fetchYahoo: YahooRealtimeFetch = async (url, kind, signal) => {
 
 let service: YahooRealtimeService | null = null;
 
-/** The one service, for the connector and the release self-test. */
 export function yahooRealtimeService(): YahooRealtimeService {
   service ??= createYahooRealtimeService(fetchYahoo);
   return service;

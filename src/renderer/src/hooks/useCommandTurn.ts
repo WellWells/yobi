@@ -5,7 +5,6 @@ import { NEW_CONVERSATION_KEY, useAppStore } from '../store/appStore';
 import { remapPathValues, useConversationMoves } from '../store/conversationMoves';
 import { consumeSendStopped, giveBackStoppedPrompt } from '../utils/stoppedSends';
 
-/** The question a pending send shows, wherever its conversation is. */
 export function pendingPromptOf(sendId: string): string {
   for (const turns of Object.values(useAppStore.getState().pendingTurns)) {
     const turn = turns.find((candidate) => candidate.sendId === sendId);
@@ -20,13 +19,39 @@ function nextCommandSendId(): string {
   return `cmd-${Date.now()}-${commandSendCounter}`;
 }
 
+export interface CommandTurnStart {
+  conversationPath: string;
+  prompt: string;
+  runId?: string;
+  attachments?: string[];
+  command?: boolean;
+}
+
+async function showLanded(sendId: string, origin: string | undefined, filePath: string): Promise<void> {
+  const latest = await fileApi.getList();
+  const stillHere = (useAppStore.getState().selectedFile?.path ?? '') === (origin ?? '');
+  useAppStore.getState().setFiles(latest);
+
+  const file = latest.find((candidate) => candidate.path === filePath);
+  if (!stillHere || !file) {
+    if (file) useAppStore.getState().markFileUnread(file.path);
+    useAppStore.getState().clearPendingTurn(sendId);
+    return;
+  }
+
+  useAppStore.getState().selectFile(file);
+  const content = await fileApi.getContent(file.path);
+  startTransition(() => {
+    useAppStore.getState().setFileContent(content);
+    useAppStore.getState().clearPendingTurn(sendId);
+  });
+}
+
 export function useCommandTurn() {
   const originBySendId = useRef(new Map<string, string>());
-  // A conversation moved into a folder while its command ran is still where the answer goes.
   useConversationMoves((moves) => remapPathValues(originBySendId.current, moves));
 
-  const begin = useCallback((prompt: string, runId?: string, attachments?: string[], command?: boolean): string => {
-    const conversationPath = useAppStore.getState().selectedFile?.path ?? '';
+  const begin = useCallback(({ conversationPath, prompt, runId, attachments, command }: CommandTurnStart): string => {
     const sendId = nextCommandSendId();
     const attached = attachmentMetaNames(attachments ?? []);
     originBySendId.current.set(sendId, conversationPath);
@@ -44,10 +69,14 @@ export function useCommandTurn() {
     return sendId;
   }, []);
 
-  /** True when the user stopped it: nothing went wrong, so the caller shows no error. */
-  const fail = useCallback((sendId: string): boolean => {
+  const fail = useCallback((sendId: string, keptPath?: string): boolean => {
+    const origin = originBySendId.current.get(sendId);
     originBySendId.current.delete(sendId);
     const stoppedByUser = consumeSendStopped(sendId);
+    if (keptPath) {
+      void showLanded(sendId, origin, keptPath).catch(() => useAppStore.getState().clearPendingTurn(sendId));
+      return stoppedByUser;
+    }
     if (stoppedByUser) giveBackStoppedPrompt(pendingPromptOf(sendId));
     useAppStore.getState().clearPendingTurn(sendId);
     return stoppedByUser;
@@ -61,25 +90,7 @@ export function useCommandTurn() {
       useAppStore.getState().clearPendingTurn(sendId);
       return;
     }
-
-    const latest = await fileApi.getList();
-    // Read BEFORE the list is applied: setFiles releases a selection that is no longer listed,
-    // and this question is about whether the user has navigated away, not about that.
-    const stillHere = (useAppStore.getState().selectedFile?.path ?? '') === (origin ?? '');
-    useAppStore.getState().setFiles(latest);
-
-    const file = latest.find((candidate) => candidate.path === filePath);
-    if (!stillHere || !file) {
-      useAppStore.getState().clearPendingTurn(sendId);
-      return;
-    }
-
-    useAppStore.getState().selectFile(file);
-    const content = await fileApi.getContent(file.path);
-    startTransition(() => {
-      useAppStore.getState().setFileContent(content);
-      useAppStore.getState().clearPendingTurn(sendId);
-    });
+    await showLanded(sendId, origin, filePath);
   }, []);
 
   return { begin, finish, fail };

@@ -12,17 +12,10 @@ interface Props {
   sectionGap: number;
 }
 
-/** A site's name as the user knows it; the playlist row is no site, so it says what it takes. */
 function siteName(site: LinkSiteId, t: (key: string) => string): string {
   return site === 'm3u8' ? t('settings.linkRecognition.m3u8') : siteLabel(site);
 }
 
-/**
- * Which pasted site links Yobi handles itself: one switch per site in a two-column grid — every site
- * does the same thing, so it is said once above the grid, not per row. A site shown only in its
- * region (PTT, Dcard: Taiwan) is simply absent elsewhere. One set of switches for the desktop and
- * the bots. Google Maps has its own card (`MapsLinkSetting`), with its photo settings.
- */
 export const LinkRecognitionSetting: React.FC<Props> = ({ t, visible, sectionGap }) => {
   const state = useLinkRecognitionStore((s) => s.state);
   const loaded = useLinkRecognitionStore((s) => s.loaded);

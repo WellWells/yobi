@@ -73,12 +73,9 @@ interface PromptInputAreaProps {
   t: (key: string) => string;
   activeModelUrl: string;
   onChangeModel: (url: string) => void;
-  /** A row of `/model`: the provider and, where it has them, one of its models. */
   onPickModel: (stop: ModelStop) => void;
-  /** `/model <words>` sent with nothing matching them. */
   onUnknownModel: (query: string) => void;
   onSend: (text: string) => boolean;
-  /** A draft starting with `!`: the command runs on this computer. Absent where nothing may run. */
   onRunShell?: (command: string) => boolean;
   attachments: PromptAttachment[];
   notice: string | null;
@@ -88,94 +85,56 @@ interface PromptInputAreaProps {
   attachAccept: string;
   onRemoveAttachment: (id: string) => void;
   chatCommands: ChatCommand[];
-  /**
-   * `connectorIds` overrides the conversation's active set for this one send. A connector command
-   * discloses and sends in the same keystroke, and the state update has not flushed yet, so the
-   * caller has to be handed the set it just produced rather than reading a stale one.
-   */
   onRunCommand: (
     command: ChatCommand,
     input: string,
     connectorIds?: readonly string[],
-    /** Same reason as `connectorIds`: a send that just turned web on cannot read it back yet. */
     web?: boolean,
   ) => boolean;
   onUnknownCommand: (command: string) => void;
-  /** Agent when switched on or implied by web or a connector; chat otherwise. */
   chatMode: ChatMode;
-  /** Mode switches the user did not pick (automatic routing and its undo); also the fallback when `onPickMode` is absent. */
   onChangeMode: (mode: ChatMode) => void;
-  /** The user picked a mode themself (menu, `/agent`, `/chat`): also what a new chat starts in. */
   onPickMode?: (mode: ChatMode) => void;
   web: boolean;
-  /** The user switched web off for this conversation; `web` is also false in the untouched default. */
   webOff: boolean;
   onToggleWeb: () => void;
   onSetWeb: (on: boolean) => void;
-  /** Answers from the attached knowledge bases alone (`useConversationConnectors`). */
   knowledgeOnly?: boolean;
   onSetKnowledgeOnly?: (on: boolean) => void;
-  /** Documents "knowledge base only" is limited to (0 = whole bases), and lifting that limit. */
   knowledgeFileCount?: number;
   onWholeKnowledge?: () => void;
-  /** Bumped when an agent run went online on its own; shows the same undo notice as a typed search. */
   autoWebSignal?: number;
   connectors: KeywordCandidate[];
   activeConnectorIds: readonly string[];
   onToggleConnector: (id: string) => void;
-  /** Discloses connectors and switches to agent mode; returns the resulting active set. */
   onDiscloseConnectors: (ids: readonly string[]) => readonly string[];
   onRemoveConnectors: (ids: readonly string[]) => void;
-  /** Empty chat: the composer sits under the greeting instead of docking at the bottom edge. */
   centered?: boolean;
-  /** Nothing above it to keep apart (an empty chat docked at the foot of a narrow window): no rule on top. */
   bare?: boolean;
-  /**
-   * The conversation is waiting for an answer: the send button becomes Stop, as in Gemini, ChatGPT
-   * and Claude. Enter still sends the draft (it waits its turn), only the button changes.
-   */
   onStop?: () => void;
 }
 
-/** The conversation column (720) plus the composer's padding; rows above the centred composer use it too. */
 export const CENTERED_MAX_WIDTH = 760;
 
 export interface PromptInputAreaHandle {
   focusPrompt: () => void;
   insertQuote: (text: string) => void;
-  /**
-   * Sends `text` the way the send button sends the box's text — same modes, commands and routing —
-   * while the box's own draft, quotes and attachments stay as they are (an edited question).
-   */
   sendText: (text: string, hasAttachments: boolean) => void;
-  /** A stopped question comes back to be edited; a draft typed meanwhile is never replaced. */
   restoreDraft: (text: string) => void;
 }
 
-/** What one send reads from, and clears in, the composer. */
 interface SendSource {
   withQuotes: (text: string) => string;
   quoteCount: number;
   hasAttachments: boolean;
-  /** The box's own text, which a command that only switches something may clear or fill. */
   fromDraft: boolean;
-  /** The typed text went out; quotes and attachments stay. */
   clearText: () => void;
-  /** The whole message went out. */
   clearAll: () => void;
-  /**
-   * An edited question: always a message, never a `!` or `/` command. The conversation was cut
-   * back before it is routed, and a command (a model switch, an unknown name, `/new`) sends nothing.
-   */
   asMessage?: boolean;
 }
 
 const NOOP = (): void => {};
 
-/*
- * Memoised: ChatView draws again several times while a conversation opens, and its props then
- * stay the same (only the connector ones change, between conversations). Keep them stable.
- */
 export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle, PromptInputAreaProps>(({
   t,
   activeModelUrl,
@@ -220,20 +179,13 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
   const [inputFocused, setInputFocused] = useState(false);
   const tempChatMode = useAppStore((s) => s.tempChatMode);
   const [highlightedIndex, setHighlightedIndex] = useState(0);
-  /** What the last send attached on its own, and the mode before it, so undo restores the pill too. */
   const [autoAttached, setAutoAttached] = useState<{ ids: readonly string[]; from: ChatMode }>(
     { ids: [], from: 'chat' },
   );
-  /** Whether the last send was routed to an agent run as a flow request, and the mode before it (for undo). */
   const [autoFlow, setAutoFlow] = useState<{ active: boolean; from: ChatMode }>(
     { active: false, from: 'chat' },
   );
-  /**
-   * Whether the last send turned "web" on because it asked for a web search. No mode is recorded:
-   * the mode follows from the capabilities, so turning web back off is the whole undo.
-   */
   const [autoWeb, setAutoWeb] = useState(false);
-  // An agent run that went online by itself announces it the same way, with the same undo.
   useEffect(() => {
     if (autoWebSignal > 0) setAutoWeb(true);
   }, [autoWebSignal]);
@@ -244,8 +196,6 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
     : fillTemplate(t('chat.model.tooltip').replace(' · {{shortcut}}', ''), { shortcut: '' });
   const promptInputRef = useRef<HTMLTextAreaElement>(null);
 
-  // Ctrl+G: every save in the editor lands here as it happens; closing the editor brings the
-  // caret back, at the end of what came in.
   const externalEditor = useExternalEditor({
     onText: (text, closed) => {
       const field = promptInputRef.current;
@@ -303,13 +253,11 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
     () => (modelQuery === null ? [] : filterModelStops(modelStops, modelQuery)),
     [modelQuery, modelStops],
   );
-  // Stays open with nothing matching, so the typed words visibly found nothing.
   const modelMenuOpen = modelQuery !== null && !menuDismissed;
   const listLength = modelMenuOpen ? filteredStops.length : menuOpen ? filteredCommands.length : 0;
   const menuDirection = composerMenuDirection(centered);
 
   useEffect(() => { setHighlightedIndex(0); }, [slashQuery]);
-  // An unfiltered list starts on the model already in use, so Enter there changes nothing.
   useEffect(() => {
     if (modelQuery === null) return;
     const current = modelQuery.trim() === ''
@@ -322,7 +270,6 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
     onChangeMode(mode);
     promptInputRef.current?.focus();
   }, [onChangeMode]);
-  // The user's own pick, as opposed to a send that switched modes by itself or an undo of one.
   const pickMode = useCallback((mode: ChatMode) => {
     (onPickMode ?? onChangeMode)(mode);
     promptInputRef.current?.focus();
@@ -343,8 +290,6 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
       pickMode(mode);
       return;
     }
-    // Picking a connector is a declaration, not a command to run: it puts that server on the
-    // table for the rest of the conversation and leaves the box empty to type into.
     if (parseMcpCommandFlowId(command.flowId)) {
       setPromptInput('');
       setMenuDismissed(false);
@@ -383,17 +328,11 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
     ? t('chat.mode.attachments.ignored')
     : null;
 
-  // Only the ones still disclosed: answering the notice has to make it go away, and a connector
-  // dropped from the pill in the meantime is already answered for.
   const autoAttachedConnectors = useMemo(
     () => connectors
       .filter((c) => autoAttached.ids.includes(c.id) && activeConnectorIds.includes(c.id)),
     [connectors, autoAttached, activeConnectorIds],
   );
-  // The notice belongs to the conversation that produced it. Left alone it would still be on
-  // screen after switching to another one, where answering it would drop a connector that
-  // conversation disclosed for itself. An empty path is a conversation with no file yet — the
-  // composer's connectors carry into the file its first turn creates, so the notice does too.
   const selectedPath = useAppStore((s) => s.selectedFile?.path ?? '');
   const noticePath = useRef('');
   useEffect(() => {
@@ -417,15 +356,11 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
 
   const undoAutoAttach = useCallback((): void => {
     onRemoveConnectors(autoAttached.ids);
-    // Web the same send turned on is named in the same notice, so it goes with the connectors.
     if (autoWeb) undoAutoWeb();
-    // Only when the send moved it. Someone already in agent mode asked for that themselves.
     if (autoAttached.from !== 'agent') handleChangeMode(autoAttached.from);
     setAutoAttached({ ids: [], from: 'chat' });
   }, [autoAttached, autoWeb, undoAutoWeb, onRemoveConnectors, handleChangeMode]);
 
-  // A `!` draft says where it will run before it is sent: the shell and folder can change between
-  // commands (a `cd`, a new default terminal), so they are asked for each time the draft turns into one.
   const shellDraft = onRunShell !== undefined && shellBangCommand(promptInput) !== null;
   const [shellInfo, setShellInfo] = useState<ShellInfo | null>(null);
   useEffect(() => {
@@ -440,23 +375,18 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
     return () => { current = false; };
   }, [shellDraft, selectedPath]);
 
-  // One strip, one notice. The mode pill already names every disclosed connector, so this line
-  // only carries what the pill cannot: that nobody chose it, and how to take it back.
   const composerNotice = pickComposerNotice({
     shell: shellDraft && shellInfo
       ? fillTemplate(t('chat.shell.notice'), { shell: shellInfo.shell, folder: shellInfo.folder })
       : null,
     autoAttachedNames: autoAttachedConnectors.map((c) => c.name),
     autoFlowActive: autoFlow.active,
-    // Only while it is still on: switching it off in the pill has already answered the notice.
     autoWebActive: autoWeb && web,
     webLabel: t('chat.capability.web.label'),
     plain: notice ?? modeNotice,
     editorOpen: externalEditor.editing,
   });
   const AgentGlyph = commandIcon(BUILTIN_AGENT_FLOW_ID);
-  // One brand mark only when one connector is named. Showing LINE's glyph next to "LINE, Notion"
-  // reads as "LINE did this", so several fall back to the generic connector icon.
   const noticeIcon = composerNotice?.kind === 'connectors'
     ? renderCandidateIcon(autoAttachedConnectors.length === 1 ? autoAttachedConnectors[0] : undefined, 15)
     : composerNotice?.kind === 'flow'
@@ -480,7 +410,6 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
   const clearComposer = useCallback((): void => {
     setPromptInput('');
     setQuotes([]);
-    // The draft went out; a later save in the editor must not refill the box.
     void finishEditor(false);
   }, [finishEditor]);
 
@@ -488,8 +417,6 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
     const { withQuotes, clearText } = source;
     const clearComposer = source.clearAll;
     const keepFocus = (): void => { promptInputRef.current?.focus(); };
-    // Ahead of everything else: a `!` line is a command for this computer in any mode. Quotes and
-    // attachments stay for the next message, since nothing here would carry them.
     const shellCommand = onRunShell && !source.asMessage ? shellBangCommand(text) : null;
     if (onRunShell && shellCommand !== null) {
       if (shellCommand && onRunShell(shellCommand)) clearText();
@@ -497,14 +424,11 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
       return;
     }
     const parsed = source.asMessage ? null : parseSlashCommand(text);
-    // Handled before the notices are cleared: switching models is not a send, so it leaves the
-    // one about the last send standing.
     const modelCommand = parsed
       ? chatCommands.find((c) => c.flowId === BUILTIN_MODEL_FLOW_ID && c.command === parsed.command)
       : undefined;
     if (parsed && modelCommand) {
       if (!parsed.args) {
-        // On its own it opens the list rather than doing nothing.
         if (source.fromDraft) {
           setPromptInput(`/${modelCommand.command} `);
           setMenuDismissed(false);
@@ -518,7 +442,6 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
       keepFocus();
       return;
     }
-    // Not a send either: showing the recap leaves the notice about the last send, and its undo, standing.
     const recapCommand = parsed
       ? chatCommands.find((c) => c.flowId === BUILTIN_RECAP_FLOW_ID
         && (c.command === parsed.command || (c.aliases ?? []).includes(parsed.command)))
@@ -529,13 +452,9 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
       keepFocus();
       return;
     }
-    // A send is the only place the notice can be answered for, so it starts every send clear
-    // rather than being left over from the one before.
     setAutoAttached({ ids: [], from: chatMode });
     setAutoFlow({ active: false, from: chatMode });
     setAutoWeb(false);
-    // An explicit web-search request turns web on for this conversation, undone like an auto-attached connector,
-    // never in one the user switched web off in (`autoEnablesWeb`). The run is handed the value because state has not flushed yet.
     const enableWeb = (): void => {
       onSetWeb(true);
       setAutoWeb(true);
@@ -567,8 +486,6 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
           keepFocus();
           return;
         }
-        // An ordinary agent turn with the connector disclosed, not invoked; it keeps every built-in tool.
-        // Falls back to the connector command if the agent built-in is missing; the run handler accepts either.
         const runAs = chatCommands.find((c) => c.flowId === BUILTIN_AGENT_FLOW_ID) ?? match;
         if (onRunCommand(runAs, withQuotes(parsed.args), disclosed, webForAgentRun(parsed.args))) clearComposer();
         keepFocus();
@@ -588,13 +505,8 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
       keepFocus();
       return;
     }
-    // A link on its own runs what a bot chat runs for it, in any mode — the agent too: an X post
-    // shows its text and media, a YouTube video the download menu with its summary button. No
-    // model and no connector; the turn's buttons download, summarize or analyze.
-    // An agent waiting on this conversation takes the link as its answer, as a bot chat does.
     const answering = useAgentRunStore.getState().pendingQuestion?.conversationPath
       === (useAppStore.getState().selectedFile?.path ?? '');
-    // A site switched off in Settings › Recognize links is an ordinary message.
     const plainMessage = source.quoteCount === 0 && !source.hasAttachments && !answering;
     const linkFlow = plainMessage
       ? desktopLinkFlowFor(text, currentLinkSiteFilter())
@@ -604,9 +516,6 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
       keepFocus();
       return;
     }
-    // Naming a connector in an ordinary sentence discloses it and makes this an agent turn.
-    // Disclosure, not instruction: the model still decides the connector is not the right
-    // instrument for this question, exactly as it does for one the user typed a slash for.
     const { named, attached, forThisMessage } = composerConnectors(text, connectors, activeConnectorIds, webOff);
     const messageScope = forThisMessage.length > 0 ? [...activeConnectorIds, ...forThisMessage] : undefined;
     const agentCommand = chatCommands.find((c) => c.flowId === BUILTIN_AGENT_FLOW_ID);
@@ -620,13 +529,7 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
         return;
       }
     }
-    // Decided up front but applied only on the branch that runs as an agent: a flow request below
-    // is routed on its own terms.
     const wantsWeb = agentCommand !== undefined && autoEnablesWeb(text, { web, webOff });
-    // A picture asked for ("使用 gpt 產生…"; nobody named = Gemini) is drawn on that page for this
-    // message only, the mode and the model left as set — unless the chat's own model is the one
-    // asked for and its ordinary send below brings the picture back, in its own thread. Only when
-    // the picture is the whole job (`pictureIsWholeJob`); the agent below draws too.
     if (
       plainMessage
       && pictureIsWholeJob(text, named.length > 0)
@@ -637,8 +540,6 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
       return;
     }
     if (attached.length > 0 && agentCommand) {
-      // The set is handed to the run rather than read back from state, which has not flushed
-      // yet — the same reason the connector command path passes its own. Web likewise.
       const disclosed = onDiscloseConnectors(attached);
       setAutoAttached({ ids: attached, from: chatMode });
       if (wantsWeb) enableWeb();
@@ -646,9 +547,6 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
       keepFocus();
       return;
     }
-    // Asking for a flow is asking for something to be built, which only an agent run can do.
-    // Routed here rather than left to the model: in plain chat there is no `build_flow` to call,
-    // so the answer would be a description of the flow the user wanted created.
     if (!modeCommand && agentCommand && looksLikeFlowRequest(text)) {
       handleChangeMode('agent');
       setAutoFlow({ active: true, from: chatMode });
@@ -662,8 +560,6 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
       keepFocus();
       return;
     }
-    // A question an agent lookup answers (weather, stock price, exchange rate, a linked page) runs as an
-    // agent turn for this message only; the mode stays plain chat, which is faster and keeps the provider's thread.
     if (!modeCommand && agentCommand && (messageScope || looksLikeToolRequest(text))) {
       if (onRunCommand(agentCommand, withQuotes(text), messageScope)) clearComposer();
       keepFocus();
@@ -699,7 +595,6 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
     });
   }, [promptInput, quotes.length, attachments.length, withQuotes, clearComposer, finishEditor, routeSend]);
 
-  // The handle is made once; it reaches the routing as it is at the moment of the send.
   const routeSendRef = useRef(routeSend);
   routeSendRef.current = routeSend;
 
@@ -716,8 +611,6 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
     }
   }, [onAddFiles, onAddFromClipboard]);
 
-  // Ctrl+Shift+V: main answers with the copied files' paths, or — nothing copied — pastes the
-  // clipboard the ordinary way, which then reaches handlePaste exactly like Ctrl+V.
   const pasteCopiedPaths = useCallback(async () => {
     const paths = await attachmentApi.pastePaths().catch((): string[] => []);
     const field = promptInputRef.current;
@@ -879,7 +772,6 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
             onKeyDown={handleKeyDown}
             placeholder={placeholder}
             minRows={2}
-            // Shift+Tab cycles the model only here; elsewhere it moves focus back (WCAG 2.1.1).
             data-shortcut-area="composer"
           />
         </Box>
@@ -894,8 +786,6 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
           />
           <ModeDropdown
             value={chatMode}
-            // Not `pickMode`: a row of an open menu keeps focus in the menu (a mouse click still
-            // reaches the prompt through the frame's own click).
             onChangeMode={onPickMode ?? onChangeMode}
             web={web}
             onToggleWeb={onToggleWeb}

@@ -8,7 +8,6 @@ import { BUILTIN_AGENT_COMMAND } from '../../shared/types';
 import { findBuiltinConnector } from '../../shared/builtinConnectors';
 import { readKnowledgeFileScope, splitKnowledgeIds } from '../../shared/knowledgeBase';
 
-/** Knowledge base ids the user still has; anything else the renderer sent is dropped. */
 function configuredKnowledgeIds(ids: readonly string[]): string[] {
   return ids.filter((id) => config.knowledgeBases.some((kb) => kb.id === id));
 }
@@ -16,7 +15,12 @@ import { loadLanguageData, t } from '../i18n';
 import { cancelAllAgentConfirms } from '../chat/agentConfirmBridge';
 import { executeAgentRun } from '../chat/agentCommand';
 import { mergeConversationThread } from '../chat/conversationStore';
-import { normalizeAiUrl, sendLog } from '../helpers';
+import { keepFailedTurn } from '../chat/failedTurns';
+import { keepQuestionAtQuit } from '../chat/unansweredAtQuit';
+import { listOutputFiles } from '../files';
+import { normalizeAiUrl, sendLog, sendToRenderer } from '../helpers';
+import { discardEmptyConversation } from '../output';
+import { isTempChatMode } from '../tempChat';
 import { clearTrustedShellCommands, removeTrustedShellCommand, trustedShellCommands } from '../chat/trustedCommands';
 import type { TrustedCommand } from '../../shared/trustedCommands';
 import {
@@ -25,34 +29,110 @@ import {
   deleteRunState,
   dropUnansweredAsk,
   isBotRun,
+  listInterruptedRuns,
   listResumableRuns,
   loadRunState,
   pruneOldRuns,
   readRunConnectors,
   runHasEnded,
+  saveRunState,
 } from '../flow/agent/agentRunStore';
 import type { IpcContext } from './context';
 
+const takenBackRuns = new Set<string>();
+
+interface AskedRun {
+  conversationPath?: string | undefined;
+  conversationId?: string | undefined;
+  prompt: string;
+  runId?: string;
+  command?: string;
+  attachments?: readonly string[] | undefined;
+  again?: boolean;
+}
+
+function askedOf(state: AgentRunState, prompt: string, again = false): AskedRun {
+  return {
+    conversationPath: state.conversationPath,
+    conversationId: state.conversationId,
+    prompt,
+    runId: state.runId,
+    command: state.mcpCommandName?.trim() || BUILTIN_AGENT_COMMAND,
+    attachments: state.attachments,
+    again,
+  };
+}
+
+async function settleUnanswered(result: AgentCommandResult, asked: AskedRun): Promise<AgentCommandResult> {
+  const takenBack = asked.runId ? takenBackRuns.delete(asked.runId) : false;
+  if (result.success || !asked.conversationPath || isTempChatMode()) return result;
+  if (takenBack) {
+    if (await discardEmptyConversation(asked.conversationPath, asked.runId)) sendToRenderer(IPC.FILE_LIST, await listOutputFiles());
+    return result;
+  }
+  const kept = await keepFailedTurn({
+    conversationPath: asked.conversationPath,
+    ...(asked.conversationId ? { conversationId: asked.conversationId } : {}),
+    prompt: asked.prompt,
+    error: result.error ?? '',
+    ...(asked.runId ? { runId: asked.runId } : {}),
+    ...(asked.command ? { command: asked.command } : {}),
+    ...(asked.attachments?.length ? { attachments: asked.attachments } : {}),
+    ...(asked.again ? { again: true } : {}),
+  });
+  if (!kept) return result;
+  sendToRenderer(IPC.FILE_LIST, await listOutputFiles());
+  return { ...result, filePath: kept };
+}
+
+async function closeUnanswered(state: AgentRunState, result: AgentCommandResult): Promise<void> {
+  if (result.success || state.status !== 'running') return;
+  if (!state.conversationPath || takenBackRuns.has(state.runId)) return;
+  state.status = 'failed';
+  if (result.error) state.error = result.error;
+  state.updatedAt = new Date().toISOString();
+  await saveRunState(state).catch((err: unknown) => {
+    sendLog(`⚠️ [agent] Could not close run ${state.runId} (${err instanceof Error ? err.message : String(err)})`);
+  });
+}
+
+async function keepInterruptedRuns(): Promise<void> {
+  try {
+    const interrupted = (await listInterruptedRuns()).filter((state) => state.conversationPath);
+    if (interrupted.length === 0) return;
+    const error = t((await loadLanguageData(config.locale)) ?? {}, 'agent.error.interrupted');
+    for (const state of interrupted) {
+      state.status = 'failed';
+      state.error = error;
+      state.updatedAt = new Date().toISOString();
+      await saveRunState(state);
+      await keepFailedTurn({
+        conversationPath: state.conversationPath,
+        ...(state.conversationId ? { conversationId: state.conversationId } : {}),
+        prompt: state.goal,
+        error,
+        runId: state.runId,
+        command: state.mcpCommandName?.trim() || BUILTIN_AGENT_COMMAND,
+        ...(state.attachments?.length ? { attachments: state.attachments } : {}),
+        again: true,
+      });
+    }
+    sendLog(`[agent] ${interrupted.length} run(s) interrupted by the last exit were kept in their conversations`);
+    sendToRenderer(IPC.FILE_LIST, await listOutputFiles());
+  } catch (err: unknown) {
+    sendLog(`⚠️ [agent] Could not settle the runs the last exit interrupted (${err instanceof Error ? err.message : String(err)})`);
+  }
+}
+
 interface DisclosedServers {
   ids: string[];
-  /** Badge label for the turn: the connector's own command when it is the only one. */
   command: string;
 }
 
-/**
- * Resolve the connector ids the renderer asked to disclose against what the user actually
- * configured. Unknown or `agentEnabled: false` ids are DROPPED rather than fatal: the set is
- * sticky for a whole conversation, so a connector deleted or switched off in Settings halfway
- * through would otherwise make every later send in that conversation fail with an error naming
- * something the user can no longer see. Dropping every id of a non-empty request is still an
- * error — that one the user can act on.
- */
 export function resolveDisclosedServers(serverIds: readonly string[] | undefined): DisclosedServers {
   const wanted = [...new Set((serverIds ?? []).map((id) => id.trim()).filter(Boolean))];
   const resolved = wanted
     .flatMap((id) => {
-      // A built-in connector is not in config.mcpServers; its config flag is the user's
-      // authoritative opt-in, so resolve it from there rather than dropping it.
       const builtin = findBuiltinConnector(id);
       if (builtin) {
         return config[builtin.flag] ? [builtin.descriptor()] : [];
@@ -67,9 +147,8 @@ export function resolveDisclosedServers(serverIds: readonly string[] | undefined
 }
 
 export function registerAgentHandlers(ctx: IpcContext): void {
-  void pruneOldRuns(Date.now());
+  void pruneOldRuns(Date.now()).then(keepInterruptedRuns);
 
-  // List and remove only: nothing the renderer sends can add a program (see chat/trustedCommands.ts).
   ipcMain.handle(IPC.AGENT_TRUSTED_COMMANDS_LIST, (): readonly TrustedCommand[] => trustedShellCommands());
   ipcMain.handle(IPC.AGENT_TRUSTED_COMMANDS_REMOVE, (_event, raw: unknown): readonly TrustedCommand[] => removeTrustedShellCommand(raw));
   ipcMain.handle(IPC.AGENT_TRUSTED_COMMANDS_CLEAR, (): readonly TrustedCommand[] => clearTrustedShellCommands());
@@ -93,18 +172,19 @@ export function registerAgentHandlers(ctx: IpcContext): void {
       const goal = (rawGoal ?? '').trim();
       const strings = (await loadLanguageData(config.locale)) ?? {};
       if (!goal) return { success: false, error: t(strings, 'agent.error.empty') };
-      if (!ctx.flowManager) return { success: false, error: t(strings, 'agent.error.unavailable') };
+      const refused = (error: string): Promise<AgentCommandResult> => settleUnanswered(
+        { success: false, error },
+        { conversationPath, prompt: goal, command: BUILTIN_AGENT_COMMAND, attachments: attachments?.filter(Boolean) },
+      );
+      if (!ctx.flowManager) return refused(t(strings, 'agent.error.unavailable'));
 
-      // Resolve against config, never against what the renderer sent: the command name is only a
-      // label, and every server id has to be one the user actually configured and left enabled.
       const split = splitKnowledgeIds(mcpServerIds);
       const scoped = resolveDisclosedServers(split.servers);
       if (split.servers.length > 0 && scoped.ids.length === 0) {
-        return { success: false, error: t(strings, 'mcp.command.unknownServer') };
+        return refused(t(strings, 'mcp.command.unknownServer'));
       }
       const knowledgeIds = configuredKnowledgeIds(split.knowledge);
       const onlyKnowledge = knowledgeOnly === true && knowledgeIds.length > 0;
-      // The documents it is limited to: only inside "knowledge base only", only of attached bases.
       const knowledgeScope = onlyKnowledge ? readKnowledgeFileScope(knowledgeFiles, knowledgeIds) : undefined;
 
       const now = new Date().toISOString();
@@ -116,17 +196,31 @@ export function registerAgentHandlers(ctx: IpcContext): void {
         ...(attachments?.length ? { attachments: attachments.filter(Boolean) } : {}),
         ...(scoped.ids.length > 0 ? { mcpServerIds: scoped.ids, mcpCommandName: scoped.command } : {}),
         ...(knowledgeIds.length > 0 ? { knowledgeIds } : {}),
-        // Only with a base still configured: "only the knowledge base" with none would be a run with no tool.
         ...(onlyKnowledge ? { knowledgeOnly: true as const } : {}),
         ...(knowledgeScope ? { knowledgeFiles: knowledgeScope } : {}),
-        // Only the off state is persisted; `undefined` means web allowed, so legacy runs need no migration.
         ...(web === false ? { web: false } : {}),
         status: 'running',
         turns: [],
         createdAt: now,
         updatedAt: now,
       };
-      return executeAgentRun(deps, { state, strings });
+      let settling: Promise<unknown> | null = null;
+      const releaseQuit = keepQuestionAtQuit(() => {
+        if (!state.conversationPath || isTempChatMode()) return null;
+        if (state.status !== 'running' || takenBackRuns.has(state.runId)) return settling;
+        return saveRunState(state);
+      });
+      try {
+        const running = (async (): Promise<AgentCommandResult> => {
+          const result = await executeAgentRun(deps, { state, strings });
+          await closeUnanswered(state, result);
+          return settleUnanswered(result, askedOf(state, goal));
+        })();
+        settling = running;
+        return await running;
+      } finally {
+        releaseQuit();
+      }
     },
   );
 
@@ -135,59 +229,48 @@ export function registerAgentHandlers(ctx: IpcContext): void {
     const id = (runId ?? '').trim();
     const state = id ? await loadRunState(id) : null;
     if (!state || runHasEnded(state)) return { success: false, error: t(strings, 'agent.error.notResumable') };
-    // A Telegram/LINE run goes on only in its chat, where the account's rights are re-read; resumed
-    // here it would run a stranger's goal with the desktop's full kit and the owner's memory.
     if (isBotRun(state)) {
       sendLog(`[agent] run ${id} not resumed on the desktop: it came from a bot chat`);
       return { success: false, error: t(strings, 'agent.error.notResumable') };
     }
-    // Re-validate the persisted disclosure: a week-old run can name a connector the user has
-    // since deleted or switched off, and resuming it as if nothing were named would hand the
-    // model a scope the user did not agree to.
+    const answer = (rawAnswer ?? '').trim();
+    const asked = askedOf(state, answer || state.goal, !answer);
+    const refused = (error: string): Promise<AgentCommandResult> => settleUnanswered({ success: false, error }, asked);
     const persisted = readRunConnectors(state);
     if (persisted.length > 0) {
       const still = resolveDisclosedServers(persisted);
-      if (still.ids.length === 0) return { success: false, error: t(strings, 'mcp.command.unknownServer') };
+      if (still.ids.length === 0) return refused(t(strings, 'mcp.command.unknownServer'));
       state.mcpServerIds = still.ids;
       state.mcpCommandName = still.command;
     }
-    // A base deleted since is no longer attached; one still there stays first.
     if (state.knowledgeIds?.length) state.knowledgeIds = configuredKnowledgeIds(state.knowledgeIds);
-    // Its bases all removed since: nothing left to answer from, and widening it is not ours to do.
-    if (state.knowledgeOnly && !state.knowledgeIds?.length) return { success: false, error: t(strings, 'agent.error.notResumable') };
-    // Its documents' limit loses the removed bases with them; a limit with nothing left is no run,
-    // never a lifted one.
+    if (state.knowledgeOnly && !state.knowledgeIds?.length) return refused(t(strings, 'agent.error.notResumable'));
     if (state.knowledgeFiles) {
       const kept = readKnowledgeFileScope(state.knowledgeFiles, state.knowledgeIds ?? []);
-      if (!kept) return { success: false, error: t(strings, 'agent.error.notResumable') };
+      if (!kept) return refused(t(strings, 'agent.error.notResumable'));
       state.knowledgeFiles = kept;
     }
-    const answer = (rawAnswer ?? '').trim();
-    // The model picked for this resume, spelled the way every other send spells it; anything that
-    // is not a non-empty string keeps the run's own model.
     if (typeof providerUrl === 'string' && providerUrl.trim()) state.providerUrl = normalizeAiUrl(providerUrl);
-    // The question's turn lists its choices numbered (`numberedQuestion`) above the chips, so a
-    // typed "2" is the second; a chip sends its choice's own text.
     const resumeFrom = answer ? applyAnswer(state.turns, answer, { numbered: true }) : dropUnansweredAsk(state.turns);
     state.turns = resumeFrom;
     state.status = 'running';
     state.error = undefined;
     state.errorDetail = undefined;
     state.updatedAt = new Date().toISOString();
-    return executeAgentRun(deps, {
+    const result = await executeAgentRun(deps, {
       state,
       resumeFrom,
       strings,
       deliveredPrompt: answer || state.goal,
     });
+    await closeUnanswered(state, result);
+    return settleUnanswered(result, askedOf(state, asked.prompt, asked.again));
   });
 
-  ipcMain.handle(IPC.AGENT_CANCEL, async (_event, runId: string): Promise<boolean> => {
-    const aborted = abortRun((runId ?? '').trim());
-    // Cancelling a run that is parked on a confirmation dialog has to release the dialog too,
-    // or Stop does nothing visible: the engine only re-reads `signal` between turns, and the
-    // turn it is on is blocked on the user. Global rather than per-run because only one
-    // external task can be in flight at a time, and denying is the safe direction regardless.
+  ipcMain.handle(IPC.AGENT_CANCEL, async (_event, runId: string, takeBack?: unknown): Promise<boolean> => {
+    const id = (runId ?? '').trim();
+    const aborted = abortRun(id);
+    if (aborted && takeBack === true) takenBackRuns.add(id);
     if (aborted) cancelAllAgentConfirms('the run was cancelled');
     return aborted;
   });
@@ -200,11 +283,6 @@ export function registerAgentHandlers(ctx: IpcContext): void {
     }
   });
 
-  /**
-   * The saved trace behind one chat turn. Read-only and best-effort: a run older than the prune
-   * window is simply gone, and the caller renders that as "no longer available" rather than an
-   * error — the turn's answer is still perfectly readable without it.
-   */
   ipcMain.handle(IPC.AGENT_GET_RUN, async (_event, runId: string): Promise<AgentRunState | null> => {
     try {
       return await loadRunState((runId ?? '').trim());
@@ -222,12 +300,6 @@ export function registerAgentHandlers(ctx: IpcContext): void {
     }
   });
 
-  /**
-   * Remember which connectors a conversation has disclosed, so reopening it keeps disclosing
-   * them. Merged into the thread marker rather than written over it: a command run landing at
-   * the same moment owns `threadUrl` and `threadTurns`, and stamping a stale copy of those back
-   * would silently drop native continuation to replay.
-   */
   ipcMain.handle(
     IPC.AGENT_SET_CONNECTORS,
     async (_event, filePath: string, serverIds: string[], web?: boolean, agent?: boolean, knowledgeOnly?: boolean, knowledgeFiles?: unknown): Promise<boolean> => {
@@ -240,17 +312,13 @@ export function registerAgentHandlers(ctx: IpcContext): void {
         await mergeConversationThread(target, {
           ...(ids.length > 0 ? { mcp: ids } : { mcp: undefined }),
           kb: kb.length > 0 ? kb : undefined,
-          // Only ever true; `undefined` drops a stored one (the patch is merged over the marker).
           kbOnly: knowledgeOnly === true && kb.length > 0 ? true : undefined,
           kbFiles: knowledgeOnly === true ? readKnowledgeFileScope(knowledgeFiles, kb) : undefined,
-          // On, or switched off by the user (`false`); absent is the default, where the agent may
-          // turn it on itself. A default conversation's marker stays as it was.
           web: web === true ? true : web === false ? false : undefined,
           agent: agent === true ? true : undefined,
         });
         return true;
       } catch (err: unknown) {
-        // Not fatal: the set still applies to this session, it just will not survive reopening.
         sendLog(`⚠️ Could not remember this conversation's connectors (${err instanceof Error ? err.message : String(err)})`);
         return false;
       }

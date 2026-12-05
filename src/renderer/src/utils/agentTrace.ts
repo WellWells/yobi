@@ -8,14 +8,8 @@ import { clipLine } from '../../../shared/textBudget';
 import type { AgentTraceTurn } from '../store/useAgentRunStore';
 import type { FlowBuildState } from '../store/useFlowBuildStore';
 
-/** Matches the live trace's preview budget, so a reopened run reads the same as it did running. */
 const PREVIEW_CHARS = 200;
 
-/**
- * What a row calls its tool, never the raw id: a research row by its depth (`researchLabel`), then
- * Yobi's own names, then the id spelled out. The keys stay inline in `t()`: `i18n:check` only sees a
- * literal template there, and deletes what it cannot see.
- */
 export function traceToolLabel(tool: string, config: Record<string, string> | undefined, t: (key: string) => string): string {
   const research = tool === 'research' ? researchLabel(config?.depth, t) : null;
   if (research) return research;
@@ -29,35 +23,26 @@ export function traceToolLabel(tool: string, config: Record<string, string> | un
   return connectorTool !== `settings.mcp.tool.${id}` ? connectorTool : readableToolId(id);
 }
 
-/** A step in Yobi's words: what it is and what it works on, as in `Searched the web <query>`. */
 function programLine(label: string, param: string | undefined): string {
   return param ? `${label} ${param}` : label;
 }
 
-/** One call of a helper in one line: its own title, else the program's name for it. */
 export function helperStepLine(step: AgentHelperStep, t: (key: string) => string): string {
   return step.doing ?? programLine(traceToolLabel(step.tool, undefined, t), step.param);
 }
 
-/**
- * How a helper's call ended, in the marks the step rows use. A call without a status is running
- * while its row is; once the row has ended it never will say — the helper stopped, or the record
- * predates statuses — and it gets no mark rather than a guessed one.
- */
 export function helperStepMark(step: AgentHelperStep, rowStatus: AgentTraceTurn['status']): 'done' | 'failed' | 'active' | undefined {
   if (step.status === 'error') return 'failed';
   if (step.status === 'ok') return 'done';
   return rowStatus === 'running' ? 'active' : undefined;
 }
 
-/** The step's line while it runs: the helper's newest title, the step's own, then the program's. */
 function runningLine(row: AgentTraceTurn & { tool: string }, t: (key: string) => string): string {
   return row.helperSteps?.filter((step) => step.doing).at(-1)?.doing
     ?? row.doing
     ?? programLine(traceToolLabel(row.tool, row.config, t), stepParam(row.tool, row.config));
 }
 
-/** Steps can end out of order in a batch: the header stays on the newest one, so it does not alternate. */
 function newestRunning(steps: readonly AgentTraceTurn[]): (AgentTraceTurn & { tool: string }) | undefined {
   let newest: (AgentTraceTurn & { tool: string }) | undefined;
   for (const row of steps) {
@@ -69,18 +54,15 @@ function newestRunning(steps: readonly AgentTraceTurn[]): (AgentTraceTurn & { to
 
 export interface PendingHeaderState {
   command?: boolean;
-  /** How many are ahead in the queue; negative when the run is not waiting there. */
   waitAhead: number;
   synthesizing: boolean;
   stage?: AgentStageLabel;
   steps: readonly AgentTraceTurn[];
   title?: string;
   progress?: string;
-  /** The run's flow build: its phases come on their own channel, keyed by the run id. */
   build?: FlowBuildState;
 }
 
-/** What only the program knows, which outranks any step's line. */
 function programState(state: PendingHeaderState, t: (key: string) => string): string | undefined {
   if (state.command) return t('chat.command.running');
   if (state.waitAhead >= 0) return fillTemplate(t('agent.queue.waiting'), { count: String(state.waitAhead) });
@@ -90,10 +72,6 @@ function programState(state: PendingHeaderState, t: (key: string) => string): st
   return undefined;
 }
 
-/**
- * The one line of a pending turn. What the program knows outranks what the model wrote, and the
- * model's title stays up between steps: it comes with the whole reply, so nothing newer exists.
- */
 export function pendingHeader(state: PendingHeaderState, t: (key: string) => string): string {
   const program = programState(state, t);
   if (program) return program;
@@ -102,10 +80,6 @@ export function pendingHeader(state: PendingHeaderState, t: (key: string) => str
   return state.title ?? state.progress ?? t('chat.thinking');
 }
 
-/**
- * A phase in a few words: its name, and its count once it has one. The checklist's line adds what
- * the phase carries (queries, hits, the questions it fills); this is all one closed line has room for.
- */
 export function researchPhaseBrief(phase: ResearchPhase, t: (key: string) => string): string {
   const counts = phase.total !== undefined && phase.status !== 'pending'
     ? { done: phase.done ?? 0, total: phase.total }
@@ -128,18 +102,12 @@ export function researchPhaseBrief(phase: ResearchPhase, t: (key: string) => str
   }
 }
 
-/** Only `build_flow` reports a build; a build that failed is over, whatever phase it stopped in. */
 function buildPhaseBrief(build: FlowBuildState, t: (key: string) => string): string | undefined {
   if (build.error) return undefined;
   const phase = FLOW_BUILD_PHASES.filter((id) => build.phases[id] === 'active').at(-1);
   return phase ? t(`flow.build.phase.${phase}`) : undefined;
 }
 
-/**
- * Where the step on the line has got to, said after its title. A title comes once per model reply,
- * and a deep research is one step that runs for minutes: without this the closed line reads the
- * same until it ends. Program states and the time between steps have no phase.
- */
 export function pendingPhase(state: PendingHeaderState, t: (key: string) => string): string | undefined {
   if (programState(state, t)) return undefined;
   const running = newestRunning(state.steps);
@@ -151,18 +119,12 @@ export function pendingPhase(state: PendingHeaderState, t: (key: string) => stri
   return running.tool === 'build_flow' && state.build ? buildPhaseBrief(state.build, t) : undefined;
 }
 
-/** `12s`, `3m 5s`, in the language's own units. */
 export function formatTraceElapsed(ms: number, t: (key: string) => string): string {
   const total = Math.max(0, Math.floor(ms / 1_000));
   if (total < 60) return fillTemplate(t('chat.trace.seconds'), { seconds: String(total) });
   return fillTemplate(t('chat.trace.minutes'), { minutes: String(Math.floor(total / 60)), seconds: String(total % 60) });
 }
 
-/**
- * A saved run rendered in the same shape the live trace uses, so one row component serves both.
- * Observations are clipped here because the rows are single-line; the full text is what
- * `runAsText` is for.
- */
 export function traceFromRun(
   turns: readonly AgentTurnRecord[],
   previewLimit = PREVIEW_CHARS,
@@ -180,7 +142,6 @@ export function traceFromRun(
   }));
 }
 
-/** `research: read 6/8, unreadable 2 (a.com, b.com) · summarized 6, irrelevant 3 · sources 3`. */
 export function researchAsText(progress: ResearchProgress): string {
   const parts = progress.phases.map((phase) => {
     const count = phase.total !== undefined ? ` ${phase.done ?? 0}/${phase.total}` : '';
@@ -193,7 +154,6 @@ export function researchAsText(progress: ResearchProgress): string {
   return `research: ${parts.join(' · ')}`;
 }
 
-/** `searched "q" 9 results (used 2, read 1, unreadable 1)`, or `searched "q" refused`. */
 function searchAsText(search: ResearchSearch): string {
   if (search.refused) return `searched "${search.query}" refused`;
   const marks = (['used', 'read', 'unreadable'] as const)
@@ -207,7 +167,6 @@ function seconds(ms: number): string {
   return `${(ms / 1000).toFixed(1)}s`;
 }
 
-/** `+12.3s · model 4.1s · tool 38.2s`, from what the record has; empty for records without timings. */
 function stepTiming(turn: AgentTurnRecord, startMs: number): string {
   const parts: string[] = [];
   const at = turn.at ? Date.parse(turn.at) : NaN;
@@ -217,11 +176,6 @@ function stepTiming(turn: AgentTurnRecord, startMs: number): string {
   return parts.length > 0 ? ` · ${parts.join(' · ')}` : '';
 }
 
-/**
- * The time from the last step's end to the run's last write — on a finished run, the model writing
- * the answer. Not stored: it falls out of the step timings, and a guess is worse than nothing when
- * the last record has none.
- */
 function answerTiming(state: AgentRunState): string[] {
   const last = state.turns.at(-1);
   if (!state.result || !last?.at || last.toolMs === undefined) return [];
@@ -229,10 +183,6 @@ function answerTiming(state: AgentRunState): string[] {
   return Number.isFinite(ms) && ms >= 0 ? [`answer written in: ${seconds(ms)}`] : [];
 }
 
-/**
- * The whole run as plain text, observations uncut: a clipped observation is often the part that
- * explains why the answer and the page disagreed.
- */
 export function runAsText(state: AgentRunState): string {
   const startMs = Date.parse(state.createdAt);
   const elapsedMs = Date.parse(state.updatedAt) - startMs;
@@ -256,7 +206,6 @@ export function runAsText(state: AgentRunState): string {
     if (turn.thought) lines.push(`    thought: ${turn.thought}`);
     lines.push(`    config: ${JSON.stringify(turn.config)}`);
     for (const step of turn.helperSteps ?? []) {
-      // A record written before statuses has none to give: the line reads as it did then.
       const status = step.status ? ` (${step.status})` : '';
       lines.push(`    helper: ${step.tool}${step.param ? ` ${step.param}` : ''}${status}${step.doing ? ` — ${step.doing}` : ''}`);
     }
@@ -266,8 +215,6 @@ export function runAsText(state: AgentRunState): string {
   }
   const actions = state.evidence?.actions ?? [];
   if (actions.length > 0) {
-    // The part that answers "why did it call that": what was proposed, why it was held back or
-    // allowed, and what the result check found.
     lines.push('changes:');
     for (const action of actions) {
       const reasons = action.reasons?.length ? ` (${action.reasons.map((reason) => reason.code).join(', ')})` : '';

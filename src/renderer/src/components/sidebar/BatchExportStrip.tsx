@@ -21,7 +21,6 @@ const LEVEL_COLOR = {
 
 const MAX_LISTED = 3;
 
-/** Where a batch export reports itself: progress with a Stop button, then what happened. */
 export const BatchExportStrip: React.FC<BatchExportStripProps> = ({ state, onStop, onDismiss, t }) => {
   if (state.phase === 'idle') return null;
 

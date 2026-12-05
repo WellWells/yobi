@@ -18,12 +18,6 @@ import { Mutex } from '../flow/lanes';
 import { deleteNotionSync } from '../notion/notionSyncStore';
 import { conversationHistoryRoot } from './historyPaths';
 
-/*
- * The versions of one conversation: `history/conversations/<id>/index.json` and one `<vid>.md` per
- * version. Addressed only by an id and a version id that pass the strict patterns, never by a path
- * the renderer sent. Each id has its own lock: the index is read, changed and written back.
- */
-
 const INDEX_FILE = 'index.json';
 const locks = new Map<string, Mutex>();
 
@@ -54,10 +48,6 @@ function errorCode(err: unknown): string | undefined {
   return (err as NodeJS.ErrnoException | null)?.code;
 }
 
-/**
- * The index, oldest first. Only a missing index is an empty history: one that cannot be read or
- * makes no sense throws, so a save never writes a fresh index over versions it could not see.
- */
 async function readIndex(id: string): Promise<ConversationVersionEntry[]> {
   let raw: string;
   try {
@@ -73,7 +63,6 @@ async function readIndex(id: string): Promise<ConversationVersionEntry[]> {
   return versions;
 }
 
-/** For reading only: an index that cannot be read lists as empty, so the dialog still opens. */
 async function readIndexOrEmpty(id: string): Promise<ConversationVersionEntry[]> {
   try {
     return await readIndex(id);
@@ -104,11 +93,6 @@ function titleOf(content: string): string {
 
 export type RecordOutcome = 'saved' | 'duplicate' | 'skipped' | 'failed';
 
-/**
- * Keeps `content` as a version of conversation `id`, unless it reads the same as the newest one
- * (markers aside). The oldest beyond the cap are dropped, files and all. Never throws: a version
- * that could not be kept must not fail the edit it was taken for.
- */
 export function recordConversationVersion(
   id: string,
   content: string,
@@ -142,13 +126,11 @@ export function recordConversationVersion(
   });
 }
 
-/** Newest first. */
 export async function listConversationVersions(id: string): Promise<ConversationVersionEntry[]> {
   if (!isConversationId(id)) return [];
   return (await lockFor(id).runExclusive(() => readIndexOrEmpty(id))).reverse();
 }
 
-/** Whether versions were ever kept under this id and are still on disk. */
 export async function hasConversationHistory(id: string): Promise<boolean> {
   if (!isConversationId(id)) return false;
   try {
@@ -178,18 +160,11 @@ export async function deleteConversationVersion(id: string, vid: string): Promis
   });
 }
 
-/** Every version of the conversation, gone from disk. */
 export async function deleteConversationHistory(id: string): Promise<void> {
   if (!isConversationId(id)) return;
   await lockFor(id).runExclusive(() => fs.rm(dirFor(id), { recursive: true, force: true }));
 }
 
-/**
- * Of `ids`, the ones no conversation in any of `dirs` names any more. A copy of a file (made in
- * Explorer) carries the same id as its original, so the original still names it; so does a
- * conversation waiting in Recently Deleted. Throws when a folder or a file in it cannot be read:
- * then nobody can tell, and every history stays.
- */
 async function idsNoLongerNamed(ids: ReadonlySet<string>, dirs: readonly string[]): Promise<Set<string>> {
   const left = new Set(ids);
   for (const dir of dirs) {
@@ -199,7 +174,6 @@ async function idsNoLongerNamed(ids: ReadonlySet<string>, dirs: readonly string[
       try {
         raw = await fs.readFile(path.join(dir, name), 'utf-8');
       } catch (err: unknown) {
-        // Gone since the listing, or a folder named like a file: neither is a conversation.
         if (errorCode(err) === 'ENOENT' || errorCode(err) === 'EISDIR') return null;
         throw err;
       }
@@ -210,11 +184,6 @@ async function idsNoLongerNamed(ids: ReadonlySet<string>, dirs: readonly string[
   return left;
 }
 
-/**
- * Removes what Yobi kept beside each conversation — its versions and a Notion document's sync
- * state (the page in Notion is never touched) — for the ids no conversation in `dirs` names any
- * more. When a folder cannot be read, everything stays.
- */
 export async function forgetOrphanedConversations(ids: ReadonlySet<string>, dirs: readonly string[]): Promise<void> {
   if (ids.size === 0) return;
   const orphaned = await idsNoLongerNamed(ids, dirs).catch((err: unknown) => {
@@ -227,13 +196,6 @@ export async function forgetOrphanedConversations(ids: ReadonlySet<string>, dirs
   }
 }
 
-/**
- * Deleting conversations for good deletes their versions with them: forgetting has to mean the
- * earlier versions too. An id is read before its file goes; a file that cannot be read still goes.
- * A history another conversation in `outputDir` or `alsoNamedIn` still names (a copy, or one in
- * Recently Deleted) stays, and so does every history when a folder cannot be read. Returns the
- * number of files deleted.
- */
 export async function deleteConversationFiles(
   filePaths: readonly string[],
   outputDir: string,

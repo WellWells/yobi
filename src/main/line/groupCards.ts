@@ -1,8 +1,3 @@
-/**
- * The owner's group cards as LINE Flex messages, and the postback data of their buttons: the list
- * (one bubble, a button per group) and one group's card ("Allow" while pending; ☑/☐ toggles and
- * "Revoke" once allowed). A button's data names a group and a grant index, never a right.
- */
 import type { messagingApi } from '@line/bot-sdk';
 import { t } from '../i18n';
 import { BUILTIN_CONNECTOR_TITLES } from '../../shared/builtinConnectors';
@@ -13,10 +8,8 @@ import type { GroupCardAction, ManagedGroup } from '../botPermissions/groupAdmin
 import { linePostbackData } from './postbackRouter';
 import { CHECKED, UNCHECKED, clip, flexBubble as bubble, flexButton as button, flexText as text } from './flexParts';
 
-/** Prefix of a group-management button's postback data. */
 export const LINE_GROUP_ADMIN_PREFIX = 'gm';
 
-/** One button per group in one bubble; a bubble holds 30 KB, far more than this many buttons. */
 const MAX_LISTED_GROUPS = 30;
 const MAX_NAME_CHARS = 30;
 
@@ -29,7 +22,6 @@ export function lineGroupActionData(action: GroupCardAction): string {
   return linePostbackData(LINE_GROUP_ADMIN_PREFIX, action.op === 'toggle' ? `${base}:${action.index}` : base);
 }
 
-/** The payload after `gm:`; null for anything this module did not write. */
 export function parseLineGroupAction(payload: string): GroupCardAction | null {
   const [code, chatId, index, ...rest] = payload.split(':');
   if (rest.length > 0) return null;
@@ -39,7 +31,6 @@ export function parseLineGroupAction(payload: string): GroupCardAction | null {
     if (!index || !/^\d{1,2}$/.test(index)) return null;
     return { op: 'toggle', chatId, index: Number(index) };
   }
-  // Own keys only: `in` would also accept `constructor`, `toString`, `__proto__`… from the prototype.
   if (index !== undefined || !Object.hasOwn(OPS, code)) return null;
   return { op: OPS[code as keyof typeof OPS] as 'view' | 'allow' | 'revoke', chatId };
 }
@@ -55,7 +46,6 @@ function grantLabel(grant: BotGroupGrant, strings: Record<string, string>): stri
   return key ? t(strings, key) : id;
 }
 
-/** The list of groups, one button each; null when the bot is in none (answered as plain text). */
 export function lineGroupListMessage(
   groups: readonly ManagedGroup[],
   strings: Record<string, string>,
@@ -80,10 +70,6 @@ export interface LineGroupCardEnv {
   isConnectorOn: (serverId: string) => boolean;
 }
 
-/**
- * One group's card. `joined` words the header as the news that the bot was just added (the card
- * the owner receives unasked); `notice` is what the last tap did, shown on top.
- */
 export function lineGroupCardMessage(
   group: ManagedGroup,
   env: LineGroupCardEnv,

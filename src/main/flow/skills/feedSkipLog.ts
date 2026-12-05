@@ -1,12 +1,6 @@
 import { SKIPPED_LOG_DAYS, SKIPPED_LOG_MAX, type SkippedArticle } from '../../../shared/feedSkip';
 import { makeCheckpointStore } from '../checkpoint';
 
-/**
- * What each rss step's skip rules held back, newest first, so the user can look back and check the
- * calls. A checkpoint kind: backups, factory reset and deleting the step treat it like the step's
- * read record. An article judged again (a run stopped before it finished) replaces its old entry.
- */
-
 interface SkippedLog {
   items: SkippedArticle[];
 }

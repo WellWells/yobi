@@ -17,8 +17,6 @@ export function escapeTelegramHtml(text: string): string {
     .replace(/>/g, '&gt;');
 }
 
-// Telegram cannot typeset math: a formula goes out as Unicode text (`readableTex`), or, when it
-// has more than that can show, as its TeX — a `$$` fence as <pre>, a `$$…$$` span as <code>.
 const telegramMarked = new Marked({
   tokenizer: cjkBoundedUrls,
   extensions: mathTokenExtensions({
@@ -33,7 +31,6 @@ const telegramMarked = new Marked({
   }),
 });
 
-/** Telegram has no heading tag; bold is the one emphasis it can show. Inner <b> is dropped so a bold heading does not nest. */
 function bold(html: string): string {
   return html ? `<b>${html.replace(/<\/?b>/g, '')}</b>` : '';
 }
@@ -50,10 +47,8 @@ export function truncateText(text: string, maxLength: number): string {
   return `${text.slice(0, cut).trimEnd()}…`;
 }
 
-// A Markdown link, an autolink, a bare URL or a code span: a cut inside one shows its raw syntax.
 const UNBREAKABLE_SPAN = /\[(?:\\.|[^\]\\\n])*\]\((?:<[^>\n]*>|[^)\s]*)\)|<https?:\/\/[^>\s]*>|https?:\/\/[^\s<>()]+|`[^`\n]+`/g;
 
-/** The last of the ascending `cuts` whose prefix fits, or -1; measure grows with the prefix. */
 function lastFittingCut(cuts: number[], fits: (cut: number) => boolean): number {
   let low = 0;
   let high = cuts.length - 1;
@@ -70,7 +65,6 @@ function lastFittingCut(cuts: number[], fits: (cut: number) => boolean): number 
   return found;
 }
 
-/** Where to end the next chunk of `rest`, which does not fit whole. */
 export function chunkCut(rest: string, maxChunkChars: number, measure: (markdown: string) => number): number {
   const fits = (cut: number) => measure(rest.slice(0, cut)) <= maxChunkChars;
   const lineEnds = [...rest.matchAll(/\n/g)].map((match) => match.index).filter((index) => index > 0);
@@ -80,7 +74,6 @@ export function chunkCut(rest: string, maxChunkChars: number, measure: (markdown
     if (paragraph > 0 && measure(rest.slice(0, paragraph)) >= maxChunkChars / 2) return paragraph;
     if (measure(rest.slice(0, lineCut)) >= maxChunkChars / 2) return lineCut;
   }
-  // No line end late enough: cut inside the line, after a space or punctuation, outside any link.
   const spans = [...rest.matchAll(UNBREAKABLE_SPAN)].map((match) => [match.index, match.index + match[0].length]);
   const insideSpan = (index: number) => spans.some(([from, to]) => index > from && index < to);
   const breaks = [...rest.matchAll(/[\s。，、；：！？|)]/g)]
@@ -94,11 +87,6 @@ export function chunkCut(rest: string, maxChunkChars: number, measure: (markdown
   return span && span[0] > 0 ? span[0] : Math.max(1, hardCut);
 }
 
-/**
- * Splits Markdown into at most `maxChunks` pieces of at most `maxChunkChars` as `measure` counts
- * them (default: Markdown characters), preferring a blank line, then a line end, then a space or
- * punctuation outside any link. Text past the last piece is dropped and marked with an ellipsis.
- */
 export function splitMarkdownIntoChunks(
   text: string,
   maxChunkChars: number,
@@ -125,10 +113,6 @@ export function splitMarkdownIntoChunks(
   return chunks.filter(Boolean);
 }
 
-// Telegram's undocumented entity caps: a message is
-// refused (ENTITIES_TOO_LONG) once its entities pass about 10,000 — each link about 20 plus its
-// URL's UTF-8 bytes, each other entity about 10 — and keeps only its first 100 entities, dropping
-// the rest without an error. Costs are rounded up and the budget kept under, for headroom.
 export const TELEGRAM_ENTITY_BUDGET = 9_000;
 export const TELEGRAM_ENTITY_MAX = 100;
 const LINK_ENTITY_COST = 24;
@@ -139,7 +123,6 @@ function decodeHref(href: string): string {
   return href.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 }
 
-/** What a message's entities weigh against `TELEGRAM_ENTITY_BUDGET`. */
 export function telegramEntityCost(html: string): number {
   let cost = 0;
   for (const [, tag, attributes] of html.matchAll(ENTITY_TAG)) {
@@ -153,18 +136,12 @@ export function telegramEntityCount(html: string): number {
   return [...html.matchAll(ENTITY_TAG)].length;
 }
 
-/** Whether Telegram takes this HTML as one message, every link and style intact. */
 export function telegramHtmlFits(html: string, maxVisibleChars: number): boolean {
   return telegramVisibleLength(html) <= maxVisibleChars
     && telegramEntityCost(html) <= TELEGRAM_ENTITY_BUDGET
     && telegramEntityCount(html) <= TELEGRAM_ENTITY_MAX;
 }
 
-/**
- * What Markdown weighs against `maxVisibleChars`, as Telegram counts a message: the visible text
- * after its HTML is parsed (a citation link costs its label there), or its entities when those are
- * nearer their own caps.
- */
 export function telegramMessageWeight(markdown: string, maxVisibleChars: number): number {
   const html = formatResponseForTelegramHtml(markdown);
   return Math.max(
@@ -174,25 +151,17 @@ export function telegramMessageWeight(markdown: string, maxVisibleChars: number)
   );
 }
 
-/** Chunks for an answer, each weighed as Telegram counts a message. */
 export function telegramCompactChunks(markdown: string, maxVisibleChars: number, maxChunks: number): string[] {
   return splitMarkdownIntoChunks(markdown, maxVisibleChars, maxChunks, (chunk) => telegramMessageWeight(chunk, maxVisibleChars));
 }
 
-/** Telegram's limit on a photo, video, audio or document caption, in visible characters. */
 export const TELEGRAM_CAPTION_LIMIT = 1024;
 
-/**
- * Markdown for a caption, whole when it fits; otherwise cut where a chunk would be (a blank line,
- * a line end, a space or punctuation outside any link) and marked with an ellipsis, never in the
- * middle of a word or a link. One character is kept back for that ellipsis.
- */
 export function fitTelegramCaption(markdown: string): string {
   if (telegramHtmlFits(formatResponseForTelegramHtml(markdown), TELEGRAM_CAPTION_LIMIT)) return markdown;
   return telegramCompactChunks(markdown, TELEGRAM_CAPTION_LIMIT - 1, 1)[0] ?? '';
 }
 
-/** A span of a plain-text message, in UTF-16 code units as Telegram counts them. */
 export interface TelegramPreEntity {
   type: 'pre' | 'expandable_blockquote';
   offset: number;
@@ -201,13 +170,6 @@ export interface TelegramPreEntity {
 
 const FENCE_LINE = /^`{3,}$/;
 
-/**
- * A message sent exactly as written (an approval): plain text with no parse mode, so nothing is
- * escaped, linkified, flattened or cut. Its first fenced block — opened by a line of three or more
- * backticks, closed by the same line — becomes a `pre` entity in place of the two fence lines; its
- * first folded quote (`expandableQuote`: a `> [!EXPANDABLE]` line, then `>` lines) becomes an
- * `expandable_blockquote` holding those lines without their `>` and without the mark.
- */
 export function telegramVerbatimMessage(text: string): { text: string; entities: TelegramPreEntity[] } {
   const lines = text.split('\n');
   const out: string[] = [];
@@ -315,10 +277,7 @@ export function formatResponseForTelegramHtml(input: string): string {
     return `<pre><code>${escapedCode}</code></pre>\n`;
   };
   renderer.del = (token) => escapeTelegramHtml(token.raw);
-  // The app's own `$`/`$$` repair, so what renders as a formula there is sent as one here.
   const prepared = promoteInlineMath(promoteDisplayMath(flattenFootnotes(normalized)));
-  // A URL is linked once: a citation number keeps its link only where nothing else links its URL
-  // (see `isCitationLabel`), so repeated [1][2] do not spend Telegram's entity caps.
   const linkedByWords = new Set<string>();
   telegramMarked.walkTokens(telegramMarked.lexer(prepared, { gfm: true, breaks: true }), (token) => {
     if (token.type === 'link' && !isCitationLabel(token.text)) linkedByWords.add(normalizeSourceUrl(token.href));
@@ -338,8 +297,6 @@ export function formatResponseForTelegramHtml(input: string): string {
       : text;
     return `<a href="${escapeTelegramAttribute(safeHref)}">${anchorText}</a>`;
   };
-  // A forwarded post's text folds (`expandableQuote`). Telegram quotes do not nest: a quote
-  // inside the folded one (a post it shares) keeps only its words.
   let folding = false;
   renderer.blockquote = ({ tokens, text }) => {
     if (folding) return renderBlock(tokens);
@@ -354,16 +311,12 @@ export function formatResponseForTelegramHtml(input: string): string {
     }
   };
   renderer.paragraph = ({ tokens }) => `${renderInline(tokens)}\n\n`;
-  // Telegram has no checkbox: marked's default renders `<input type="checkbox">`, which is not
-  // in Telegram's tag set and fails the WHOLE send with a 400.
   renderer.checkbox = ({ checked }) => (checked ? '☑ ' : '☐ ');
-  // An ordered list keeps its numbers: a citation [2] is read against the second source.
   renderer.list = ({ items, ordered, start }) => {
     const first = Number(start) || 1;
     return `${items.map((item, index) => {
       const rendered = renderBlock(item.tokens).trim();
       const compact = rendered.replace(/\n{2,}/g, '\n').replace(/\n/g, ' ').trim();
-      // A task item already leads with its own ☐/☑; a bullet as well reads as two markers.
       if (item.task) return `${compact}\n`;
       return `${ordered ? `${first + index}.` : '•'} ${compact}\n`;
     }).join('')}\n`;
@@ -378,7 +331,6 @@ export function formatResponseForTelegramHtml(input: string): string {
     return altText;
   };
   renderer.br = () => '\n';
-  // `<kbd>Ctrl</kbd>`, `<details>` and comments keep only their words; any other HTML stays visible text.
   renderer.html = ({ text, block }) => {
     const plain = htmlAsPlainText(text);
     if (plain === null) return escapeTelegramHtml(text);
@@ -389,8 +341,6 @@ export function formatResponseForTelegramHtml(input: string): string {
     if (token.type === 'text' && token.tokens?.length) return renderInline(token.tokens);
     return escapeTelegramHtml(token.text);
   };
-  // Telegram has no table, and ` | ` rows wrap into a run on a phone: each row is a block, its
-  // first cell as a bold name, every other cell a "label：value" line (as LINE writes a row).
   renderer.table = ({ header, rows }) => {
     const labels = header.map((cell) => renderInline(cell.tokens).replace(/<\/?b>/g, '').trim());
     if (rows.length === 0) return `${labels.filter(Boolean).join(' · ')}\n\n`;
@@ -416,17 +366,9 @@ export function formatResponseForTelegramHtml(input: string): string {
   return escapeUnsupportedTags(linkifyRawUrlsInHtml(parsed)).replace(/\n{3,}/g, '\n\n').trim();
 }
 
-/**
- * Exactly the tags this formatter emits. Deliberately narrower than Telegram's own list:
- * anything else appearing in the output did not come from here.
- */
 const SUPPORTED_TAG =
   /^<\/(?:a|b|i|code|pre|blockquote)>$|^<(?:b|i|code|pre|blockquote|blockquote expandable)>$|^<a href="[^"<>]*">$|^<code class="language-[^"<>]*">$/;
 
-/**
- * Last line of defence before parse_mode='HTML': Telegram rejects the whole message on one unknown
- * tag, so any tag outside the whitelist is escaped into visible text instead of losing the send.
- */
 export function escapeUnsupportedTags(html: string): string {
   return html.replace(/<[^<>]*>/g, (tag) => (SUPPORTED_TAG.test(tag) ? tag : escapeTelegramHtml(tag)));
 }

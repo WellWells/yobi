@@ -1,6 +1,5 @@
 import { SEARCH_BLOCKED_KEY } from './blocked';
 
-/** A search that ended without an answer, with the i18n key the user's message is built from. */
 export class SearchPipelineError extends Error {
   readonly i18nKey: string;
 
@@ -10,7 +9,6 @@ export class SearchPipelineError extends Error {
   }
 }
 
-/** Every engine refused every query: the caller turns this into `SearchBlockedError`. */
 export function enginesBlockedError(): SearchPipelineError {
   return new SearchPipelineError(
     SEARCH_BLOCKED_KEY,

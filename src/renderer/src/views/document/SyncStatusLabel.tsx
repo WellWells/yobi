@@ -6,7 +6,6 @@ import { useAppStore } from '../../store/appStore';
 import type { SyncLine } from './documentSync';
 import { fillTemplate } from '../../../../shared/fillTemplate';
 
-/** The header's one line about the document and Notion: synced, sending, waiting, or why not. */
 export const SyncStatusLabel: React.FC<{ line: SyncLine | null; t: (key: string) => string }> = ({ line, t }) => {
   const formatTime = useFormatTime();
   if (!line) return null;

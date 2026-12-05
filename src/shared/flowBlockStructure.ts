@@ -5,43 +5,30 @@ type BlockCloser = 'end_if' | 'end_loop';
 
 const CLOSES: Record<BlockCloser, BlockOpener> = { end_if: 'if', end_loop: 'loop' };
 
-/** The first thing wrong with a flow's if/loop structure, by step index (0-based). */
 export type BlockIssue =
   | { kind: 'crossed'; index: number; closer: BlockCloser; open: BlockOpener }
   | { kind: 'unmatched'; index: number; closer: BlockCloser }
   | { kind: 'outsideLoop'; index: number; type: 'break' | 'continue' }
   | { kind: 'unclosed'; index: number; open: BlockOpener };
 
-/**
- * Shapes that run but do something the author rarely meant, by step index. Never a reason to
- * refuse a run or a build: they are shown in the editor only.
- */
 export type BlockWarning =
-  /** Nothing follows it inside its loop, so skipping "the rest of this item" skips nothing. */
   | { kind: 'continueLast'; index: number }
-  /** Directly in a loop body, not under an if: break ends the loop on the first item; continue skips every later step. */
   | { kind: 'unconditional'; index: number; type: 'break' | 'continue' }
-  /** Inside a loop, on_change compares each item with the previous item, not with the last run. */
   | { kind: 'onChangeInLoop'; index: number }
-  /** The loop variable has the name of an enclosing loop's, which it hides for the whole body. */
   | { kind: 'shadowedLoopVar'; index: number; name: string; outer: number };
 
-/** Every issue the editor shows, at most one per step; an error wins over a warning on the same step. */
 export type StructureIssue = (BlockIssue & { severity: 'error' }) | (BlockWarning & { severity: 'warning' });
 
 type StructureStep = { type: SkillType; config?: Record<string, string> };
 
-/** The loop variable a loop step binds, as the executor trims it. */
 export function loopVarName(step: { config?: Record<string, string> }): string {
   return step.config?.loopVar?.trim() || 'item';
 }
 
-/** Steps a `continue` may sit before and still be the last thing its loop does. */
 const NO_OP_AFTER_CONTINUE = new Set<SkillType>(['end_if', 'comment']);
 
 type OpenBlock = { type: BlockOpener; index: number };
 
-/** The stack position of the innermost open block that matches, -1 for none. */
 function innermostIndex(open: OpenBlock[], match: (block: OpenBlock) => boolean): number {
   for (let k = open.length - 1; k >= 0; k--) if (match(open[k])) return k;
   return -1;
@@ -53,13 +40,6 @@ function continueIsLast(steps: ReadonlyArray<StructureStep>, index: number): boo
   return steps[j]?.type === 'end_loop';
 }
 
-/**
- * One pass over one stack for both block types. Errors come in the order `checkBlockStructure`
- * would meet them (scan order, then the unclosed blocks innermost first), so its answer is
- * `errors[0]`. After an error the scan recovers the way a reader would: a crossing closer ends the
- * open block of its own kind beneath the innermost one (or is ignored when there is none), an
- * unmatched closer is ignored, so one misplaced marker is reported once, not once per later step.
- */
 function scanBlocks(steps: ReadonlyArray<StructureStep>): { errors: BlockIssue[]; warnings: BlockWarning[] } {
   const errors: BlockIssue[] = [];
   const warnings: BlockWarning[] = [];
@@ -109,20 +89,10 @@ function scanBlocks(steps: ReadonlyArray<StructureStep>): { errors: BlockIssue[]
   return { errors, warnings };
 }
 
-/**
- * One stack for both block types, so blocks must close in nesting order. Separate depth counters
- * would accept `if, loop, end_if, X, end_loop`, and the executor would then end a false `if` at
- * the crossed `end_if` and run X, the step it was meant to guard.
- */
 export function checkBlockStructure(steps: ReadonlyArray<{ type: SkillType }>): BlockIssue | null {
   return scanBlocks(steps).errors[0] ?? null;
 }
 
-/**
- * Every structure issue of a flow for the editor, sorted by step, at most one per step: the same
- * stack and the same first error as `checkBlockStructure` (which the executor and the AI build
- * still use), plus the warnings that never block anything.
- */
 export function checkBlockStructureAll(steps: ReadonlyArray<StructureStep>): StructureIssue[] {
   const { errors, warnings } = scanBlocks(steps);
   const byStep = new Map<number, StructureIssue>();
@@ -131,11 +101,6 @@ export function checkBlockStructureAll(steps: ReadonlyArray<StructureStep>): Str
   return [...byStep.values()].sort((a, b) => a.index - b.index);
 }
 
-/**
- * How deep each step is nested, counting every opener and closer alike (as the card list always
- * has). `closers: 'opener'` puts an end marker level with its start (the outline's end line);
- * `'body'` keeps it level with the body it closes (the card list). A stray closer stays at 0.
- */
 export function nestingDepths(steps: ReadonlyArray<{ type: SkillType }>, closers: 'opener' | 'body' = 'opener'): number[] {
   let level = 0;
   return steps.map(({ type }) => {
@@ -157,12 +122,6 @@ const MATCHING_MARKER: Partial<Record<SkillType, { other: SkillType; dir: 1 | -1
   end_if: { other: 'if', dir: -1 },
 };
 
-/**
- * The index of the marker that pairs with the one at `index`: forward from an opener to its
- * closer, backward from a closer to its opener, counting nested blocks of the same kind.
- * -1 when `index` is not a block marker or the block has no partner. The editor and the
- * executor both read a block's extent from here, so they cannot disagree about it.
- */
 export function findMatchingMarker(steps: ReadonlyArray<{ type: SkillType }>, index: number): number {
   const type = steps[index]?.type;
   const entry = type ? MATCHING_MARKER[type] : undefined;
@@ -178,7 +137,6 @@ export function findMatchingMarker(steps: ReadonlyArray<{ type: SkillType }>, in
   return -1;
 }
 
-/** The English, model-facing wording of a block issue (validation errors go back into the repair prompt). */
 export function describeBlockIssue(issue: BlockIssue): string {
   const step = `Step ${issue.index + 1}`;
   switch (issue.kind) {

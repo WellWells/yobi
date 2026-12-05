@@ -11,7 +11,6 @@ interface SelectionActionBarProps {
   onCancel: () => void;
   t: (key: string) => string;
   extraActions?: React.ReactNode;
-  /** Labelled buttons share the row's width (default); icon buttons keep their size, left-aligned. */
   actionsGrow?: boolean;
 }
 
@@ -61,8 +60,7 @@ export const SelectionActionBar: React.FC<SelectionActionBarProps> = ({
         </Tooltip>
       </Group>
 
-      {/* Delete sits beside the actions as an icon, never as the widest button on the bar:
-          the most destructive choice should not also be the easiest one to hit. */}
+      {}
       <Group gap={6} wrap="nowrap">
         <Group gap={6} grow={actionsGrow} wrap="nowrap" style={{ flex: 1, minWidth: 0 }}>
           {extraActions}

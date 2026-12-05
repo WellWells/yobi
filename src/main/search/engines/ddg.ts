@@ -21,10 +21,8 @@ const DDG_REGION: Record<string, string> = {
   'pt-BR': 'br-pt',
 };
 
-/** At most one plan's worth of queries in flight; the bucket holds one plan and refills one start per window. */
 export const DDG_WINDOW_MS = 4_000;
 
-/** After a verification page nothing is sent for this long. */
 export const DDG_COOLDOWN_MS = 180_000;
 
 const gate = createEngineGate({
@@ -36,10 +34,6 @@ const gate = createEngineGate({
   jitterMs: 1_000,
 });
 
-/*
- * DuckDuckGo's HTML endpoint, built for browsers without JavaScript: a fixed, non-Google host, so
- * the plain Chromium identity is the honest one. It carries no result dates.
- */
 export async function searchDdg(query: string, temporal: TemporalFilter, locale: string): Promise<SerpHit[]> {
   const params = new URLSearchParams({ q: query });
   const region = DDG_REGION[locale];

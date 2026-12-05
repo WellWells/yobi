@@ -10,7 +10,6 @@ function plainText(raw: string): string {
     .trim();
 }
 
-/** The lines outside code fences, each with whether it is an ATX heading. */
 function* proseLines(markdown: string): Generator<{ line: string; heading: RegExpExecArray | null }> {
   let inFence = false;
   for (const line of markdown.split('\n')) {
@@ -27,7 +26,6 @@ export interface MarkdownHeading {
   text: string;
 }
 
-/** Every heading outside code fences, in order, as plain text. */
 export function markdownHeadings(markdown: string): MarkdownHeading[] {
   const headings: MarkdownHeading[] = [];
   for (const { heading } of proseLines(markdown)) {
@@ -45,10 +43,6 @@ export function extractMarkdownTitle(markdown: string): string {
 const BLOCK_MARKER = /^\s*(?:>\s*)*(?:[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)?/;
 const RULE_OR_TABLE_SEPARATOR = /^[\s|:-]*-{3,}[\s|:-]*$|^\s*(?:[*_]\s*){3,}$/;
 
-/**
- * The text outside code fences and headings, as one line of plain words: quote and list markers,
- * table pipes and inline formatting dropped. Cut at `maxChars` characters (code points).
- */
 export function markdownProse(markdown: string, maxChars: number): string {
   const words: string[] = [];
   let length = 0;
@@ -80,13 +74,6 @@ export function splitLeadingTitle(markdown: string): LeadingTitle {
   return { title: '', body: markdown };
 }
 
-/**
- * The heading an exported card prints and the body under it, one rule for every card a flow
- * renders (an llm step's export, a share step's file), the same as quick export: a title the user
- * filled in wins; otherwise the heading the content opens with, lifted out of the body so the card
- * does not print it twice; otherwise no title. A filled-in title that repeats that opening heading
- * lifts it too.
- */
 export function resolveCardTitle(explicitTitle: string, markdown: string): LeadingTitle {
   const leading = splitLeadingTitle(markdown);
   const title = explicitTitle.trim();

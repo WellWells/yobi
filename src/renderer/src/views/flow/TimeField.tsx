@@ -15,10 +15,6 @@ export interface TimeFieldProps {
   disabled?: boolean;
 }
 
-/**
- * Free-typed time (`parseTimeOfDay` also takes "0900" and "9"); arrow keys step 15 minutes (Shift
- * for 1). Unreadable input is marked and kept rather than silently reverted.
- */
 export const TimeField: React.FC<TimeFieldProps> = ({ hour, minute, onChange, label, disabled }) => {
   const committed = formatTimeOfDay(hour, minute);
   const [text, setText] = useState(committed);
@@ -60,7 +56,6 @@ export const TimeField: React.FC<TimeFieldProps> = ({ hour, minute, onChange, la
       onFocus={(event) => event.currentTarget.select()}
       onChange={(event) => {
         setText(event.currentTarget.value);
-        // Only judge the value once it is finished; flagging mid-keystroke flashes red on "09:".
         if (invalid) setInvalid(false);
       }}
       onBlur={(event) => commit(event.currentTarget.value)}

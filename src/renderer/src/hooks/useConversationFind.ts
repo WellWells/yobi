@@ -4,27 +4,18 @@ import { useConversationFindStore } from '../store/conversationFindStore';
 import { clearMatches, collectMatches, paintMatches, revealMatch } from '../utils/conversationFind';
 import { firstMatchFrom } from '../utils/findMatches';
 
-/** Typing settles before the page is searched again. */
 const QUERY_DEBOUNCE_MS = 120;
-/** A streaming render or a reload settles before the matches are recounted. */
 const MUTATION_DEBOUNCE_MS = 200;
 
-/** Marks the find bar, whose own counter changing must not count as the conversation changing. */
 export const FIND_BAR_ATTR = 'data-find-bar';
 
 export interface ConversationFind {
   count: number;
-  /** Index of the current match, or -1. */
   current: number;
   next: () => void;
   previous: () => void;
 }
 
-/**
- * Finds the bar's query in the conversation shown in `containerRef` (the chat's scroll area) and
- * keeps the matches current as the page changes. `resetKey` names the open conversation: a new one
- * lands on its first match again.
- */
 export function useConversationFind(containerRef: RefObject<HTMLElement | null>, resetKey: string): ConversationFind {
   const { open, query, caseSensitive, wholeWord } = useConversationFindStore(useShallow((s) => ({
     open: s.open, query: s.query, caseSensitive: s.caseSensitive, wholeWord: s.wholeWord,
@@ -33,8 +24,6 @@ export function useConversationFind(containerRef: RefObject<HTMLElement | null>,
   const [current, setCurrent] = useState(-1);
   const rangesRef = useRef<Range[]>([]);
   const currentRef = useRef(-1);
-  // Set by a new query or conversation, and kept until there is something to land on: a
-  // conversation opened from Ctrl+K arrives a moment after the query does.
   const landPendingRef = useRef(false);
 
   const show = useCallback((ranges: Range[], index: number, reveal: boolean): void => {
@@ -64,7 +53,6 @@ export function useConversationFind(containerRef: RefObject<HTMLElement | null>,
     show(ranges, Math.min(Math.max(currentRef.current, 0), ranges.length - 1), false);
   }, [containerRef, query, caseSensitive, wholeWord, show]);
 
-  // A new query, new options or another conversation: search again and land on a match.
   useEffect(() => {
     if (!open) return;
     landPendingRef.current = true;
@@ -72,7 +60,6 @@ export function useConversationFind(containerRef: RefObject<HTMLElement | null>,
     return () => window.clearTimeout(timer);
   }, [open, recount, resetKey]);
 
-  // The page changed under the bar (an answer arrived, the file reloaded): recount, stay put.
   useEffect(() => {
     const container = containerRef.current;
     if (!open || !container) return;

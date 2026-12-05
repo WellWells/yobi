@@ -1,26 +1,9 @@
-/**
- * Metro and light-rail lines riders ask about that the metro tools cannot ride: lines still being
- * planned or built (八德, 桃園綠線 G07, 新竹, 台南, 基隆 …) and one that runs but is not covered
- * (貓空纜車). Without this the station resolver offers the nearest-looking name — 新竹 → 新店,
- * G07 → Taipei's own G07 — instead of saying the line is not open. Status and dates are as the
- * building authority's own page states them (news only where no official date exists, and marked
- * 新聞); `checkPhrases` are what the release self-test still expects on those pages.
- *
- * Matching (`findFutureLines`): the text and every word go through `normalizeMetroName`.
- * `words` match anywhere in the text — line names, codes no running line uses (LB13, A23), or
- * station names no running station has. `places` are towns that say nothing alone (「新竹怎麼去」
- * is not a metro question): they match only when the whole text is the place, or the text also
- * says 捷運／輕軌／MRT／LRT／地鐵. A match directly followed by 路 or 街 is a street (八德路), not
- * the line. Codes a running line shares (G07 is Taipei's too; BR is 文湖線) are never words alone,
- * nor are bare colour names (綠線, 黃線, 棕線 all run somewhere today).
- */
 import type { CheckPage } from './metroTicketRules';
 import { normalizeMetroName } from './metroResolve';
 
 export interface FutureLine {
   name: string;
   words: readonly string[];
-  /** Towns that match only as the whole text or next to a metro word. */
   places?: readonly string[];
   region: 'north' | 'central' | 'south' | 'other';
   status: string;
@@ -45,7 +28,6 @@ const HSINCHU = 'https://dep-traffic.hccg.gov.tw/ch/home.jsp?id=19&parentpath=0,
 
 type Entry = Omit<FutureLine, 'checkedOn' | 'kind' | 'sources'> & { kind?: FutureLine['kind'] };
 
-/** One line, its sources being the pages the self-test reads plus any news cited in `extra`. */
 function line(entry: Entry, extra: readonly string[] = []): FutureLine {
   return { kind: 'not-open', ...entry, sources: [...entry.checkPhrases.map((page) => page.url), ...extra], checkedOn: CHECKED_ON };
 }
@@ -68,7 +50,7 @@ export const FUTURE_LINES: readonly FutureLine[] = [
     name: '桃園捷運綠線', words: ['桃園綠線', '桃捷綠線', '桃園捷運綠線', '藝文特區', '蘆興埤', '大湳'], places: ['八德'], region: 'north',
     status: '興建中，尚未通車；沒有公告票價', expected: '官方：優先通車段 G11 藝文特區–G15b 坑口預估 2026 年、主線 2030 年、全線 2032 年（115／119／121年）',
     stations: ['G01 建德興豐', 'G04 大湳（與三鶯延伸 LB14 轉乘）', 'G07 桃園車站（地下，與台鐵轉乘）', 'G11 藝文特區', 'G12 蘆興埤', 'G15b 坑口（與機捷 A11 轉乘）', 'G19（與機捷 A16 轉乘）'],
-    checkPhrases: [{ url: `${TYCG}23132`, phrases: ['預估於115年優先通車段(G11-G15b)通車', '119年主線通車', '121年全線通車', 'G07 桃園車站'] }],
+    checkPhrases: [{ url: `${TYCG}23132`, phrases: ['預估於115年優先通車段(G11-G15b)通車', '119年主線通車', '121年全線通車', 'G07 車站名稱 桃園車站'] }],
   }),
   line({
     name: '桃園捷運綠線延伸中壢', words: ['綠線延伸中壢', '綠延中壢'], region: 'north',
@@ -185,7 +167,6 @@ export const FUTURE_LINES: readonly FutureLine[] = [
 const METRO_WORD = /捷運|輕軌|mrt|lrt|地鐵|metro/u;
 const STREET_AFTER = /^[路街]/u;
 
-/** Length of `word` when it occurs in `text` other than as a street name; 0 when it does not. */
 function wordHit(text: string, word: string): number {
   const key = normalizeMetroName(word);
   if (!key) return 0;
@@ -206,7 +187,6 @@ function lineScore(entry: FutureLine, text: string, metroContext: boolean): numb
   return best;
 }
 
-/** Every line the text names, longest matched word first (ties keep table order). */
 export function findFutureLines(text: string): FutureLine[] {
   const normalized = normalizeMetroName(text);
   if (!normalized) return [];
@@ -218,7 +198,6 @@ export function findFutureLines(text: string): FutureLine[] {
     .map((hit) => hit.entry);
 }
 
-/** What the model reads: the line without its matching words or the self-test's phrases. */
 export function futureLineView(entry: FutureLine): Omit<FutureLine, 'words' | 'places' | 'checkPhrases'> {
   const { words: _words, places: _places, checkPhrases: _phrases, ...view } = entry;
   return view;

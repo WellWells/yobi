@@ -14,12 +14,6 @@ import { namingTargets, outputKeyTargets, reservedOutputNames, stepNameMaterial 
 import { countOutputReferences, renameOutputReferences } from '../../../../../shared/flowOutputRename';
 import { stepDisplayName } from '../stepSummary';
 
-/*
- * The assistant's four requests and what applying their results does. Each reads the draft at
- * the moment it is sent; a reply for a request that was cancelled or replaced is dropped. Nothing
- * here saves: applying changes the draft, and the editor's Save is what writes it.
- */
-
 function draftOf(flowId: string): FlowDefinition | undefined {
   return useFlowStore.getState().flows.find((flow) => flow.id === flowId);
 }
@@ -89,10 +83,6 @@ export async function startEdit(flowId: string, change: string, answers?: FlowCl
   }
 }
 
-/**
- * The proposal into the draft, as one unsaved change — only while the draft is still the one it
- * was made from: edits made meanwhile would be lost under it.
- */
 export function applyProposal(flowId: string): 'applied' | 'changed' | 'missing' {
   const state = useFlowAssistStore.getState();
   const result = threadOf(state.threads, flowId).result;
@@ -121,7 +111,6 @@ export async function startExplain(flowId: string): Promise<void> {
   }
 }
 
-/** Names for the steps still called by their kind; all of them when every step has a name. */
 export async function startNames(flowId: string, context: Omit<StepSummaryContext, 'index'>): Promise<void> {
   const draft = draftOf(flowId);
   if (!draft) return;
@@ -147,10 +136,6 @@ export async function startNames(flowId: string, context: Omit<StepSummaryContex
   }
 }
 
-/**
- * What the ✨ on a step's name field names it from, read when a model is picked: its summary with
- * the steps around it, from the draft as it is then.
- */
 export function stepNameSource(flowId: string, stepId: string, models: readonly NamedModel[]): AiNameSource | null {
   const draft = draftOf(flowId);
   if (!draft) return null;
@@ -159,7 +144,6 @@ export function stepNameSource(flowId: string, stepId: string, models: readonly 
   return material ? { kind: 'step', material } : null;
 }
 
-/** The ticked names onto their steps; a step renamed or removed since the request keeps what it has. */
 export function applyNames(flowId: string, stepIds: readonly string[]): number {
   const state = useFlowAssistStore.getState();
   const result = threadOf(state.threads, flowId).result;
@@ -179,7 +163,6 @@ export function applyNames(flowId: string, stepIds: readonly string[]): number {
   return count;
 }
 
-/** Better output names for the steps still called `llm_1` and the like; all of them when none is. */
 export async function startKeys(flowId: string, context: Omit<StepSummaryContext, 'index'>): Promise<void> {
   const draft = draftOf(flowId);
   if (!draft) return;
@@ -209,11 +192,6 @@ export async function startKeys(flowId: string, context: Omit<StepSummaryContext
   }
 }
 
-/**
- * The ticked output names onto their steps, each with every `{{reference}}` to it, as one
- * change to the draft. A step whose output was renamed or removed since, or a name another step
- * or a built-in took meanwhile, is left as it is.
- */
 export function applyKeys(flowId: string, stepIds: readonly string[]): number {
   const state = useFlowAssistStore.getState();
   const result = threadOf(state.threads, flowId).result;

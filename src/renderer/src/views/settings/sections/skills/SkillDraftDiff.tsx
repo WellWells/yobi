@@ -13,7 +13,6 @@ interface Props {
   t: (key: string) => string;
 }
 
-/** A draft over files the user had typed: each changed file as a diff, applied or discarded as one. */
 export const SkillDraftDiff: React.FC<Props> = ({ current, draft, changed, onApply, onDiscard, t }) => (
   <Stack gap={8}>
     <Text fz="var(--font-size-sm)" c="var(--text-muted)">{t('settings.skills.ai.reviewHint')}</Text>

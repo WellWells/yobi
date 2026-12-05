@@ -13,10 +13,8 @@ type T = (key: string) => string;
 
 interface Props {
   files: SkillTextFiles;
-  /** The installed skill being edited: the draft stands in for it, its other files run with it. */
   name?: string;
   modelUrl: string;
-  /** A draft is running: one model call at a time. */
   disabled: boolean;
   onBusy: (busy: boolean) => void;
   t: T;
@@ -24,7 +22,6 @@ interface Props {
 
 type Line = { tone: 'success' | 'warning' | 'error'; text: string };
 
-/** What the try showed, as status lines: which skill the agent loaded, then which scripts it ran. */
 export function tryLines(result: Extract<SkillTryResult, { ok: true }>, scripts: boolean, t: T): Line[] {
   const used = result.loaded.includes(result.draft);
   const others = result.loaded.filter((name) => name !== result.draft);
@@ -47,12 +44,6 @@ function failureText(result: Extract<SkillTryResult, { ok: false }>, t: T): stri
   return result.error ?? t('settings.skills.ai.invalidOutput');
 }
 
-/**
- * "Try it": one request the user would really type, run by the agent on the chosen model with the
- * editor's files standing in for the skill (saved or not) beside the other installed skills, and
- * only tools that change nothing. Shown: whether it loaded this skill, which scripts it ran, and the
- * answer. One click is one run; nothing grades the answer with another call.
- */
 export const SkillTryBox: React.FC<Props> = ({ files, name, modelUrl, disabled, onBusy, t }) => {
   const [request, setRequest] = useState('');
   const [busy, setBusy] = useState(false);

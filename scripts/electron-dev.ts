@@ -38,7 +38,6 @@ const notifyRestartNeeded = debounce(() => {
   console.log('   Press \x1b[1mEnter\x1b[0m (or type "rs") to restart Electron now.\n');
 }, 300);
 
-/** How long a sentinel request waits for the watch build before restarting anyway. */
 const REBUILD_WAIT_MS = 15_000;
 
 const restartWhenBuildSettles = debounce(() => {
@@ -58,7 +57,6 @@ const restartWhenBuildSettles = debounce(() => {
   launchElectron();
 }, 300);
 
-/** Restart once the on-disk bundles have caught up with src — see devRestart.ts. */
 function requestRestart() {
   if (!started) return;
   if (!restartRequested) restartDeadline = Date.now() + REBUILD_WAIT_MS;
@@ -69,8 +67,6 @@ function requestRestart() {
 function watchRestartSentinel() {
   const sentinel = path.resolve(RESTART_SENTINEL);
   fs.mkdirSync(path.dirname(sentinel), { recursive: true });
-  // Polling watcher on purpose: fs.watch cannot watch a file that does not exist yet,
-  // and its native single-file backend is unreliable on Windows.
   fs.watchFile(sentinel, { interval: 500 }, (curr, prev) => {
     if (curr.mtimeMs === 0 || curr.mtimeMs === prev.mtimeMs) return;
     requestRestart();
@@ -88,7 +84,6 @@ function watcherPlugin(onFirstWrite?: () => void): Plugin {
         return;
       }
       if (!started) return;
-      // A landing bundle re-arms a pending request, so the restart waits for quiet.
       if (restartRequested) restartWhenBuildSettles();
       else notifyRestartNeeded();
     },

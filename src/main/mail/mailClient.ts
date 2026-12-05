@@ -1,9 +1,3 @@
-/**
- * The IMAP side of the Mail connector: one imapflow connection per account, opened on the first
- * call, shared by every call after it and closed after a quiet spell. imapflow never reconnects
- * by itself and an instance connects only once, so a dropped connection is simply forgotten and
- * the next call opens a fresh one.
- */
 import type { FetchMessageObject, ImapFlow, ListResponse } from 'imapflow';
 import { canReadMail, mailAccountKey, type MailAccount } from './mailAccount';
 import type { MailBackend, MailFolder, OpenFolder, RawMessage, SpecialUse } from './mailBackend';
@@ -11,7 +5,6 @@ import type { BodyStructureLike } from './mailMessage';
 
 export const MAIL_IDLE_CLOSE_MS = 5 * 60_000;
 
-/** The account is missing or cannot read mail; the message says which, for the model and the log. */
 export class MailSetupError extends Error {
   constructor(readonly reason: 'noAccount' | 'sendOnly', message: string) {
     super(message);
@@ -31,11 +24,6 @@ function toFolder(entry: ListResponse): MailFolder {
   };
 }
 
-/**
- * Gmail marks a draft with its `\Draft` label rather than the IMAP flag when the message is opened
- * outside the Drafts folder (All Mail, where every Gmail id is looked up): the label is turned into
- * the flag here, because system labels are dropped from `labels`.
- */
 export function toRaw(message: FetchMessageObject): RawMessage {
   const envelope = message.envelope;
   const flags = [...(message.flags ?? [])];
@@ -120,8 +108,6 @@ export function createImapBackend(client: ImapFlow): MailBackend {
   };
 }
 
-/** Signs in to the account's IMAP server; TLS throughout, the password never in cleartext. */
-/** `accessToken` signs in with XOAUTH2 (a Microsoft account) instead of the password. */
 export async function openImapClient(account: MailAccount & { imap: { host: string; port: number } }, accessToken?: string): Promise<ImapFlow> {
   const { ImapFlow } = await import('imapflow');
   const implicitTls = account.imap.port === 993;
@@ -137,7 +123,6 @@ export async function openImapClient(account: MailAccount & { imap: { host: stri
     greetingTimeout: 15_000,
     socketTimeout: 120_000,
   });
-  // Without a listener an error after connect() (a socket timeout) is an uncaught exception.
   client.on('error', () => {});
   await client.connect();
   return client;
@@ -159,8 +144,6 @@ export function createMailConnector(deps: MailConnectorDeps): MailConnector {
   let live: { key: string; client: ImapFlow; backend: MailBackend } | null = null;
   let opening: { key: string; promise: Promise<MailBackend> } | null = null;
   let idleTimer: ReturnType<typeof setTimeout> | null = null;
-  // Bumped by every new sign-in and by close(): a sign-in that finishes after it was superseded (the
-  // account changed meanwhile, or the connector was switched off) logs out instead of staying.
   let generation = 0;
 
   function drop(client: ImapFlow): void {

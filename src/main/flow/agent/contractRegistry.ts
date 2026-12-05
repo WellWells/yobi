@@ -24,15 +24,9 @@ import { bySiteConnectorId } from '../../siteConnector';
 
 interface ConnectorContracts {
   tools: Readonly<Record<string, ToolContract>>;
-  /** Traps the tool descriptions do not state, rendered once with that connector's catalog. */
   notes: string;
 }
 
-/**
- * Connectors Yobi knows well enough to describe precisely. Everything else falls back to
- * `genericContract`: MCP annotations, then the verb in the tool name, and an unknown tool is never
- * treated as a read.
- */
 const CONNECTORS: Readonly<Record<string, ConnectorContracts>> = {
   [BUILTIN_THUNDERBIRD_SERVER_ID]: { tools: THUNDERBIRD_CONTRACTS, notes: THUNDERBIRD_NOTES },
   [BUILTIN_X_SERVER_ID]: { tools: {}, notes: X_NOTES },
@@ -45,16 +39,10 @@ const CONNECTORS: Readonly<Record<string, ConnectorContracts>> = {
   [BUILTIN_CALENDAR_SERVER_ID]: { tools: CALENDAR_CONTRACTS, notes: CALENDAR_NOTES },
   [BUILTIN_LINE_SERVER_ID]: { tools: LINE_CONTRACTS, notes: LINE_NOTES },
   [BUILTIN_OFFICE_SERVER_ID]: { tools: OFFICE_CONTRACTS, notes: OFFICE_NOTES },
-  // On by default, so no notes: they would sit in every run (see yobiMcpServer.ts).
   [BUILTIN_YOBI_SERVER_ID]: { tools: YOBI_CONTRACTS, notes: '' },
-  // The sign-in site connectors' tools are read-only and say so in their annotations: notes only.
   ...bySiteConnectorId(({ notes }): ConnectorContracts => ({ tools: {}, notes })),
 };
 
-/**
- * Remote servers the user adds themselves get a random id, so these are recognized by the names of
- * their tools instead. Only names no other server would plausibly use belong here.
- */
 const KNOWN_TOOLSETS: readonly ConnectorContracts[] = [
   { tools: NOTION_CONTRACTS, notes: NOTION_NOTES },
 ];
@@ -70,7 +58,6 @@ export function resolveToolContract(serverId: string, tool: McpTool): ToolContra
   return CONNECTORS[serverId]?.tools[tool.name] ?? toolsetContract(tool.name) ?? genericContract(tool);
 }
 
-/** Yobi's own translated name for a connector tool it describes, or undefined for anything else. */
 export function toolTitleKey(serverId: string, toolName: string): string | undefined {
   return CONNECTORS[serverId]?.tools[toolName]?.titleKey;
 }
@@ -87,7 +74,6 @@ export function connectorNotes(servers: readonly NotedServer[]): string[] {
   return [...new Set(notes)].filter(Boolean);
 }
 
-/** Facts about the user's own configuration the model should not have to guess, capped for the prompt. */
 export function renderRuntimeContext(ledger: LedgerView, maxChars: number): string {
   const text = renderIdentityContext(ledger);
   return text.length > maxChars ? `${text.slice(0, maxChars - 1)}…` : text;

@@ -30,8 +30,6 @@ type PromptPrefs = ReturnType<typeof usePromptPrefs>;
 const PROMPT_INPUT_STYLES = {
   input: {
     background: 'var(--mantine-color-body)',
-    // Width only: the colour is Mantine's --input-bd (globals.css: --border-control, --focus-ring on
-    // focus). A decorative border here is 1.24:1 and hides focus (WCAG 1.4.11).
     borderWidth: '1.5px',
     borderRadius: 'var(--radius-sm)',
     color: 'var(--mantine-color-default-color)',

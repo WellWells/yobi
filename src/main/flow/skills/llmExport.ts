@@ -10,11 +10,6 @@ import { sendLog } from '../../helpers';
 import { FlowAbortError, withAbort } from '../runtime';
 import type { FlowExecutorDeps } from '../types';
 
-/**
- * Renders an `llm` step's answer as a card in each requested format, in order, filling `files`
- * with what each format really produced (an image too tall falls back to a PDF). Returns the
- * last format's file, the step's main output.
- */
 export async function exportLlmAnswer(
   config: Record<string, string>,
   deps: FlowExecutorDeps,
@@ -27,11 +22,7 @@ export async function exportLlmAnswer(
   if (!deps.captureMarkdown) {
     throw new Error('LLM export requires captureMarkdown dependency');
   }
-  // Blank title = the heading the answer opens with (lifted out of the body), else none.
   const { title, body } = resolveCardTitle(config.exportTitle ?? '', answer);
-  // Settings › Card style, the same as a bot export; the step's own Background, when picked,
-  // replaces only the palette. `config.background` is deliberately not read: a gradient frozen
-  // there would override Solid forever.
   const style = cardStyleFromSettings(appConfig.captureSettings, config.palette ?? '');
   const requestedWidth = CAPTURE_WIDTHS.find((value) => String(value) === (config.exportWidth ?? '').trim());
   const exportOptions = {
@@ -46,10 +37,7 @@ export async function exportLlmAnswer(
     pixelRatio: style.pixelRatio,
   };
   const provider = getProviderLabel(providerUrl);
-  // Printed on the card as is, so it is formatted here in local time, as a chat export reads.
   const timestamp = formatCardTime(new Date().toISOString(), appConfig.locale);
-  // The card shows the answer only. The prompt is the flow's own instruction (memory blocks,
-  // fenced data) and never goes onto a card, so it is not handed to the capture window at all.
   const payload: MarkdownCapturePayload = {
     title,
     prompt: '',
@@ -59,7 +47,6 @@ export async function exportLlmAnswer(
     timestamp,
     turns: [{ prompt: '', response: body, provider, timestamp }],
   };
-  // Losing the already-fetched answer to the image height limit is worse than a different file type.
   const capture = deps.captureMarkdown;
   let filePath = '';
   for (const requestedFormat of formats) {
@@ -68,10 +55,7 @@ export async function exportLlmAnswer(
       exportOptions.pixelRatio ?? 1,
       async (format, pixelRatio) => {
         if (signal?.aborted) throw new FlowAbortError();
-        // Several requested images can fall back to the same PDF; keep one actual artifact.
         if (files[format]) return files[format];
-        // Stop does not cancel the capture window's render: the file it is about to write is
-        // skipped (`signal`), and one written anyway in the meantime is deleted, not left behind.
         const pending = capture(payload, format, style.background, { ...exportOptions, pixelRatio, ...(signal ? { signal } : {}) });
         const generated = await withAbort(pending, signal).catch((err: unknown) => {
           if (err instanceof FlowAbortError) {

@@ -42,16 +42,8 @@ function retagFormulaFences(node: Root | Element): void {
   }
 }
 
-/**
- * Hands a ```latex / ```tex fence to rehype-katex as display math, but only when KaTeX can parse
- * it (rehype-katex only recognises ```math). Whole LaTeX documents fail the parse and stay code.
- */
 function rehypeLatexFences() {
   return (tree: Root): void => { retagFormulaFences(tree); };
 }
 
-/**
- * Its own chunk: KaTeX is ~500 KB of JS plus CSS and most sessions never render a formula.
- * Reached only through `loadKatex()` in katexRuntime.
- */
 export const katexRehypePlugins = [rehypeLatexFences, rehypeKatex];

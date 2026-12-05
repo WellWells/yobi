@@ -23,7 +23,6 @@ interface Row {
   Icon: LucideIcon;
 }
 
-/** Fix the text, change its tone, or turn it into another shape — in that order of how much it changes. */
 const GROUPS: ReadonlyArray<{ id: 'fix' | 'tone' | 'reshape'; rows: Row[] }> = [
   { id: 'fix', rows: [{ action: 'proofread', Icon: SpellCheck }, { action: 'rewrite', Icon: WandSparkles }] },
   {
@@ -48,7 +47,6 @@ const GROUPS: ReadonlyArray<{ id: 'fix' | 'tone' | 'reshape'; rows: Row[] }> = [
 const ROWS: PresetAction[] = GROUPS.flatMap((group) => group.rows.map((row) => row.action));
 
 export const WRITING_PANEL_WIDTH = 320;
-/** Tall enough for every row; the floating toolbar uses it to choose above or below the selection. */
 export const WRITING_PANEL_HEIGHT = 490;
 
 interface WritingToolsPanelProps {
@@ -57,15 +55,10 @@ interface WritingToolsPanelProps {
   t: (key: string) => string;
 }
 
-/**
- * The writing tools as a command menu, like the composer's: say how to change the text, or pick a
- * change with the mouse or ↑↓ Enter. The model is chosen at the bottom, per use, and remembered.
- */
 export const WritingToolsPanel: React.FC<WritingToolsPanelProps> = ({ onRun, onClose, t }) => {
   const modelUrl = useWritingToolsStore((s) => s.modelUrl);
   const chooseModel = useWritingToolsStore((s) => s.chooseModel);
   const [instruction, setInstruction] = useState('');
-  // -1: no row highlighted, so Enter sends what was typed.
   const [highlighted, setHighlighted] = useState(-1);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -80,13 +73,11 @@ export const WritingToolsPanel: React.FC<WritingToolsPanelProps> = ({ onRun, onC
   }, [instruction, onRun]);
 
   const handleKeyDown = useCallback((event: React.KeyboardEvent): void => {
-    // Enter picks a Zhuyin or Cangjie candidate while composing; arrows move within the candidates.
     if (isComposingKey(event.nativeEvent)) return;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       if (event.target !== inputRef.current) return;
       event.preventDefault();
       const step = event.key === 'ArrowDown' ? 1 : -1;
-      // Past either end returns to the input: nothing highlighted, Enter sends the typed request.
       setHighlighted((current) => {
         const next = current + step;
         if (current === -1 && step === -1) return ROWS.length - 1;
@@ -109,14 +100,12 @@ export const WritingToolsPanel: React.FC<WritingToolsPanelProps> = ({ onRun, onC
 
   const indexOf = useMemo(() => new Map(ROWS.map((action, index) => [action, index])), []);
   const listRef = useRef<HTMLDivElement>(null);
-  // Arrow keys move the highlight, not the scroll: keep the highlighted row in a scrolled list's view.
   useEffect(() => {
     if (highlighted < 0) return;
     listRef.current?.querySelector(`[data-writing-index="${highlighted}"]`)?.scrollIntoView({ block: 'nearest' });
   }, [highlighted]);
 
   return (
-    // The input and the model row stay put; when the box is capped to the window, the list scrolls.
     <Stack gap={0} w={WRITING_PANEL_WIDTH} mah="100%" style={{ minHeight: 0 }} onKeyDown={handleKeyDown}>
       <Box p={10} pb={6} style={{ flexShrink: 0 }}>
         <AppTextInput
@@ -158,7 +147,6 @@ export const WritingToolsPanel: React.FC<WritingToolsPanelProps> = ({ onRun, onC
                   py={6}
                   onMouseEnter={() => setHighlighted(index)}
                   onMouseLeave={() => setHighlighted(-1)}
-                  // Keeps focus (and so the typed request) in the input.
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => onRun(action)}
                   leftSection={<Icon size={15} />}

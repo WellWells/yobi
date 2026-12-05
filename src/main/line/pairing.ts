@@ -1,4 +1,3 @@
-/** LINE's names for the shared string-id pairing (`botChat/pairingState.ts`). */
 export {
   normalizeBotPairingState as normalizeLinePairingState,
   hasBotPairedUser as hasLinePairedUser,

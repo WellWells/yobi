@@ -2,13 +2,6 @@ import { PERPLEXITY_AUTO_MODEL_ID } from '../../shared/perplexityModels';
 import type { PerplexityPickerSnapshot, PerplexityPickerTarget } from '../../shared/perplexityModels';
 import { PPLX_COMPOSER_BOX_SELECTOR } from './perplexityReadScript';
 
-/*
- * Perplexity's model menu, matched by structure only (its text follows the account's language).
- * The trigger is the one menu button inside the ask box; the menu is a Radix menu, which opens on
- * pointerdown and closes on Escape. A model the plan can use is a radio row, a locked one is a
- * plain row, so only radio rows are read or clicked. The model's name is the part the page marks
- * `translate="no"`.
- */
 export const PERPLEXITY_MODEL_TRIGGER_SELECTOR = PPLX_COMPOSER_BOX_SELECTOR
   .split(', ')
   .map((box) => `${box} button[aria-haspopup="menu"]`)
@@ -19,10 +12,6 @@ export type PerplexityPickerResult =
   | { ok: true; changed: boolean; snapshot: PerplexityPickerSnapshot }
   | { ok: false; reason: 'no-picker' | 'menu-did-not-open' };
 
-/**
- * Opens the menu, reads it, switches it to `target` when asked, and closes it again.
- * With `target` null (or its model null) it only reads.
- */
 export function buildPerplexityModelPickerScript(target: PerplexityPickerTarget | null): string {
   return `
 (async function perplexityModelPicker() {
@@ -40,8 +29,6 @@ export function buildPerplexityModelPickerScript(target: PerplexityPickerTarget 
     }
     return !!test();
   }
-  // More than one menu button in the box means the box grew something new: guessing which one is
-  // the model menu could open, and change, something else.
   function trigger() {
     var found = document.querySelectorAll(TRIGGER_SEL);
     return found.length === 1 ? found[0] : null;
@@ -73,7 +60,6 @@ export function buildPerplexityModelPickerScript(target: PerplexityPickerTarget 
     return Array.prototype.slice.call(open.querySelectorAll('[role="menuitemradio"]')).map(function(row) {
       var name = nameOf(row);
       var id = name;
-      // The page's own "choose for me" row is the first one that opens no submenu.
       if (!hasSubmenu(row) && !autoTaken) { autoTaken = true; id = AUTO_ID; }
       return { row: row, id: id, label: name, selected: row.getAttribute('aria-checked') === 'true' };
     }).filter(function(entry) { return !!entry.id && !!entry.label; });
@@ -82,8 +68,6 @@ export function buildPerplexityModelPickerScript(target: PerplexityPickerTarget 
     return { models: rows().map(function(entry) { return { id: entry.id, label: entry.label, selected: entry.selected }; }) };
   }
 
-  // A page that showed no model button once will not grow one, so the wait is paid once per
-  // document, not on every send.
   if (!trigger() && window.__yobiPerplexityNoPicker) return { ok: false, reason: 'no-picker' };
   if (!(await waitUntil(function() { return !!trigger(); }, 2000))) {
     window.__yobiPerplexityNoPicker = true;
@@ -98,7 +82,6 @@ export function buildPerplexityModelPickerScript(target: PerplexityPickerTarget 
     if (wanted && !wanted.selected) {
       changed = true;
       wanted.row.click();
-      // Choosing closes the menu; it is opened again to read what the page really selected.
       await waitUntil(function() { return !menu(); }, 1500);
       if (!(await openMenu())) return { ok: false, reason: 'menu-did-not-open' };
       await waitUntil(function() { return rows().length > 0; }, 800);

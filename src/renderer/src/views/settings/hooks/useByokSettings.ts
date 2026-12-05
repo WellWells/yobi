@@ -15,7 +15,6 @@ export interface ByokFormState {
   baseUrl: string;
   model: string;
   apiKey: string;
-  /** Requests in flight at once; a number input's value, so '' while the field is cleared. */
   concurrency: number | string;
 }
 
@@ -33,7 +32,6 @@ function emptyForm(): ByokFormState {
 
 export type ByokTestStatus = 'idle' | 'testing' | 'ok' | 'error';
 
-/** The last "Test all" result of one saved key; kept only while the page is open. */
 export interface ByokKeyTestState {
   status: Exclude<ByokTestStatus, 'idle'>;
   message: string;
@@ -118,7 +116,6 @@ export function useByokSettings() {
         if (!prev.baseUrl.trim() || defaults.includes(prev.baseUrl.trim())) {
           next.baseUrl = BYOK_DEFAULT_BASE_URLS[patch.providerType];
         }
-        // A count still at the old preset's default follows the new preset; one the user typed stays.
         if (clampByokConcurrency(prev.concurrency) === defaultByokConcurrency(prev.providerType)) {
           next.concurrency = defaultByokConcurrency(patch.providerType);
         }
@@ -218,7 +215,6 @@ export function useByokSettings() {
       });
       applySnapshot(result.snapshot);
       if (result.ok) {
-        // A changed key or model makes its last test result stale.
         const savedId = form.id;
         if (savedId) {
           setKeyTests((prev) => Object.fromEntries(Object.entries(prev).filter(([id]) => id !== savedId)));

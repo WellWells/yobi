@@ -7,7 +7,6 @@ import { ModelDropdown } from './chat/ModelDropdown';
 import { Z_POPOVER } from '../config/zLayers';
 import { isComposingKey } from '../utils/imeKeys';
 
-/** The interface scale shared by assistants beside documents and flows. */
 export const ASSISTANT_TEXT = {
   body: 'var(--font-size-base)',
   secondary: 'var(--font-size-sm)',
@@ -48,7 +47,6 @@ interface AssistantComposerProps {
   children?: React.ReactNode;
 }
 
-/** A full-width input with its model and send/stop controls on the row below. */
 export function AssistantComposer({
   inputRef, value, onChange, onSend, onStop, running, modelUrl, onModelChange,
   placeholder, modelLabel, sendLabel, stopLabel, children,

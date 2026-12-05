@@ -19,7 +19,6 @@ import { SettingRow } from '../SettingRow';
 interface ConversationInfoDialogProps {
   open: boolean;
   onClose: () => void;
-  /** After the closing transition: where focus goes, since the menu row that opened it is gone. */
   onClosed?: () => void;
   conversation: ConversationDoc | null;
   content: string;

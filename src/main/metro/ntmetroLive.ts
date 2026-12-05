@@ -1,21 +1,3 @@
-/**
- * New Taipei Metro's live train boards (trainstatus.ntmetro.com.tw/roadmap/, the "列車動態" pages).
- * Their own JSON requests, not a published API; read the way the pages read them.
- *
- * - 淡海 / 安坑 (`danhai_data.php`, `ankeng_data.php`; the page POSTs with no body): `gpsData` is a
- *   list of segments, each an object of stations in the order trains pass them (淡海: V01→V09,
- *   V10→V11, V28→V26, V11→V10, V26→V28, V09→V01; 安坑: K01→K09, K09→K01). Per station: the NEXT
- *   train only — `time` = seconds until it arrives (0 = at the platform, -1 = none), `routeId`
- *   (null on some inbound rows, then `timeRouteId`) = 3 for 綠山線 (to 崁頂), 4 for 藍海線 (to 淡水漁人碼頭),
- *   1 on 安坑; `drivingTime` "-" where trains end. `time3`/`time4` are not per-route (both read 0 for
- *   a route-4 train at V01 on 2026-10-22 21:16), so they are not used.
- * - 環狀線 (`circular_time.php`, GET): one row per station and direction, the next train only.
- *   `PDir` 1 = toward Y20 新北產業園區 (codes rising), 2 = toward Y07 大坪林 — the times step up
- *   Y10 → Y11 → Y12 in PDir 1 and Y18 → Y17 → Y16 in PDir 2 (captures 21:14 and 21:16). A terminus
- *   row heading out of the line reads "00:00:00"/0; a row left over from a train already gone keeps
- *   its old time with `seconds` 0 (Y20 "20:48:02" at 21:14), so seconds 0 counts only within a minute.
- *   It does not say where a train ends (TDX: 板橋–新北產業園區 every ~23 min, 中和–大坪林 ~10), so no `toward`.
- */
 import type { MetroDeparture, MetroDeps, MetroStation } from './metroTypes';
 import { browserHeaders, railJson } from '../rail/railHttp';
 import { clockMinutes, DAY_MINUTES, taipeiClock } from '../rail/railTime';
@@ -28,14 +10,11 @@ const BOARD_TTL_MS = 15_000;
 
 export interface LrtBoardEntry {
   station: string;
-  /** Seconds until the next train reaches the station; -1 = none shown. */
   seconds: number;
   routeId: number | null;
-  /** The board shows "-": trains end here, nothing leaves in this direction. */
   terminus: boolean;
 }
 
-/** Segments in feed order, each in the order its trains pass the stations. */
 export type LrtBoard = LrtBoardEntry[][];
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -58,10 +37,6 @@ export function parseLrtBoard(json: unknown): LrtBoard {
   }));
 }
 
-/**
- * The board's entry for trains at `from` heading along `order` (a line in travel direction, e.g.
- * V11 … V01): the segment where `from`'s neighbour sits on the same side as in `order`.
- */
 export function boardEntry(board: LrtBoard, order: readonly string[], from: string): LrtBoardEntry | undefined {
   const pos = (code: string | undefined) => (code === undefined ? -1 : order.indexOf(code));
   const at = pos(from);
@@ -83,14 +58,12 @@ export async function fetchLrtBoard(network: 'danhai' | 'ankeng', deps: MetroDep
   });
 }
 
-/** 1439 → "23:59"; 1450 → "24:10" (the contract keeps counting past midnight). */
 export function hhmm(minutes: number): string {
   return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
 }
 
 export interface CircularRow {
   station: string;
-  /** 1 = toward Y20, 2 = toward Y07. */
   dir: number;
   clock: string;
   seconds: number;
@@ -105,13 +78,11 @@ export function parseCircularBoard(json: unknown): CircularRow[] {
   });
 }
 
-/** The row's train as a departure, or null when the row is empty or left over (see the header). */
 export function circularDeparture(row: CircularRow, now: Date): MetroDeparture | null {
   const at = clockMinutes(row.clock);
   if (!Number.isFinite(at) || !Number.isFinite(row.seconds) || row.seconds < 0) return null;
   if (row.clock === '00:00:00' && row.seconds === 0) return null;
   const nowMinutes = taipeiClock(now).minutes;
-  // A time far behind "now" belongs to after midnight.
   const time = at < nowMinutes - DAY_MINUTES / 2 ? at + DAY_MINUTES : at;
   if (row.seconds === 0 && Math.abs(time - nowMinutes) > 1) return null;
   return { time: hhmm(time), inMinutes: Math.round(row.seconds / 60) };
@@ -123,7 +94,6 @@ function yCode(station: MetroStation): number {
   return Number(code.slice(1));
 }
 
-/** The next train at `from` toward `to`, both Circular-line (Y) stations; the board shows one per direction. */
 export async function circularDepartures(from: MetroStation, to: MetroStation, deps: MetroDeps, now: Date = new Date()): Promise<MetroDeparture[]> {
   const [a, b] = [yCode(from), yCode(to)];
   if (a === b) return [];

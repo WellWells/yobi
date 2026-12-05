@@ -7,30 +7,17 @@ import type {
 import { parseScriptArgs } from '../flow/agent/agentSkillScript';
 import { isSandboxScript, runSandboxedScript } from './skillSandbox';
 
-/*
- * The checks a skill gets on this computer, with no model call: its files hang together, nothing
- * is listed as "and so on", no script imports a package, and each script runs once with the
- * example its SKILL.md gives, so the user reads what it really prints. The strict rules apply only
- * to files the AI wrote this time; an imported skill's own Python script or long reference is not
- * an error. Model-written tests would share the model's wrong facts and catch none of them.
- */
-
-/** What an AI draft may write. */
 export const AUTHORED_FILE = /^(SKILL\.md|scripts\/[^/\\]+\.mjs|references\/[^/\\]+\.md)$/;
 const MAX_SCRIPTS = 3;
 const MAX_REFERENCES = 3;
 const AUTHORED_FILE_MAX_CHARS = 60_000;
-/** Output kept per run for the editor and the fix prompt. */
 const KEPT_OUTPUT = 2_000;
 
-/** Phrases that stand for a list the draft did not write out. "等等" is common prose, so only warned. */
 const INCOMPLETE_ERROR = /(依此類推|以此類推|依次類推|依此类推|以此类推|\band so on\b|\betc\b\.?|…|\.\.\.(?![\w$({[]))/i;
 const INCOMPLETE_WARNING = /等等/;
 const SCRIPT_COMMENT_INCOMPLETE = /(依此類推|以此類推|依次類推|依此类推|以此类推|\band so on\b|\betc\b\.?)/i;
-/** One of those phrases in quotes is named, not used: a skill that says never to write 「依此類推」. */
 const NAMED_PHRASE = /[「『“"'‘](?:依此類推|以此類推|依次類推|依此类推|以此类推|等等|and so on|etc\.?|…|\.\.\.)[」』”"'’]/gi;
 const FILE_MENTION = /\b(?:scripts|references|assets|evals)\/[A-Za-z0-9._/-]+[A-Za-z0-9_]/g;
-// Indented too: a code block under a list item ("2. Run:\n   ```bash").
 const CODE_FENCE = /^[ \t]*(`{3,}|~{3,})[^\n]*\n([\s\S]*?)^[ \t]*\1[ \t]*$/gm;
 
 function issue(level: SkillCheckIssue['level'], code: SkillCheckCode, file?: string, detail?: string, line?: number): SkillCheckIssue {
@@ -41,10 +28,6 @@ function blank(text: string): string {
   return text.replace(/[^\n]/g, ' ');
 }
 
-/**
- * Markdown prose without code or named phrases, blanked so every match stays on its line: a spread
- * `...args` in a code block is not a missing list.
- */
 function proseOf(markdown: string): string {
   return markdown.replace(CODE_FENCE, blank).replace(/`[^`\n]*`/g, blank).replace(NAMED_PHRASE, blank);
 }
@@ -55,11 +38,9 @@ function lineAt(text: string, index: number): number {
 
 interface ScriptComment {
   text: string;
-  /** Where the text starts in the source. */
   at: number;
 }
 
-/** A script split into its comments and the rest. */
 function splitScript(source: string): { code: string; comments: ScriptComment[] } {
   const comments: ScriptComment[] = [];
   const code: string[] = [];
@@ -86,7 +67,6 @@ function splitScript(source: string): { code: string; comments: ScriptComment[] 
   return { code: code.join('\n'), comments };
 }
 
-/** The first "and so on" in a script's comments, with its line. */
 function cutListInComments(source: string): { phrase: string; line: number } | null {
   for (const comment of splitScript(source).comments) {
     const hit = SCRIPT_COMMENT_INCOMPLETE.exec(comment.text);
@@ -95,14 +75,9 @@ function cutListInComments(source: string): { phrase: string; line: number } | n
   return null;
 }
 
-// A statement-level import/export … from, a bare import, import(), require(): "from 'x'" inside a message is not one.
 const IMPORTED = /(?:(?:^|[;}])\s*(?:import|export)\b[^;'"`]*?\bfrom\s*|(?:^|[;}])\s*import\s*|\bimport\s*\(\s*|\brequire\s*\(\s*)(['"])([^'"\n]+)\1/gm;
 const BUILTIN = new Set(builtinModules.map((name) => name.replace(/^node:/, '')));
 
-/**
- * Packages a script imports. A skill has no node_modules and nothing installs one: only Node's
- * built-in modules and the skill's own files load (seen: a draft importing "typescript").
- */
 export function packageImports(source: string): string[] {
   const found = new Set<string>();
   for (const match of splitScript(source).code.matchAll(IMPORTED)) {
@@ -122,28 +97,20 @@ function sandboxScripts(files: SkillTextFiles): string[] {
   return Object.keys(files).filter((rel) => rel.startsWith('scripts/') && isSandboxScript(rel));
 }
 
-/** Where a SKILL.md shows commands: the lines of its code blocks, then its inline code. */
 function commandCandidates(markdown: string): string[] {
   const lines = [...markdown.matchAll(CODE_FENCE)].flatMap((match) => match[2].split('\n'));
   const inline = [...markdown.replace(CODE_FENCE, '').matchAll(/`([^`\n]+)`/g)].map((match) => match[1]);
   return [...lines, ...inline];
 }
 
-/** A word standing for a value rather than being one: `<count>`, `{name}`, `[--seed N]`, `...`. */
 const PLACEHOLDER = /<[^<>]+>|\{[A-Za-z_][\w-]*\}|^\[|\]$|^\.{3}$|^…$/;
-/** Where the command for the script ends: a pipe, a redirection, the next command, a comment. */
 const COMMAND_END = /^(\||\|\||&&|;|&|>|>>|<|2>|2>&1|&>|#.*)$/;
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/**
- * The arguments of the first command in `candidates` that runs `script` with real values; null when
- * none does. A command starts with `node`: a bare `scripts/x.mjs` in the text names the script.
- */
 function exampleArgs(candidates: readonly string[], script: string): string[] | null {
-  // After the start, a space, a quote, `=` or a folder: `node scripts/x.mjs`, `"$SKILL_DIR/scripts/x.mjs"`.
   const at = new RegExp(`(?:^|[\\s"'/=])${escapeRegExp(script)}(?=$|[\\s"'])`);
   for (const candidate of candidates) {
     const match = at.exec(candidate);
@@ -162,11 +129,6 @@ export interface ScriptExample {
   args: string[];
 }
 
-/**
- * The example run SKILL.md gives for each JavaScript script: the first command in a code block
- * (else in inline code) that names the script with real values. A script with no such command has
- * no example and is not run.
- */
 export function scriptExamples(files: SkillTextFiles): ScriptExample[] {
   const doc = files[SKILL_FILE];
   if (doc === undefined) return [];
@@ -204,10 +166,6 @@ function lintAuthored(files: SkillTextFiles, authored: ReadonlySet<string>): Ski
   return issues;
 }
 
-/**
- * Whether the files make a usable skill. `authored` is what the AI wrote this time (empty for a
- * check of a skill as it is); `others` are files of the skill the editor does not hold.
- */
 export function lintSkill(files: SkillTextFiles, opts: { authored: ReadonlySet<string>; others: readonly string[] }): SkillCheckIssue[] {
   const issues: SkillCheckIssue[] = [];
   const known = new Set([...Object.keys(files), ...opts.others]);
@@ -236,11 +194,9 @@ function keep(text: string): string {
 export interface ExampleRunOptions {
   signal?: AbortSignal;
   timeoutMs?: number;
-  /** After each run: how many have run and how many of those failed. */
   onRun?: (done: number, failed: number) => void;
 }
 
-/** Each example, one after the other, in the sandbox the agent's runs use: a pass is exit code 0. */
 export async function runScriptExamples(skillDir: string, examples: readonly ScriptExample[], opts: ExampleRunOptions = {}): Promise<ScriptRunResult[]> {
   const results: ScriptRunResult[] = [];
   let failed = 0;
@@ -267,7 +223,6 @@ const ISSUE_TEXT: Record<SkillCheckCode, string> = {
   skillMd: 'SKILL.md is not a valid skill',
 };
 
-/** What the checks found, in English, for a revise that fixes it: errors, missing examples and failed runs. */
 export function problemsForModel(report: SkillVerifyReport): string[] {
   const lines = report.issues
     .filter((entry) => entry.level === 'error' || entry.code === 'noExample')

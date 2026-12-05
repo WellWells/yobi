@@ -8,11 +8,6 @@ function flowHotkeys(flow: FlowDefinition): string[] {
     .flatMap((trigger) => (trigger?.type === 'hotkey' && trigger.keys ? [trigger.keys] : []));
 }
 
-/**
- * A config from before the region hotkey (1.9's config.json, or an old backup) had its default
- * filled in, and an enabled flow may already use that combo. The flow keeps it and the region
- * hotkey starts off. Call before the region hotkey is bound; does nothing for a stored combo.
- */
 export async function settleFilledInRegionHotkey(loadFlows: () => Promise<FlowDefinition[]>): Promise<void> {
   if (!regionHotkeyFilledIn()) return;
   const combo = config.regionHotkey;

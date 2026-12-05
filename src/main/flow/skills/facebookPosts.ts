@@ -3,24 +3,12 @@ import { photoMedia, videoMedia, type FacebookPage } from './facebookMedia';
 import { arr, num, obj, str, type Json } from './jsonPick';
 import type { XMedia, XPost, XThread } from './xPosts';
 
-/**
- * A Facebook post on its page: a video's post found by the video's id; a
- * post page's own post by the single-post route's node (`CometSinglePost…` › `node_v2`, a group's
- * post too), since a signed-in page also carries the home feed. Its fields are spread over several
- * copies of it, so every object with its id is read.
- */
-
 export { photoMedia, readFacebookPage, readPhotoPage, videoMedia, type FacebookPage } from './facebookMedia';
 
-/** The text of a `{ text }` field, or "". */
 function textOf(value: unknown): string {
   return str(obj(value)?.text);
 }
 
-/**
- * A post's or a photo's own comments thread: `feedback:<id>`, numbered or a photo's `pfbid0…`, never
- * a comment's (`feedback:<post>_<comment>`).
- */
 function postFeedbackId(value: unknown): string {
   const id = str(obj(value)?.id);
   try {
@@ -30,10 +18,6 @@ function postFeedbackId(value: unknown): string {
   }
 }
 
-/**
- * How many comments the post has, as its comments thread says on the page (`total_comment_count`,
- * or the list's `total_count`); 0 when the page gives none.
- */
 function commentTotal(page: FacebookPage, feedbackId: string): number {
   let total = 0;
   for (const o of feedbackId ? page.byId.get(feedbackId) ?? [] : []) {
@@ -47,7 +31,6 @@ function commentTotal(page: FacebookPage, feedbackId: string): number {
   return total;
 }
 
-/** Depth-first over everything under `node`, `visit` seeing each object once. */
 function eachObject(node: unknown, visit: (json: Json) => void, skip: ReadonlySet<string> = new Set(), depth = 0): void {
   if (!node || typeof node !== 'object' || depth > 12) return;
   if (Array.isArray(node)) {
@@ -59,7 +42,6 @@ function eachObject(node: unknown, visit: (json: Json) => void, skip: ReadonlySe
   for (const [key, value] of Object.entries(json)) if (!skip.has(key)) eachObject(value, visit, skip, depth + 1);
 }
 
-/** The photos and videos an attachment list holds, in order, each once. */
 function attachedMedia(attachments: unknown): Array<{ kind: 'Photo' | 'Video'; id: string }> {
   const out: Array<{ kind: 'Photo' | 'Video'; id: string }> = [];
   eachObject(attachments, (json) => {
@@ -70,7 +52,6 @@ function attachedMedia(attachments: unknown): Array<{ kind: 'Photo' | 'Video'; i
   return out;
 }
 
-/** What a post's own fields say, the first object naming each one winning. */
 interface PostFields {
   text: string;
   name: string;
@@ -88,7 +69,6 @@ function actorOf(o: Json): Json | undefined {
     ?? obj(obj(o.feedback)?.owning_profile);
 }
 
-/** A person or page, with the name and link another object on the page gives when this one names only the id. */
 function personOf(page: FacebookPage, actor: Json | undefined): { name: string; url: string } {
   const all = [actor, ...(page.byId.get(str(actor?.id)) ?? [])].filter((o): o is Json => o !== undefined);
   return { name: all.map((o) => str(o.name)).find(Boolean) ?? '', url: all.map((o) => str(o.url)).find(Boolean) ?? '' };
@@ -117,7 +97,6 @@ function readFields(page: FacebookPage, objects: readonly Json[]): PostFields {
   return fields;
 }
 
-/** Whether a post-like object is this video's: its id, its `video`, or an attachment. */
 function refersTo(o: Json, videoId: string): boolean {
   if (o.id === videoId || obj(o.video)?.id === videoId) return true;
   return attachedMedia(o.attachments).some((m) => m.id === videoId);
@@ -125,15 +104,9 @@ function refersTo(o: Json, videoId: string): boolean {
 
 export interface FacebookRead {
   thread: XThread;
-  /** The post's comments thread for the comments query; "" when the page named none. */
   feedbackId: string;
 }
 
-/*
- * A post page names no audience the reader trusts: its header's audience icon is a name Facebook
- * chooses (a public page's post came as `custom`, signed out too) next to text in the viewer's
- * language. Who may see a post is told by who could read it (`facebookReader.ts`).
- */
 function postOf(page: FacebookPage, fields: PostFields, ref: FacebookRef, media: XMedia[], quoteMedia: XMedia[]): XPost {
   return {
     id: fields.postId || ref.id,
@@ -152,30 +125,15 @@ function postOf(page: FacebookPage, fields: PostFields, ref: FacebookRef, media:
   };
 }
 
-/**
- * A reel or video page, read by the video's id; null when the page names neither that video's post
- * nor a version of it. A video with no H.264 version still gives its text and comments.
- */
 export function readVideoPage(page: FacebookPage, ref: FacebookRef): FacebookRead | null {
   const video = videoMedia(page, ref.id);
   const posts = page.posts.filter((o) => refersTo(o, ref.id));
   const fields = readFields(page, posts);
   if (!video && !fields.text && !fields.feedbackId) return null;
-  // The link it was read from: a reel stays a reel, rather than the page's `/videos/` permalink.
   const focal = postOf(page, { ...fields, link: '' }, ref, video ? [video] : [], []);
   return { thread: { focal, replies: [] }, feedbackId: fields.feedbackId };
 }
 
-/**
- * A photo's own page, read by the photo's id: that photo alone, whichever post it is in, with its
- * own comments. One photo of several has no text of its own, so the post's (`container_story`)
- * comes after its fields; a page that no longer carries the post's text leaves it to the reader to
- * read the post's page (`photoPostId`). Null when the page does not show this photo.
- */
-/**
- * The post a photo of several is in, by the post's id; "" when the page names none. The photo's
- * `container_story` names it, or names the object that does.
- */
 export function photoPostId(page: FacebookPage, photoId: string): string {
   for (const o of page.byId.get(photoId) ?? []) {
     const container = obj(o.container_story);
@@ -193,12 +151,10 @@ export function readPhotoLinkPage(page: FacebookPage, ref: FacebookRef): Faceboo
   const containers = objects.map((o) => obj(o.container_story)).filter((o): o is Json => o !== undefined);
   const fields = readFields(page, [...objects, ...containers]);
   const owner = fields.author || str(objects.map(actorOf).find(Boolean)?.id);
-  // The photo's own link and id: the post's would show every photo in it and name the files alike.
   const link = owner ? facebookPhotoLink(ref.id, owner) : ref.url;
   return { thread: { focal: postOf(page, { ...fields, postId: '', link }, ref, [photo], []), replies: [] }, feedbackId: fields.feedbackId };
 }
 
-/** The single-post route's own post; with a numbered id, the post of that id. */
 function focalStory(page: FacebookPage, ref: FacebookRef): Json | undefined {
   for (const { name, data } of page.queries) {
     const node = obj(data.node_v2);
@@ -214,25 +170,16 @@ function mediaOf(page: FacebookPage, attachments: unknown, photos: ReadonlyMap<s
     .filter((m): m is XMedia => m !== null);
 }
 
-/** The photo ids a post's own attachments hold, for reading each photo's page at full size. */
 export function postPhotoIds(page: FacebookPage, ref: FacebookRef): string[] {
   const story = focalStory(page, ref);
   return story ? attachedMedia(story.attachments).filter((m) => m.kind === 'Photo').map((m) => m.id) : [];
 }
 
-/**
- * A story and every other object the page gives its id: Facebook spreads one post's fields over
- * several of them (the text is often only in the message section's copy).
- */
 function storyObjects(page: FacebookPage, story: Json): Json[] {
   const content = obj(obj(obj(story.comet_sections)?.content)?.story);
   return [story, ...(content ? [content] : []), ...(page.byId.get(str(story.id)) ?? [])];
 }
 
-/**
- * The post a post shares, whichever of its copies carries the attachments. Signed in, a shared
- * reel comes as an attachment's `fb_shorts_story` instead.
- */
 function sharedStory(objects: readonly Json[]): Json | undefined {
   const shared = objects.map((o) => obj(o.attached_story)).filter((o): o is Json => o !== undefined);
   const attached = shared.find((o) => arr(o.attachments).length > 0) ?? shared[0];
@@ -242,10 +189,6 @@ function sharedStory(objects: readonly Json[]): Json | undefined {
   return shorts;
 }
 
-/**
- * The pages a post links to (its link preview), which go after its text as Threads' do. A photo
- * attachment's own `photo.php` comes typed as an outside link too: it is the post's photo, not a link.
- */
 function linkPreviews(attachments: unknown): string[] {
   const out: string[] = [];
   eachObject(attachments, (json) => {
@@ -260,7 +203,6 @@ function sameMedia(a: XMedia, b: XMedia): boolean {
   return a.image === b.image && a.variants[0]?.url === b.variants[0]?.url;
 }
 
-/** A shared post's text under the sharer's, quoted as an X quote is: `> name: text`. */
 function quoteBlock(fields: PostFields): string {
   if (!fields.text) return '';
   const who = fields.author ? `@${fields.author}` : fields.name;
@@ -271,11 +213,6 @@ function attachmentsOf(objects: readonly Json[]): unknown {
   return objects.find((o) => arr(o.attachments).length > 0)?.attachments;
 }
 
-/**
- * A post page: its text, photos and videos, and a shared post's text (quoted) and media (as
- * `quoteMedia`); null when the page held no post. `photos` holds what each photo's own page added
- * (signed in, full size).
- */
 export function readPostPage(page: FacebookPage, ref: FacebookRef, photos: ReadonlyMap<string, Json[]> = new Map()): FacebookRead | null {
   const story = focalStory(page, ref);
   if (!story) return null;

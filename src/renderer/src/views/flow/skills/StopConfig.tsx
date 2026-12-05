@@ -10,7 +10,6 @@ const readPlace = (steps: Parameters<typeof stopInLoop>[0], index: number) => ({
 
 export const StopConfig: React.FC<SkillConfigProps> = ({ step, onChange, t, flowId }) => {
   const value = step.config.value ?? '';
-  // Inside a loop it only skips the item; the loop and the steps after it go on.
   const { inLoop } = useStepFacts(flowId, step.id, readPlace, TOP_LEVEL);
   return (
     <Stack gap="xs">

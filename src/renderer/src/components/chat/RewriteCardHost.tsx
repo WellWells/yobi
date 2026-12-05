@@ -6,22 +6,13 @@ import { useWritingToolsStore } from '../../store/writingToolsStore';
 import { RewriteResultCard } from './RewriteResultCard';
 
 interface RewriteCardHostProps {
-  /** The conversation on screen: its file path, or the temporary chat's key. */
   path: string;
   t: (key: string) => string;
 }
 
-/**
- * Puts the result card of a rewrite started from a selection right after the block that was
- * selected, inside the answer, so the result reads next to what it replaces. The answer is
- * rendered Markdown, so the card goes into a holder placed after that block; if the block has
- * been re-rendered away (the file reloaded), it falls back to the answer's own slot at its end.
- */
 export const RewriteCardHost: React.FC<RewriteCardHostProps> = ({ path, t }) => {
   const job = useWritingToolsStore((s) => s.job);
   const anchor = useWritingToolsStore((s) => s.anchor);
-  // A reload re-renders the answer and may drop the anchor block, so placement is redone; so does
-  // opening or closing the editor on that turn, which takes the rendered answer away and back.
   const fileContent = useAppStore((s) => s.fileContent);
   const editing = useAnswerEditStore((s) => (
     job ? Boolean(s.drafts[draftKey(job.target.path, job.target.turnIndex)]) : false

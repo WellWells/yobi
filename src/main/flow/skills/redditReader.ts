@@ -19,20 +19,11 @@ import {
 import type { XMedia, XThread } from './xPosts';
 import type { XRead } from './xReader';
 
-/*
- * Reads a Reddit post signed out, from the post's own page. A hidden window on the reader's
- * persistent partition gets past the site check first; a check it cannot pass goes to the shared
- * verification window (`siteVerification.ts`). Posts marked 18+ or quarantined are refused.
- */
-
 const stayOnReddit = stayOnHosts('Reddit', isRedditHost);
-/** The hidden window's wait for Reddit's own page: a check it passes takes a few seconds. */
 const PASS_WAIT_MS = 25_000;
-/** Reddit's app shell: on every page of its own, never on a check or block page. */
 const PASSED_PROBE = `document.querySelector('shreddit-app') ? true : null`;
 const VIDEO_HOSTS = hostAllowlist(['v.redd.it']);
 
-/** The verification window's page is Reddit's own again: loaded, on reddit.com, its app shell up. */
 export const CLEARED_PROBE = `(() => /(^|\\.)reddit\\.com$/.test(location.hostname) && document.readyState !== 'loading'
   && !!document.querySelector('shreddit-app'))()`;
 
@@ -53,25 +44,17 @@ function getPage(url: string, signal: AbortSignal | undefined): Promise<{ status
   });
 }
 
-/** Opens the page in the reader's hidden window until Reddit's own page shows; any failure is only logged. */
 async function passCheck(url: string, signal: AbortSignal | undefined): Promise<void> {
   const started = Date.now();
   try {
     await withSitePage('reddit', url, signal, (page) => page.waitFor(PASSED_PROBE, PASS_WAIT_MS));
     sendLog(`👽 [Reddit] The hidden window passed the check (${Date.now() - started} ms)`);
   } catch (err) {
-    // A Stop is not a failed check: it ends the read.
     signal?.throwIfAborted();
     sendLog(`👽 [Reddit] The hidden window did not pass the check: ${err instanceof Error ? err.message : String(err)}`);
   }
 }
 
-/**
- * The post's page, through the check when there is one. A check the hidden window cannot pass
- * wants a person: one at the computer answers it in the verification window and the page is read
- * again; otherwise the read fails with `SiteVerificationRequired` and a notification offers the
- * window. Still a check after the person passed it: Reddit is holding back, `siteThrottled`.
- */
 async function readPage(url: string, signal: AbortSignal | undefined, interactive: boolean): Promise<{ status: number; text: string }> {
   const first = await getPage(url, signal);
   if (redditPageKind(first.text) !== 'check') return first;
@@ -89,7 +72,6 @@ async function readPage(url: string, signal: AbortSignal | undefined, interactiv
   throw new FlowUserError('flow.error.siteThrottled', { site }, `${site} still sent its check (${checkPageReason(third.text)}) after the verification passed: ${url}`);
 }
 
-/** Where a share link or v.redd.it video leads, as a post: its own errors when it expired or leads elsewhere. */
 async function resolveShare(link: RedditLink, signal: AbortSignal | undefined): Promise<RedditLink> {
   const site = siteLabel('reddit');
   let location: string | null;
@@ -102,18 +84,12 @@ async function resolveShare(link: RedditLink, signal: AbortSignal | undefined): 
   const resolved = location ? new URL(location, link.url) : null;
   const target = resolved ? parseResolvedRedditUrl(resolved.toString()) : null;
   if (target) return target;
-  // A code Reddit does not know leads to its community.
   if (!resolved || /^\/(?:r\/[^/]+\/?)?$/.test(resolved.pathname)) {
     throw new FlowUserError('flow.error.shortLinkExpired', { site }, `Reddit share link expired or unknown: ${link.url}`);
   }
   throw new FlowUserError('flow.error.xPostUrl', { url: resolved.toString() }, `Reddit share link led to a page that is not a post: ${resolved.toString()}`);
 }
 
-/**
- * The post's media: its pictures, its ready mp4s, or — with none on the page — v.redd.it's DASH
- * renditions to put together. A video that cannot be read leaves the post without it (its text
- * is still forwarded); a Stop ends the read.
- */
 async function mediaOf(page: RedditPage, signal: AbortSignal | undefined): Promise<XMedia[]> {
   const { media } = page;
   if (media.kind === 'images') return media.items;
@@ -130,7 +106,6 @@ async function mediaOf(page: RedditPage, signal: AbortSignal | undefined): Promi
       return [];
     }
     const [top] = variants;
-    // A video without a sound track is forwarded the same; it just offers no MP3.
     const kind = variants.some((v) => v.stream?.audio) ? 'video' : 'gif';
     return [{ kind, image: media.poster, width: top.width, height: top.height, durationMs: Math.round(manifest.durationS * 1_000), variants }];
   } catch (err) {
@@ -140,12 +115,6 @@ async function mediaOf(page: RedditPage, signal: AbortSignal | undefined): Promi
   }
 }
 
-/**
- * The post and, when `comments`, the first comments its page carries (25 at most); `value` null
- * when the page held no post (404 for one Reddit does not know). `signal` (a flow's Stop) aborts
- * the request in flight and closes the hidden window; `interactive`: the person started the read at
- * the computer, so a check that wants them opens the verification window.
- */
 export async function readRedditThread(
   url: string,
   { comments, signal, interactive = false }: { comments: boolean; signal?: AbortSignal; interactive?: boolean },

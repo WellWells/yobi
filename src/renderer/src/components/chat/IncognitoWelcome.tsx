@@ -5,7 +5,6 @@ import { useI18nStore } from '../../store/i18nStore';
 import { useResolvedCombo } from '../../store/shortcutStore';
 import { ShortcutRow } from './WelcomeScreen';
 
-/** The temporary-chat header that sits directly above the composer while the chat is empty. */
 export const IncognitoWelcome: React.FC = () => {
   const t = useI18nStore((s) => s.t);
 
@@ -37,7 +36,6 @@ export const IncognitoWelcome: React.FC = () => {
   );
 };
 
-/** The toggle hint that sits under the composer in an empty temporary chat. */
 export const IncognitoHints: React.FC = () => {
   const tempChatCombo = useResolvedCombo('app.tempChat');
 

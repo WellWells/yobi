@@ -1,8 +1,3 @@
-/**
- * The Office documents connector: OfficeCLI's own MCP server (`officecli mcp`, the author's code,
- * run as a child process) behind an in-process server of Yobi's that checks every call first
- * (`officeCommand.ts`). Loaded lazily by the registry.
- */
 import { existsSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
@@ -27,11 +22,6 @@ function textOnlyError(text: string): CallToolResult {
   return { content: [{ type: 'text', text }], isError: true };
 }
 
-/**
- * `view <file> pdf --out x.pdf`: OfficeCLI writes the document as HTML to a private temp file,
- * Yobi prints that to the checked PDF path (see `officePdf.ts`). Failures come back as the
- * tool's own error text, so the model reads them like any other call.
- */
 async function printOfficePdf(upstream: Client, document: string, out: string, signal: AbortSignal | undefined): Promise<CallToolResult> {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'yobi-office-pdf-'));
   const html = path.join(dir, 'document.html');
@@ -58,7 +48,6 @@ export async function connectOfficeMcp(clientName: string, clientVersion: string
   if (!copy) throw new Error(OFFICE_TOOL_MISSING_ERROR);
   const workDir = await officeWorkspaceDir();
   const upstream = new Client({ name: clientName, version: clientVersion });
-  // Its own folder in the workspace is the working folder, so a bare file name lands where it may write.
   const transport = new StdioClientTransport({
     command: copy.path,
     args: ['mcp'],
@@ -102,7 +91,6 @@ export async function connectOfficeMcp(clientName: string, clientVersion: string
         undefined,
         { signal, timeout: OFFICE_CALL_TIMEOUT_MS },
       )) as CallToolResult;
-      // The folders a tool answer may name, as the model knows them: never the account's own path.
       const roots = await agentNamedFolders();
       const { skillPage } = checked.ok;
       if (skillPage !== undefined) {

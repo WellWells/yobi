@@ -2,7 +2,6 @@ import { create } from 'zustand';
 import { userMemoryApi } from '../api/electronApi';
 import type { UserMemorySnapshot } from '../../../shared/userMemory';
 
-/** A tidy asked for from outside Settings — a chat reply — waiting for the Memory page to open it. */
 export interface MemoryCurateRequest {
   focus: string;
 }
@@ -10,10 +9,8 @@ export interface MemoryCurateRequest {
 interface UserMemoryStoreState {
   snapshot: UserMemorySnapshot | null;
   curateRequest: MemoryCurateRequest | null;
-  /** Loads once and follows every change main broadcasts, including the ones a reply makes. */
   initialize: () => void;
   apply: (snapshot: UserMemorySnapshot) => void;
-  /** Held until the Memory page takes it, since Settings may still be loading. */
   requestCurate: (focus: string) => void;
   clearCurateRequest: () => void;
 }

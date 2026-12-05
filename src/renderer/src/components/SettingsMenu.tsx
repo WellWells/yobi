@@ -19,16 +19,6 @@ import { ShortcutHint } from './ShortcutHint';
 import { SidebarActionRow } from './SidebarActionRow';
 import { ToolbarIconButton } from './PanelToolbar';
 
-/*
- * The sidebar foot is "me and this app", as ChatGPT's, Claude's, Gemini's and Perplexity's are: a
- * button that opens a menu upwards. Yobi has no account, so the button is Settings itself and the
- * menu leads with whatever needs the user (a secret that no longer decrypts, an update), in words
- * rather than as a bare dot; then Settings with its key, the two things people change most often
- * without wanting the whole Settings page (appearance, language) each with its current value under
- * its name, and the things one rarely needs but must be able to find (help, the log, About).
- */
-
-/** The three modes the menu offers directly; every named theme is one click on, on the Appearance page. */
 const MENU_THEME_MODES = ['auto', 'light', 'dark'] as const satisfies readonly ThemePreference[];
 
 const THEME_MODE_ICON: Record<(typeof MENU_THEME_MODES)[number], LucideIcon> = { auto: Monitor, light: Sun, dark: Moon };
@@ -37,7 +27,6 @@ const ICON = 14;
 
 const CHECK_MARK = <Check size={13} color="var(--mantine-color-accent-text)" />;
 
-/** Mantine's own check column is dropped: the check is drawn on the right, as `MenuChoiceItem`'s rows. */
 const HIDE_INDICATOR = { itemIndicator: { display: 'none' } } as const;
 
 export type MenuStatusTone = 'error' | 'warning';
@@ -48,11 +37,6 @@ export interface MenuStatus {
   label: string;
 }
 
-/**
- * What the menu has to tell the user before anything else, most urgent first: a secret that no
- * longer decrypts (a dead bot token is breaking things now), then an update. The same two the
- * sidebar foot's dot marks (`useSettingsAlert`), here said in words.
- */
 export function useSettingsMenuStatus(): MenuStatus[] {
   const t = useI18nStore((s) => s.t);
   const secretsBroken = useSecretHealthStore((s) => s.failures.length > 0);
@@ -69,7 +53,6 @@ export function useSettingsMenuStatus(): MenuStatus[] {
   return items;
 }
 
-/** A row with its current value under its name, as Perplexity's Appearance · System (Dark). */
 const ValueLabel: React.FC<{ label: string; value: string }> = ({ label, value }) => (
   <Stack gap={0}>
     <Text inherit>{label}</Text>
@@ -77,18 +60,15 @@ const ValueLabel: React.FC<{ label: string; value: string }> = ({ label, value }
   </Stack>
 );
 
-/** Drops a hover preview when the Appearance submenu closes some other way than the pointer leaving it. */
 const ClearThemePreviewOnClose: React.FC = () => {
   const previewTheme = useThemeStore((s) => s.previewTheme);
   useEffect(() => () => previewTheme(null), [previewTheme]);
   return null;
 };
 
-/** A link that leaves the app: the arrow says so, as Claude's Get API key ↗. */
 const EXTERNAL_MARK = <ArrowUpRight size={12} color="var(--text-muted)" aria-hidden />;
 
 interface SettingsMenuDropdownProps {
-  /** Version of this build, fetched when the menu first opens; empty until then. */
   version: string;
 }
 
@@ -96,7 +76,6 @@ function openExternal(url: string): void {
   void window.electronAPI.openExternalUrl(url);
 }
 
-/** The menu's rows; the submenus open to the right, the sidebar being at the window's left edge. */
 export const SettingsMenuDropdown: React.FC<SettingsMenuDropdownProps> = ({ version }) => {
   const t = useI18nStore((s) => s.t);
   const { locale, availableLocales, localeTranslations, setLocale } = useI18nStore(useShallow((s) => ({
@@ -157,8 +136,7 @@ export const SettingsMenuDropdown: React.FC<SettingsMenuDropdownProps> = ({ vers
         </MMenu.Sub.Target>
         <MMenu.Sub.Dropdown onMouseLeave={() => previewTheme(null)}>
           <ClearThemePreviewOnClose />
-          {/* Hovering or focusing a mode shows it on the window, as the Appearance page's grid does;
-              only a click saves it. Picking keeps the menu open: the next mode is one move away. */}
+          {}
           {MENU_THEME_MODES.map((mode) => (
             <MenuChoiceItem
               key={mode}
@@ -192,7 +170,7 @@ export const SettingsMenuDropdown: React.FC<SettingsMenuDropdownProps> = ({ vers
           </MMenu.Sub.Item>
         </MMenu.Sub.Target>
         <MMenu.Sub.Dropdown mah={360} style={{ overflowY: 'auto' }}>
-          {/* The check on the right, as in Appearance; no column kept for it on the left. */}
+          {}
           {availableLocales.map((code) => (
             <MMenu.RadioItem
               key={code}
@@ -243,29 +221,20 @@ export const SettingsMenuDropdown: React.FC<SettingsMenuDropdownProps> = ({ vers
   );
 };
 
-// As wide as the sidebar row it opens from, as Perplexity's: any wider would run past the sidebar's edge.
 const MENU_STYLES = {
   item: { fontSize: 'var(--font-size-md)' },
 } as const;
 
 interface SettingsMenuProps {
-  /** `row`: the full sidebar's foot, a row as wide as the sidebar; `rail`: the folded sidebar's icon. */
   variant: 'row' | 'rail';
-  /** The dot the foot wears while the menu has something to say (`useSettingsAlert`). */
   alertDot?: React.ReactNode;
 }
 
-/**
- * The sidebar foot's Settings button and its menu. Opens upwards from the row (to the right of the
- * rail), so it never covers the button it came from; Escape closes it and gives the focus back.
- */
 export const SettingsMenu: React.FC<SettingsMenuProps> = ({ variant, alertDot }) => {
   const t = useI18nStore((s) => s.t);
   const [status] = useSettingsMenuStatus();
   const [version, setVersion] = useState('');
   const label = t('nav.settings');
-  // The dot alone says nothing to a screen reader or to someone who cannot tell the colours apart
-  // (WCAG 1.4.1): the button's name says what it marks.
   const name = status ? fillTemplate(t('nav.menu.withStatus'), { label, status: status.label }) : label;
 
   const onOpen = (): void => {

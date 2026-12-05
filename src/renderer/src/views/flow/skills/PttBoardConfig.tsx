@@ -19,10 +19,8 @@ import { PttBoardPreview, type PttBoardPreviewQuery } from './PttBoardPreview';
 import { SeenRecordRow, useSeenRecord } from './SeenRecordRow';
 import type { SkillConfigProps } from './types';
 
-/** Quiet time after a keystroke before the board directory is searched (it is local, so short). */
 const BOARD_SEARCH_DEBOUNCE_MS = 150;
 
-/** A card at least this wide puts the score condition and the score side by side. */
 const SCORE_SIDE_BY_SIDE_FROM = '640px';
 
 const BOARD_INPUT_STYLES = {
@@ -34,7 +32,6 @@ const BOARD_INPUT_STYLES = {
   option: { fontSize: 'var(--font-size-base)' },
 };
 
-/** The main process already ranked the boards for what was typed; the dropdown keeps its order. */
 const KEEP_ORDER: OptionsFilter = ({ options }) => options;
 
 function hasVariable(value: string): boolean {
@@ -45,7 +42,6 @@ function choiceLine(choice: PttBoardChoice): string {
   return [choice.board, choice.cls, choice.title].filter(Boolean).join(' · ');
 }
 
-/** The boards matching what is typed, searched in the directory main keeps. */
 function useBoardChoices(typed: string): PttBoardChoice[] {
   const [choices, setChoices] = useState<PttBoardChoice[]>([]);
   useEffect(() => {
@@ -70,7 +66,6 @@ function useBoardChoices(typed: string): PttBoardChoice[] {
   return choices;
 }
 
-/** The fields that make the step's query: another value is a new query, which the next run seeds. */
 function queryOf(config: Record<string, string>): string {
   return [config.board, config.keyword, parsePttScoreMode(config.scoreMode), config.score].map((value) => (value ?? '').trim()).join('\n');
 }
@@ -92,7 +87,6 @@ export const PttBoardConfig: React.FC<SkillConfigProps> = ({ step, onChange, t }
   const fromSetting = [board, keyword, scoreMode === 'none' ? '' : score].some(hasVariable);
 
   const byBoard = useMemo(() => new Map(choices.map((choice) => [choice.board, choice])), [choices]);
-  // While the board is still being typed ("Gos"), reading it would flash "no such board".
   const typedBoard = board.trim().toLowerCase();
   const boardSettled = !boardFocused || choices.some((choice) => choice.board.toLowerCase() === typedBoard);
 
@@ -105,7 +99,6 @@ export const PttBoardConfig: React.FC<SkillConfigProps> = ({ step, onChange, t }
 
   const set = (patch: Record<string, string>): void => onChange({ ...step.config, ...patch });
 
-  // A board typed in another case takes the directory's spelling once the list has it.
   const settleBoard = (): void => {
     setBoardFocused(false);
     setBoardTouched(true);
@@ -158,7 +151,7 @@ export const PttBoardConfig: React.FC<SkillConfigProps> = ({ step, onChange, t }
             size="sm"
           />
         </Input.Wrapper>
-        {/* A number input cannot hold `{{var.…}}` (the templates' score): it would show blank and the first digit would overwrite it. */}
+        {}
         {scoreMode !== 'none' && hasVariable(score) && (
           <AppTextInput
             label={t('flow.skill.ptt_board.score')}

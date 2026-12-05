@@ -19,10 +19,6 @@ import { SKILL_FILE, skillTemplate } from '../../../../../../shared/agentSkills'
 import type { SkillSaveResult } from '../../../../../../shared/agentSkills';
 import type { SkillOtherFile, SkillTextFiles } from '../../../../../../shared/skillAuthoring';
 
-/**
- * Which skill the editor has open: an installed one (`test`: run its checks as it opens, the row's
- * "Run tests…"), a new one, or a new one drafted from a conversation (the chat ⋮ "Save as skill").
- */
 export type SkillEditTarget =
   | { kind: 'edit'; name: string; test?: boolean }
   | { kind: 'new' }
@@ -36,12 +32,6 @@ interface Props {
 
 type SaveIssue = Extract<SkillSaveResult, { ok: false }>['issue'];
 
-/**
- * A skill's text files, the way every other tool keeps a skill: what is saved here is what an
- * export carries. AI can write or change them, but only into the editor: a change to text the user
- * typed is shown file by file to apply or discard. The checks run here, on this computer; a fix or
- * a try on the chosen model happens only when asked. Nothing is saved until Save.
- */
 export const SkillEditorModal: React.FC<Props> = ({ target, onClose, t }) => {
   const [files, setFiles] = useState<SkillTextFiles>({});
   const [others, setOthers] = useState<SkillOtherFile[]>([]);
@@ -52,16 +42,12 @@ export const SkillEditorModal: React.FC<Props> = ({ target, onClose, t }) => {
   const [request, setRequest] = useState('');
   const [testing, setTesting] = useState(false);
   const [tryBusy, setTryBusy] = useState(false);
-  // Each opening starts the try box afresh.
   const [opening, setOpening] = useState(0);
-  // What the editor opened with: while the files still equal it, a draft replaces them outright.
   const openedWith = useRef<SkillTextFiles>({});
-  // The files as typed now, for a draft that comes back after the user kept editing.
   const filesNow = useRef(files);
   filesNow.current = files;
   const installed = target?.kind === 'edit' ? target.name : undefined;
 
-  // The files AI wrote here: 檢查 and the fix hold them to the authoring rules, as the draft's own check did.
   const aiWrote = useRef(new Set<string>());
 
   const isPristine = useCallback(() => isPristineFiles(filesNow.current, openedWith.current), []);
@@ -107,7 +93,6 @@ export const SkillEditorModal: React.FC<Props> = ({ target, onClose, t }) => {
       openedWith.current = { [SKILL_FILE]: template };
       setFiles({ [SKILL_FILE]: template });
     } else if (target.kind === 'conversation') {
-      // "Save as skill" means "draft it": the draft starts as the dialog opens.
       openedWith.current = {};
       setFiles({});
       void skillsApi.draftModel().then((url) => {
@@ -143,7 +128,6 @@ export const SkillEditorModal: React.FC<Props> = ({ target, onClose, t }) => {
         : runDraftRequest({ mode: 'describe', request, providerUrl: modelUrl });
     void sent.then((ok) => { if (ok) setRequest(''); });
   };
-  // "Ask AI to fix": main checks the files again and sends what it finds; the typed request stays.
   const fixDraft = (): void => {
     void runDraftRequest({
       mode: 'revise', files, others, ...(installed ? { name: installed } : {}), request: '', fixProblems: true, authored: [...aiWrote.current], providerUrl: modelUrl,

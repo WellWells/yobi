@@ -1,19 +1,10 @@
-/**
- * Keeps each knowledge base's index up to date without being asked: files put in the folder are
- * picked up without waiting for the next question or a manual refresh. Each base's folder
- * is watched; a change starts a sync once the folder has been quiet for `KB_WATCH_QUIET_MS` (copying
- * a hundred files is one sync, not a hundred); changes during a sync start one more after it.
- * Changes made while Yobi was closed are found by one sync of every base after start-up.
- */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { KnowledgeBase } from '../../shared/knowledgeBase';
 
 export const KB_WATCH_QUIET_MS = 3_000;
-/** After start-up, so the first sync never competes with opening the window. */
 export const KB_STARTUP_SYNC_DELAY_MS = 15_000;
 
-/** A watcher that broke (the folder went away, the drive dropped out) is let go and tried again this much later. */
 export const KB_WATCH_RETRY_MS = 60_000;
 
 type Watch = (folder: string, onEvent: (file: string | null) => void, onError: () => void) => { close: () => void };
@@ -21,12 +12,7 @@ type Watch = (folder: string, onEvent: (file: string | null) => void, onError: (
 export interface KbWatchDeps {
   bases: () => readonly KnowledgeBase[];
   sync: (kb: KnowledgeBase) => Promise<unknown>;
-  /** Only events for these files count (a temp file Office writes beside a document does not). */
   relevant: (file: string) => boolean;
-  /**
-   * A folder inside the base: renaming or moving one moves every document in it, and its name has
-   * no document extension (`before/` renamed to `after/` would otherwise never sync).
-   */
   isFolder?: (abs: string) => boolean;
   watch?: Watch;
 }
@@ -97,7 +83,6 @@ export function createKbWatcher(deps: KbWatchDeps) {
     entries.delete(id);
   };
 
-  /** Watches the bases in config now: new ones added, removed ones and moved folders let go. */
   const refresh = (): void => {
     const bases = deps.bases();
     for (const [id, entry] of entries) {
@@ -108,11 +93,8 @@ export function createKbWatcher(deps: KbWatchDeps) {
       if (entries.has(kb.id)) continue;
       try {
         const watcher = watch(kb.folder, (file) => {
-          // No name (an overflow): something changed, look. A folder's name — one there now, or a name
-          // without an extension that is gone (a folder deleted or renamed away) — moved its documents.
           if (file === null || deps.relevant(file) || !path.extname(file) || isFolder(path.join(kb.folder, file))) schedule(kb.id);
         }, () => {
-          // Let it go; a later refresh watches the folder again and syncs what changed meanwhile.
           close(kb.id);
           if (retry) return;
           retry = setTimeout(() => {
@@ -123,7 +105,6 @@ export function createKbWatcher(deps: KbWatchDeps) {
         });
         entries.set(kb.id, { folder: kb.folder, watcher, timer: null, syncing: false, again: false });
       } catch {
-        // The folder is gone: the settings page and the sidebar say so; a later refresh tries again.
       }
     }
   };

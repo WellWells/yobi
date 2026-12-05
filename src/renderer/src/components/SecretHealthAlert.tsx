@@ -8,9 +8,7 @@ import { useSecretFailures, useSecretHealthStore } from '../store/secretHealthSt
 import type { SecretFailure, SecretScope } from '../../../shared/types';
 
 interface Props {
-  /** Scopes this section owns; failures outside them belong to someone else's alert. */
   scopes: SecretScope[];
-  /** Turns an id into a name the user recognises — MCP knows its servers, the store does not. */
   resolveLabel?: (failure: SecretFailure) => string;
 }
 
@@ -48,10 +46,7 @@ export const SecretHealthAlert: React.FC<Props> = ({ scopes, resolveLabel }) => 
               <Text fz="var(--font-size-sm)" fw={600} truncate>
                 {resolveLabel?.(failure) || failure.label || t(`secret.item.${failure.scope}.${failure.field}`)}
               </Text>
-              {/*
-                Hidden while the keychain is unreachable: that failure is usually temporary, so
-                offering to delete would destroy a secret that is about to come back on its own.
-              */}
+              {}
               {encryptionAvailable && (
                 <AppButton
                   variant="subtle"

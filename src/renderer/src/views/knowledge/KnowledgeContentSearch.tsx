@@ -6,23 +6,16 @@ import { fillTemplate } from '../../../../shared/fillTemplate';
 import type { KnowledgeSearchResult } from '../../../../shared/knowledgeStatus';
 import classes from './KnowledgeContentSearch.module.css';
 
-/** Typing pauses this long before the index is asked. */
 export const KB_CONTENT_SEARCH_DEBOUNCE_MS = 250;
 
 interface KnowledgeContentSearchProps {
   kbId: string;
   query: string;
-  /** The file whose preview is open, marked in the list. */
   openPath: string | null;
   onOpen: (rel: string) => void;
   t: (key: string) => string;
 }
 
-/**
- * The base page's content search results: which documents say it, where, and the words around it —
- * straight from the index, no model asked (the same ranking a question gets). A row opens the
- * file's preview panel.
- */
 export const KnowledgeContentSearch: React.FC<KnowledgeContentSearchProps> = ({ kbId, query, openPath, onOpen, t }) => {
   const [result, setResult] = useState<KnowledgeSearchResult | null>(null);
   const [busy, setBusy] = useState(false);

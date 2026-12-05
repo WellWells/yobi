@@ -14,7 +14,6 @@ function unquote(title: string): string {
   return wrapped?.slice(1).find(Boolean) ?? title.trim();
 }
 
-/** A link on its own only names this connector when the caller explicitly selected it. */
 function directVideoInput(goal: string, acceptBare: boolean): DirectLyricsInput | null {
   const words = goal.trim().split(/\s+/u);
   if (words.length > 2) return null;
@@ -30,7 +29,6 @@ export function asksForYoutubeWords(goal: string): boolean {
   return directVideoInput(goal, false) !== null;
 }
 
-/** A request for the words themselves. Questions about, translations of, and edits to lyrics belong to the agent. */
 export function naturalLyricsInput(goal: string): DirectLyricsInput | null {
   if (/https?:\/\//i.test(goal)) return directVideoInput(goal, false);
   const text = normalizeIntentText(goal);
@@ -51,7 +49,6 @@ export function naturalLyricsInput(goal: string): DirectLyricsInput | null {
   return { title: unquote(name) };
 }
 
-/** Deterministic inputs to the selected lyrics connector. Free-form requests keep agent routing. */
 export function lyricsCommandInput(goal: string): DirectLyricsInput | null {
   const natural = naturalLyricsInput(goal);
   if (natural) return natural;

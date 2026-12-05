@@ -10,14 +10,7 @@ import { Mutex } from '../flow/lanes';
 import { executableName } from './paths';
 import { toolSpec } from './specs';
 
-/*
- * Each managed program's record: `<userData>/tools/<id>/state.json` beside the downloaded
- * executable, plus what lives only in memory (an install in progress, the copy last found).
- * Factory reset deletes the folder; it is not in the backup set (a download is not user data).
- */
-
 export interface PersistedToolState {
-  /** The version of the executable Yobi downloaded into the tool's folder. */
   managedVersion?: string;
   customPath?: string;
   lastCheckedAt?: string;
@@ -52,10 +45,6 @@ function dataDir(): string {
   return app.getPath('userData');
 }
 
-/**
- * `<userData>/tools/<id>`: the downloaded executable and state.json. One fixed path for every
- * version: Windows Firewall and the shell's "always allow" both remember a program by its path.
- */
 export function toolRoot(id: ManagedToolId): string {
   return path.join(dataDir(), 'tools', id);
 }
@@ -72,7 +61,6 @@ function str(value: unknown): string | undefined {
   return typeof value === 'string' && value ? value : undefined;
 }
 
-/** A hand-edited file keeps whatever still has the right shape. */
 export function normalizeToolState(raw: unknown): PersistedToolState {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return {};
   const value = raw as Record<string, unknown>;
@@ -85,7 +73,6 @@ export function normalizeToolState(raw: unknown): PersistedToolState {
   };
 }
 
-/** Reads state.json on first use (a few hundred bytes; menus need an answer without awaiting). */
 function entry(id: ManagedToolId): Live {
   let found = live.get(id);
   if (!found) {
@@ -98,14 +85,12 @@ function entry(id: ManagedToolId): Live {
     } catch {
       found.persisted = {};
     }
-    // A record whose executable is gone (deleted by hand, an antivirus) names no version.
     if (found.persisted.managedVersion && !existsSync(managedExecutable(id))) found.persisted.managedVersion = undefined;
     found.loaded = true;
   }
   return found;
 }
 
-/** Forgets every in-memory copy, so the next use reads the disk again (after a factory reset). */
 export function reloadManagedTools(): void {
   live.clear();
 }
@@ -138,7 +123,6 @@ function broadcast(id: ManagedToolId): void {
     try {
       listener(state);
     } catch {
-      // One broken listener must not stop the others.
     }
   }
 }
@@ -150,12 +134,10 @@ export function onManagedToolState(listener: (state: ManagedToolState) => void):
   };
 }
 
-/** A copy of the persisted record, for decisions; change it only through `updateToolState`. */
 export function readToolState(id: ManagedToolId): PersistedToolState {
   return { ...entry(id).persisted };
 }
 
-/** Writes are serialized; a failed write leaves the in-memory record as it was. */
 export async function updateToolState(id: ManagedToolId, mutate: (state: PersistedToolState) => void): Promise<ManagedToolState> {
   const state = entry(id);
   return state.writeLock.runExclusive(async () => {
@@ -181,7 +163,6 @@ export function setProgress(id: ManagedToolId, progress: ManagedToolProgress | u
   if (notify) broadcast(id);
 }
 
-/** Records the copy the last lookup found; broadcasts only when it changed. */
 export function setActiveCopy(id: ManagedToolId, copy: ManagedToolCopy | undefined): void {
   const state = entry(id);
   const before = state.active;

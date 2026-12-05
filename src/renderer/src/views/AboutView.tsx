@@ -13,7 +13,6 @@ import { fillTemplate } from '../../../shared/fillTemplate';
 
 const MICROSOFT_STORE_URL = 'https://apps.microsoft.com/detail/9nnx8prfstc9';
 
-/** A page of Settings: it takes no props, so the redraws of Settings around it never reach it. */
 export const AboutView = React.memo(() => {
   const { t, locale } = useI18nStore(useShallow((s) => ({ t: s.t, locale: s.locale })));
   const [appVersion, setAppVersion] = useState('');
@@ -48,7 +47,6 @@ export const AboutView = React.memo(() => {
   const isBusy = status === 'checking' || status === 'downloading';
   const hasNews = status === 'available' || status === 'ready';
 
-  // A page of Settings: its pane, beside the settings nav in the Settings dialog, is all it draws.
   return (
     <Flex flex={1} direction="column" bg="var(--mantine-color-body)" style={{ overflow: 'hidden' }}>
       <Box flex={1} style={{ overflowY: 'auto', scrollbarGutter: 'stable' }}>

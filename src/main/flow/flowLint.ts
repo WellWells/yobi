@@ -5,28 +5,17 @@ import { parseBotPlatform } from '../../shared/types';
 import { SKILL_SPECS } from '../../shared/flowSkillSpecs';
 import { botStepTargets, LINE_SELF_MAX_RECIPIENTS, splitTargets } from '../../shared/botRecipients';
 import type { RecipientIssue } from '../../shared/botRecipients';
-
-/**
- * What the verify phase adds on top of `validateFlowCandidate`. That one already rejects unknown
- * variables, unbalanced loop/if blocks and duplicate output keys, and a flow that fails it never
- * reaches here. These are the faults it lets through — each one produces a flow that saves
- * cleanly and then does nothing useful at run time, which is the failure the user cannot see.
- */
+import { isPcAccount } from '../line/flowLineAccount';
 
 const REQUIRED_FIELDS = new Map<SkillType, string[]>(
   SKILL_SPECS.map((spec) => [spec.type, spec.fields.filter((f) => f.required).map((f) => f.key)]),
 );
 
-/**
- * A value the generator wrote to fill a blank. Deliberately narrow: false positives teach users to
- * ignore the build report.
- */
 const PLACEHOLDER_RE = /example\.(?:com|org|net)|\byour[_-]?(?:feed|url|email|token|key|channel)\b|^<[^>]+>$|^(?:xxx+|todo|tbd|\.\.\.)$/i;
 
 function isBlank(value: string | undefined): boolean {
   const trimmed = (value ?? '').trim();
   if (!trimmed) return true;
-  // A variable reference is the generator wiring steps together, never a blank it gave up on.
   if (trimmed.includes('{{')) return false;
   return PLACEHOLDER_RE.test(trimmed);
 }
@@ -42,12 +31,7 @@ function blankIssues(steps: readonly SkillInstance[]): FlowBuildIssue[] {
   return issues;
 }
 
-/**
- * Steps that talk to something outside the app. Inside a loop they must fail soft: one dead link
- * or refused request would end the whole batch after the seen-cache already marked it read, so
- * those items would never be retried.
- */
-const FAIL_SOFT_SKILLS = new Set<SkillType>(['browser', 'llm', 'bot', 'x_thread', 'x_media']);
+const FAIL_SOFT_SKILLS = new Set<SkillType>(['browser', 'llm', 'bot', 'line_send', 'x_thread', 'x_media']);
 
 function failSoftIssues(steps: readonly SkillInstance[]): FlowBuildIssue[] {
   const issues: FlowBuildIssue[] = [];
@@ -82,37 +66,73 @@ function setupIssues(
   return issues;
 }
 
-/**
- * A LINE PC step naming more chats than one step may send to: the run refuses it, so the flow
- * would fail every time. `detail` is how many it names.
- */
-function recipientCapIssues(steps: readonly SkillInstance[]): FlowBuildIssue[] {
+function isLineSelfBot(step: SkillInstance): boolean {
+  return step.type === 'bot' && parseBotPlatform(step.config.platform) === 'lineSelf';
+}
+
+function ownLineTargets(step: SkillInstance): string | null {
+  if (step.type === 'line_send') return step.config.to ?? '';
+  if (isLineSelfBot(step)) return botStepTargets(step.config);
+  return null;
+}
+
+function usesLineAccount(step: SkillInstance): boolean {
+  return step.type === 'line_read' || step.type === 'line_send' || isLineSelfBot(step);
+}
+
+function lineVariableIssues(steps: readonly SkillInstance[]): FlowBuildIssue[] {
   const issues: FlowBuildIssue[] = [];
   steps.forEach((step, index) => {
-    if (step.type !== 'bot' || parseBotPlatform(step.config.platform) !== 'lineSelf') return;
-    const count = new Set(splitTargets(botStepTargets(step.config))).size;
-    if (count > LINE_SELF_MAX_RECIPIENTS) issues.push({ kind: 'tooManyRecipients', step: index + 1, skill: 'bot', detail: String(count) });
+    if (!usesLineAccount(step)) return;
+    const keys = step.type === 'line_send' ? ['to', 'account'] : ['account'];
+    for (const key of keys) {
+      if ((step.config[key] ?? '').includes('{{')) issues.push({ kind: 'variable', step: index + 1, skill: step.type, detail: key });
+    }
   });
   return issues;
 }
 
-/** Every issue worth telling the user about, in step order within each kind. */
+interface LineHere {
+  linePc?: boolean;
+  lineUnavailable?: boolean;
+}
+
+function lineUseIssues(steps: readonly SkillInstance[], line: LineHere): FlowBuildIssue[] {
+  const issues: FlowBuildIssue[] = [];
+  steps.forEach((step, index) => {
+    if (!usesLineAccount(step)) return;
+    if (line.lineUnavailable) issues.push({ kind: 'lineUnavailable', step: index + 1, skill: step.type, detail: '' });
+    else if (line.linePc === false && isPcAccount(step.config.account)) issues.push({ kind: 'linePc', step: index + 1, skill: step.type, detail: 'account' });
+  });
+  return issues;
+}
+
+function recipientCapIssues(steps: readonly SkillInstance[]): FlowBuildIssue[] {
+  const issues: FlowBuildIssue[] = [];
+  steps.forEach((step, index) => {
+    const targets = ownLineTargets(step);
+    if (targets === null) return;
+    const count = new Set(splitTargets(targets)).size;
+    if (count > LINE_SELF_MAX_RECIPIENTS) issues.push({ kind: 'tooManyRecipients', step: index + 1, skill: step.type, detail: String(count) });
+  });
+  return issues;
+}
+
 export function lintGeneratedFlow(
   flow: FlowDefinition,
   blocked: readonly FlowBuildBlocker[] = [],
+  line: LineHere = {},
 ): FlowBuildIssue[] {
   return [
     ...blankIssues(flow.steps),
     ...failSoftIssues(flow.steps),
     ...setupIssues(flow.steps, blocked),
     ...recipientCapIssues(flow.steps),
+    ...lineVariableIssues(flow.steps),
+    ...lineUseIssues(flow.steps, line),
   ];
 }
 
-/**
- * What the recipient lookup could not settle, worded as build issues. Kept apart from the lint:
- * it reads the paired chats, so it is the one check that is not a pure function of the flow.
- */
 export function recipientBuildIssues(issues: readonly RecipientIssue[]): FlowBuildIssue[] {
   return issues.map((issue): FlowBuildIssue => (issue.kind === 'broadcast'
     ? { kind: 'broadcast', step: issue.index + 1, skill: 'bot', detail: String(issue.count) }

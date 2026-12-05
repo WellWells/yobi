@@ -1,12 +1,3 @@
-/**
- * `mcp` — calls one tool of a connector with the arguments the user wrote in the editor. No model
- * picks the tool or its arguments, so the step can run on a schedule and give the same call every
- * time (the deterministic half of `/notion`-style commands).
- *
- * Who may make it change things: see `mcpStepRefusal`. A run never asks a question here — a
- * scheduled run has nobody at the desk — so the editor is where the user decides, and saving the
- * flow is the consent.
- */
 import { BUILTIN_LYRICS_SERVER_ID } from '../../../shared/builtinConnectors';
 import type { McpToolResult } from '../../mcp/mcpTypes';
 import { clipLine } from '../../../shared/textBudget';
@@ -33,7 +24,6 @@ import {
 import { FlowUserError } from '../userError';
 import { envelope } from './dataSources';
 
-/** How much of a tool's error the step's message quotes. */
 const ERROR_DETAIL_MAX = 300;
 
 function argumentsError(result: Exclude<McpArgumentsResult, { ok: true }>): FlowUserError {
@@ -42,10 +32,6 @@ function argumentsError(result: Exclude<McpArgumentsResult, { ok: true }>): Flow
     : new FlowUserError('flow.error.mcpArgsInvalid', {}, 'The arguments are not valid JSON');
 }
 
-/**
- * The step's arguments with the run's variables filled in, as JSON text. Called while the step's
- * config is resolved, so it sees the template rather than text that was already spliced into it.
- */
 export function resolveMcpArguments(template: string, context: ReadonlyMap<string, string>): string {
   const result = interpolateMcpArguments(template, (name) => context.get(name) ?? '');
   if (!result.ok) throw argumentsError(result);
@@ -113,7 +99,6 @@ export async function execMcp(
 
   let result: McpToolResult;
   try {
-    // Only a read is sent again after a renewed session; a change is the user's to resend.
     result = await registry.callTool(server.id, toolName, args, signal, access === 'read');
   } catch (err) {
     if (signal?.aborted || !readsAsNotConnected(err)) throw err;

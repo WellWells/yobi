@@ -13,16 +13,12 @@ import type { CalDavAccountSummary, CalDavProviderId, CalDavSnapshot } from '../
 
 interface Props {
   t: (key: string) => string;
-  /** Bumped when the mailboxes change, so the "sign in as mailbox" choices follow them. */
   mailboxesVersion: number;
-  /** Called after the accounts change: their calendars join the list the flow step picks from. */
   onChanged: () => void;
 }
 
 interface FormState {
-  /** null while adding a new account. */
   id: string | null;
-  /** `mail:<id>` signs in as that mailbox; `p:<provider>` takes a user name and an app password. */
   source: string;
   server: string;
   username: string;
@@ -35,11 +31,6 @@ function providerOf(source: string): CalDavProviderId {
   return findCalDavProvider(source.startsWith('p:') ? source.slice(2) : 'custom').id;
 }
 
-/**
- * CalDAV accounts (iCloud, Fastmail, Nextcloud …): signed in with an app password, or as a mailbox
- * whose own sign-in reaches its calendars. Saving signs in and lists the calendars first, so an
- * account that is listed works.
- */
 export const CalDavAccounts: React.FC<Props> = ({ t, mailboxesVersion, onChanged }) => {
   const [snapshot, setSnapshot] = useState<CalDavSnapshot>(EMPTY);
   const [form, setForm] = useState<FormState | null>(null);
@@ -119,7 +110,6 @@ export const CalDavAccounts: React.FC<Props> = ({ t, mailboxesVersion, onChanged
     })),
     ...CALDAV_PROVIDERS.map((provider) => ({ value: `p:${provider.id}`, label: t(`settings.calendars.caldav.provider.${provider.id}`) })),
   ];
-  // A mailbox removed since the account was linked still shows what it was set to.
   const sourceKnown = form ? sourceOptions.some((option) => option.value === form.source) : true;
   const viaMailbox = Boolean(form?.source.startsWith('mail:'));
   const provider = findCalDavProvider(form ? providerOf(form.source) : 'custom');

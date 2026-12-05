@@ -13,14 +13,6 @@ import { copySkillFiles, findSkillFile, scanSkillFiles } from './skillFiles';
 import { installedSkillDir, markSkillEdited, saveSkillDoc, updateState } from './skillStore';
 import { isBundledSkill } from './bundledSkills';
 
-/*
- * A skill as the editor holds it: its text files (instructions, scripts, references, test cases)
- * by path, and the rest (a Python script, an image) listed but left alone. Saving writes only the
- * text files that changed and never deletes: a file the editor did not hold stays as it was.
- */
-
-/** The files the editor opens and saves. Anything else in the folder is listed, not touched. */
-// No backslash: path.join treats it as a separator on Windows, so `scripts/..\..\x.js` would leave the folder.
 export const EDITABLE_SKILL_FILE = /^(SKILL\.md|scripts\/[^/\\]+\.(mjs|js|cjs)|references\/[^/\\]+\.md|evals\/evals\.json)$/;
 
 function badFile(files: SkillTextFiles): string | null {
@@ -34,7 +26,6 @@ export async function readSkillTextFiles(name: string): Promise<SkillFilesView |
   const { files } = await scanSkillFiles(dir);
   const view: SkillFilesView = { files: {}, others: [] };
   for (const file of files) {
-    // Whatever case the instructions file has on disk, the editor calls it SKILL.md.
     const rel = skillFile && file.abs === skillFile ? SKILL_FILE : file.rel;
     if (EDITABLE_SKILL_FILE.test(rel) && file.size <= SKILL_MD_MAX_BYTES) view.files[rel] = await fs.readFile(file.abs, 'utf8');
     else view.others.push({ rel: file.rel, size: file.size });
@@ -42,7 +33,6 @@ export async function readSkillTextFiles(name: string): Promise<SkillFilesView |
   return view;
 }
 
-/** Writes the files that differ from what is on disk; true when any did. */
 async function writeChanged(dir: string, files: SkillTextFiles): Promise<boolean> {
   let changed = false;
   for (const [rel, text] of Object.entries(files)) {
@@ -57,10 +47,6 @@ async function writeChanged(dir: string, files: SkillTextFiles): Promise<boolean
   return changed;
 }
 
-/**
- * Saves the editor's files. The SKILL.md goes first through the same save as before (a new `name`
- * renames the folder, a fatal issue saves nothing); the other files then land in that folder.
- */
 export async function saveSkillTextFiles(name: string, files: SkillTextFiles): Promise<SkillSaveResult> {
   const bad = badFile(files) ?? (files[SKILL_FILE] === undefined ? SKILL_FILE : null);
   if (bad) return { ok: false, issue: { code: 'badFile', detail: bad } };
@@ -74,14 +60,12 @@ export async function saveSkillTextFiles(name: string, files: SkillTextFiles): P
   return saved;
 }
 
-/** A new skill from the editor's files: written aside, then moved in whole, so a failure leaves nothing. */
 export async function createSkillFromFiles(files: SkillTextFiles): Promise<SkillSaveResult> {
   const bad = badFile(files) ?? (files[SKILL_FILE] === undefined ? SKILL_FILE : null);
   if (bad) return { ok: false, issue: { code: 'badFile', detail: bad } };
   const parsed = parseSkillMarkdown(files[SKILL_FILE], '');
   const fatal = parsed.issues.find((entry) => hasFatalIssue([entry]));
   if (fatal) return { ok: false, issue: fatal };
-  // A built-in skill's copy, even a missing one, comes only from Yobi.
   if (await isBundledSkill(parsed.name)) return { ok: false, issue: { code: 'bundledName', detail: parsed.name } };
   const root = skillsRoot();
   const dest = path.join(root, parsed.name);
@@ -108,11 +92,6 @@ export interface StagedDraft {
   dispose: () => Promise<void>;
 }
 
-/**
- * A draft written to a folder of its own, for its scripts to run and a test run to load: the
- * installed skill `base` (its images, its other scripts) first, the editor's files over it. Not a
- * skill until saved; the staging folder is cleared at start-up too.
- */
 export async function stageSkillDraft(files: SkillTextFiles, base?: string): Promise<StagedDraft> {
   const holder = path.join(skillStagingRoot(), `draft-${randomBytes(6).toString('hex')}`);
   const dir = path.join(holder, 'skill');

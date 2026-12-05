@@ -37,7 +37,7 @@ export const SystemSection: React.FC<Props> = ({
   return (
     <Box>
       <SearchSection shown={showSection(TAG_SETS.config, 'system')}>
-        {/* The page title already says Backup & Restore. */}
+        {}
         <SectionCard style={{ marginBottom: sectionGap }}>
           <Stack gap={12}>
             <SettingRow

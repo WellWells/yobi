@@ -129,8 +129,6 @@ export const SHORTCUTS = [
     rebindable: true,
     storage: 'config.shortcuts',
     hintKey: 'settings.shortcut.chat.cycleModel.hint',
-    // Only in the composer's text box (as in Claude Code): anywhere else Shift+Tab must move focus
-    // back, or the chat view has no reverse Tab at all (WCAG 2.1.1).
     guards: { requireNoModal: true, requireFocusIn: 'composer', phase: 'capture', stopPropagation: true },
   },
 
@@ -170,6 +168,24 @@ export const SHORTCUTS = [
     lockReasonKey: 'settings.shortcut.lock.convention',
     guards: { requireNoModal: true, blockWhileTyping: true },
   },
+  {
+    id: 'flow.findNext',
+    group: 'flow',
+    scope: { kind: 'view', views: ['flow'] },
+    defaultCombo: 'F3',
+    rebindable: false,
+    lockReasonKey: 'settings.shortcut.lock.convention',
+    guards: { requireNoModal: true },
+  },
+  {
+    id: 'flow.findPrevious',
+    group: 'flow',
+    scope: { kind: 'view', views: ['flow'] },
+    defaultCombo: 'Shift+F3',
+    rebindable: false,
+    lockReasonKey: 'settings.shortcut.lock.convention',
+    guards: { requireNoModal: true },
+  },
 
   {
     id: 'files.editTitle',
@@ -189,7 +205,6 @@ export const SHORTCUTS = [
     storage: 'config.shortcuts',
   },
   {
-    // Alt+letter like reveal (Alt+R): no other app taught a key for "pin", so it is Yobi's own.
     id: 'files.togglePin',
     group: 'files',
     scope: { kind: 'widget', owner: 'sidebarList' },
@@ -217,8 +232,6 @@ export const SHORTCUTS = [
   },
 
   {
-    // ChatGPT's key for the same thing; folds the view's sidebar (conversations, flows) to its icon
-    // rail and back.
     id: 'view.toggleSidebar',
     group: 'nav',
     scope: { kind: 'view', views: ['chat', 'flow'] },
@@ -228,8 +241,6 @@ export const SHORTCUTS = [
     guards: { requireNoModal: true },
   },
   {
-    // Windows' pane cycling (Explorer, Outlook, Edge): focus to the next region of the window —
-    // sidebar, main content, composer, side panel — and back (WCAG 2.4.1).
     id: 'nav.nextRegion',
     group: 'nav',
     scope: { kind: 'window' },
@@ -291,7 +302,6 @@ export const SHORTCUTS = [
     lockReasonKey: 'settings.shortcut.lock.composer',
   },
   {
-    // Literally Control on every platform, as in Claude Code: Cmd+C on macOS stays copy.
     id: 'chat.clearComposer',
     group: 'chat',
     scope: { kind: 'widget', owner: 'composer' },
@@ -301,7 +311,6 @@ export const SHORTCUTS = [
     lockReasonKey: 'settings.shortcut.lock.composer',
   },
   {
-    // Claude Code's Ctrl+G, literally Control on every platform like its Ctrl+C above.
     id: 'chat.externalEditor',
     group: 'chat',
     scope: { kind: 'widget', owner: 'composer' },
@@ -311,8 +320,6 @@ export const SHORTCUTS = [
     lockReasonKey: 'settings.shortcut.lock.composer',
   },
   {
-    // The paste-as-plain-text key everywhere; a copied file's plain text is its path, while
-    // Ctrl+V keeps attaching it. macOS's own Paste and Match Style is Cmd+Option+Shift+V.
     id: 'composer.pastePath',
     group: 'chat',
     scope: { kind: 'widget', owner: 'composer' },
@@ -395,7 +402,6 @@ export const SHORTCUTS = [
     lockReasonKey: 'settings.shortcut.lock.field',
   },
   {
-    // Editing a question sends like the composer does, as in Gemini, ChatGPT and Claude.
     id: 'promptEditor.send',
     group: 'chat',
     scope: { kind: 'widget', owner: 'promptEditor' },
@@ -531,7 +537,6 @@ export function resolveDefaultCombo(def: ShortcutDef, isMac: boolean): string {
   return typeof def.defaultCombo === 'function' ? def.defaultCombo(isMac) : def.defaultCombo;
 }
 
-/** Aliases always run the same action, so only a display-only set can map onto several actions. */
 export function comboRelation(def: ShortcutDef): ComboRelation {
   return def.comboRelation ?? 'or';
 }
@@ -540,7 +545,6 @@ export function isDispatchable(def: ShortcutDef): boolean {
   return def.scope.kind === 'window' || def.scope.kind === 'view';
 }
 
-/** `combo: ''` is the only way a shortcut is switched off; there is no separate on/off flag. */
 export interface ShortcutOverride {
   combo?: string;
 }

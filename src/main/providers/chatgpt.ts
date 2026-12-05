@@ -119,14 +119,10 @@ export async function runChatgptAutomation(
 
   await dispatchFocusEvents(wc);
 
-  // Called for the settling, not the count: the baseline that matters is taken in the page
-  // after the composer is filled, because history can still be hydrating out here. A kept page
-  // finished hydrating long ago, and a new conversation's fresh page has no history to hydrate.
   if (landingMayStillRender(wc, landing, { continuingThread })) {
     await settledElementCounts(wc, [CHATGPT_ASSISTANT_TURN_SELECTOR]);
   }
 
-  // A new chat shows a placeholder title (localized) until ChatGPT names it.
   const placeholder = continuingThread ? '' : await readDocumentTitle(wc);
 
   const autoScript = buildChatgptAutomationScript(prompt, timeoutMs);
@@ -142,13 +138,11 @@ export async function runChatgptAutomation(
   const made = decodeSandboxPictures(result?.sandboxPictures);
   if (made.images.length > 0) sendLog(`🖼️ ChatGPT made ${made.images.length} picture file(s) with its code runner (${made.images.map((image) => image.ext).join(', ')})`);
   const images = [...drawn, ...made.images].slice(0, MAX_GENERATED_IMAGES);
-  // A picture with no words is an answer; nothing at all is not.
   if (!result || ((!result.response || result.response.trim() === '') && images.length === 0)) {
     throw new Error('ChatGPT returned empty response');
   }
 
   return {
-    // The link to a file that came back is dead outside the page; the picture shows instead.
     response: withoutSandboxLinks(result.response || '', made).trim(),
     title: cleanChatgptTitle(result.title || '', continuingThread ? [] : [placeholder, result.pendingTitle || '']),
     ...(images.length > 0 ? { images } : {}),

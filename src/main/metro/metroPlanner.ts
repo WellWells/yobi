@@ -1,10 +1,3 @@
-/**
- * Trips across networks, worked out in code: the model only reads the result (the rail connector
- * learnt this when a model added two TRA legs into a fare that does not exist). A trip is a chain
- * of legs, one per network, joined at the transfer stations in `metroNetworks.ts`; each leg is
- * quoted by its own operator, and the fares add up — less New Taipei's card discount where it
- * applies. Every way through is quoted and the quickest few are kept.
- */
 import { NETWORK_INFO, NTMETRO_TRANSFER_DISCOUNT_NTD, TRANSFER_ALLOWANCE_MIN } from './metroNetworks';
 import type { TransferLink } from './metroNetworks';
 import { stationNode } from './metroTypes';
@@ -29,14 +22,10 @@ export interface PlannedLeg extends LegPlan {
 
 export interface PlannedOption {
   legs: PlannedLeg[];
-  /** Transfers that get New Taipei's card discount. */
   discounted: number;
-  /** What a full-fare stored-value card pays for the whole trip, discount taken off. */
   cardFare?: number;
-  /** The same trip on single-journey tickets (no transfer discount). */
   ticketFare?: number;
   ridingMin?: number;
-  /** Riding plus `TRANSFER_ALLOWANCE_MIN` per change. */
   estimatedMin?: number;
 }
 
@@ -44,7 +33,6 @@ const MAX_NETWORKS_PER_TRIP = 3;
 const MAX_PLANS = 8;
 export const MAX_OPTIONS = 3;
 
-/** The network chains from one network to another, shortest first, at most three networks long. */
 function networkPaths(from: MetroNetwork, to: MetroNetwork, links: readonly TransferLink[]): MetroNetwork[][] {
   const paths: MetroNetwork[][] = [];
   const walk = (path: MetroNetwork[]): void => {
@@ -65,7 +53,6 @@ function networkPaths(from: MetroNetwork, to: MetroNetwork, links: readonly Tran
   return paths.sort((a, b) => a.length - b.length);
 }
 
-/** The links between two networks, each oriented from `from` to `to`. */
 function linksBetween(from: MetroNetwork, to: MetroNetwork, deps: PlanDeps): { out: MetroStation; in: MetroStation }[] {
   return deps.transfers.flatMap((link) => {
     const [x, y] = link.a.network === from && link.b.network === to ? [link.a, link.b]
@@ -76,7 +63,6 @@ function linksBetween(from: MetroNetwork, to: MetroNetwork, deps: PlanDeps): { o
   });
 }
 
-/** Every chain of legs from `start` to `end`, legs that go nowhere dropped, duplicates removed. */
 export function legPlans(start: MetroStation, end: MetroStation, deps: PlanDeps): LegPlan[][] {
   const plans: LegPlan[][] = [];
   const seen = new Set<string>();
@@ -105,7 +91,6 @@ function isAt(station: MetroStation, side: TransferLink['a']): boolean {
   return station.network === side.network && station.codes.includes(side.code);
 }
 
-/** The changes in `legs` that New Taipei's card discount covers. */
 function discountedTransfers(legs: readonly LegPlan[], links: readonly TransferLink[]): number {
   let count = 0;
   for (let i = 1; i < legs.length; i++) {
@@ -121,7 +106,6 @@ function sum(values: readonly (number | undefined)[]): number | undefined {
   return values.every((value): value is number => typeof value === 'number') ? values.reduce((a, b) => a + b, 0) : undefined;
 }
 
-/** Quotes one chain leg by leg; a later leg is asked about the time the rider reaches it. */
 async function quotePlan(plan: readonly LegPlan[], when: QuoteWhen, deps: PlanDeps): Promise<PlannedOption> {
   const legs: PlannedLeg[] = [];
   let at: QuoteWhen = when;
@@ -158,10 +142,6 @@ function byQuickest(a: PlannedOption, b: PlannedOption): number {
     || (a.cardFare ?? Infinity) - (b.cardFare ?? Infinity);
 }
 
-/**
- * The quickest ways from any of `starts` to any of `ends` in the same city. Throws when the two
- * places are in different cities, are the same station, or no operator could answer.
- */
 export async function planMetroTrip(
   starts: readonly MetroStation[],
   ends: readonly MetroStation[],
@@ -174,8 +154,6 @@ export async function planMetroTrip(
     throw new Error('The two stations are on metro systems in different cities; no metro trip joins them (use rail_trip for THSR/TRA between cities).');
   }
   if (pairs.every(([start, end]) => start === end || start.zh === end.zh)) throw new Error('The start and the destination are the same station.');
-  // One name can be two stations (台北車站 is Taipei Metro's and the airport line's), and both
-  // readings can reach the same chain of legs once a leg that goes nowhere is dropped: keep one.
   const seen = new Set<string>();
   const plans = pairs.flatMap(([start, end]) => (start.zh === end.zh ? [] : legPlans(start, end, deps)))
     .filter((plan) => {

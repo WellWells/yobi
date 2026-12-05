@@ -1,12 +1,6 @@
-/**
- * Definitions of the LINE tools that read this PC's database (other than line_get_history and
- * line_get_unread), written from line-cli's `help <command> --json`. The
- * first sentence of each description stands alone (the agent catalog shows only it); the rest is
- * what `tool_help` returns. Parameters are line-cli's flags; older names stay
- * accepted (`x-also-named`).
- */
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { ALSO_NAMED, ENUM_ALIASES } from '../mcp/schemaAliases';
+import { fieldsParam } from './lineFields';
 import { SEARCH_TYPE_NAMES } from './lineSearchSql';
 import { STATS_GROUPINGS } from './reader';
 import { CHAT_TYPE_FILTERS } from './schema';
@@ -46,7 +40,7 @@ export const LINE_READ_TOOL_DEFS: Tool[] = [
     name: 'line_status',
     description:
       "Check whether LINE is running and how fresh this PC's LINE data is; call it first when results look old or empty. "
-      + "Never scans LINE's memory or contacts LINE; uses only the cached key. line_running: the database only updates while LINE runs. db_modified_at/wal_modified_at: last database writes. newest_message_at/oldest_message_at: the stored message span. stale_chats: visible non-thread chats where LINE knows of newer activity than this PC stores (open them in LINE to sync). Database fields are left out when key_cached is false; note says why. Windows only.",
+      + "Never scans LINE's memory or contacts LINE; uses only the cached key. source: pc (LINE for PC's data) or native (signed in from Yobi, with me, name, email, login qr|password, signed_out, ended). line_running: the database only updates while LINE runs. db_modified_at/wal_modified_at: last database writes. newest_message_at/oldest_message_at: the stored message span. stale_chats: visible non-thread chats where LINE knows of newer activity than this PC stores (open them in LINE to sync). Database fields are left out when key_cached is false; note says why. Windows only.",
     annotations: { readOnlyHint: true },
     inputSchema: { type: 'object', properties: {} },
   },
@@ -63,6 +57,7 @@ export const LINE_READ_TOOL_DEFS: Tool[] = [
         query: { type: 'string', description: 'Part of a chat name, or a chat_id (or its first 4+ characters)' },
         chat_type: { ...CHAT_TYPE, description: `Only chats of this type: ${CHAT_TYPE_FILTERS.join(' | ')}`, [ALSO_NAMED]: ['type'] },
         limit: { type: 'number', description: 'Max chats (default 50, max 5000)' },
+        fields: fieldsParam('line_list_chats'),
       },
     },
   },
@@ -72,13 +67,14 @@ export const LINE_READ_TOOL_DEFS: Tool[] = [
       'List LINE people: you (is_me), your contacts, and with include_members open-chat members; query filters by name or exact id. '
       + 'Order: you, contacts with a 1:1 chat (most recently active first), then other contacts; include_members merges in the open-chat members LINE has seen by their latest message. query matches a name substring (your nickname for them or their own name); an exact id returns that person from any source. A person\'s 1:1 chat_id is their contact_id. '
       + 'Output: contact_id, display_name (the name chats and senders show), profile_name (their own name, only when it differs), nickname (only when set), is_me, chat_id (their 1:1 chat), type (friend|official|other, contacts only), source (me|contact|open_chat_member), community (open-chat members). '
-      + `Notes say when the limit cut the list and how many open-chat members also match. A group member who is not a contact has no name stored here: refer to them by id, never guess who it is. ${LOCAL}`,
+      + `Notes say when the limit cut the list and how many open-chat members also match. Someone with no stored profile is not listed, whether a friend or not: refer to them by id, never guess who it is. ${LOCAL}`,
     inputSchema: {
       type: 'object',
       properties: {
         query: { type: 'string', description: 'Part of a name, or an exact id' },
         limit: { type: 'number', description: 'Max people (default 200, max 5000)' },
         include_members: { type: 'boolean', description: 'Also list open-chat members (default false)' },
+        fields: fieldsParam('line_get_contacts'),
       },
     },
   },
@@ -87,10 +83,10 @@ export const LINE_READ_TOOL_DEFS: Tool[] = [
     description:
       'List who is in a LINE chat: group members and invitees, the open-chat members LINE has seen, or both people of a 1:1. '
       + `${CHAT_RESOLVES} Open-chat lists include people who left (see state) and are not complete; a group with no stored member list falls back to the people who sent messages; a note says either. Order: current members, admins, then most messages. `
-      + `Output: id, name, is_me, role (group: creator; open chat: admin|co_admin|member), state (group: joined|invited; open chat: joined|left|kicked|banned|deleted|join_requested|rejected), invited, joined_at (group), chat_id (your 1:1 chat with them), message_count (their messages here, events and unsent excluded), last_sent_at. ${LOCAL}`,
+      + `Output: id, name (the id when no profile of them is stored, which says nothing about whether they are a friend), is_me, role (group: creator; open chat: admin|co_admin|member), state (group: joined|invited; open chat: joined|left|kicked|banned|deleted|join_requested|rejected), invited, joined_at (group), chat_id (your 1:1 chat with them), message_count (their messages here, events and unsent excluded), last_sent_at. ${LOCAL}`,
     inputSchema: {
       type: 'object',
-      properties: { chat: CHAT, limit: { type: 'number', description: 'Max members (default 200, max 5000)' } },
+      properties: { chat: CHAT, limit: { type: 'number', description: 'Max members (default 200, max 5000)' }, fields: fieldsParam('line_get_members') },
       required: ['chat'],
     },
   },
@@ -137,6 +133,7 @@ export const LINE_READ_TOOL_DEFS: Tool[] = [
         limit: { type: 'number', description: 'Max hits (default 50, max 5000)' },
         order: ORDER,
         ids: IDS,
+        fields: fieldsParam('line_search_messages'),
       },
     },
   },
@@ -153,6 +150,7 @@ export const LINE_READ_TOOL_DEFS: Tool[] = [
         chat: { ...CHAT, description: "Optional: the message's chat (id or name)" },
         limit: { type: 'number', description: 'Total messages (default 20, max 5000)' },
         ids: IDS,
+        fields: fieldsParam('line_read_around'),
       },
       required: ['message_id'],
     },

@@ -10,11 +10,6 @@ interface RecentlyDeletedRowProps {
   onOpen: () => void;
 }
 
-/**
- * The last row of the conversation list, there only while Recently Deleted holds something (as in
- * Apple Notes); a short list leaves it at the bottom of the list area. Opens the list of deleted
- * conversations.
- */
 export const RecentlyDeletedRow: React.FC<RecentlyDeletedRowProps> = ({ count, label, onOpen }) => (
   <UnstyledButton
     className={styles.fileItem}

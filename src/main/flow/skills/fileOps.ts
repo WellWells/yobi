@@ -55,20 +55,11 @@ export async function resolveUserPath(raw: string): Promise<string> {
 
 export { yobiDownloadsDir };
 
-/**
- * The folder a download step saves to (`youtube_download`, `x_media`, `file_download`): an absolute
- * path as given, a relative one inside `Downloads/Yobi`, blank = `Downloads/Yobi` itself.
- */
 export function downloadsFolder(raw: string | undefined): string {
   const given = expandHome((raw ?? '').trim());
   return path.isAbsolute(given) ? given : path.join(yobiDownloadsDir(), given);
 }
 
-/**
- * Exported because the agent sandbox has to predict this EXACTLY. Resolving `folder` and
- * `filename` any other way is a bypass: an absolute `filename` makes `folder` irrelevant, and
- * the `..`-segment filter below only ever sees the filename.
- */
 export async function resolveWritePath(folderRaw: string, filenameRaw: string): Promise<string> {
   const expanded = filenameRaw ? expandFilenameTokens(filenameRaw) : autoFileName();
   if (path.isAbsolute(expanded)) {
@@ -85,10 +76,6 @@ export async function resolveWritePath(folderRaw: string, filenameRaw: string): 
   return path.join(dir, relative);
 }
 
-/**
- * The first free `name-2.txt`, `name-3.txt`… for a `noClobber` write. Bounded, because a caller
- * that has collided a thousand times has a naming problem, not a disk problem.
- */
 async function freeSiblingPath(resolved: string): Promise<string> {
   const dir = path.dirname(resolved);
   const ext = path.extname(resolved);
@@ -110,15 +97,11 @@ export async function execFileWrite(config: Record<string, string>): Promise<str
   try {
     resolved = await resolveWritePath((config.folder ?? '').trim(), (config.filename ?? '').trim());
     await fs.mkdir(path.dirname(resolved), { recursive: true });
-    // `noClobber` is set by `/agent`, never by a flow: a flow author who names a file means that
-    // file, but the agent picks names from a model and must not silently truncate one that
-    // already exists.
     if (config.noClobber === 'true') {
       try {
         await fs.access(resolved);
         resolved = await freeSiblingPath(resolved);
       } catch {
-        // Nothing there — the chosen name is free.
       }
     }
     await fs.writeFile(resolved, content, 'utf-8');
@@ -131,7 +114,6 @@ export async function execFileWrite(config: Record<string, string>): Promise<str
 
 type FileAction = 'read' | 'list' | 'delete' | 'write';
 
-/** The error key for what the user can fix (a missing file, no permission, a folder given), by errno. */
 const FILE_ERROR_KEYS: Record<FileAction, Partial<Record<string, string>>> = {
   read: { ENOENT: 'flow.error.fileReadMissing', EACCES: 'flow.error.fileReadDenied', EPERM: 'flow.error.fileReadDenied', EISDIR: 'flow.error.fileReadFolder' },
   list: { ENOENT: 'flow.error.folderMissing', ENOTDIR: 'flow.error.folderMissing', EACCES: 'flow.error.folderDenied', EPERM: 'flow.error.folderDenied' },
@@ -145,10 +127,6 @@ const FILE_ERROR_KEYS: Record<FileAction, Partial<Record<string, string>>> = {
   },
 };
 
-/**
- * A file step's failure: worded by Yobi (with the path) when the system said why in a way the
- * user can act on, the system's own English otherwise. The English stays `<skill>: <message>`.
- */
 function fileStepError(skill: string, action: FileAction, err: unknown, target: string): Error {
   const message = `${skill}: ${err instanceof Error ? err.message : String(err)}`;
   const code = (err as NodeJS.ErrnoException | null)?.code;
@@ -156,7 +134,6 @@ function fileStepError(skill: string, action: FileAction, err: unknown, target: 
   return key ? new FlowUserError(key, { path: target }, message) : new Error(message);
 }
 
-/** An empty path after interpolation: nothing to read or delete, which must not pass as done. */
 function requiredFilePath(skill: 'file_read' | 'file_delete'): FlowUserError {
   return new FlowUserError('flow.error.requiredFilePath', {}, `${skill}: no file path`);
 }
@@ -167,7 +144,6 @@ export async function execFileRead(config: Record<string, string>): Promise<stri
   let resolved = filePath;
   try {
     resolved = await resolveUserPath(filePath);
-    // Word, Excel and PowerPoint are zip packages: read through OfficeCLI, loaded only when one is read.
     const office = await import('../../office/officeDocumentText');
     if (office.isOfficeTextFile(resolved)) {
       const text = await office.readOfficeText(resolved);
@@ -234,10 +210,6 @@ export function deriveDownloadExt(finalUrl: string, contentType: string): string
   return '.bin';
 }
 
-/**
- * Control and format characters go (U+202E would show `invoice‮fdp.exe` for a .exe), and so do
- * trailing dots and spaces, which Windows drops when it saves — the checked name is the saved one.
- */
 export function sanitizeDownloadName(name: string): string {
   return path.basename(name)
     .replace(/[\u0000-\u001F\u007F\p{Cf}]/gu, '')
@@ -257,16 +229,11 @@ function refuseRunnable(name: string): FlowUserError {
 
 const DEFAULT_MAX_DOWNLOAD_MB = 100;
 
-/**
- * Blank keeps the 100 MB cap; only an explicit "0" lifts it. Fractions are kept: flooring
- * "0.5" would land on the "no limit" 0.
- */
 export function resolveMaxSizeMb(raw: string | undefined): number {
   const n = parseNumberField(raw);
   return n !== null && n >= 0 ? n : DEFAULT_MAX_DOWNLOAD_MB;
 }
 
-/** Byte cap for a positive MB limit; never rounds down to 0, which would read as unlimited. */
 function maxDownloadBytes(maxSizeMb: number): number {
   return Math.max(1, Math.floor(maxSizeMb * 1024 * 1024));
 }
@@ -323,7 +290,6 @@ export async function execFileDownload(config: Record<string, string>, timeoutMs
 
     const out = createWriteStream(partPath);
     let bytes = 0;
-    // Whatever it is called, a program's own bytes give it away: the first few KB are checked.
     const head: Uint8Array[] = [];
     let sniffed = false;
     const sniff = (): void => {
@@ -343,8 +309,6 @@ export async function execFileDownload(config: Record<string, string>, timeoutMs
       if (!sniffed) sniff();
       await new Promise<void>((resolve, reject) => out.end((err?: Error | null) => (err ? reject(err) : resolve())));
     } catch (streamErr) {
-      // destroy() closes the file later: the part file is removed below only once it is shut, or
-      // a stream still opening it would create it again after the removal (seen under load).
       if (!out.closed) await new Promise<void>((resolve) => { out.once('close', () => resolve()); out.destroy(); });
       throw streamErr;
     }

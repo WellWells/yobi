@@ -21,32 +21,20 @@ interface KnowledgeRowProps {
   onCancelRename: () => void;
   menuOpen: boolean;
   moreLabel: string;
-  /** What the status mark says on hover: the folder is gone, or files had no text. */
   warningFor: (status: KnowledgeStatus | undefined) => string | null;
-  /** Its page is open in the main area. */
   selected: boolean;
-  /** Files dropped on the row from outside the app: added to the base. */
   onDropFiles: (base: SidebarKnowledgeBase, files: File[]) => void;
   onOpen: (base: SidebarKnowledgeBase) => void;
   onOpenMenu: (e: React.MouseEvent<HTMLElement>, base: SidebarKnowledgeBase) => void;
   onOpenMenuAt: (base: SidebarKnowledgeBase, at: MenuAnchor) => void;
   registerItemRef?: (key: string, node: HTMLDivElement | null) => void;
-  /** The list's one Tab stop (roving focus: the arrows walk the rest). */
   tabbable: boolean;
 }
 
-/**
- * A knowledge base in the sidebar, drawn like a folder row: its icon, name and — at the right end,
- * where a folder has its count — the indexing progress or a warning. A click opens the base's page
- * (its files, as a ChatGPT project or a NotebookLM notebook opens its own); files dropped on it from
- * outside are added to it; "⋯" and right-click open its menu; renaming happens in place.
- */
 function KnowledgeRowView({
   base, isRenaming, renameText, setRenameText, onCommitRename, onCancelRename,
   menuOpen, moreLabel, warningFor, selected, onDropFiles, onOpen, onOpenMenu, onOpenMenuAt, registerItemRef, tabbable,
 }: KnowledgeRowProps): React.ReactElement {
-  // Its own status, read here: indexing reports after every file, and read by the sidebar each
-  // report redrew the whole sidebar.
   const status = useKnowledgeStore((s) => s.statuses[base.id]);
   const warning = warningFor(status);
   const indexing = status?.state === 'indexing';
@@ -71,7 +59,6 @@ function KnowledgeRowView({
       onDragOver={(event) => {
         if (!takesDrop(event)) return;
         event.preventDefault();
-        // Over the row, it is the row's drop, not the chat's attach zone underneath.
         event.stopPropagation();
         event.dataTransfer.dropEffect = 'copy';
         if (!dropOver) setDropOver(true);

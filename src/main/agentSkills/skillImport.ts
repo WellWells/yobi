@@ -16,13 +16,6 @@ import {
 } from './skillArchive';
 import type { guardedFetch } from '../net/ssrfGuard';
 
-/*
- * Import is two steps with the user in between: inspect (unpack, find every skill, check each) and
- * install (the ones they ticked). Nothing reaches the skills folder before they have seen the
- * preview — the preview is the trust gate, because a skill is instructions the agent will follow.
- */
-
-/** A repository is searched this deep for SKILL.md files (plugin layouts nest skills two levels down). */
 const DISCOVERY_DEPTH = 4;
 const MAX_CANDIDATES = 200;
 const SESSION_TTL_MS = 30 * 60_000;
@@ -37,7 +30,6 @@ interface Session {
 
 const sessions = new Map<string, Session>();
 
-/** The folders other agents keep personal skills in. Read only on request; never treated as installed. */
 export function otherAgentSkillDirs(home = os.homedir()): { label: string; dir: string }[] {
   return [
     { label: '~/.claude/skills', dir: path.join(home, '.claude', 'skills') },
@@ -47,7 +39,6 @@ export function otherAgentSkillDirs(home = os.homedir()): { label: string; dir: 
   ];
 }
 
-/** Every folder under `root` holding a SKILL.md; a skill's own subfolders are not searched. */
 export async function discoverSkillDirs(root: string, depth = DISCOVERY_DEPTH): Promise<string[]> {
   const found: string[] = [];
   const visit = async (dir: string, level: number): Promise<void> => {
@@ -60,8 +51,6 @@ export async function discoverSkillDirs(root: string, depth = DISCOVERY_DEPTH): 
     const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
     entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
-      // Dot folders are searched: Codex's catalog keeps its skills in skills/.curated and .system, and
-      // repos ship their own inside each agent's hidden project folder.
       if (!entry.isDirectory() || isSkippedName(entry.name)) continue;
       await visit(path.join(dir, entry.name), level + 1);
     }
@@ -81,12 +70,10 @@ function sweepSessions(): void {
   }
 }
 
-/** Where to look for the source's skills, and the staging folder to remove afterwards. */
 interface Located {
   dirs: { dir: string; origin: string }[];
   staging: string | null;
   source: string;
-  /** A GitHub source: the repository, the ref that downloaded, and the folder the archive was cut to. */
   github?: SkillOrigin;
 }
 
@@ -121,7 +108,6 @@ async function locatePath(target: string): Promise<Located | null> {
   }
   const lower = source.toLowerCase();
   if (lower.endsWith('.zip') || lower.endsWith('.skill')) return fromArchiveFile(target, source);
-  // SKILL.md picked inside its folder: the folder is the skill, scripts and all.
   if (lower === SKILL_FILE.toLowerCase()) return { dirs: [{ dir: path.dirname(target), origin: '' }], staging: null, source: path.basename(path.dirname(target)) };
   if (lower.endsWith('.md')) {
     if (stat.size > SKILL_MD_MAX_BYTES) throw new SkillArchiveError('tooLarge', `${stat.size} bytes`);
@@ -185,7 +171,6 @@ async function locateOtherAgents(): Promise<Located> {
   return { dirs, staging: null, source: '' };
 }
 
-/** Unpacks and checks a source; the preview is what the user decides on. */
 export async function inspectSkillSource(source: SkillImportSource, fetchImpl?: typeof guardedFetch): Promise<SkillImportResult> {
   sweepSessions();
   let located: Located | null;
@@ -222,10 +207,6 @@ export async function inspectSkillSource(source: SkillImportSource, fetchImpl?: 
   return { ok: true, preview: { id: session.id, source: located.source, candidates } };
 }
 
-/**
- * Installs the ticked candidates. Each is read and checked again: a local folder may have changed
- * since the preview, and what is installed must be what passed the checks just now.
- */
 export async function installImportedSkills(id: string, keys: readonly string[]): Promise<SkillInstallResult> {
   const session = sessions.get(id);
   const result: SkillInstallResult = { installed: [], failed: [] };
@@ -244,13 +225,10 @@ export async function installImportedSkills(id: string, keys: readonly string[])
         result.failed.push({ name: read.parsed.name, issue: fatal });
         continue;
       }
-      // One source can hold two skills of one name (openai/skills: openai-docs in .curated and .system);
-      // the first ticked wins rather than the second silently replacing it.
       if (result.installed.includes(read.parsed.name)) {
         result.failed.push({ name: read.parsed.name, issue: { code: 'nameTaken', detail: read.parsed.name } });
         continue;
       }
-      // A built-in skill is updated and restored only with Yobi: an import would overwrite it unarchived.
       if (await isBundledSkill(read.parsed.name)) {
         result.failed.push({ name: read.parsed.name, issue: { code: 'bundledName', detail: read.parsed.name } });
         continue;
@@ -282,7 +260,6 @@ export async function discardSkillImport(id: string): Promise<void> {
   if (session?.staging) await fs.rm(session.staging, { recursive: true, force: true }).catch(() => undefined);
 }
 
-/** Start-up: previews die with the app, so whatever is still unpacked is garbage. */
 export async function cleanupSkillStaging(): Promise<void> {
   await fs.rm(skillStagingRoot(), { recursive: true, force: true }).catch(() => undefined);
 }

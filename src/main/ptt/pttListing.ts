@@ -1,12 +1,6 @@
 import { load } from 'cheerio';
 
-// The step's form checks keywords too, so the rule lives in shared/.
 export { pttKeywordHasOperator } from '../../shared/pttBoard';
-
-/*
- * What www.ptt.cc/bbs/<board>/index.html and /search show, and the URLs that ask for them. Pure:
- * no network here.
- */
 
 const PTT_ORIGIN = 'https://www.ptt.cc';
 const MAX_SCORE = 100;
@@ -16,25 +10,18 @@ export interface PttListing {
   link: string;
   board: string;
   author: string;
-  /** PTT's net score (pushes minus boos), -100..100. */
   score: number;
-  /** ms, from the article code. */
   postedAt: number;
 }
 
 export interface PttQuery {
   board: string;
-  /** A substring of the title, spaces included (PTT does not split it into words). */
   keyword?: string;
-  /** Positive: net score >= N. Negative: net score <= N. 0 or absent: no condition. */
   minScore?: number;
-  /** An exact title; the whole `q` is then this term and nothing else. */
   thread?: string;
-  /** Page from 1: of the search, or with no condition of the index counted back from the newest. */
   page?: number;
 }
 
-/** The `nrec` column: '' = 0, 爆 = 100, X1..X9 = -10..-90, XX = -100, else the number. */
 export function parseNrec(text: string): number {
   const value = text.trim();
   if (value === '') return 0;
@@ -46,13 +33,11 @@ export function parseNrec(text: string): number {
   return Number.isFinite(n) ? n : 0;
 }
 
-/** 'M.1792725290.A.C32' -> 1792725290000; null when the id is not an article code. */
 export function postedAtFromId(id: string): number | null {
   const match = /^[MG]\.(\d+)\.A\./.exec(id);
   return match ? Number(match[1]) * 1000 : null;
 }
 
-/** The posts of one list or search page, page order; deleted rows and everything after r-list-sep left out. */
 export function parsePttListPage(html: string, board: string): PttListing[] {
   const $ = load(html);
   const posts: PttListing[] = [];
@@ -77,10 +62,6 @@ export function parsePttListPage(html: string, board: string): PttListing[] {
   return posts;
 }
 
-/**
- * The number in the index's 「‹ 上頁」 link (`/bbs/<board>/index<N>.html`): the page just older
- * than the one shown. null when the link is disabled (the board has one page) or missing.
- */
 export function previousIndexPage(html: string): number | null {
   const $ = load(html);
   for (const el of $('div.btn-group-paging a.btn').toArray()) {
@@ -92,12 +73,6 @@ export function previousIndexPage(html: string): number | null {
   return null;
 }
 
-/**
- * Whether the page's 「‹ 上頁」 button leads on: true when it links on, false when the page marks it
- * disabled (the last page of a search, index1.html), null when there is no such button and the
- * page says nothing. An empty page can still have older ones: deleted rows have no link, so a page
- * of only deleted posts parses to none.
- */
 export function hasOlderPage(html: string): boolean | null {
   const $ = load(html);
   for (const el of $('div.btn-group-paging a.btn').toArray()) {
@@ -107,12 +82,10 @@ export function hasOlderPage(html: string): boolean | null {
   return null;
 }
 
-/** The absolute URL of a board's numbered index page (`index<N>.html`, oldest = 1). */
 export function pttIndexPageUrl(board: string, n: number): string {
   return `${PTT_ORIGIN}/bbs/${encodeURIComponent(board)}/index${Math.trunc(n)}.html`;
 }
 
-/** The `q` value PTT's search takes; '' when the query has no condition. */
 export function pttSearchTerms(q: PttQuery): string {
   const thread = q.thread?.trim();
   if (thread) return `thread:${thread}`;
@@ -125,7 +98,13 @@ export function pttSearchTerms(q: PttQuery): string {
   return terms.join(' ');
 }
 
-/** The absolute URL that lists the query: the board index with no condition, else its search. */
+export function meetsPttScore(q: PttQuery, score: number): boolean {
+  if (q.thread?.trim()) return true;
+  const raw = q.minScore ?? 0;
+  const min = Number.isFinite(raw) ? Math.trunc(raw) : 0;
+  return min <= 0 || score >= Math.min(min, MAX_SCORE);
+}
+
 export function pttListUrl(q: PttQuery): string {
   const base = `${PTT_ORIGIN}/bbs/${encodeURIComponent(q.board)}`;
   const terms = pttSearchTerms(q);

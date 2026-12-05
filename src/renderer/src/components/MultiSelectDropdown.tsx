@@ -12,11 +12,6 @@ export type MultiSelectDropdownProps = Omit<MultiSelectProps, 'data' | 'onChange
   onChange: (value: string[]) => void;
 } & AccessibleNameProps;
 
-/**
- * The multi-value twin of SelectDropdown, styled from the same tokens so a single-choice and a
- * multi-choice field on the same form are indistinguishable apart from the pills. Picked values
- * stay in the order they were picked, which is what the callers persist.
- */
 export const MultiSelectDropdown: React.FC<MultiSelectDropdownProps> = ({
   value,
   options,

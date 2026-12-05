@@ -10,7 +10,6 @@ import { onChangeFacts, useSavedField, useStepFacts, type OnChangeFacts } from '
 
 const NO_FACTS: OnChangeFacts = { stopAt: 0, stopInLoop: false };
 
-/** What happens when the value did not change, said by the step that follows. */
 function stopHint(facts: OnChangeFacts, t: (k: string) => string): string {
   if (!facts.stopAt) return t('flow.skill.on_change.hint.noStop');
   const step = `#${facts.stopAt}`;
@@ -21,7 +20,6 @@ export const OnChangeConfig: React.FC<SkillConfigProps> = ({ step, onChange, t, 
   const value = step.config.value ?? '';
   const facts = useStepFacts(flowId, step.id, onChangeFacts, NO_FACTS);
   const savedValue = useSavedField(flowId, step.id, 'value');
-  // Said once the field is left: while typing every key would flip it.
   const [left, setLeft] = useState(false);
   const differsFromSaved = left && savedValue !== null && savedValue !== value;
 

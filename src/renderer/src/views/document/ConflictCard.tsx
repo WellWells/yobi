@@ -7,19 +7,12 @@ import { RenderedDiff } from '../../components/chat/RenderedDiff';
 
 interface ConflictCardProps {
   conflict: NotionConflictView;
-  /** A sync is running, or the editor is open (resolving rewrites the file under it). */
   disabled: boolean;
   onResolve: (key: string, choice: 'mine' | 'theirs') => void;
-  /** Opens the paragraph editor on the user's side of this conflict, to merge by hand. */
   onEdit: (conflict: NotionConflictView) => void;
   t: (key: string) => string;
 }
 
-/**
- * A place both the user and Notion changed. Notion's text and the user's side by side, what only
- * one has marked; the user keeps one, or edits theirs (the card goes once the text no longer
- * matches either side, and the edit then waits in the preview like any other).
- */
 export const ConflictCard: React.FC<ConflictCardProps> = ({ conflict, disabled, onResolve, onEdit, t }) => {
   const theirs = conflict.remote.join('\n');
   const mine = conflict.local.join('\n');
@@ -34,7 +27,7 @@ export const ConflictCard: React.FC<ConflictCardProps> = ({ conflict, disabled, 
       data-find-omit
     >
       <Text fz="var(--font-size-sm)" mb={8}>{t('notion.conflict.body')}</Text>
-      {/* Both versions as they read; what only one of them has is marked on it. */}
+      {}
       <Stack gap={4}>
         <RenderedDiff
           before={theirs}

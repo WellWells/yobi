@@ -1,15 +1,8 @@
 import type { BotChatEvent } from '../botChat/types';
 
-/**
- * A typed line, filed like every platform's: a DM under the person's own id, a channel under the
- * channel's id. `channel` is where answers go; in a channel they go into the asking message's
- * thread (`threadTs`), as people answer in Slack.
- */
 export interface SlackTextEvent extends BotChatEvent {
   channel: string;
-  /** The message itself; absent for a button press. */
   ts?: string;
-  /** The thread an answer goes into, in a channel. */
   threadTs?: string;
   hasFiles?: boolean;
 }
@@ -27,7 +20,6 @@ interface RawEvent {
   files?: unknown[];
 }
 
-/** A Slack `ts` ("1700000000.123456") in milliseconds. */
 export function slackTime(ts: string | undefined): number | undefined {
   const seconds = Number(ts);
   return Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1_000) : undefined;
@@ -37,11 +29,6 @@ function mentionPattern(botUserId: string): RegExp {
   return new RegExp(`<@${botUserId}(?:\\|[^>]*)?>`, 'g');
 }
 
-/**
- * The events the app subscribes to: `message` in a DM (`message.im`) and `app_mention` in a
- * channel. Edits, joins, bot posts and the app's own messages are not someone talking to it; a
- * message with files keeps its text (the files themselves cannot be read).
- */
 export function parseSlackEvent(raw: unknown, botUserId: string, retried: boolean): SlackTextEvent | null {
   const event = (raw ?? {}) as RawEvent;
   if (!event.user || event.bot_id || !event.channel || !event.ts) return null;
@@ -68,11 +55,6 @@ export function parseSlackEvent(raw: unknown, botUserId: string, retried: boolea
   };
 }
 
-/**
- * What the person typed, as text: Slack writes `&`, `<` and `>` as entities and wraps links as
- * `<url>` or `<url|label>`; a link becomes its address, so a pasted link reaches the downloader as
- * one, and other mentions keep their label.
- */
 export function decodeSlackText(text: string): string {
   return text
     .replace(/<(https?:\/\/[^|>]+)(?:\|[^>]*)?>/g, '$1')
@@ -87,9 +69,7 @@ export interface SlackButtonPress {
   actionId: string;
   userId: string;
   channel: string;
-  /** The message the button is on. */
   messageTs?: string;
-  /** The thread that message is in (or the message itself, in a channel). */
   threadTs?: string;
 }
 
@@ -102,7 +82,6 @@ interface RawAction {
   actions?: Array<{ action_id?: string }>;
 }
 
-/** A press on one of the bot's buttons (`block_actions`); null for anything else. */
 export function parseSlackButtonPress(raw: unknown): SlackButtonPress | null {
   const payload = (raw ?? {}) as RawAction;
   if (payload.type !== 'block_actions') return null;
@@ -115,12 +94,10 @@ export function parseSlackButtonPress(raw: unknown): SlackButtonPress | null {
   return { actionId, userId, channel, ...(messageTs ? { messageTs } : {}), ...(threadTs ? { threadTs } : {}) };
 }
 
-/** A DM's channel id starts with D. */
 export function isSlackDm(channel: string): boolean {
   return channel.startsWith('D');
 }
 
-/** A press as the typed line it stands for, in the chat it was pressed in. */
 export function slackPressEvent(press: SlackButtonPress, text: string): SlackTextEvent {
   const dm = isSlackDm(press.channel);
   return {

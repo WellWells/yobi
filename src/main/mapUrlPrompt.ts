@@ -17,13 +17,8 @@ import { fitReviews } from './mapReviewsFit';
 import { fillTemplate } from '../shared/fillTemplate';
 import { resolveAnalysisTarget } from './linkAnalysis';
 
-/** Rule lines, tone/length/nickname, reply-language and title lines around the memory entries. */
 const INSTRUCTION_SLACK = 2_000;
 
-/**
- * An upper bound on the instruction the task prepends once this prompt is built: a full memory in
- * CJK (the costliest script under a byte cap) plus the user's custom instructions, which are uncapped.
- */
 export function instructionReserve(measure: (text: string) => number): number {
   const customInstructions = config.promptPreferences.customInstructions ?? '';
   return measure('字'.repeat(MEMORY_TOTAL_MAX_CHARS)) + measure(customInstructions) + INSTRUCTION_SLACK;
@@ -33,7 +28,6 @@ export interface MapsPromptContext {
   langData: Record<string, string>;
   targetUrl: string;
   onLog: (message: string) => void;
-  /** A provider command names the model for this request, overriding the function setting. */
   preserveTarget?: boolean;
 }
 
@@ -41,10 +35,8 @@ export interface MapsPrompt {
   prompt: string;
   displayPrompt: string;
   title?: string;
-  /** The Google Maps place whose reviews the prompt carries; absent for an Apple Maps listing alone. */
   map?: MapPlaceRef;
   forceProviderUrl?: string;
-  /** A bare place link's photos to show before the report: addresses without a size suffix. */
   placePhotos?: string[];
 }
 
@@ -53,7 +45,6 @@ interface FittedPrompt {
   kept: number;
 }
 
-/** Google's basic info, and the Apple Maps listing when the user shared an Apple Maps link. */
 function basicsOf(data: PlaceData, apple: ApplePlace | null): PlaceBasics {
   return { google: listingLines(data.facts ?? {}), apple: apple ? appleListingLines(apple) : [] };
 }
@@ -82,8 +73,6 @@ function fitPlacePrompt(
   const room = limit - measure(build(refsWith('[]'))) + measure('[]');
   let reviews = fitReviews(data.reviews, room, measure);
   let text = build(refsWith(JSON.stringify(reviews)));
-  // Repeated placeholders and fenced data can cost more than one raw JSON array. Search the
-  // review budget against the finished prompt, preserving whole reviews and the final question.
   if (reviews.length > 0 && measure(text) > limit) {
     let lower = 0;
     let upper = measure(JSON.stringify(reviews)) - 1;
@@ -105,26 +94,16 @@ function fitPlacePrompt(
   return { text, kept: reviews.length };
 }
 
-/**
- * The photos a request shows before the report: a link alone asks about the place, so it is shown
- * too, as many as the setting asks for; a question gets its answer only, and none when switched off.
- */
 function shownPhotos(photos: readonly string[], question: string): string[] {
   const prefs = { ...DEFAULT_LINK_ANALYSIS, ...config.linkAnalysis };
   return question || !prefs.mapsPhotos ? [] : photos.slice(0, prefs.mapsPhotoCount);
 }
 
-/** What a first turn's prompt may take on `targetUrl`, after the instruction the task prepends. */
 export function firstTurnLimit(targetUrl: string, measure: (text: string) => number): number {
   const cap = isByokTargetUrl(targetUrl) ? config.byokContextBudgetChars : promptCapFor(targetUrl);
   return cap - instructionReserve(measure);
 }
 
-/**
- * An Apple Maps place with no review sample to analyse (not on Google Maps, or no reviews there):
- * its listing, and a pointer to Google Maps for reviews. On the caller's model — a preference for
- * the analysis model has nothing to analyse here.
- */
 function appleListingOnly(apple: ApplePlace, question: string, ctx: MapsPromptContext): MapsPrompt {
   const place = apple.name || apple.address;
   ctx.onLog('🗺️ No review sample for this Apple Maps place — sending its listing');
@@ -142,7 +121,6 @@ export async function resolveMapsPrompt(url: string, question: string, ctx: Maps
   const { langData } = ctx;
   const targetUrl = ctx.preserveTarget ? ctx.targetUrl : resolveAnalysisTarget('maps', ctx.targetUrl);
   const onLog = (message: string): void => ctx.onLog(`🗺️ ${message}`);
-  // An Apple Maps link is analysed as the same place on Google Maps, where its reviews are.
   let apple: ApplePlace | null = null;
 
   try {
@@ -194,7 +172,6 @@ export async function resolveMapsPrompt(url: string, question: string, ctx: Maps
   } catch (err) {
     if (err instanceof Error && err.message === MAP_REPORT_PROMPT_TOO_LONG) throw err;
     const errMsg = err instanceof Error ? err.message : String(err);
-    // The Apple listing was read before Google failed: it still answers with the basic info.
     if (apple) {
       ctx.onLog(`🗺️ Maps reviews fetch failed: ${errMsg} — sending the Apple Maps listing`);
       return appleListingOnly(apple, question, ctx);
@@ -205,7 +182,6 @@ export async function resolveMapsPrompt(url: string, question: string, ctx: Maps
   }
 }
 
-/** The place data a replayed follow-up re-attaches; '' when it cannot be rebuilt. */
 export async function buildPlaceContext(
   ref: MapPlaceRef,
   limit: number,

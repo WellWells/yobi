@@ -9,11 +9,6 @@ import { AppButton } from './AppButton';
 import { captureBackgroundCss, paletteCardTheme } from '../../../shared/capturePalettes';
 import type { CaptureDirection } from '../../../shared/capturePalettes';
 
-/**
- * Every capture setting belongs to the panel; the dialog only adds the shell around it. Restating
- * the 30 names here is how the two lists drift apart, so they are one list plus the shell's own.
- * `onHoverPalette` is the dialog's, not the caller's: hovering drives its live preview.
- */
 interface ExportDialogProps extends Omit<ExportSettingsPanelProps, 'onHoverPalette'> {
   open: boolean;
   request: MarkdownCaptureRequest | null;

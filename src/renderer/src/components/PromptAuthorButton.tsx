@@ -11,13 +11,11 @@ interface Props {
   t: (key: string) => string;
   onApply: (prompt: string, base: string) => Promise<PromptDraftApply>;
   disabled?: boolean;
-  /** The field's own label; the dialog title becomes "<action>: <field>". */
   fieldLabel?: string;
   variables?: PromptDraftVariable[] | (() => PromptDraftVariable[]);
   context?: PromptDraftContext | (() => PromptDraftContext);
 }
 
-/** "Write" for an empty field, "Tidy" for custom instructions, otherwise "Rewrite". */
 export function promptDraftActionKey(kind: PromptAuthorKind, current: string): string {
   if (kind === 'youtube' || kind === 'maps') return 'settings.promptAuthor.button';
   if (!current.trim()) return 'settings.promptAuthor.write';
@@ -30,12 +28,10 @@ interface Opened {
   title?: string;
 }
 
-/** The same sparkles button as the reading view's rewrite, opening a draft of this field. */
 export function PromptAuthorButton({ kind, currentPrompt, t, onApply, disabled, fieldLabel, variables, context }: Props) {
   const [opened, setOpened] = useState<Opened | null>(null);
   const action = t(promptDraftActionKey(kind, currentPrompt));
 
-  // The catalog and context are read once, when the dialog opens: the draft is bound to them.
   function open(): void {
     setOpened({
       variables: typeof variables === 'function' ? variables() : variables,

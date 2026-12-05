@@ -28,11 +28,6 @@ export function buildCombinedPrompt(
   return parts.filter(Boolean).join('\n');
 }
 
-/**
- * The instruction preview shown in Settings, in the user's words. The model-facing block (built in
- * main) starts with `System Instruction:` and names the locale by code; the preview drops the prefix
- * and names the language the way the language picker does.
- */
 export function buildPromptPreview(
   prefs: PromptPreferences,
   syncLanguage: boolean,
@@ -45,10 +40,6 @@ export function buildPromptPreview(
   return [buildCombinedPrompt(prefs, t), languageLine].filter(Boolean).join('\n');
 }
 
-/**
- * What the YouTube prompt field stores: '' keeps the built-in default, which follows the app
- * language. A copy of the old built-in text that spelled out a language counts as the default too.
- */
 export function youtubePromptToStore(text: string, builtIn: string): string {
   const trimmed = text.trim();
   return !trimmed || withLanguagePlaceholder(trimmed) === withLanguagePlaceholder(builtIn.trim()) ? '' : text;
@@ -68,7 +59,6 @@ export function usePromptPrefs() {
   const [youtubeSaveFailed, setYoutubeSaveFailed] = useState(false);
   const youtubeSaveRevision = useRef(0);
   const youtubePending = useRef(Promise.resolve(true));
-  // null while the field is not being edited, so the built-in text tracks a language switch.
   const [youtubeDraft, setYoutubeDraft] = useState<string | null>(null);
   const [storyStyle, setStoryStyle] = useState<StoryStyle>(DEFAULT_STORY_STYLE);
   const youtubeDefault = t('youtube.prompt.default');
@@ -84,7 +74,6 @@ export function usePromptPrefs() {
     void settingsApi.getStoryStyle().then(setStoryStyle);
   }, []);
 
-  // The select shows the choice at once and settles on what main stored.
   const handleStoryStyleChange = useCallback((style: string) => {
     const next = normalizeStoryStyle(style);
     setStoryStyle(next);
@@ -99,11 +88,6 @@ export function usePromptPrefs() {
   const prefsRef = useRef(promptPrefs);
   useEffect(() => { prefsRef.current = promptPrefs; }, [promptPrefs]);
 
-  /**
-   * A tidied draft of the custom instructions, saved only when the field still holds the text the
-   * draft was made from. The field takes the text once main has saved it, so the preview below and
-   * the saved preferences say the same; a failed save leaves both as they were.
-   */
   const commitCustomInstructions = useCallback(async (text: string, base: string): Promise<boolean | 'changed'> => {
     const current = prefsRef.current;
     if (current.customInstructions !== base) return 'changed';

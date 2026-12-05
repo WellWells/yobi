@@ -1,14 +1,5 @@
-/**
- * Taichung MRT's Green line (綠線), the only line, as its own site lists it (`api/public/Site/AllSite`,
- * 2026-10-22): 18 stations from 北屯總站 (103a) to 高鐵臺中站 (119), each keyed by the code on its
- * signs and carrying the GUID the site's own requests take. Names are `SiteName` / `SiteNameEn`
- * with the API's stray tabs and doubled spaces ("Wenxin   Chongde") collapsed. The open data on
- * data.taichung.gov.tw is a 2023 copy with older names; it is not used. The self-test compares this
- * table with the live list.
- */
 import type { MetroStation } from './metroTypes';
 
-/** GUID, sign code, zh, en — in line order, 北屯總站 first. */
 type Row = readonly [id: string, code: string, zh: string, en: string];
 
 const ROWS: readonly Row[] = [
@@ -32,7 +23,6 @@ const ROWS: readonly Row[] = [
   ['6b0c61b9-4b22-4332-8483-db4a0828cedc', '119', '高鐵臺中站', 'HSR Taichung Station'],
 ];
 
-/** The site's two direction names: the ends of the line. */
 export const TMRT_TERMINALS = { south: '高鐵臺中站', north: '北屯總站' } as const;
 
 export const TMRT_LINE_NAME = '綠線';
@@ -41,12 +31,10 @@ export const TMRT_STATIONS: readonly MetroStation[] = ROWS.map(([id, code, zh, e
   network: 'tmrt', codes: [code], zh, en, lines: ['G'], ref: id,
 }));
 
-/** The API's names carry tabs and runs of spaces; the signs do not. */
 export function tidyTmrtName(name: string): string {
   return name.replace(/\s+/gu, ' ').trim();
 }
 
-/** A station's place along the line, 0 = 北屯總站; -1 when it is not Taichung MRT's. */
 export function tmrtIndex(station: MetroStation): number {
   return station.network === 'tmrt' ? ROWS.findIndex((row) => row[0] === station.ref) : -1;
 }

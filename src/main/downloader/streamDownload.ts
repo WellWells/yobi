@@ -12,42 +12,20 @@ import type { FetchLimit, SegmentPlan } from './streamTypes';
 import { probeMedia } from './ytdlpInvoke';
 import type { MediaProbe, YtdlpDownloadResult } from './ytdlpInvoke';
 
-/*
- * One segmented download, start to finish, for a site that reads its own streams (a
- * `VideoSite.download`): the chosen video and audio plans fetched into the job folder at the same time, then one
- * file made of them — an MP4 (`-c copy`, `+faststart`), an M4A, or an MP3 (`extractMp3`, with the
- * title, artist and cover a phone's player shows). The streams are deleted afterwards and nothing
- * is left on failure or Stop; the file is checked with ffprobe as a yt-dlp download is, and comes
- * back in the same shape, so `youtube_download` saves, splits, reuses and sends it the same way.
- */
-
 export type StreamOutput = 'mp4' | 'm4a' | 'mp3';
 
 export interface StreamDownloadRequest {
-  /** The site's name, for logs and the Stop error. */
   label: string;
-  /** The job folder `youtube_download` made for this download. */
   jobDir: string;
-  /** The picture: a video-only stream, or a progressive file that has its sound in it. */
   video?: SegmentPlan;
-  /** The separate sound, when there is one. */
   audio?: SegmentPlan;
   output: StreamOutput;
-  /** For `mp3`: the bitrate (`MP3_BITRATE_KBPS[destination]`) and the tags; a cover that cannot be fetched is left out. */
   mp3?: { bitrateKbps: number; title: string; artist: string; coverUrl?: string };
-  /** The hosts, headers, fetch and Stop every request goes with. */
   request: StreamRequestOptions;
-  /** Segments in flight at once (4 by default). */
   concurrency?: number;
-  /** The menu's estimate, so the bar has a total before the end; else the plans' exact sizes when known. */
   estimateBytes?: number | null;
-  /**
-   * The most every stream of this download together (the cover included) may receive, the bytes
-   * counted as they arrive: past it the download stops with `StreamTooLargeError`. None = no limit.
-   */
   fetchLimit?: FetchLimit;
   onProgress?: (sample: YtdlProgressSample) => void;
-  /** Fetching is done and FFmpeg is putting the file together. */
   onPostprocess?: () => void;
   onLog?: (line: string) => void;
 }
@@ -56,7 +34,6 @@ export interface StreamDownloadDeps {
   mux: StreamMuxDeps;
   extractMp3: typeof extractMp3;
   probe: (file: string) => Promise<MediaProbe | null>;
-  /** The wait before a segment's retry (attempt × this). */
   retryDelayMs: number;
 }
 
@@ -75,7 +52,6 @@ function totalOf(request: StreamDownloadRequest): number | null {
   return sizes.every((s): s is number => s !== null) ? sizes.reduce((a, b) => a + b, 0) : null;
 }
 
-/** The cover for the MP3, fetched like a stream; none when it cannot be had (Stop still stops). */
 async function fetchCover(request: StreamDownloadRequest, deps: StreamDownloadDeps, budget: ByteBudget | undefined): Promise<string | undefined> {
   const url = request.mp3?.coverUrl;
   if (!url) return undefined;
@@ -93,7 +69,6 @@ async function fetchCover(request: StreamDownloadRequest, deps: StreamDownloadDe
   }
 }
 
-/** The file the person gets, made from the fetched streams; returns its path. */
 async function makeFile(
   request: StreamDownloadRequest,
   streams: { video?: string; audio?: string },
@@ -116,18 +91,11 @@ async function makeFile(
   return output;
 }
 
-/** What the file must hold: a picture for an MP4 (its sound when a separate one was fetched), sound for the others. */
 function complete(request: StreamDownloadRequest, probe: MediaProbe): boolean {
   if (request.output !== 'mp4') return probe.hasAudio;
   return probe.hasVideo && (!request.audio || probe.hasAudio);
 }
 
-/**
- * Downloads and puts together one file in `jobDir`. Throws the stream errors (`StreamHttpError`,
- * `StreamRefusedError`, `MuxError`, `AudioExtractError`…) for `streamFailure` to word,
- * `StreamTooLargeError` past `fetchLimit` (the caller words it: it knows whose limit it was), and an
- * error named AbortError on Stop.
- */
 export async function downloadStreams(request: StreamDownloadRequest, deps: StreamDownloadDeps = defaultDeps): Promise<YtdlpDownloadResult> {
   check(request);
   const total = totalOf(request);
@@ -136,9 +104,7 @@ export async function downloadStreams(request: StreamDownloadRequest, deps: Stre
     downloaded += added;
     request.onProgress?.({ downloadedBytes: downloaded, totalBytes: total });
   };
-  // One budget for the whole download: the video, its separate sound and the cover count together.
   const budget = request.fetchLimit ? byteBudget(request.fetchLimit) : undefined;
-  // The video and its sound are fetched at the same time; one failing for good ends the other.
   const sibling = new AbortController();
   const callerSignal = request.request.signal;
   const options = {
@@ -151,7 +117,6 @@ export async function downloadStreams(request: StreamDownloadRequest, deps: Stre
   let output: string | null = null;
   try {
     const streams: { video?: string; audio?: string } = {};
-    // The first failure is the one reported: the other stream then ends as an abort.
     let firstFailure: { error: unknown } | null = null;
     const fetches = (['video', 'audio'] as const).flatMap((kind) => {
       const plan = request[kind];

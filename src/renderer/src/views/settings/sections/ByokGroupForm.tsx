@@ -13,7 +13,6 @@ interface Props {
   mt?: number;
 }
 
-/** Add/edit form for one BYOK group; rendered under the edited row, or at the end when adding. */
 export const ByokGroupForm: React.FC<Props> = ({ byokGroups, t, mt }) => {
   const { availableKeys, form } = byokGroups;
   if (!form) return null;

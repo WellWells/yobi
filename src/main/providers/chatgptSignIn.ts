@@ -2,15 +2,12 @@ import type { WebContents } from 'electron';
 import { sendLog } from '../helpers';
 import { loadURLFollowingIdentity } from '../navigationIdentity';
 
-/** Where a ChatGPT sign-in starts: a small same-origin JSON page the sign-in script runs on. */
 export const CHATGPT_SIGN_IN_START_URL = 'https://chatgpt.com/api/auth/csrf';
 
-/** chatgpt.com's own login page, for when the direct start fails. */
 export const CHATGPT_LOGIN_PAGE_URL = 'https://chatgpt.com/auth/login_with?callback_path=/';
 
 const AUTHORIZE_ORIGIN = 'https://auth.openai.com/';
 
-/** Starts the sign-in from the current page. Resolves true once it is heading to the authorize URL. */
 export const CHATGPT_SIGN_IN_JS = `(async () => {
   try {
     const csrf = await (await fetch('/api/auth/csrf', { credentials: 'include' })).json();
@@ -31,7 +28,6 @@ export const CHATGPT_SIGN_IN_JS = `(async () => {
   }
 })()`;
 
-/** Runs on a page already at CHATGPT_SIGN_IN_START_URL; falls back to chatgpt.com's login page. */
 export async function startChatgptSignIn(wc: WebContents): Promise<void> {
   let started = false;
   try {
@@ -43,6 +39,5 @@ export async function startChatgptSignIn(wc: WebContents): Promise<void> {
   try {
     await loadURLFollowingIdentity(wc, CHATGPT_LOGIN_PAGE_URL);
   } catch {
-    // The page itself shows what failed; the sign-in window stays open either way.
   }
 }

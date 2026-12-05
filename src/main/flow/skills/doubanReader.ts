@@ -8,14 +8,6 @@ import type { PostLink, SiteReadOptions } from './postReader';
 import type { XPost, XThread } from './xPosts';
 import type { XRead } from './xReader';
 
-/*
- * Reads a Douban post signed out, through the JSON API the phone site's own pages call: one
- * request, plus the comments when they are wanted. The API answers a visitor only with a Douban
- * `Referer` (400 without one), which is why these are Node requests (Electron's `net` will not
- * send one set by hand). The pages themselves put a visitor through a proof-of-work check now and
- * then; the API has not.
- */
-
 const API = 'https://m.douban.com/rexxar/api/v2/';
 const REFERER = 'https://m.douban.com/';
 const REQUEST_TIMEOUT_MS = 20_000;
@@ -26,13 +18,8 @@ const MAX_COMMENTS = 100;
 
 const API_PATH = { review: 'review', topic: 'group/topic', note: 'note', status: 'status' } as const;
 
-/**
- * The API's "nothing at this address": what a missing review gets, as it has no code of its own;
- * for the other kinds, whose missing posts do, an address the API no longer has.
- */
 const CODE_NO_ROUTE = 404;
 
-/** The API's "only its writer may see it" (HTTP 403): as good as missing to anyone else. */
 const CODE_WRITER_ONLY = 1059;
 
 interface Answer {
@@ -40,11 +27,6 @@ interface Answer {
   body: Json | undefined;
 }
 
-/**
- * Asks once more when the first try got no answer at all (the connection failed, which fetch
- * reports as a TypeError); an answer of any status, a timeout and a Stop are taken as they are.
- * The API's connection now and then fails for its first requests of a run and answers right after.
- */
 async function ask(path: string, signal: AbortSignal | undefined): Promise<Answer> {
   try {
     return await askOnce(path, signal);
@@ -81,7 +63,6 @@ interface Found {
   post: Json;
 }
 
-/** The post, or why there is none. A 404 is a missing post only in the API's own words for one. */
 async function findPost(link: DoubanLink, signal: AbortSignal | undefined): Promise<XRead<Found>> {
   const { status, body } = await ask(apiPath(link), signal);
   if (status === 200 && body && isDoubanPost(body, link)) return { status, value: { link, post: body } };
@@ -90,23 +71,16 @@ async function findPost(link: DoubanLink, signal: AbortSignal | undefined): Prom
   return { status: failureStatus(status, code, link), value: null };
 }
 
-/** What a failed read counts as: 404 a missing post, 403 one Douban turned away, anything else a page that changed. */
 function failureStatus(status: number, code: number, link: DoubanLink): number {
   if (status === 404 && (code === 0 || (code === CODE_NO_ROUTE && link.kind !== 'review'))) return 200;
   if (status === 403 && code === CODE_WRITER_ONLY) return 404;
-  // The proof-of-work check is a redirect.
   return status >= 300 && status < 400 ? 403 : status;
 }
 
-/** The account number of who wrote a post; "" when the data names nobody. */
 function writerId(post: Json): string {
   return str((obj(post.author) ?? obj(post.user))?.id);
 }
 
-/**
- * A status that only stands for its writer's topic is read as that topic; itself when the topic
- * cannot be read or is someone else's (a share without words, whose comments are its own).
- */
 async function behindStatus(found: Found, signal: AbortSignal | undefined): Promise<Found> {
   const topic = doubanSharedTopic(found.post);
   const link = topic ? parseDoubanUrl(`https://www.douban.com/topic/${topic}/`) : null;
@@ -137,18 +111,12 @@ async function readComments({ link, post }: Found, postLink: string, signal: Abo
       start = next;
     }
   } catch (err) {
-    // A Stop is not an unreadable comment list: it ends the read.
     signal?.throwIfAborted();
     sendLog(`🫘 [Douban] Comments unreadable: ${err instanceof Error ? err.message : String(err)}`);
   }
   return doubanReplies(read, MAX_COMMENTS);
 }
 
-/**
- * The post and, when wanted, up to 100 comments; `value` null when there is none (404 for one
- * Douban says does not exist or was removed). `signal` (a flow's Stop) aborts the request in
- * flight and ends the read.
- */
 export async function readDoubanThread({ url }: PostLink, { comments, signal }: SiteReadOptions): Promise<XRead<XThread>> {
   const link = parseDoubanUrl(url);
   if (!link) return { status: 400, value: null };

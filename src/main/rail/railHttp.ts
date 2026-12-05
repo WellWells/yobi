@@ -1,14 +1,9 @@
-/**
- * The one way the rail sources talk to the network. Every source takes a `FetchFn`; the hosts are
- * fixed (TDX, TRA, THSR), never user input.
- */
 import { userAgentForUrl } from '../userAgent';
 
 export type FetchFn = (input: string, init?: RequestInit) => Promise<Response>;
 
 export const RAIL_TIMEOUT_MS = 20_000;
 
-/** TDX rejects curl's default headers; all three sites answer a browser's. */
 export function browserHeaders(url: string, extra: Record<string, string> = {}): Record<string, string> {
   return {
     'User-Agent': userAgentForUrl(url),
@@ -24,7 +19,6 @@ export class RailHttpError extends Error {
   }
 }
 
-/** A request that gives up after `RAIL_TIMEOUT_MS`, or sooner when `signal` aborts. */
 export async function railFetch(fetchFn: FetchFn, url: string, init: RequestInit = {}, signal?: AbortSignal): Promise<Response> {
   const timeout = AbortSignal.timeout(RAIL_TIMEOUT_MS);
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;

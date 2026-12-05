@@ -23,18 +23,9 @@ interface Props {
   t: (key: string) => string;
   visible: boolean;
   sectionGap: number;
-  /** Who may paste a link to the bots and get it downloaded; shown read-only. */
   roster: BotRoster;
 }
 
-/**
- * The Downloader card, the one place to manage its tools (every Downloader site uses them): their
- * state, a line per site whose downloads are paused, the update check, removal, and
- * (advanced) pointing at copies installed some other way. Main broadcasts every change, so nothing
- * here keeps its own copy of the state beyond the two path fields being typed. Also how long the
- * Yobi folder in Downloads keeps files, shown with or without the tools (not every download needs them),
- * and, with a bot on, the largest file a bot user without the admin right may download.
- */
 export const YtdlToolsSetting: React.FC<Props> = ({ t, visible, sectionGap, roster }) => {
   const state = useYtdlToolsState();
   const formatTime = useFormatTime();
@@ -64,7 +55,6 @@ export const YtdlToolsSetting: React.FC<Props> = ({ t, visible, sectionGap, rost
     }
   };
 
-  // One line per site whose downloads are paused; with none paused, the last failure, if any.
   const paused = pausedSites(state).map(({ label, at }) => fillTemplate(t('settings.ytdl.youtubeChanged'), { time: formatTime(at), site: label }));
   const lastFailure = state.lastFailure
     ? fillTemplate(t('settings.ytdl.lastFailure'), {
@@ -193,7 +183,7 @@ export const YtdlToolsSetting: React.FC<Props> = ({ t, visible, sectionGap, rost
           </Stack>
         </SettingField>
 
-        {/* Who may use it through the bots closes the card, so it opens on the tools' state. */}
+        {}
         {anyBotEnabled(roster) && (
           <>
             <SettingDivider />

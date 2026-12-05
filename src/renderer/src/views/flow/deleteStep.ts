@@ -2,10 +2,6 @@ import { showAppNotice } from '../../hooks/useUiNotifications';
 import { useFlowStore } from '../../store/useFlowStore';
 import { fillTemplate } from '../../../../shared/fillTemplate';
 
-/**
- * Deletes a step without asking: the notice takes it back (with its loop's or condition's end)
- * for a few seconds. The step card's delete and the outline's are this one.
- */
 export function deleteStepWithUndo(
   flowId: string,
   stepId: string,

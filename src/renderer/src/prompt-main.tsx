@@ -32,7 +32,6 @@ const root = ReactDOM.createRoot(rootElement);
 
 let promptTitle = '';
 
-// The panel's theme lives on <html> (`applyRootThemeVars` per payload), like the main window's.
 function paint(node: React.ReactNode): void {
   root.render(
     <React.StrictMode>
@@ -70,7 +69,6 @@ window.nextPanelHeight = () => new Promise<PanelHeight>((resolve) => {
   deliverHeight = resolve;
 });
 
-// The panel has no preload: main polls for name requests and answers through `deliverName`.
 let pendingNameRequest: ExportNameRequest | null = null;
 let takeNameRequest: ((request: ExportNameRequest) => void) | null = null;
 const nameAnswers = new Map<number, (result: ExportNameResult) => void>();

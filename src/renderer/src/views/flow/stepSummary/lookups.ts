@@ -7,7 +7,6 @@ import type { StepSummaryContext, Summarizer } from './types';
 
 const GMAP_SORTS = new Set(['mixed', 'relevant', 'newest', 'highest', 'lowest']);
 
-/** A place by its name when the URL carries one (`/place/<name>/`), else the address. */
 function placeName(raw: string): string {
   if (wholeRef(raw)) return raw;
   const name = /\/place\/([^/@?]+)/.exec(raw)?.[1];
@@ -32,7 +31,6 @@ const gmapReviews: Summarizer = (step, ctx) => {
   return !url.includes('{{') && !isHttpUrl(url) ? flagged(summary, 'error', t(ctx, 'flow.summary.gmap.badUrl')) : summary;
 };
 
-/** A history window in words: `6mo` → 近 6 個月, `ytd` → 今年以來, `A..B` → A–B. */
 export function periodName(ctx: StepSummaryContext, raw: string): string {
   if (!raw) return '';
   if (wholeRef(raw)) return raw;
@@ -84,7 +82,6 @@ function monthDay(date: string): string {
   return match ? `${Number(match[1])}/${Number(match[2])}` : date;
 }
 
-/** When a weather step looks: 現在, 明天, 3 天後, 10/31–11/1, with its hour window. */
 function weatherWhen(ctx: StepSummaryContext, date: string, hours: string): { text: string; readable: boolean } {
   const withHours = (day: string): string => (hours ? t(ctx, 'flow.summary.weather.hours', { day, hours }) : day);
   if (!date) return { text: hours ? withHours(t(ctx, 'flow.summary.today')) : t(ctx, 'flow.summary.weather.now'), readable: true };
@@ -141,7 +138,6 @@ const almanac: Summarizer = (step, ctx) => {
   return time && !/^\d{1,2}:\d{2}$/.test(time) ? flagged(summary, 'error', t(ctx, 'flow.summary.almanac.badTime')) : summary;
 };
 
-/** An invoice period in words: `115-07` → 115 年 7–8 月. */
 function invoicePeriod(ctx: StepSummaryContext, raw: string): string {
   if (!raw || raw === 'latest') return t(ctx, 'flow.summary.invoice.latest');
   if (raw === 'all') return t(ctx, 'flow.summary.invoice.all');
@@ -154,7 +150,6 @@ function invoicePeriod(ctx: StepSummaryContext, raw: string): string {
   return raw;
 }
 
-/** Counted, never shown: receipt numbers are long, many, and the user's own business. */
 const twInvoice: Summarizer = (step, ctx) => {
   const numbers = value(step, 'numbers');
   const period = value(step, 'period');
@@ -188,7 +183,6 @@ const calendar: Summarizer = (step, ctx) => {
     ? t(ctx, 'flow.summary.tomorrow')
     : range === 'days' ? t(ctx, 'flow.summary.calendar.days', { count: value(step, 'days') || '7' }) : t(ctx, 'flow.summary.today');
   const name = id ? ctx.lookup?.calendarName?.(id) : undefined;
-  // A stored id is a hash: shown only through the name it stands for.
   const shown = !id ? t(ctx, 'flow.summary.calendar.all') : name ?? (looksLikeId(id) ? t(ctx, 'flow.summary.calendar.one') : id);
   const summary = named(step, ctx, `${shown} · ${when}`, t(ctx, 'flow.summary.calendar.max', { count: value(step, 'maxEvents') || '20' }));
   if (id && ctx.lookup?.calendarName && !name) {
@@ -217,7 +211,6 @@ const mailFetch: Summarizer = (step, ctx) => {
   return groups > 12 ? flagged(summary, 'error', t(ctx, 'flow.summary.mail.tooMany')) : summary;
 };
 
-/** The first argument that reads another step (`query={{item.title}}`); a literal one may be a token. */
 function keyArgument(raw: string): string | undefined {
   try {
     const parsed: unknown = JSON.parse(raw);
@@ -233,7 +226,6 @@ function keyArgument(raw: string): string | undefined {
 
 function argumentsBroken(raw: string): boolean {
   if (!raw) return false;
-  // `{{count}}` standing alone is filled in before the JSON is read.
   const filled = raw.replace(/\{\{[^{}]+\}\}/g, '0');
   try {
     const parsed: unknown = JSON.parse(filled);

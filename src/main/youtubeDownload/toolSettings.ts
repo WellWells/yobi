@@ -7,8 +7,6 @@ import { checkYtdlUpdate, selfTest, toolsLock, ytdlInstallerDeps } from './toolI
 import type { YtdlCustomPaths } from './toolState';
 import { customToolPaths, getYtdlToolsState, updateYtdlState } from './toolState';
 
-/** The settings card's actions: remove, custom paths, the nightly switch, and the update timer. */
-
 export function removeYtdlTools(): Promise<YtdlToolsState> {
   return toolsLock.runExclusive(async () => {
     const root = ytdlToolsRoot();
@@ -29,11 +27,6 @@ export function removeYtdlTools(): Promise<YtdlToolsState> {
   });
 }
 
-/**
- * Uses tools the user installed: `ytdlp` is the executable, `ffmpegDir` the folder holding ffmpeg
- * and ffprobe. All three must run before anything is saved; Yobi never updates them. `null` goes
- * back to the managed tools.
- */
 export function setYtdlCustomPaths(paths: YtdlCustomPaths | null): Promise<YtdlToolsState> {
   return toolsLock.runExclusive(async () => {
     if (!paths) {
@@ -61,7 +54,6 @@ export function setYtdlCustomPaths(paths: YtdlCustomPaths | null): Promise<YtdlT
   });
 }
 
-/** Switches the yt-dlp channel; the next update check installs the other channel's build. */
 export function setYtdlNightly(on: boolean): Promise<YtdlToolsState> {
   return updateYtdlState((s) => {
     s.nightly = on;
@@ -72,7 +64,6 @@ export function setYtdlNightly(on: boolean): Promise<YtdlToolsState> {
 const FIRST_CHECK_DELAY_MS = 5 * 60_000;
 const TICK_MS = 60 * 60_000;
 const DAILY_MS = 24 * 60 * 60_000;
-/** While some site's change has its downloads off, a fixed yt-dlp is looked for more often. */
 const SITE_CHANGED_MS = 6 * 60 * 60_000;
 
 let timer: NodeJS.Timeout | null = null;
@@ -94,7 +85,6 @@ function schedule(delay: number): void {
   timer.unref();
 }
 
-/** Checks hourly whether a check is due (daily, or every 6 h while any site's changed flag is set). */
 export function startYtdlUpdateSchedule(): void {
   if (timer) return;
   schedule(FIRST_CHECK_DELAY_MS);

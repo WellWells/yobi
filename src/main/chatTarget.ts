@@ -5,10 +5,6 @@ import { normalizeAiUrl, sendLog, sendToRenderer } from './helpers';
 import { getProviderLabel } from './providers';
 import { getWorkerWin } from './windows';
 
-/**
- * Sets the chat's default model: saved, the AI worker moved to it (a web model), and the window told,
- * so a change from Settings and one from the Yobi connector land the same way. Returns the URL kept.
- */
 export function setChatTarget(nextUrl: string): string {
   const normalized = normalizeAiUrl(nextUrl);
   config.targetUrl = normalized;

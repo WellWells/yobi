@@ -36,7 +36,6 @@ export async function loadInitialLanguages(): Promise<void> {
   if (enLang) setEnCache(enLang);
 }
 
-/** Longest the worker warm-up waits on the main window before starting anyway. */
 const WORKER_WARMUP_FALLBACK_MS = 5_000;
 
 export function setupWindows(): void {
@@ -52,19 +51,11 @@ export function setupWindows(): void {
   warmWorkerWindowAfterMainWindow(mainWin);
 }
 
-/**
- * The worker holds a whole provider SPA in a second renderer, so it warms only after the main
- * window has loaded and never delays first paint. On-demand paths go through `ensureWorkerWindow`,
- * so a slow or failed main window only costs the head start.
- */
 export function warmWorkerWindowAfterMainWindow(mainWin: Electron.BrowserWindow | null): void {
   let started = false;
   const start = (): void => {
     if (started) return;
     started = true;
-    // A bot backlog message or a flow due at boot can beat the warm-up to it, and
-    // createWorkerWindow destroys whatever is already there — killing a task mid-run. The
-    // head start is worth nothing if it costs the first real request.
     if (getWorkerWin()) return;
     createWorkerWindow(config.targetUrl);
   };

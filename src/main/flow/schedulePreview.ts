@@ -8,11 +8,6 @@ import {
 } from '../../shared/flowSchedule';
 import { nextAllowedRuns } from './scheduleRuns';
 
-/**
- * The preview asks the scheduler itself for its next fire times rather than recomputing them, and
- * shares `nextAllowedRuns` with the registry, so what the editor promises and what actually runs
- * cannot drift apart.
- */
 export function previewSchedule(trigger: TriggerConfig, count = 3): SchedulePreview {
   if (trigger.type !== 'cron') return { runs: [], expression: '' };
 

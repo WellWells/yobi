@@ -9,20 +9,11 @@ import {
 import type { BotGrant } from '../../shared/botPermissions';
 import type { BotPlatform } from '../../shared/types';
 
-/*
- * Imported by configNormalizers, so this module must never import config (directly or through
- * the botPermissions façade) — that would close a cycle through config.ts.
- */
-
 interface BotPermissionsSource {
   platform: BotPlatform;
-  /** `permissions` as read from config.json — anything at all. */
   raw: unknown;
-  /** `permissionsVersion` as read from config.json. */
   rawVersion: unknown;
-  /** The ids paired right now, as strings. */
   pairedIds: readonly string[];
-  /** Telegram's old admin list; read only when migrating. */
   legacyAdminIds?: readonly string[];
 }
 
@@ -35,11 +26,6 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
-/**
- * A config written before per-account grants: every paired account could run /agent (with the
- * local tools) and reach the web, so each keeps exactly that, plus admin where it was an admin.
- * Accounts paired from here on start with the platform's `defaultGrants` (none unless set).
- */
 function migrateLegacy(source: BotPermissionsSource): Record<string, BotGrant[]> {
   const admins = new Set(source.legacyAdminIds ?? []);
   const permissions: Record<string, BotGrant[]> = {};
@@ -51,16 +37,11 @@ function migrateLegacy(source: BotPermissionsSource): Record<string, BotGrant[]>
   return permissions;
 }
 
-/** A stored `permissionsVersion` as a number; missing or unreadable is 0, before per-account grants. */
 function permissionsVersionOf(rawVersion: unknown): number {
   const version = Number(rawVersion);
   return Number.isFinite(version) && version > 0 ? version : 0;
 }
 
-/**
- * Before the downloader was a grant, every paired account could paste a link and get it; the
- * accounts paired when the map is upgraded keep that. Ones whose entry was malformed stay empty.
- */
 function addDownloadGrant(
   permissions: Record<string, BotGrant[]>,
   pairedIds: readonly string[],
@@ -72,21 +53,12 @@ function addDownloadGrant(
   }
 }
 
-/**
- * Before the analysis buttons were a grant of their own, the downloader brought them: an account
- * that holds `download` when the map is upgraded keeps analyzing. A group's grants are not
- * upgraded — analysis for everyone in a group is the owner's to turn on.
- */
 function addAnalyzeGrant(permissions: Record<string, BotGrant[]>): void {
   for (const [id, grants] of Object.entries(permissions)) {
     if (grants.includes('download')) permissions[id] = sortBotGrants([...new Set<BotGrant>([...grants, 'analyze'])]);
   }
 }
 
-/**
- * Valid tokens only, paired accounts only, no empty entries. A map of the wrong shape is dropped
- * whole (fail closed) rather than read as granting anything.
- */
 export function normalizeBotPermissions(source: BotPermissionsSource): NormalizedBotPermissions {
   const version = permissionsVersionOf(source.rawVersion);
   if (version === 0) {
@@ -119,7 +91,6 @@ export function normalizeBotPermissions(source: BotPermissionsSource): Normalize
   return { permissions, permissionsVersion: BOT_PERMISSIONS_VERSION };
 }
 
-/** The Telegram admin list as the mirror stores it: paired accounts holding `admin`, numeric. */
 export function telegramAdminMirror(
   permissions: Record<string, readonly BotGrant[]>,
   pairedIds: readonly number[],
@@ -127,18 +98,12 @@ export function telegramAdminMirror(
   return pairedIds.filter((id) => permissions[String(id)]?.includes('admin') === true);
 }
 
-/**
- * A backup written before `download` (or `analyze`) was a grant: its other grants stand, but the
- * downloader (the analysis) is whatever each account has now — upgrading it on read would hand the downloader back to everyone
- * paired in it. An entry of the wrong shape stays as it is and fails closed when normalized.
- */
 function carryCurrentDownload(
   raw: Record<string, unknown>,
   current: Readonly<Record<string, readonly BotGrant[]>>,
   version: number,
 ): Record<string, unknown> {
   if (!isPlainObject(raw.permissions)) return { ...raw, permissionsVersion: BOT_PERMISSIONS_VERSION };
-  // The grants the backup predates: each is what the account has now, never what the backup implies.
   const carried: BotGrant[] = [
     ...(version < DOWNLOAD_GRANT_VERSION ? ['download' as const] : []),
     ...(version < ANALYZE_GRANT_VERSION ? ['analyze' as const] : []),
@@ -156,13 +121,6 @@ function carryCurrentDownload(
   return { ...raw, permissions, permissionsVersion: BOT_PERMISSIONS_VERSION };
 }
 
-/**
- * Restoring an old backup must not rerun a migration, which would re-grant every paired account.
- * Without a `permissionsVersion` the grants in force now are carried in whole (`carried`, so the
- * admin mirror is rebuilt from them); from before the downloader grant only `download` is. Both
- * are later pruned to the restored pairing. Current backups, or ones without this platform's
- * settings, pass through unchanged.
- */
 export function carryCurrentGrantsIntoLegacyBackup(
   raw: unknown,
   current: Readonly<Record<string, readonly BotGrant[]>>,

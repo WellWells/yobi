@@ -14,15 +14,12 @@ import classes from '../stats.module.css';
 interface Props {
   stats: FlowStatsAggregate;
   t: (key: string) => string;
-  /** Opens the log on the step's flow. */
   onInspect: (row: StepRow) => void;
 }
 
-/** The flow row's chevron and the gap after it; expanded step names start where the flow name does. */
 const CHEVRON_SIZE = 14;
 const CHEVRON_GAP = 7;
 
-/** One step inside an expanded flow. Steps that never ran in the range are not listed at all. */
 const StepLine: React.FC<{ row: StepRow; t: (key: string) => string; onInspect: (row: StepRow) => void }> = ({
   row, t, onInspect,
 }) => {
@@ -67,7 +64,7 @@ const StepLine: React.FC<{ row: StepRow; t: (key: string) => string; onInspect: 
           </Text>
         )}
         <Text fz="var(--font-size-sm)" c="dimmed" style={{ minWidth: 88, textAlign: 'right' }}>
-          {/* A step that finishes inside a millisecond has no duration worth printing. */}
+          {}
           {row.avgMs > 0
             ? `${row.runs.toLocaleString()} × ${formatDuration(row.avgMs)}`
             : `${row.runs.toLocaleString()} ×`}
@@ -78,7 +75,6 @@ const StepLine: React.FC<{ row: StepRow; t: (key: string) => string; onInspect: 
   );
 };
 
-/** One flow and, expanded, its steps. */
 export const FlowLine: React.FC<{
   row: FlowRow;
   opened: boolean;
@@ -127,7 +123,7 @@ export const FlowLine: React.FC<{
             fw={600}
             c={row.failures > 0 ? OUTCOME_TEXT.timeout : 'dimmed'}
           >
-            {/* Step failures, not failed runs: a loop step can fail on several items of one run. */}
+            {}
             {row.failures > 0
               ? fillTemplate(t('settings.stats.flow.stepFailures'), { count: row.failures.toLocaleString() })
               : t('settings.stats.flow.clean')}

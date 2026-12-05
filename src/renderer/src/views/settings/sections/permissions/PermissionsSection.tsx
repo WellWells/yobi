@@ -13,11 +13,6 @@ interface Props {
   sectionGap: number;
 }
 
-/**
- * Everything the Agent does on this computer without asking first, and the rules nobody can change.
- * Nothing here widens what it may do: grants are made where a command or a change is confirmed (or
- * on the connector itself) and only taken back here.
- */
 export const PermissionsSection: React.FC<Props> = ({ t, showSection, sectionGap }) => {
   const rules = [
     { label: t('settings.agentRules.ask'), hints: [t('settings.agentRules.ask.actions'), t('settings.agentRules.ask.programs')] },

@@ -9,7 +9,6 @@ import { fillTemplate } from '../../../../../shared/fillTemplate';
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
 
-/** Methods the runner sends a body with; GET and DELETE leave it out. */
 export function httpSendsBody(method: string): boolean {
   return method !== 'GET' && method !== 'DELETE';
 }
@@ -24,7 +23,7 @@ export const HttpConfig: React.FC<SkillConfigProps> = ({ step, onChange, t }) =>
 
   return (
     <Stack gap="xs">
-      {/* Method and address are one pair, as in every API tool: five short methods fit beside the URL. */}
+      {}
       <Group gap="xs" wrap="nowrap" align="flex-start">
         <Box w={104} style={{ flexShrink: 0 }}>
           <SelectDropdown

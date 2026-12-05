@@ -10,10 +10,6 @@ interface SelectionMenuItemsProps {
   t: (key: string) => string;
 }
 
-/**
- * The batch actions on the checked conversations. One list, two ways in: the action bar's
- * Export button and a right-click on any row while selecting, so the two never drift apart.
- */
 export const SelectionMenuItems: React.FC<SelectionMenuItemsProps> = ({ onAction, disabled, t }) => (
   <>
     <Menu.Item leftSection={<FileText size={13} />} disabled={disabled} onClick={() => onAction('pdf')}>

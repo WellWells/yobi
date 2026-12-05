@@ -48,7 +48,6 @@ function buildForexEnvelope(r: ForexResult, precision: number): string {
   return envelope(JSON.stringify(json), subVars);
 }
 
-/** The history sub-vars a single quote adds; "" where a figure is missing. */
 function historySubVars(h: HistorySummary): Record<string, string> {
   return {
     startClose: String(h.startClose),
@@ -89,7 +88,6 @@ function nowSec(): number {
   return Math.floor(Date.now() / 1_000);
 }
 
-/** A requested day past every exchange's today names a session that has not happened. */
 function assertDateReached(req: HistoryRequest, dateRaw: string, histories: Array<HistoryData | null>, at: number): void {
   if (!req.date) return;
   const answered = histories.filter((h): h is HistoryData => !!h);
@@ -133,12 +131,10 @@ export async function execForex(config: Record<string, string>, timeoutMs: numbe
         : '; check the currency code';
       return fail(`forex: Yahoo Finance has no ${base}/${target} pair${legs}`);
     }
-    // The daily fallback table has no history; a period answered from it would be invented.
     if (!live || !history) {
       return fail(`forex: history unavailable for ${base}/${target} — Yahoo Finance did not answer, and the daily fallback table has no history`);
     }
     assertDateReached(historyReq, (config.date ?? '').trim(), [history], at);
-    // `precision` is for the amount; a 0.03 rate rounded to it would show no movement at all.
     const summary = summarizeHistory(history, historyReq, {
       decimals: historyDecimals(history.bars, precision), seriesCap: historySeriesCap(1), nowSec: at,
       quote: `${target} per 1 ${base}`, amount: amountRaw === '' ? undefined : amount, amountDecimals: precision,
@@ -270,19 +266,12 @@ function buildStockEnvelope(q: Quote): string {
   return envelope(JSON.stringify(stockJson(q)), stockSubVars(q));
 }
 
-/** Price decimals as Yahoo hints them for the symbol (2 for most equities). */
 function priceDecimals(meta: Record<string, unknown>): number {
   return Math.min(6, Math.max(0, Math.round(parseNumberField(meta.priceHint) ?? 4)));
 }
 
-/**
- * What several symbols with history may spend: the browser providers keep the first 3,500
- * characters of an observation, and a cut array loses its last symbols without a word. Series
- * points go first, since every figure the user asks about is computed outside them.
- */
 export const MULTI_HISTORY_OUTPUT_MAX = 3_300;
 
-/** Stated once, on the first symbol's history, when every later symbol has the same value. */
 const SHARED_HISTORY_KEYS = ['source', 'from', 'to', 'timezone', 'values'] as const;
 
 async function execStockHistory(symbols: string[], req: HistoryRequest, dateRaw: string, timeoutMs: number): Promise<string> {

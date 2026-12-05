@@ -18,7 +18,6 @@ interface Props {
   onEdit: (skill: AgentSkillView, test?: boolean) => void;
 }
 
-/** Product-specific GUI copy stays translated; only the agent reads the English skill instructions. */
 export function bundledSkillName(skill: AgentSkillView, t: Props['t']): string {
   return skill.bundled ? t(`settings.skills.bundled.${skill.bundled.interfaceId}.name`) : skill.name;
 }

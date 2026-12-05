@@ -1,20 +1,11 @@
-/**
- * Microsoft sign-in for mail: the browser round trip (authorization code with PKCE on a loopback
- * port) and the tokens after it. Yobi is a public client, so there is no secret: the PKCE verifier
- * proves the code was asked for by this run. The refresh token is the mailbox's stored secret (its
- * `password` field, encrypted like every password); access tokens live in memory only.
- */
 import { createHash, randomBytes } from 'node:crypto';
 import {
   MICROSOFT_AUTHORIZE_URL, MICROSOFT_CONSUMER_TENANT, MICROSOFT_MAIL_SCOPES, MICROSOFT_TOKEN_URL,
 } from '../../shared/microsoftMail';
 
-/** Long enough to sign in and approve on a phone, short enough that a forgotten tab does not hang. */
 export const MICROSOFT_SIGN_IN_TIMEOUT_MS = 5 * 60_000;
-/** An access token this close to expiry is renewed first: a mail call can take a while to start. */
 export const ACCESS_TOKEN_MARGIN_MS = 2 * 60_000;
 
-/** Why a sign-in or a renewal failed, for callers that word it themselves. */
 export type MicrosoftAuthProblem = 'cancelled' | 'expired' | 'noAddress' | 'failed';
 
 export class MicrosoftAuthError extends Error {
@@ -27,14 +18,12 @@ export class MicrosoftAuthError extends Error {
 export interface MicrosoftTokens {
   accessToken: string;
   refreshToken: string;
-  /** Epoch ms. */
   expiresAt: number;
   idToken?: string;
 }
 
 export interface MicrosoftIdentity {
   address: string;
-  /** Outlook.com / Hotmail / Live, as opposed to a work or school (Microsoft 365) account. */
   personal: boolean;
 }
 
@@ -63,16 +52,11 @@ export function authorizeUrl(args: { clientId: string; redirectUri: string; stat
   url.searchParams.set('state', args.state);
   url.searchParams.set('code_challenge', args.challenge);
   url.searchParams.set('code_challenge_method', 'S256');
-  // Always offer the account chooser: the user may be adding a second mailbox.
   url.searchParams.set('prompt', 'select_account');
   if (args.loginHint) url.searchParams.set('login_hint', args.loginHint);
   return url.toString();
 }
 
-/**
- * The address and kind of account from the id token. It came straight from Microsoft's token
- * endpoint over TLS, so it is read, not verified.
- */
 export function identityFromIdToken(idToken: string | undefined): MicrosoftIdentity | null {
   const payload = idToken?.split('.')[1];
   if (!payload) return null;
@@ -97,7 +81,6 @@ async function tokenRequest(fetch: FetchLike, form: Record<string, string>, now:
   if (!response.ok || typeof body.access_token !== 'string') {
     const code = typeof body.error === 'string' ? body.error : `HTTP ${response.status}`;
     const description = typeof body.error_description === 'string' ? body.error_description.split('\r\n')[0] : '';
-    // The refresh token was revoked, expired or the password changed: only signing in again helps.
     const reason: MicrosoftAuthProblem = code === 'invalid_grant' || code === 'interaction_required' ? 'expired' : 'failed';
     throw new MicrosoftAuthError(`Microsoft sign-in: ${code}${description ? ` — ${description}` : ''}`, reason);
   }
@@ -138,7 +121,6 @@ export interface LoopbackServer {
 
 export interface MicrosoftSignInDeps {
   clientId: string;
-  /** The loopback server; its redirect URI is rewritten to the registered host. */
   startServer: () => Promise<LoopbackServer>;
   openBrowser: (url: string) => Promise<void>;
   fetch: FetchLike;
@@ -146,14 +128,12 @@ export interface MicrosoftSignInDeps {
   now?: () => number;
 }
 
-/** Microsoft registers `http://localhost/...`; the loopback server answers on 127.0.0.1. */
 export function registeredRedirect(serverRedirect: string): string {
   const url = new URL(serverRedirect);
   url.hostname = 'localhost';
   return url.toString();
 }
 
-/** Opens Microsoft's sign-in page and returns the tokens and the mailbox the user picked. */
 export async function signInWithMicrosoft(deps: MicrosoftSignInDeps, loginHint?: string): Promise<{ tokens: MicrosoftTokens; identity: MicrosoftIdentity }> {
   const server = await deps.startServer();
   try {
@@ -161,7 +141,6 @@ export async function signInWithMicrosoft(deps: MicrosoftSignInDeps, loginHint?:
     const { verifier, challenge } = pkcePair();
     const state = base64url(randomBytes(16));
     const waiting = server.waitForCode(state, deps.timeoutMs ?? MICROSOFT_SIGN_IN_TIMEOUT_MS);
-    // If the browser cannot open, `close()` below rejects the wait nobody awaits any more.
     waiting.catch(() => {});
     await deps.openBrowser(authorizeUrl({ clientId: deps.clientId, redirectUri, state, challenge, ...(loginHint ? { loginHint } : {}) }));
     const code = await waiting;
@@ -179,28 +158,16 @@ export interface TokenSourceDeps {
   clientId: () => string;
   fetch: FetchLike;
   now: () => number;
-  /**
-   * Stores a rotated refresh token as the mailbox's secret — only while the mailbox still holds
-   * `previous`. A renewal takes a round trip; meanwhile the user may have signed in again or turned
-   * the mailbox into a password one, and the late answer must not overwrite that.
-   */
   saveRefreshToken: (accountId: string, previous: string, refreshToken: string) => void;
-  /** `previous` no longer works: forget it (same rule) so the card asks to sign in again. */
   forgetRefreshToken: (accountId: string, previous: string) => void;
 }
 
 interface CachedToken {
-  /** The refresh token stored for the account when this access token was current. */
   refreshToken: string;
   accessToken: string;
   expiresAt: number;
 }
 
-/**
- * Access tokens per mailbox, renewed from the stored refresh token when close to expiry. Microsoft
- * rotates refresh tokens, so each renewal stores the new one. Calls that arrive together share one
- * renewal (two renewals racing would each rotate, and one stored token would already be spent).
- */
 export function createMicrosoftTokenSource(deps: TokenSourceDeps) {
   const cache = new Map<string, CachedToken>();
   const inflight = new Map<string, Promise<string>>();
@@ -231,8 +198,6 @@ export function createMicrosoftTokenSource(deps: TokenSourceDeps) {
       }
       const cached = cache.get(account.id);
       if (cached && cached.refreshToken === account.password && cached.expiresAt - ACCESS_TOKEN_MARGIN_MS > deps.now()) return cached.accessToken;
-      // Keyed by the refresh token too: a call made after signing in again must not join the
-      // renewal of the token it replaced.
       const key = `${account.id}\n${account.password}`;
       const running = inflight.get(key);
       if (running) return running;
@@ -240,7 +205,6 @@ export function createMicrosoftTokenSource(deps: TokenSourceDeps) {
       inflight.set(key, next);
       return next;
     },
-    /** The mailbox was removed or signed in again. */
     forget(accountId: string): void {
       cache.delete(accountId);
     },

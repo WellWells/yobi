@@ -12,9 +12,7 @@ const CLOSE_TIMEOUT_MS = 2_000;
 export interface LineWebhookServerDeps {
   getChannelSecret: () => string;
   onEvents: (events: LineTextEvent[]) => void;
-  /** The bot joined or left a group or multi-person chat. */
   onChatEvents?: (events: LineChatEvent[]) => void;
-  /** Taps on postback buttons (Flex cards). */
   onPostbacks?: (events: LinePostbackEvent[]) => void;
   onLog: (message: string) => void;
 }

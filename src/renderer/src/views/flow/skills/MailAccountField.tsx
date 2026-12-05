@@ -10,22 +10,18 @@ import { fillTemplate } from '../../../../../shared/fillTemplate';
 import type { EmailSettingsSnapshot, MailAccountView } from '../../../../../shared/types';
 
 interface Props {
-  /** The step's `account`: an address, or '' for the default (sending) / every mailbox (reading). */
   value: string;
   onChange: (value: string) => void;
-  /** Sending needs SMTP; reading also needs an incoming server. */
   purpose: 'send' | 'read';
   t: (key: string) => string;
 }
 
-// Whole keys, so the i18n check sees them: it only follows `prefix.${name}`, not a computed prefix.
 const COPY = {
   send: { one: 'flow.skill.email_send.account', none: 'flow.skill.email_send.noAccount', label: 'flow.skill.email_send.account.label' },
   read: { one: 'flow.skill.mail_fetch.account', none: 'flow.skill.mail_fetch.noAccount', label: 'flow.skill.mail_fetch.account.label' },
 } as const;
 
 function usable(account: MailAccountView, purpose: Props['purpose']): boolean {
-  // A Microsoft mailbox whose sign-in expired still counts: the step then says "sign in again".
   return (account.hasPassword || account.auth === 'microsoft') && Boolean(account.host) && (purpose === 'send' || Boolean(account.readHost));
 }
 
@@ -33,10 +29,6 @@ function sameAddress(account: MailAccountView, address: string): boolean {
   return account.user.toLowerCase() === address.toLowerCase();
 }
 
-/**
- * What the stored address is to this step: one of the usable mailboxes, a mailbox that exists but
- * can only send (a read step then fails with "send only", not "removed"), or gone from Settings.
- */
 export function mailAccountState(
   accounts: readonly MailAccountView[],
   address: string,
@@ -48,7 +40,6 @@ export function mailAccountState(
   return 'missing';
 }
 
-/** The Microsoft mailboxes this step would use whose sign-in has expired: the run would fail. */
 export function expiredSignIns(
   usableAccounts: readonly MailAccountView[],
   chosen: string,
@@ -61,12 +52,6 @@ export function expiredSignIns(
   return used.filter((account) => account.auth === 'microsoft' && !account.hasPassword);
 }
 
-/**
- * Which of the Mail connector's mailboxes a mail step uses. The accounts are entered in Settings;
- * with one usable mailbox this is a line of text, with several a picker. Read again whenever the
- * view changes (Settings is a dialog inside the window, so closing it fires no window focus) and
- * on window focus, so a mailbox just added shows at once.
- */
 export const MailAccountField: React.FC<Props> = ({ value, onChange, purpose, t }) => {
   const [snapshot, setSnapshot] = useState<EmailSettingsSnapshot | null>(null);
   const openSettingsCategory = useAppStore((s) => s.openSettingsCategory);

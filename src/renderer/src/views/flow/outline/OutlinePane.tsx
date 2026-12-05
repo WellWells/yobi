@@ -6,6 +6,7 @@ import { AppSegmentedControl } from '../../../components/AppSegmentedControl';
 import { useFlowAssistStore, type OutlineTab } from '../../../store/useFlowAssistStore';
 import { useFlowOutlineStore } from '../../../store/useFlowOutlineStore';
 import { useFlowStore } from '../../../store/useFlowStore';
+import { useShortcutAction } from '../../../shortcuts/useShortcutAction';
 import { BACKDROP_OPACITY } from '../../../theme/mantineTheme';
 import { isMac } from '../../../utils/keyLabels';
 import { isComposingKey } from '../../../utils/imeKeys';
@@ -16,28 +17,21 @@ import { triggerFact } from '../flowHomeModel';
 import { RUN_SPOT_LABEL_KEY, runSpot, stepLogsById } from '../flowRunExport';
 import { FlowAssistPanel } from '../assist/FlowAssistPanel';
 import { FlowOutline } from './FlowOutline';
+import { useFindMove } from './findMove';
 import { collectStepIssues } from './stepIssues';
-import { OutlineResizeHandle } from './OutlineResizeHandle';
+import { ResizeHandle } from '../../../components/ResizeHandle';
 
-/** Below this editor width the 560px column and the outline do not both fit: it becomes a drawer. */
 export const OUTLINE_BESIDE_MIN_WIDTH = 880;
 
 interface OutlinePaneProps {
   flow: FlowDefinition;
   t: (key: string) => string;
-  /** The editor is too narrow to have it beside: a drawer over the editor's right edge. */
   narrow: boolean;
   width: number;
   widthLimits: { min: number; max: number };
 }
 
-/**
- * The outline beside the editor's column, or over its right edge as a drawer when the editor is
- * narrow (closed until asked for; picking a step, Escape, the backdrop, another flow and the
- * editor widening close it). What it shows comes from the draft flow and the open flow's last run.
- */
 export const OutlinePane: React.FC<OutlinePaneProps> = ({ flow: draft, t, narrow, width, widthLimits }) => {
-  // A step behind while typing: the outline redraws after the keystroke's card, not before it.
   const flow = useDeferredValue(draft);
   const { open, drawerOpen, setDrawerOpen, prune } = useFlowOutlineStore(useShallow((s) => ({
     open: s.open, drawerOpen: s.drawerOpen, setDrawerOpen: s.setDrawerOpen, prune: s.prune,
@@ -50,7 +44,6 @@ export const OutlinePane: React.FC<OutlinePaneProps> = ({ flow: draft, t, narrow
     prune(flow.id, new Set(stepIdsKey ? stepIdsKey.split('\n') : []));
   }, [flow.id, stepIdsKey, prune]);
 
-  // Ctrl+F in an open flow finds a step: the outline comes out for it if it is not out.
   const focusSearch = useFlowOutlineStore((s) => s.focusSearch);
   const setOpen = useFlowOutlineStore((s) => s.setOpen);
   useEffect(() => {
@@ -58,11 +51,17 @@ export const OutlinePane: React.FC<OutlinePaneProps> = ({ flow: draft, t, narrow
     useFlowAssistStore.getState().setTab('steps');
     if (narrow) setDrawerOpen(true);
     else if (!useFlowOutlineStore.getState().open) setOpen(true);
-    // Only a new request opens it, not the editor crossing the width.
   }, [focusSearch]);
 
-  // A different flow or the editor widening closes the drawer.
   useEffect(() => { setDrawerOpen(false); }, [flow.id, narrow, setDrawerOpen]);
+
+  useEffect(() => { useFlowOutlineStore.getState().keepSearchOf(draft.id); }, [draft.id]);
+  const moveFind = useFindMove(draft.id, t);
+  const findAgain = (delta: 1 | -1): void => {
+    if (moveFind(delta) && narrow) setDrawerOpen(false);
+  };
+  useShortcutAction('flow.findNext', () => findAgain(1), 'flow');
+  useShortcutAction('flow.findPrevious', () => findAgain(-1), 'flow');
   useEffect(() => {
     if (!narrow || !drawerOpen) return undefined;
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -89,7 +88,6 @@ export const OutlinePane: React.FC<OutlinePaneProps> = ({ flow: draft, t, narrow
   }, [byStep, flow.steps, flowRunning, t]);
 
   const { tab, setTab } = useFlowAssistStore(useShallow((s) => ({ tab: s.tab, setTab: s.setTab })));
-  // Only while it is on screen: the checks walk every step and every reference.
   const issues = useMemo(() => (shown && tab === 'steps' ? collectStepIssues(flow, t) : new Map()), [shown, tab, flow, t]);
   const triggerSummary = useMemo(() => [flow.trigger, ...(flow.extraTriggers ?? [])]
     .map((trigger) => triggerFact(trigger, t, isMac)).join(' · '), [flow.trigger, flow.extraTriggers, t]);
@@ -115,6 +113,7 @@ export const OutlinePane: React.FC<OutlinePaneProps> = ({ flow: draft, t, narrow
         ) : (
           <FlowOutline
             flow={flow}
+            flowId={draft.id}
             t={t}
             issues={issues}
             runStates={runStates}
@@ -139,7 +138,7 @@ export const OutlinePane: React.FC<OutlinePaneProps> = ({ flow: draft, t, narrow
           ? { position: 'absolute', top: 0, right: 0, bottom: 0, zIndex: 5, boxShadow: 'var(--mantine-shadow-md)' }
           : { position: 'relative', flexShrink: 0, borderLeft: '1px solid var(--mantine-color-default-border)' }}
       >
-        <OutlineResizeHandle width={width} {...widthLimits} onResize={setWidth} label={t('flow.outline.title')} />
+        <ResizeHandle edge="left" width={width} {...widthLimits} onResize={setWidth} label={t('flow.outline.title')} />
         {outline}
       </Box>
       {narrow && (

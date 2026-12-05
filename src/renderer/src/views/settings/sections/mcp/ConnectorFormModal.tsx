@@ -23,14 +23,12 @@ export const ConnectorFormModal: React.FC<Props> = ({ mcp, t }) => {
   const editing = form?.id ? servers.find((s) => s.id === form.id) : undefined;
   const title = form?.id ? t('settings.mcp.edit') : t('settings.mcp.addCustom');
 
-  // Slugified on save, not per keystroke: rewriting on change would strip a just-typed trailing separator.
   const typed = form?.commandName.trim() ?? '';
   const resolved = typed ? slugifyCommandName(typed) : '';
   const commandHint = resolved && resolved !== typed
     ? `${t('settings.mcp.command.hint')} → /${resolved}`
     : t('settings.mcp.command.hint');
 
-  // Checked against what the form would save, so the warning sits under the field that fixes it.
   const owners = useReservedCommandOwners();
   const commandNotice = useMemo(() => {
     if (!form?.url.trim()) return [];

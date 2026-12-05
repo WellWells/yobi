@@ -1,12 +1,3 @@
-/**
- * In-process MCP server that controls Yobi itself: its default models, flows, conversations,
- * statistics, updates, restarts and the Settings page (`yobiSettings.ts`). Takes everything it touches as parameters; the real ones are in
- * yobiConnection.ts. Who may reach it from a bot is the `manage` grant; every change goes through
- * the action gate and is confirmed (`yobiContract.ts`).
- *
- * The connector is on by default, so it carries no connector notes (they sit in every turn of every
- * run): what the model must know is in each description's first sentence, the part the catalog shows.
- */
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import type { FlowDefinition, OutputFile, TriggerConfig } from '../../shared/types';
 import { ToolError, createToolServer, type ToolServer } from '../mcp/inProcessServer';
@@ -16,19 +7,15 @@ import { YOBI_API_KEY_TOOLS, testApiKeys, type YobiApiKeyDeps } from './yobiApiK
 
 export const YOBI_SERVER_NAME = 'Yobi Control';
 
-/** Where a default model is set: the chat, AI flow building, the link analyses, and each bot platform. */
 export const MODEL_TARGETS = ['chat', 'flow_build', 'maps_analysis', 'article_analysis', 'sticker_emoji', 'telegram', 'line', 'line_pc', 'discord', 'slack'] as const;
 export type ModelTarget = (typeof MODEL_TARGETS)[number];
 
-/** A model the user can pick: a provider's web chat, or one of their API keys or key groups. */
 export interface ModelChoice {
-  /** `gemini`, `byok:<id>`, `byokgroup:<id>`. */
   id: string;
   label: string;
   url: string;
 }
 
-/** Update state as the updater reports it (`updater.ts` `updateState`). */
 export interface YobiUpdateState {
   current: string;
   state: string;
@@ -49,31 +36,21 @@ export interface YobiControlDeps extends YobiApiKeyDeps {
   now: () => Date;
   version: () => string;
   listFlows: () => readonly FlowDefinition[];
-  /** The next `count` runs of a schedule trigger, as ISO strings; none for other triggers. */
   nextRuns: (trigger: TriggerConfig, count: number) => string[];
-  /** A schedule trigger as one English sentence ("Every 10 minutes", "Daily at 09:00"). */
   describeSchedule: (trigger: TriggerConfig) => string;
-  /** Returns the ids whose state changed (a flow missing required settings stays off). */
   setFlowsEnabled: (ids: readonly string[], enabled: boolean) => Promise<string[]>;
   modelChoices: () => ModelChoice[];
-  /** The URL each target uses now; '' = follows the chat model (or the app's, for a bot). */
   modelSettings: () => Partial<Record<ModelTarget, string>>;
   setModel: (target: ModelTarget, url: string) => void;
-  /** Newest first; `id` is the path inside the output folder, `/`-separated. */
   listConversations: () => Promise<YobiConversation[]>;
   trashConversations: (files: readonly YobiConversation[]) => Promise<YobiTrashResult>;
   updateState: () => YobiUpdateState;
   checkForUpdates: () => Promise<void>;
-  /** Installs the downloaded update once nothing is running; false when none is ready. */
   scheduleInstall: () => boolean;
-  /** Restarts Yobi once nothing is running. */
   scheduleRestart: () => void;
   resetStatistics: () => void;
-  /** How many tasks are running or waiting (flows, /agent, prompts). */
   queueSize: () => number;
-  /** The Settings page's rows, built when asked. */
   settingsCatalog: () => Promise<SettingSpec[]>;
-  /** Settings changed here: the Settings page and the chat read them again. */
   settingsChanged: (ids: string[]) => void;
 }
 
@@ -200,7 +177,6 @@ export const YOBI_TOOLS: Tool[] = [
 
 const CONVERSATION_LIMIT = 20;
 const CONVERSATION_LIMIT_MAX = 100;
-/** Runs looked at per schedule for a time-of-day question: a week of an hourly flow. */
 const RUNS_LOOKED_AT = 24 * 7;
 const RUNS_SHOWN = 3;
 const WEEK_MS = 7 * 24 * 60 * 60_000;
@@ -210,7 +186,6 @@ function pad(value: number): string {
   return String(value).padStart(2, '0');
 }
 
-/** Local wall-clock time, the form the user thinks in ("Mon 2026-11-16 07:30"). */
 function localTime(date: Date): string {
   return `${WEEKDAYS[date.getDay()]} ${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
@@ -226,7 +201,6 @@ function minutesOf(value: unknown, field: string): number | null {
   return Math.min(hours * 60 + minutes, 24 * 60);
 }
 
-/** Whether a run falls in [from, to] by time of day; a window past midnight (22:00–02:00) wraps. */
 function inWindow(date: Date, from: number, to: number): boolean {
   const at = date.getHours() * 60 + date.getMinutes();
   return from <= to ? at >= from && at <= to : at >= from || at <= to;
@@ -236,8 +210,6 @@ function triggerList(flow: FlowDefinition): TriggerConfig[] {
   return [flow.trigger, ...(flow.extraTriggers ?? [])].filter((trigger): trigger is TriggerConfig => Boolean(trigger));
 }
 
-// The schedule in words: three upcoming runs of an every-10-minutes flow all fall tonight, and a
-// model reading only those says it never runs in the morning.
 function triggerName(deps: YobiControlDeps, trigger: TriggerConfig): string {
   if (trigger.type === 'bot' && trigger.botCommand) return `bot command /${trigger.botCommand}`;
   if (trigger.type === 'hotkey' && trigger.keys) return `hotkey ${trigger.keys}`;
@@ -294,7 +266,6 @@ function listFlows(deps: YobiControlDeps, args: Record<string, unknown>): unknow
   };
 }
 
-/** The flows the model named, each by id or exact name; an unknown or ambiguous name refuses the call. */
 function namedFlows(deps: YobiControlDeps, raw: unknown): FlowDefinition[] {
   const wanted = (Array.isArray(raw) ? raw : typeof raw === 'string' ? [raw] : [])
     .filter((value): value is string => typeof value === 'string' && value.trim() !== '')
@@ -318,8 +289,6 @@ async function setFlowsEnabled(deps: YobiControlDeps, args: Record<string, unkno
   if (typeof args.enabled !== 'boolean') throw new ToolError('invalid_arguments', 'enabled must be true or false.');
   const enabled = args.enabled;
   const flows = namedFlows(deps, args.flows);
-  // Read before the change: the flow manager updates these same objects, so afterwards every flow
-  // looks "already off" and the answer cannot tell a change from none.
   const wasEnabled = new Map(flows.map((flow) => [flow.id, flow.enabled]));
   const toChange = flows.filter((flow) => flow.enabled !== enabled);
   const changed = new Set(toChange.length > 0 ? await deps.setFlowsEnabled(toChange.map((flow) => flow.id), enabled) : []);
@@ -493,8 +462,6 @@ function overview(deps: YobiControlDeps, conversations: number): unknown {
     flows: { total: flows.length, enabled: flows.filter((flow) => flow.enabled).length },
     conversations,
     tasks_running_or_waiting: deps.queueSize(),
-    // With many connectors the catalog shows this server as one summary line, and models open
-    // with this tool and then guess "yobi_flows" or "yobi_disable_flow".
     tools: YOBI_TOOLS.filter((tool) => tool.name !== 'yobi_overview').map((tool) => tool.name),
   };
 }

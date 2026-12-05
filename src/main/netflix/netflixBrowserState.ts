@@ -1,23 +1,13 @@
 import { normalizeBrowserChoice, type BrowserChoice } from '../externalBrowser/detectBrowsers';
 
-/*
- * What Yobi last confirmed about Netflix in the user's browser (config `netflixBrowser`). The
- * browser is not running between reads, so the sign-in cannot be asked of it for the settings
- * card: this is updated when a sign-in finishes, when a read lands on the sign-in page, and on
- * sign-out or a change of browser. This computer's only: a restored backup keeps the current one.
- */
-
 export interface NetflixProfile {
-  /** Netflix's id of the profile: the `profile-selector+tile-<id>` on its "Who's watching?" screen. */
   id: string;
   name: string;
-  /** The profile asks for a PIN, which Yobi does not enter. */
   locked: boolean;
 }
 
 export interface NetflixBrowserState {
   browser: BrowserChoice;
-  /** The browser the profile folder was signed in with; another one cannot read its sign-in. */
   exe: string;
   profile: NetflixProfile | null;
   signedIn: boolean;
@@ -25,7 +15,6 @@ export interface NetflixBrowserState {
 
 export const DEFAULT_NETFLIX_BROWSER: NetflixBrowserState = { browser: '', exe: '', profile: null, signedIn: false };
 
-/** The browser profile folder the sign-in lives in, under userData. Factory reset deletes it. */
 export const NETFLIX_PROFILE_FOLDER = 'netflix-browser';
 
 function record(value: unknown): Record<string, unknown> {

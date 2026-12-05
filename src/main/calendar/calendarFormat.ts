@@ -1,28 +1,16 @@
-/**
- * The calendar step's windows and output shapes. Kept apart from the ics parser so the flow
- * step and the settings test can format without loading ical.js until a feed is actually read.
- */
-
-/** One event occurrence, in absolute time: what a calendar step hands on. */
 export interface CalendarEvent {
   title: string;
-  /** The event's own URL property; '' when it has none. */
   link: string;
   location: string;
   start: Date;
-  /** Exclusive: an all-day event ends at local midnight after its last day. */
   end: Date;
   allDay: boolean;
-  /** The event's UID; '' when the file gave none. */
   uid?: string;
   description?: string;
-  /** One occurrence of a repeating event (or a moved instance of one). */
   recurring?: boolean;
-  /** A meeting: it lists attendees, so changing it would answer or notify other people. */
   invited?: boolean;
 }
 
-/** The local-time window a step reads: `start` inclusive, `end` exclusive. */
 export interface CalendarWindow {
   start: Date;
   end: Date;
@@ -33,7 +21,6 @@ export const MAX_CALENDAR_DAYS = 31;
 
 const BYTE_ORDER_MARK = String.fromCharCode(0xfe_ff);
 
-/** The ics text is not a calendar (an HTML sign-in page, a 404 body, a truncated download). */
 export class IcsParseError extends Error {
   constructor(detail: string) {
     super(`Not an iCalendar file: ${detail}`);
@@ -49,12 +36,10 @@ export function isIcsText(text: string): boolean {
   return /^\s*BEGIN:VCALENDAR/i.test(stripByteOrderMark(text));
 }
 
-/** Local midnight `offset` days from `day`'s date; built from fields, so DST never shifts it. */
 export function localMidnight(day: Date, offset: number): Date {
   return new Date(day.getFullYear(), day.getMonth(), day.getDate() + offset);
 }
 
-/** "today" (also anything unknown), "tomorrow", or "days" = today plus the next days-1. */
 export function calendarWindow(range: string, days: number, now: Date): CalendarWindow {
   if (range === 'tomorrow') return { start: localMidnight(now, 1), end: localMidnight(now, 2) };
   if (range === 'days') {
@@ -80,13 +65,11 @@ function sameLocalDay(a: Date, b: Date): boolean {
   return localDateLabel(a) === localDateLabel(b);
 }
 
-/** The last day an all-day event covers (its end is the exclusive midnight after it). */
 function lastDayOf(event: CalendarEvent): Date {
   const last = localMidnight(event.end, -1);
   return last < event.start ? event.start : last;
 }
 
-/** What one loop item carries: strings only, local time, `allDay` "1"/"0" like other flags. */
 export interface CalendarEventRecord {
   title: string;
   link: string;
@@ -113,11 +96,6 @@ export interface EventLineLabels {
   untitled: string;
 }
 
-/**
- * One readable line: "09:00–10:00 Title @ Location". A one-day window leaves its own date out
- * and dates only a time on another day (an event spanning midnight); a longer window opens each
- * line with the event's start date.
- */
 export function formatEventLine(event: CalendarEvent, window: CalendarWindow, labels: EventLineLabels): string {
   const oneDay = localMidnight(window.start, 1).getTime() >= window.end.getTime();
   const anchor = oneDay ? window.start : event.start;

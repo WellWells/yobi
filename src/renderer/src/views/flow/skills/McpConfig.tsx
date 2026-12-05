@@ -29,18 +29,12 @@ import {
 import type { McpServerView } from '../../../../../shared/types';
 import type { SkillConfigProps } from './types';
 
-/** Arguments are re-checked (the access of a Notion edit depends on them) once typing pauses. */
 const REFRESH_DELAY_MS = 400;
 
 const ACCESS_ORDER: readonly McpStepAccess[] = ['read', 'write', 'delete'];
 
 type Translate = (key: string) => string;
 
-/**
- * The arguments a newly picked tool starts with: its skeleton when there is nothing to keep (blank
- * or `{}`), else what is there, so a hand-written call is never thrown away; keys the new tool
- * does not take are then listed under the field (`unknownArguments`), not deleted.
- */
 export function argumentsForTool(current: string, tool: Pick<McpFlowTool, 'fields'> | undefined): string {
   return argumentsAreEmpty(current) ? argumentsSkeleton(tool?.fields ?? []) : current;
 }
@@ -56,12 +50,6 @@ function fieldLine(field: McpFlowToolField): string {
   return `${field.name}${field.required ? '*' : ''}${type ? `: ${type}` : ''}`;
 }
 
-/**
- * The `mcp` step: a connector, one of its tools, and the JSON arguments to call it with. The tool
- * list comes from the connector itself, connected here only when that needs no sign-in; a sign-in
- * is left to Settings. Picking a tool stores what it does (`access`), which the import gate and a
- * bot-started run read.
- */
 export const McpConfig: React.FC<SkillConfigProps> = ({ step, onChange, t }) => {
   const currentView = useAppStore((s) => s.currentView);
   const openSettingsCategory = useAppStore((s) => s.openSettingsCategory);
@@ -69,7 +57,6 @@ export const McpConfig: React.FC<SkillConfigProps> = ({ step, onChange, t }) => 
   const [result, setResult] = useState<McpFlowToolsResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [retry, setRetry] = useState(0);
-  // One connect attempt per server picked (and per Retry), not one per keystroke in the arguments.
   const connectTried = useRef('');
 
   const serverRef = step.config.server ?? '';
@@ -100,10 +87,6 @@ export const McpConfig: React.FC<SkillConfigProps> = ({ step, onChange, t }) => 
     };
   }, [currentView, serverId, serverStatus, toolName, argsText, retry]);
 
-  // What the tool does with these arguments is what the step stores, so the import gate and a
-  // bot-started run read the same answer the editor shows. Stored only after the user edited the
-  // step here: expanding a card never changes the flow, and a silent write would count as
-  // confirming a deleting tool. Keyed on the answer: the config read here is the one rendered with it.
   const userEdited = useRef(false);
   const edit = (next: Record<string, string>): void => {
     userEdited.current = true;
@@ -147,9 +130,7 @@ export const McpConfig: React.FC<SkillConfigProps> = ({ step, onChange, t }) => 
   const access = liveAccess ? effectiveMcpAccess(storedAccess, liveAccess) : storedAccess;
   const status = result?.status;
   const serverName = server?.name ?? serverRef;
-  // The tool list came back and no longer has the stored tool: the run would fail on it.
   const toolGone = Boolean(toolName) && status === 'connected' && !loading && !picked;
-  // Deleting now, stored as less: the run refuses (`mcpDeleteUnconfirmed`) until the tool is picked again.
   const unconfirmedDelete = liveAccess === 'delete' && storedAccess !== 'delete';
 
   return (
@@ -159,7 +140,6 @@ export const McpConfig: React.FC<SkillConfigProps> = ({ step, onChange, t }) => 
         placeholder={t('flow.skill.mcp.server.placeholder')}
         options={serverOptions}
         value={server?.id ?? (serverRef || null)}
-        // Another connector's arguments mean nothing to this one's tools.
         onChange={(next) => edit({ ...step.config, server: next, tool: '', access: '', arguments: '' })}
         searchable
         nothingFoundMessage={t('flow.skill.mcp.noServers')}

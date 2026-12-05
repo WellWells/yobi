@@ -23,7 +23,6 @@ function MarkdownViewInner({ content, blocks }: MarkdownViewProps) {
   const deferredBlocks = useDeferredValue(blocks);
   const deferredContent = useDeferredValue(content);
   const isStale = deferredBlocks !== blocks;
-  // The title is drawn above as the page's H1; the body under it leaves that line out.
   const plainContent = useMemo(() => markdownBodyWithoutTitle(deferredContent), [deferredContent]);
   const isSideBySide = layoutMode === 'side-by-side';
   const fullWidth = useReadingStore((state) => state.prefs.fullWidth);

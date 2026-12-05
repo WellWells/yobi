@@ -29,7 +29,6 @@ import type { SearchAsker, SearchOutcome, SerpHit, SourceDoc, TemporalFilter } f
 
 const WEB_CALL_TIMEOUT_MS = 300_000;
 const BYOK_CALL_TIMEOUT_MS = 120_000;
-/** Pages read per sub-question: a web provider's prompt holds fewer. */
 const WEB_SOURCES_PER_QUESTION = 3;
 const BYOK_SOURCES_PER_QUESTION = 4;
 
@@ -42,7 +41,6 @@ export function complete(prompt: string, targetUrl: string, label: string): Prom
   return runWorkerCompletion(prompt, targetUrl, WEB_CALL_TIMEOUT_MS, label);
 }
 
-/** The lead's plan; a plan that could not be read becomes one sub-question, i.e. a standard research. */
 async function planDeep(query: string, targetUrl: string, locale: string, history: string): Promise<DeepPlan> {
   try {
     const plan = parseDeepPlan(await complete(buildDeepPlanPrompt(query, locale, history), targetUrl, 'deep plan'), Boolean(history));
@@ -55,7 +53,6 @@ async function planDeep(query: string, targetUrl: string, locale: string, histor
   return { temporal: heuristic.temporal, subquestions: [{ question: query, queries: heuristic.queries }] };
 }
 
-/** Across the whole research: the next query's place (see `searchWeb`), and how many were refused. */
 interface SearchTally {
   slot: number;
   asked: number;
@@ -92,7 +89,6 @@ async function searchQuestion(
   return hits.length > 0 || temporal === 'none' ? hits : run('none');
 }
 
-/** Each question's pages to read, best first; a page goes to the first question that ranked it. */
 function claimTargets(questions: readonly SubQuestion[], hits: readonly SerpHit[][], perQuestion: number, claimed: Set<string>): SerpHit[][] {
   return questions.map((question, index) => {
     const ranked = rankByQuality(hits[index], [question.question, ...question.queries].join('\n'));
@@ -102,7 +98,6 @@ function claimTargets(questions: readonly SubQuestion[], hits: readonly SerpHit[
   });
 }
 
-/** Gives every page the number it keeps for the whole research, and adds it to the pool. */
 function numberDocs(docs: readonly SourceDoc[], pool: SourceDoc[]): SourceDoc[] {
   return docs.map((doc) => {
     const numbered = { ...doc, id: pool.length + 1 };
@@ -133,7 +128,6 @@ async function readQuestions(
   return read.map((docs) => numberDocs(docs, pool));
 }
 
-/** One researcher's report: its pages packed to the prompt, under their research-wide numbers. */
 async function findingFor(question: SubQuestion, docs: readonly SourceDoc[], targetUrl: string, locale: string): Promise<Finding> {
   if (docs.length === 0) return { question: question.question, text: '' };
   const idByUrl = new Map(docs.map((doc) => [doc.url, doc.id]));
@@ -156,7 +150,6 @@ async function findingsFor(
   locale: string,
   onEach: () => void,
 ): Promise<Finding[]> {
-  // BYOK researchers run side by side, one per free key; a web provider has one window, so one at a time.
   const lane = new Semaphore(mapConcurrency(targetUrl));
   return Promise.all(questions.map((question, index) => lane.runExclusive(async () => {
     const finding = await findingFor(question, docs[index], targetUrl, locale);
@@ -165,7 +158,6 @@ async function findingsFor(
   })));
 }
 
-/** Whether a gap check can change anything: a question came back empty or said what is missing. */
 export function needsReview(findings: readonly Finding[]): boolean {
   return findings.some((finding) => !finding.text || finding.text.includes(MISSING_MARKER));
 }
@@ -179,7 +171,6 @@ async function reviewFindings(question: string, findings: readonly Finding[], us
   }
 }
 
-/** Each finding cut to its share of what the report prompt can hold now. */
 function reportPrompt(question: string, findings: readonly Finding[], pool: readonly SourceDoc[], targetUrl: string, locale: string, history: string, language: string): string {
   const budget = reserveForHistory(synthesisBudget(targetUrl), history).charsPlusBreaks;
   const share = budget === UNBOUNDED ? UNBOUNDED : Math.floor(budget / Math.max(1, findings.length));
@@ -189,13 +180,6 @@ function reportPrompt(question: string, findings: readonly Finding[], pool: read
   return buildDeepReportPrompt(question, fitted, pool, locale, history, new Date(), language);
 }
 
-/**
- * Deep research: the lead plans sub-questions; each is searched, read and reported on by a researcher
- * with research-wide source numbers; the lead checks the findings for gaps and researches at most
- * `MAX_FOLLOWUPS` of them once; the report is written from the findings, which already carry their
- * citations. On a web provider every model call is serial, so this is ~6-9 calls; on BYOK the
- * researchers run in parallel.
- */
 export async function runDeepResearch(
   query: string,
   targetUrl: string,
@@ -214,7 +198,6 @@ export async function runDeepResearch(
   onProgress?.({ stage: 'planning', queries: questions.map((q) => q.question) });
 
   const tally: SearchTally = { slot: 0, asked: 0, refused: 0, queries: [] };
-  // One question after another: the engines see a research's queries trickle, not burst.
   const hits: SerpHit[][] = [];
   for (const sub of questions) hits.push(await searchQuestion(sub, plan.temporal, locale, tally, onProgress));
   const found = hits.reduce((sum, list) => sum + list.length, 0);

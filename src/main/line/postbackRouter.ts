@@ -1,25 +1,13 @@
-/**
- * Taps on LINE postback buttons. A button's data is `<prefix>:<payload>`; each feature registers
- * its own prefix and gets the payload of its buttons, so a new kind of card adds a handler instead
- * of growing a switch. The data comes back from the tapping client as it likes — a handler checks
- * who tapped and what the payload names every time, and anything unrecognised is only logged.
- *
- * A postback carries a reply token: answering through it is free, a push costs the owner's monthly
- * LINE quota, so handlers answer with `replyByToken` and never fall back to a push.
- */
 import type { messagingApi } from '@line/bot-sdk';
 import type { LineClient } from './client';
 import type { LinePostbackEvent } from './events';
 
-/** LINE's limit on a postback action's `data`. */
 export const LINE_POSTBACK_DATA_MAX = 300;
 
 const PREFIX_PATTERN = /^[a-z][a-z0-9]{0,7}$/;
 
-/** Handles one tap; `payload` is the data after `<prefix>:`. */
 export type LinePostbackHandler = (event: LinePostbackEvent, payload: string) => Promise<void>;
 
-/** A button's data for this prefix; throws for anything LINE would refuse, so no dead button is sent. */
 export function linePostbackData(prefix: string, payload: string): string {
   if (!PREFIX_PATTERN.test(prefix)) throw new Error(`Invalid LINE postback prefix: ${prefix}`);
   const data = `${prefix}:${payload}`;
@@ -29,7 +17,6 @@ export function linePostbackData(prefix: string, payload: string): string {
 
 export interface LinePostbackRouterDeps {
   onLog: (message: string) => void;
-  /** Blocked by the owner: their taps are ignored like their messages. */
   isBlocked?: (userId: string) => boolean;
 }
 
@@ -73,10 +60,6 @@ export class LinePostbackRouter {
   }
 }
 
-/**
- * Answers an event through its reply token: a text or a Flex message. Without a token, or when
- * LINE refuses the reply (an expired token), it logs and returns false — it does not push.
- */
 export async function replyByToken(
   client: LineClient | null,
   replyToken: string | undefined,

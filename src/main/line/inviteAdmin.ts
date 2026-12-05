@@ -1,10 +1,3 @@
-/**
- * `/invite` in a manager's (the owner's or an admin's) private chat on LINE: a pairing code from the same store as the
- * settings page (which lists it), as the `line.me/R/oaMessage` link that opens the bot's chat with
- * `/pair <code>` typed in, with when it stops working and a "Revoke" button — plus the other codes
- * still valid, each with its own. One reply (free): the link as plain text, so it can be copied
- * and forwarded, then the card. When the code is used, the issuer gets the new account's card.
- */
 import type { messagingApi } from '@line/bot-sdk';
 import { t } from '../i18n';
 import { PAIRING_CODE_TTL_MS } from '../pairingCodes';
@@ -18,7 +11,6 @@ import { isLineManager } from './manager';
 import type { LineManagerCheck } from './manager';
 import { linePostbackData, replyByToken } from './postbackRouter';
 
-/** Prefix of an invite button's postback data. */
 export const LINE_INVITE_PREFIX = 'iv';
 
 export function lineInviteRevokeData(code: string): string {
@@ -30,20 +22,14 @@ export interface LineInviteDeps extends LineManagerCheck {
   issuers: InviteIssuers<string>;
   getClient: () => LineClient | null;
   getStrings: () => Record<string, string>;
-  /** The bot's basic ID (`@xxx`) for the link; '' = unknown, the card says what to type instead. */
   getBasicId: () => Promise<string>;
 }
 
 export interface LineInviteAdmin {
   handleCommand: (event: LineTextEvent) => Promise<void>;
-  /** A tap on "Revoke"; `payload` is the data after `iv:`. */
   handlePostback: (event: LinePostbackEvent, payload: string) => Promise<void>;
 }
 
-/**
- * The codes card: `fresh` (the code just made) first with its expiry, then the others still
- * valid; every code gets a "Revoke" button. Null when there is nothing to show.
- */
 export function lineInviteCardMessage(
   fresh: PendingInvite | null,
   codes: readonly PendingInvite[],
@@ -73,7 +59,6 @@ export function lineInviteCardMessage(
   return flexBubble(lines, buttons, lines.map((line) => line.text).join('\n'));
 }
 
-/** The text with the link (or what to type without one): sent as plain text so it can be forwarded. */
 export function lineInviteLinkText(code: string, basicId: string, strings: Record<string, string>): string {
   const link = buildLinePairingLink(basicId, code);
   return link

@@ -4,14 +4,6 @@ import { ChevronDown, ChevronRight, RotateCcw } from 'lucide-react';
 import { useI18nStore } from '../store/i18nStore';
 import { AppButton } from './AppButton';
 
-/**
- * Error boundary for the lazily loaded views, so a render crash or a chunk that fails to load
- * (a stale asset after an update) shows a recovery panel instead of a blank pane.
- *
- * Retry reloads the window rather than re-rendering: `React.lazy` caches the rejected promise,
- * so re-rendering the same lazy component would fail again without re-fetching the chunk.
- */
-
 interface ViewBoundaryProps {
   children: React.ReactNode;
 }
@@ -71,7 +63,6 @@ export class ViewBoundary extends React.Component<ViewBoundaryProps, ViewBoundar
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo): void {
-    // The renderer cannot write to the log file (`onLog` is main → renderer only), so log to the console.
     console.error('[ViewBoundary]', error, info.componentStack);
   }
 

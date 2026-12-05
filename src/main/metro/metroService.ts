@@ -1,8 +1,3 @@
-/**
- * What the three metro tools answer. "Now" is decided here (Taipei time when the question gives
- * none) and echoed as `query_time`; station names are resolved here, so a typo or an unknown
- * place comes back as the closest names for the model to ask about, never as a guess.
- */
 import { ToolResultWithPictures } from '../mcp/inProcessServer';
 import { clockMinutes, dateArg, daysBetween, formatQueryTime, isIsoDate, taipeiClock, timeArg } from '../rail/railTime';
 import type { FetchFn } from '../rail/railHttp';
@@ -27,9 +22,7 @@ export interface MetroCatalog {
   sources: Readonly<Record<MetroNetwork, NetworkSource>>;
   statusSources: readonly StatusSource[];
   transfers: readonly TransferLink[];
-  /** Each operator's recent announcements (typhoon schedules, works), newest first. */
   notices?: (operator: MetroOperator, deps: MetroDeps) => Promise<MetroNotice[]>;
-  /** The start of one notice's text; read only when one operator is asked about. */
   noticeExcerpt?: (notice: MetroNotice, deps: MetroDeps) => Promise<string>;
 }
 
@@ -38,10 +31,6 @@ export interface MetroServiceDeps {
   memo: MetroMemo;
   now: () => Date;
   catalog: MetroCatalog;
-  /**
-   * Turns a downloaded map into the picture file the answer carries (Electron decodes and shrinks
-   * it). Absent — or failing — the answer still gives the official links.
-   */
   mapPicture?: (map: FoundMap) => Promise<string>;
 }
 
@@ -58,7 +47,6 @@ export interface MetroStationArgs {
   time?: string;
 }
 
-/** The systems a status question names, by the words the tool takes. */
 const STATUS_SYSTEMS: Readonly<Record<string, readonly MetroOperator[]>> = {
   all: ['trtc', 'tymc', 'ntmetro', 'tmrt', 'krtc'],
   taipei: ['trtc'],
@@ -68,7 +56,6 @@ const STATUS_SYSTEMS: Readonly<Record<string, readonly MetroOperator[]>> = {
   kaohsiung: ['krtc'],
 };
 export const STATUS_SYSTEM_NAMES = Object.keys(STATUS_SYSTEMS);
-/** Ticket rules are one operator's at a time: all five at once would pass a browser provider's limit. */
 export const TICKET_SYSTEM_NAMES = STATUS_SYSTEM_NAMES.filter((name) => name !== 'all');
 
 const OPERATOR_NAMES: Readonly<Record<MetroOperator, string>> = {
@@ -87,17 +74,12 @@ const STATUS_PAGES: Readonly<Record<MetroOperator, string>> = {
   krtc: 'https://www.krtc.com.tw/',
 };
 
-/** How far ahead a date may be: the operators publish timetables weeks, not months, ahead. */
 const MAX_DAYS_AHEAD = 60;
 const MAP_PICTURE_TTL_MS = 24 * 60 * 60_000;
-/** Recent notices shown per operator: the newest few of the last three days. */
 const NOTICES_PER_OPERATOR = 3;
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 
-/**
- * "2026-10-24 (Sat) 07:00": the weekday is given, not left to the model.
- */
 function askedFor(date: string, time?: string): string {
   const weekday = WEEKDAYS[new Date(`${date}T00:00:00Z`).getUTCDay()];
   return `${date} (${weekday})${time ? ` ${time}` : ''}`;
@@ -131,9 +113,6 @@ export function createMetroService(deps: MetroServiceDeps) {
   function resolve(text: string): { stations: MetroStation[]; correctedTo?: string } {
     const result = resolveMetroStation(index, String(text ?? ''), networkName);
     if (isResolvedStations(result) && !result.correctedTo) return result;
-    // A line not open yet (八德, 桃園綠線G07, LB13, 新竹捷運) is its official status, never the
-    // nearest-looking running station (G07 alone is Taipei's 公館) and never a guessed fare.
-    // A city's own railway station (台南車站, 台南火車站) is that place for the table.
     const asked = String(text ?? '').trim();
     const place = asked.replace(/(?:火車站|車站)$/u, '');
     const named = findFutureLines(asked);
@@ -180,8 +159,6 @@ export function createMetroService(deps: MetroServiceDeps) {
       transfers: catalog.transfers,
       stationByCode: (network, code) => byCode.get(`${network}:${code}`),
     });
-    // 台北車站 is one place on two systems (a transfer station: both boards are the answer);
-    // 市政府 is two places in two cities (ask which one, unless the user said).
     const regions = new Set(found.stations.map((s) => NETWORK_INFO[s.network].region));
     const systems = new Set(found.stations.map((s) => s.network)).size;
     const sameName = regions.size > 1
@@ -227,19 +204,14 @@ export function createMetroService(deps: MetroServiceDeps) {
     const operators = STATUS_SYSTEMS[key];
     if (!operators) throw new Error(`system must be one of ${STATUS_SYSTEM_NAMES.join(', ')}, got "${args.system}"`);
     const sources = catalog.statusSources.filter((source) => operators.includes(source.operator));
-    // The banner says how service is now; a change announced for tomorrow (a typhoon) is only in
-    // the notices.
     const noticesOf = catalog.notices;
     const [settled, noticed] = await Promise.all([
       Promise.allSettled(sources.map((source) => source.status(sourceDeps(signal)))),
       noticesOf ? Promise.allSettled(operators.map((op) => noticesOf(op, sourceDeps(signal)))) : Promise.resolve([]),
     ]);
     const today = taipeiClock(deps.now()).date;
-    // All five operators' notices with their links would pass a browser provider's ~3,500 characters.
     const perOperator = operators.length > 1 ? NOTICES_PER_OPERATOR - 1 : NOTICES_PER_OPERATOR;
     const notices = noticed.flatMap((result) => (result.status === 'fulfilled' ? recentNotices(result.value, today).slice(0, perOperator) : []));
-    // Only for one operator: five operators' excerpts would not fit that budget either. A notice
-    // whose page cannot be read keeps its title and link.
     const excerptOf = catalog.noticeExcerpt;
     const excerpts = operators.length === 1 && excerptOf
       ? await Promise.allSettled(notices.map((notice) => excerptOf(notice, sourceDeps(signal))))
@@ -253,7 +225,6 @@ export function createMetroService(deps: MetroServiceDeps) {
     if (lines.length === 0 && unavailable.length > 0) throw new Error(`No operator's status page answered: ${unavailable.join('; ')}`);
     return {
       query_time: formatQueryTime(deps.now()),
-      // Two operators report 環狀線, and KRTC's lines are just 捷運 and 輕軌: the operator goes with each.
       lines: lines.map((line) => ({ operator: OPERATOR_NAMES[line.operator], line: line.line, normal: line.normal, says: line.text })),
       ...(notices.length > 0
         ? {
@@ -272,7 +243,6 @@ export function createMetroService(deps: MetroServiceDeps) {
     };
   }
 
-  /** One operator's ticket rules: who pays what, passes, and the official pages they came from. */
   function tickets(args: { system: string }): Record<string, unknown> {
     const key = String(args.system ?? '').trim().toLowerCase();
     const operators = STATUS_SYSTEMS[key];

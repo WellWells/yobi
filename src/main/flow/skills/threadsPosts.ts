@@ -4,18 +4,9 @@ import { ownMedia, queryData, readPrefetchedQueries as readPrefetchedPageQueries
 import { audienceFromFlag, combineAudience, type PostAudience } from './postAudience';
 import type { XMedia, XPost, XThread } from './xPosts';
 
-/**
- * Reading a Threads post page. Signed out, the page a browser navigates to carries the post and
- * its first direct replies as Relay query results in `<script type="application/json" data-sjs>`
- * blocks; a signed-in page may name its queries otherwise, so the post is also found by its
- * shortcode. The JSON is parsed, never run.
- */
-
-/** The post page's queries by name prefix: the post itself, and the replies under it. */
 const TARGET_QUERY = 'adp_BarcelonaPostPageTargetQuery';
 const REPLIES_QUERY = 'adp_BarcelonaPostPageDownwardQuery';
 
-/** Every prefetched query result on the page, `data` by query name; only these blocks hold posts. */
 export function readPrefetchedQueries(html: string): Map<string, Json> {
   return readPrefetchedPageQueries(html, '"adp_Barcelona');
 }
@@ -24,10 +15,6 @@ function appInfo(media: Json): Json | undefined {
   return obj(media.text_post_app_info);
 }
 
-/**
- * Everything the post shows as its own: its media, then a reel or post it links inline (a text
- * post with a video under it is one of those).
- */
 function postMedia(media: Json): XMedia[] {
   const linked = obj(appInfo(media)?.linked_inline_media);
   return [...ownMedia(media), ...(linked ? ownMedia(linked) : [])];
@@ -39,11 +26,6 @@ function captionOf(media: Json): string {
   return arr(obj(appInfo(media)?.text_fragments)?.fragments).map((f) => str(obj(f)?.plaintext)).join('');
 }
 
-/**
- * The quoted, reposted or attached post, whose media stands in when the post has none. An
- * attached one (`quoted_attachment_post`: a text post carrying another post's video, seen on a
- * signed-in page) is the third shape.
- */
 function quotedPost(media: Json): Json | null {
   const share = obj(appInfo(media)?.share_info);
   return obj(share?.quoted_post) ?? obj(share?.reposted_post) ?? obj(share?.quoted_attachment_post) ?? null;
@@ -57,17 +39,11 @@ function quoteBlock(quoted: Json | null): string {
   return `${author ? `@${author}: ` : ''}${text}`.split('\n').map((line) => `> ${line}`).join('\n');
 }
 
-/** A shared link the text does not already hold: an inline reel's page, an article's card. */
 function linkCard(media: Json): string {
   const url = str(obj(appInfo(media)?.link_preview_attachment)?.url);
   return /^https?:\/\//i.test(url) ? url : '';
 }
 
-/**
- * Who Threads shows a post to, by its author: a private profile's posts only its approved
- * followers see (`text_post_app_is_private`, Threads' own flag, apart from the Instagram account's).
- * No flag: unknown. Never read from a visitor being turned away, which is about the viewer.
- */
 function authorAudience(media: Json): PostAudience {
   const isPrivate = obj(media.user)?.text_post_app_is_private;
   return audienceFromFlag(typeof isPrivate === 'boolean' ? !isPrivate : undefined);
@@ -96,12 +72,10 @@ export function readThreadsPost(value: unknown): XPost | null {
     isRepost: false,
     media: items,
     quoteMedia: quoted ? postMedia(quoted) : [],
-    // A quoted post goes out with it (its text, its media): both must be public.
     audience: combineAudience(quoted ? [authorAudience(media), authorAudience(quoted)] : [authorAudience(media)]),
   };
 }
 
-/** The direct replies in the page's order; each reply's thread may continue below it. */
 function readReplies(data: Json | undefined, focalCode: string): XPost[] {
   const edges = arr(obj(appInfo(obj(data?.media) ?? {})?.direct_replies)?.edges);
   const out: XPost[] = [];
@@ -114,19 +88,12 @@ function readReplies(data: Json | undefined, focalCode: string): XPost[] {
   return out;
 }
 
-/** How deep the shortcode search looks: a page's data blocks nest a post a dozen or more levels down. */
 const FIND_DEPTH = 40;
 
-/** How much of the post a copy carries: the page may name it more than once, some copies bare. */
 function filled(post: XPost): number {
   return (post.media.length > 0 ? 2 : 0) + (post.text ? 1 : 0);
 }
 
-/**
- * The post a shortcode names, wherever the page's `data-sjs` data holds it: a node with that `code`
- * and an author, the copy carrying the most of it. For a page that does not name its queries as a
- * visitor's does (signed in).
- */
 function findPostByCode(html: string, code: string): XPost | null {
   const stack: Array<[unknown, number]> = [...scriptJson(html, { sjsOnly: true, marker: `"${code}"` })].map((block) => [block, 0]);
   let best: XPost | null = null;
@@ -141,7 +108,6 @@ function findPostByCode(html: string, code: string): XPost | null {
   return best;
 }
 
-/** The page's direct replies: the visitor page's replies query, else whatever post node carries them. */
 function repliesData(html: string, queries: Map<string, Json>): Json | undefined {
   const named = queryData(queries, REPLIES_QUERY);
   if (named) return named;
@@ -150,11 +116,6 @@ function repliesData(html: string, queries: Map<string, Json>): Json | undefined
   return media ? { media } : undefined;
 }
 
-/**
- * The post and the replies the page carries; null when the page held no post. `code`, the post's
- * shortcode, finds it where the visitor page's query names do not (a signed-in page); replies
- * missing from the page leave the post alone, never a failed read.
- */
 export function readThreadsThread(html: string, code = ''): XThread | null {
   const queries = readPrefetchedQueries(html);
   const named = readThreadsPost(queryData(queries, TARGET_QUERY)?.media);
@@ -164,21 +125,14 @@ export function readThreadsThread(html: string, code = ''): XThread | null {
   return { focal, replies: readReplies(replies, focal.id) };
 }
 
-/** The route of the page Threads answers with, at a post's own address, for a post it holds back. */
 const RESTRICTED_ROUTE = 'BarcelonaGeoBlockRoute';
 
-/** That page's route in its `data-sjs` data; undefined on any other page. */
 function restrictedRoute(html: string): Json | undefined {
   const blocks = [...scriptJson(html, { sjsOnly: true, marker: RESTRICTED_ROUTE })];
   const route = findJson(blocks, (node) => typeof node.canonicalRouteName === 'string');
   return str(route?.canonicalRouteName).endsWith(`.${RESTRICTED_ROUTE}`) ? route : undefined;
 }
 
-/**
- * Who that page was served to, by the `actorID` on its route: "0" is a visitor — sent with the
- * sign-in's cookies, Threads no longer counts them as signed in — anything else an account. null
- * when the page is not that one.
- */
 export function threadsRestrictedViewer(html: string): 'visitor' | 'account' | null {
   const route = restrictedRoute(html);
   if (!route) return null;

@@ -10,7 +10,6 @@ interface Props {
   t: (key: string) => string;
 }
 
-/** One row per tool, by the name a person reads; the instructions a server writes for the model stay out. */
 export const ConnectorToolsModal: React.FC<Props> = ({ server, onClose, t }) => {
   const tools = server?.tools ?? [];
   return (

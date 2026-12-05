@@ -29,6 +29,8 @@ import {
 } from '../../../shared/botRecipients';
 import type { RecipientDirectory } from '../../../shared/botRecipients';
 import { parseAttachmentList, resolveSafeLocalAttachment } from '../../attachmentGuard';
+import { unnamedForOthers } from './lineChatNames';
+import { writtenLineAccount } from './lineStepAccount';
 import { ensureHttpScheme, fetchAndParse } from '../../urlParser';
 import { isFetchableWebUrl } from '../../../shared/webUrl';
 import { parseWebUrlList } from './urlList';
@@ -47,6 +49,8 @@ import { telegramSendLimitBytes } from '../../telegram/largeUpload';
 import { LINE_ACTION_TEXT_MAX, LINE_CAROUSEL_MAX, type LineCarouselItem } from '../../line/pickCarousel';
 import { isLineSendableImage, isLineSendableVideo, lineMenuFits, type LineMenuButton } from '../../line/flowMenu';
 import { lineTextAbove } from '../../line/format';
+import { appLinePcInUse, flowLineAccount, isPcAccount, resolveAppLineAccount } from '../../line/flowLineAccount';
+import { lineSelfChatKey } from '../../lineSelf/accountKeys';
 import { isBuiltinFlowId } from '../../../shared/builtinFlows';
 import { closePage, closeRunPages, openPage, runPageScript } from './browserPages';
 import { inferTelegramSendAs } from '../interpolation';
@@ -59,14 +63,6 @@ import { consoleFallbackEncoding, decodeShellOutput } from './shellOutput';
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
 
-/**
- * `cwd` is honored but deliberately not a declared spec field: `/agent` sets it after validation
- * (which drops undeclared keys), so the model cannot pick its own working directory. A blank cwd
- * keeps the process cwd.
- *
- * `signal` aborts the direct child only. A command that detaches (`start /b`, `Start-Process`,
- * `schtasks`) outlives both this and the timeout — do not present either as containment.
- */
 export async function execShell(
   config: Record<string, string>,
   timeoutMs: number,
@@ -89,7 +85,6 @@ export async function execShell(
     }
   }
   const cwd = (config.cwd ?? '').trim();
-  // Set by `/agent` after validation, like `cwd`: an installed skill's folder for its scripts.
   const skillDir = (config.skillDir ?? '').trim();
   const fallback = await consoleFallbackEncoding();
   try {
@@ -107,16 +102,8 @@ export async function execShell(
   }
 }
 
-/** The most of a failed command's error output the step's failure shows; the log keeps it all. */
 const SHELL_ERROR_DETAIL_MAX = 1_000;
 
-/**
- * Node builds the `Command failed` message from stderr decoded as UTF-8; rebuild it from the
- * console-decoded bytes and keep the rest of the error. The English message (the log, `/agent`'s
- * observation, `flowErrorReason`) stays `Command failed: <command>\n<stderr>`; the person reading
- * the card gets the exit code and the error output in their language, or the step timeout's own
- * sentence when the command was stopped at the time limit.
- */
 function readableShellError(err: unknown, command: string, fallback: string | null, timeoutMs: number): unknown {
   if (!(err instanceof Error)) return err;
   const stderr = (err as { stderr?: unknown }).stderr;
@@ -142,7 +129,6 @@ function readableShellError(err: unknown, command: string, fallback: string | nu
 }
 
 export interface TrustedCallsOptions {
-  /** The command as the model wrote it: a failure names it, as a shell's failure does. */
   command: string;
   cwd: string;
   skillDir?: string;
@@ -150,11 +136,6 @@ export interface TrustedCallsOptions {
   signal?: AbortSignal;
 }
 
-/**
- * A trusted command (`/agent`'s shellTrust): each `&&` part started as its own program with its
- * parsed words, never through a shell, stopping at the first that fails — what `a && b` does.
- * The timeout covers all the parts together, as it covers the one shell otherwise.
- */
 export async function execTrustedCalls(
   calls: readonly { file: string; args: readonly string[] }[],
   options: TrustedCallsOptions,
@@ -189,7 +170,6 @@ async function fetchPage(url: string): Promise<{ text: string; image: string }> 
   return { text: cleanedText, image };
 }
 
-/** A row that is not a web address: the user can fix it, so it is said in their language. */
 function nonWebUrlError(url: string): FlowUserError {
   return new FlowUserError('flow.error.httpUrlOnly', { url }, 'browser: only http:// and https:// pages can be fetched.');
 }
@@ -200,7 +180,6 @@ export async function execBrowser(
 ): Promise<string> {
   const url = config.url ?? '';
   const requireAll = config.requireAll === 'true';
-  // Only the editor's own rows keep their positions; a list from a variable or a model is filtered.
   const urlArray = parseWebUrlList(url, config.__urlRows === 'true');
   if (requireAll && (!url.trim() || urlArray?.length === 0)) {
     throw new FlowUserError('flow.error.browserNoUrls', {}, 'browser: at least one page URL is required');
@@ -217,7 +196,6 @@ export async function execBrowser(
   );
   onOutput?.(pageFields);
 
-  // A lone URL is logged whole: the log panel shortens it on screen and opens it on click.
   const isLoneUrl = !urlArray && !/\s/.test(url.trim());
   const urlPreview = isLoneUrl || url.length <= 120 ? url : `${url.slice(0, 120)}…`;
   sendLog(`🌐 [Flow] Browser step URL: ${urlPreview}`);
@@ -233,7 +211,6 @@ export async function execBrowser(
       sendLog(`🌐 [${i + 1}/${urlArray.length}] Fetching: ${batchUrl}`);
       try {
         if (!batchUrl.trim()) {
-          // A row whose variable came out empty: said as such, not as a page that failed to load.
           const blank = new FlowUserError('flow.error.browserBlankUrl', { number: String(i + 1) }, `browser: URL ${i + 1} is empty`);
           blankRow ??= blank;
           throw blank;
@@ -257,8 +234,6 @@ export async function execBrowser(
       const reason = firstError instanceof Error ? firstError.message : String(firstError);
       throw new FlowUserError('flow.error.browserIncomplete', { failed, total }, `browser: ${failed} of ${total} required pages could not be read — ${reason}`);
     }
-    // Every page failing must throw: the executor's fail-soft (`.isFailed`, soft-failure count,
-    // failure notice) only sees a throw, and '' reads downstream as "nothing new".
     if (parts.length === 0) {
       if (urlArray.length === 1) throw firstError;
       const msg = firstError instanceof Error ? firstError.message : String(firstError);
@@ -323,7 +298,6 @@ export function execBrowserClose(config: Record<string, string>): string {
   return '';
 }
 
-/** Why the web page would refuse this file (its measured size and format limits), as an English log clause. */
 async function pageRefusalOf(providerUrl: string, filePath: string): Promise<string | null> {
   const { size } = await fs.stat(filePath);
   const refusal = attachmentRefusalFor(providerFromUrl(providerUrl), filePath, size);
@@ -384,11 +358,6 @@ async function resolveLlmAttachments(
   return resolved;
 }
 
-/**
- * A built-in analysis's step (`answerCache`, a built-in field only): the answer the same model
- * already gave to this exact prompt and these pictures is handed back without asking again. A step
- * that exports or keeps flow memory does more than answer, so it always runs.
- */
 async function execLlmOnce(
   config: Record<string, string>,
   deps: FlowExecutorDeps,
@@ -413,10 +382,6 @@ async function execLlmOnce(
   return answer;
 }
 
-/**
- * `timeoutMs` bounds the whole step (a caller's run budget may shorten it); the provider stops on
- * its own after the response timeout passes with no new word, as it does in chat.
- */
 export async function execLlm(
   config: Record<string, string>,
   deps: FlowExecutorDeps,
@@ -427,12 +392,9 @@ export async function execLlm(
   const prompt = config.prompt ?? '';
   const files: Record<CaptureFormat, string> = { png: '', webp: '', pdf: '' };
   deps.onStepOutput?.({ text: '', file: '', ...files });
-  // After interpolation: a prompt made only of variables that are empty this run is nothing to send.
   if (!prompt.trim()) {
     throw new FlowUserError('flow.error.requiredLlmPrompt', {}, 'The AI step prompt is empty, so nothing was sent');
   }
-  // A built-in analysis says it is at work while its model writes; an answer handed back from the
-  // cache never gets here.
   if (config.progress === 'analyzing') deps.onStepProgress?.(phaseProgress('analyzing'));
   const idleMs = Math.min(llmIdleTimeoutMs(deps), timeoutMs);
   const providerUrl = config.provider || deps.getTargetUrl();
@@ -442,7 +404,6 @@ export async function execLlm(
   const flowId = (config.__flowId ?? '').trim();
   let effectivePrompt = withCaptionBudget(prompt, Number(config[CAPTION_BUDGET_KEY] ?? 0));
   if (config.useUserMemory === 'true') {
-    // Ahead of the prompt (flow memory, when on, follows it). Read-only: nothing a flow's model says is remembered.
     const { entries } = await resolveMemory({ surface: 'flow', flowOptIn: true });
     const block = renderFlowMemoryBlock(entries);
     if (block) effectivePrompt = `${block}\n\n${effectivePrompt}`;
@@ -461,19 +422,14 @@ export async function execLlm(
 
   let promptForModel = effectivePrompt;
 
-  // Pictures the step may send but does not need (a post analysis's photos): fetched for this
-  // step alone, and deleted once the model has answered or the step failed.
   const optionalImages = await fetchOptionalImages(config.imageUrls ?? '', signal);
   let response: string;
   try {
     const optionalFiles = new Set(optionalImages?.files ?? []);
     const attachments = await resolveLlmAttachments(withOptionalFiles(config, optionalImages?.files ?? []), providerUrl);
-    // What the step sends when the provider will not take the optional pictures.
     const requiredAttachments = attachments.filter((file) => !optionalFiles.has(file));
     const sendsOptional = requiredAttachments.length < attachments.length;
 
-    // The wait for the model and the request lend the run's queue slot (`yieldRunSlot`); the step
-    // timeout stays inside, so taking the slot back afterwards never times out an answered step.
     if (isByokTarget) {
       const byokAbort = new AbortController();
       const images = await byokImagesFor(attachments, requiredAttachments, sendsOptional, () => getProviderLabel(providerUrl));
@@ -489,9 +445,6 @@ export async function execLlm(
       const result = await withAbort(
         yieldRunSlot(() => llmLane.runExclusive(async () => {
           if (signal?.aborted) throw new FlowAbortError();
-          // Prepared once the lane is ours, and again when the Gemini page refused it unsent because
-          // its cap fell on the way: the step is then cut to the cap that holds, as it would have been
-          // had that cap been known up front.
           return resendIfGeminiCapFell(async () => {
             const label = getProviderLabel(providerUrl);
             const workerWin = deps.ensureWorkerWin ? await deps.ensureWorkerWin() : deps.getWorkerWin();
@@ -503,9 +456,6 @@ export async function execLlm(
               () => { workerWin.webContents.loadURL('about:blank').catch(() => {}); },
               signal,
             );
-            // The long text a built-in analysis is about, when the whole prompt is over this
-            // provider's input: attached as a file where the page takes one, else cut by itself so
-            // the instructions written after it are not what the cap cuts off.
             const fits = (candidate: string): boolean => !preparePromptForProvider(candidate, providerUrl).truncated;
             const material = fits(effectivePrompt) ? '' : (config.material ?? '');
             const attached = material ? promptWithAttachedMaterial(effectivePrompt, material) : null;
@@ -517,7 +467,6 @@ export async function execLlm(
                 sendLog(`📎 [Flow] The text is over ${label}'s input — sending its ${material.length} characters as an attached file`);
                 return await send([...attachments, file.file]);
               } catch (err) {
-                // Refused before the prompt was typed: nothing was sent, so the cut text goes instead.
                 const upload = parseUploadFailure(err instanceof Error ? err.message : String(err ?? ''));
                 if (!upload || signal?.aborted) throw err;
                 sendLog(`⚠️ [Flow] ${label} did not take the file (${upload.phase}) — sending the text cut to fit`);
@@ -539,8 +488,6 @@ export async function execLlm(
             try {
               return await send(attachments);
             } catch (err) {
-              // The page refused the pictures before the prompt was typed (out of uploads, signed
-              // out, a file it would not take): nothing was sent, so the text goes on its own.
               const upload = parseUploadFailure(err instanceof Error ? err.message : String(err ?? ''));
               if (!upload || signal?.aborted) throw err;
               sendLog(`⚠️ [Flow] ${getProviderLabel(providerUrl)} did not take the pictures (${upload.phase}) — sending the prompt as text only`);
@@ -556,9 +503,6 @@ export async function execLlm(
     if (optionalImages) await removeOptionalImages(optionalImages.dir);
   }
 
-  // A wrapped table row has to be rejoined here rather than at each sink: this answer goes on
-  // to a file, an email body, a bot message and the next step's input, and only one of those
-  // ends up in a document the renderer would have repaired on the way out.
   response = repairSplitTableRows(response);
 
   let finalResponse = response;
@@ -608,7 +552,6 @@ export function execComment(config: Record<string, string>): string {
   return (config.note ?? '').trim();
 }
 
-/** No output: the run panel showed the English `delayed 1000ms` under the step; the card says how long. */
 export async function execDelay(config: Record<string, string>): Promise<string> {
   const ms = resolveDelayMs(config);
   await new Promise((resolve) => setTimeout(resolve, ms));
@@ -651,10 +594,6 @@ function lines(text: string): string[] {
   return text.split(/\r?\n/).map((line) => line.trim());
 }
 
-/**
- * The step's buttons, ready for the Telegram sender. Buttons run the flow's own bot command again,
- * so a flow without one (a schedule) gets none.
- */
 function stepButtons(config: Record<string, string>): BotSendExtras | undefined {
   const items = withButtonLinks(parseFlowButtons(config.buttons ?? ''), config.buttonLinks);
   if (items.length === 0) return undefined;
@@ -667,49 +606,27 @@ function stepButtons(config: Record<string, string>): BotSendExtras | undefined 
   return { buttons: { flowId, items, ...(Number.isSafeInteger(userId) && userId !== 0 ? { userId } : {}) } };
 }
 
-/**
- * The Telegram message that started this run, when `chatId` is the chat it was sent in: what a
- * send there quotes. Any other recipient (a channel, everyone paired) gets the message unquoted.
- */
 function triggerMessageIn(config: Record<string, string>, chatId: number): number | undefined {
   const messageId = Number(config.__triggerMessageId);
   if (!Number.isSafeInteger(messageId) || messageId <= 0) return undefined;
   return (config.__triggerChatId ?? '').trim() === String(chatId) ? messageId : undefined;
 }
 
-/** The step's extras for one recipient: its buttons, and the quote when it is the asking chat. */
 function extrasFor(config: Record<string, string>, extras: BotSendExtras | undefined, chatId: number): BotSendExtras | undefined {
   const replyTo = replacesTrigger(config) ? undefined : triggerMessageIn(config, chatId);
   return replyTo ? { ...extras, replyTo } : extras;
 }
 
-/**
- * The step takes the place of the Telegram message that started the run (`replaceTrigger`; a
- * pasted link answered with its video and the link in the caption): sent
- * unquoted, and once it is out in that chat the message is deleted. Only a message that said
- * nothing but the input (`TRIGGER_IS_INPUT_VARIABLE`): a link among someone's words stays where
- * it is, quoted as usual.
- */
 function replacesTrigger(config: Record<string, string>): boolean {
   const value = (config.replaceTrigger ?? '').trim().toLowerCase();
   return (value === 'true' || value === '1') && config.__triggerIsInput === '1';
 }
 
-/**
- * The step's video takes the place of the bot's own video the button was pressed on
- * (`replaceVideo`; a quality picked under a preview): edited in place instead of sent as a second
- * video under the first. Only a press on a video message (`TRIGGER_IS_VIDEO_VARIABLE`).
- */
 function replacesPressedVideo(config: Record<string, string>): boolean {
   const value = (config.replaceVideo ?? '').trim().toLowerCase();
   return (value === 'true' || value === '1') && config.__triggerIsVideo === '1';
 }
 
-/**
- * Deletes the message that started the run once the step reached its chat. Telegram lets a bot
- * delete another's message only in a private chat or as a group admin with that right: a refusal
- * leaves it there and is only logged.
- */
 async function deleteReplacedTrigger(config: Record<string, string>, deps: FlowExecutorDeps, sentTo: readonly number[]): Promise<void> {
   if (!replacesTrigger(config) || !deps.deleteTelegramMessage) return;
   const chatId = Number(config.__triggerChatId);
@@ -722,22 +639,12 @@ async function deleteReplacedTrigger(config: Record<string, string>, deps: FlowE
 }
 
 interface LineChoices {
-  /** Choices with a picture LINE can show (a person's stories): cards to tap. */
   cards: LineCarouselItem[];
-  /** The message with a line for every other choice. */
   message: string;
-  /** The message with a line for every choice: what goes out if the cards cannot. */
   fallback: string;
-  /** The choices that are not cards, as the buttons of a menu card (`sendLineMenu`). */
   menu: LineMenuButton[];
 }
 
-/**
- * LINE has no inline buttons: each choice becomes the line that does the same — the command, or
- * for a built-in (which runs on a pasted link, not a command) the link and the choice alone. A
- * choice with a picture (`buttonImages`) is a card instead, which sends that line when tapped; a
- * picture step's other choices can be a menu card's buttons, which stand for their lines.
- */
 function lineChoices(message: string, config: Record<string, string>): LineChoices {
   const items = withButtonImages(parseFlowButtons(config.buttons ?? ''), config.buttonImages);
   const command = (config.__botCommand ?? '').trim();
@@ -761,12 +668,6 @@ function lineChoices(message: string, config: Record<string, string>): LineChoic
   };
 }
 
-/**
- * A file over what the bot can send right now (`telegramSendLimitBytes`: the Bot API's 50 MB, or
- * Telegram's 2000 MiB once large uploads are set up) would come back as an English 413 or never
- * go up at all; say it first. Only for files this run produced: any other path is the attachment
- * guard's to judge, and its size is nobody's business before that.
- */
 async function requireTelegramSize(attachment: string, producedFiles: readonly string[]): Promise<void> {
   if (!producedFiles.includes(attachment)) return;
   let size: number;
@@ -784,7 +685,6 @@ async function requireTelegramSize(attachment: string, producedFiles: readonly s
   );
 }
 
-/** The files this run produced, the only local paths a bot step may send. */
 function attachmentAllowlist(config: Record<string, string>): string[] {
   try {
     const parsed: unknown = JSON.parse(config.__attachmentAllowlist ?? '[]');
@@ -794,7 +694,6 @@ function attachmentAllowlist(config: Record<string, string>): string[] {
   }
 }
 
-/** Neither a message nor anything attached reached the send: the step delivered nothing. */
 function nothingToSend(): FlowUserError {
   return new FlowUserError('flow.error.requiredBotMessage', {}, 'The bot step has no message and no attachment, so nothing was sent');
 }
@@ -876,7 +775,6 @@ export async function execBot(
 
   const extras = stepButtons(config);
   const attachment = explicitAttachment || legacyMagicPath;
-  // One file per line (a post's photos and videos, its MP3s): all of them, as one album.
   const album = attachment.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   if (album.length > 1) {
     if (!deps.sendTelegramAlbum) throw new Error('sendTelegramAlbum not configured in FlowExecutorDeps');
@@ -884,10 +782,6 @@ export async function execBot(
     const authorizedPaths = attachmentAllowlist(config);
     for (const file of album) await requireTelegramSize(file, authorizedPaths);
     const text = (explicitAttachment ? message : legacyMagicCaption).trim() || undefined;
-    // A Telegram album cannot carry buttons: they follow it in a short message of their own, which
-    // names a lone button ("analyze" under a forwarded post) and only points at several. A
-    // built-in menu whose text belongs with its buttons (`albumText: 'after'`, a LINE theme's
-    // facts under its previews) sends the album bare and that text, with the buttons, under it.
     const textAfter = (config.albumText ?? '').trim() === 'after' && text ? text : '';
     const caption = textAfter ? undefined : text;
     const items = extras?.buttons?.items ?? [];
@@ -896,8 +790,6 @@ export async function execBot(
       : t(getLangCache(), 'flow.bot.albumButtons');
     const followUp = textAfter || (extras ? buttonsLine : '');
     const sendFollowUp = followUp ? deps.sendTelegramMessage : undefined;
-    // The album quotes the asking message — unless it takes its place; the line under it does not
-    // quote it again.
     const albumTo = (target: number): Promise<void> => {
       const replyTo = replacesTrigger(config) ? undefined : triggerMessageIn(config, target);
       return replyTo ? sendAlbum(target, album, caption, authorizedPaths, replyTo) : sendAlbum(target, album, caption, authorizedPaths);
@@ -935,7 +827,6 @@ export async function execBot(
           sendLog(`📤 [Bot] Put ${attachment} in place of the video of message ${pressed} in ${label}`);
           return;
         } catch (err: unknown) {
-          // The message is gone or too old, or the edit failed: the video still goes, as a new message.
           sendLog(`⚠️ [Bot] Could not edit message ${pressed} in ${label} (${err instanceof Error ? err.message : String(err)}); sending the video as a new message`);
         }
       }
@@ -982,36 +873,21 @@ export async function execBot(
 
 interface BotSendParts {
   message: string;
-  /** LINE: choices sent first as cards to tap; `message` then names only the others. */
   cards?: LineCarouselItem[];
-  /** LINE: the message naming every choice, for when the cards cannot be sent. */
   cardsFallback?: string;
-  /** LINE: the step's message alone, which stands for the cards in a notification. */
   cardsAltText?: string;
-  /** LINE: the choices that are not cards, for a picture step's menu card. */
   menu?: LineMenuButton[];
-  /** LINE: the step's message without the choices' lines: the menu card's text. */
   menuText?: string;
-  /** The step's `attachmentType`: a menu card only for a `photo`. */
   attachmentType?: string;
   explicitAttachment: string;
-  /** One preview image per attachment line, for LINE videos. */
   preview: string;
   legacyMagicPath: string;
   legacyMagicCaption: string;
   rawTargets: string[];
   originalChatIdsTemplate: string;
-  /** The step said "all": every paired user, even though the field was not blank. */
   everyone: boolean;
 }
 
-/**
- * Names in the recipient field ("me", "Alice", a channel title) looked up among the paired
- * chats. One that matches nothing — or several — is never guessed at: if nothing else is left to
- * send to, the step fails and says which name, rather than reporting success for a message that
- * went nowhere. A token `written` says the step did not choose itself is looked up among the paired
- * chats only, never LINE PC's own groups and friends; `picked` is what the step's own tokens became.
- */
 async function resolveNamedRecipients(
   tokens: string[],
   platform: BotPlatform,
@@ -1042,13 +918,6 @@ async function recipientDirectory(deps: FlowExecutorDeps): Promise<RecipientDire
   return deps.getBotRecipients ? deps.getBotRecipients().catch(() => EMPTY_RECIPIENT_DIRECTORY) : EMPTY_RECIPIENT_DIRECTORY;
 }
 
-/**
- * LINE PC: whether a recipient token is the step's own choice — written in the saved step, or the
- * chat the run was asked from (`{{bot.triggerChatId}}`) — rather than text a variable filled in (a
- * bot command's input, a step's output that may come from a web page). Every LINE PC message goes
- * from the owner's own account, so only the step's own choices may be any group or friend LINE PC
- * has; whoever or whatever fills a variable reaches only the chats it reached before.
- */
 export function writtenInStep(config: Record<string, string>): (token: string) => boolean {
   const template = config.__originalChatIdsTemplate;
   if (template === undefined) return () => true;
@@ -1057,25 +926,20 @@ export function writtenInStep(config: Record<string, string>): (token: string) =
   return (token) => written.has(token) || (asking !== '' && token === asking);
 }
 
-const UNNAMED_LINE_SELF_ERRORS: Readonly<Record<string, string>> = {
-  'flow.error.lineSelfKeyMissing': 'flow.error.lineSelfKeyMissingUnnamed',
-  'flow.error.lineSelfSealingOff': 'flow.error.lineSelfSealingOffUnnamed',
-} as const;
 
-/**
- * A LINE PC refusal names the chat — one of the owner's own groups or friends. A run someone else
- * started gets its failure back in their chat, so there it only says one of the step's chats
- * refused; at the desktop, on a schedule, or asked from an account marked as the user's, the name stays.
- */
-async function unnamedForOthers(err: unknown, config: Record<string, string>, deps: FlowExecutorDeps): Promise<unknown> {
-  if (!(err instanceof FlowUserError)) return err;
-  const unnamed = UNNAMED_LINE_SELF_ERRORS[err.key];
-  const asker = (config.__triggerUserId ?? '').trim();
-  if (!unnamed || !asker) return err;
-  const platform = parseBotPlatform(config.__triggerPlatform);
-  const directory = await recipientDirectory(deps);
-  if (directory.entries.some((entry) => entry.self && entry.platform === platform && entry.id === asker)) return err;
-  return new FlowUserError(unnamed, {}, err.message);
+async function lineSelfStepAccount(config: Record<string, string>, deps: FlowExecutorDeps): Promise<{ id: string; name: string } | null> {
+  const arg = writtenLineAccount(config);
+  if (deps.lineAccount) return isPcAccount(arg) ? null : deps.lineAccount(arg);
+  return flowLineAccount(arg, resolveAppLineAccount, appLinePcInUse);
+}
+
+function inLineAccount(account: string, chatId: string): string {
+  return chatId.includes('/') ? chatId : lineSelfChatKey(account, chatId);
+}
+
+function namedAccountOff(err: unknown, account: { id: string; name: string } | null): unknown {
+  if (!account || !(err instanceof FlowUserError) || err.key !== 'flow.error.lineSelfAccountOff') return err;
+  return new FlowUserError(err.key, { name: account.name }, err.message);
 }
 
 interface SocketSendParts {
@@ -1086,17 +950,9 @@ interface SocketSendParts {
   rawTargets: string[];
   originalChatIdsTemplate: string;
   everyone: boolean;
-  /** The recipients the step chose itself (`writtenInStep`): on LINE PC, any group or friend it has. */
   picked: ReadonlySet<string>;
 }
 
-/**
- * Discord, Slack and LINE PC: one message per recipient carrying the text, the run's own files
- * (each through the attachment guard; a link goes in the text, where the chat app previews it —
- * a photo step's links go as `pictures`, which each platform shows its own way) and the step's
- * buttons, each standing for the line it runs — a built-in's link and choice, else the flow's
- * command with the button's input. The asking message is quoted in the chat it came from.
- */
 async function execBotSocket(
   platform: SocketBotPlatform,
   config: Record<string, string>,
@@ -1111,18 +967,17 @@ async function execBotSocket(
     return attachment || message;
   }
   if (!deps.sendSocketBot) throw new Error(`${name} bot is not configured in FlowExecutorDeps`);
-  // Once each: a name and its id in one field are one chat.
   const recipients = [...new Set(rawTargets.length > 0
     ? rawTargets
     : (deps.getSocketBotPairedUsers?.(platform) ?? []).map((user) => user.userId))];
   if (recipients.length === 0) {
     throw new FlowUserError('flow.error.noPairedUsers', { bot: name }, `No paired ${name} users found`);
   }
-  // Every LINE PC message goes from the user's own account: refused before any goes, not cut short.
   if (platform === 'lineSelf' && recipients.length > LINE_SELF_MAX_RECIPIENTS) {
     const vars = { count: String(recipients.length), max: String(LINE_SELF_MAX_RECIPIENTS) };
     throw new FlowUserError('flow.error.lineSelfTooManyRecipients', vars, `This LINE PC step names ${vars.count} chats; one step may send to at most ${vars.max}, so nothing was sent`);
   }
+  const account = platform === 'lineSelf' ? await lineSelfStepAccount(config, deps) : null;
 
   const caption = attachment ? (explicitAttachment ? message : legacyMagicCaption).trim() : message;
   const allowlist = attachmentAllowlist(config);
@@ -1141,8 +996,9 @@ async function execBotSocket(
   const askingChat = (config.__triggerChatId ?? '').trim();
   const askingMessage = (config.__triggerMessageId ?? '').trim();
   for (const chatId of recipients) {
+    const target = account ? inLineAccount(account.id, chatId) : chatId;
     try {
-      await deps.sendSocketBot(platform, chatId, {
+      await deps.sendSocketBot(platform, target, {
         text,
         ...(files.length > 0 ? { files } : {}),
         ...(pictures.length > 0 ? { pictures } : {}),
@@ -1151,14 +1007,13 @@ async function execBotSocket(
         ...(platform === 'lineSelf' && parts.picked.has(chatId) ? { picked: true as const } : {}),
       });
     } catch (err: unknown) {
-      throw platform === 'lineSelf' ? await unnamedForOthers(err, config, deps) : err;
+      throw platform === 'lineSelf' ? await unnamedForOthers(namedAccountOff(err, account), config, deps) : err;
     }
-    sendLog(`📤 [Bot] Sent to ${name} chat ${chatId}${files.length > 0 ? ` with ${files.length} file(s)` : ''}`);
+    sendLog(`📤 [Bot] Sent to ${name} chat ${target}${files.length > 0 ? ` with ${files.length} file(s)` : ''}`);
   }
   return attachment || message;
 }
 
-/** The step's buttons as the lines they run; none without the flow's bot command (a schedule has nothing to rerun). */
 function socketButtons(config: Record<string, string>): Array<{ label: string; line: string; rowStart?: boolean }> {
   const items = parseFlowButtons(config.buttons ?? '');
   const command = (config.__botCommand ?? '').trim();
@@ -1180,11 +1035,6 @@ async function sendLineTextToAll(
   }
 }
 
-/**
- * Several attachments, or a video: each image and each video with its preview goes as itself,
- * then the message. Links LINE cannot show go along under the message; a local file cannot reach
- * LINE at all, and if nothing else did either the step fails rather than report success.
- */
 async function sendLineMediaList(
   deps: FlowExecutorDeps,
   recipients: string[],
@@ -1223,14 +1073,9 @@ async function sendLineMediaList(
   return items.join('\n');
 }
 
-/**
- * The step's choices as cards, before its text: true when they went out. Cards LINE refuses (a
- * picture it will not take) leave every choice to the text's lines.
- */
 async function sendLineCards(deps: FlowExecutorDeps, recipients: readonly string[], parts: BotSendParts): Promise<boolean> {
   const cards = parts.cards ?? [];
   if (cards.length === 0 || !deps.sendLineCarousel) return false;
-  // What a notification or the chat list shows for the cards: the step's own text, not its choices.
   const altText = (parts.cardsAltText ?? '').split('\n').map((line) => line.trim()).filter(Boolean).join(' ');
   try {
     for (const userId of recipients) await deps.sendLineCarousel(userId, cards, altText);
@@ -1242,12 +1087,6 @@ async function sendLineCards(deps: FlowExecutorDeps, recipients: readonly string
   }
 }
 
-/**
- * A picture step with choices (a video's menu: the cover, the title and sizes) as one card with a
- * button per choice, each standing for its line (`line/flowMenu.ts`): true when it went out. A
- * picture LINE cannot show leaves the card without it; text too long for a card, a line too long
- * for a button, or a card LINE refuses leaves the step to the picture and the lines.
- */
 async function sendLineMenu(deps: FlowExecutorDeps, recipients: readonly string[], parts: BotSendParts): Promise<boolean> {
   const buttons = parts.menu ?? [];
   const text = (parts.menuText ?? '').trim();
@@ -1310,17 +1149,11 @@ async function execBotLine(
   }
 
   if (attachment) {
-    // With no message, a link LINE cannot show as an image goes out as its text so the step still
-    // delivers something. With a message, only the message is sent (as Telegram's fallback does):
-    // the attachment is usually a cover image ({{browser_1.image}}), and a raw image URL under the
-    // summary is noise.
     if (/^https?:\/\//i.test(attachment) && !caption) {
       sendLog(`⚠️ [Bot] LINE can only push https .jpg/.png as images (${attachment}) — sending the link as text`);
       await sendLineTextToAll(deps, recipients, attachment);
       return attachment;
     }
-    // A local file cannot reach LINE at all; with no message either, the step delivered nothing
-    // and must not report success.
     if (!caption) {
       throw new FlowUserError(
         'flow.error.lineAttachmentUndeliverable',
@@ -1343,7 +1176,6 @@ async function execBotLine(
 
 export function execLoop(config: Record<string, string>): string {
   const input = config.input ?? '';
-  // Legacy flows may hold `{{}}` (interpolation leaves it as is); fail instead of looping zero times.
   if (input.trim() === '{{}}') {
     throw new FlowUserError('flow.error.loopInputEmptyRef', {}, 'Loop input is an empty reference {{}} — choose the list to loop over');
   }

@@ -3,17 +3,10 @@ import { anyBotEnabled, whoCanUse, whoCanUseText } from '../botPermissionsView';
 import type { BotRoster } from '../botPermissionsView';
 
 export interface ConnectorBotAccess {
-  /** One line for the whole page: connectors with no caption of their own are the owner's alone. */
   summary?: string;
-  /** Per-card lines, only for connectors whose access differs from that default. */
   captions: ReadonlyMap<string, string>;
 }
 
-/**
- * Who may use each added connector through the bots. The "only you" default is stated once
- * and a card only speaks up when it differs.
- * Nothing at all while both bots are off.
- */
 export function connectorBotAccess(
   roster: BotRoster,
   serverIds: readonly string[],

@@ -11,6 +11,7 @@ import { InsertDataMenu, InsertDataSubmenu, insertTokenAtCaret, type AvailableVa
 import { useTextMenuExtra } from '../../components/textContextMenu/textMenuExtras';
 import type { OutputKeyError } from './skills/validation';
 import { stepHeadline } from './stepHeadline';
+import { isNamed } from './stepSummary';
 import { useNamedModels } from './useNamedModels';
 import { INSERT_DATA_IN_FORM, NO_INSERT_DATA } from './skills/types';
 import { StepDraftButton, type StepDraftButtonRender } from './StepDraftButton';
@@ -35,10 +36,8 @@ import type { FlowVariable, SkillInstance, SkillType, TriggerConfig } from '../.
 export { stepHasOutput };
 export { ATOMIC_STEPS };
 
-/** Copying a loop or condition copies its whole block, so its end has nothing to copy alone. */
 const END_MARKERS: SkillType[] = ['end_loop', 'end_if'];
 
-/** The card's element id, for scrolling to a step from elsewhere in the editor. */
 export function stepDomId(stepId: string): string {
   return `flow-step-${stepId}`;
 }
@@ -48,55 +47,35 @@ export interface StepCardProps {
   index: number;
   total: number;
   flowId: string;
-  /** Why the output name cannot be used (empty, malformed, taken by an earlier step), if it cannot. */
   outputKeyError: OutputKeyError;
-  /** What this step can take from the flow, read when a menu that lists it opens. */
   varInput: () => AvailableVarsInput;
   flowTrigger?: TriggerConfig;
   flowVariables?: FlowVariable[];
   dragHandle?: React.ReactNode;
-  /** Drawn open: its form is shown. A step with an error in its form is open regardless. */
   expanded: boolean;
   onToggle: (stepId: string) => void;
-  /** Where the last run of this flow got with this step; absent when it never reached it. */
   runState?: ProgressState;
-  /** What the flow's checks find wrong with it (a reference to nothing, an unpaired end), if anything. */
   issue?: string;
   issueTone?: 'error' | 'warning';
-  /** For a loop or condition: its steps are folded under it in the editor; how many it has. */
   blockFolded?: boolean;
   blockSize?: number;
   onToggleBlock?: (stepId: string) => void;
-  /** The loops and conditions it is inside, by name ("逐篇處理 › 重要的才通知"). */
   path?: string;
-  /** Picked in the outline: a 1px accent ring, so the card a jump landed on is findable. */
   selected?: boolean;
-  /** Why the last run failed on this step, in the user's language. */
   runError?: string;
-  /** What else the last run says about it: why it was skipped on purpose, whether a condition held. */
   runNote?: string;
-  /**
-   * For an end marker, the block it closes; for break/continue, the loop it leaves: its title
-   * jumps there.
-   */
   ownerId?: string;
-  /** For an end marker: the name of the block it closes, its title ("結束「逐篇處理」"). */
   ownerName?: string;
-  /** For a closed skip-only condition: what it does when it holds, under its name. */
   guardText?: string;
-  /** Where its ＋ puts a new step; right below it unless its block's steps are drawn on it. */
   insertAt?: number;
-  /** An end marker closing a block: a borderless row the block's line turns into, not a card. */
   slim?: boolean;
   t: (k: string) => string;
 }
 
-/** The atomic control steps whose title is a way to the block they belong to. */
 const OWNED_STEPS: SkillType[] = ['end_loop', 'end_if', 'break', 'continue'];
 
 const NO_VARIABLES: FlowVariable[] = [];
 
-/** A root that holds no field: registers the right-click extra for nothing. */
 const NO_MENU_ROOT: React.RefObject<HTMLElement | null> = { current: null };
 
 export const StepCard: React.FC<StepCardProps> = React.memo(({
@@ -112,7 +91,6 @@ export const StepCard: React.FC<StepCardProps> = React.memo(({
     })),
   );
   const namedModels = useNamedModels();
-  // Read when a model is picked on the name's ✨: the steps around this one, which the card does not redraw for.
   const nameSource = useCallback(() => stepNameSource(flowId, step.id, namedModels), [flowId, step.id, namedModels]);
   const ConfigEditor = STEP_CONFIG_EDITOR[step.type];
   const skillLabelKey = `flow.skill.${step.type}` as const;
@@ -120,7 +98,6 @@ export const StepCard: React.FC<StepCardProps> = React.memo(({
   const lastFocusedRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
   const configRef = useRef<HTMLDivElement | null>(null);
 
-  // Right-click in a step field: 「插入資料 ▸」 after Cut / Copy / Paste, same groups as the button.
   useTextMenuExtra(NO_INSERT_DATA.has(step.type) ? NO_MENU_ROOT : configRef, (insert) => (
     <InsertDataSubmenu varInput={varInput} insert={insert} t={t} />
   ));
@@ -145,12 +122,10 @@ export const StepCard: React.FC<StepCardProps> = React.memo(({
     }
   }, []);
 
-  // Deleting does not ask: the step can be taken back from the notice for a few seconds.
   const handleDelete = useCallback(() => {
     deleteStepWithUndo(flowId, step.id, t);
   }, [flowId, step.id, t]);
 
-  // A move that would unpair an if/loop block, or take break/continue out of its loop, is refused.
   const handleMove = useCallback((direction: 'up' | 'down') => {
     const before = useFlowStore.getState().flows.find((flow) => flow.id === flowId)?.steps ?? [];
     const result = moveStep(flowId, step.id, direction);
@@ -289,8 +264,7 @@ export const StepCard: React.FC<StepCardProps> = React.memo(({
       bg={background ?? (slim ? 'transparent' : undefined)}
     >
       <Stack gap="xs">
-        {/* An open card can be taller than the editor (a long prompt): its header stays at the top
-            while the form scrolls under it, so its name and actions are never out of reach. */}
+        {}
         <Group
           justify="space-between"
           wrap="wrap"
@@ -405,6 +379,7 @@ export const StepCard: React.FC<StepCardProps> = React.memo(({
                 ai={nameSource}
                 mode="field"
                 size="xs"
+                data-find-skip={isNamed(step, t) ? undefined : ''}
               />
             )}
 

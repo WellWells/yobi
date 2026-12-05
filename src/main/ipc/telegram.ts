@@ -71,7 +71,6 @@ export function registerTelegramHandlers(ctx: IpcContext): void {
     { failure: 'Failed to update Telegram group setting' },
   );
 
-  // Read on each pasted link, so the bot needs no restart.
   ipcMain.handle(IPC.UPDATE_TELEGRAM_REPLACE_LINK_MESSAGE, (_event, value: unknown) => {
     config.telegram.replaceLinkMessage = value === true;
     saveConfig({ telegram: config.telegram });
@@ -91,7 +90,6 @@ export function registerTelegramHandlers(ctx: IpcContext): void {
     return true;
   });
 
-  // The same unpair as `/users` in Telegram (`telegramAccounts.ts`).
   ipcMain.handle(IPC.UNPAIR_TELEGRAM_USER, async (_event, userId: number) => (
     unpairTelegramAccount(Number(userId), () => ctx.telegramRuntime.refreshBotCommands())
   ));

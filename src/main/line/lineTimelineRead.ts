@@ -1,9 +1,3 @@
-/**
- * Reading a group's notes and albums the way line-cli's notes and albums commands do, one page per
- * op of the core: the pages are merged, ordered and cut here, with line-cli's stop rules, caps and
- * notes. The core is always asked for every id (ids: true), so the author and uploader ids can be
- * trimmed over everything read rather than page by page.
- */
 import { limitNote, TOOL_WORDS } from './lineNotes';
 import { clampLimit, rec, recs, text, TIMELINE_BUDGET_MS, trimAuthorIds, trimUploaderIds, type TimelineRun } from './lineTimelineRun';
 import type { TimelineChat } from './lineTimeline';
@@ -31,14 +25,12 @@ export interface NotesQuery {
   chat: string;
   limit: number;
   comments: number;
-  /** Unix ms; 0 = open. */
   sinceMs: number;
   untilMs: number;
   cursor?: NativeNoteCursor;
   ids: boolean;
 }
 
-/** A unix ms of an output time (local RFC3339, second-precise); -1 for none. */
 function ms(value: unknown): number {
   const t = Date.parse(text(value));
   return Number.isNaN(t) ? -1 : t;
@@ -53,18 +45,11 @@ function cursorText(c: NativeNoteCursor): string {
   return `${c.postId}:${c.updatedTime}`;
 }
 
-// The n-th latest creation time among the notes (n <= their number).
 function nthCreated(notes: readonly Record<string, unknown>[], n: number): number {
   const ts = notes.map((note) => ms(note.created_at)).sort((a, b) => a - b);
   return ts[ts.length - n];
 }
 
-/**
- * A group's notes, the newest created first: line-cli's listNotes. LINE lists notes by when they
- * last changed, so pages are read until no unread note can be among the newest `limit` created.
- * Output times are second-precise, so a page that ends in the same second as the cut is read on
- * (line-cli compares milliseconds): that costs a page, never a note.
- */
 export async function listNotes(run: TimelineRun, q: NotesQuery): Promise<TimelineAnswer> {
   const limit = clampLimit(q.limit, DEFAULT_NOTES_LIMIT, MAX_NOTES_LIMIT);
   const comments = Math.min(Math.max(q.comments, 0), MAX_NOTE_INLINE_COMMENTS);
@@ -102,7 +87,6 @@ export async function listNotes(run: TimelineRun, q: NotesQuery): Promise<Timeli
       cands.push(item);
     }
     const next = noteCursor(reply.next);
-    // The core leaves its page's notes outside since/until out, so a page can show none and go on.
     const done = !next || (items.length > 0 && fresh === 0)
       || (fresh > 0 && cands.length >= limit && oldest < nthCreated(cands, limit));
     if (done) break;
@@ -121,14 +105,6 @@ export async function listNotes(run: TimelineRun, q: NotesQuery): Promise<Timeli
   return { value: out, notes };
 }
 
-// Comments read in the server's order run from newer to older: the first and the last that differ
-// in time say which way. The core sorts each page oldest first, so this reads the order of the
-// pages, which shows only once a second page is in. A known cost against line-cli: on a server that
-// pages newest first, line-cli stops after a first page that holds the wanted comments, while this
-// reads one page more (one more `note` op, the pause and its share of the budget) before it stops;
-// the comments shown are the same. Stopping after page 1 without knowing the order would show the
-// oldest comments on a server that pages oldest first. Closing it needs the core to keep the
-// server's order or say it (an ABI change in linecli).
 function newestFirst(comments: readonly Record<string, unknown>[]): boolean {
   if (comments.length < 2) return false;
   const first = ms(comments[0].created_at);
@@ -139,7 +115,6 @@ function newestFirst(comments: readonly Record<string, unknown>[]): boolean {
   return false;
 }
 
-// `obj` with `key` set to `value`: in its place when it has one, else before `before`.
 function withField(obj: Record<string, unknown>, key: string, value: unknown, before: string): Record<string, unknown> {
   if (key in obj || !(before in obj)) return { ...obj, [key]: value };
   const out: Record<string, unknown> = {};
@@ -153,12 +128,10 @@ function withField(obj: Record<string, unknown>, key: string, value: unknown, be
 export interface NoteQuery {
   chat: string;
   id: string;
-  /** -1: no comments (comments: 0 given); 0: the default. */
   comments: number;
   ids: boolean;
 }
 
-/** One note with its newest comments, oldest first: line-cli's getNote. */
 export async function getNote(run: TimelineRun, q: NoteQuery): Promise<TimelineAnswer> {
   const want = q.comments < 0 ? 0 : clampLimit(q.comments, DEFAULT_NOTE_COMMENTS, MAX_NOTE_COMMENTS);
   const notes: string[] = [];
@@ -196,13 +169,16 @@ export async function getNote(run: TimelineRun, q: NoteQuery): Promise<TimelineA
   return { value: note, notes };
 }
 
-/** A group's albums: line-cli's listAlbums (at most 20 pages, no note when it stops there). */
 export async function listAlbums(run: TimelineRun, chat: string): Promise<TimelineAnswer> {
   const out: Record<string, unknown>[] = [];
   const notes: string[] = [];
   const seen = new Set<string>();
   let cursor = '';
-  for (let page = 0; page < MAX_PHOTO_PAGES; page++) {
+  for (let page = 0; ; page++) {
+    if (page === MAX_PHOTO_PAGES) {
+      notes.push(`note: stopped after ${MAX_PHOTO_PAGES} pages of albums`);
+      break;
+    }
     if (page > 0 && run.spent()) {
       notes.push(`note: stopped reading albums from LINE's server after ${BUDGET_SECONDS} seconds, the most one call of ${TOOL_WORDS.albums} spends there, so some may be missing`);
       break;
@@ -225,14 +201,11 @@ export async function listAlbums(run: TimelineRun, chat: string): Promise<Timeli
 
 export interface AlbumPhotos {
   chat: TimelineChat;
-  /** The photos as line-cli shapes them, every uploader_id still in. */
   photos: Record<string, unknown>[];
-  /** What download_item needs, by photo id. */
   objects: Map<string, NativeTimelineObject>;
   notes: string[];
 }
 
-/** Up to `limit` photos of an album, newest first: line-cli's fetchPhotos. */
 export async function fetchPhotos(run: TimelineRun, chat: string, albumId: string, limit: number, tool: string): Promise<AlbumPhotos> {
   const photos: Record<string, unknown>[] = [];
   const objects = new Map<string, NativeTimelineObject>();
@@ -269,7 +242,6 @@ export async function fetchPhotos(run: TimelineRun, chat: string, albumId: strin
   return { chat: resolved as TimelineChat, photos: photos.slice(0, limit), objects, notes };
 }
 
-/** An album's photos, newest first: line-cli's albums <chat> --id. */
 export async function listAlbumPhotos(run: TimelineRun, chat: string, albumId: string, limit: number, ids: boolean): Promise<TimelineAnswer> {
   const lim = clampLimit(limit, DEFAULT_ALBUM_PHOTOS_LIMIT, MAX_ALBUM_PHOTOS_LIMIT);
   const got = await fetchPhotos(run, chat, albumId, lim, TOOL_WORDS.albums);

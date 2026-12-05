@@ -8,10 +8,6 @@ import type {
   SocketBotSettingsSnapshot,
 } from '../../../../../shared/types';
 
-/**
- * One socket platform's settings (Discord or Slack): its snapshot, kept current by the runtime
- * broadcast for that platform, the secret fields being typed, and every change the card makes.
- */
 export function useSocketBotSettings(platform: SocketBotPlatform) {
   const [settings, setSettings] = useState<SocketBotSettingsSnapshot | null>(null);
   const [secretInputs, setSecretInputs] = useState<Partial<Record<SocketBotSecretField, string>>>({});
@@ -33,7 +29,6 @@ export function useSocketBotSettings(platform: SocketBotPlatform) {
     });
   }, [platform, load]);
 
-  /** Runs one change with the card busy; the snapshot it answers with replaces the shown one. */
   const run = useCallback(async (action: () => Promise<SocketBotActionResult>): Promise<SocketBotActionResult> => {
     setBusy(true);
     try {
@@ -58,7 +53,6 @@ export function useSocketBotSettings(platform: SocketBotPlatform) {
   const saveSecrets = useCallback(async () => {
     const typed = Object.fromEntries(Object.entries(secretInputs).filter(([, value]) => value?.trim())) as Record<string, string>;
     const result = await run(() => socketBotApi.updateSecrets(platform, typed));
-    // Cleared whether or not the bot connected: the error says why, and the saved secret is masked above.
     setSecretInputs({});
     return result;
   }, [platform, secretInputs, run]);

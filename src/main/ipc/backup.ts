@@ -8,6 +8,7 @@ import type {
   SettingsSnapshot,
 } from '../../shared/types';
 import {
+  BackupUnreadableError,
   buildBackupBaseName,
   buildBackupZip,
   getCategoryInfos,
@@ -52,6 +53,7 @@ export function registerBackupHandlers(ctx: IpcContext): void {
       } catch (err: unknown) {
         const message = errMsg(err);
         sendLog(`⚠️ Backup export failed: ${message}`);
+        if (err instanceof BackupUnreadableError) return { ok: false, error: 'unreadable', unreadable: err.files };
         return { ok: false, error: message };
       }
     },
@@ -66,20 +68,14 @@ export function registerBackupHandlers(ctx: IpcContext): void {
         const requested = Array.isArray(categories) ? categories : [];
         if (!zipPath || requested.length === 0) return { ok: false, restored: [], error: 'empty' };
 
-        // Same order as launch: nothing held, then the three hotkeys, then the restored flows.
-        // Reloading the flows first would skip one on a combo the three still held from before;
-        // binding the three while the outgoing flows hold theirs would fail a combo moving from an
-        // old flow to a hotkey. So the outgoing flows let go first and the new ones register last.
         let flowsRestored = false;
-        const { restored, importedConfig } = await applyBackup(zipPath, requested, {
+        const { restored, failed, stranded, importedConfig } = await applyBackup(zipPath, requested, {
           reloadFlows: async () => {
             flowsRestored = true;
           },
         });
 
-        // A config from before the region hotkey: its filled-in default yields to a flow using it.
         if (importedConfig) await settleFilledInRegionHotkey(loadFlowsFromDisk);
-        // The skills page lists what is on disk now; runs read the folder each time anyway.
         if (restored.includes('skills')) sendToRenderer(IPC.SKILLS_CHANGED, await listSkills());
         if (flowsRestored) ctx.flowManager?.releaseTriggers();
         let snapshot: SettingsSnapshot | undefined;
@@ -92,7 +88,6 @@ export function registerBackupHandlers(ctx: IpcContext): void {
             sendLog(`⚠️ Reloading the restored flows failed: ${errMsg(err)}`);
           });
         }
-        // After the flows: the folders list only flows that exist.
         if (flowsRestored) {
           await getFlowFolderStore()?.reload().catch((err: unknown) => {
             sendLog(`⚠️ Reloading the restored flow folders failed: ${errMsg(err)}`);
@@ -103,7 +98,7 @@ export function registerBackupHandlers(ctx: IpcContext): void {
         }
 
         sendLog(`📥 Backup restored: ${restored.join(', ') || 'nothing'}`);
-        return { ok: restored.length > 0, restored, snapshot };
+        return { ok: restored.length > 0 && failed.length === 0, restored, failed, stranded, snapshot };
       } catch (err: unknown) {
         const message = errMsg(err);
         sendLog(`⚠️ Backup restore failed: ${message}`);

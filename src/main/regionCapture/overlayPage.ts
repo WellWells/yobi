@@ -1,13 +1,3 @@
-/**
- * The overlay each display shows while the user boxes a region: the frozen screenshot, dimmed,
- * with the box cut out of the dimming and its size in physical pixels beside it.
- *
- * The page is markup and style only, loaded as a data: URL, and its CSP allows no script at all.
- * Its behaviour is REGION_OVERLAY_SCRIPT, injected by main with executeJavaScript (which a page
- * CSP does not govern), so the overlay needs no preload, no IPC and no renderer bundle entry.
- * Browser-side code: no `??`, no `?.`, no node: imports.
- */
-
 const OVERLAY_HTML = `<!doctype html>
 <html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
@@ -24,7 +14,6 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
 
 export const REGION_OVERLAY_URL = `data:text/html;charset=utf-8,${encodeURIComponent(OVERLAY_HTML)}`;
 
-/** Must match MIN_SELECTION_DIP in geometry.ts; main re-checks every rectangle the page reports. */
 export const REGION_OVERLAY_SCRIPT = `(function () {
   if (window.__yobiRegion) return;
   var MIN = 4;
@@ -154,7 +143,6 @@ export const REGION_OVERLAY_SCRIPT = `(function () {
 })();`;
 
 export interface OverlayPayload {
-  /** The display's frozen picture, as a data: URL. */
   image: string;
   scaleFactor: number;
   hint: string;
@@ -164,7 +152,6 @@ export type OverlayAnswer =
   | { kind: 'cancel' }
   | { kind: 'select'; rect: { x: number; y: number; width: number; height: number }; viewport: { width: number; height: number } };
 
-/** A page's answer, checked: it is a renderer talking, so its shape is not trusted. */
 export function parseOverlayAnswer(raw: unknown): OverlayAnswer {
   if (!raw || typeof raw !== 'object') return { kind: 'cancel' };
   const answer = raw as Record<string, unknown>;

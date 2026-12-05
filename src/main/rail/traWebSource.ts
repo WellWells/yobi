@@ -1,9 +1,3 @@
-/**
- * TRA's own query-by-train-number page: one train's stops and, while it runs, where it is and how
- * late. The form is CSRF-protected, so a query is two requests (GET for the token and cookie, then
- * POST). It is a web page, not an API — used only when someone asks about one TRA train, so it
- * costs TDX nothing.
- */
 import { browserHeaders, railFetch, railText } from './railHttp';
 import type { FetchFn } from './railHttp';
 import { traTypeFromLabel } from './traTrainTypes';
@@ -15,7 +9,6 @@ export interface TraLiveStop {
   station: string;
   arr: string;
   dep: string;
-  /** TRA's delay text ("3 min late", "on time") as written, or '' where TRA shows nothing. */
   status: string;
 }
 
@@ -26,16 +19,10 @@ export interface TraTrainLive {
   to: string;
   departs: string;
   arrives: string;
-  /** The Mountain or Coast line as TRA writes it, or ''. */
   line: string;
   note: string;
   stops: TraLiveStop[];
-  /**
-   * Where the train is, as TRA marks it: one station while it stands there, the two stations it is
-   * between while it runs. Absent when TRA marks none (not running yet, or already arrived).
-   */
   position?: { stations: string[]; status: string };
-  /** TRA's own query time, `YYYY/MM/DD HH:MM:SS`. */
   queriedAt: string;
 }
 
@@ -79,7 +66,6 @@ export function parseTraTrainPage(html: string): TraTrainLive | null {
   };
 }
 
-/** The `name=value` pairs of every Set-Cookie, ready for a Cookie header. */
 export function cookieHeader(res: Response): string {
   const all = typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie() : [];
   return all.map((line) => line.split(';')[0].trim()).filter(Boolean).join('; ');
@@ -89,7 +75,6 @@ export function csrfToken(html: string): string {
   return /name="_csrf"\s+value="([^"]+)"/u.exec(html)?.[1] ?? '';
 }
 
-/** One TRA train on a date (`YYYY-MM-DD`); null when TRA has no such train that day. */
 export async function fetchTraTrainLive(fetchFn: FetchFn, trainNo: string, date: string, signal?: AbortSignal): Promise<TraTrainLive | null> {
   const form = await railFetch(fetchFn, TRA_TRAIN_PAGE, { headers: browserHeaders(TRA_TRAIN_PAGE) }, signal);
   if (!form.ok) throw new Error(`TRA train page answered HTTP ${form.status}`);

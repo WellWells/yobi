@@ -24,7 +24,6 @@ import { getLangCache, t } from '../i18n';
 import { isAllowedFilePath, showOpenDialogForWin, showSaveDialogForWin } from './context';
 
 let activeBatch: AbortController | null = null;
-/** The folder picked last time this session, so a second batch opens where the first went. */
 let lastBatchFolder = '';
 
 function parseBatchItems(raw: unknown): BatchCaptureItem[] {
@@ -40,7 +39,6 @@ function parseBatchItems(raw: unknown): BatchCaptureItem[] {
   return items;
 }
 
-/** The window can be covered by the time a long batch ends; a notice then says it finished. */
 function notifyIfAway(body: string, level: 'success' | 'warning'): void {
   const win = getMainWindow();
   if (win && !win.isDestroyed() && win.isFocused()) return;
@@ -56,7 +54,6 @@ export function registerBatchExportHandlers(): void {
     const items = parseBatchItems(rawItems);
     if (items.length === 0) return empty;
 
-    // Claimed before the picker opens, so a second click cannot stack a second dialog.
     const job = new AbortController();
     activeBatch = job;
     try {
@@ -119,8 +116,6 @@ export function registerBatchExportHandlers(): void {
     return true;
   });
 
-  // The conversation files themselves, as they are on disk — the same bytes a drag-out or
-  // "Copy file" hands over, just bundled into one archive.
   ipcMain.handle(IPC.EXPORT_FILES_ZIP, async (event, filePaths: unknown): Promise<ZipExportResult> => {
     if (event.sender !== getMainWindow()?.webContents || !Array.isArray(filePaths)) return { ok: false };
     const files: string[] = [];

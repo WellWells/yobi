@@ -1,12 +1,3 @@
-/**
- * The app's ImageCodec for a LINE file send: Electron's nativeImage. Loaded lazily (it pulls in
- * Electron), so the send's own modules stay testable with a fake codec.
- *
- * Measured on Electron 44 (Windows): createFromBuffer does not apply EXIF orientation (linePhoto
- * turns the preview upright itself), toBitmap gives premultiplied BGRA, and
- * createThumbnailFromPath gives the frame the Shell's thumbnail handlers make — the same source
- * line-cli asks Windows for — and rejects a file that has none rather than returning its icon.
- */
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -43,15 +34,18 @@ export const electronImageCodec: ImageCodec = {
     const [width, height] = previewSize(size.width, size.height, maxSide);
     return bgraOf(scaled(frame, width, height));
   },
+  pictureFrame: async (path, width, height) => {
+    let frame: NativeImage;
+    try {
+      frame = await nativeImage.createThumbnailFromPath(path, { width, height });
+    } catch {
+      throw new Error('the system has no thumbnail for this picture');
+    }
+    if (frame.isEmpty()) throw new Error('the system returned an empty thumbnail');
+    return bgraOf(scaled(frame, width, height));
+  },
 };
 
-/**
- * A WebP as a JPEG of width × height (its own size, or smaller). nativeImage decodes only PNG and
- * JPEG (measured on Electron 44: a YouTube cover's WebP comes back empty); Windows has a WebP codec,
- * reached through the file's Shell thumbnail as a video's frame is. The thumbnail is scaled to fill
- * the box asked for — larger than the picture too — so ask for the picture's own size. Rejects when
- * Windows has no codec for it.
- */
 export async function webpAsJpeg(bytes: Buffer, width: number, height: number, quality: number): Promise<Buffer> {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'yobi-webp-'));
   try {

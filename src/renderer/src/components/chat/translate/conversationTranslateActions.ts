@@ -24,7 +24,6 @@ function ensureSubscribed(): void {
   });
 }
 
-/** Opens the new conversation, the way a finished send opens its file. */
 async function openFile(filePath: string): Promise<void> {
   const files = await fileApi.getList();
   const app = useAppStore.getState();
@@ -37,10 +36,6 @@ async function openFile(filePath: string): Promise<void> {
   startTransition(() => useAppStore.getState().setFileContent(content));
 }
 
-/**
- * Translates every turn of a conversation into a new one, titled after it and the language, and opens it.
- * One at a time; the original is never changed.
- */
 export async function translateConversation(path: string, to: TranslateLanguage): Promise<void> {
   const store = useTranslateStore.getState();
   if (store.conversation) return;
@@ -69,10 +64,6 @@ export async function translateConversation(path: string, to: TranslateLanguage)
   showAppNotice({ title: t('chat.translate.conversation.failed'), message: conversationFailureDetail(result, t), level: 'error' });
 }
 
-/**
- * Why a whole-conversation translation failed, in the user's words. `empty` with a turn number is
- * the model answering one turn with nothing; without one, the conversation itself had no text.
- */
 export function conversationFailureDetail(
   result: Extract<ConversationTranslateResult, { ok: false }>,
   t: (key: string) => string,

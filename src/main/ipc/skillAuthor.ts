@@ -7,6 +7,7 @@ import type {
   SkillDraftProgress, SkillDraftRequest, SkillDraftResult, SkillDraftStep, SkillOtherFile, SkillTestResult, SkillTextFiles,
   SkillTryRequest, SkillTryResult,
 } from '../../shared/skillAuthoring';
+import { isFailedTurn } from '../../shared/conversationDoc';
 import type { ConversationTurn } from '../../shared/conversationDoc';
 import { config, saveConfig } from '../config';
 import type { FlowExecutorDeps } from '../flow/types';
@@ -24,34 +25,24 @@ import { EDITABLE_SKILL_FILE } from '../agentSkills/skillTextFiles';
 import { loadConversation } from '../chat/conversationStore';
 import { isAllowedFilePath } from './context';
 
-/** Each turn of a long answer read for a draft: the shape of the work, not every paragraph of it. */
 const TURN_RESPONSE_MAX = 3_000;
-/** What a revise shows the model of the skill's files; the rest goes by name (a signed-out Gemini takes 32,000 a message). */
 const REVISE_MATERIAL_MAX = 20_000;
 const ANSWER_MAX = 2_000;
 const QUESTION_MAX = 600;
 const OTHER_FILES_MAX = 1_000;
 const DRAFT_ID_MAX = 64;
-/**
- * How long one drafting call may take: a reply is several whole files, and Claude's wait is a total
- * that hands over whatever was written by then. The chat setting (120 s by default) would cut drafts off;
- * this is the longest that setting allows, and the editor shows the seconds and a Stop button.
- */
 export const SKILL_DRAFT_TIMEOUT_MS = 300_000;
 
-/** One draft or one try at a time: a new one cancels the old, as the editor shows only the latest. */
 let running: AbortController | null = null;
 
 function text(value: unknown, max: number): string {
   return typeof value === 'string' ? value.trim().slice(0, max) : '';
 }
 
-/** The model skills are written and tried with: the one picked last, or the chat model when none was. */
 export function skillAuthorModelUrl(): string {
   return config.skillAuthorUrl.trim() || config.targetUrl;
 }
 
-/** Remembered only when it differs from what would be used anyway, so "follow the chat model" survives picking it. */
 function rememberSkillAuthorModel(providerUrl: string): void {
   if (providerUrl === skillAuthorModelUrl()) return;
   config.skillAuthorUrl = providerUrl;
@@ -78,10 +69,6 @@ function turnText(turn: ConversationTurn, index: number): string {
   return `TURN ${index + 1}\nUSER: ${turn.prompt.trim()}\nASSISTANT: ${response.trim()}`;
 }
 
-/**
- * The conversation a draft reads: the first turn (what the task was) and then as many of the latest
- * turns as fit (how the user corrected it and what they kept).
- */
 export function conversationForDraft(turns: readonly ConversationTurn[], max = SKILL_DRAFT_CONVERSATION_MAX): string {
   if (turns.length === 0) return '';
   const first = turnText(turns[0], 0);
@@ -97,7 +84,6 @@ export function conversationForDraft(turns: readonly ConversationTurn[], max = S
   return [first.slice(0, max), ...(skipped > 0 ? [`[${skipped} turn(s) left out]`] : []), ...tail].join('\n\n');
 }
 
-/** The editor's files as sent from the page: only the editable kinds, SKILL.md required. */
 export function readEditorFiles(raw: unknown): SkillTextFiles | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const files: SkillTextFiles = {};
@@ -116,7 +102,6 @@ function readOthers(raw: unknown): SkillOtherFile[] {
   });
 }
 
-/** The files the page says AI wrote, among those sent: only which local rules apply, never prompt text. */
 function readAuthored(raw: unknown, files: SkillTextFiles): Set<string> {
   return new Set(Array.isArray(raw) ? raw.filter((rel): rel is string => typeof rel === 'string' && Object.hasOwn(files, rel)) : []);
 }
@@ -132,11 +117,6 @@ function fileRank(rel: string): number {
   return 2;
 }
 
-/**
- * What a revise shows the model: SKILL.md, then scripts and references while they fit; the rest
- * by name. A test file (`evals/`, from an import or an older draft) always goes by name: a draft
- * writes none.
- */
 export function reviseMaterial(files: SkillTextFiles, others: readonly SkillOtherFile[], max = REVISE_MATERIAL_MAX): { shown: SkillTextFiles; others: SkillOtherFile[] } {
   const shown: SkillTextFiles = {};
   const hidden = [...others];
@@ -198,7 +178,6 @@ async function draftSetup(request: SkillDraftRequest, installed: string[], prior
     const files = readEditorFiles(request.files);
     if (!files) return null;
     const base = installedName(request.name);
-    // "Fix": what is wrong is found here again, on the files sent, not taken from the page.
     const problems = request.fixProblems === true
       ? problemsForModel(await checkSkillFiles(files, { authored: readAuthored(request.authored, files), others: readOthers(request.others), base }))
       : [];
@@ -213,10 +192,9 @@ async function draftSetup(request: SkillDraftRequest, installed: string[], prior
       base,
     };
   }
-  // The path comes from the page: only a conversation in the output folder is read.
   if (!await isAllowedFilePath(request.conversationPath)) return null;
   const loaded = await loadConversation(request.conversationPath);
-  const conversation = loaded ? conversationForDraft(loaded.doc.turns) : '';
+  const conversation = loaded ? conversationForDraft(loaded.doc.turns.filter((turn) => !isFailedTurn(turn))) : '';
   return conversation ? { input: { ...common, mode: 'conversation', conversation }, baseFiles: {}, others: [] } : null;
 }
 
@@ -231,7 +209,6 @@ export async function draftSkill(raw: unknown): Promise<SkillDraftResult> {
   const providerUrl = pickedModel(request.providerUrl);
   const controller = begin();
   const draftId = text(request.draftId, DRAFT_ID_MAX);
-  // A stopped draft may still be running its checks; the editor already said it stopped.
   const onStep = (step: SkillDraftStep): void => {
     if (!controller.signal.aborted) sendToRenderer(IPC.SKILLS_DRAFT_PROGRESS, { draftId, step } satisfies SkillDraftProgress);
   };
@@ -257,7 +234,6 @@ export async function draftSkill(raw: unknown): Promise<SkillDraftResult> {
   }
 }
 
-/** The local checks of the editor's files: structure and each script's example run, no model call. */
 export async function testSkill(raw: unknown): Promise<SkillTestResult> {
   const request = raw as { files?: unknown; others?: unknown; name?: unknown; authored?: unknown } | null;
   const files = readEditorFiles(request?.files);
@@ -269,7 +245,6 @@ export async function testSkill(raw: unknown): Promise<SkillTestResult> {
   return { ok: true, report };
 }
 
-/** "Try it": the user's request run by the agent on the picked model, the editor's files standing in for the skill. */
 export async function trySkill(raw: unknown): Promise<SkillTryResult> {
   const request = raw as SkillTryRequest | null;
   const files = readEditorFiles(request?.files);

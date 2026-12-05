@@ -8,14 +8,12 @@ import { cancelTranslation, failureText, queueTranslation, rememberLanguage } fr
 
 export interface SelectionTranslation {
   text: string;
-  /** The selection when it was taken, so the bar stays put once the selection itself is gone. */
   range: Range;
   to: TranslateLanguage;
   id: string;
   status: 'queued' | 'waiting' | 'running' | 'done' | 'error';
   result: string;
   error: string;
-  /** The model lost a code block, formula or link: the result is shown as it wrote it. */
   unmatched: boolean;
   providerUrl: string;
 }
@@ -25,7 +23,6 @@ export interface SelectedText {
   range: Range;
 }
 
-/** The page's selection, with its range copied so it outlives the selection itself. */
 export function takeSelectedText(): SelectedText | null {
   const selection = window.getSelection();
   const text = selection?.toString().trim() ?? '';
@@ -33,10 +30,6 @@ export function takeSelectedText(): SelectedText | null {
   return { text, range: selection.getRangeAt(0).cloneRange() };
 }
 
-/**
- * Translating what is selected: the result shows in the selection bar's unfolded area and is
- * never written anywhere. A new language re-runs it; closing cancels a request still out.
- */
 export function useSelectionTranslate(): {
   current: SelectionTranslation | null;
   open: (to?: TranslateLanguage, held?: SelectedText | null) => boolean;
@@ -74,10 +67,6 @@ export function useSelectionTranslate(): {
     });
   }, []);
 
-  /**
-   * Translates `held` (the selection as it was when the language menu opened: typing in its
-   * search takes the page's selection away) or else what is selected now, into `to` or the default.
-   */
   const open = useCallback((to?: TranslateLanguage, held?: SelectedText | null): boolean => {
     const taken = held ?? takeSelectedText();
     if (!taken) return false;
@@ -97,7 +86,6 @@ export function useSelectionTranslate(): {
     setCurrent(null);
   }, []);
 
-  // A request still out when the chat goes away is dropped with it.
   useEffect(() => () => {
     const state = live.current;
     if (state && state.status !== 'done' && state.status !== 'error') cancelTranslation(state.id);

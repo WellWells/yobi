@@ -4,37 +4,17 @@ import { homedir } from 'node:os';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-/*
- * Runs a skill's JavaScript with no confirmation, so the sandbox is what keeps it harmless: Yobi's
- * own runtime as Node (no install needed), Node's permission model (no writes, no child processes,
- * no workers, reads only the skill's folder), a preload that takes the network away (the
- * permission model in Node 24 does not cover it), no inherited environment, a timeout and capped
- * output. It computes and prints; that is all it can do.
- */
-
 export const SANDBOX_TIMEOUT_MS = 10_000;
 export const SANDBOX_OUTPUT_MAX = 65_536;
 const SANDBOX_HEAP_MB = 256;
 
 const SCRIPT_EXT = /\.(mjs|js|cjs)$/i;
 
-/** Network and process modules the preload refuses, by import, require and getBuiltinModule alike. */
 const BLOCKED_MODULES = [
   'net', 'http', 'https', 'http2', 'tls', 'dgram', 'dns', 'dns/promises',
   'child_process', 'worker_threads', 'cluster', 'inspector', 'inspector/promises',
 ] as const;
 
-/*
- * The doors Node's permission model leaves open, each found by a probe script on Electron 44 / Node
- * 24.21 and closed here:
- * - signals and priorities reach the user's other processes: `process.kill` could end Yobi itself;
- * - a module hook of the script's own, answering first (`shortCircuit`), loaded `node:net` past
- *   ours, and an overridden `Module._resolveFilename` can make another name resolve to it — so the
- *   resolved URL is checked too, and no script registers a hook;
- * - Electron's own bindings (`process._linkedBinding`) hold shell.openPath (starts a program),
- *   writeShortcutLink (writes a file) and a URL loader; `_debugProcess` turns on another process's
- *   debugger.
- */
 const PRELOAD = [
   "import os from 'node:os';",
   "import Module, { registerHooks, syncBuiltinESMExports } from 'node:module';",
@@ -60,7 +40,6 @@ export function isSandboxScript(rel: string): boolean {
 
 export interface SandboxRun {
   skillDir: string;
-  /** A path inside the skill folder, as the skill writes it (scripts/x.mjs). */
   script: string;
   args?: readonly string[];
   stdin?: string;
@@ -74,7 +53,6 @@ export interface SandboxResult {
   stderr: string;
   timedOut: boolean;
   truncated: boolean;
-  /** Not run: outside the skill folder, not JavaScript, or not there. */
   refused?: 'path' | 'type' | 'missing';
 }
 
@@ -82,7 +60,6 @@ function refused(reason: NonNullable<SandboxResult['refused']>): SandboxResult {
   return { exitCode: null, stdout: '', stderr: '', timedOut: false, truncated: false, refused: reason };
 }
 
-/** The script's absolute path, or why it may not run. */
 async function resolveScript(skillDir: string, script: string): Promise<string | SandboxResult> {
   const root = path.resolve(skillDir);
   const rel = script.trim().replace(/\\/g, '/');
@@ -98,10 +75,6 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/**
- * Output with the skill folder written as SKILL_DIR and the home folder as ~: both hold the
- * account name, and a script's output goes into prompts (a stack trace, "cannot find package").
- */
 export function scrubPaths(text: string, skillDir: string): string {
   if (!text) return text;
   let out = text;
@@ -115,7 +88,6 @@ export function scrubPaths(text: string, skillDir: string): string {
   return out;
 }
 
-/** Only what Node needs to start: the user's environment may hold keys. */
 function sandboxEnv(): NodeJS.ProcessEnv {
   return {
     ELECTRON_RUN_AS_NODE: '1',
@@ -123,10 +95,6 @@ function sandboxEnv(): NodeJS.ProcessEnv {
   };
 }
 
-/**
- * The folder where it really is. Node checks every link on the way to the script, so a folder
- * reached through one (macOS's /var is /private/var) is refused at the link itself.
- */
 async function realFolder(dir: string): Promise<string> {
   const given = path.resolve(dir);
   return fs.realpath(given).catch(() => given);
@@ -161,7 +129,6 @@ export async function runSandboxedScript(run: SandboxRun): Promise<SandboxResult
   };
   child.stdout.on('data', (chunk: Buffer) => { stdout = take(stdout, chunk); });
   child.stderr.on('data', (chunk: Buffer) => { stderr = take(stderr, chunk); });
-  // A script that never reads stdin closes it early; writing then must not throw.
   child.stdin.on('error', () => undefined);
   child.stdin.end(run.stdin ?? '');
 

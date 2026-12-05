@@ -3,9 +3,7 @@ import type { BotChatEvent, BotChatKind } from '../botChat/types';
 
 export type LineChatKind = BotChatKind;
 
-/** A typed line (`sentAt` = LINE's `timestamp`; `redelivered` = LINE's `isRedelivery`). */
 export interface LineTextEvent extends BotChatEvent {
-  /** Answering with it is free; it lapses soon after the message (`messaging.ts` then pushes). */
   replyToken?: string;
 }
 
@@ -31,7 +29,6 @@ export function parseTextEvents(body: webhook.CallbackRequest): LineTextEvent[] 
   return out;
 }
 
-/** Who sent an event and in which chat; null without a user id (LINE omits it for some group events). */
 function senderOf(source: webhook.Source | undefined): { userId: string; chatId: string; chatKind: LineChatKind } | null {
   const userId = source?.userId?.trim();
   if (!source || !userId) return null;
@@ -42,13 +39,11 @@ function senderOf(source: webhook.Source | undefined): { userId: string; chatId:
   return chatId ? { userId, chatId, chatKind: source.type } : null;
 }
 
-/** A tap on a postback button: who, where, the reply token (a reply is free) and the data as sent. */
 export interface LinePostbackEvent {
   userId: string;
   chatId: string;
   chatKind: LineChatKind;
   replyToken?: string;
-  /** Whatever the tapping client sent back; checked by the handler of its prefix. */
   data: string;
 }
 
@@ -64,17 +59,12 @@ export function parsePostbackEvents(body: webhook.CallbackRequest): LinePostback
   return out;
 }
 
-/** The bot was added to, or removed from, a group or a multi-person chat. */
 export interface LineChatEvent {
   type: 'join' | 'leave';
   chatId: string;
   chatKind: 'group' | 'room';
 }
 
-/**
- * Joins and leaves, so the settings page can list the groups the bot is in and set what each one
- * grants. (LINE sends no join for groups the bot was already in; their first message registers them.)
- */
 export function parseChatEvents(body: webhook.CallbackRequest): LineChatEvent[] {
   const out: LineChatEvent[] = [];
   for (const event of body.events ?? []) {

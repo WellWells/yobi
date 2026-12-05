@@ -20,10 +20,8 @@ import {
 import { SKILLS_WITHOUT_OUTPUT_KEY } from '../../../shared/flowSkillSchema';
 import { checkBlockStructure } from '../../../shared/flowBlockStructure';
 
-/** Steps taken out of a flow with the places they had, ascending by place. */
 export type RemovedSteps = ReadonlyArray<{ index: number; step: SkillInstance }>;
 
-/** Why a step did not move: `edge` (first or last step) needs no message, the others do. */
 export type MoveStepResult = { ok: true } | { ok: false; reason: 'edge' | 'block' | 'outsideLoop' };
 
 export const MOVE_BLOCKED_MESSAGE = {
@@ -39,10 +37,6 @@ interface ActionState {
   executionResult: FlowExecutionResult | null;
   isExecuting: boolean;
   runningFlowIds: string[];
-  /**
-   * Each step as it ran (`stepRunKey`), per flow, taken from the saved flow when its run started:
-   * the results say which steps were changed since. In memory only.
-   */
   runSnapshots: Record<string, Record<string, string>>;
 
   loadFlows: () => Promise<void>;
@@ -55,7 +49,6 @@ interface ActionState {
   setFlowsEnabled: (flowIds: string[], enabled: boolean) => Promise<void>;
   duplicateFlow: (flowId: string) => Promise<FlowDefinition | null>;
   reorderFlows: (orderedIds: string[]) => Promise<void>;
-  /** Main saved the flows in a new order (a reorder, or a move into a folder): unsaved edits stay. */
   adoptSavedOrder: (saved: FlowDefinition[]) => void;
   executeFlow: (flowId: string) => Promise<FlowExecutionResult | null>;
   abortFlow: (flowId: string) => Promise<void>;
@@ -66,25 +59,14 @@ interface ActionState {
     providerUrl?: string,
   ) => Promise<FlowBuildOutcome>;
   adoptFlow: (flow: FlowDefinition) => void;
-  /** A flow main saved over (an agent's confirmed change): both the editor copy and the saved copy take it. */
   replaceSavedFlow: (flow: FlowDefinition) => void;
-  /** A flow main deleted on its own (a one-time flow after its run). */
   dropRemovedFlow: (flowId: string) => void;
   restoreFlow: (flowId: string) => void;
-  /**
-   * An edit like any other: it is saved with the flow, on Save. `at` is the index it goes in at (a
-   * step card's "insert below"); without it, the end of the flow, inside a block left open at the end.
-   * The new step's id, or null when the flow is not there.
-   */
   addStep: (flowId: string, type?: SkillType, at?: number) => string | null;
-  /** What it took out (a loop or condition takes its end marker too), for a way back; null when nothing. */
   removeStep: (flowId: string, stepId: string) => RemovedSteps | null;
-  /** Puts removed steps back at the places they were taken from; ones already back are left alone. */
   restoreRemovedSteps: (flowId: string, removed: RemovedSteps) => void;
-  /** A copy right under the step (a loop or condition: its whole block); the copy's id, or null. */
   duplicateStep: (flowId: string, stepId: string) => string | null;
   updateStep: (flowId: string, stepId: string, patch: Partial<SkillInstance>) => void;
-  /** Swaps the step with its neighbour, unless that would leave the if/loop blocks unpaired. */
   moveStep: (flowId: string, stepId: string, direction: 'up' | 'down') => MoveStepResult;
   reorderSteps: (flowId: string, activeId: string, overId: string) => void;
   updateTrigger: (flowId: string, trigger: TriggerConfig) => void;
@@ -97,8 +79,6 @@ interface ActionState {
   importFlows: (flows: FlowDefinition[]) => Promise<void>;
 }
 
-// Saves can overlap (Run saves first, then Ctrl+S). Each request gets a number; a reply older than
-// one already applied to that flow is dropped so it cannot roll the saved copy back.
 let saveRequestSeq = 0;
 const appliedSaveSeq = new Map<string, number>();
 
@@ -142,7 +122,6 @@ export const useFlowStore = create<ActionState>((set, get) => ({
 
   saveFlow: async (flow, source, reviewed) => {
     const seq = ++saveRequestSeq;
-    // The editor stays live while main writes flows.json: edits made meanwhile must survive the reply.
     const sent = cloneFlow(flow);
     const saved = await (reviewed ? flowApi.save(flow, source ?? 'user', true) : source ? flowApi.save(flow, source) : flowApi.save(flow));
     if (!saved) return;
@@ -302,7 +281,6 @@ export const useFlowStore = create<ActionState>((set, get) => ({
       : state));
   },
 
-  // Unsaved edits to the open flow outlive it as an unsaved copy: saving brings the flow back.
   dropRemovedFlow: (flowId) => {
     set((state) => {
       const open = state.flows.find((f) => f.id === flowId);
@@ -335,7 +313,6 @@ export const useFlowStore = create<ActionState>((set, get) => ({
     const existing = flow.steps;
     const sameTypeCount = existing.filter(s => s.type === type).length;
     const base = DEFAULT_OUTPUT_BASE[type] ?? type;
-    // Counting from sameTypeCount + 1 keeps the usual names and never re-binds a deleted step's key.
     const autoKey = SKILLS_WITHOUT_OUTPUT_KEY.includes(type) ? undefined : nextFreeOutputKey(base, existing, sameTypeCount + 1);
     const step = createDefaultStep(type, autoKey, t);
     if (type === 'loop') {
@@ -376,7 +353,6 @@ export const useFlowStore = create<ActionState>((set, get) => ({
       flows: state.flows.map((f) => {
         if (f.id !== flowId) return f;
         const steps = [...f.steps];
-        // Ascending, so each lands where it was among the ones put back before it.
         for (const { index, step } of removed) {
           if (steps.some((s) => s.id === step.id)) continue;
           steps.splice(Math.min(index, steps.length), 0, step);
@@ -424,7 +400,6 @@ export const useFlowStore = create<ActionState>((set, get) => ({
     if (!flow || idx < 0 || targetIdx < 0 || targetIdx >= flow.steps.length) return { ok: false, reason: 'edge' };
     const steps = [...flow.steps];
     [steps[idx], steps[targetIdx]] = [steps[targetIdx], steps[idx]];
-    // A flow that is already broken can still be moved, so the buttons remain a way to repair it.
     const issue = checkBlockStructure(flow.steps) ? null : checkBlockStructure(steps);
     if (issue) return { ok: false, reason: issue.kind === 'outsideLoop' ? 'outsideLoop' : 'block' };
     set((state) => ({
@@ -501,8 +476,6 @@ export const useFlowStore = create<ActionState>((set, get) => ({
     }));
   },
 
-  // Main broadcasts every flow's run, so only the open flow's logs are kept. The check reads the
-  // selection inside set(): a listener closure would compare against a stale selection.
   appendExecutionLog: (log) => {
     set((state) => (log.flowId === state.selectedFlowId
       ? { executionLogs: [...state.executionLogs.slice(-499), log] }
@@ -544,8 +517,6 @@ export const useFlowStore = create<ActionState>((set, get) => ({
         ...raw,
         id,
         name,
-        // Read-state checkpoints are keyed by step id: a copy sharing ids with another flow would
-        // share its seen items and on_change value. New copy, new ids — as duplicate() does.
         steps: (raw.steps ?? []).map((s) => ({ ...s, id: createId(), config: { ...s.config } })),
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),

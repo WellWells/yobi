@@ -1,26 +1,12 @@
 import { DEFAULT_SKILL_CONFIG } from '../shared/flowSkillSpecs';
 import type { FlowDefinition, FlowVariable, SkillInstance, TriggerConfig } from '../shared/types';
 
-/*
- * What "explain this flow" reads: the whole flow, every step with every setting it runs with.
- * Unlike the edit material (`renderFlowForEdit`, which leaves out defaults so the model does not
- * write them back), a setting left at its default still decides what the step does — "platform:
- * auto" is where the message goes — so the explanation sees it. Only blank settings are left out.
- *
- * Chats are named, not numbered: given the ids, the explanation said the results go to a Telegram
- * chat "-100…" while the step itself shows the group's name. Every chat id the material holds — a
- * bot step's recipients, a chat variable's value, a trigger's allowed users — that this computer
- * can name is replaced by the name the editor shows for it; only an id nothing names stays as is.
- */
-
-/** Chat ids → the names the recipient picker shows (`loadChatNames`). */
 export type ChatNames = ReadonlyMap<string, string>;
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/** Every known chat id in the text, as a whole token, replaced by its name. */
 export function nameChatIds(text: string, names: ChatNames): string {
   if (names.size === 0 || !text) return text;
   const ids = [...names.keys()].filter(Boolean).sort((a, b) => b.length - a.length).map(escapeRegExp);
@@ -31,7 +17,6 @@ export function nameChatIds(text: string, names: ChatNames): string {
 
 function stepSettings(step: SkillInstance, names: ChatNames): Record<string, string> {
   const merged: Record<string, string> = { ...(DEFAULT_SKILL_CONFIG[step.type] ?? {}), ...step.config };
-  // A step saved before `chatIds` existed still has its recipients under `chatId`.
   if (step.type === 'bot' && !merged.chatIds?.trim() && merged.chatId?.trim()) merged.chatIds = merged.chatId;
   if (step.type === 'bot') delete merged.chatId;
   const settings: Record<string, string> = {};
@@ -55,10 +40,6 @@ function variableMaterial(variable: FlowVariable, names: ChatNames): Record<stri
   return { ...variable, value: nameChatIds(variable.value ?? '', names) };
 }
 
-/**
- * The flow as one JSON document. Each step carries its position instead of its id: the person sees
- * "step 2" in the editor, and the model otherwise names steps by an id they never see.
- */
 export function renderFlowForExplain(flow: FlowDefinition, names: ChatNames = new Map()): string {
   return JSON.stringify({
     name: flow.name,
@@ -78,7 +59,6 @@ export function renderFlowForExplain(flow: FlowDefinition, names: ChatNames = ne
   }, null, 2);
 }
 
-/** A contact as the contact directory keeps it: a group's title, a person's name. */
 export interface NamedContact {
   id: string;
   title?: string;
@@ -92,11 +72,6 @@ function contactName(contact: NamedContact): string {
   return contact.title?.trim() || fullName || (contact.username ? `@${contact.username}` : '');
 }
 
-/**
- * Chat ids → names: the recipient picker's own list first (paired people, channels, LINE PC's
- * chats), then every chat and person the bots have met (a group keeps its title there after it
- * leaves the lists). An id with no name is left out, so it stays as written.
- */
 export function chatNamesFrom(
   entries: ReadonlyArray<{ id: string; label: string }>,
   contacts: readonly NamedContact[],

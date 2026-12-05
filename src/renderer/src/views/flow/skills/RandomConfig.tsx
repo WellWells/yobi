@@ -12,17 +12,12 @@ import {
   type RandomFieldIssue,
 } from '../../../../../shared/flowRandom';
 
-// Whole keys, so the i18n check sees them.
 const ISSUE_KEY: Record<RandomFieldIssue, string> = {
   format: 'flow.skill.random.error.format',
   unsafe: 'flow.skill.random.error.unsafe',
   countRange: 'flow.skill.random.error.countRange',
 };
 
-/**
- * A whole number or one `{{variable}}`, as the runner reads min, max and count: a number input
- * would drop the variable an AI-built or imported step holds. ↑/↓ still step a number.
- */
 const IntegerOrVariableInput: React.FC<{
   label: string;
   value: string;
@@ -60,7 +55,7 @@ export const RandomConfig: React.FC<SkillConfigProps> = ({ step, onChange, t }) 
 
   return (
     <Stack gap="xs">
-      {/* min and max read as one range, so they share a row even in a narrow card. */}
+      {}
       <SimpleGrid type="container" cols={{ base: 2, [PAIR_FIELDS_FROM]: 3 }} spacing="xs" verticalSpacing="xs">
         <IntegerOrVariableInput
           label={t('flow.skill.random.min')}
@@ -84,7 +79,7 @@ export const RandomConfig: React.FC<SkillConfigProps> = ({ step, onChange, t }) 
           onChange={set('count')}
         />
       </SimpleGrid>
-      {/* Hidden at one number, where it does nothing; the value stays for when the count goes up. */}
+      {}
       {isMulti && (
         <SettingRow
           label={t('flow.skill.random.unique')}

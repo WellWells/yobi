@@ -7,25 +7,16 @@ import { writeFileAtomic } from '../atomicWrite';
 import { Mutex } from '../flow/lanes';
 import { getFlowDataDir } from '../flow/paths';
 
-/*
- * What Yobi last knew of each Notion document's page: the common ancestor for the three-way merge,
- * and the conflicts waiting for the user. Kept beside the version history, outside outputs (every
- * .md there is read as a conversation), one JSON file per document id.
- */
-
 export const NOTION_SYNC_DIR_NAME = 'notion-sync';
 
 export interface NotionSyncState {
   v: 1;
-  /** Notion's text (not spaced) when the document last matched the page. */
   base: string;
   baseTitle: string;
-  /** `page_last_edited_at` at that moment. Empty: never synced, the next pull takes Notion's text. */
   baseEditedAt: string;
   syncedAt: string;
   conflicts: MergeConflict[];
   lastError?: { kind: NotionCallError; at: string };
-  /** Notion left blocks out of the last read. */
   partial?: boolean;
 }
 
@@ -98,11 +89,6 @@ export function readNotionSync(id: string): Promise<NotionSyncState | null> {
   return lockFor(id).runExclusive(() => readUnlocked(id));
 }
 
-/**
- * Reads, changes and writes one document's state under its lock. `change` returning null deletes
- * the state. An unreadable file reads as none: the next pull then takes Notion's text as the base,
- * which never sends anything to Notion by itself.
- */
 export function updateNotionSync(
   id: string,
   change: (state: NotionSyncState | null) => NotionSyncState | null | Promise<NotionSyncState | null>,

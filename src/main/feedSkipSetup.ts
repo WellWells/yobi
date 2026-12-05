@@ -17,12 +17,10 @@ import { sendLog } from './helpers';
 import { t } from './i18n';
 import type { OneShotReply } from './chat/oneShot';
 
-/** One prompt to the model, as the setup asks it (`runOneShot` in the app). */
 export type SetupAsk = (providerUrl: string, prompt: string, signal: AbortSignal) => Promise<OneShotReply>;
 
 const EXAMPLES_PER_KIND = 2;
 
-/** The model a step with this field would judge with: its own, else the default, as at run time. */
 function judgeModel(providerUrl: string): string {
   return providerUrl.trim() || config.targetUrl;
 }
@@ -46,11 +44,9 @@ async function latestItems(url: string, signal: AbortSignal, strings: Record<str
 
 interface SetupAsker {
   ask: SkipAsk;
-  /** The model's last failure, already in the user's words; unset when only its answers were unreadable. */
   failure: () => string | undefined;
 }
 
-/** The model's answer, or a thrown error: a stop as `FlowAbortError`, a failure in the user's words. */
 function askVia(ask: SetupAsk, providerUrl: string, signal: AbortSignal): SetupAsker {
   let failure: string | undefined;
   return {
@@ -65,7 +61,6 @@ function askVia(ask: SetupAsk, providerUrl: string, signal: AbortSignal): SetupA
   };
 }
 
-/** The kinds of article the feed's latest items fall into, largest first, for the user to tick. */
 export async function analyzeFeedKinds(
   url: string,
   providerUrl: string,
@@ -100,7 +95,6 @@ export async function analyzeFeedKinds(
   }
 }
 
-/** The feed's latest items as a run with these rules would judge them. */
 export async function trySkipRules(
   url: string,
   rulesText: string,
@@ -117,7 +111,6 @@ export async function trySkipRules(
     if (!('items' in read)) return read;
     const asker = askVia(ask, judgeModel(providerUrl), signal);
     const { verdicts, failedBatches, firstError } = await judgeFeedItems(read.items, rules, asker.ask, locale);
-    // A try that could not judge some items would report them as kept: say it failed instead.
     if (failedBatches > 0) {
       sendLog(`⚠️ [Flow] Skip rules try: ${failedBatches} batch(es) not judged (${firstError})`);
       return { status: 'error', message: asker.failure() ?? t(strings, 'flow.skill.rss.skip.analyzeUnreadable') };

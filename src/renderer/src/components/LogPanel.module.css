@@ -1,6 +1,3 @@
-/* The log is a page of Settings, beside its nav: the toolbar answers to the pane's width. Too
-   narrow for one line, the level chips move to a row of their own under the search, the count and
-   the buttons. Two classes: Mantine's Group sets its no-wrap from its own class. */
 .panel {
   container-type: inline-size;
 }
@@ -17,7 +14,6 @@
   }
 }
 
-/* Baseline, not top: the 11px level/scope tags share one text line with the 14px time and message. */
 .logEntry {
   display: flex;
   align-items: baseline;
@@ -35,8 +31,6 @@
   background: transparent;
 }
 
-/* --bg-secondary is the themed surface one step above the list, so the stripe shows on light and
-   dark themes alike. */
 .logEntry.odd {
   background: var(--bg-secondary);
 }
@@ -46,24 +40,16 @@
   background: var(--mantine-color-default-hover);
 }
 
-/* A run boundary — a flow starting, or the app itself. Padding only, never
-   margin: the virtualizer measures each row's own border box, and a top margin
-   would collapse out through the positioned wrapper and go unmeasured, leaving
-   the following rows overlapping by exactly that much. */
 .logEntry.runStart {
   border-top: 1px solid var(--mantine-color-default-border);
   padding-top: 13px;
 }
 
-/* The date above the first line of a day. Padding only, for the virtualizer (see .runStart). */
 .day {
   font-variant-numeric: tabular-nums;
   user-select: text;
 }
 
-/* Severity in a fixed-width column so the tags line up; long translations clip instead of
-   breaking the column. Clickable, like .scope. Both are at least MIN_TARGET_PX (24px) tall: the
-   12px tag at line-height 1.9 is 22.8px, next to other targets (WCAG 2.5.8). */
 .level {
   flex-shrink: 0;
   min-height: 24px;
@@ -82,7 +68,6 @@
   transition: background 0.12s ease, opacity 0.12s ease;
 }
 
-/* Only error and warning get a wash, so they stand out while scrolling. */
 .level.levelError {
   color: var(--error-text);
   background: color-mix(in srgb, var(--error) 16%, transparent);
@@ -102,8 +87,6 @@
   color: var(--mantine-color-accent-text);
 }
 
-/* Fixed-width dimmed column so the eye skips straight to the message. Colour only, no opacity on
-   top: muted at 0.75 opacity falls to 3.9:1 (WCAG 1.4.3). */
 .logTime {
   flex-shrink: 0;
   color: var(--mantine-color-dimmed);
@@ -111,9 +94,6 @@
   user-select: text;
 }
 
-/* Who this line belongs to: flow name + loop position, or a task id. Quiet
-   enough to skip when following the message column, and clickable to narrow the
-   panel to that run — hence the pointer and the hover lift. */
 .scope {
   flex-shrink: 1;
   min-width: 0;
@@ -142,8 +122,6 @@
   min-width: 0;
 }
 
-/* The per-row copy button shows only on the row under the pointer or holding focus, so the list
-   is not a column of identical icons; it stays in the tab order. Touch screens keep it shown. */
 .copyEntry {
   flex-shrink: 0;
   align-self: flex-start;
@@ -163,7 +141,6 @@
   }
 }
 
-/* Preserve newlines and wrap long tokens; the virtualizer measures each entry's actual height. */
 .logText {
   line-height: 1.6;
   flex: 1;
@@ -173,7 +150,6 @@
   user-select: text;
 }
 
-/* Keep the message readable when metadata would otherwise take most of the pane's width. */
 @container (max-width: 599px) {
   .logEntry {
     display: grid;

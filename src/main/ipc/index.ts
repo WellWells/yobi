@@ -15,6 +15,7 @@ import {
 } from '../helpers';
 import { loadLanguageData, localizeUserFacingError } from '../i18n';
 import { reportSendFailure } from '../taskReporting';
+import { keepQuestionAtQuit } from '../chat/unansweredAtQuit';
 import { titleFromPrompt } from '../output';
 import { whileConversationBusy } from '../conversationBusy';
 import { pinsProvider, resolveUrlPrompt } from '../urlParser';
@@ -35,6 +36,7 @@ import { registerBatchExportHandlers } from './batchExport';
 import { registerComposerEditorHandlers } from './composerEditor';
 import { registerTelegramHandlers } from './telegram';
 import { registerLineHandlers } from './line';
+import { registerLineAccountsHandlers } from './lineAccounts';
 import { registerSocketBotHandlers } from './socketBots';
 import { announceBotPermissionsChanged, registerBotPermissionsHandlers } from './botPermissions';
 import { registerBotHandlers } from './bot';
@@ -96,9 +98,12 @@ export function setupIpcHandlers(deps: IpcContext): void {
       sendLog('⚠️ Empty UI prompt ignored');
       return null;
     }
-    // Busy from the moment the send arrives: reading a pasted link can take seconds before the
-    // task is queued, and the queue holds the mark from then on.
-    return whileConversationBusy(conversation?.conversationPath, 'sending', () => queuePromptFromUi(text, targetUrl, attachments, conversation));
+    return whileConversationBusy(
+      conversation?.conversationPath,
+      'sending',
+      () => queuePromptFromUi(text, targetUrl, attachments, conversation),
+      conversation?.sendId,
+    );
   }
 
   async function queuePromptFromUi(
@@ -110,10 +115,25 @@ export function setupIpcHandlers(deps: IpcContext): void {
     const resolvedTargetUrl = targetUrl?.trim()
       ? normalizeAiUrl(targetUrl)
       : config.targetUrl;
+    const unanswered = {
+      sendId: conversation?.sendId ?? '',
+      conversationPath: conversation?.conversationPath ?? '',
+      prompt: text,
+      ...(attachments?.length ? { attachments } : {}),
+    };
+    let keptAtQuit = false;
+    const releaseQuit = keepQuestionAtQuit((reason) => {
+      if (!unanswered.sendId || !unanswered.conversationPath) return null;
+      keptAtQuit = true;
+      return queue.stoppedBeforeQueue(unanswered.sendId)
+        ? reportSendFailure(unanswered, '', true)
+        : reportSendFailure(unanswered, reason);
+    });
 
-    const langData = (await loadLanguageData(config.locale) ?? {}) as Record<string, string>;
     let resolved: Awaited<ReturnType<typeof resolveUrlPrompt>>;
+    let langData: Record<string, string> = {};
     try {
+      langData = (await loadLanguageData(config.locale) ?? {}) as Record<string, string>;
       resolved = await resolveUrlPrompt(text, {
         langData,
         youtubePrompt: config.youtubePrompt,
@@ -123,13 +143,15 @@ export function setupIpcHandlers(deps: IpcContext): void {
         ...(providerAttachmentCapacity(resolvedTargetUrl) > (attachments?.length ?? 0) ? { pictures: true } : {}),
       });
     } catch (err) {
-      // Refused before a task exists (a custom Maps report leaves no room for a review): no task
-      // will ever report this send, so its "sending" bubble is cleared here, with the reason.
+      releaseQuit();
+      if (keptAtQuit) return null;
       const raw = err instanceof Error ? err.message : String(err);
       sendLog(`⚠️ UI prompt not queued: ${raw}`);
-      reportSendFailure(conversation?.sendId ?? '', conversation?.conversationPath ?? '', localizeUserFacingError(raw, langData));
+      await reportSendFailure(unanswered, localizeUserFacingError(raw, langData));
       return null;
     }
+    releaseQuit();
+    if (keptAtQuit) return null;
     const finalTargetUrl = resolved.forceProviderUrl ?? resolvedTargetUrl;
 
     const id = createTaskId();
@@ -140,7 +162,6 @@ export function setupIpcHandlers(deps: IpcContext): void {
       targetUrl: finalTargetUrl,
       title: resolved.title,
       source: 'ui',
-      // A picture link's picture rides after the user's own files and is deleted once sent.
       ...(resolved.picture
         ? { attachments: [...(attachments ?? []), resolved.picture], ephemeralAttachments: true }
         : { attachments }),
@@ -159,7 +180,6 @@ export function setupIpcHandlers(deps: IpcContext): void {
   ipcMain.on(IPC.SHOW_WORKER, () => {
     void showWorkerWindow(config.targetUrl);
   });
-  // The in-app toast's button, when the OS could not show the notification that offers it.
   ipcMain.on(IPC.SITE_VERIFICATION_OPEN, (_event, site: unknown) => {
     if (typeof site === 'string') openOfferedSiteVerification(site);
   });
@@ -243,8 +263,6 @@ export function setupIpcHandlers(deps: IpcContext): void {
 
   ipcMain.handle(IPC.FORCE_SKIP_ACTIVE_TASK, () => {
     const skipped = queue.forceSkipActive();
-    // Nothing here can abort provider automation: the task only leaves the queue and may still
-    // save its answer.
     if (skipped) sendLog('⏭️ Stopped waiting for the active task — it may still finish');
     return skipped;
   });
@@ -281,6 +299,7 @@ export function setupIpcHandlers(deps: IpcContext): void {
   registerComposerEditorHandlers();
   registerTelegramHandlers(ctx);
   registerLineHandlers(ctx);
+  registerLineAccountsHandlers();
   registerSocketBotHandlers(ctx);
   registerBotPermissionsHandlers(ctx);
   registerBotHandlers(ctx);

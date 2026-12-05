@@ -40,14 +40,6 @@ export interface DirectorySources {
   ledgerPairedUserIds: number[];
 }
 
-/**
- * Two sources count as proof of a prior pairing: the contact directory, which records the grant at
- * the moment it happens, and — for installs that predate it — the private-chat keys of
- * bot-conversations.json (`collectPairedUserIdsFromKeys`): only a paired account gets a run in its
- * private chat, while a group key may belong to any member the group's grants reach. That is the line this module
- * draws: an id seen in either may be re-authorized, an id merely sitting in a flow recipient list may
- * not — it only earns a display name.
- */
 export function collectDirectoryCandidates(sources: DirectorySources): DirectoryCandidates {
   const chatIds = new Set<number>();
   const userIds = new Set<number>();
@@ -78,10 +70,6 @@ export function collectDirectoryCandidates(sources: DirectorySources): Directory
   };
 }
 
-/**
- * Bot-step recipients are comma separated and may hold {{template}} placeholders that only resolve
- * at run time — only the literal numeric ones can be looked up.
- */
 export function parseRecipientIds(rawValues: string[]): number[] {
   const ids = new Set<number>();
   for (const raw of rawValues) {
@@ -126,10 +114,6 @@ export function parseMember(raw: unknown): ResolvedMember | null {
   };
 }
 
-/**
- * can_post_messages is a channel-only admin right — a plain group member may already post, so the
- * two chat kinds cannot share one predicate.
- */
 export function canPostFromMember(type: DirectoryChatType, member: ResolvedMember): boolean {
   if (member.status === 'creator') return true;
   if (type === 'channel') {
@@ -161,11 +145,6 @@ export function upsertResolvedChannel(
   return next;
 }
 
-/**
- * `resolved` holds only the users this start's getChat answered for. The contact directory is not a
- * substitute: it also names people who were never paired (anyone who addressed the bot) and keeps
- * revoked accounts' names, so reading it here would hand a grant to someone nobody vouched for.
- */
 export function restorePairedUsers(
   pairing: TelegramPairingState,
   resolved: ReadonlyMap<number, ResolvedIdentity>,
@@ -206,7 +185,6 @@ export interface DirectoryBackfillSinks {
   getPairing: () => TelegramPairingState;
   savePairing: (next: TelegramPairingState) => void;
   recordContact: (input: BotContactInput) => void;
-  /** Drops a chat recorded as a group that turns out to be a channel's direct messages. */
   forgetChat?: (chatId: number) => void;
   onLog: (message: string) => void;
 }
@@ -217,10 +195,6 @@ export interface DirectoryBackfillResult {
   pairingsRestored: number;
 }
 
-/**
- * Runs once per bot start. Every lookup is best-effort: a chat the bot was removed from answers with
- * a 400 and must not abort the ids queued behind it.
- */
 export async function runDirectoryBackfill(
   api: DirectoryApi,
   botId: number,
@@ -242,10 +216,6 @@ export async function runDirectoryBackfill(
     const identity = parseIdentity(chatId, chat);
     if (!identity || identity.type === 'private') continue;
     const member = parseMember(await safeCall(() => api.getChatMember(chatId, botId)));
-    /*
-     * A getChatMember that simply failed says nothing about the bot's rights — treating that as
-     * "false" would grey out a perfectly good recipient on the first flaky start.
-     */
     const existing = sinks.getChannels().find((item) => item.chatId === chatId);
     const canPost = member ? canPostFromMember(identity.type, member) : (existing?.canPost ?? false);
     sinks.saveChannels(upsertResolvedChannel(sinks.getChannels(), identity, canPost));
@@ -267,11 +237,6 @@ export async function runDirectoryBackfill(
     const identity = parseIdentity(userId, await safeCall(() => api.getChat(userId)));
     if (!identity || identity.type !== 'private') continue;
     resolvedUsers.set(userId, identity);
-    /*
-     * Config is the authority on who holds a grant, so a pairing made before this ledger existed is
-     * mirrored into it here. Without this an install that paired months ago carries names only, and
-     * the next time config is lost there is nothing left to restore from.
-     */
     const grant = sinks.getPairing().pairedUsers.find((user) => user.userId === userId);
     sinks.recordContact({
       platform: 'telegram',
@@ -316,7 +281,6 @@ export async function runDirectoryBackfill(
   return { channelsResolved, usersResolved, pairingsRestored: restored.length };
 }
 
-/** One start-up pass must never turn into a flood-wait; a desktop install has a handful of chats. */
 const MAX_LOOKUPS = 50;
 
 async function safeCall(work: () => Promise<unknown>): Promise<unknown> {

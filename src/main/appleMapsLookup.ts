@@ -1,9 +1,3 @@
-/**
- * An Apple Maps link resolved once: its listing and the same place on Google Maps (or none).
- * A match is kept like the place cache (`PLACE_CACHE_TTL_MS`, `PLACE_CACHE_MAX`) so pasting the
- * link again, or asking about it, does not search Google Maps again; the reviews themselves stay
- * in the place cache under the Google place.
- */
 import { fetchApplePlace, type ApplePlace } from './appleMaps';
 import { findGooglePlace, type GoogleMatch } from './mapGoogleMatch';
 import { PLACE_CACHE_MAX, PLACE_CACHE_TTL_MS } from './mapPlaceCache';
@@ -34,7 +28,6 @@ async function lookUp(url: string, hl: string, onLog?: (message: string) => void
   return { apple, google, fetchedAt: Date.now() };
 }
 
-/** The listing behind an Apple Maps link and its Google Maps place, from memory when still fresh. */
 export async function lookUpApplePlace(url: string, hl: string, onLog?: (message: string) => void): Promise<AppleLookup> {
   const key = `${url.trim()}|${hl}`;
   const known = lookups.get(key);
@@ -44,7 +37,6 @@ export async function lookUpApplePlace(url: string, hl: string, onLog?: (message
   }
   const pending = inFlight.get(key);
   if (pending) return pending;
-  // No match may be a search that timed out, so only a match is kept: the next paste searches again.
   const fetching = lookUp(url, hl, onLog)
     .then((lookup) => {
       if (lookup.google) remember(key, lookup);

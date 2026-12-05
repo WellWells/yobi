@@ -39,7 +39,6 @@ export interface ExportSettingsPanelProps {
   setTitle: (value: string) => void;
   fileName: string;
   setFileName: (value: string) => void;
-  /** What the file name's ✨ names it from (the open file); null = nothing to name it from. */
   fileNameAi: AiNameSource | null;
   format: CaptureFormat;
   setFormat: (value: CaptureFormat) => void;
@@ -217,8 +216,7 @@ export const ExportSettingsPanel: React.FC<ExportSettingsPanelProps> = ({
 
       <Box>
         <SectionLabel>{t('capture.fileName')}</SectionLabel>
-        {/* The ✨ names the file from the open conversation, as quick export's does. A form field:
-            Enter does not save the dialog, Escape stops a running name before it closes the dialog. */}
+        {}
         <RenameInput
           mode="field"
           value={fileName}

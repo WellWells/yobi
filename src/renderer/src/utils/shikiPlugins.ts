@@ -15,12 +15,6 @@ export function getHighlighterSync(): ShikiHighlighter | null {
   return _highlighter;
 }
 
-/**
- * Grammars loaded up front. Anything outside this list falls back to plain
- * text, so it doubles as the list of languages Yobi can highlight. Aliases
- * (sh, cs, yml, dockerfile...) ship inside each grammar's own registration
- * and need no entry here.
- */
 export const SHIKI_LANGS = [
   'typescript', 'tsx', 'javascript', 'jsx',
   'python', 'shellscript', 'json', 'css', 'html',
@@ -39,8 +33,6 @@ export function loadShiki(): Promise<ShikiHighlighter | null> {
         langs: [...SHIKI_LANGS],
       });
     } catch (err) {
-      // Never throw: callers degrade to unhighlighted text. Log it, because a
-      // silent failure here is indistinguishable from "no code blocks shown".
       console.error('[shiki] highlighter failed to load', err);
     }
     return _highlighter;

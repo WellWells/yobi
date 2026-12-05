@@ -1,9 +1,3 @@
-/**
- * Builds the live, in-process Taiwan law MCP connection. The app has one law store (its open index
- * outlives a connection); connecting — which switching the connector on does at once — starts the
- * download and build in the background, so the index is usually ready by the first question.
- * Loaded lazily by the registry.
- */
 import * as path from 'node:path';
 import { app } from 'electron';
 import { sendLog } from '../helpers';

@@ -18,7 +18,6 @@ export interface MultiSelect {
   allSelected: (ids: string[]) => boolean;
   setAnchor: (id: string | null) => void;
   selectClick: (id: string, mods: ClickModifiers) => 'open' | 'multi';
-  /** Renames ids in place (an item that moved), keeping the selection and the anchor. */
   rename: (to: (id: string) => string) => void;
 }
 
@@ -28,10 +27,6 @@ export interface SelectClickState {
   anchorId: string | null;
 }
 
-/**
- * One row click. Once selection mode is on, a plain click toggles the row like its
- * checkbox does — leaving the mode is the action bar's Cancel, never a missed checkbox.
- */
 export function resolveSelectClick(
   current: SelectClickState,
   id: string,

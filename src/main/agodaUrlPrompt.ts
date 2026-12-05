@@ -13,14 +13,12 @@ export interface AgodaPrompt {
   title?: string;
 }
 
-/** One Agoda hotel link with a question around it. */
 export function splitAgodaQuestion(text: string): MapsQuestion | null {
   return splitUrlQuestion(text, isAgodaHotelUrl);
 }
 
 type SampledReview = AgodaReview & { sample: 'newest' | 'lowest' };
 
-/** A review as the model sees it: empty fields left out (the prompt says a missing field is unknown). */
 function forModel({ sample: _sample, ...review }: SampledReview): Record<string, string | number> {
   return Object.fromEntries(Object.entries(review).filter(([, value]) => value !== '' && value !== 0));
 }
@@ -52,21 +50,15 @@ function promptFor(data: AgodaHotelReviews, facts: AgodaSamplingFacts, reviewsJs
   return agodaReviewsPrompt(refs, config.locale, question);
 }
 
-/** Why no analysis prompt came out, in English: for the log and for `/agent`'s observation. */
 export interface AgodaPromptFailure {
   failed: 'no-reviews' | 'no-room' | 'read';
   detail: string;
 }
 
 export interface AgodaReadContext extends MapsPromptContext {
-  /** Stop: the read rejects with the signal's reason instead of reporting a failure. */
   signal?: AbortSignal;
 }
 
-/**
- * The analysis prompt for an Agoda hotel link (and the question asked around it), with as many
- * whole reviews as fit the first turn on `ctx.targetUrl`, or why there is none.
- */
 export async function readAgodaPrompt(url: string, question: string, ctx: AgodaReadContext): Promise<AgodaPrompt | AgodaPromptFailure> {
   const { langData } = ctx;
   ctx.onLog(langData['agodaReviews.log.fetching'] ?? '🏨 Agoda hotel detected — reading its reviews...');
@@ -81,8 +73,6 @@ export async function readAgodaPrompt(url: string, question: string, ctx: AgodaR
   if (reviews.length === 0) return { failed: 'no-reviews', detail: 'Agoda returned no review with text' };
   const incomplete = data.samples.map((sample) => sample.error).filter(Boolean).join('; ');
   const measure = measureFor(ctx.targetUrl);
-  // Fitted against the longest the sampling lines can read (every review kept, as many again
-  // dropped), so the real lines written after the fit never push the prompt past the limit.
   const skeleton = promptFor(data, samplingFacts(reviews, reviews.length * 2, incomplete), '[]', question);
   const room = firstTurnLimit(ctx.targetUrl, measure) - measure(skeleton) + measure('[]');
   const entries = reviews.map((review) => ({ ...forModel(review), rating: review.rating }));
@@ -106,10 +96,6 @@ export function isAgodaPromptFailure(result: AgodaPrompt | AgodaPromptFailure): 
   return 'failed' in result;
 }
 
-/**
- * `readAgodaPrompt` for a pasted link: null when there is no prompt, so the caller falls back to
- * what it does with any other link. The reason only reaches the log.
- */
 export async function resolveAgodaPrompt(url: string, question: string, ctx: MapsPromptContext): Promise<AgodaPrompt | null> {
   const result = await readAgodaPrompt(url, question, ctx);
   if (!isAgodaPromptFailure(result)) return result;

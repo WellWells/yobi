@@ -18,7 +18,6 @@ export interface McpFormState {
   commandName: string;
 }
 
-/** Read at call time: the callbacks below are memoized once and would keep a stale language. */
 function saveFailedText(): string {
   return useI18nStore.getState().t('settings.mcp.saveFailed');
 }
@@ -134,8 +133,6 @@ export function useMcpServers() {
     const result = await mcpApi.setBuiltin(id, enabled);
     setBusyId(null);
     setServers(result.servers);
-    // A connector that is on reports its own failure on its card. Only a failure that left no card
-    // to show it on belongs up here.
     if (!result.ok && result.error && !result.servers.some((server) => server.id === id)) setError(result.error);
   }, []);
 

@@ -1,12 +1,3 @@
-/*
- * The rating figures a film's platform page carries, read from the page's text as Yobi's page
- * reader returns it. Each platform keeps its own metric, scale and count; nothing here combines
- * them. The layouts were read live (the release self-test for movie pages checks
- * them every release): Metacritic puts the review count BEFORE its score ("Based on 62 Critic
- * Reviews 79"), and the reader runs words together ("Reviews79User"), so a figure is the number
- * that belongs to its label, never the first number after it.
- */
-
 export type MoviePlatform = 'imdb' | 'rottenTomatoes' | 'metacritic';
 
 export const MOVIE_PLATFORMS: readonly MoviePlatform[] = ['imdb', 'rottenTomatoes', 'metacritic'];
@@ -18,13 +9,9 @@ export const PLATFORM_NAMES: Record<MoviePlatform, string> = {
 };
 
 export interface FigureSpec {
-  /** What the platform calls it. */
   metric: string;
-  /** Captures `value` and `count` (and `noun` where the page names what it counted). */
   pattern: RegExp;
-  /** The figure's own scale: 10, or 100 for a percentage or a Metascore. */
   max: number;
-  /** What `count` counts, when the page does not say it next to the figure. */
   noun: string;
   percent?: boolean;
 }
@@ -65,7 +52,6 @@ export const PLATFORM_FIGURES: Record<MoviePlatform, readonly FigureSpec[]> = {
   ],
 };
 
-/** The figures the page text carries, each on its own scale with its count; a figure not on the page is left out. */
 export function readFigures(platform: MoviePlatform, text: string): MovieFigure[] {
   const found: MovieFigure[] = [];
   for (const spec of PLATFORM_FIGURES[platform]) {
@@ -85,7 +71,6 @@ export function readFigures(platform: MoviePlatform, text: string): MovieFigure[
   return found;
 }
 
-/** "8.4/10 from 806K ratings", "92% of 455 critic reviews": the figure with its scale and what it counts. */
 export function describeFigure(figure: MovieFigure): string {
   const lowerBound = figure.count.endsWith('+') ? ' (a lower bound)' : '';
   return figure.percent

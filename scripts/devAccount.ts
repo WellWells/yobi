@@ -2,28 +2,16 @@ import { execFileSync } from 'node:child_process';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-/**
- * Stored secrets are sealed with a key that only the OS account which wrote them can open
- * (DPAPI on Windows, the login Keychain on macOS, the user's keyring on Linux). The dev app keeps
- * its secrets in this checkout and in the shared `%APPDATA%\Electron` profile, so starting it as
- * another account makes Chromium replace that key and every stored secret becomes unreadable.
- */
-
 export interface DevAccount {
   platform: NodeJS.Platform;
-  /** POSIX uid; undefined on Windows. */
   uid: number | undefined;
-  /** Windows SID of the running process; undefined elsewhere or when it could not be read. */
   sid: string | undefined;
-  /** Home directory of the account itself. */
   accountHome: string;
-  /** Home directory the environment points at (USERPROFILE / HOME). */
   envHome: string | undefined;
 }
 
 export type DevAccountProblem = 'service-account' | 'root' | 'borrowed-home';
 
-/** LocalSystem, LocalService, NetworkService. */
 const WINDOWS_SERVICE_SIDS = new Set(['S-1-5-18', 'S-1-5-19', 'S-1-5-20']);
 
 function sameDir(a: string, b: string, platform: NodeJS.Platform): boolean {

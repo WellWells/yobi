@@ -1,72 +1,43 @@
-/** facebook.com, its mobile hosts, and the short hosts that redirect to it. */
 const FACEBOOK_HOSTS = new Set([
   'facebook.com', 'www.facebook.com', 'm.facebook.com', 'web.facebook.com', 'mbasic.facebook.com',
   'touch.facebook.com', 'business.facebook.com', 'fb.com', 'www.fb.com', 'fb.watch', 'www.fb.watch',
 ]);
 
-/** A video, reel, photo or post id: digits. */
 const NUMERIC = '\\d{5,25}';
-/** A post id the site hides behind a token (`pfbid0…`), as the share button copies it. */
 const PFBID = 'pfbid0[A-Za-z0-9]{20,90}';
 const POST_ID = `(?:${NUMERIC}|${PFBID})`;
-/** A page's or person's name in a URL. */
 const NAME = '[A-Za-z0-9.\\-_]{1,80}';
-/** What the app's share button copies: `/share/r/<code>/` for a reel, `/share/p/` for a post, `/share/v/` for a video. */
 const SHARE_PATH = /^\/share\/(?:([a-z])\/)?([A-Za-z0-9_-]{4,40})\/?$/;
 const FB_WATCH_PATH = /^\/([A-Za-z0-9_-]{4,40})\/?$/;
 const REEL_PATH = new RegExp(`^/reels?/(${NUMERIC})(?:/|$)`);
-/** `/<page>/videos/<id>/`, also with a title slug or a `vb.<page>` segment in between. */
 const VIDEOS_PATH = new RegExp(`^/(${NAME})/videos/(?:[^/]+/)*?(${NUMERIC})/?$`);
-/** `/<page>/photos/<id>/`, also with an album (`a.<id>`), a post (`pcb.<id>`) or a title slug in between. */
 const PHOTOS_PATH = new RegExp(`^/(${NAME})/photos/(?:[^/]+/)*?(${NUMERIC})/?$`);
 const POSTS_PATH = new RegExp(`^/(${NAME})/posts/(${POST_ID})(?:/|$)`);
-/** `/<page>/posts/<title slug>/<id>/`: a page's post as its own page links it, the first words in the address. */
 const SLUG_POSTS_PATH = new RegExp(`^/(${NAME})/posts/[^/]+/(${POST_ID})/?$`);
-/** The account a `story.php` / `permalink.php` link names (`id=4` is a real one). */
 const OWNER_ID = /^\d{1,25}$/;
 const GROUP_POST_PATH = new RegExp(`^/groups/(${NAME})/(?:posts|permalink)/(${NUMERIC})(?:/|$)`);
-/** `/stories/<bucket>/` and `/stories/<bucket>/<card>/`: a person's stories, opened at one card. */
 const STORIES_PATH = new RegExp(`^/stories/(${NUMERIC})(?:/([^/]{8,600}))?/?$`);
-/** A story card's id: base64 (`S:_ISC:<id>`), as the story viewer's address shows it. */
 const STORY_CARD = /^[A-Za-z0-9+/=]{8,512}$/;
 
-/** First path segments that are pages of Facebook's own, never a page or a person. */
 const RESERVED = new Set(['groups', 'share', 'watch', 'reel', 'reels', 'photo', 'photos', 'events', 'marketplace', 'gaming', 'stories', 'login', 'pages']);
 
-/**
- * What a link names: a reel; any other video; a post (a page's, a person's or a group's); one
- * photo; a share link, which names one of those only after Facebook redirects it; or a person's
- * stories.
- */
 export type FacebookLinkKind = 'reel' | 'video' | 'post' | 'photo' | 'share' | 'story';
 
-/**
- * Which of a person's stories a story link takes. "" (the link as Facebook gives it): a menu of
- * them all to choose from; `one`: only the card it names; `all`: every one. The last two exist
- * only in links Yobi writes, behind the menu's buttons.
- */
 export type FacebookStoryPick = '' | 'one' | 'all';
 
-/** Yobi's own query parameter on a story link: the menu's choice, which Facebook ignores. */
 const STORY_PICK_PARAM = 'yobi';
 
 export interface FacebookStoryRef {
-  /** The story bucket's id, the first part of the link. */
   bucket: string;
-  /** The card the link opens at; "" for none. */
   card: string;
   pick: FacebookStoryPick;
 }
 
 export interface FacebookRef {
   kind: FacebookLinkKind;
-  /** The link to read, rebuilt from the parts below: nothing else the person typed reaches a request. */
   url: string;
-  /** The video id, the post id (`pfbid0…` or digits), the share code, or a story's card (else its bucket). */
   id: string;
-  /** The page or person the URL names; "" where it names none. */
   author: string;
-  /** A story link's parts. */
   story?: FacebookStoryRef;
 }
 
@@ -74,7 +45,6 @@ export function isFacebookHost(host: string): boolean {
   return FACEBOOK_HOSTS.has(host.toLowerCase());
 }
 
-/** A page's or person's name in their profile link, which Yobi shows as "@"; "" for a numbered profile. */
 export function facebookHandleOf(url: string): string {
   const match = /^https:\/\/(?:www\.)?facebook\.com\/([A-Za-z0-9.]{2,80})\/?$/.exec(url);
   return match && !['profile.php', 'people'].includes(match[1]) ? match[1] : '';
@@ -84,24 +54,14 @@ export function facebookReelLink(id: string): string {
   return `https://www.facebook.com/reel/${id}/`;
 }
 
-/** A video's own page: Facebook redirects it to the page's `/videos/` URL. */
 export function facebookVideoLink(id: string): string {
   return `https://www.facebook.com/watch/?v=${id}`;
 }
 
-/**
- * A photo's page, the one that opens for a visitor: `/photo.php`, `/photo/?fbid=` and a link with
- * the album in it send them to the sign-in wall even for a public photo. Facebook finds the photo
- * by its id, whatever name stands before it.
- */
 export function facebookPhotoLink(id: string, name = 'facebook'): string {
   return `https://www.facebook.com/${name}/photos/${id}/`;
 }
 
-/**
- * A story link: the page to read is the same for every pick (`pick` ""), the choice rides along
- * as Yobi's own parameter. `/` and `+` in a card's base64 are escaped so it stays one path segment.
- */
 export function facebookStoryLink(bucket: string, card: string, pick: FacebookStoryPick = ''): string {
   const segment = card ? `${card.replace(/\//g, '%2F').replace(/\+/g, '%2B')}/` : '';
   return `https://www.facebook.com/stories/${bucket}/${segment}${pick ? `?${STORY_PICK_PARAM}=${pick}` : ''}`;
@@ -118,7 +78,6 @@ function storyRef(bucket: string, rawCard: string, url: URL): FacebookRef | null
     if (!STORY_CARD.test(card)) return null;
   }
   const asked = url.searchParams.get(STORY_PICK_PARAM) ?? '';
-  // "one" names a card: without one it is the menu, as the link alone would be.
   const pick: FacebookStoryPick = asked === 'all' ? 'all' : asked === 'one' && card ? 'one' : '';
   return {
     kind: 'story',
@@ -179,8 +138,6 @@ function readPath(url: URL): FacebookRef | null {
     const story = idParam(url, 'story_fbid');
     const owner = url.searchParams.get('id') ?? '';
     if (!story || !OWNER_ID.test(owner)) return null;
-    // Facebook sends a visitor of either page to its sign-in wall, even for a public post; the
-    // owner's `/posts/` page shows it to them.
     return postRef(`https://www.facebook.com/${owner}/posts/${story}/`, story, '');
   }
   const post = POSTS_PATH.exec(path) ?? SLUG_POSTS_PATH.exec(path);
@@ -190,13 +147,6 @@ function readPath(url: URL): FacebookRef | null {
   return null;
 }
 
-/**
- * A Facebook reel (`/reel/<id>`), video (`/watch?v=`, `/watch/live/?v=`, `/<page>/videos/…/<id>`, `/video.php?v=`),
- * post (`/<page>/posts/<id|pfbid…>`, also after a title slug, `/permalink.php`, `/story.php`, a group's
- * `/groups/<group>/posts/<id>`), photo (`/photo.php?fbid=`, `/photo/?fbid=`, `/<page>/photos/…/<id>`),
- * share link (`/share/r|p|v/<code>`, `fb.watch/<code>`), or a person's stories
- * (`/stories/<bucket>/`, `/stories/<bucket>/<card>/`).
- */
 export function parseFacebookUrl(raw: string): FacebookRef | null {
   const trimmed = raw.trim();
   const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;

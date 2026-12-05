@@ -7,11 +7,6 @@ import { FlowUserError } from '../userError';
 import { mailOptions } from '../../mail/mailCompose';
 import { openMailSmtp } from '../../mail/mailSignIn';
 
-/**
- * Resolves the step's attachments to local paths this run may send, using the same
- * `resolveSafeLocalAttachment` gate as the bot and llm steps. Local files only: nodemailer would
- * fetch a URL `path` from this machine. A refused file throws rather than sending the mail without it.
- */
 async function resolveMailAttachments(
   raw: string | undefined,
   allowlistJson: string | undefined,
@@ -36,7 +31,6 @@ async function resolveMailAttachments(
     }
     try {
       const filePath = await resolveSafeLocalAttachment(candidate, authorizedPaths);
-      // The guard checks permission, not existence; check here so a missing file is reported by name.
       await fs.access(filePath, fs.constants.R_OK);
       resolved.push({ path: filePath });
     } catch (err) {
@@ -60,9 +54,6 @@ export async function execEmailSend(skillConfig: Record<string, string>): Promis
     throw new FlowUserError('flow.error.emailFields', {}, 'email_send: requires "to" and "subject"');
   }
 
-  // The mail accounts are entered on the Mail connector card (Settings › Connectors › Mail); the
-  // step names one by address or id, blank = the default. A named account that is gone is an
-  // error — never a silent switch to another sender.
   const wanted = (skillConfig.account ?? '').trim();
   const account = findMailAccount({ mailAccounts: config.mailAccounts ?? [], mailDefaultId: config.mailDefaultId ?? '' }, wanted);
   if (!account) {
@@ -78,8 +69,6 @@ export async function execEmailSend(skillConfig: Record<string, string>): Promis
   const smtp = account.smtp;
 
   const attachments = await resolveMailAttachments(skillConfig.attachments, skillConfig.__attachmentAllowlist);
-  // The body is markdown (usually an llm step's answer): the Mail connector builds its drafts
-  // and sends through the same composer, so both look the same in the recipient's client.
   let transporter: Awaited<ReturnType<typeof openMailSmtp>>;
   try {
     transporter = await openMailSmtp(account);

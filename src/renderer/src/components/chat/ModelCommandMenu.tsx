@@ -8,7 +8,6 @@ import styles from './ComposerSuggestList.module.css';
 
 interface ModelCommandMenuProps {
   stops: ModelStop[];
-  /** `stopKey` of the model the chat is on; that row carries the check. */
   currentKey: string | null;
   highlightedIndex: number;
   onSelect: (stop: ModelStop) => void;
@@ -17,7 +16,6 @@ interface ModelCommandMenuProps {
   direction: MenuDirection;
 }
 
-/** What `/model ` lists: every provider and each model it offers, as the model menu shows them. */
 export const ModelCommandMenu: React.FC<ModelCommandMenuProps> = ({
   stops, currentKey, highlightedIndex, onSelect, onHover, emptyLabel, direction,
 }) => (

@@ -15,7 +15,6 @@ interface Props {
   t: (key: string) => string;
 }
 
-/** A pairing code's time left, `m:ss`. */
 export function formatRemaining(expiresAt: string, now: number): string {
   const remainingMs = Date.parse(expiresAt) - now;
   if (!Number.isFinite(remainingMs) || remainingMs <= 0) return '0:00';
@@ -76,7 +75,7 @@ export const LinePairingPanel: React.FC<Props> = ({ pendingCodes, account, busy,
             >
               <Group justify="space-between" align="center" gap={8}>
                 <Group gap={10} align="center">
-                  {/* No fz on purpose: the code inherits the surrounding size. */}
+                  {}
                   <Text fw={700} ff="var(--font-mono)" c="var(--mantine-color-default-color)">
                     {pending.code}
                   </Text>

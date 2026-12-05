@@ -9,7 +9,6 @@ import { newConversationId } from '../history/conversationHistory';
 import { notionApi } from './notionSync';
 import { updateNotionSync } from './notionSyncStore';
 
-/** Each Notion page kept as a document, with the first document kept for it. */
 async function keptDocs(): Promise<Map<string, string>> {
   const kept = new Map<string, string>();
   for (const file of await listOutputFiles()) {
@@ -21,7 +20,6 @@ async function keptDocs(): Promise<Map<string, string>> {
   return kept;
 }
 
-/** The document already kept for `page`, so importing a page twice opens the one there is. */
 async function existingDocFor(page: string): Promise<string | null> {
   return (await keptDocs()).get(page) ?? null;
 }
@@ -32,7 +30,6 @@ async function markKept(hits: NotionSearchHit[]): Promise<NotionSearchHit[]> {
   return hits.map((hit) => (kept.has(hit.page) ? { ...hit, kept: true } : hit));
 }
 
-/** Reads a page through the connected Notion connector and keeps it as a document in outputs. */
 export async function importNotionPage(input: string): Promise<NotionImportResult> {
   const page = parseNotionPageId(input);
   if (!page) return { ok: false, reason: 'invalid' };
@@ -48,8 +45,6 @@ export async function importNotionPage(input: string): Promise<NotionImportResul
   const now = new Date().toISOString();
   const outputDir = await getOutputDir();
   const target = await getUniquePath(path.join(outputDir, `${buildSafeFileNameFromTitle(fetched.title)}.md`), '');
-  // The file first: one written without its state is merely "unsynced" (the next read finds the
-  // texts equal); a state with no file would be left behind.
   await writeFileAtomic(target, buildNotionDocFile(fetched, api.server, id, now));
   await updateNotionSync(id, () => ({
     v: 1,
@@ -67,7 +62,6 @@ export async function searchNotionPages(query: string): Promise<NotionSearchResu
   const text = query.trim();
   const api = notionApi();
   if (!api) return { ok: false, reason: 'notConnected' };
-  // A pasted link is a page, not a search term: read it, so the user sees what they will import.
   const page = parseNotionPageId(text);
   if (page) {
     const fetched = await api.fetch(page);
@@ -79,15 +73,9 @@ export async function searchNotionPages(query: string): Promise<NotionSearchResu
   return Array.isArray(hits) ? { ok: true, hits: await markKept(hits) } : { ok: false, reason: hits.error };
 }
 
-/** Favorites rarely run long; all of them come in the first answer. */
 const FAVORITES_LIMIT = 50;
 const RECENT_PAGE_SIZE = 20;
 
-/**
- * The page picker's list before anything is typed. Without a cursor: favorites and the first
- * stretch of recently viewed pages, a favorite listed once. With one: the next stretch of recent.
- * A list the server does not offer is empty, and failing favorites still leave recent to pick from.
- */
 export async function browseNotionPages(cursor?: string): Promise<NotionBrowseResult> {
   const api = notionApi();
   if (!api) return { ok: false, reason: 'notConnected' };

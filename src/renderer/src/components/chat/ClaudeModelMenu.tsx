@@ -6,10 +6,6 @@ import type { ClaudeModelChoice, ClaudeModelState } from '../../../../shared/cla
 import { ProviderModelSubmenu, SubmenuSummaryText } from './ProviderModelSubmenu';
 import type { ProviderSubmenuRowProps } from './ProviderModelSubmenu';
 
-/**
- * Reflected in the menu at once; main's answer — and its broadcast to every window — settles it.
- * A different model hands effort and thinking back to the page, as main does.
- */
 export function chooseClaudeModel(patch: Partial<ClaudeModelChoice>): void {
   const { claudeModels, setClaudeModels } = useAppStore.getState();
   if (claudeModels) {
@@ -22,7 +18,6 @@ export function chooseClaudeModel(patch: Partial<ClaudeModelChoice>): void {
   void claudeModelApi.set(patch).then(setClaudeModels);
 }
 
-/** The chosen model ("Sonnet 5"). Effort and thinking have their own control in the composer. */
 export const ClaudeModelSummary: React.FC<{ state: ClaudeModelState }> = ({ state }) => (
   <SubmenuSummaryText text={selectedClaudeModel(state)?.label} />
 );
@@ -31,7 +26,6 @@ interface ClaudeModelSubmenuProps extends ProviderSubmenuRowProps {
   state: ClaudeModelState;
 }
 
-/** The Claude row, opening the models this account can pick. Picking one also picks Claude. */
 export const ClaudeModelSubmenu: React.FC<ClaudeModelSubmenuProps> = ({ state, ...row }) => {
   if (!state.catalog) return null;
   return (

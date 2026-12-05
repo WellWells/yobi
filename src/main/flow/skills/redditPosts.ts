@@ -5,33 +5,16 @@ import { bestAacAudio, estimateBytes, isH264 } from '../../downloader/streamChoi
 import type { PhotoCopy } from '../../../shared/xMedia';
 import type { XMedia, XPost, XVideoVariant } from './xPosts';
 
-/*
- * A signed-out Reddit post page, parsed and never run: the post's `<shreddit-post>` attributes,
- * its rich-text body, the player's ready mp4s or v.redd.it's DASH, a gallery's slides, and the
- * first `<shreddit-comment>` elements. A check or block page carries no `<shreddit-app>`.
- */
-
 const SITE = 'https://www.reddit.com';
-/** Comments the analysis reads: what the page itself carries. */
 export const REDDIT_MAX_COMMENTS = 25;
-/** The hosts Reddit serves a post's pictures and videos from. */
 export const REDDIT_MEDIA_HOSTS = ['i.redd.it', 'preview.redd.it', 'external-preview.redd.it', 'v.redd.it', 'packaged-media.redd.it'] as const;
-/**
- * A single picture's original has no size on the page: listed as this wide, so Telegram and this
- * computer get the original while LINE (whose photo is its own 1 MB preview) gets a 1080 copy.
- */
 const UNSIZED_ORIGINAL_WIDTH = 2_560;
-/** The same text again and again would only be noise: one comment is cut here. */
 const COMMENT_MAX_CHARS = 2_000;
 
 export type RedditPageKind =
-  /** The post's page. */
   | 'post'
-  /** An 18+ or quarantined post (or its gate): Reddit shows it to a signed-in account only. */
   | 'gated'
-  /** A check page (script, captcha) or a block: no post until a browser passes it. */
   | 'check'
-  /** Reddit's own page with no post on it (removed, unknown, not a post). */
   | 'none';
 
 export interface RedditComment {
@@ -42,40 +25,31 @@ export interface RedditComment {
   score: number;
   createdAt: number;
   text: string;
-  /** The comment's own address. */
   link: string;
 }
 
 export type RedditMedia =
   | { kind: 'none' }
   | { kind: 'images'; items: XMedia[] }
-  /** A v.redd.it video: `variants` the ready mp4s when the page has them, else empty (DASH). */
   | { kind: 'video'; videoId: string; poster: string; durationMs: number; variants: XVideoVariant[] };
 
 export interface RedditPage {
   id: string;
   title: string;
-  /** "" for a deleted account. */
   author: string;
-  /** `r/<name>`. */
   community: string;
-  /** The post's own address. */
   link: string;
   createdAt: number;
   score: number;
   commentCount: number;
   postType: string;
-  /** The text body, links written out; "" for none. */
   body: string;
-  /** The linked page of a link post; "" otherwise. */
   linkUrl: string;
-  /** Marked 18+ or quarantined: shown to signed-in accounts only. */
   gated: boolean;
   media: RedditMedia;
   comments: RedditComment[];
 }
 
-/** What a page is, from its HTML alone. */
 export function redditPageKind(html: string): RedditPageKind {
   const post = /<shreddit-post\b[^>]*>/.exec(html)?.[0];
   if (post) return isGatedPost(post) ? 'gated' : 'post';
@@ -88,7 +62,6 @@ function isGatedPost(tag: string): boolean {
   return /\s(?:nsfw|quarantined)(?=[\s>=])/.test(tag);
 }
 
-/** A check page's own markers, for the log: the script check, a captcha, a block. */
 export function checkPageReason(html: string): string {
   if (/name="jsc_token"|js_challenge/.test(html)) return 'script check';
   if (/blocked by network security/i.test(html)) return 'blocked by network security';
@@ -96,7 +69,6 @@ export function checkPageReason(html: string): string {
   return 'unknown page';
 }
 
-/** The parts of htmlparser2's nodes read here. */
 interface DomLike {
   type: string;
   name?: string;
@@ -107,7 +79,6 @@ interface DomLike {
 
 const BLOCKS = new Set(['p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'table', 'tr', 'figure']);
 
-/** A rich-text block as plain text: paragraphs apart, quotes as `> `, list items as `- `, links written out. */
 function nodeText(node: DomLike): string {
   if (node.type === 'text') return (node.data ?? '').replace(/\s+/g, ' ');
   if (node.type !== 'tag') return '';
@@ -151,13 +122,11 @@ function num(value: string | undefined): number {
 }
 
 function time(value: string | undefined): number {
-  // `2026-10-11T17:25:17.563000+0000`: microseconds and a colon-less offset, which Date reads as neither.
   const iso = (value ?? '').replace(/(\.\d{3})\d+/, '$1').replace(/([+-]\d{2})(\d{2})$/, '$1:$2');
   const ms = Date.parse(iso);
   return Number.isFinite(ms) ? ms : 0;
 }
 
-/** A Reddit media URL, or "": https, no credentials or port, one of `REDDIT_MEDIA_HOSTS`. */
 export function redditMediaUrl(raw: string | undefined): string {
   try {
     const url = new URL(raw ?? '');
@@ -168,7 +137,6 @@ export function redditMediaUrl(raw: string | undefined): string {
   }
 }
 
-/** `url 320w, url 640w` → copies, their height by the picture's own shape. */
 function srcsetCopies(srcset: string | undefined, width: number, height: number): PhotoCopy[] {
   const copies: PhotoCopy[] = [];
   for (const part of (srcset ?? '').split(',')) {
@@ -215,12 +183,10 @@ function singleImage($: CheerioAPI, contentHref: string): XMedia[] {
   const original = redditMediaUrl(contentHref);
   if (!original || !/^https:\/\/i\.redd\.it\//.test(original)) return [];
   const img = $('#post-image').first();
-  // The shown copy's size gives the picture's shape, not the original's size.
   const copies = srcsetCopies(img.attr('srcset'), num(img.attr('width')), num(img.attr('height')));
   return [photo(original, 0, 0, copies)];
 }
 
-/** The ready mp4s of `packaged-media-json`: H.264 only (Telegram on iOS plays nothing else), highest bitrate first. */
 export function packagedVariants(json: string | undefined): XVideoVariant[] {
   let parsed: unknown;
   try {
@@ -256,7 +222,6 @@ function packagedDurationMs(json: string | undefined): number {
   }
 }
 
-/** The v.redd.it id of a video post: from `content-href`, else the player's playlist. */
 function videoIdOf(contentHref: string, playerSrc: string | undefined): string {
   for (const raw of [contentHref, playerSrc ?? '']) {
     const id = /^https:\/\/v\.redd\.it\/([a-z0-9]+)/i.exec(raw)?.[1];
@@ -279,11 +244,6 @@ function videoMedia($: CheerioAPI, contentHref: string): RedditMedia {
   };
 }
 
-/**
- * The DASH manifest's H.264 renditions, each with the best AAC sound, as versions `x_media`
- * picks from and `postStream.ts` puts together; their size is (picture + sound) bitrate × length.
- * No AAC sound: the picture alone (a silent video).
- */
 export function dashVariants(manifest: DashManifest, site: string): XVideoVariant[] {
   const videos = manifest.representations.filter((r) => r.contentType === 'video' && isH264(r.codecs) && r.plan.segments.length > 0);
   const audio = bestAacAudio(manifest.representations.filter((r) => r.contentType === 'audio' && r.plan.segments.length > 0));
@@ -308,7 +268,6 @@ function comments($: CheerioAPI): RedditComment[] {
     const c = $(el);
     const thing = c.attr('thingid') ?? '';
     const author = c.attr('author') ?? '';
-    // The community's bot repeats its rules under every post: nothing to analyze.
     if (!thing || author === 'AutoModerator') return undefined;
     const text = richText($, thing);
     if (!text) return undefined;
@@ -327,7 +286,6 @@ function comments($: CheerioAPI): RedditComment[] {
   return out;
 }
 
-/** The post on a Reddit post page, or null when the page holds none. */
 export function readRedditPage(html: string): RedditPage | null {
   const $ = load(html);
   const post = $('shreddit-post').first();
@@ -362,12 +320,10 @@ export function readRedditPage(html: string): RedditPage | null {
   };
 }
 
-/** Who wrote it and where: `u/<name> · r/<community>`, the community alone for a deleted account. */
 function byline(page: RedditPage): string {
   return [page.author ? `u/${page.author}` : '', page.community].filter(Boolean).join(' · ');
 }
 
-/** The post as the forward and the analysis read it: title, body, the linked page; `media` the reader's. */
 export function redditPost(page: RedditPage, media: XMedia[]): XPost {
   return {
     id: page.id,
@@ -386,10 +342,6 @@ export function redditPost(page: RedditPage, media: XMedia[]): XPost {
   };
 }
 
-/**
- * The comments as replies. The analysis reads who and what, so each one's name carries what a
- * Reddit thread adds to it: the score, and whom it answers when that comment is among them.
- */
 export function redditReplies(page: RedditPage): XPost[] {
   const authors = new Map(page.comments.map((c) => [c.id, c.author]));
   return page.comments.map((c) => {

@@ -1,8 +1,3 @@
-/*
- * Page-level rules for the offscreen capture window only (capture.html). The
- * card itself lives in captureCard.css, which the export dialog's preview also
- * imports so the two can never drift apart.
- */
 *,
 *::before,
 *::after {

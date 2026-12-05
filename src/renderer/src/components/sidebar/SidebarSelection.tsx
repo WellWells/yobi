@@ -16,10 +16,8 @@ import type { SelectionAction } from './SelectionMenuItems';
 type Translate = (key: string) => string;
 
 interface SelectionCommon {
-  /** The checked conversations, in list order. */
   picked: readonly OutputFile[];
   folders: readonly ConversationFolder[];
-  /** `true` pins, `false` unpins, `null` = nothing checked. */
   selectionPin: boolean | null;
   onPin: (pinned: boolean) => void;
   onAction: (action: SelectionAction) => void;
@@ -36,11 +34,6 @@ interface SidebarSelectionBarProps extends SelectionCommon {
   onCancel: () => void;
 }
 
-/**
- * The bar under the list while selecting: export, pin, move to a folder, delete — icons with their
- * names on hover. The sidebar is 240px wide: as labelled buttons with ▾ arrows the names were cut
- * to a letter or two ("i", "移"); the menus still open on click.
- */
 export const SidebarSelectionBar: React.FC<SidebarSelectionBarProps> = ({
   count, allSelected, onToggleAll, onCancel, picked, folders, selectionPin, onPin, onAction, onMove, onMoveToNew, onDelete, t,
 }) => (
@@ -76,11 +69,9 @@ export const SidebarSelectionBar: React.FC<SidebarSelectionBarProps> = ({
 interface SelectionContextMenuProps extends SelectionCommon {
   position: { x: number; y: number } | null;
   onClose: () => void;
-  /** A batch export is running: exporting and deleting wait for it. */
   busy: boolean;
 }
 
-/** Right-click while selecting: the same actions as the bar, on the checked conversations. */
 export const SelectionContextMenu: React.FC<SelectionContextMenuProps> = ({
   position, onClose, busy, picked, folders, selectionPin, onPin, onAction, onMove, onMoveToNew, onDelete, t,
 }) => {

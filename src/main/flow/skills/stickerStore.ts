@@ -35,18 +35,8 @@ import { chatSendLimitBytes, ytdlAccessFor } from './ytdlAccess';
 
 export type { StickerStoreIo } from './stickerStoreFacts';
 
-/*
- * One sticker shop product (LINE STORE, Kakao), by its shop or share link: alone, its facts and a
- * menu; with "zip", its pictures as a clean archive (a pack's in order, a theme's unpacked); with
- * "sticker", a Telegram sticker set made under the app's Telegram bot; with "emoji" (an emoji or
- * emoticon pack), a custom emoji set. The built-in menu flows (`builtin/stickerFlows.ts`) run it for
- * a pasted link.
- */
-
-/** How many stickers are converted at once: each is one FFmpeg process. */
 const CONVERT_CONCURRENCY = 4;
 
-/* The hosts the shops serve the pictures a menu shows from: pack covers, theme previews. */
 const PICTURE_HOSTS = new RegExp(`^(?:(?:stickershop|shop)\\.line-scdn\\.net|${KAKAO_CDN_HOST.replace(/\./g, '\\.')})$`, 'i');
 
 export const defaultIo: StickerStoreIo = {
@@ -68,26 +58,18 @@ export const defaultIo: StickerStoreIo = {
   removeJobDir: removeDownloadJobDir,
 };
 
-/*
- * The step's one progress report, "Working…", until the answer replaces it. The video downloader's
- * phases name a video page, merging picture and sound, sending a video: none of that is happening
- * here, and a pack is read, converted and sent within seconds to a minute.
- */
 const WORKING: StepProgress = { phase: 'working', label: '', percent: null, downloadedBytes: 0, totalBytes: null, bytesPerSecond: null, etaSeconds: null };
 
-/** `01`, `02`…: the stickers keep the pack's order wherever the files are listed by name. */
 function ordinal(index: number): string {
   return String(index + 1).padStart(2, '0');
 }
 
-/** A picture's own extension, read from its bytes: Kakao serves PNG and WebP under the same kind of address. */
 function pictureExtension(data: Buffer): string {
   if (data.subarray(0, 4).toString('latin1') === 'RIFF' && data.subarray(8, 12).toString('latin1') === 'WEBP') return '.webp';
   if (data.subarray(0, 4).toString('latin1') === 'GIF8') return '.gif';
   return '.png';
 }
 
-/** A pack's pictures as the shop ships them, in its order: a LINE pack's from its archive, a Kakao pack's one by one. */
 export async function packPictures(facts: Facts, io: StickerStoreIo, signal: AbortSignal | undefined): Promise<PackPicture[]> {
   const { source } = facts;
   if (source.store === 'linePack') return (await io.downloadImages(source.meta, signal)).map(({ data, still }) => (still ? { data, still } : { data }));
@@ -95,14 +77,12 @@ export async function packPictures(facts: Facts, io: StickerStoreIo, signal: Abo
   throw new Error(`A ${facts.kind} has no pictures to make stickers of`);
 }
 
-/** The archive's entries: a pack's pictures numbered in its order, a theme's under their own names. */
 async function zipEntries(facts: Facts, io: StickerStoreIo, signal: AbortSignal | undefined): Promise<Array<{ name: string; data: Buffer }>> {
   if (facts.source.store === 'lineTheme') {
     if (!facts.source.version) throw new Error(`The LINE shop page of theme ${facts.id} names no version to download`);
     return io.downloadThemeImages(facts.id, facts.source.version, signal);
   }
   const pictures = (await packPictures(facts, io, signal)).map((picture) => picture.data);
-  // LINE's animated stickers are APNGs, still PNGs by name.
   const named = facts.source.store === 'linePack' ? () => '.png' : pictureExtension;
   return pictures.map((data, index) => ({ name: `${ordinal(index)}${named(data)}`, data }));
 }
@@ -121,7 +101,6 @@ async function zip(facts: Facts, config: Record<string, string>, io: StickerStor
     const filePath = await saveIntoFolder(staged, downloadsFolder(config.folder), fileName);
     sendLog(`💾 [${LOG_OF[facts.site]}] Saved ${filePath} (${formatMegabytes(sizeBytes)})`);
     const destination = resolveYtdlDestination('auto', config.__triggerPlatform);
-    // Sent back to a chat that takes files; anywhere else it stays here and the answer says where.
     const handedOver = isChatDestination(destination) && sizeBytes <= chatSendLimitBytes(destination);
     const access = await ytdlAccessFor(config);
     return envelope(facts, 'zip', {
@@ -136,11 +115,6 @@ async function zip(facts: Facts, config: Record<string, string>, io: StickerStor
   }
 }
 
-/**
- * Runs `work` over `items`, at most `limit` at a time, results in the items' order. The first
- * failure stops every lane from taking another item, and is thrown only once the work already
- * under way has come to rest: the caller removes the folder those processes write into.
- */
 async function mapLimited<T, R>(items: readonly T[], limit: number, work: (item: T, index: number) => Promise<R>): Promise<R[]> {
   const results = new Array<R>(items.length);
   let next = 0;
@@ -160,16 +134,11 @@ async function mapLimited<T, R>(items: readonly T[], limit: number, work: (item:
   return results;
 }
 
-/**
- * How one picture becomes a video sticker: an animated WebP (Kakao) taken apart into its frames,
- * anything else in a moving pack (LINE's APNGs) read by FFmpeg as it is; null = a still picture.
- */
 function videoKind(data: Buffer, packMoves: boolean): 'webp' | 'file' | null {
   if (isAnimatedWebp(data)) return 'webp';
   return packMoves ? 'file' : null;
 }
 
-/** The pack's pictures converted into `jobDir`; one that does not fit Telegram's size limit is null. */
 async function convertAll(
   pictures: readonly Buffer[], packMoves: boolean, shape: StickerShape, jobDir: string, io: StickerStoreIo, signal: AbortSignal | undefined,
 ): Promise<Array<StickerFile | null>> {
@@ -202,10 +171,6 @@ async function convertAll(
   });
 }
 
-/**
- * `provider` (a built-in flow's field: the bot's or the chat's model) names the emoji; blank =
- * the run's default model.
- */
 async function telegramSet(
   facts: Facts, type: SetType, provider: string, deps: FlowExecutorDeps, io: StickerStoreIo, signal: AbortSignal | undefined,
 ): Promise<string> {
@@ -222,10 +187,8 @@ async function telegramSet(
       const pictures = await packPictures(facts, io, signal);
       signal?.throwIfAborted();
       jobDir = await io.jobDir();
-      // The model names the emoji while the pictures convert; a failed convert stops it too.
       const naming = new AbortController();
       const emojiSignal = signal ? AbortSignal.any([signal, naming.signal]) : naming.signal;
-      // Once the pictures are converted the model gets `emojiGraceMs` more; then what it named is kept.
       const late = new AbortController();
       const emojiRequest = { facts, pictures, provider, dir: path.join(jobDir, 'emoji'), deadline: late.signal };
       const emojiWork = stickerEmoji(emojiRequest, deps, io, emojiSignal);
@@ -248,8 +211,6 @@ async function telegramSet(
       if (skipped > 0) sendLog(`⚠️ [${log}] ${skipped} of ${converted.length} pictures of ${facts.kind} ${facts.id} stayed over Telegram's size limit and were left out`);
       return files;
     }, { signal });
-    // The pack's title is the link's words: Telegram shows the title and keeps the long t.me
-    // address behind it, LINE writes the title and then the address.
     const link = `[${mdLinkLabel(facts.title) || made.link}](${mdLinkDestination(made.link)})`;
     const said = made.reused
       ? t(strings, `flow.stickerStore.reused${type === 'custom_emoji' ? 'Emoji' : ''}`, { link })
@@ -272,17 +233,12 @@ async function stickerStore(
   const facts = await readFacts(input.ref, input.pick === '', io, signal);
   signal?.throwIfAborted();
   if (input.pick === 'zip') return zip(facts, config, io, signal);
-  // A theme takes no other word (`parseStickerInput` drops it), so these are a pack's.
   const provider = config.provider ?? '';
   if (input.pick === 'telegram') return telegramSet(facts, 'regular', provider, deps, io, signal);
   if (input.pick === 'emoji') return telegramSet(facts, 'custom_emoji', provider, deps, io, signal);
   return menu(facts, config, io, (key, type) => madeStickerSetLink(deps.telegramStickers?.(), key, type));
 }
 
-/**
- * The menu counts nothing; the zip and each kind of set count as one use of the shop's downloader,
- * a failure of theirs as a failed one. A Stop is rethrown as it is.
- */
 export async function execStickerStore(
   config: Record<string, string>,
   deps: FlowExecutorDeps,

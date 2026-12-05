@@ -122,11 +122,6 @@ function normalizeSince(raw: unknown, daily: Record<string, unknown>): string {
   return Object.keys(daily).sort()[0] ?? '';
 }
 
-/**
- * The store is user-writable JSON on disk, so every read is treated as untrusted: an unknown
- * reason key, a step with no type, or a hand-edited number all normalize away rather than
- * reaching the renderer.
- */
 export function normalizeFlowSnapshot(raw: unknown): FlowMetricsSnapshot {
   const obj = asObject(raw);
   const daily: Record<string, Record<string, FlowRunMetrics>> = {};

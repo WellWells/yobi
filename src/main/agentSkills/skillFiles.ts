@@ -6,14 +6,8 @@ import {
 } from '../../shared/agentSkills';
 import type { ParsedSkill, SkillIssue, SkillRuntime, SkillSummaryView } from '../../shared/agentSkills';
 
-/** Never part of a skill: version control, caches, OS litter. Skipped on scan, copy and export alike. */
 const SKIPPED_NAMES = new Set(['.git', '.hg', '.svn', '__pycache__', 'node_modules', '.venv', 'venv', '.DS_Store', 'Thumbs.db', 'desktop.ini', '.idea', '.vscode']);
 
-/**
- * Archives are assets a skill's own script unpacks (anthropics/skills ships a .tar.gz of UI
- * components), so unlike a download they may come along; what the archive is wrapped around —
- * a program — is still refused, by name here and by its first bytes below (RAR and 7z included).
- */
 const ARCHIVE_EXTENSIONS = new Set(['zip', 'tar', 'gz', 'tgz', 'bz2', 'xz', 'zst']);
 
 export function isSkippedName(name: string): boolean {
@@ -21,7 +15,6 @@ export function isSkippedName(name: string): boolean {
 }
 
 export interface SkillFile {
-  /** `/`-separated, inside the skill folder. */
   rel: string;
   abs: string;
   size: number;
@@ -46,11 +39,6 @@ async function isProgramFile(file: SkillFile): Promise<boolean> {
   }
 }
 
-/**
- * Every file of a skill folder, checked against what a skill may hold: no links (a link could point
- * anywhere on this computer), no programs, at most `SKILL_MAX_FILES` files and `SKILL_MAX_BYTES`.
- * Stops walking once a limit is passed: the answer is "too big" either way.
- */
 export async function scanSkillFiles(dir: string): Promise<SkillFileScan> {
   const files: SkillFile[] = [];
   const issues: SkillIssue[] = [];
@@ -96,7 +84,6 @@ export interface ReadSkill {
   view: SkillSummaryView;
 }
 
-/** The SKILL.md of a folder, or null when it has none (any letter case: `skill.md` loads in Claude Code on Windows). */
 export async function findSkillFile(dir: string): Promise<string | null> {
   const names = await fs.readdir(dir).catch(() => [] as string[]);
   const exact = names.find((name) => name === SKILL_FILE);
@@ -104,7 +91,6 @@ export async function findSkillFile(dir: string): Promise<string | null> {
   return any ? path.join(dir, any) : null;
 }
 
-/** Reads and checks one skill folder; `folder` is the name the fallback rules use. */
 export async function readSkillFolder(dir: string, folder = path.basename(dir)): Promise<ReadSkill | null> {
   const skillFile = await findSkillFile(dir);
   if (!skillFile) return null;
@@ -136,14 +122,9 @@ export async function readSkillFolder(dir: string, folder = path.basename(dir)):
   return { parsed, scan, view };
 }
 
-/**
- * Copies a checked skill into `dest` (which must not exist), skipping what `scanSkillFiles`
- * skips. Copies the scanned list, not the folder: a file added after the check does not come along.
- */
 export async function copySkillFiles(scan: SkillFileScan, dest: string): Promise<void> {
   await fs.mkdir(dest, { recursive: true });
   for (const file of scan.files) {
-    // Checked again here: a file swapped for a link after the scan would otherwise be followed.
     const stat = await fs.lstat(file.abs);
     if (!stat.isFile()) throw new Error(`not a regular file: ${file.rel}`);
     const target = path.join(dest, ...file.rel.split('/'));

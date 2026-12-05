@@ -23,19 +23,12 @@ const DAILY_RETENTION_DAYS = 30;
 const store = new Store<MetricsSnapshot>({
   name: 'metrics',
   cwd: getConfigDir(),
-  // conf 16 also accepts dot-path defaults (`daily.${string}`), an index signature an interface
-  // cannot satisfy; the spread gives the same value an object-literal type, which can.
   defaults: { ...emptyMetrics() },
   clearInvalidConfig: true,
 });
 
 const recordedTasks = new WeakSet<object>();
 
-/**
- * Edits accumulate in memory and flush every few seconds: an `/agent` run makes dozens of model
- * calls, and each store write is synchronous and blocks IPC and window events. `before-quit`
- * flushes, so only an unclean kill loses edits.
- */
 const FLUSH_DELAY_MS = 5_000;
 
 let pending: MetricsSnapshot | null = null;
@@ -75,10 +68,6 @@ function pruneDaily(daily: Record<string, DailyMetricCounts>): void {
   }
 }
 
-/**
- * Every counter follows the same path: read, mutate today's entry and the lifetime totals
- * through one callback, prune, write, broadcast. Callers only describe the increment.
- */
 function mutate(apply: (today: DailyMetricCounts, total: MetricsSnapshot) => void, label: string): void {
   if (!config.metricsEnabled) return;
   try {
@@ -95,7 +84,6 @@ function mutate(apply: (today: DailyMetricCounts, total: MetricsSnapshot) => voi
   }
 }
 
-/** One thing the user started: a queued chat task, a whole agent run, or a whole flow run. */
 export function recordTaskOutcome(domain: MetricDomain, outcome: MetricOutcome, dedupeRef?: object): void {
   if (!config.metricsEnabled) return;
   if (dedupeRef) {
@@ -108,7 +96,6 @@ export function recordTaskOutcome(domain: MetricDomain, outcome: MetricOutcome, 
   }, `${domain}/${outcome}`);
 }
 
-/** One round trip to a model, attributed to the run that made it. */
 export function recordLlmRequest(domain: MetricDomain, outcome: MetricOutcome): void {
   mutate((today, total) => {
     today[domain].requests[outcome] += 1;
@@ -141,7 +128,6 @@ function keyEntry(bucket: Record<string, KeyMetrics>, keyId: string): KeyMetrics
   return existing;
 }
 
-/** One attempt against one BYOK key — a failover request records several. */
 export function recordKeyResult(keyId: string, outcome: MetricOutcome, tokens: TokenCounts | null): void {
   const domain = currentMetricDomain();
   mutate((today, total) => {
@@ -162,7 +148,6 @@ export function recordKeyCooldown(keyId: string): void {
   }, 'key/cooldown');
 }
 
-/** One use of the Downloader for a link-site; the caller leaves a Stop out. */
 export function recordDownload(site: string, outcome: 'success' | 'failure'): void {
   mutate((today, total) => {
     for (const bucket of [today.downloads, total.downloads]) {
@@ -173,7 +158,6 @@ export function recordDownload(site: string, outcome: 'success' | 'failure'): vo
   }, `download/${site}/${outcome}`);
 }
 
-/** Key totals mirror token totals: an unscoped call lands in the day total and nowhere else. */
 function keyBuckets(
   today: DailyMetricCounts,
   total: MetricsSnapshot,

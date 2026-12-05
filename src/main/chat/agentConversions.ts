@@ -1,9 +1,3 @@
-/**
- * `export_file`'s conversions (everything but an answer drawn as a card and one file printed as a
- * PDF): the files have been resolved and checked against the read sandbox by the caller; this
- * writes the result where `pathFor` says (the workspace) and hands back its path, which
- * the caller keeps for the answer like any made file.
- */
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import type { ExportFileRequest } from '../flow/agent/agentExportFile';
@@ -14,7 +8,6 @@ import { qrPng, zipFiles } from '../convert/archive';
 import { FileToPdfError, picturesToPdf } from '../pdf/fileToPdf';
 import { writeFileAtomic } from '../atomicWrite';
 
-/** A conversion that cannot be made; the message is written for the model. */
 export class ConversionRefused extends Error {
   constructor(message: string) {
     super(message);
@@ -23,7 +16,6 @@ export class ConversionRefused extends Error {
 }
 
 export interface ConversionOutput {
-  /** Where the made file goes: a fresh path in the workspace (Downloads/Yobi) for that name. */
   pathFor: (fileName: string) => Promise<string>;
   signal?: AbortSignal;
 }
@@ -34,7 +26,6 @@ const PICTURE_OUT: Readonly<Record<string, { format: PictureFormat; ext: string 
   webp: { format: 'webp', ext: '.webp' },
 };
 
-/** A file name with no folder and nothing Windows refuses, for a name the model gave. */
 export function safeStem(text: string, fallback: string): string {
   const stem = text.replace(/[\\/:*?"<>|\p{Cc}]+/gu, ' ').replace(/\s+/g, ' ').trim().replace(/[. ]+$/, '').slice(0, 80);
   return stem || fallback;
@@ -60,10 +51,6 @@ async function convertOnePicture(file: string, request: ExportFileRequest, out: 
   return dest;
 }
 
-/**
- * A video with a subtitle file put into it, as `container`: the two files in either order. The
- * video is left as it is; the made file is named after it (or the title).
- */
 async function subtitledVideo(files: readonly string[], request: ExportFileRequest, container: 'mp4' | 'mkv', out: ConversionOutput): Promise<string> {
   const isSubtitle = (file: string): boolean => SUBTITLE_FILE_EXTENSIONS.has(path.extname(file).toLowerCase());
   const subtitle = files.find(isSubtitle);
@@ -78,7 +65,6 @@ async function subtitledVideo(files: readonly string[], request: ExportFileReque
   return dest;
 }
 
-/** Makes the file `request` asks for from `files` (already checked readable), or from its text; returns its path. */
 export async function convertForRun(request: ExportFileRequest, files: readonly string[], out: ConversionOutput): Promise<string> {
   const first = files[0] ?? '';
   switch (request.format) {

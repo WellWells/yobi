@@ -10,7 +10,6 @@ export interface AttachmentChipItem {
   name: string;
   size?: number;
   previewUrl?: string;
-  /** Where it is on this computer: with `onOpen`, the chip is a button. */
   path?: string;
 }
 

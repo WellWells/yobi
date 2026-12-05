@@ -28,10 +28,6 @@ import { DEFAULT_CAPTURE_WIDTH, clampCaptureMargin, clampCardOpacity } from '../
 export { CAPTURE_PALETTES, captureBackgroundCss, formatCardTime };
 export type { CaptureBackgroundStyle, CaptureDirection };
 
-/**
- * A notice raised from inside the window; the surface colours it by `level`. `null` retracts
- * whatever this window has up.
- */
 export type ExportToast = {
   message: string;
   level?: NoticeLevel;
@@ -64,7 +60,6 @@ export function useCaptureExport(setExportToast: (toast: ExportToast) => void) {
 
   useEffect(() => {
     if (!selectedFile || !parsedBlocks) return;
-    // A Notion document's title is shown without the markers Notion splits its bold runs with.
     const docTitle = conversation?.thread.notion && parsedBlocks.title ? plainNotionTitle(parsedBlocks.title) : parsedBlocks.title;
     const defaults = exportDefaultNames(selectedFile.name, docTitle);
     setCaptureTitle(defaults.title);

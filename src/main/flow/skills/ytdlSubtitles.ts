@@ -11,22 +11,12 @@ import { saveIntoFolder } from './savedDownloads';
 import { buildSrt } from './srt';
 import type { TimedSubtitles, VideoInfo } from './videoSiteTypes';
 
-/*
- * The menu's "subtitles": an .srt Yobi builds from the video's timed captions (`srt.ts`), saved in
- * the downloads folder like every download (three days in Downloads/Yobi). No yt-dlp, so it works
- * while the download tools are missing or the site's downloads are paused; and no size cap — a
- * subtitle file is a few hundred KB at most.
- */
-
 export interface SubtitlesTarget {
-  /** The folder the step saves to (`downloadsFolder(config.folder)`). */
   folder: string;
   destination: YtdlDestination;
-  /** Whether the reply may name the file's folder on this computer (`YtdlAccess.showPath`). */
   showPath: boolean;
 }
 
-/** The video's subtitles, or the `FlowUserError` saying why there are none. */
 export async function readVideoSubtitles(info: VideoInfo, signal?: AbortSignal, language = ''): Promise<TimedSubtitles> {
   const site = siteLabel(info.ref.site);
   if (!info.subtitles) {
@@ -41,18 +31,12 @@ export async function readVideoSubtitles(info: VideoInfo, signal?: AbortSignal, 
   return info.subtitles(signal, language);
 }
 
-/** `Title.srt`, or `Title.ko.srt` when the person chose the language: two languages of one title never share a name. */
 function subtitlesFileName(title: string, language: string, chosen: boolean): string {
   const tag = chosen ? language.replace(/[^a-z\d-]/gi, '') : '';
   const name = safeVideoFileName(title, 'srt');
   return tag ? `${name.slice(0, -'.srt'.length)}.${tag}.srt` : name;
 }
 
-/**
- * Writes the .srt (`Title.srt`, a number added when the name is taken) and gives back the
- * `youtube_download` envelope: `kind` "subtitles"; handed to the bot step only for a chat it is
- * sent to (Telegram, LINE PC: as a document), saved and said so everywhere else.
- */
 export async function saveSubtitles(info: VideoInfo, subtitles: TimedSubtitles, target: SubtitlesTarget): Promise<string> {
   const label = siteLabel(info.ref.site);
   const text = buildSrt(subtitles.cues);
@@ -86,7 +70,6 @@ function subtitlesSummary(title: string, filePath: string, handedOver: boolean, 
   const strings = getLangCache();
   if (handedOver) return t(strings, 'ytdl.summary.subtitlesReady', { title });
   if (!showPath) return t(strings, 'ytdl.summary.subtitlesSavedNoPath');
-  // As code, like a saved video's path: Markdown would read a Windows path's backslashes as escapes.
   const file = filePath.includes('`') ? filePath : `\`${filePath}\``;
   return t(strings, 'ytdl.summary.subtitlesSaved', { file });
 }

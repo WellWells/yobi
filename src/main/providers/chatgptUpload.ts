@@ -15,7 +15,6 @@ const FIND_COMPOSER_JS = `function chatgptComposer() {
   return box ? box.closest('form') : null;
 }`;
 
-// A tile shows a progressbar until the upload lands, images and files alike.
 export const CHATGPT_TILE_PENDING_JS = `function chatgptTilePending(tile) {
   if (tile.querySelector('[role="progressbar"]')) return true;
   if (tile.querySelector('[class*="cursor-wait"]')) return true;

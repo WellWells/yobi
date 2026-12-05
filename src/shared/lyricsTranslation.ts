@@ -11,9 +11,7 @@ interface LyricsTranslationIntent {
   message: string;
   quotes: string[];
   refersToLyrics: boolean;
-  /** No lookup means the visible lyrics from this conversation, or the bot reply being quoted. */
   lookup: DirectLyricsInput | null;
-  /** null means an explicit, unrecognized target, never a guess. */
   target: TranslateLanguage | null;
 }
 
@@ -40,7 +38,6 @@ export function lyricsTranslationIntent(goal: string, locale: string): LyricsTra
   if (!verb) return null;
   let subject = text.slice(0, verb.index).trim().replace(/(?:[,，、]\s*|(?:並|并|再|然後|然后|可以|能否|幫我|帮我|請|请|請幫我|请帮我)\s*)+$/u, '').replace(/^(?:把|將|将)\s*/u, '');
   let target = text.slice(verb.index + verb[0].length).trim().replace(/^一下\s*/u, '').replace(/^[成為为到]\s*/u, '');
-  // "Translate the lyrics into English", in English or Chinese.
   const withTarget = /^(.+?)(?:\s+(?:into|to)\s+|[成為为到])(.+)$/iu.exec(target);
   if (!subject && withTarget) {
     subject = withTarget[1].trim();

@@ -1,14 +1,8 @@
 import { closesFence, parseFenceOpen } from './markdownFences';
 import type { FenceOpen } from './markdownFences';
 
-/** Spaces, then some other whitespace (a tab, NBSP, U+3000) before the line's first character. */
 const OTHER_LEADING_WHITESPACE = /^ *[^\S ]/;
 
-/*
- * The bodies found here are cache keys that must equal, byte for byte, what remark hands the code
- * block, and `stripIndent` can only undo space indentation. So unlike the shared reading, a line
- * indented with anything else neither opens nor closes a fence here.
- */
 function openAt(line: string): FenceOpen | null {
   return OTHER_LEADING_WHITESPACE.test(line) ? null : parseFenceOpen(line);
 }

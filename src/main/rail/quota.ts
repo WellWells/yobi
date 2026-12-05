@@ -1,12 +1,3 @@
-/**
- * The user's TDX key's daily allowance, as TDX itself reports it (`X-RateLimit-Remaining-Day`, one
- * counter across every endpoint); it depends on the key's plan, so nothing here hard-codes a
- * number — it only reads the header. (No key = no TDX call at all, see `tdxClient.ts`.)
- *
- * Timetables are the calls an answer cannot do without, so `TIMETABLE_RESERVE` calls are kept for
- * them; live data (delays, seats, notices) refreshes no more often than the rest of the day's
- * allowance can sustain until Taipei midnight.
- */
 import { minutesToTaipeiMidnight, taipeiClock } from './railTime';
 
 export const TIMETABLE_RESERVE = 2;
@@ -18,7 +9,6 @@ export class TdxQuota {
 
   constructor(private readonly now: () => Date) {}
 
-  /** Records what a TDX response says about the allowance; 429 means none is left today. */
   observe(headers: Headers, status: number): void {
     const now = this.now();
     if (status === 429) {
@@ -34,7 +24,6 @@ export class TdxQuota {
     this.observedOn = taipeiClock(now).date;
   }
 
-  /** What is left today, or null when no response has said (or the count is from an earlier day). */
   private current(): number | null {
     if (this.remaining === null) return null;
     return this.observedOn === taipeiClock(this.now()).date ? this.remaining : null;
@@ -54,10 +43,6 @@ export class TdxQuota {
     return !this.exhausted() && (left === null || left > TIMETABLE_RESERVE);
   }
 
-  /**
-   * The shortest time live data may be reused before it is fetched again: the source's own
-   * refresh (`floorMs`) while the allowance is unknown or plentiful, longer as it runs low.
-   */
   liveInterval(floorMs: number): number {
     const left = this.current();
     if (left === null) return floorMs;

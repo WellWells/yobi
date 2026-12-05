@@ -29,11 +29,6 @@ interface KeyRow {
   share: number;
 }
 
-/**
- * Only keys that still exist are listed. Counts belonging to a deleted instance are dropped
- * rather than shown under a remembered name — the statistics are a look back at the setup as
- * it stands, not an audit trail.
- */
 function buildRows(stats: StatsAggregate, instances: ByokInstanceSnapshot[]): KeyRow[] {
   const rows: KeyRow[] = [];
   let total = 0;

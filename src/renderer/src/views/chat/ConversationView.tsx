@@ -1,6 +1,7 @@
 import React, { useLayoutEffect, useMemo, useRef } from 'react';
 import { Box, Flex, Group, Stack } from '@mantine/core';
 import { useShallow } from 'zustand/react/shallow';
+import { isFailedTurn, readTurnAttachments, readTurnFailure } from '../../../../shared/conversationDoc';
 import type { ConversationDoc } from '../../../../shared/conversationDoc';
 import type { CaptureFormat, CaptureTurn } from '../../../../shared/types';
 import { sumTurnUsage } from '../../../../shared/tokenEstimate';
@@ -15,6 +16,8 @@ import { scrollMoveFor, useStickToBottom, type ScrollSnapshot } from '../../hook
 import { UserBubble, type PromptEditSubmit } from '../../components/chat/UserBubble';
 import { AssistantTurn } from '../../components/chat/AssistantTurn';
 import { PendingTurnBubble } from '../../components/chat/PendingTurnBubble';
+import { FailedTurnNotice } from '../../components/chat/FailedTurnNotice';
+import type { FailedTurnRetry } from '../../utils/failedTurnRetry';
 import { AgentConfirmInline } from '../../components/chat/AgentConfirmInline';
 import { ShellBubble } from '../../components/chat/ShellBubble';
 import { parseShellTurnPrompt, readTurnShell } from '../../../../shared/shellBang';
@@ -35,25 +38,20 @@ interface ConversationViewProps {
   conversation: ConversationDoc;
   conversationPath: string;
   onCaptureTurnAs?: (format: CaptureFormat, turn: CaptureTurn) => Promise<boolean>;
-  /** Answers the agent's waiting question with a choice it offered. */
   onChooseAnswer?: (pick: AgentChoicePick) => void;
-  /** Sends a flow button's command line, as if the user had typed it. */
   onTurnButton?: (commandLine: string) => void;
-  /** "Analyze" under a forwarded X post: asks the agent about the post and its replies. */
   onAnalyzeXPost?: (link: string) => void;
-  /** Renaming the open file's H1 from its title; absent for the temporary chat (no file). */
   titleEdit?: HeaderTitleEditProps;
-  /** Sends an edited question in place of that turn and the ones after it; absent for the temporary chat. */
   onEditPrompt?: (edit: PromptEditSubmit) => Promise<boolean>;
+  onRetryFailed?: (retry: FailedTurnRetry) => void;
 }
 
-function ConversationViewInner({ conversation, conversationPath, onCaptureTurnAs, onChooseAnswer, onTurnButton, onAnalyzeXPost, titleEdit, onEditPrompt }: ConversationViewProps) {
+function ConversationViewInner({ conversation, conversationPath, onCaptureTurnAs, onChooseAnswer, onTurnButton, onAnalyzeXPost, titleEdit, onEditPrompt, onRetryFailed }: ConversationViewProps) {
   const t = useI18nStore((s) => s.t);
   const formatTime = useFormatTime();
   const markdownZoom = useAppStore((state) => state.markdownZoom);
   const layoutMode = useAppStore((state) => state.layoutMode);
   const showTokenUsage = useAppStore((state) => state.showTokenUsage);
-  // Full width lifts the cap; the side padding stays so text never touches the edge.
   const fullWidth = useReadingStore((state) => state.prefs.fullWidth);
   const pending = useAppStore(
     useShallow((state): PendingTurn[] => state.pendingTurns[conversationPath] ?? []),
@@ -63,17 +61,10 @@ function ConversationViewInner({ conversation, conversationPath, onCaptureTurnAs
   const turnCount = conversation.turns.length;
   const pendingCount = pending.length;
   const sideBySide = layoutMode === 'side-by-side' && turnCount > 0;
-  // Find in conversation searches the page text, so an open find bar needs every turn drawn.
   const findOpen = useConversationFindStore((s) => s.open);
   const firstDrawn = useDeferredTurns(conversationPath, turnCount, findOpen);
   const visibleTurns = firstDrawn === 0 ? conversation.turns : conversation.turns.slice(firstDrawn);
 
-  /*
-   * `AssistantTurn` is memoized on its props, so building the meta object inline would hand it a
-   * new identity on every render and re-render every answered turn for a zoom step, a layout
-   * toggle or an unrelated pending turn. The conversation's provider is only a fallback for a
-   * turn that did not record its own, so a turn that has one keeps the object the parser made.
-   */
   const turnMetas = useMemo(
     () => conversation.turns.map((turn) => {
       const provider = turn.meta.p ?? conversation.provider ?? undefined;
@@ -81,7 +72,6 @@ function ConversationViewInner({ conversation, conversationPath, onCaptureTurnAs
     }),
     [conversation.turns, conversation.provider],
   );
-  // A `!` command's turn: its record split back into the command and what it printed.
   const shellTurns = useMemo(
     () => conversation.turns.map((turn) => {
       const shell = readTurnShell(turn.meta);
@@ -107,7 +97,6 @@ function ConversationViewInner({ conversation, conversationPath, onCaptureTurnAs
     );
   };
 
-  // The temporary chat lives in memory only; there is no file to write an edit into.
   const editPath = conversationPath && conversationPath !== NEW_CONVERSATION_KEY ? conversationPath : undefined;
   const unsentEdits = useMemo(() => new Set(unsentEditedTurns(conversation.turns)), [conversation.turns]);
   const editPropsFor = (index: number) => {
@@ -122,7 +111,6 @@ function ConversationViewInner({ conversation, conversationPath, onCaptureTurnAs
     };
   };
 
-  // An agent waiting on this conversation is answered by the next message, not by an edited one.
   const questionWaiting = useAgentRunStore((state) => Boolean(conversationPath)
     && state.pendingQuestion?.conversationPath === conversationPath);
   const promptEditBlocked = pendingCount > 0
@@ -143,10 +131,42 @@ function ConversationViewInner({ conversation, conversationPath, onCaptureTurnAs
     );
   };
 
+  const failures = useMemo(
+    () => conversation.turns.map((turn) => (isFailedTurn(turn) ? readTurnFailure(turn.meta) : null)),
+    [conversation.turns],
+  );
+  const retryBlocked = pendingCount > 0
+    ? t('chat.failed.lockedSending')
+    : questionWaiting ? t('chat.failed.lockedQuestion') : null;
+  const failureNotice = (index: number): React.ReactNode => {
+    const reason = failures[index];
+    if (reason === null || reason === undefined) return null;
+    const { prompt, meta } = conversation.turns[index];
+    const retry = (): void => onRetryFailed?.({
+      turnIndex: index,
+      prompt,
+      attachments: readTurnAttachments({ a: meta.a, af: meta.af }).flatMap((item) => (item.path ? [item.path] : [])),
+      ...(typeof meta.r === 'string' && meta.r ? { runId: meta.r } : {}),
+      ...(typeof meta.c === 'string' && meta.c ? { command: meta.c } : {}),
+    });
+    return (
+      <FailedTurnNotice
+        error={reason}
+        t={t}
+        blockedReason={retryBlocked}
+        {...(onRetryFailed && editPath ? { onRetry: retry } : {})}
+      />
+    );
+  };
+  const retriedRuns = new Set(pending.flatMap((turn) => (turn.runId ? [turn.runId] : [])));
+  const beingRetried = (index: number): boolean => {
+    const run = conversation.turns[index].meta.r;
+    return failures[index] !== null && typeof run === 'string' && retriedRuns.has(run);
+  };
+
   const contentRef = useRef<HTMLDivElement>(null);
   const { follow, jump } = useStickToBottom(contentRef, sideBySide ? 'side' : 'stacked');
   const seenRef = useRef<ScrollSnapshot | null>(null);
-  // A layout effect, so an opened conversation is never painted at the top first.
   useLayoutEffect(() => {
     const next = { path: conversationPath, turns: turnCount, pending: pendingCount };
     const move = scrollMoveFor(seenRef.current, next, runHeldOpen(conversation.turns.at(-1)?.meta.r));
@@ -155,7 +175,6 @@ function ConversationViewInner({ conversation, conversationPath, onCaptureTurnAs
     else if (move === 'follow') follow();
   }, [conversationPath, conversation.turns, turnCount, pendingCount, follow, jump]);
 
-  // Moved into a folder is the same conversation: no jump to the end.
   useConversationMoves((moves) => {
     const scrolledTo = movedPathFor(moves, seenRef.current?.path);
     if (seenRef.current && scrolledTo) seenRef.current = { ...seenRef.current, path: scrolledTo };
@@ -183,7 +202,6 @@ function ConversationViewInner({ conversation, conversationPath, onCaptureTurnAs
     </Group>
   ) : null;
 
-  // A run waiting for the user's OK shows the request right under its turn.
   const pendingBubbles = pending.map((turn) => (
     <React.Fragment key={turn.sendId}>
       <PendingTurnBubble turn={turn} t={t} />
@@ -198,6 +216,7 @@ function ConversationViewInner({ conversation, conversationPath, onCaptureTurnAs
           {title}
           {visibleTurns.map((turn, offset) => {
             const index = firstDrawn + offset;
+            if (beingRetried(index)) return null;
             return (
             <Flex
               key={`turn-${index}`}
@@ -234,7 +253,7 @@ function ConversationViewInner({ conversation, conversationPath, onCaptureTurnAs
                     onAnalyzeXPost={onAnalyzeXPost}
                     {...editPropsFor(index)}
                   />
-                ) : null}
+                ) : failureNotice(index)}
               </Box>
             </Flex>
             );
@@ -253,6 +272,7 @@ function ConversationViewInner({ conversation, conversationPath, onCaptureTurnAs
 
           {visibleTurns.map((turn, offset) => {
             const index = firstDrawn + offset;
+            if (beingRetried(index)) return null;
             return (
             <Stack
               gap={20}
@@ -274,7 +294,7 @@ function ConversationViewInner({ conversation, conversationPath, onCaptureTurnAs
                     {...editPropsFor(index)}
                   />
                 )
-                : null}
+                : failureNotice(index)}
             </Stack>
             );
           })}

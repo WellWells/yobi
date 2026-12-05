@@ -4,18 +4,10 @@ import { cleanField, historySection, TEMPORAL_RULE } from './planner';
 import { answerHistorySection, contextLines, languageForLocale } from './synthesize';
 import type { SourceDoc, TemporalFilter } from './types';
 
-/*
- * The four model calls of a deep research, after the design Anthropic published for Claude's own
- * Research: a lead plans sub-questions, a researcher per sub-question reports findings with their
- * source numbers, the lead checks the findings for gaps, and one report is written from findings
- * that already carry their citations.
- */
-
 export const MAX_SUBQUESTIONS = 4;
 export const MAX_FOLLOWUPS = 2;
 const QUERIES_PER_QUESTION = 2;
 const HEADER_FIELD_MAX = 120;
-/** The line a researcher ends with when its sources leave part of the sub-question open. */
 export const MISSING_MARKER = 'MISSING:';
 
 export interface SubQuestion {
@@ -26,13 +18,11 @@ export interface SubQuestion {
 export interface DeepPlan {
   temporal: TemporalFilter;
   subquestions: SubQuestion[];
-  /** A follow-up rewritten to stand on its own; only asked for, and only trusted, with history. */
   resolved?: string;
 }
 
 export interface Finding {
   question: string;
-  /** Bullets ending in [n] source numbers; '' when the sub-question found no readable source. */
   text: string;
 }
 
@@ -97,7 +87,6 @@ export function parseDeepPlan(raw: string, withHistory: boolean): DeepPlan | nul
   return { temporal, subquestions, ...(resolved ? { resolved } : {}) };
 }
 
-/** The numbered sources a prompt carries, under the numbers the whole research uses. */
 export function sourceBlock(docs: readonly SourceDoc[]): string {
   return docs
     .map((doc) => [
@@ -135,7 +124,6 @@ export function buildFindingsPrompt(subquestion: string, docs: readonly SourceDo
   ].join('\n');
 }
 
-/** A finding with its question, as the review and the report read it. */
 function findingBlock(findings: readonly Finding[]): string {
   return findings
     .map((finding, index) => `## ${index + 1}. ${finding.question}\n${finding.text || '(no readable source was found)'}`)
@@ -176,7 +164,6 @@ export function buildDeepReportPrompt(
   locale: string,
   history: string,
   now: Date = new Date(),
-  /** The asker's language when it is not the UI's (`answerLanguageFor`). */
   language: string = languageForLocale(locale),
 ): string {
   const index = docs
@@ -209,8 +196,6 @@ export function buildDeepReportPrompt(
     '',
     fenceUntrusted('findings', findingBlock(findings)),
     '',
-    // After the findings, as the cited answer puts it after its sources: findings drawn from pages
-    // in another language outweigh a language named only at the top. The question stays last.
     'OUTPUT RULES (critical):',
     `- Write the whole report in ${language}, even when the question or the findings are in another language.`,
     '',

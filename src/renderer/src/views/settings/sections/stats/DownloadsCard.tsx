@@ -15,11 +15,6 @@ interface Props {
   onInspectFailures: () => void;
 }
 
-/**
- * The Downloader's uses — posts forwarded or saved, videos downloaded — and how many failed. The
- * sites are one row each, like the flows in Flow health: run together on one line they wrapped into
- * a paragraph of "X 13 (2 failed) Threads 13 (1 failed) …" that nobody could scan.
- */
 export const DownloadsCard: React.FC<Props> = ({ stats, t, onInspectFailures }) => {
   const { success, failure } = stats.downloadTotals;
   const total = success + failure;

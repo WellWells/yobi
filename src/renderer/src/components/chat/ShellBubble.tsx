@@ -16,7 +16,6 @@ interface ShellBubbleProps {
   stopped?: boolean;
   running?: boolean;
   onStop?: () => void;
-  /** In the side-by-side layout's question column: no bubble of its own. */
   bare?: boolean;
 }
 
@@ -52,7 +51,6 @@ function StatusText({ exitCode, stopped, running, t }: Pick<ShellBubbleProps, 'e
   );
 }
 
-/** A `!` command the user ran: the command line, where it ran, how it ended, and what it printed. */
 export const ShellBubble = React.memo<ShellBubbleProps>(({
   command, output, t, shellLabel, folder, exitCode, stopped, running = false, onStop, bare = false,
 }) => {
@@ -76,7 +74,7 @@ export const ShellBubble = React.memo<ShellBubbleProps>(({
       </Box>
       {output ? (
         <CollapsibleContent fadeColor={bare ? 'var(--bg-primary)' : 'var(--bg-secondary)'} t={t}>
-          {/* Busy while it grows; the Stop button below stays outside, it is needed now. */}
+          {}
           <Box data-find-scope aria-busy={running || undefined}>
             <Text className="selectable" fz="var(--font-size-xs)" lh={1.6} c="var(--text-secondary)" style={MONO_TEXT}>
               {output}

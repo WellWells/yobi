@@ -4,7 +4,7 @@ import { attachmentMetaNames } from '../../../shared/conversationDoc';
 import { fileApi, promptApi, ipcEvents, shellApi } from '../api/electronApi';
 import { NEW_CONVERSATION_KEY, useAppStore } from '../store/appStore';
 import { remapPathValues, useConversationMoves } from '../store/conversationMoves';
-import { resolveSendTarget } from './sendTarget';
+import { conversationForSend } from './conversationForSend';
 import { pendingPromptOf } from './useCommandTurn';
 import { consumeSendStopped, giveBackStoppedPrompt } from '../utils/stoppedSends';
 
@@ -22,7 +22,6 @@ function nextSendId(): string {
 
 export function useConversationTurns(onError: (message: string) => void) {
   const originBySendId = useRef(new Map<string, string>());
-  // A conversation moved into a folder while its answer was coming is still where the answer goes.
   useConversationMoves((moves) => remapPathValues(originBySendId.current, moves));
 
   const sendTurn = useCallback(({ prompt, targetUrl, attachments }: SendTurnRequest): void => {
@@ -46,7 +45,6 @@ export function useConversationTurns(onError: (message: string) => void) {
     })();
   }, []);
 
-  /** A `!` line: run on this computer, its output shown as it comes, then read by the model. */
   const runShell = useCallback(({ command, targetUrl }: { command: string; targetUrl: string }): void => {
     void (async () => {
       const record = `! ${command}`;
@@ -90,26 +88,6 @@ export function useConversationTurns(onError: (message: string) => void) {
   return { sendTurn, runShell };
 }
 
-/** The open conversation, or a new file for the first message (none in a temporary chat). */
-async function conversationForSend(prompt: string): Promise<string> {
-  const state = useAppStore.getState();
-  const target = resolveSendTarget({
-    selectedFilePath: state.selectedFile?.path ?? '',
-    tempChatMode: state.tempChatMode,
-  });
-  if (target.releaseSelectedFile) state.selectFile(null);
-  if (target.conversationPath || state.tempChatMode) return target.conversationPath;
-  const started = await fileApi.startConversation(prompt);
-  if (!started) return '';
-  const store = useAppStore.getState();
-  store.setFiles(started.files);
-  if (!store.selectedFile) {
-    store.selectFile(started.file);
-    store.setFileContent(started.content);
-  }
-  return started.path;
-}
-
 async function handleChatTurn(
   event: ChatTurnEvent,
   origins: Map<string, string>,
@@ -120,15 +98,12 @@ async function handleChatTurn(
   origins.delete(event.sendId);
 
   if (event.stopped) {
-    // Stop pressed: no error to show, and the question goes back into the composer (a `!`
-    // command's turn was kept with its output, so there is nothing to give back).
     consumeSendStopped(event.sendId);
     if (!event.kept) giveBackStoppedPrompt(pendingPromptOf(event.sendId));
   } else if (event.phase === 'error') {
     onError(event.error ?? '');
   }
   if (event.phase === 'error') {
-    // A `!` command's turn was written without an answer: reloaded like an answered one.
     if (!event.kept) {
       store.clearPendingTurn(event.sendId);
       return;
@@ -140,13 +115,12 @@ async function handleChatTurn(
   }
 
   const latest = await fileApi.getList();
-  // Read BEFORE the list is applied: setFiles releases a selection that is no longer listed,
-  // and this question is about whether the user has navigated away, not about that.
   const stillHere = (useAppStore.getState().selectedFile?.path ?? '') === (origin ?? '');
   store.setFiles(latest);
 
   const file = latest.find((candidate) => candidate.path === event.conversationPath);
   if (!stillHere || !file) {
+    if (file) store.markFileUnread(file.path);
     store.clearPendingTurn(event.sendId);
     return;
   }

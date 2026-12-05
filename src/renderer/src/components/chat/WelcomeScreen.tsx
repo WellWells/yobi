@@ -9,7 +9,6 @@ import { ShortcutHint } from '../ShortcutHint';
 import type { ShortcutId } from '../../../../shared/shortcuts';
 import { resolveGreeting } from './greeting';
 
-/** The greeting that sits directly above the composer on an empty chat. */
 export const WelcomeScreen: React.FC = () => {
   const userNickname = useAppStore((s) => s.userNickname);
   const { t, translations, enTranslations } = useI18nStore(
@@ -32,10 +31,6 @@ export const WelcomeScreen: React.FC = () => {
   );
 };
 
-/**
- * A keycap and the shortcut's name, the same name the Shortcuts page gives it. Draws nothing for
- * a shortcut that is switched off.
- */
 export const ShortcutRow: React.FC<{ id: ShortcutId; combo: string }> = ({ id, combo }) => {
   const t = useI18nStore((s) => s.t);
   if (!combo) return null;
@@ -47,9 +42,7 @@ export const ShortcutRow: React.FC<{ id: ShortcutId; combo: string }> = ({ id, c
   );
 };
 
-/** The global-hotkey hint under the composer on an empty chat; the model pill's tooltip already names Shift+Tab. */
 export const WelcomeHints: React.FC = () => {
-  // An empty combo is a switched-off hotkey.
   const hotkey = useAppStore((s) => s.hotkey);
 
   if (!hotkey) return null;

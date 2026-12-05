@@ -49,57 +49,28 @@ export interface BuiltinDeps extends AiUsageContext {
   deps: FlowExecutorDeps;
   providerUrl: string;
   saveFlow?: (flow: FlowDefinition) => Promise<FlowDefinition>;
-  /** Saves a changed flow over the one with the same id. Absent means this run cannot edit flows. */
   replaceFlow?: (flow: FlowDefinition) => Promise<FlowDefinition>;
   listFlows?: () => readonly FlowDefinition[];
-  /** The flows this conversation made or changed, oldest first. `edit_flow` with no name means the last one. */
   recentFlows?: FlowRef[];
-  /** The user's own words in this run — the goal and their answers — read for "send it to me". */
   userWords?: () => string;
-  /** The paired chats; read live when omitted. */
   recipients?: RecipientDirectory;
   confirm?: (request: FlowWriteConfirmRequest) => Promise<boolean>;
-  /**
-   * A bot admin's run: `build_flow` / `edit_flow` hold the finished flow and hand it back as
-   * `deferred` instead of saving it; the engine pauses on it and saves it once the answer approves.
-   */
   holdFlows?: FlowHold;
-  /** Runs a saved flow once, as Run in the editor does (`run_flow`). Absent = this run cannot run flows. */
   runFlow?: (flowId: string) => Promise<FlowExecutionResult>;
-  /** Switches on a flow saved from an approved chat question; null when it is gone. */
   enableFlow?: (flowId: string) => Promise<FlowDefinition | null>;
-  /**
-   * The whole assessment, not a digest of it: `build_flow` reuses the skills and trigger to skip
-   * a second assessment, and the gate below needs the questions it raised.
-   */
   assessed: FlowAssessment | null;
   remainingMs?: () => number;
   signal?: AbortSignal;
-  /** Puts the build's phase on the trace row the way `research` puts its own sub-stages there. */
   onStage?: (label: AgentStageLabel, detail?: string) => void;
-  /** The same event stream the Flow Builder panel renders, keyed by the run id. */
   onBuild?: (event: FlowBuildEvent) => void;
-  /**
-   * Runs a read-only helper agent on a self-contained task. Injected by the engine rather than
-   * imported, because the helper IS the engine and importing it here would be a cycle. `step` is
-   * the call's own trace row: helpers in one batch run side by side and each reports on its own.
-   */
   runSubtask?: (task: string, step: number) => Promise<BuiltinOutcome>;
-  /** Draws on a web page and keeps the pictures for the answer. Absent = this run cannot draw. */
   drawImage?: DrawImage;
-  /** Drawings made so far; `draw_image` counts them. */
   drawCalls?: number;
-  /** Renders an answer as a file and keeps it for the answer. Absent = this run cannot send files. */
   exportFile?: ExportFile;
-  /** Files made so far; `export_file` counts them. */
   exportCalls?: number;
-  /** The Office connector's handle in this run; `export_file` points Word/Excel/PowerPoint at it. */
   officeServer?: string;
-  /** The run's installed skills and which it has loaded. Absent = no skills are installed. */
   skills?: SkillRunState;
-  /** The knowledge bases this run may search (`kb_search`). Absent = none. */
   knowledge?: readonly KnowledgeScopeEntry[];
-  /** The user a `kb_search` answers, as research's asker: their words are searched too. */
   asker?: SearchAsker;
 }
 
@@ -113,22 +84,11 @@ function budgetedDeps(ctx: BuiltinDeps): FlowExecutorDeps {
   return { ...ctx.deps, getResponseTimeoutMs: () => Math.max(MIN_BUILTIN_TIMEOUT_MS, ceiling) };
 }
 
-/**
- * Framed as the rung above `research`, not as an overflow valve. It still costs a whole helper
- * loop, so a sub-question one `research` call answers must not come here. It invites one helper
- * per independent multi-step part, all sent in one batch, in a line short enough for the catalog
- * budget.
- */
 const DELEGATE_LINE = '- "delegate": Hand a READ-ONLY part that needs SEVERAL steps of its own (find, then read pages or messages) to a helper with a fresh context: one per independent part, sent together in "call_tools"; not for what one call answers. It never changes anything or asks the user. config keys: "task" (self-contained: what to find and what to report back, since it cannot see this conversation; REQUIRED) → returns: the helper\'s written findings.';
 
-/*
- * Keep these lines budget-neutral: the catalog is the largest fixed deduction from Gemini's cap,
- * and the MCP catalog gets what is left.
- */
 const FLOW_TOOL_LINES = [
   '- "assess_flow": Can Yobi AUTOMATE this as a saved flow, and how? Read-only. config keys: "goal" (what to automate, user\'s words; REQUIRED) → returns: verdict, outline, gaps, questions.',
   '- "build_flow": SAVE a new flow, OFF for review; ONE-TIME ones (anything LATER) go ON when approved, never wait. Call "assess_flow" first; ask what it lacks. config keys: "goal" (request + replies; REQUIRED) → returns: name, steps, checks.',
-  // `run_flow` rides on this line (same "flow" key): a line of its own did not fit Gemini's budget.
   '- "edit_flow": Change a flow the user has (never build a copy); saves over it once they approve. Bot tokens and chat IDs are already set — never ask for them. config keys: "change" (user\'s words; REQUIRED), "flow" (its name; omit = the last one in this chat) → returns: what changed. "run_flow" (same "flow") test-runs it once.',
 ];
 
@@ -152,7 +112,6 @@ export function buildBuiltinCatalog(
   ].join('\n');
 }
 
-/** A builtin's full entry, what `tool_help` returns for it. */
 export function builtinToolEntry(tool: AgentBuiltinTool): string {
   if (tool === 'draw_image') return DRAW_IMAGE_LINE;
   if (tool === 'agoda_reviews') return AGODA_REVIEWS_LINE;
@@ -179,7 +138,6 @@ export function builtinRequiredFields(tool: AgentBuiltinTool): string[] {
   return tool === 'assess_flow' || tool === 'build_flow' ? ['goal'] : [];
 }
 
-/** Every key a builtin reads — the required ones plus the optional, which the validator would otherwise drop. */
 export function builtinConfigKeys(tool: AgentBuiltinTool): string[] {
   if (tool === 'draw_image') return ['prompt', 'provider'];
   if (tool === 'agoda_reviews') return ['url', 'question'];
@@ -211,10 +169,6 @@ const TRIGGER_TEXT: Record<TriggerType, string> = {
   message: 'It runs when someone writes in a LINE chat on this computer, or a Telegram group the bot is in, that it listens to.',
 };
 
-/**
- * `setup` is what the app already has for the steps that need it. Without it the model assumes a
- * bot needs a token and a chat ID and asks the user for both, though Yobi already paired one.
- */
 export function renderAssessment(assessment: FlowAssessment, setup: readonly string[] = []): string {
   const lines = [VERDICT_TEXT[assessment.verdict], TRIGGER_TEXT[assessment.trigger]];
   if (assessment.outline.length > 0) {
@@ -230,8 +184,6 @@ export function renderAssessment(assessment: FlowAssessment, setup: readonly str
     setup.forEach((line) => lines.push(`- ${line}`));
   }
   if (assessment.questions.length > 0) {
-    // Stated as an instruction, not a list, because the observation is read by the model and the
-    // next thing it does decides whether the user is asked or a value is invented for them.
     lines.push('', 'MISSING — ask the user these before building, in one message:');
     assessment.questions.forEach((question, index) => lines.push(`${index + 1}. ${question}`));
   }
@@ -247,10 +199,6 @@ const PHASE_STAGE: Record<FlowBuildPhase, AgentStageLabel> = {
   verify: 'verifying',
 };
 
-/**
- * Mirrors each build event onto the agent's trace row and the shared build channel. A held build
- * has saved nothing yet, so its `done` is not broadcast: the flow exists only once it is approved.
- */
 function buildReporter(ctx: BuiltinDeps, held = false): ((event: FlowBuildEvent) => void) | undefined {
   if (!ctx.onStage && !ctx.onBuild) return undefined;
   return (event: FlowBuildEvent) => {
@@ -262,17 +210,10 @@ function buildReporter(ctx: BuiltinDeps, held = false): ((event: FlowBuildEvent)
 export interface BuiltinOutcome {
   observation: string;
   status: 'ok' | 'error';
-  /** Nothing was saved: the finished flow waits for the user's answer in the chat (`holdFlows`). */
   deferred?: FlowSaveRequest;
-  /** The pages the observation's linked markers cite, for the run's citation pool. */
   sources?: ResearchSource[];
 }
 
-/**
- * Whose words decide who a bot step sends to: the user's, in this run — their request and their
- * answers. Not the model's "goal" or "change": a name the model wrote there would otherwise count
- * as the user having chosen, and slip a flow past the question that asks them.
- */
 function userWordsOf(fallback: string, ctx: BuiltinDeps): string {
   return ctx.userWords?.() ?? fallback;
 }
@@ -292,14 +233,6 @@ async function runAssess(goal: string, ctx: BuiltinDeps): Promise<BuiltinOutcome
   return { observation: renderAssessment(assessment, setup), status: 'ok' };
 }
 
-/**
- * Why a build must not start yet, or null.
- *
- * The assessment has already said which values it would have to invent. Letting the model decide
- * whether that matters is the decision that produces a daily flow mailing a report to nobody, so
- * the program makes it: no build until the questions have been put to the user. A resumed run
- * arrives with no assessment in hand, which is correct — it resumed because they answered.
- */
 export function askFirstReason(assessed: FlowAssessment | null): string | null {
   if (!assessed || assessed.questions.length === 0) return null;
   const list = assessed.questions.map((question, index) => `${index + 1}. ${question}`).join(' ');
@@ -310,8 +243,6 @@ async function runBuild(goal: string, ctx: BuiltinDeps): Promise<BuiltinOutcome>
   if (!ctx.saveFlow) {
     return { observation: 'ERROR: This run cannot save flows. Tell the user what the flow would do instead.', status: 'error' };
   }
-  // No assessment yet means `build_flow` was the opening move. Pay for one now rather than build
-  // blind: it is also what puts the ask gate below in reach.
   if (!ctx.assessed) {
     const assessed = await runAssess(goal, ctx);
     if (assessed.status === 'error') return assessed;
@@ -336,11 +267,9 @@ async function runBuild(goal: string, ctx: BuiltinDeps): Promise<BuiltinOutcome>
     ...(ctx.assessed ? { assessed: ctx.assessed } : {}),
     ...(ctx.recipients ? { recipients: ctx.recipients } : {}),
     ...(ctx.userWords ? { words: ctx.userWords() } : {}),
-    // The agent asks with `ask_user`; the gate above is what makes sure it did.
     askUser: false,
     ...(report ? { emit: report } : {}),
     confirm: async (flow, recipients) => {
-      // Held, not confirmed: the question in the chat is the confirmation, asked after the run pauses.
       if (holding) {
         heldRecipients = recipients;
         return true;
@@ -367,8 +296,6 @@ async function runBuild(goal: string, ctx: BuiltinDeps): Promise<BuiltinOutcome>
     return { observation: `ERROR: ${outcome.error}`, status: 'error' };
   }
   if (outcome.status === 'questions') {
-    // Unreachable with `askUser: false`, and handled rather than cast away so that flipping that
-    // flag later cannot silently turn a question into a success.
     return { observation: `ERROR: ${outcome.questions.join(' ')}`, status: 'error' };
   }
 
@@ -390,17 +317,10 @@ async function runBuild(goal: string, ctx: BuiltinDeps): Promise<BuiltinOutcome>
 
   const { flow: saved, state } = await switchOnOneTime(outcome.flow, outcome.report.issues, ctx);
   sendLog(`🧩 [Agent] built flow "${saved.name}" (${saved.steps.length} steps, ${saved.enabled ? 'on' : 'disabled'})`);
-  // What a later "change it" in this conversation refers to.
   ctx.recentFlows?.push({ id: saved.id, name: saved.name });
   return { observation: describeSavedFlow(saved, outcome.report.issues, state), status: 'ok' };
 }
 
-/**
- * A one-time flow ("send it tomorrow at 8") is useless saved off for review: by the time the user
- * finds it in the list, the moment may be gone. The dialog showed when it runs, so its approval
- * switches it on — unless it has a step that acts on the computer or something still to fill in
- * (the same holds as a bot admin's approval), or the moment passed while the dialog was open.
- */
 async function switchOnOneTime(
   flow: FlowDefinition,
   issues: readonly FlowBuildIssue[],
@@ -410,7 +330,6 @@ async function switchOnOneTime(
   if (!oneTimeRunAt(flow) || !ctx.enableFlow) return review;
   if (buildHoldReason(flow, issues, { owner: true })) return review;
   if (oneTimeMomentPassed(flow)) return { flow, state: { how: 'off', why: 'passed' } };
-  // Read back rather than assumed: a flow missing a required setting stays off.
   const enabled = await ctx.enableFlow(flow.id);
   return enabled?.enabled ? { flow: enabled, state: { how: 'on' } } : { flow, state: { how: 'off', why: 'settings' } };
 }
@@ -428,7 +347,6 @@ export async function runBuiltinTool(
     if (!ctx.runSubtask) return { observation: 'ERROR: This run cannot hand off sub-tasks. Do the reading yourself.', status: 'error' };
     return ctx.runSubtask(task, step);
   }
-  // The context itself, so the drawing count carries from one call to the next.
   if (tool === 'draw_image') return runDrawImage(config, ctx);
   if (tool === 'export_file') return runExportFile(config, ctx);
   if (tool === 'use_skill') {

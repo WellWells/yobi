@@ -4,10 +4,8 @@ import type { PageRead } from '../pageReader';
 import type { PageSiteReader } from './index';
 import { readerPage } from './readerPage';
 
-/** Amazon's own stores; a look-alike domain is not one of them. */
 const STORE_HOST = /(?:^|\.)amazon\.(?:com|co\.jp|co\.uk|de|fr|it|es|ca|in|nl|se|pl|sg|ae|sa|eg|com\.au|com\.mx|com\.br|com\.tr|com\.be)$/;
 const PRODUCT_PATH = /\/(?:dp|gp\/product|gp\/aw\/d)\/[A-Z0-9]{10}(?:[/?]|$)/;
-/** Where a product's own price sits; elsewhere on the page are the prices of other products. */
 const PRICE_BLOCKS = ['#corePrice_feature_div', '#corePriceDisplay_desktop_feature_div', '#corePrice_desktop', '#apex_desktop'];
 
 function textIn($: CheerioAPI, selector: string): string {
@@ -23,11 +21,6 @@ function priceOf($: CheerioAPI): string {
   return '';
 }
 
-/**
- * The stars and how many rated it, as numbers only: the words around them follow the store's
- * language, and their order too (Japanese says "out of 5, 4.5"), so the stars come from the bare
- * number the page shows beside the icon.
- */
 function ratingOf($: CheerioAPI): string {
   const stars = /\d+(?:[.,]\d+)?/.exec($('#acrPopover span[aria-hidden="true"]').first().text())?.[0] ?? '';
   const count = /\d[\d,.]*/.exec($('#acrCustomerReviewText').first().text())?.[0] ?? '';
@@ -43,7 +36,6 @@ function bulletsOf($: CheerioAPI): string {
     .join('\n');
 }
 
-/** A product's page on an Amazon store: its name, price, rating and what it says about itself. */
 export function readAmazonProduct(html: string, url: string): PageRead | null {
   const $ = load(html);
   const name = textIn($, '#productTitle');
@@ -53,10 +45,6 @@ export function readAmazonProduct(html: string, url: string): PageRead | null {
   return readerPage({ title: name, author: '', publishedAt: '', siteName: 'Amazon', url, text });
 }
 
-/**
- * Amazon's product pages say nothing in JSON-LD; the page's own element ids, the same for years
- * and in every store, hold the product. A page whose price is drawn later goes without one.
- */
 export const amazonReader: PageSiteReader = {
   matches: (url) => STORE_HOST.test(url.hostname) && PRODUCT_PATH.test(url.pathname),
   read: readAmazonProduct,

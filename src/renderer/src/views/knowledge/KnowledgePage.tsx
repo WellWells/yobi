@@ -6,6 +6,7 @@ import { knowledgeApi } from '../../api/electronApi';
 import { AiModelMenu } from '../../components/AiModelMenu';
 import { AppButton } from '../../components/AppButton';
 import { ChatHeaderRow } from '../../components/chat/ChatHeaderRow';
+import type { MenuAnchor } from '../../components/ContextMenuPortal';
 import { ToolbarIconButton, ToolbarSearchInput } from '../../components/PanelToolbar';
 import { WebDialog } from '../../components/WebDialog';
 import { showAppNotice } from '../../hooks/useUiNotifications';
@@ -29,10 +30,6 @@ import { isComposingKey } from '../../utils/imeKeys';
 import { importPathsIntoKnowledgeBase } from './knowledgeImport';
 import { useKnowledgeFiles } from './useKnowledgeFiles';
 
-/**
- * A knowledge base's page header, in the chat's header row (the window's title bar): its name, its
- * folder, indexing progress, and the folder in the file manager.
- */
 export const KnowledgeHeader: React.FC<{ kbId: string }> = ({ kbId }) => {
   const t = useI18nStore((s) => s.t);
   const { base, status } = useKnowledgeStore(useShallow((s) => ({ base: s.bases.find((kb) => kb.id === kbId), status: s.statuses[kbId] })));
@@ -57,24 +54,12 @@ export const KnowledgeHeader: React.FC<{ kbId: string }> = ({ kbId }) => {
   );
 };
 
-/**
- * Where F6 lands in the main region while a knowledge base is open: the file table's one Tab stop
- * (the keyboard's row), else — no rows, content search, still loading — the "Add files" button;
- * never the header's "show in folder" (WCAG 2.4.3).
- */
 export const KB_REGION_FOCUS = '[data-kb-files] tbody tr[tabindex="0"] || [data-kb-add]';
 
 interface KnowledgePageProps {
   kbId: string;
 }
 
-/**
- * A knowledge base's page, in a new chat's content area (its sidebar row opens it; the composer
- * below asks it): its files with how each one's text was extracted and its summary, adding (picked
- * here, or dropped anywhere on the page — copied into the folder, read by the watcher, OCR for
- * scans), removing (to the Recycle Bin), a content analysis for the files the user ticks with the
- * model they pick (queued, one at a time), and a file's source guide in a side panel.
- */
 export const KnowledgePage: React.FC<KnowledgePageProps> = ({ kbId }) => {
   const t = useI18nStore((s) => s.t);
   const locale = useI18nStore((s) => s.locale);
@@ -84,28 +69,23 @@ export const KnowledgePage: React.FC<KnowledgePageProps> = ({ kbId }) => {
   const { files, loaded, analysis, reload } = useKnowledgeFiles(kbId);
   const [selection, setSelection] = useState<KbSelection>(EMPTY_SELECTION);
   const { selected } = selection;
-  // Bumped by a keyboard move only: the table then focuses the keyboard's row.
   const [focusTick, setFocusTick] = useState(0);
   const [detailPath, setDetailPath] = useState<string | null>(null);
   const [filter, setFilter] = useState('');
-  // Off: the box filters file names; on: it searches what the documents say (the index, no model).
   const [contentSearch, setContentSearch] = useState(false);
   const [contentQuery, setContentQuery] = useState('');
   const [confirmDelete, setConfirmDelete] = useState<string[] | null>(null);
   const [importing, setImporting] = useState(false);
   const [menu, setMenu] = useState<KnowledgeFileMenuState | null>(null);
 
-  // The base was removed (sidebar, Settings): its page goes with it.
   useEffect(() => {
     if (!base && useKnowledgeStore.getState().bases.length > 0) openKnowledge(null);
   }, [base, openKnowledge]);
 
-  // Files gone from the folder leave the panel.
   useEffect(() => {
     if (detailPath && !files.some((file) => file.path === detailPath)) setDetailPath(null);
   }, [files, detailPath]);
 
-  // The order and the widths are the user's, remembered for every base (`knowledgeColumns`).
   const [layout, setLayout] = useState<KbListLayout>(loadListLayout);
   const updateLayout = useCallback((change: (current: KbListLayout) => KbListLayout, save: boolean) => {
     setLayout((current) => {
@@ -120,16 +100,11 @@ export const KnowledgePage: React.FC<KnowledgePageProps> = ({ kbId }) => {
   }, [updateLayout]);
   const resizePanel = useCallback((width: number, done: boolean) => updateLayout((current) => ({ ...current, panel: width }), done), [updateLayout]);
 
-  // Filtered on a deferred copy: the field takes each keystroke at once, and the list (a filter and a
-  // collated sort over every file, then the table) follows when the field is quiet.
   const listFilter = useDeferredValue(filter);
   const shown = useMemo(
     () => sortKnowledgeFiles(filterKnowledgeFiles(files, listFilter), layout.sort, (file) => knowledgeSummaryStatus(file, analysis[file.path]), locale),
     [files, listFilter, layout.sort, analysis, locale],
   );
-  // The selection is only ever rows on screen: files gone from the folder and files the filter hides
-  // leave it, so Delete never acts on a row the user cannot see (a ticked file,
-  // filtered away, must not be the one "Delete" removes).
   useEffect(() => {
     setSelection((current) => {
       const next = pruneSelection(current.selected, shown);
@@ -146,20 +121,16 @@ export const KnowledgePage: React.FC<KnowledgePageProps> = ({ kbId }) => {
   const clearSelection = useCallback(() => setSelection((current) => ({ ...current, selected: new Set() })), []);
   const openFile = useCallback((rel: string) => { void knowledgeApi.openFile(kbId, rel); }, [kbId]);
 
-  // The checkbox: Ctrl/⌘+click by another name.
   const toggle = useCallback((rel: string) => {
     setSelection((current) => clickSelect(current, rel, { toggle: true, range: false }, order));
   }, [order]);
 
-  // A click selects as a file manager does; a plain one also shows the row in the preview panel,
-  // and with the panel open it follows whichever row was clicked.
   const rowClick = useCallback((rel: string, mods: SelectMods) => {
     setSelection((current) => clickSelect(current, rel, mods, order));
     const plain = !mods.toggle && !mods.range;
     setDetailPath((current) => (plain || current !== null ? rel : current));
   }, [order]);
 
-  // Read through refs so the rows' handlers stay the same while the selection changes (rows are memoised).
   const selectionRef = useRef(selection);
   selectionRef.current = selection;
   const detailRef = useRef(detailPath);
@@ -173,7 +144,6 @@ export const KnowledgePage: React.FC<KnowledgePageProps> = ({ kbId }) => {
     const current = { ...state, focus: state.focus ?? rel };
     const handled = (next: KbSelection | null, moveFocus: boolean): void => {
       event.preventDefault();
-      // The page's keys stop here: the chat view's own shortcuts (Delete deletes conversations) must not see them.
       event.stopPropagation();
       if (!next) return;
       setSelection(next);
@@ -184,7 +154,6 @@ export const KnowledgePage: React.FC<KnowledgePageProps> = ({ kbId }) => {
     if (move) return handled(moveSelect(current, move, mods, order, page), true);
     const focus = current.focus;
     if (event.key === ' ') {
-      // Space selects the row and shows it, as a click does; Ctrl/⌘+Space adds or removes it.
       handled(clickSelect(current, focus, { toggle: mods.toggle, range: false }, order), false);
       if (!mods.toggle) setDetailPath(focus);
       return;
@@ -202,8 +171,7 @@ export const KnowledgePage: React.FC<KnowledgePageProps> = ({ kbId }) => {
     }
   }, [order, openFile]);
 
-  // A right-click on a row outside the selection selects that row first; inside, it acts on all of it.
-  const openMenu = useCallback((rel: string, at: { x: number; y: number }) => {
+  const openMenu = useCallback((rel: string, at: MenuAnchor) => {
     const next = contextSelect(selectionRef.current, rel);
     setSelection(next);
     setMenu({ ...at, rels: selectedInOrder(next.selected, order) });
@@ -249,8 +217,7 @@ export const KnowledgePage: React.FC<KnowledgePageProps> = ({ kbId }) => {
           <AppButton data-kb-add size="compact-sm" variant="subtle" leftSection={<Plus size={14} />} loading={importing} onClick={pickFiles}>
             {t('kb.page.add')}
           </AppButton>
-          {/* The composer below answers from the ticked documents alone (say, a draft and the
-              signed version in one base); the mode menu lifts it. */}
+          {}
           <AppButton
             size="compact-sm"
             variant="subtle"
@@ -296,7 +263,6 @@ export const KnowledgePage: React.FC<KnowledgePageProps> = ({ kbId }) => {
             label={t('kb.search.toggle')}
             active={contentSearch}
             onClick={() => {
-              // The table goes away while searching: nothing selected may stay behind, out of sight.
               setSelection(EMPTY_SELECTION);
               setContentSearch((on) => !on);
             }}

@@ -7,7 +7,6 @@ import type { SelectionAction } from './SelectionMenuItems';
 interface SelectionActionDeps {
   selectMode: boolean;
   selectedIds: ReadonlySet<string>;
-  /** The conversations drawn, in list order. */
   visibleFiles: readonly OutputFile[];
   setPinned: (paths: string[], pinned: boolean) => void;
   exportZip: (files: OutputFile[]) => Promise<unknown>;
@@ -17,11 +16,6 @@ interface SelectionActionDeps {
   t: (key: string) => string;
 }
 
-/**
- * What the selection bar and the selection's right-click menu do with the checked conversations:
- * pin, export, move to a folder. Always in list order, not click order, so files come out in the
- * order the user sees them. Each action closes the selection's menu.
- */
 export function useSelectionActions(deps: SelectionActionDeps) {
   const { selectMode, selectedIds, visibleFiles, setPinned, exportZip, exportCards, moveTo, createFolder, t } = deps;
   const [selectionMenu, setSelectionMenu] = useState<{ x: number; y: number } | null>(null);
@@ -65,10 +59,6 @@ export function useSelectionActions(deps: SelectionActionDeps) {
     setSelectionMenu,
     closeSelectionMenu: useCallback(() => setSelectionMenu(null), []),
     pickedFiles,
-    /**
-     * How many the bar reports: the checked rows that are drawn. A checked conversation moved
-     * into, or left in, a closed folder stays checked but no action reaches it.
-     */
     count: pickedFiles.length,
     selectionPin,
     pinSelection,

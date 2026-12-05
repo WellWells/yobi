@@ -1,30 +1,12 @@
-/*
- * A bare HLS playlist link (`https://…/<name>.m3u8`), on any host: the stream itself rather than a
- * site's page, as a person copies it out of a player or the browser's network panel. It has no
- * site behind it, so it carries no title, channel or cover; the playlist's file name stands in
- * for the title.
- *
- * Only https links with no user, password or port, as every segmented download requests them
- * (`assertStreamUrl`); an http link reaches the agent like any other. The query is kept (a CDN's
- * signature lives there), the fragment dropped. Which addresses may be asked at all — never this
- * computer or its local network — is decided in main, where the host can be resolved.
- */
-
 export interface M3u8Link {
-  /** The link as parsed, without its fragment. */
   url: string;
-  /** A short hash of `url`: the reuse key's id and a safe file-name part. */
   id: string;
-  /** The title the playlist's path suggests (`v_645516`). */
   name: string;
-  /** Where it is served from, shown where a site's channel would be. */
   host: string;
 }
 
-/** Playlist names that say nothing about the video: the folder above them is its name. */
 const GENERIC_NAMES = new Set(['index', 'master', 'playlist', 'prog_index', 'main', 'video', 'stream', 'manifest', 'chunklist', 'media']);
 
-/** cyrb53: a 53-bit string hash, the same in main and the renderer (no `node:crypto` here). */
 function hash53(text: string): string {
   let h1 = 0xdeadbeef;
   let h2 = 0x41c6ce57;
@@ -46,7 +28,6 @@ function decoded(segment: string): string {
   }
 }
 
-/** The playlist's own name, or the folder's when the name is generic; the host when there is neither. */
 function nameFrom(url: URL): string {
   const segments = url.pathname.split('/').filter(Boolean).map(decoded);
   const stem = (segments.at(-1) ?? '').replace(/\.m3u8$/i, '').trim();
@@ -55,7 +36,6 @@ function nameFrom(url: URL): string {
   return folder || stem || url.hostname;
 }
 
-/** An https link to an `.m3u8` playlist; null for anything else. */
 export function parseM3u8Url(text: string): M3u8Link | null {
   let url: URL;
   try {

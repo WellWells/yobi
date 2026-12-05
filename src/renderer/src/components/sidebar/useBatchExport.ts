@@ -16,9 +16,7 @@ export type BatchExportState =
     phase: 'result';
     level: 'success' | 'warning' | 'error';
     message: string;
-    /** Names of the conversations that did not export, for the user to find. */
     details: string[];
-    /** What "Show folder" opens: the export folder itself, or the zip selected in its folder. */
     reveal?: { kind: 'folder' | 'file'; path: string };
   };
 
@@ -47,11 +45,6 @@ function batchResultState(result: BatchCaptureResult, format: BatchCaptureFormat
   };
 }
 
-/**
- * The sidebar's batch actions on the checked conversations: zip the files as they are, or
- * render each one as a PDF/PNG card. The cards use the saved Card style and the whole
- * conversation, built by the same function the export dialog uses.
- */
 export function useBatchExport() {
   const { t, locale } = useI18nStore(useShallow((s) => ({ t: s.t, locale: s.locale })));
   const loadExportSettings = useExportSettingsStore((s) => s.load);
@@ -82,8 +75,6 @@ export function useBatchExport() {
           fileStem: title,
           request: conversationCaptureRequest(
             { content, blocks, conversation, title, fileName: title },
-            // A batch exports whole conversations: "last turn only" is a choice made for one
-            // conversation in the dialog, not something to apply silently to every file.
             { look, format, range: 'all', showPrompt: capture.showPrompt, locale, t },
           ),
         });

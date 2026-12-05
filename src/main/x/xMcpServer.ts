@@ -1,9 +1,3 @@
-/**
- * In-process MCP server exposing X (Twitter) reading as tools for `/agent`.
- *
- * Takes an injected service so the tool surface is tested offline with a fake; the real one,
- * which loads x.com pages, is wired in xConnection.ts.
- */
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { localIsoString } from '../../shared/localTime';
 import { parseXHandle, parseXPostUrl } from '../../shared/xHandles';
@@ -14,9 +8,7 @@ export const X_SERVER_NAME = 'X';
 
 export interface XServiceLike {
   search: (query: string) => Promise<XPost[]>;
-  /** null when the page held no timeline: no such account, or X changed the page. */
   accountPosts: (handle: string, limit: number) => Promise<XPost[] | null>;
-  /** null when the post could not be read. */
   thread: (ref: { author: string; id: string }) => Promise<XThread | null>;
   trends: () => Promise<XTrend[]>;
 }
@@ -85,7 +77,6 @@ export const X_TOOLS: Tool[] = [
   },
 ];
 
-/** `2026-10-03T22:09:05+08:00` — the reader's own zone, with the offset said out loud. */
 export function localIso(ms: number): string {
   return ms ? localIsoString(new Date(ms)) : '';
 }
@@ -124,7 +115,6 @@ async function dispatch(service: XServiceLike, name: string, args: Record<string
       const handle = parseXHandle(raw);
       if (!handle) throw new Error(`Not an X account: '${raw}'. Pass an @handle or an x.com profile URL.`);
       const posts = await service.accountPosts(handle, limitOf(args.limit, 10, POSTS_MAX));
-      // "No posts" and "no such account" must not look alike to the model.
       if (!posts) throw new Error(`Could not read @${handle}: the account does not exist, is protected, or X changed its page.`);
       return { account: `@${handle}`, posts: posts.map(postView) };
     }
@@ -160,6 +150,5 @@ async function dispatch(service: XServiceLike, name: string, args: Record<string
 }
 
 export function createXMcpServer(service: XServiceLike): ToolServer {
-  // The X readers cannot be cancelled, so the call's abort signal is not passed on.
   return createToolServer({ name: X_SERVER_NAME, tools: X_TOOLS, dispatch: (name, args) => dispatch(service, name, args) });
 }

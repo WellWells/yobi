@@ -4,12 +4,10 @@ import { feedItemTitle, readFeed, RSS_BURST_CAP } from './flow/skills/rssRead';
 import { sendLog } from './helpers';
 import { localizeUserFacingError, t } from './i18n';
 
-/** A body that is an HTML document rather than a feed: a homepage pasted where the feed goes. */
 function looksLikeWebPage(body: string): boolean {
   return /<!doctype html|<html[\s>]/i.test(body.slice(0, 4_096));
 }
 
-/** The raw fetch's own English failures, in the user's words; anything else keeps its text. */
 export function feedPreviewError(raw: string, strings: Record<string, string>): string {
   const http = /^HTTP (\d{3})$/.exec(raw);
   if (http) return t(strings, 'flow.feedPreview.error.http', { status: http[1] });
@@ -20,11 +18,6 @@ export function feedPreviewError(raw: string, strings: Record<string, string>): 
   return t(strings, 'flow.feedPreview.error', { error: localizeUserFacingError(raw, strings) });
 }
 
-/**
- * The latest items of a feed as the rss step would read it: the same fetch, parser and error
- * rule (`readFeed`), the step's title fallback, at most as many as one run hands on. Nothing is
- * kept between calls, so an edited address never shows the last one's items.
- */
 export async function previewFeed(
   url: string,
   signal: AbortSignal,

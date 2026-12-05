@@ -14,14 +14,7 @@ interface Props {
   onInspectFailures: () => void;
 }
 
-/**
- * Model requests, one level below runs: one chat run is one request, but one `/agent` run is
- * dozens and one flow is one per llm step. Under the Chat scope the card would repeat the run count
- * (1.0 per run), so it only shows where requests and runs differ. The share bar splits the
- * requests by domain under All and by outcome under one domain, so every swatch has a segment.
- */
 export const RequestsCard: React.FC<Props> = ({ stats, scope, t, onInspectFailures }) => {
-  // Days recorded before request counting have runs but no requests; hide the card until there is a count.
   if (stats.requestTotal === 0 || scope === 'chat') return null;
   const failed = stats.requests.failure + stats.requests.timeout;
   const byDomain = scope === 'all';

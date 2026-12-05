@@ -7,18 +7,10 @@ import { parseStoredOpenFolders } from './folderStore';
 import { FLOW_SECTIONS } from '../views/flow/flowSidebarRows';
 import type { FlowSectionKey } from '../views/flow/flowSidebarRows';
 
-/*
- * The flow sidebar's folders and how they are drawn. The folders come from main; which are open and
- * which sections are closed is this window's own view state, kept in localStorage apart from the
- * chat sidebar's. Folders start closed.
- */
-
 const OPEN_STORAGE_KEY = 'yobi-flow-folders-open';
 const SECTIONS_STORAGE_KEY = 'yobi-flow-sections-collapsed';
-/** The flow home's closed groups (`folderKey`s; '' = 未分類); apart from the sidebar's, which start closed. */
 const HOME_CLOSED_STORAGE_KEY = 'yobi-flow-home-closed';
 
-/** The key of a flow home group: its folder's, or '' for the flows in none. */
 export function homeGroupKey(name: string | null): string {
   return name === null ? '' : folderKey(name);
 }
@@ -51,20 +43,16 @@ function writeStored(key: string, values: Iterable<string>): void {
 
 interface FlowFolderState {
   folders: FlowFolder[];
-  /** `folderKey`s of the open folders. */
   open: ReadonlySet<string>;
   collapsed: ReadonlySet<FlowSectionKey>;
   setFolders: (folders: FlowFolder[]) => void;
   setOpen: (name: string, open: boolean) => void;
   toggleOpen: (name: string) => void;
-  /** A renamed folder stays open under its new name. */
   renameOpen: (from: string, to: string) => void;
   setCollapsed: (section: FlowSectionKey, collapsed: boolean) => void;
   toggleCollapsed: (section: FlowSectionKey) => void;
-  /** `homeGroupKey`s of the flow home's closed groups. */
   homeClosed: ReadonlySet<string>;
   toggleHomeClosed: (name: string | null) => void;
-  /** 「全部執行」 batches running now, by `folderKey`. */
   runs: Readonly<Record<string, FlowFolderRunState>>;
   setRuns: (states: readonly FlowFolderRunState[]) => void;
 }
@@ -120,22 +108,18 @@ export const useFlowFolderStore = create<FlowFolderState>((set, get) => ({
     writeStored(HOME_CLOSED_STORAGE_KEY, next);
     set({ homeClosed: next });
   },
-  // The same batches again (a broadcast that changed nothing, the first read after the broadcast)
-  // keep the held map: the flow page and its home both read it whole.
   setRuns: (states) => set((current) => {
     const runs = Object.fromEntries(states.filter((state) => !state.finished).map((state) => [folderKey(state.folder), state]));
     return JSON.stringify(runs) === JSON.stringify(current.runs) ? current : { runs };
   }),
 }));
 
-/** Reads the folders from main again. */
 export function refreshFlowFolders(): void {
   void flowFolderApi.list().then((folders) => useFlowFolderStore.getState().setFolders(folders), () => undefined);
 }
 
 let listening = false;
 
-/** Subscribes once to main's folder broadcasts and reads the list; later calls only re-read. */
 export function initFlowFolderStore(): void {
   refreshFlowFolders();
   if (listening) return;

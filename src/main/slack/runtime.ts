@@ -38,7 +38,6 @@ import {
 const READY_TIMEOUT_MS = 20_000;
 
 export interface SlackRuntimeDeps extends SocketBotRuntimeDeps<SlackTextEvent> {
-  /** Replaces the socket and API. */
   socketFactory?: BotWebSocketFactory;
   createApi?: (botToken: string, appToken: string) => SlackApi;
 }
@@ -54,7 +53,6 @@ function slackButton(label: string, actionId: string): SlackButton {
   return { type: 'button', text: { type: 'plain_text', text: truncateLabel(label), emoji: true }, action_id: actionId, value: actionId };
 }
 
-/** Text then buttons, as blocks: the plain `text` stays as the notification's words. */
 function withButtons(text: string, buttons: readonly SlackButton[]): SlackBlock[] {
   const blocks: SlackBlock[] = [];
   if (text) blocks.push({ type: 'section', text: { type: 'mrkdwn', text } });
@@ -62,11 +60,6 @@ function withButtons(text: string, buttons: readonly SlackButton[]): SlackBlock[
   return blocks;
 }
 
-/**
- * The Slack bot: Socket Mode for events and button presses, the Web API for everything it sends.
- * A DM is filed under the person's id and answered in it; a channel mention is a group's message,
- * answered in its thread.
- */
 export class SlackRuntime extends SocketBotRuntime<SlackTextEvent> {
   private api: SlackApi | null = null;
   private socket: SlackSocketMode | null = null;
@@ -167,7 +160,6 @@ export class SlackRuntime extends SocketBotRuntime<SlackTextEvent> {
     if (parsed.prefix === CHOICE_BUTTON_PREFIX && parsed.index !== undefined) await this.pressChoice(press, parsed.token, parsed.index);
   }
 
-  /** A question's choice: the answer it stands for, typed by the person asked; anyone else's press, or a stale one, does nothing. */
   private async pressChoice(press: SlackButtonPress, token: string, index: number): Promise<void> {
     const event = slackPressEvent(press, '');
     const pending = this.deps.pendingAgentAskRunId?.(event.chatId, event.userId) ?? null;
@@ -189,7 +181,6 @@ export class SlackRuntime extends SocketBotRuntime<SlackTextEvent> {
     const s = this.deps.getStrings();
     const question = result.ok ? result.question : undefined;
     if (result.ok && result.verbatim) {
-      // Never clipped: an approval the user cannot read whole is not sent at all.
       const text = unfoldExpandableQuotes(question?.text ?? result.text);
       if (text.length > SLACK_MESSAGE_MAX) return false;
       await this.sendQuestion(event, text, question?.runId, question?.choices ?? []);
@@ -219,7 +210,6 @@ export class SlackRuntime extends SocketBotRuntime<SlackTextEvent> {
     return true;
   }
 
-  /** One message with a button per choice; the choices carry no numbers, so a typed "1" picks none of them. */
   private async sendQuestion(event: SlackTextEvent, text: string, runId: string | undefined, choices: readonly string[]): Promise<void> {
     const api = this.api;
     if (!api) return;
@@ -248,16 +238,10 @@ export class SlackRuntime extends SocketBotRuntime<SlackTextEvent> {
   async sendToChat(chatId: string, message: SocketBotOutgoing): Promise<void> {
     const api = this.api;
     if (!api) throw new Error('Slack bot is not running');
-    // A paired person's id is their DM (opened on first use); anything else is a channel the app was added to.
     const channel = this.deps.isPairedUser(chatId) ? await api.openDm(chatId) : chatId;
     await this.post(channel, withPictureLinks(message), { markdown: true, ...(message.replyTo && !isSlackDm(channel) ? { threadTs: message.replyTo } : {}) });
   }
 
-  /**
-   * Sends text (split under Slack's block limit), then files, with buttons on the last text piece;
-   * in a channel everything goes into `threadTs`. `markdown` renders the model's Markdown as
-   * mrkdwn; without it the text is the app's own line, sent as written.
-   */
   private async post(channel: string, message: SocketBotOutgoing, options: { markdown?: boolean; threadTs?: string | undefined } = {}): Promise<void> {
     const api = this.api;
     if (!api) {

@@ -1,9 +1,3 @@
-/**
- * Builds the live, in-process Taiwan rail MCP connection. The service — and with it the shared
- * cache and the TDX allowance it has seen — outlives a connection, so switching the connector off
- * and on, or a reconnect, neither refetches timetables nor forgets how much of today is spent.
- * Loaded lazily by the registry.
- */
 import { app } from 'electron';
 import * as path from 'node:path';
 import { DATA_KEY_TDX_ID, DATA_KEY_TDX_SECRET } from '../../shared/types';
@@ -40,7 +34,6 @@ function railService(): RailService {
 
 let sharedMetro: MetroService | null = null;
 
-/** The metro tools' service: one cache for every question, kept across reconnects like the rail one. */
 function metroService(): MetroService {
   if (sharedMetro) return sharedMetro;
   sharedMetro = createMetroService({

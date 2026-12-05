@@ -3,24 +3,18 @@ import type { MemoryCurateChange } from '../../shared/memoryCurate';
 import type { UserMemoryEntry } from '../../shared/userMemory';
 import { MEMORY_ENTRY_MAX_CHARS } from '../../shared/userMemory';
 
-/** What the repair prompt quotes back of a rejected reply. */
 const REJECTED_QUOTE_MAX_CHARS = 2_000;
 
 export interface CuratePromptInput {
   entries: readonly UserMemoryEntry[];
-  /** `YYYY-MM-DD` in the user's time zone: without it "next week" can never be seen to have passed. */
   today: string;
-  /** The language the reasons are written in — the app's, since the user reads them there. */
   language: string;
   instruction?: string;
-  /** The proposal the user is commenting on in `feedback`. */
   previous?: readonly MemoryCurateChange[];
   feedback?: string;
-  /** A reply that could not be used, and why — for the repair attempt. */
   rejected?: { raw: string; error: string };
 }
 
-/** The day an entry was last written, or nothing when the file never recorded it. */
 function entryDate(entry: UserMemoryEntry): string {
   const time = Date.parse(entry.updatedAt);
   return Number.isFinite(time) && time > 0 ? entry.updatedAt.slice(0, 10) : 'date unknown';
@@ -38,10 +32,6 @@ function previousJson(changes: readonly MemoryCurateChange[]): string {
   });
 }
 
-/**
- * One prompt, one answer: the whole memory fits, and there is nothing to look up. The model only
- * proposes; every change it names is shown to the user, who picks what happens.
- */
 export function buildCuratePrompt(input: CuratePromptInput): string {
   const request = [input.instruction?.trim(), input.feedback?.trim()].filter(Boolean).join('\n');
   const lines = input.entries.map((entry) => `[${entry.id}] (${entryDate(entry)}) ${entry.text}`);

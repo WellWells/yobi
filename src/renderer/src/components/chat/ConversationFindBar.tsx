@@ -13,11 +13,8 @@ import { isComposingKey } from '../../utils/imeKeys';
 import { fillTemplate } from '../../../../shared/fillTemplate';
 
 interface ConversationFindBarProps {
-  /** The chat's scroll area; the bar sits at its top-right and searches what it shows. */
   containerRef: RefObject<HTMLElement | null>;
-  /** Names the open conversation, so switching lands on the new one's first match. */
   resetKey: string;
-  /** Where focus goes when the bar closes (the composer). */
   onClosed: () => void;
   t: (key: string) => string;
 }
@@ -25,7 +22,6 @@ interface ConversationFindBarProps {
 const BAR_INPUT_WIDTH = 220;
 const FIND_ANNOUNCE_DELAY_MS = 300;
 
-/** The counter as words: the bar shows "3/12", which a screen reader would read as "3 slash 12". */
 export function findCountAnnouncement(count: number, current: number, query: string, t: (key: string) => string): string {
   if (count > 0) return fillTemplate(t('chat.find.position'), { current: String(current + 1), total: String(count) });
   return query.trim() ? t('chat.find.none') : '';
@@ -50,7 +46,6 @@ export const ConversationFindBar: React.FC<ConversationFindBarProps> = ({ contai
   const nextKeys = comboLabel(useResolvedCombo('chatFind.next'), isMac);
   const previousKeys = comboLabel(useResolvedCombo('chatFind.previous'), isMac);
 
-  // Every Ctrl+F lands in the field with its text selected, ready to type over.
   useEffect(() => {
     if (!open) return;
     const input = inputRef.current;
@@ -64,7 +59,6 @@ export const ConversationFindBar: React.FC<ConversationFindBarProps> = ({ contai
   }, [close, onClosed]);
 
   const handleKeyDown = useCallback((event: React.KeyboardEvent<HTMLInputElement>): void => {
-    // Enter confirms an IME candidate (Zhuyin, Cangjie); it must not jump while composing.
     if (isComposingKey(event.nativeEvent)) return;
     if (matchesShortcut(event, 'chatFind.previous')) {
       event.preventDefault();
@@ -84,7 +78,6 @@ export const ConversationFindBar: React.FC<ConversationFindBarProps> = ({ contai
     : (query.trim() ? t('chat.find.none') : '');
   const spoken = findCountAnnouncement(count, current, query, t);
 
-  // The count goes to the window's one live region once typing pauses, not on every keystroke.
   useEffect(() => {
     if (!open || !spoken) return;
     const timer = window.setTimeout(() => announce(spoken), FIND_ANNOUNCE_DELAY_MS);

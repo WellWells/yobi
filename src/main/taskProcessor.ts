@@ -16,6 +16,8 @@ import {
   reportChatTurnFailure,
   replyRemoteError,
 } from './taskReporting';
+import { keptQuestionGone, writeAnswerOf } from './chat/failedTurns';
+import { taskPromptForOutput } from './chat/taskPrompt';
 import type { TaskReportDeps } from './taskReporting';
 import { parseUploadFailure } from './providers/fileDrop';
 import { VERIFICATION_CHALLENGE_ERROR_NAME } from './providers/verificationChallenge';
@@ -74,36 +76,26 @@ export async function processTask(task: Task, deps: TaskProcessorDeps): Promise<
 async function runTask(task: Task, deps: TaskProcessorDeps): Promise<void> {
   const { telegramRuntime, lineRuntime } = deps;
   const { id, prompt } = task;
-  const promptForOutput = task.displayPrompt?.trim() ? task.displayPrompt.trim() : stripSystemInstruction(prompt);
-  // When the record shows a stand-in, the turn keeps what the model was given so a replayed
-  // follow-up still has it. A Maps turn keeps no copy: its reviews are re-attached on replay.
+  const promptForOutput = taskPromptForOutput(task);
   const modelPrompt = stripSystemInstruction(prompt);
   const sentPrompt = promptForOutput !== modelPrompt && !task.mapPlace ? modelPrompt : '';
-  // Both move when another provider takes the message: from then on they name the one that answered
-  // (or the one whose error is reported).
   let targetUrl = task.targetUrl ?? config.targetUrl;
   const preview = promptForOutput.length > 100 ? `${promptForOutput.slice(0, 100)}…` : promptForOutput;
   let providerLabel = getProviderLabel(targetUrl);
-  // Which providers the message was moved to or tried, said after the error; '' when it never moved.
   let fallbackNote = '';
 
-  // Sampled once: planning and delivery must agree even if the user toggles temporary chat
-  // while the provider is still answering.
   const chatContext = resolveTaskChatContext(task, isTempChatMode());
 
   sendLog(`[${id}] 📤 ${task.source ?? 'ui'} → ${providerLabel}${chatContext.conversationPath ? ' (follow-up)' : ''}: "${preview}"`);
 
   const clipboardSnapshot = await backupClipboard();
   let lastError: unknown;
-  // Kept for the finally: the clipboard is only put back if it is still holding this.
   let providerAnswer = '';
-  // A hotkey answer handed back on the clipboard must not be "restored" away in the finally.
   let answerOnClipboard = false;
 
   try {
     const t0 = Date.now();
     sendLog(`[${id}] ⏳ Sending to ${providerLabel}...`);
-    // A bare Maps link's photos download while the provider answers; they never fail the send.
     const placePhotos = startPlacePhotos(task);
 
     const sendContext = {
@@ -124,7 +116,6 @@ async function runTask(task: Task, deps: TaskProcessorDeps): Promise<void> {
     const outcome = await sendWithProviderFallback({
       targetUrl,
       enabled: mayFallBack,
-      // A stopped send is not handed to the next provider: the user asked for no answer.
       send: (sendUrl) => {
         throwIfStopped(task);
         return sendTaskTo(sendContext, sendUrl);
@@ -136,7 +127,6 @@ async function runTask(task: Task, deps: TaskProcessorDeps): Promise<void> {
     });
     targetUrl = outcome.targetUrl;
     providerLabel = getProviderLabel(targetUrl);
-    // Whatever came back after Stop (a cut-short answer, an aborted request) is dropped.
     throwIfStopped(task);
     if (!outcome.ok) {
       fallbackNote = describeFallbackFailure(outcome, (key) => t(getLangCache(), key));
@@ -147,11 +137,14 @@ async function runTask(task: Task, deps: TaskProcessorDeps): Promise<void> {
     if (providerSwitch) {
       sendLog(`[${id}] 🔀 Answered by ${providerLabel} instead of ${PROVIDER_LABELS[providerSwitch.f]} (${providerSwitch.r})`);
     }
+    if (!chatContext.temporary && await keptQuestionGone(task)) {
+      sendLog(`[${id}] ℹ️ Answered after its question was sent again or taken out — this answer is not kept`);
+      return;
+    }
     const stripMarker = !providerNamesItsThread(targetUrl);
     const { title: markerTitle, body: markedResponse } = stripMarker
       ? extractTitleMarker(sent.response)
       : { title: '', body: sent.response };
-    // Whatever the source: a bot continuing a thread that once carried the rule may still write it.
     const { recap, body: recapStripped } = extractRecapLine(markedResponse);
     if (recap) sendLog(`[${id}] 📝 Recap updated`);
     else if (recapWanted) sendLog(`[${id}] 📝 Recap missing: no line in the reply, the previous one stays`);
@@ -162,7 +155,6 @@ async function runTask(task: Task, deps: TaskProcessorDeps): Promise<void> {
       promptForOutput,
       chatContext.conversationPath,
     );
-    // Shown under the answer from the chat's media folder, the way a pasted post's photos are.
     const pictures = await keepAnswerPictures(sent.images, providerLabel);
     if (pictures.length > 0) sendLog(`[${id}] 🖼️ ${pictures.length} picture(s) kept under the answer`);
     const response = answerTextWithPictures(settledText, pictures.length, getLangCache());
@@ -179,7 +171,6 @@ async function runTask(task: Task, deps: TaskProcessorDeps): Promise<void> {
       ? { input: sent.usage.input, output: sent.usage.output, exact: true }
       : estimateUsage(sent.outgoingPrompt, response);
 
-    // Only what the model was given: a BYOK key gets at most its picture limit, or nothing.
     const sentAttachments = isByokTargetUrl(targetUrl)
       ? (task.attachments ?? []).slice(0, byokImages?.length ?? 0)
       : task.attachments ?? [];
@@ -196,8 +187,6 @@ async function runTask(task: Task, deps: TaskProcessorDeps): Promise<void> {
       ...(usage.exact ? { tx: 1 as const } : {}),
       ...(memoryNotes.length > 0 ? { mem: memoryNotes } : {}),
       ...(sentPrompt ? { sent: sentPrompt } : {}),
-      // A send that carried the rule but got no line keeps the previous recap; a send without the rule
-      // (a bot) leaves a stop, since it may have moved the conversation silently.
       ...(recap ? { rc: recap } : recapWanted ? {} : { rc: '' }),
       ...(shownMedia.length > 0 ? { mv: shownMedia } : {}),
       ...(providerSwitch ? { sw: providerSwitch } : {}),
@@ -233,7 +222,6 @@ async function runTask(task: Task, deps: TaskProcessorDeps): Promise<void> {
 
     const temporaryReply = chatContext.temporary;
     let conversationPath = '';
-    // Last point before the answer is kept: Stop can arrive while memory and pictures settle.
     throwIfStopped(task);
     if (temporaryReply) {
       deliverTempChatResult({
@@ -243,33 +231,41 @@ async function runTask(task: Task, deps: TaskProcessorDeps): Promise<void> {
       });
       sendLog(`[${id}] 👻 Temporary chat — reply not saved`);
     } else {
-      conversationPath = await appendOrCreateConversation({
-        plan: sent.plan,
-        conversationPath: chatContext.conversationPath ?? undefined,
-        markdownOptions,
-        outputDir,
-        prompt: promptForOutput,
-        response,
-        turnMeta,
-        threadUrl: sent.threadUrl,
-        targetUrl,
-        onLog: (message) => sendLog(`[${id}] ${message}`),
-        ...(sent.plan?.mode === 'native' ? {} : { threadAt: sentAt }),
-        ...(task.mapPlace ? { map: task.mapPlace } : {}),
-        ...(task.fileLabel ? { fileLabel: task.fileLabel } : {}),
-      });
-      if (plan?.previousTurnCount === 0) {
-        await upgradeConversationTitle(
-          conversationPath,
-          task.placeholderTitle ?? promptFallback,
-          finalTitle,
-        );
-        await ensureConversationHeader(conversationPath, {
-          provider: providerLabel,
-          providerLabel: providerHeaderLabel,
-          timestampLabel,
+      const written = await writeAnswerOf(task, async () => {
+        const filePath = await appendOrCreateConversation({
+          plan: sent.plan,
+          conversationPath: chatContext.conversationPath ?? undefined,
+          markdownOptions,
+          outputDir,
+          prompt: promptForOutput,
+          response,
+          turnMeta,
+          threadUrl: sent.threadUrl,
+          targetUrl,
+          onLog: (message) => sendLog(`[${id}] ${message}`),
+          ...(sent.plan?.mode === 'native' ? {} : { threadAt: sentAt }),
+          ...(task.mapPlace ? { map: task.mapPlace } : {}),
+          ...(task.fileLabel ? { fileLabel: task.fileLabel } : {}),
         });
+        if (plan?.previousTurnCount === 0) {
+          await upgradeConversationTitle(
+            filePath,
+            task.placeholderTitle ?? promptFallback,
+            finalTitle,
+          );
+          await ensureConversationHeader(filePath, {
+            provider: providerLabel,
+            providerLabel: providerHeaderLabel,
+            timestampLabel,
+          });
+        }
+        return filePath;
+      });
+      if (written === null) {
+        sendLog(`[${id}] ℹ️ Answered after its question was sent again or taken out — this answer is not kept`);
+        return;
       }
+      conversationPath = written;
 
       if (task.sessionKey) await setBotConversation(task.sessionKey, conversationPath);
 
@@ -287,23 +283,15 @@ async function runTask(task: Task, deps: TaskProcessorDeps): Promise<void> {
       } satisfies ChatTurnEvent);
     }
 
-    // Only the hotkey hands its answer back: a chat-window send ends with the answer on screen,
-    // and bot tasks fire at arbitrary times — writing theirs would clobber whatever the user copied.
     if (task.source === 'hotkey' && task.clipboardFingerprint !== undefined) {
       answerOnClipboard = await handAnswerToClipboard(task.clipboardFingerprint, response, providerAnswer);
-      // The marker sets the log colour: green only for a reply that really landed.
       sendLog(answerOnClipboard
         ? `[${id}] 📋 Reply copied to the clipboard`
         : `[${id}] ℹ️ Clipboard changed since the hotkey press — reply not copied`);
     }
 
-    // Claim-gated like the failure path: a task the queue gave up on still runs to completion.
-    // Only a focused chat-window (`ui`) send skips the banner, since its answer is already on screen;
-    // hotkey, bot and unlabelled sends keep it.
     const answerAlreadyOnScreen = task.source === 'ui' && isMainWindowFocused();
     if (config.notifyEvents.chatComplete && !answerAlreadyOnScreen && claimLocalNotification(task)) {
-      // Named by the conversation title, as the chat history lists it: the prompt can be a
-      // machine-built template, and the file name is a timestamp nobody recognises.
       const strings = getLangCache();
       const bodyKey = answerOnClipboard
         ? 'notify.completed.copied.body'
@@ -311,7 +299,6 @@ async function runTask(task: Task, deps: TaskProcessorDeps): Promise<void> {
           ? 'notify.completed.unsaved.body'
           : 'notify.completed.saved.body';
       const body = t(strings, bodyKey, { title: compactPreview(finalTitle, 36) });
-      // Another service than the one the user picked answered: the banner says so first.
       const switchNotice = providerSwitch ? providerSwitchNotice(providerSwitch, providerLabel, (key) => t(strings, key)) : '';
       sendWebNotification(
         t(strings, 'notify.completed.title'),
@@ -320,7 +307,6 @@ async function runTask(task: Task, deps: TaskProcessorDeps): Promise<void> {
     }
 
     if (claimRemoteReply(task)) {
-      // A bot message has no place under the reply for the notes, so they ride at its end.
       const remoteResponse = withMemoryNotes(response, memoryNotes, (key, vars) => t(getLangCache(), key, vars));
       const replyTarget = task.replyTarget;
       if (replyTarget) {
@@ -333,7 +319,6 @@ async function runTask(task: Task, deps: TaskProcessorDeps): Promise<void> {
     }
   } catch (err: unknown) {
     lastError = err;
-    // The user's own Stop is neither a failure to count nor one to notify; `finally` reports it.
     if (wasStopped(task)) {
       sendLog(`[${id}] 🛑 Stopped by the user — the answer is not kept`);
       return;
@@ -343,7 +328,6 @@ async function runTask(task: Task, deps: TaskProcessorDeps): Promise<void> {
     const withFallbackNote = (message: string): string => (fallbackNote ? `${message}\n${fallbackNote}` : message);
     if (isLoginRequiredError(targetUrl, err)) {
       sendLog(`[${id}] ⚠️ Login required before sending prompt`);
-      // The sign-in window says what to do; only the providers also tried need a banner of their own.
       if (fallbackNote && config.notifyEvents.chatFailure && claimLocalNotification(task)) {
         sendWebNotification(
           t(strings, 'notify.chat.failure.title'),

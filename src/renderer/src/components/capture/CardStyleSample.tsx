@@ -17,7 +17,6 @@ export interface CardStyleSampleProps {
   t: (key: string) => string;
 }
 
-/** The preview card's request; every word on it comes from the locale pack. */
 export function sampleCardRequest(props: Omit<CardStyleSampleProps, 't'>, t: (key: string) => string): MarkdownCaptureRequest {
   const { palette, backgroundStyle, direction, cardLayout, width, margin, cardOpacity, hiDpi } = props;
   const prompt = t('settings.cardStyle.sample.prompt');

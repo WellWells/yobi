@@ -1,9 +1,3 @@
-/**
- * `line_read` — reads the local LINE message store as a flow data source.
- *
- * The orchestration here takes an injected reader, checkpoint store and clock. execLineRead() is
- * the only part that touches the native driver, and it imports it lazily.
- */
 import type { CheckpointStore } from '../checkpoint';
 import { makeCheckpointStore } from '../checkpoint';
 import { fillTemplate as fill } from '../../../shared/fillTemplate';
@@ -33,23 +27,18 @@ import { FlowUserError } from '../userError';
 import type { ChatSummary, MessageHit, SearchOptions } from '../../line/reader';
 import type { ParsedMessage } from '../../line/schema';
 import { MAX_LIMIT, saneLimit } from '../../line/schema';
+import { appLinePcInUse, flowLineAccount, resolveAppLineAccount } from '../../line/flowLineAccount';
+import { lineLoginEndedError } from '../../line/errors';
+import { linePcMissing, writtenLineAccount } from './lineStepAccount';
 
-/** The slice of LineReader this skill uses; structural, so any reader of this shape fits. */
 export interface LineReaderLike {
   listChats(opts?: { query?: string; chatType?: string; limit?: number }): ChatSummary[];
   searchMessages(opts?: SearchOptions): MessageHit[];
 }
 
-/**
- * Failures a flow author can act on, as `{{placeholder}}` templates. Injected, like TranscriptLabels,
- * so this module stays off the language cache; they reach bot users, so they are localized.
- */
 export interface LineReadErrorLabels {
-  /** `{{name}}` — nothing in the local LINE store carries that name. */
   noChatMatch: string;
-  /** `{{name}}`, `{{count}}`, `{{max}}` — the fragment names more chats than one run may read. */
   tooManyChats: string;
-  /** Not one message fits the AI provider's input budget. */
   starved: string;
 }
 
@@ -65,10 +54,6 @@ export interface LineReadDeps {
 
 const DEFAULT_LIMIT = 200;
 
-/**
- * One fragment can name half the address book (a single common word would). Past this many
- * matches the step reports the fragment as too broad instead of spending the budget on headings.
- */
 const MAX_MATCHED_CHATS = 20;
 
 interface ResolvedChat {
@@ -80,13 +65,6 @@ function toSeconds(ms: number): number {
   return Math.floor(ms / 1000);
 }
 
-/**
- * Turns one entry the author typed into the chats it names.
- *
- * A chat id or a full name resolves to that one chat; any other text is a fragment matching every
- * chat whose name contains it. A fragment that matches nothing aborts the run: an empty transcript
- * would look like a quiet day, so a mistyped name would never be noticed.
- */
 function resolveOne(chats: ChatSummary[], wanted: string, labels: LineReadErrorLabels): ResolvedChat[] {
   const byId = chats.find((chat) => chat.chat_id === wanted);
   if (byId) return [{ chatId: byId.chat_id, chatName: byId.name }];
@@ -105,17 +83,13 @@ function resolveOne(chats: ChatSummary[], wanted: string, labels: LineReadErrorL
   return matches.map((chat) => ({ chatId: chat.chat_id, chatName: chat.name }));
 }
 
-/** Empty means "every chat": one global search rather than a per-chat pass. */
 function resolveChats(reader: LineReaderLike, raw: string, labels: LineReadErrorLabels): ResolvedChat[] {
   const wanted = raw.split(',').map((entry) => entry.trim()).filter(Boolean);
   if (wanted.length === 0) return [];
-  // Listed once, not once per entry: listChats() rebuilds every name table it touches.
   const chats = reader.listChats({ limit: MAX_LIMIT });
   const seen = new Set<string>();
   const out: ResolvedChat[] = [];
   for (const entry of wanted) {
-    // A chat two entries both reach — by id once and as a fragment once — must not be read,
-    // or counted, twice.
     for (const resolved of resolveOne(chats, entry, labels)) {
       if (seen.has(resolved.chatId)) continue;
       seen.add(resolved.chatId);
@@ -125,7 +99,6 @@ function resolveChats(reader: LineReaderLike, raw: string, labels: LineReadError
   return out;
 }
 
-/** In global mode the chat is not implied by the step, so each line has to carry it. */
 function tagWithChat(messages: ParsedMessage[]): ParsedMessage[] {
   return messages.map((msg) => {
     const chatName = (msg as MessageHit).chat_name;
@@ -164,7 +137,6 @@ interface QueryWindow {
 function search(reader: LineReaderLike, args: FetchArgs, window: QueryWindow): ParsedMessage[] {
   const sinceTs = window.sinceMs === null ? undefined : toSeconds(window.sinceMs);
   const untilTs = window.untilMs === null ? undefined : toSeconds(window.untilMs);
-  // An empty window is a full table scan for nothing.
   if (sinceTs !== undefined && untilTs !== undefined && sinceTs > untilTs) return [];
   return reader.searchMessages({
     query: args.query || undefined,
@@ -177,15 +149,6 @@ function search(reader: LineReaderLike, args: FetchArgs, window: QueryWindow): P
   });
 }
 
-/**
- * Draining a watermark reads oldest-first so a backlog larger than `limit` is delivered in order
- * across runs; every other read is the newest N inside the range.
- *
- * The drain is two queries: the overlap re-scan (up to the watermark's own second) only catches
- * late-synced rows, and the forward read from the next second spends its whole limit on messages
- * never reported, so reported rows in the overlap cannot crowd out new ones. Every reported key
- * sits at or below `lastTs` (see advanceWatermark).
- */
 function fetchMessages(reader: LineReaderLike, args: FetchArgs): ParsedMessage[] {
   const { limit, range, previous, nowMs } = args;
   if (previous === null) {
@@ -193,14 +156,11 @@ function fetchMessages(reader: LineReaderLike, args: FetchArgs): ParsedMessage[]
     return [...newest].reverse();
   }
 
-  // Bounds are whole seconds and inclusive at both ends, so the boundary second is read by
-  // both queries; sent_at (whole seconds) decides which side a row belongs to.
   const nextSecondMs = (toSeconds(previous.lastTs) + 1) * 1000;
   const overlap = search(reader, args, {
     sinceMs: lowerOf(range.sinceMs, previous.lastTs - WATERMARK_OVERLAP_MS),
     untilMs: upperOf(range.untilMs, Math.min(nowMs, nextSecondMs)),
     order: 'asc',
-    // Over-fetch by the tail so the reported rows the window re-reads cannot spend the limit.
     limit: Math.min(MAX_LIMIT, limit + previous.tailKeys.length),
   }).filter((msg) => messageTs(msg) <= previous.lastTs);
   const forward = search(reader, args, {
@@ -223,18 +183,14 @@ export async function runLineRead(
   const sinceLastRun = config.sinceLastRun === 'true';
   const nowDate = deps.now();
   const nowMs = nowDate.getTime();
-  // Throws on a malformed or inverted range: a typo must not widen the window to all time.
   const range = resolveLineRange(config, nowDate);
 
-  // Never soft-fail: "" already means "nothing new" (see resolveOne).
   const reader = await deps.getReader();
   const targets = resolveChats(reader, config.chat ?? '', deps.errorLabels);
   const global = targets.length === 0;
 
   const previousFile = sinceLastRun ? readWatermarkFile(await deps.store.load(stepId)) : { chats: {} };
   const hadMemory = Object.keys(previousFile.chats).length > 0;
-  // A watermark run delivers in order and leaves what the budget cannot carry for its next run,
-  // as it does with what `limit` cannot carry; any other read is "the newest N".
   const keep: TranscriptKeep = sinceLastRun ? 'oldest' : 'newest';
 
   const keys = global ? [GLOBAL_WATERMARK_KEY] : targets.map((target) => target.chatId);
@@ -248,7 +204,6 @@ export async function runLineRead(
       previous,
       nowMs,
     });
-    // Untagged: the dedupe key hashes the sender, which tagWithChat rewrites.
     const fresh = sinceLastRun ? pickUnreported(fetched, previous, limit) : fetched;
     return { key, previous, fresh };
   });
@@ -259,9 +214,6 @@ export async function runLineRead(
   }));
 
   const { output, kept } = assemble(batches, { targets, global, hadMemory, sinceLastRun, deps, log });
-  // Saved only once the transcript is in hand, and built from what it actually shows. Advancing
-  // the watermark first, or over what the budget cut, would mark a batch as reported that was
-  // never delivered — the exact way a seen-cache strands a backlog for good.
   if (sinceLastRun) {
     const nowIso = new Date(nowMs).toISOString();
     await deps.store.save(stepId, { chats: nextWatermarks(reads, kept, keep, nowIso) });
@@ -270,15 +222,6 @@ export async function runLineRead(
   return envelope(...output);
 }
 
-/**
- * Only the chats this run actually read are carried forward. Keeping the rest would grow the
- * file with every edit and, worse, resurrect a months-old watermark if a chat were ever re-added
- * — dumping a backlog the author never asked for.
- *
- * A chat read for the first time that the budget left out entirely gets no watermark at all: the
- * "nothing found, start from now" rule would otherwise skip the very messages it just held back.
- * Its next run is simply its first run again.
- */
 function nextWatermarks(
   reads: { key: string; previous: LineWatermark | null; fresh: ParsedMessage[] }[],
   kept: number[],
@@ -303,10 +246,6 @@ interface AssembleContext {
   log: (message: string) => void;
 }
 
-/**
- * Renders the batches inside the provider budget and derives every sub-variable from them.
- * `kept` is how many messages of each batch the transcript shows — the watermark is built from it.
- */
 function assemble(
   batches: ChatBatch[],
   ctx: AssembleContext,
@@ -314,8 +253,6 @@ function assemble(
   const { targets, global, deps } = ctx;
   const headings = targets.length > 1;
   const plan = planTranscript(batches, deps.maxChars, deps.labels, { headings });
-  // "" means "there were no messages" everywhere else in this skill, so a budget too small to
-  // show even one must say so out loud rather than hand a stop step a quiet-looking blank.
   if (plan.starved) throw new Error(deps.errorLabels.starved);
 
   const shown = plan.sections
@@ -375,26 +312,38 @@ export async function execLineRead(
   stepId: string,
   deps: FlowExecutorDeps,
 ): Promise<string> {
-  return runLineRead(config, stepId, {
-    getReader: async () => {
-      // Reading LINE is opt-in for the whole app; a flow must not be a way around that switch.
-      if (!appConfig.lineReaderEnabled) {
-        throw new FlowUserError(
-          'flow.error.lineReaderOff',
-          {},
-          'the LINE connector is off — enable it in Settings before a flow can read LINE messages',
-        );
-      }
-      // Lazy: the native cipher driver is only loaded when a flow actually reads LINE.
-      const { getSharedLineService } = await import('../../line/sharedService');
-      return getSharedLineService().getReader();
-    },
-    store: lineWatermarkStore,
-    labels: transcriptLabels(),
-    errorLabels: errorLabels(),
-    // Static on purpose: the step that reads this transcript may be another provider or signed out.
-    maxChars: charBudgetFor(PROVIDER_PROMPT_POLICIES[detectProvider(deps.getTargetUrl())]),
-    now: () => new Date(),
-    log: sendLog,
-  });
+  let giveBack: (() => void) | undefined;
+  try {
+    return await runLineRead(config, stepId, {
+      getReader: async () => {
+        if (!appConfig.lineReaderEnabled) {
+          throw new FlowUserError(
+            'flow.error.lineReaderOff',
+            {},
+            'the LINE connector is off — enable it in Settings before a flow can read LINE messages',
+          );
+        }
+        const account = await flowLineAccount(writtenLineAccount(config), resolveAppLineAccount, appLinePcInUse);
+        const { getSharedLineAccounts, getSharedLineService } = await import('../../line/sharedService');
+        if (!account) return getSharedLineService().getReader().catch(async (err: unknown) => { throw await linePcMissing(err); });
+        const registry = getSharedLineAccounts();
+        if (account.signedOut && account.ended) throw lineLoginEndedError();
+        if (!account.signedOut) {
+          for (const note of await registry.ensureFresh(account.id)) sendLog(`[line_read] ${account.name}: ${note}`);
+        }
+        const service = registry.service(account.id);
+        service.beginCall();
+        giveBack = () => service.endCall();
+        return service.getReader();
+      },
+      store: lineWatermarkStore,
+      labels: transcriptLabels(),
+      errorLabels: errorLabels(),
+      maxChars: charBudgetFor(PROVIDER_PROMPT_POLICIES[detectProvider(deps.getTargetUrl())]),
+      now: () => new Date(),
+      log: sendLog,
+    });
+  } finally {
+    giveBack?.();
+  }
 }

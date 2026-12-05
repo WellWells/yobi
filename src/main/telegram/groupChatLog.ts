@@ -2,24 +2,16 @@ import type { Message } from 'grammy/types';
 import type { AgentChatLine } from '../../shared/types';
 import { CHAT_CONTEXT_LIMITS, chatContextLines } from '../botChat/chatContextWindow';
 
-/**
- * Kept per group for three days: long enough for a daily summary
- * to catch up on a day the computer was off. Saved through `GroupChatStore` so a restart loses
- * nothing; anything older is dropped from memory and disk alike.
- */
 export const GROUP_CHAT_RETENTION_SECONDS = 3 * 24 * 60 * 60;
 const MAX_PER_CHAT = 5_000;
 const MAX_CHATS = 50;
 const PRUNE_EVERY_MS = 60 * 60 * 1000;
 const SAVE_DELAY_MS = 3_000;
-/** One message's text as the log keeps it. */
 const LINE_TEXT_MAX = CHAT_CONTEXT_LIMITS.lineTextMax;
 
-// The recap rule and the talk's windows are every platform's; Telegram's callers keep this path.
 export { asksAboutTheChat } from '../botChat/chatRecap';
 export interface LoggedMessage {
   id: number;
-  /** Telegram's epoch seconds. */
   date: number;
   fromId?: number;
   from: string;
@@ -32,7 +24,6 @@ export interface StoredGroup {
   messages: LoggedMessage[];
 }
 
-/** Where the log is kept between runs; `groupChatArchive.ts` is the file-backed one. */
 export interface GroupChatStore {
   loadAll: () => Promise<StoredGroup[]>;
   save: (group: StoredGroup) => Promise<void>;
@@ -41,24 +32,12 @@ export interface GroupChatStore {
 }
 
 export interface GroupChatLog {
-  /** A message (or its edit) seen in a group; anything else is ignored. */
   record: (message: Message) => void;
-  /**
-   * The talk around a message that addresses the bot, oldest first and without that message: the
-   * messages around the one it replies to and everything after it, or, replying to nothing, the
-   * last ones before it. A `recap` request gets the last six hours (from just before the replied
-   * message, when there is one) up to a larger budget. Empty outside a group or when nothing was heard.
-   */
   contextFor: (message: Message, options?: { recap?: boolean }) => AgentChatLine[];
-  /** Resolves once what the store kept from earlier runs is back in memory. */
   ready: () => Promise<void>;
-  /** The groups with anything kept, most recently active first. */
   groups: () => Array<{ id: number; title: string; count: number }>;
-  /** One group's messages with `sinceSec <= date < untilSec`, oldest first. */
   messagesBetween: (chatId: number, sinceSec: number, untilSec: number) => LoggedMessage[];
-  /** Writes every pending change now (the bot stopping, the app quitting). */
   flush: () => Promise<void>;
-  /** Forgets everything, memory and store (factory reset). */
   wipe: () => Promise<void>;
 }
 
@@ -66,7 +45,6 @@ function isGroup(message: Message): boolean {
   return message.chat.type === 'group' || message.chat.type === 'supergroup';
 }
 
-/** Who spoke: the chat an anonymous admin or a channel poster speaks as, else the person. */
 function speakerId(message: Message): number | undefined {
   return message.sender_chat?.id ?? message.from?.id;
 }
@@ -97,7 +75,6 @@ export function createGroupChatLog(options: {
   const { store } = options;
   const nowMs = options.nowMs ?? Date.now;
   const report = options.log ?? (() => {});
-  // Insertion order = least recently active first, so the oldest group is the one evicted.
   const chats = new Map<number, ChatEntry>();
   const timers = new Map<number, ReturnType<typeof setTimeout>>();
   const writes = new Map<number, Promise<void>>();
@@ -157,7 +134,6 @@ export function createGroupChatLog(options: {
       .sort((a, b) => a.id - b.id);
     if (!entry.title) entry.title = group.title;
     if (!chats.has(group.id)) {
-      // Loaded groups go in front: a message heard while loading made its group the newest.
       const rest = [...chats];
       chats.clear();
       chats.set(group.id, entry);
@@ -170,8 +146,6 @@ export function createGroupChatLog(options: {
   const loading: Promise<void> = store
     ? store.loadAll()
       .then((groups) => {
-        // The store returns file-name order. Each merged group goes to the front, so merging the
-        // most recently active first leaves the least recently active at the front, next to evict.
         const lastDate = (group: StoredGroup): number => group.messages.reduce((latest, message) => Math.max(latest, message.date), 0);
         for (const group of [...groups].sort((a, b) => lastDate(b) - lastDate(a))) merge(group);
       })
@@ -180,8 +154,6 @@ export function createGroupChatLog(options: {
 
   return {
     record: (message) => {
-      // A bot never receives its own or other bots' messages; `is_bot` with a `sender_chat` is a
-      // person speaking as the group (anonymous admin) or as their channel, and is kept.
       if (!isGroup(message) || (message.from?.is_bot && !message.sender_chat)) return;
       const text = textOf(message);
       if (!text) return;
@@ -221,7 +193,6 @@ export function createGroupChatLog(options: {
         .filter((entry) => entry.id < message.message_id)
         .map((entry) => ({ id: entry.id, atMs: entry.date * 1_000, from: entry.from, text: entry.text, ...(entry.fromId !== undefined ? { fromId: entry.fromId } : {}) }));
       const repliedId = message.reply_to_message?.forum_topic_created ? undefined : message.reply_to_message?.message_id;
-      // Anonymous admins and channel posters share one service-bot `from`; the chat they speak as tells them apart.
       const askerId = speakerId(message);
       return chatContextLines(log, {
         atMs: message.date * 1_000,

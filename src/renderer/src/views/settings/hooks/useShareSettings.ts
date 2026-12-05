@@ -25,7 +25,6 @@ export function useShareSettings() {
     void shareApi.updateSettings({ instanceUrl: next }).then((saved) => {
       if (seq !== saveSeq.current) return;
       setInstanceUrl(saved.instanceUrl);
-      // Show the normalised URL only if the field still holds what was sent; a newer edit stays.
       setDraft((current) => (current === sent ? saved.instanceUrl : current));
     });
   }, [draft, instanceUrl]);

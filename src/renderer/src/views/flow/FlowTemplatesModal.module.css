@@ -1,42 +1,23 @@
-/* Template gallery: one horizontally scrolling rail per category (`TemplateRail`); descriptions
-   live in a tooltip, so nothing here truncates. These rules override UnstyledButton's reset, which
-   only holds because main.tsx imports Mantine's stylesheet before any app CSS. */
 .rail {
   display: flex;
-  /* Stretch is what keeps a title safe: a tile whose name wraps to a second line grows
-     the whole rail instead of clipping, so no copy budget can ever cut a word off. */
   align-items: stretch;
   gap: 8px;
   overflow-x: auto;
   overflow-y: hidden;
-  /* Scrollbars are the platform's own and are never restyled; on Windows that is a bar with end
-     arrows, heavy under a short rail. Hide it instead: the chevrons beside the heading, the
-     half-visible edge tile and the wheel handler stand in for it. */
   scrollbar-width: none;
-  /* Dragging the rail with a mouse would otherwise sweep a text selection across the tiles.
-     `touch-action` is left at its default: the browser already pans this axis on touch, and
-     pinning it to pan-x would take vertical swipes away from the modal behind it. */
   user-select: none;
-  /* Room for the 4px focus ring the scroll container would otherwise clip; the negative margin
-     keeps tiles aligned with the search field. */
   margin-inline: -4px;
   padding: 4px;
   scroll-snap-type: x proximity;
-  /* Without this the snap target is the tile's own edge, so the rail settles at scrollLeft: 4
-     and scrolls the padding — and with it the first tile's focus ring — out of view. */
   scroll-padding: 4px;
 }
 
 .tile {
-  /* One fixed width for every rail: 116px of content holds the widest CJK title (8 columns of
-     `fz="sm"`) on one line, since a wrapped CJK title breaks mid-word. Latin titles may wrap. */
   flex: 0 0 136px;
   scroll-snap-align: start;
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  /* A button centers its content box vertically by default, which would float a short
-     tile's icon out of line with its taller row neighbours. Pin to the top. */
   justify-content: flex-start;
   gap: 8px;
   padding: 10px;
@@ -47,8 +28,6 @@
   transition: background 0.15s ease, border-color 0.15s ease;
 }
 
-/* Lift, never darken. There is deliberately no drop shadow: a scroll container cannot have
-   `overflow-y: visible`, so the rail would clip the top half of one. */
 .tile:hover {
   background: var(--mantine-color-bg-tertiary);
   border-color: var(--mantine-color-accent);
@@ -56,13 +35,9 @@
 
 .title {
   line-height: 1.25;
-  /* CJK breaks anywhere anyway; this only bites if a future translation coins a Latin
-     word wider than the tile, and breaking it beats letting it overflow the rail. */
   overflow-wrap: anywhere;
 }
 
-/* Pins the command chip / setup count to the bottom edge whether the title above it took
-   one line or two. */
 .meta {
   margin-top: auto;
   min-height: 16px;

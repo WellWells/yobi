@@ -1,7 +1,3 @@
-/**
- * What the Facebook connector's tool description cannot say on its own. Its tool needs no
- * contract table: it is read-only and says so in its annotations.
- */
 export const FACEBOOK_NOTES = [
   'FACEBOOK NOTES:',
   '- Cite every post you mention with its link, as a Markdown link.',

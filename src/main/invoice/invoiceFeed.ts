@@ -1,10 +1,8 @@
 import { parseInvoiceFeed } from './invoice';
 import type { InvoiceDraw } from './invoice';
 
-/** The Ministry of Finance's winning-numbers feed: the last six periods, keyless. */
 export const INVOICE_FEED_URL = 'https://invoice.etax.nat.gov.tw/invoice.xml';
 
-/** A published period never changes; an hour only delays seeing a new draw on draw day. */
 export const INVOICE_CACHE_MS = 3_600_000;
 
 const MAX_FEED_TIMEOUT_MS = 20_000;
@@ -31,7 +29,6 @@ async function download(fetchFn: FeedFetch, timeoutMs: number): Promise<InvoiceD
   }
 }
 
-/** The drawn periods, newest first; concurrent callers share one request. Throws when unreadable. */
 export async function loadInvoiceDraws(timeoutMs: number, now = Date.now(), fetchFn: FeedFetch = fetch): Promise<InvoiceDraw[]> {
   if (cached && now - cached.at < INVOICE_CACHE_MS) return cached.draws;
   inflight ??= download(fetchFn, timeoutMs)

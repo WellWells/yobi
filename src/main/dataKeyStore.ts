@@ -19,7 +19,11 @@ function getStore(): Store<DataKeyStoreShape> {
   return store;
 }
 
+const unsaved = new Map<string, { value: string }>();
+
 export function getDataKey(name: string): string {
+  const pending = unsaved.get(name);
+  if (pending) return pending.value;
   const encrypted = getStore().store.keys[name];
   if (!encrypted) return '';
   const { value, failed } = decryptTokenChecked(encrypted, `dataKey.${name}`);
@@ -30,45 +34,50 @@ export function getDataKey(name: string): string {
 
 export async function setDataKey(name: string, value: string): Promise<void> {
   const trimmed = value.trim();
-  const encrypted = trimmed ? await encryptSecret(trimmed) : '';
-  // Read after the await: a write that landed meanwhile keeps its own key.
-  const keys = { ...getStore().store.keys };
-  if (encrypted) {
-    keys[name] = encrypted;
-  } else {
-    delete keys[name];
+  const write = { value: trimmed };
+  unsaved.set(name, write);
+  try {
+    const encrypted = trimmed ? await encryptSecret(trimmed) : '';
+    if (unsaved.get(name) !== write) return;
+    const keys = { ...getStore().store.keys };
+    if (encrypted) {
+      keys[name] = encrypted;
+    } else {
+      delete keys[name];
+    }
+    getStore().set('keys', keys);
+    clearSecretFailures('dataKey', name);
+  } finally {
+    if (unsaved.get(name) === write) unsaved.delete(name);
   }
-  getStore().set('keys', keys);
-  clearSecretFailures('dataKey', name);
 }
 
-/** What the file holds, for decrypting it ahead of the synchronous reads. */
 export function storedDataKeys(): DataKeyStoreShape {
   return getStore().store;
 }
 
-/**
- * Drops every stored key. Only a factory reset does this: the keys live in their own file,
- * so emptying the config alone leaves them on disk, tied to nothing and invisible.
- */
 export function clearAllDataKeys(): void {
+  unsaved.clear();
   getStore().set('keys', {});
 }
 
-/**
- * Decrypts every stored key at startup purely to file failures. Without it a broken key
- * stays invisible until the flow that needs it runs, which is the worst moment to find out.
- */
 export function probeDataKeys(): void {
   for (const name of Object.keys(getStore().store.keys)) getDataKey(name);
 }
 
 export async function reEncryptDataKeys(): Promise<void> {
-  const current = getStore().store.keys;
-  const next: Record<string, string> = {};
-  for (const [name, encrypted] of Object.entries(current)) {
+  const start = { ...getStore().store.keys };
+  const fresh: Record<string, string> = {};
+  for (const [name, encrypted] of Object.entries(start)) {
     const plaintext = decryptToken(encrypted, `dataKey.${name}`);
-    next[name] = plaintext ? await encryptSecret(plaintext, { fresh: true }) : encrypted;
+    if (plaintext) fresh[name] = await encryptSecret(plaintext, { fresh: true });
   }
-  getStore().set('keys', next);
+  const keys = { ...getStore().store.keys };
+  let changed = false;
+  for (const [name, encrypted] of Object.entries(fresh)) {
+    if (keys[name] !== start[name]) continue;
+    keys[name] = encrypted;
+    changed = true;
+  }
+  if (changed) getStore().set('keys', keys);
 }

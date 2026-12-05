@@ -12,7 +12,6 @@ export function TranslateConfig({ step, onChange, t }: SkillConfigProps) {
   const locale = useI18nStore((s) => s.locale);
   const languages: Array<{ value: string; label: string }> = TRANSLATE_LANGUAGES
     .map((tag) => ({ value: tag, label: languageDisplayName(tag, locale) }));
-  // Imported flows may use other Microsoft language tags or variables; keep their values visible.
   for (const tag of [step.config.to, step.config.from]) {
     if (tag && tag !== 'auto' && !languages.some((option) => option.value === tag)) {
       languages.push({ value: tag, label: tag });
@@ -31,7 +30,7 @@ export function TranslateConfig({ step, onChange, t }: SkillConfigProps) {
         withAsterisk
         size="sm"
       />
-      {/* Source before target, so the pair reads "from → to" when the card is wide enough for one row. */}
+      {}
       <SimpleGrid type="container" cols={{ base: 1, [PAIR_FIELDS_FROM]: 2 }} spacing="xs" verticalSpacing="xs">
         <SelectDropdown
           label={t('flow.skill.translate.from')}

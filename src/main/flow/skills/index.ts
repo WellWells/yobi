@@ -18,6 +18,7 @@ import { execPriceSearch } from './priceSearch';
 import { execFileDelete, execFileDownload, execFileList, execFileRead, execFileWrite } from './fileOps';
 import { execShare } from './share';
 import { execEmailSend } from './email';
+import { execLineSend } from './lineSendStep';
 import { execOnChange } from './stateGate';
 import { execSearch } from './search';
 import { execResearch } from './research';
@@ -49,11 +50,6 @@ import {
 
 export { execTrustedCalls } from './actions';
 
-/**
- * The rss step's skip rules ask the model the step names, as an AI step would (its lane, queue
- * slot, timeout and key), without the AI step's outputs landing on the rss step. Like an AI step,
- * the wait for the lane and the slot is not timed; the model's work is, once the lane is held.
- */
 function rssSkipJudge(
   config: Record<string, string>,
   deps: FlowExecutorDeps,
@@ -123,6 +119,8 @@ export async function executeSkill(
       return execGmapReviews(config);
     case 'line_read':
       return execLineRead(config, stepId, deps);
+    case 'line_send':
+      return execLineSend(config, deps, signal);
     case 'telegram_read':
       return execTelegramRead(config, deps);
     case 'mcp':

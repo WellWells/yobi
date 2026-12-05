@@ -12,13 +12,10 @@ import { PromptBody } from './PromptBody';
 import { TurnAttachments } from './TurnAttachments';
 import styles from './UserBubble.module.css';
 
-/** An edited question going out: the turn it replaces, what it said, and what it says now. */
 export interface PromptEditSubmit {
   turnIndex: number;
-  /** The question as shown when the edit began; main checks the file still has it. */
   original: string;
   text: string;
-  /** The question's own attachments, sent again with it. */
   attachments: string[];
 }
 
@@ -26,18 +23,13 @@ interface UserBubbleProps {
   prompt: string;
   t: (key: string) => string;
   attachments?: string[];
-  /** Where each of them is on this computer, in the same order (`af`). */
   attachmentFiles?: string[];
   turnIndex?: number;
-  /** Sends the edited question; resolves false when nothing went out, so the editor stays open. */
   onEditPrompt?: (edit: PromptEditSubmit) => Promise<boolean>;
-  /** Why the question cannot be edited right now (an answer is still coming, a question waits). */
   editBlockedReason?: string | null;
-  /** Side by side: the question sits in its own column, with no bubble around it. */
   bare?: boolean;
 }
 
-/** The editor opens with the caret after the question, ready to add to it (a ref callback runs once per mount). */
 function placeCaretAtEnd(field: HTMLTextAreaElement | null): void {
   if (!field) return;
   field.focus();
@@ -180,7 +172,6 @@ export const UserBubble = React.memo<UserBubbleProps>(({
               size="sm"
               c="dimmed"
               aria-label={t('chat.promptEdit.action')}
-              // data-disabled, not disabled: a disabled button gets no pointer events, so the tooltip saying why would never show.
               data-disabled={editBlockedReason !== null || undefined}
               onClick={() => { if (editBlockedReason === null) setDraft(prompt); }}
             >

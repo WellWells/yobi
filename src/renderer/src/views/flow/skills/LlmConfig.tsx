@@ -26,14 +26,12 @@ import { fillTemplate } from '../../../../../shared/fillTemplate';
 import { parseLlmExportFormats } from '../../../../../shared/fileOutputStep';
 import type { SkillConfigProps } from './types';
 
-/** The later steps that read this step's bare output, as "6, 9", for the export warning. */
 function useBareOutputUsers(stepId: string, outputKey: string, active: boolean): string {
   return useFlowStore((s) => (active
     ? bareOutputUsers(s.flows.find((flow) => flow.id === s.selectedFlowId), stepId, outputKey).join(', ')
     : ''));
 }
 
-/** Rewrites every later bare `{{key}}` as `{{key.text}}`: an edit the user asked for, saved with the rest. */
 function readAnswerTextInLaterSteps(stepId: string, outputKey: string): void {
   const state = useFlowStore.getState();
   const flow = state.flows.find((entry) => entry.id === state.selectedFlowId);
@@ -74,7 +72,6 @@ export const LlmConfig: React.FC<SkillConfigProps> = ({ step, onChange, t, inser
     if (hasExports) void loadExportSettings();
   }, [loadExportSettings, hasExports]);
 
-  // The master switch lives in Settings; read it only once the step asks for personal memory.
   useEffect(() => {
     if (usesUserMemory) useUserMemoryStore.getState().initialize();
   }, [usesUserMemory]);
@@ -88,7 +85,7 @@ export const LlmConfig: React.FC<SkillConfigProps> = ({ step, onChange, t, inser
         {insertData}
       </Group>
     </Group>
-    {/* Grows with the prompt up to a cap, then scrolls inside, so one field never outgrows the screen. */}
+    {}
     <AppTextarea
       id={promptId}
       placeholder={t('flow.skill.llm.prompt.placeholder')}

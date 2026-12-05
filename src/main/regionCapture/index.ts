@@ -11,13 +11,11 @@ import type { DisplayShot, ScreenAccess } from './capture';
 import { cropRectInImage } from './geometry';
 import { runOverlaySession } from './overlay';
 
-/** JPEG for the overlay's backdrop only: a 4K PNG takes long enough to encode to be felt. */
 const BACKDROP_JPEG_QUALITY = 90;
 const FALLBACK_JPEG_QUALITY = 92;
 
 let busy = false;
 let settingsPaneOpened = false;
-/** The last region, held until the chat window's renderer collects it (it may be loading). */
 let pending: StashedAttachment | null = null;
 
 export function takePendingRegionCapture(): StashedAttachment | null {
@@ -39,11 +37,9 @@ async function reportNoScreenAccess(access: Exclude<ScreenAccess, 'ok'>): Promis
   sendLog(`❌ Screen region capture needs the macOS Screen Recording permission (${access === 'ask' ? 'not asked yet' : 'denied'})`);
   notify('regionCapture.notify.permission.title', 'regionCapture.notify.permission.body');
   if (access === 'ask') {
-    // macOS shows its own prompt, with a button to System Settings, the first time it is asked.
     await raiseScreenAccessPrompt();
     return;
   }
-  // It never asks again once denied: open the pane for the user, once per run of the app.
   if (settingsPaneOpened) return;
   settingsPaneOpened = true;
   await shell.openExternal(SCREEN_RECORDING_SETTINGS_URL).catch(() => {});
@@ -53,17 +49,12 @@ function backdropUrl(image: NativeImage): string {
   return `data:image/jpeg;base64,${image.toJPEG(BACKDROP_JPEG_QUALITY).toString('base64')}`;
 }
 
-/** PNG keeps text sharp; a region too large for the attachment stash goes as JPEG instead. */
 export function encodeRegion(image: NativeImage): { name: string; mimeType: string; data: Buffer } {
   const png = image.toPNG();
   if (png.byteLength <= ATTACHMENT_STASH_MAX_BYTES) return { name: 'screen-region.png', mimeType: 'image/png', data: png };
   return { name: 'screen-region.jpg', mimeType: 'image/jpeg', data: image.toJPEG(FALLBACK_JPEG_QUALITY) };
 }
 
-/**
- * Brings the chat window forward. A window closed on macOS (the app keeps running) is created
- * again; its renderer asks for the pending region once it has mounted.
- */
 function revealMainWindow(): void {
   let win = getMainWin();
   if (!win || win.isDestroyed()) {
@@ -96,10 +87,6 @@ async function captureShots(): Promise<DisplayShot[] | null> {
   return null;
 }
 
-/**
- * The region hotkey: freeze every display, let the user box a region, and put the picture in the
- * chat composer with the cursor in the input. A second press while the overlay is up is ignored.
- */
 export async function runRegionCapture(): Promise<void> {
   if (busy) {
     sendLog('⏳ Screen region capture is already open — ignoring this press');

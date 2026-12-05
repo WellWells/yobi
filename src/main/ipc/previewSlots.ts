@@ -1,9 +1,4 @@
-/**
- * One read in flight per field of a setup form: keyed by the asking window and the field's slot.
- * A newer read for the same field stops the one still running, so typing never piles up requests.
- */
 export interface PreviewSlots {
-  /** Runs `read` with a signal that a newer read for the same slot (or `cancel`) aborts. */
   run: <T>(event: unknown, slot: unknown, read: (signal: AbortSignal) => Promise<T>) => Promise<T>;
   cancel: (event: unknown, slot: unknown) => void;
 }

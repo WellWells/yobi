@@ -1,9 +1,3 @@
-/**
- * The Slack app the settings page tells the user to create ("From an app manifest"): Socket Mode
- * on, so no Request URL; the two events the bot answers (`app_mention` in channels, `message.im`
- * in DMs) and no channel history, so it never reads what nobody said to it; interactivity for its
- * buttons; the Messages tab so people can DM it. Each scope is for one call the bot makes.
- */
 const SLACK_BOT_SCOPES = [
   'app_mentions:read',
   'chat:write',

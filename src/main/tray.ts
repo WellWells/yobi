@@ -134,7 +134,6 @@ export function createTray(deps: TrayDeps): void {
   tray.setContextMenu(buildContextMenu(deps));
 
   if (process.platform === 'win32') {
-    // A Windows tray icon is expected to answer a single click; the context menu stays on right-click.
     tray.on('click', () => restoreWindow(deps.getMainWin));
     tray.on('double-click', () => restoreWindow(deps.getMainWin));
   }

@@ -3,23 +3,12 @@ import { weiboPostUrl } from '../../../shared/linkSites/weiboLinks';
 import { arr, obj, str, type Json } from './jsonPick';
 import type { XMedia, XPost, XVideoVariant } from './xPosts';
 
-/*
- * Parsing what Weibo's web API answers a visitor: the visitor cookie, the video page's post id, a
- * post (`/ajax/statuses/show`) and a page of its comments (`/ajax/statuses/buildComments`). Only
- * H.264 video versions are kept, so Telegram on iOS can play them.
- */
-
-/** Counts arrive as numbers or numeric strings, depending on the field. */
 function count(value: unknown): number {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
   if (typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value)) return Number(value);
   return 0;
 }
 
-/**
- * The visitor cookie `passport.weibo.com/visitor/genvisitor2` hands out, as a `Cookie` header
- * (`SUB` and `SUBP`); null when the answer has another shape.
- */
 export function weiboVisitorCookie(text: string): string | null {
   const json = /\((\{[\s\S]*\})\)\s*;?\s*$/.exec(text.trim())?.[1];
   if (!json) return null;
@@ -37,11 +26,6 @@ export function weiboVisitorCookie(text: string): string | null {
   return `SUB=${sub}; SUBP=${subp}`;
 }
 
-/**
- * The id of the post a video page belongs to, from the video API's answer; null when the video is
- * not there (the API answers `Component_Play_Playinfo: null`). Read from the text: the number is
- * past what a JSON number keeps exactly, once ids grow.
- */
 export function weiboVideoMid(text: string): string | null {
   let body: Json | undefined;
   try {
@@ -53,12 +37,10 @@ export function weiboVideoMid(text: string): string | null {
   return /"mid"\s*:\s*"?(\d{15,17})\b/.exec(text)?.[1] ?? null;
 }
 
-/** Weibo's media hosts: its picture servers and its video CDN. */
 export function isWeiboMediaHost(host: string): boolean {
   return /(?:^|\.)(?:sinaimg\.cn|weibocdn\.com)$/i.test(host);
 }
 
-/** An https URL on a Weibo media host; "" for anything else. `//…` and `http:` are taken as https. */
 function mediaUrl(value: unknown): string {
   const raw = str(value).trim();
   if (!raw) return '';
@@ -72,13 +54,8 @@ function mediaUrl(value: unknown): string {
   }
 }
 
-/** A picture's sizes, smallest to largest; the cropped cover copy (`largecover`) is not one of them. */
 const PICTURE_SIZES = ['thumbnail', 'bmiddle', 'large', 'original', 'mw2000', 'largest'] as const;
 
-/**
- * A picture of a post (`pic_infos[<id>]`, or a mixed post's picture item). A Live Photo is its
- * still and a GIF its file: neither has an mp4 the chat would play as more.
- */
 function photoMedia(info: Json): XMedia | null {
   const seen = new Set<string>();
   const copies: PhotoCopy[] = [];
@@ -96,7 +73,6 @@ function photoMedia(info: Json): XMedia | null {
   return { kind: 'photo', image: biggest.url, width: biggest.width, height: biggest.height, durationMs: 0, variants: [], copies };
 }
 
-/** Whether a version's codec is H.264; one that names none is taken as the mp4 it says it is. */
 function isH264(codecs: string): boolean {
   return codecs === '' || codecs.toLowerCase().startsWith('avc1');
 }
@@ -122,10 +98,6 @@ function playbackVariants(media: Json): XVideoVariant[] {
   return variants.sort((a, b) => b.bitrate - a.bitrate || b.height - a.height);
 }
 
-/**
- * A post without the version list still names its mp4s by quality — often all three the same
- * file. The picture size is the URL's own `template=<w>x<h>`, not the field's name.
- */
 const FALLBACK_VERSIONS = ['mp4_720p_mp4', 'mp4_hd_url', 'mp4_sd_url'] as const;
 
 function namedVariants(media: Json): XVideoVariant[] {
@@ -154,10 +126,6 @@ function posterCopies(media: Json): PhotoCopy[] {
   });
 }
 
-/**
- * The video a `page_info` (or a mixed post's video item) carries; null for any other kind of card
- * (an article, a link) and for a video with no H.264 version.
- */
 function videoMedia(page: Json): XMedia | null {
   if (str(page.object_type) !== 'video') return null;
   const media = obj(page.media_info);
@@ -179,7 +147,6 @@ function videoMedia(page: Json): XMedia | null {
   };
 }
 
-/** A post's pictures and videos in the order it shows them. */
 function postMedia(status: Json): XMedia[] {
   const mixed = arr(obj(status.mix_media_info)?.items);
   if (mixed.length > 0) {
@@ -202,17 +169,11 @@ function postMedia(status: Json): XMedia[] {
   return video ? [...photos, video] : photos;
 }
 
-/** The page ids of a post's own videos: the short links in its text that only point at them. */
 function ownVideoPages(status: Json): Set<string> {
   const pages = [obj(status.page_info), ...arr(obj(status.mix_media_info)?.items).map((raw) => obj(obj(raw)?.data))];
   return new Set(pages.flatMap((page) => (page && str(page.object_type) === 'video' && str(page.page_id) ? [str(page.page_id)] : [])));
 }
 
-/**
- * The post's text as its author wrote it: the full text of a long post, `t.cn` short links
- * expanded, the one that only points at the post's own video cut (as X's trailing media link is),
- * and the zero-width spaces Weibo ends every post with dropped.
- */
 function postText(status: Json): string {
   let text = str(obj(status.longText)?.content) || str(status.text_raw);
   const own = ownVideoPages(status);
@@ -235,7 +196,6 @@ function createdAt(status: Json): number {
   return Number.isFinite(at) ? at : 0;
 }
 
-/** The post a `retweeted_status` names, as the quote under a repost: "> name: text". */
 function quoted(original: Json): string {
   const name = str(obj(original.user)?.screen_name);
   const text = postText(original);
@@ -244,11 +204,6 @@ function quoted(original: Json): string {
   return lines.map((line) => `> ${line}`).join('\n');
 }
 
-/**
- * The post `/ajax/statuses/show` answers. A repost quotes the original under its own text, the
- * original's pictures and video in `quoteMedia`. A video with no H.264 version comes with no
- * media: the text still goes, and the forward says the post has none to send.
- */
 export function weiboPost(status: Json): XPost {
   const user = obj(status.user);
   const uid = str(user?.idstr);
@@ -276,20 +231,16 @@ export function weiboPost(status: Json): XPost {
   };
 }
 
-/** What the post API says about a post it will not show; null when it showed one. */
 export function weiboPostError(body: Json): { missing: boolean; message: string } | null {
   if (str(body.idstr) || str(body.mid)) return null;
-  // 20101: "该微博不存在" — removed, or never there.
   return { missing: count(body.error_code) === 20101, message: str(body.message) || str(body.msg) };
 }
 
 export interface WeiboCommentPage {
   comments: XPost[];
-  /** Where the next page starts (`max_id`); null when there is none. */
   next: string | null;
 }
 
-/** One page of `/ajax/statuses/buildComments`: the top-level comments with text, in the site's order. */
 export function readWeiboComments(body: unknown, postLink: string): WeiboCommentPage {
   const answer = obj(body);
   const comments = arr(answer?.data).flatMap((raw): XPost[] => {

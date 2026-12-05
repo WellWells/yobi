@@ -15,16 +15,11 @@ interface Props {
   onActive: (rel: string) => void;
   onChange: (rel: string, text: string) => void;
   others: readonly SkillOtherFile[];
-  /** The installed skill, for "open folder" beside the files the editor does not hold. */
   installed?: string;
   disabled: boolean;
   t: (key: string) => string;
 }
 
-/**
- * The skill's text files, one at a time: the instructions, its JavaScript, its references and its
- * test cases. Anything else in the folder (a Python script, an image) is listed and left alone.
- */
 export const SkillFileTabs: React.FC<Props> = ({ files, active, onActive, onChange, others, installed, disabled, t }) => (
   <Stack gap={8}>
     <Group gap={4} wrap="wrap">

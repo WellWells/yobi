@@ -27,7 +27,6 @@ import type {
 import { CLAUDE_MODEL_TRIGGER_SELECTOR, buildClaudeModelPickerScript } from './claudeModelScript';
 import type { ClaudePickerResult } from './claudeModelScript';
 
-/** Reading both submenus and switching three things stays well under two seconds; this stops a hang. */
 const PICKER_TIMEOUT_MS = 20_000;
 
 export function getClaudeModelState(): ClaudeModelState {
@@ -38,10 +37,6 @@ function publish(): void {
   sendToRenderer(IPC.CLAUDE_MODEL_CHANGED, getClaudeModelState());
 }
 
-/**
- * Effort and thinking belong to one model and the page remembers them per model, so choosing a
- * different model hands both back to the page unless the same patch sets them too.
- */
 export function setClaudeModelChoice(patch: Partial<ClaudeModelChoice>): ClaudeModelState {
   const current = config.claudeModel;
   const switchingModel = patch.modelId !== undefined && patch.modelId !== current.modelId;
@@ -55,7 +50,6 @@ export function setClaudeModelChoice(patch: Partial<ClaudeModelChoice>): ClaudeM
   return getClaudeModelState();
 }
 
-/** Signed out, or a different account: what was cached belongs to someone else's plan. */
 export function clearClaudeModels(): void {
   if (!config.claudeModelCatalog && sameClaudeChoice(config.claudeModel, EMPTY_CLAUDE_CHOICE)) return;
   config.claudeModel = EMPTY_CLAUDE_CHOICE;
@@ -73,8 +67,6 @@ function remember(snapshot: ClaudePickerSnapshot, choice: ClaudeModelChoice): vo
   const catalog = mergeClaudeCatalog(previous, snapshot, new Date().toISOString());
   const catalogChanged = !sameClaudeCatalogContent(previous, catalog);
   const choiceChanged = !sameClaudeChoice(config.claudeModel, choice);
-  // The merge hands back the very same object when nothing could be read; only a real read
-  // counts as "checked", or a broken picker would look freshly read forever.
   const restamp = catalog !== previous && needsModelCatalogRestamp(previous);
   if (!catalogChanged && !choiceChanged && !restamp) return;
   const ids = (list: typeof catalog): string => (list?.models.map((m) => m.id) ?? []).sort().join();
@@ -86,10 +78,6 @@ function remember(snapshot: ClaudePickerSnapshot, choice: ClaudeModelChoice): vo
   publish();
 }
 
-/**
- * A page change rarely fails outright: the menu still opens and simply shows fewer models. Say so
- * in the log, so a stale list is noticed rather than trusted.
- */
 function reportReadHealth(snapshot: ClaudePickerSnapshot): void {
   if (snapshot.models.length === 0) {
     sendLog(snapshot.official
@@ -101,7 +89,6 @@ function reportReadHealth(snapshot: ClaudePickerSnapshot): void {
   if (missed.length > 0) sendLog(`⚠️ Claude's model menu did not show ${missed.join(', ')} — claude.ai may have changed it`);
 }
 
-/** Moves the setting to the current version when the chosen one has become an older version. */
 function followNewerVersion(choice: ClaudeModelChoice, snapshot: ClaudePickerSnapshot): ClaudeModelChoice {
   const previous = config.claudeModelCatalog;
   const next = mergeClaudeCatalog(previous, snapshot, new Date().toISOString());
@@ -132,10 +119,6 @@ function needsApplying(target: ClaudePickerTarget, snapshot: ClaudePickerSnapsho
   return effortDiffers || thinkingDiffers;
 }
 
-/**
- * Makes claude.ai's picker match Yobi's Claude setting, refreshing the cached model list on the
- * way. Never throws: a picker that moved or cannot be read must not cost the user their answer.
- */
 export async function syncClaudeModel(wc: WebContents): Promise<void> {
   try {
     const read = await runPicker(wc, null);
@@ -145,8 +128,6 @@ export async function syncClaudeModel(wc: WebContents): Promise<void> {
     }
     reportReadHealth(read.snapshot);
     const wanted = followNewerVersion(config.claudeModel, read.snapshot);
-    // No rows means the menu could not be read, not that the account lost every model: nothing is
-    // switched, and the setting (effort included) stays as it was.
     if (read.snapshot.models.length === 0) {
       remember(read.snapshot, wanted);
       return;
@@ -189,10 +170,6 @@ async function waitForPicker(wc: WebContents, timeoutMs: number): Promise<void> 
   }
 }
 
-/**
- * Loads Claude just far enough to read its picker: a first run with nothing cached, or right after
- * signing in (the account, and so the list, may have changed). Signed out it reads nothing.
- */
 export async function refreshClaudeModels(workerWin: BrowserWindow): Promise<void> {
   const wc = workerWin.webContents;
   if (!isProviderHost(wc.getURL(), 'claude') || wc.isLoading()) {
@@ -204,7 +181,6 @@ export async function refreshClaudeModels(workerWin: BrowserWindow): Promise<voi
   await syncClaudeModel(wc);
 }
 
-/** A pick made in the menu reaches the page at once when the worker already sits on Claude. */
 export async function syncClaudeModelIfParked(workerWin: BrowserWindow | null): Promise<void> {
   if (!workerWin || workerWin.isDestroyed()) return;
   const wc = workerWin.webContents;

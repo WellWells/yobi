@@ -1,16 +1,3 @@
-/**
- * Gemini's web model picker, mirrored.
- *
- * The page offers a handful of models plus an "extended thinking" switch, and remembers the last
- * choice per account. Yobi keeps ONE Gemini setting of its own and makes the page match it before
- * every send, so the hotkey, flows, bots and chat all run on what the user picked in Yobi — not on
- * whatever the account last used in some other browser.
- *
- * Labels are the page's own text, cached as-is: they are already in the page's language and they
- * are what "the latest models" means, so nothing here is translated or hardcoded.
- */
-
-/** One row of the page's picker; `id` is a language-independent identifier. */
 export interface GeminiModelInfo {
   id: string;
   label: string;
@@ -22,27 +9,15 @@ export interface GeminiThinkingInfo {
   sublabel: string;
 }
 
-/** What the page offered the last time it was read; the model menu is drawn from this. */
 export interface GeminiModelCatalog {
   models: GeminiModelInfo[];
-  /** `null` when the page offered no extended-thinking switch. */
   thinking: GeminiThinkingInfo | null;
   updatedAt: string;
-  /** The naming rule the list was stored under; anything but `GEMINI_CATALOG_REV` is re-read. */
   rev?: number;
 }
 
-/**
- * Bumped when the way a row's model name is decided changes in a way a stored list cannot show.
- * 2: a name is carried over from the stored list only while the row's purpose line is unchanged.
- */
 export const GEMINI_CATALOG_REV = 2;
 
-/**
- * The one Gemini setting every path shares. An empty `modelId` / `null` thinking means "not
- * decided yet": the first read adopts whatever the page had selected, which is how the page's own
- * default becomes Yobi's.
- */
 export interface GeminiModelChoice {
   modelId: string;
   extendedThinking: boolean | null;
@@ -55,15 +30,12 @@ export interface GeminiModelState {
 
 export const EMPTY_GEMINI_CHOICE: GeminiModelChoice = { modelId: '', extendedThinking: null };
 
-/** The picker as it was read: every option plus which one the page has selected. */
 export interface GeminiPickerSnapshot {
   models: (GeminiModelInfo & { selected: boolean })[];
   thinking: (GeminiThinkingInfo & { selected: boolean }) | null;
-  /** False when the menu shows the sign-in row; null when it listed no models to tell by. */
   signedIn: boolean | null;
 }
 
-/** What the page must be switched to. `null` fields are left exactly as the page has them. */
 export interface GeminiPickerTarget {
   modelId: string | null;
   thinking: boolean | null;
@@ -71,16 +43,10 @@ export interface GeminiPickerTarget {
 
 export interface GeminiTargetDecision {
   target: GeminiPickerTarget;
-  /** The setting to keep from now on — differs from the input when it was adopted or remapped. */
   choice: GeminiModelChoice;
-  /** Set when the chosen model is gone from the page, so the page's own selection was kept. */
   unavailable: string | null;
 }
 
-/**
- * Decide what the page should show. A model gone from the page is not replaced by a guess: the
- * page keeps whatever it has selected, and that becomes the setting until the user picks again.
- */
 export function resolveGeminiTarget(choice: GeminiModelChoice, snapshot: GeminiPickerSnapshot): GeminiTargetDecision {
   const selectedId = snapshot.models.find((model) => model.selected)?.id ?? null;
   let modelId = choice.modelId;
@@ -120,10 +86,6 @@ export function snapshotToCatalog(snapshot: GeminiPickerSnapshot, updatedAt: str
   };
 }
 
-/**
- * Same options with the same text, stored under the same naming rule — `updatedAt` aside, which
- * changes on every read.
- */
 export function sameCatalogContent(a: GeminiModelCatalog | null, b: GeminiModelCatalog | null): boolean {
   if (!a || !b) return a === b;
   const models = (catalog: GeminiModelCatalog) => catalog.models.map((m) => `${m.id}\u0000${m.label}\u0000${m.sublabel}`).join('\u0001');
@@ -135,16 +97,11 @@ export function sameGeminiChoice(a: GeminiModelChoice, b: GeminiModelChoice): bo
   return a.modelId === b.modelId && a.extendedThinking === b.extendedThinking;
 }
 
-/**
- * The page's own button drops the version number ("3.5 Flash-Lite" reads "Flash-Lite"), which is
- * what keeps it short enough for a composer pill. Falls back to the full label rather than empty.
- */
 export function geminiModelShortLabel(label: string): string {
   const short = label.replace(/^\d+(?:\.\d+)*\s+/, '').trim();
   return short || label;
 }
 
-/** The selected model's catalog entry, or `null` while nothing has been read yet. */
 export function selectedGeminiModel(state: GeminiModelState | null): GeminiModelInfo | null {
   if (!state?.catalog) return null;
   return state.catalog.models.find((model) => model.id === state.choice.modelId) ?? null;

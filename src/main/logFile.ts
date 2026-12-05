@@ -17,7 +17,6 @@ function pad2(value: number): string {
   return String(value).padStart(2, '0');
 }
 
-/** Local-time stamp used at the head of every line in the log file. */
 export function fileStamp(now: Date): string {
   return `${toIsoDate(now)} ${pad2(now.getHours())}:${pad2(now.getMinutes())}:${pad2(now.getSeconds())}`;
 }
@@ -30,7 +29,6 @@ export interface LogFileSink {
   flushSync(): void;
   readonly dir: string;
   readonly file: string;
-  /** The live file and its rotations, newest first. */
   readonly files: readonly string[];
 }
 
@@ -160,7 +158,6 @@ export function appendLogLine(line: string): void {
   sink?.append(line);
 }
 
-/** Earlier lines from the log files, everything written so far included. */
 export async function queryLogHistory(request: LogHistoryRequest): Promise<LogHistoryResult> {
   if (!sink) return { lines: [], truncated: false, since: '' };
   await sink.flush();

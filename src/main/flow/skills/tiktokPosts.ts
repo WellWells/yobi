@@ -4,13 +4,6 @@ import { tiktokPostUrl } from '../../../shared/linkSites/tiktokLinks';
 import { arr, obj, str, type Json } from './jsonPick';
 import type { XMedia, XPost, XVideoVariant } from './xPosts';
 
-/*
- * Parsing a TikTok post page: the challenge page's answer cookies (ported from yt-dlp's
- * `_solve_challenge_and_set_cookies`, Unlicense), then the post in the page's rehydration data.
- * Only H.264 video versions are kept, so Telegram on iOS can play them.
- */
-
-/** Rehydration data, `statusCode` 0 and an item; anything else is a post the page does not show. */
 export interface TikTokPage {
   statusCode: number;
   item: Json | null;
@@ -23,7 +16,6 @@ export interface WafCookie {
 
 const MAX_WORK = 1_000_000;
 
-/** Counts arrive as numbers or numeric strings (`createTime`, `collectCount`), depending on the field. */
 function count(value: unknown): number {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
   if (typeof value === 'string' && /^\d+$/.test(value)) return Number(value);
@@ -34,10 +26,6 @@ function paragraphClass(html: string, id: string): string {
   return new RegExp(`<p[^>]*\\bid="${id}"[^>]*\\bclass="([^"]*)"`).exec(html)?.[1] ?? '';
 }
 
-/**
- * The cookies that answer the challenge page `html`; null when the page is no challenge or the
- * challenge has a shape this does not know (TikTok changed it).
- */
 export function solveTikTokChallenge(html: string): WafCookie[] | null {
   const encoded = paragraphClass(html, 'cs');
   const name = paragraphClass(html, 'wci');
@@ -64,7 +52,6 @@ export function solveTikTokChallenge(html: string): WafCookie[] | null {
   return null;
 }
 
-/** The post data of a TikTok page; null when the page carries none (the challenge, or a changed page). */
 export function readTikTokPage(html: string): TikTokPage | null {
   const raw = /<script[^>]+\bid="__UNIVERSAL_DATA_FOR_REHYDRATION__"[^>]*>([\s\S]*?)<\/script>/.exec(html)?.[1];
   if (!raw) return null;
@@ -80,7 +67,6 @@ export function readTikTokPage(html: string): TikTokPage | null {
   return { statusCode: count(detail.statusCode), item: item && str(item.id) ? item : null };
 }
 
-/** TikTok's media hosts: its CDNs and the `v16-webapp…` subdomains, never its own pages. */
 export function isTikTokMediaHost(host: string): boolean {
   const lower = host.toLowerCase();
   if (lower === 'www.tiktok.com' || lower === 'm.tiktok.com' || lower === 'tiktok.com') return false;
@@ -106,7 +92,6 @@ function firstMediaUrl(list: unknown): string {
   return '';
 }
 
-/** `zoomCover`'s jpegs: `{ "240": url, … }`, each that many pixels on the long side. */
 function coverCopies(video: Json, width: number, height: number): PhotoCopy[] {
   const zoom = obj(video.zoomCover);
   if (!zoom || width <= 0 || height <= 0) return [];
@@ -138,7 +123,6 @@ function h264Variants(video: Json): XVideoVariant[] {
       ...(size > 0 ? { sizeBytes: size } : {}),
     });
   }
-  // A page without the list still names its default version, when that one is H.264.
   if (variants.length === 0 && str(video.codecType).toLowerCase().startsWith('h264')) {
     const url = mediaUrl(video.playAddr);
     if (url) variants.push({ url, bitrate: count(video.bitrate), width: count(video.width), height: count(video.height) });
@@ -165,17 +149,12 @@ function photoMedia(imagePost: Json): XMedia[] {
   });
 }
 
-/** A photo post's title and its caption; a video has only the caption. */
 function textOf(item: Json, imagePost: Json | undefined): string {
   const title = str(imagePost?.title).trim();
   const desc = str(item.desc).trim();
   return [title, desc].filter((part, index, all) => part && all.indexOf(part) === index).join('\n\n');
 }
 
-/**
- * The post a page's item describes. A video with no H.264 version (H.265 only) comes with no
- * media: the text still goes, and the forward says the post has none to send.
- */
 export function tiktokPost(item: Json): XPost {
   const author = obj(item.author);
   const stats = obj(item.stats) ?? obj(item.statsV2);
@@ -202,11 +181,9 @@ export function tiktokPost(item: Json): XPost {
 
 export interface TikTokCommentPage {
   comments: XPost[];
-  /** Where the next page starts; null when there is none. */
   next: number | null;
 }
 
-/** One page of `/api/comment/list/`: top-level comments with text, in the site's order. */
 export function readTikTokComments(body: unknown, postLink: string): TikTokCommentPage {
   const answer = obj(body);
   const comments = arr(answer?.comments).flatMap((raw): XPost[] => {

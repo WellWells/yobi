@@ -7,25 +7,16 @@ import { labelledCell } from '../../shared/tableCellText';
 import { mathTokenExtensions } from '../markdownMathTokens';
 import { readableTex } from '../readableTex';
 
-/**
- * How one chat app writes the few things its messages render: Discord takes Markdown much like
- * the model's, Slack its own `mrkdwn`. Neither draws tables or typesets math, so those are turned
- * into text the same way for both (`renderChatMarkdown`).
- */
 export interface ChatDialect {
   bold: (text: string) => string;
   italic: (text: string) => string;
   strike: (text: string) => string;
-  /** Inline code; the text is as written. */
   code: (text: string) => string;
   link: (label: string, href: string) => string;
-  /** Text the dialect would read as its own markup, made literal. */
   escape: (text: string) => string;
-  /** What code (a block's body) needs so the app shows it as written; absent = nothing. */
   escapeCode?: (text: string) => string;
 }
 
-/** A fenced block whose body the app shows as written. */
 function codeBlock(text: string, lang: string, dialect: ChatDialect): string {
   const body = (dialect.escapeCode?.(text) ?? text).replace(/```/g, '`​``');
   return `\`\`\`${lang}\n${body}\n\`\`\`\n\n`;
@@ -33,12 +24,6 @@ function codeBlock(text: string, lang: string, dialect: ChatDialect): string {
 
 const dialectMarked = new WeakMap<ChatDialect, Marked>();
 
-/**
- * A formula goes out as Unicode text (`readableTex`) escaped as any text is — Slack reads a raw
- * `<…>` as a link, Discord `_…_` as italics — or, when it has more than text can show, as code
- * holding the TeX the model wrote (as Telegram's <code>/<pre>). One instance per dialect, so the
- * math tokens stay out of the global `marked`.
- */
 function chatMarked(dialect: ChatDialect): Marked {
   const cached = dialectMarked.get(dialect);
   if (cached) return cached;
@@ -67,11 +52,6 @@ function quoted(text: string): string {
   return text.split('\n').map((line) => (line ? `> ${line}` : '>')).join('\n');
 }
 
-/**
- * Markdown as a chat app shows it: emphasis, code and links in the app's own markup, a heading as
- * a bold line, lists with their bullets and numbers, each table row one line carrying its column
- * labels, a formula as readable text. Nothing is HTML-escaped: the result is never parsed as HTML.
- */
 export function renderChatMarkdown(markdown: string, dialect: ChatDialect): string {
   const source = unfoldExpandableQuotes((markdown ?? '').replace(/\r\n?/g, '\n'));
   const renderer = new Renderer();
@@ -80,7 +60,6 @@ export function renderChatMarkdown(markdown: string, dialect: ChatDialect): stri
 
   renderer.strong = ({ tokens }) => dialect.bold(inline(tokens));
   renderer.em = ({ tokens }) => dialect.italic(inline(tokens));
-  // `~` is far more often a range ("1~3") than strikethrough, as in the Telegram formatter.
   renderer.del = ({ raw }) => dialect.escape(raw);
   renderer.codespan = ({ text }) => dialect.code(text);
   renderer.text = (token) => ('tokens' in token && token.tokens?.length ? inline(token.tokens) : dialect.escape(token.text));
@@ -134,28 +113,20 @@ export function renderChatMarkdown(markdown: string, dialect: ChatDialect): stri
     async: false,
   });
   const text = typeof parsed === 'string' ? parsed.replace(/\n{3,}/g, '\n\n').trim() : '';
-  // Never trade a non-empty answer for an empty send.
   return text || source.trim();
 }
 
 const FENCE_LINE = /^```/;
 
-/** The longest piece of `text` within `max` that does not end inside a surrogate pair. */
 function hardCut(text: string, max: number): number {
   const code = text.charCodeAt(max - 1);
   return code >= 0xd800 && code <= 0xdbff ? max - 1 : max;
 }
 
-/**
- * A message split into pieces of at most `max` characters: at a blank line where possible, else
- * at a line break, else at a space, and only then mid-word. A piece that ends inside a code block
- * closes the fence and the next one opens it again, so no piece shows the rest as code.
- */
 export function splitChatMessage(text: string, max: number, format: 'markdown' | 'plain' = 'markdown'): string[] {
   const pieces: string[] = [];
   let rest = text.trim();
   let reopen = '';
-  // Room for a fence closed at the end of a piece and one opened at the start of the next.
   const budget = Math.max(max - 8, 16);
   while (rest) {
     const candidate = `${reopen}${rest}`;

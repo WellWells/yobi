@@ -10,24 +10,13 @@ import { chooseVariant, downloadTo, fetchVariantTo, isLocked, mediaFileName, med
 import { PostOverLimitError } from './postStream';
 import type { XMedia } from './xPosts';
 
-/*
- * A post's media for the LINE official account, which is handed addresses and fetches them itself:
- * - an address LINE shows (`isLineSendableImage`/`isLineSendableVideo`) goes as it is;
- * - one anyone may open but LINE does not show (no .jpg, .png or .mp4 in its path) goes as a link
- *   in the words, or a single one would arrive as no media at all;
- * - one only Yobi may fetch (the site's session, a `Referer`) is kept on the computer, within the
- *   person's own download limit, and the words say so.
- */
-
 type PhotoSize = Parameters<typeof photoUrl>[1];
 
-/** A picture's address at a size, when LINE can show it; "" otherwise. */
 function picture(item: XMedia, size: PhotoSize): string {
   const url = photoUrl(item, size);
   return isLineSendableImage(url) && mediaReferer(url) === null ? url : '';
 }
 
-/** The file kept on the computer, or that it is over the person's limit. */
 async function keep(
   plan: FetchPlan,
   file: string,
@@ -62,7 +51,6 @@ async function linePhoto(plan: FetchPlan, count: number, item: XMedia, index: nu
   return { target: '', preview: '', kind: 'photo', ...(await keep(plan, file, source, (limit) => downloadTo(url, file, limit, signal))) };
 }
 
-/** The best version LINE may be given by its address; null when none fits its limit and another way is left. */
 async function openVariant(item: XMedia, signal: AbortSignal): Promise<SizedMediaVariant | null> {
   const variants = item.variants.filter((v) => !isLocked(v));
   if (variants.length === 0 && item.variants.length > 0) return null;
@@ -70,12 +58,10 @@ async function openVariant(item: XMedia, signal: AbortSignal): Promise<SizedMedi
   return pickVariant(await sizedVariants({ ...item, variants }, signal), item.durationMs, destinationLimitBytes('line'));
 }
 
-/** A post's picture or video as LINE gets it. */
 export async function fetchLineItem(plan: FetchPlan, count: number, item: XMedia, index: number, signal: AbortSignal): Promise<Delivered> {
   if (item.kind === 'photo') return linePhoto(plan, count, item, index, signal);
   const open = await openVariant(item, signal);
   if (open) {
-    // LINE refuses a preview over 1 MB; the small size, where the site serves one, keeps well under it.
     const preview = picture(item, 'small');
     if (isLineSendableVideo(open.url, preview)) return { target: open.url, preview, kind: item.kind, bytes: 0 };
     return { target: picture(item, 'medium'), preview: '', kind: 'photo', bytes: 0, link: open.url };
@@ -88,10 +74,6 @@ export async function fetchLineItem(plan: FetchPlan, count: number, item: XMedia
   return { ...poster, ...(await keep(plan, file, source, (limit) => fetchVariantTo(best, file, limit, signal))) };
 }
 
-/**
- * What the words add: the addresses LINE does not show, and what was kept on the computer. Where a
- * file sits is told only to someone who may know (`showPath`).
- */
 export function lineNotes(items: readonly Delivered[], kept: readonly string[], about: { site: string; showPath: boolean; keptLimitBytes: number | null }): string {
   const strings = getLangCache();
   const links = items.flatMap((item) => (item.link ? [item.link] : []));

@@ -10,17 +10,12 @@ import { agentReadPathFor } from './agentSandbox';
 
 export const SHOWN_FILES_HEADING = 'FILES SHOWN WITH THIS ANSWER (on this computer; a tool that takes a file path can use them):';
 
-/** A turn as the agent replays it: its answer, then the files it showed under that heading. */
 export function withShownFiles(turn: ConversationTurn, paths: readonly string[]): ConversationTurn {
   if (paths.length === 0) return turn;
   const list = paths.map((file) => `- ${file}`).join('\n');
   return { ...turn, response: `${turn.response.trim()}\n\n${SHOWN_FILES_HEADING}\n${list}`.trim() };
 }
 
-/**
- * The turns with the pictures and files each one showed (a picture a provider drew, a saved
- * video), named by the paths the agent's tools read; a file outside them is left out.
- */
 export async function turnsWithShownFiles(turns: readonly ConversationTurn[]): Promise<ConversationTurn[]> {
   return Promise.all(turns.map(async (turn) => {
     const files = [...readTurnMedia(turn.meta), ...readTurnFiles(turn.meta)];
@@ -68,11 +63,6 @@ export function historyPromptCost(history: string, providerUrl: string): number 
   return history ? measureFor(providerUrl)(history) : 0;
 }
 
-/**
- * The temporary chat is read only when the caller says this run IS that chat (the desktop composer
- * with the mode on), never because the mode happens to be on: a bot message, a flow or a helper
- * running meanwhile would otherwise be handed the desktop user's private turns.
- */
 async function conversationDocFor(conversationPath: string | undefined, temporaryChat: boolean): Promise<ConversationDoc | null> {
   if (temporaryChat) return getTempChatConversation();
   if (!conversationPath) return null;
@@ -81,7 +71,6 @@ async function conversationDocFor(conversationPath: string | undefined, temporar
 
 export async function buildAgentHistory(args: {
   conversationPath?: string;
-  /** This run is the desktop's temporary chat; see `conversationDocFor`. */
   temporaryChat?: boolean;
   providerUrl: string;
   catalogLen: number;

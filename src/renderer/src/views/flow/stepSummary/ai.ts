@@ -15,17 +15,11 @@ function stripMarkdown(line: string): string {
   return line.replace(/^\s*(#{1,6}\s+|[-*+]\s+|>\s*|\d+[.)]\s+)/, '').replace(/[*_`~]+/g, '').trim();
 }
 
-/** A line that says nothing on its own: only references, punctuation, or an `ALL CAPS:` section head. */
 function isFiller(line: string): boolean {
   if (/^[A-Z][A-Z0-9 _/-]*:/.test(line)) return true;
   return line.replace(/\{\{[^{}]*\}\}/g, '').replace(/[\p{P}\p{S}\s]/gu, '') === '';
 }
 
-/**
- * The prompt's task in one line: its first line that says something, past a "You are…" role
- * sentence when more follows, without trailing references or a colon. Prompts open with the same
- * role line often enough that it cannot tell two AI steps apart.
- */
 export function taskSentence(prompt: string, max = 40): string {
   let fallback = '';
   for (const raw of lines(prompt)) {
@@ -56,14 +50,12 @@ const llm: Summarizer = (step, ctx) => {
   const summary = isNamed(step, ctx.t)
     ? ok(step.label.trim(), parts(task, source, model, exported))
     : ok(task, parts(source, model, exported));
-  // A BYOK key this computer no longer has: the picker shows nothing, the run fails.
   if (ctx.modelLabel && provider && isByokTargetUrl(provider) && !model) return flagged(summary, 'error', t(ctx, 'flow.summary.llm.keyMissing'));
   return summary;
 };
 
 const RESEARCH_DEPTHS = ['quick', 'standard', 'deep'] as const;
 
-/** A JSON array of URLs or a free-text list, as the steps that take several pages read it. */
 export function urlList(raw: string): string[] {
   if (raw.startsWith('[')) return (parseJsonStringArray(raw) ?? [raw]).map((url) => url.trim()).filter(Boolean);
   return splitUrlListText(raw);
@@ -110,19 +102,16 @@ const translate: Summarizer = (step, ctx) => {
 
 const LEADING_COMMENT = /^\s*\/\/\s*(.+)$/;
 
-/** A program's own name for itself: its first line when that is a `//` comment. */
 export function codeComment(code: string): string | null {
   const first = lines(code)[0];
   const comment = first ? LEADING_COMMENT.exec(first)?.[1]?.trim() : undefined;
   return comment ? cut(comment, 48) : null;
 }
 
-/** "8 行程式碼": what a program is, without a character of it (code holds passwords). */
 export function codeSize(ctx: StepSummaryContext, code: string): string {
   return t(ctx, 'flow.summary.code.lines', { count: lines(code).length });
 }
 
-/** Outputs the code reads: bare names of in-scope outputs, `vars["…"]`, and `{{…}}`. */
 function codeSources(ctx: StepSummaryContext, code: string): string | undefined {
   const scope = scopeAt(ctx.steps, ctx.index);
   const keys = new Set<string>();
@@ -138,7 +127,6 @@ const js: Summarizer = (step, ctx) => {
   const what = codeComment(code) ?? codeSize(ctx, code);
   const source = codeSources(ctx, code);
   const summary = isNamed(step, ctx.t) ? ok(step.label.trim(), parts(what, source)) : ok(what, parts(source, outputPart(ctx, step)));
-  // Outside text pasted straight into code breaks on a quote, or runs as code.
   const pasted = /\{\{\s*([^{}]+?)\s*\}\}/.exec(code)?.[0];
   return pasted ? flagged(summary, 'warning', t(ctx, 'flow.summary.js.refInCode', { ref: pasted })) : summary;
 };

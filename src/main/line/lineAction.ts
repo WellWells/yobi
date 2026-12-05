@@ -1,16 +1,10 @@
-/**
- * Reacting to a stored message and taking back one of your own (line_react, line_unsend). LINE's
- * reply decides the outcome; the local database only confirms it afterwards. After the POST this
- * only returns SEND_FAILED or SEND_UNCERTAIN, as a send does. How old a message may be to unsend is
- * LINE's rule: it is asked, and its answer reported.
- */
 import { join } from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { writeFileAtomic } from '../atomicWrite';
 import { isLineError, LineError, type LineErrorCode } from './errors';
 import { newClientMessageID } from './lineClientId';
 import { REACTION_NAMES } from './lineMessageParts';
-import { freshReader, underClaimLock, VERIFY_STEP_MS, VERIFY_WAIT_MS, type SendDeps } from './lineSend';
+import { freshReader, isNativeSource, sourceOf, underClaimLock, VERIFY_STEP_MS, VERIFY_WAIT_MS, type SendDeps } from './lineSend';
 import { appendSendLog, RESULT_PENDING, type SendLogEntry } from './lineSendLog';
 import { targetMessage, type ReplyTarget } from './lineSendReply';
 import { resolveSendTarget } from './lineSendText';
@@ -18,15 +12,13 @@ import type { NativeActionName, NativeActionRequest, NativeActionResult } from '
 import { adaptMessage } from './nativeMessageAdapt';
 import type { LineReader } from './reader';
 
-/** Holds the last request number; LINE matches a request and its retries by it. */
 const REQ_SEQ_FILE = 'req-seq.txt';
 const MAX_REQ_SEQ = 2_000_000_000;
 
-export interface ActionDeps extends Pick<SendDeps, 'tokens' | 'now' | 'storeDir' | 'clientEnv' | 'verifyReader'> {
+export interface ActionDeps extends Pick<SendDeps, 'tokens' | 'now' | 'storeDir' | 'clientEnv' | 'verifyReader' | 'coreSource'> {
   nativeAction?: (req: NativeActionRequest) => Promise<NativeActionResult>;
 }
 
-/** What line_react and line_unsend do, or did, to a stored message. */
 export interface ActionPlan {
   action: NativeActionName;
   to: string;
@@ -54,7 +46,6 @@ export interface UnsendOptions {
   dryRun: boolean;
 }
 
-/** The next request number, under the same lock as a send, so concurrent actions never share one. */
 export async function nextReqSeq(storeDir: string, nowMs: number): Promise<number> {
   return underClaimLock(async () => {
     const file = join(storeDir, REQ_SEQ_FILE);
@@ -62,7 +53,6 @@ export async function nextReqSeq(storeDir: string, nowMs: number): Promise<numbe
     try {
       last = Number.parseInt((await readFile(file, 'utf-8')).trim(), 10) || 0;
     } catch {
-      // No number yet: the clock starts it.
     }
     if (last >= MAX_REQ_SEQ) last = 0;
     const seq = Math.max(nowMs % 1_000_000_000, last + 1, 1);
@@ -89,7 +79,6 @@ async function pollFresh(deps: ActionDeps, done: (reader: LineReader) => boolean
     try {
       if (reader && done(reader)) return true;
     } catch {
-      // A failed read only costs the confirmation, never the action.
     }
     if (Date.now() + VERIFY_STEP_MS > deadline) return false;
     await new Promise((resolve) => setTimeout(resolve, VERIFY_STEP_MS));
@@ -100,11 +89,11 @@ async function logAction(deps: ActionDeps, entry: SendLogEntry): Promise<void> {
   await appendSendLog(deps.storeDir, entry, deps.now());
 }
 
-// Posts one call and confirms it in the local database.
 async function runAction(plan: ActionPlan, reaction: number, deps: ActionDeps, done: (reader: LineReader) => boolean): Promise<void> {
   if (!deps.nativeAction) throw new LineError('NATIVE_CORE_UNAVAILABLE', 'LINE native send core is not wired in');
-  const tokens = await deps.tokens();
-  if (tokens.length === 0) throw new LineError('TOKEN_NOT_FOUND', 'no access token candidates');
+  const source = sourceOf(deps);
+  const tokens = isNativeSource(source) ? [] : await deps.tokens();
+  if (!isNativeSource(source) && tokens.length === 0) throw new LineError('TOKEN_NOT_FOUND', 'no access token candidates');
   let seq: number;
   try {
     seq = await nextReqSeq(deps.storeDir, deps.now());
@@ -112,7 +101,6 @@ async function runAction(plan: ActionPlan, reaction: number, deps: ActionDeps, d
     throw new LineError('SEND_FAILED', `not sent: could not take a request number: ${err instanceof Error ? err.message : String(err)}`);
   }
   const clientId = newClientMessageID();
-  // An action can be repeated safely, so the duplicate guard stays out of it.
   const entry: SendLogEntry = { to: plan.to, action: plan.action, message_id: plan.message_id, sha256: '', length: 0, result: '', client_message_id: clientId };
   try {
     await logAction(deps, { ...entry, result: RESULT_PENDING, time: '' });
@@ -123,11 +111,10 @@ async function runAction(plan: ActionPlan, reaction: number, deps: ActionDeps, d
   try {
     const res = await deps.nativeAction({
       action: plan.action, chatId: plan.to, messageId: plan.message_id, ...(reaction ? { reaction } : {}),
-      seq, clientId, clientEnv: deps.clientEnv(), tokens,
+      seq, clientId, clientEnv: deps.clientEnv(), tokens, ...source,
     });
     if (res.outcome !== 'ok') error = new LineError((res.code || 'SEND_UNCERTAIN') as LineErrorCode, adaptMessage(res.reason || res.outcome));
   } catch (err) {
-    // The loader failed: a missing core or platform means nothing was posted; anything else may have been.
     error = isLineError(err) && (err.code === 'NATIVE_CORE_UNAVAILABLE' || err.code === 'UNSUPPORTED_PLATFORM')
       ? err
       : new LineError('SEND_UNCERTAIN', adaptMessage(`the outcome is unknown (${err instanceof Error ? err.message : String(err)}); check with line_get_history with chat_id ${plan.to}`));
@@ -135,7 +122,6 @@ async function runAction(plan: ActionPlan, reaction: number, deps: ActionDeps, d
   try {
     await logAction(deps, { ...entry, result: error?.code ?? 'OK', time: '' });
   } catch {
-    // The action is done either way; the log only guards a later repeat.
   }
   if (error) throw error;
   plan.sent = true;
@@ -147,7 +133,6 @@ function ownIds(reader: LineReader, from: string): Set<string> {
   return new Set([from, ...reader.ownIds()]);
 }
 
-/** Adds a reaction to a stored message, or removes yours. */
 export async function reactToMessage(reader: LineReader, opt: ReactOptions, deps: ActionDeps): Promise<ActionPlan> {
   const name = opt.reaction ?? '';
   const known = Object.entries(REACTION_NAMES);
@@ -163,7 +148,6 @@ export async function reactToMessage(reader: LineReader, opt: ReactOptions, deps
   return plan;
 }
 
-/** Takes back one of your own messages. */
 export async function unsendMessage(reader: LineReader, opt: UnsendOptions, deps: ActionDeps): Promise<ActionPlan> {
   const { plan, senderId } = planAction(reader, freshReader(deps) ?? reader, 'unsend', 'line_unsend', 'unsent', opt);
   if (!ownIds(reader, reader.myMid()).has(senderId)) {

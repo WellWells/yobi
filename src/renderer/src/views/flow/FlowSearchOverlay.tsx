@@ -4,9 +4,13 @@ import { useShallow } from 'zustand/react/shallow';
 import type { FlowDefinition } from '../../../../shared/types';
 import { SearchPalette } from '../../components/SearchPalette';
 import { useFlowStore } from '../../store/useFlowStore';
+import { useFlowOutlineStore } from '../../store/useFlowOutlineStore';
 import { useI18nStore } from '../../store/i18nStore';
 import { useFlowFolderStore } from '../../store/flowFolderStore';
 import { folderOfFlow } from './flowSidebarRows';
+import { searchFlows } from './flowSearch';
+import { FlowHitLine, hitHasLine } from './FlowHitLine';
+import { useFlowSearchIndex } from './useFlowSearchIndex';
 
 function flowKey(flow: FlowDefinition): string {
   return flow.id;
@@ -22,27 +26,24 @@ export const FlowSearchOverlay: React.FC<FlowSearchOverlayProps> = ({ opened, on
   const { flows, selectFlow } = useFlowStore(
     useShallow((s) => ({ flows: s.flows, selectFlow: s.selectFlow })),
   );
+  const requestFind = useFlowOutlineStore((s) => s.requestFind);
   const folders = useFlowFolderStore((s) => s.folders);
   const [query, setQuery] = useState('');
-
-  const visibleFlows = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return flows;
-    return flows.filter((flow) =>
-      flow.name.toLowerCase().includes(q)
-      || (flow.description ?? '').toLowerCase().includes(q)
-      || [flow.trigger, ...(flow.extraTriggers ?? [])].some((tr) => (tr?.type ?? '').toLowerCase().includes(q))
-      || flow.steps.some((step) => (step.type ?? '').toLowerCase().includes(q) || (step.label ?? '').toLowerCase().includes(q)));
-  }, [flows, query]);
+  const index = useFlowSearchIndex(flows, opened);
+  const searching = query.trim() !== '';
+  const hits = useMemo(() => (searching ? searchFlows(flows, index, query) : null), [searching, flows, index, query]);
+  const visibleFlows = useMemo(() => (hits ? flows.filter((flow) => hits.has(flow.id)) : flows), [flows, hits]);
 
   const openFlow = useCallback((flow: FlowDefinition) => {
     onClose();
     selectFlow(flow.id);
-  }, [onClose, selectFlow]);
+    const hit = hits?.get(flow.id);
+    if (hit) requestFind({ flowId: flow.id, target: hit.place.target, query: query.trim(), stops: hit.stops });
+  }, [onClose, selectFlow, hits, requestFind, query]);
 
-  // Stable between renders, so the palette's memoised rows re-render only when their highlight changes.
   const renderRow = useCallback((flow: FlowDefinition) => {
     const folder = folderOfFlow(folders, flow.id);
+    const hit = hits?.get(flow.id);
     return (
     <Stack gap={2}>
       <Text fz="var(--font-size-sm)" fw={500} lineClamp={1} c="var(--mantine-color-text)">
@@ -56,12 +57,13 @@ export const FlowSearchOverlay: React.FC<FlowSearchOverlayProps> = ({ opened, on
         <Text fz="var(--font-size-xs)" c="dimmed">
           {flow.steps.length} {t('flow.steps').toLowerCase()}
         </Text>
-        {/* The folder it is in, as the chat search marks a conversation's. */}
+        {}
         {folder && <Text component="span" fz="var(--font-size-xs)" c="dimmed" truncate>{`· ${folder}`}</Text>}
       </Group>
+      {hit && hitHasLine(hit) && <FlowHitLine flow={flow} hit={hit} t={t} />}
     </Stack>
     );
-  }, [t, folders]);
+  }, [t, folders, hits]);
 
   return (
     <SearchPalette

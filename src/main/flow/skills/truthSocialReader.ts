@@ -9,13 +9,6 @@ import { isTruthSocialPost, truthSocialPost } from './truthSocialPosts';
 import type { XThread } from './xPosts';
 import type { XRead } from './xReader';
 
-/*
- * Reads a Truth Social post signed out, through the API the site's own pages call. It answers a
- * visitor's post request, but only through a browser's network stack: Cloudflare turns away Node's
- * own `fetch` (403) and lets Chromium's through, so this is Electron's `net`. Replies are shown to
- * an account only (the API answers a visitor 401), so a visitor's read has none.
- */
-
 const API = 'https://truthsocial.com/api/v1/statuses/';
 const stayOnTruthSocial = stayOnHosts('Truth Social', isTruthSocialHost);
 
@@ -27,10 +20,6 @@ function parseJson(text: string): unknown {
   }
 }
 
-/**
- * The post, with no replies; `value` null when there is none (404 for one the site says does not
- * exist or was removed). `signal` (a flow's Stop) aborts the request in flight.
- */
 export async function readTruthSocialThread(url: string, { signal }: { signal?: AbortSignal }): Promise<XRead<XThread>> {
   const link = parseTruthSocialUrl(url);
   if (!link) return { status: 400, value: null };

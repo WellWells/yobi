@@ -3,25 +3,11 @@ import {
 } from './chatgptSendScript';
 import { INJECTED_READ_IMAGES_JS, MAX_GENERATED_IMAGE_BYTES, MAX_GENERATED_IMAGES, readImagesCall } from './generatedImages';
 
-/** A drawn picture can still be loading after the turn says it is done. */
 const IMAGE_LOAD_MS = 60_000;
-/** One request of a site-made file's download (its link, then its bytes). */
 const SANDBOX_FETCH_MS = 30_000;
 
-/**
- * A picture ChatGPT's code runner made, as the answer links it: `[Download GIF](sandbox:/mnt/data/x.gif)`
- * (nothing shows it in the page). Group 1 is the sandbox path. Only picture files: a document it
- * made is not a picture to show.
- */
 export const CHATGPT_SANDBOX_PICTURE_RE = /sandbox:(\/mnt\/data\/[^\s"'`<>()[\]]+?\.(?:gif|png|jpe?g|webp))(?![\w.-])/gi;
 
-/**
- * Waits for ChatGPT's answer and reads it back. Runs in the page via `executeJavaScript`, so
- * it needs `sleep`, `waitFor` and `interceptCopy` already in scope.
- *
- * Done means the turn's own copy control is up, or the text is stable while nothing is
- * generating. A new answer is detected by the last turn's identity, not by the turn count alone.
- */
 export const CHATGPT_READ_JS = `async function chatgptWaitAndRead(submitted, opts) {
   opts = opts || {};
   submitted = submitted || {};
@@ -59,7 +45,6 @@ export const CHATGPT_READ_JS = `async function chatgptWaitAndRead(submitted, opt
       reader.readAsDataURL(blob);
     });
   }
-  // Every id the turn's messages carry: the file belongs to one of them.
   function turnMessageIds(turn) {
     var ids = [];
     var own = chatgptMessageId(turn);
@@ -71,7 +56,6 @@ export const CHATGPT_READ_JS = `async function chatgptWaitAndRead(submitted, opt
     for (var i = 0; i < listed.length; i++) if (listed[i] && ids.indexOf(listed[i]) < 0) ids.push(listed[i]);
     return ids;
   }
-  // Each sandbox picture the markdown links: { path, label } (label: the link's own words, '' bare).
   function sandboxLinks(markdown, maxCount) {
     var re = new RegExp(${JSON.stringify(CHATGPT_SANDBOX_PICTURE_RE.source)}, 'gi');
     var found = [];
@@ -86,8 +70,6 @@ export const CHATGPT_READ_JS = `async function chatgptWaitAndRead(submitted, opt
     }
     return found;
   }
-  // The turn's own markdown from the conversation: the current page renders a link
-  // as a span with no address, and its copy button drops the address too.
   async function turnMarkdown(conversation, ids, token) {
     try {
       var res = await fetchWithin('/backend-api/conversation/' + conversation, { headers: { authorization: 'Bearer ' + token } });
@@ -105,16 +87,10 @@ export const CHATGPT_READ_JS = `async function chatgptWaitAndRead(submitted, opt
       return '';
     }
   }
-  /*
-   * The pictures the answer links as sandbox files, read the way the page's own download link
-   * does: the conversation's interpreter download (with the session's bearer) hands a signed URL,
-   * then the file. Each { data, width, height, sandbox }; none when a step fails. Never throws.
-   */
   async function readSandboxPictures(text, turn, maxCount, maxBytes) {
     var out = [];
     try {
       var links = sandboxLinks(text, maxCount);
-      // Without one in the words, only an answer that names a file at all is worth asking about.
       if (!links.length && !/\\.(?:gif|png|jpe?g|webp)(?!\\w)|GIF/i.test(text || '')) return out;
       var conversation = (location.pathname.split('/c/')[1] || '').split('/')[0];
       var ids = turnMessageIds(turn);
@@ -163,7 +139,6 @@ export const CHATGPT_READ_JS = `async function chatgptWaitAndRead(submitted, opt
   function exchangeOf(turn) {
     return (turn && (turn.closest('[data-turn-key]') || turn.closest('article'))) || turn;
   }
-  // The text message of a picture's exchange, or null when the pictures came without words.
   function textTurnOf(turn) {
     if (!isPictureTurn(turn)) return turn;
     var exchange = exchangeOf(turn);
@@ -174,7 +149,6 @@ export const CHATGPT_READ_JS = `async function chatgptWaitAndRead(submitted, opt
     var exchange = exchangeOf(turn);
     return exchange ? exchange.querySelectorAll(GALLERY_SEL + ' img') : [];
   }
-  // Drawn and final: ChatGPT shows blurred previews while it is still drawing.
   function picturesDone(turn) {
     var imgs = turnPictures(turn);
     if (!imgs.length || isGenerating()) return false;
@@ -195,8 +169,6 @@ export const CHATGPT_READ_JS = `async function chatgptWaitAndRead(submitted, opt
     return turns[turns.length - 1] || null;
   }
 
-  // A turn can also hold a localized "ChatGPT said:" heading, so the body is read from the
-  // message's own copy region, never from the whole turn.
   function getTurnText(turn) {
     turn = textTurnOf(turn);
     if (!turn) return '';
@@ -211,9 +183,6 @@ export const CHATGPT_READ_JS = `async function chatgptWaitAndRead(submitted, opt
     return (turn.innerText || '').trim();
   }
 
-  // Where the copy control has no marker, it is the first button after the answer inside the same
-  // exchange ([data-turn-key]), and only if that button carries no ARIA menu/pressed state. Not
-  // offered while the exchange is still answering: a copy taken then is a partial answer.
   function redesignedCopyButton(turn) {
     var exchange = turn.closest('[data-turn-key]');
     if (!exchange || exchange.querySelector('[data-talvt-turn-state="in_progress"]')) return null;
@@ -222,7 +191,6 @@ export const CHATGPT_READ_JS = `async function chatgptWaitAndRead(submitted, opt
       var b = btns[i];
       if (turn.contains(b)) continue;
       if (!(turn.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
-      // A drawn picture's own buttons open or edit it; none of them copies the answer.
       if (b.closest(GALLERY_SEL)) continue;
       if (b.hasAttribute('aria-haspopup') || b.hasAttribute('aria-pressed')) return null;
       return b;
@@ -257,11 +225,6 @@ export const CHATGPT_READ_JS = `async function chatgptWaitAndRead(submitted, opt
     return chatgptMessageId(turn);
   }
 
-  /*
-   * Node identity is the signal; the message id is used when the page carries one, because a
-   * re-render can hand back an equivalent node for the same message. A drop with no new answer
-   * leaves the newest turn exactly as it was, so this stays false and the read keeps waiting.
-   */
   function hasNewResponse() {
     var turns = getAssistantTurns();
     if (turns.length > baseline) return true;
@@ -272,7 +235,6 @@ export const CHATGPT_READ_JS = `async function chatgptWaitAndRead(submitted, opt
     return latest !== seenTurn;
   }
 
-  // The copy control inside THIS turn only: one found elsewhere would copy the previous answer.
   function ownCopyButton(turn) {
     turn = textTurnOf(turn);
     if (!turn) return null;
@@ -282,8 +244,6 @@ export const CHATGPT_READ_JS = `async function chatgptWaitAndRead(submitted, opt
     return btns.length ? btns[btns.length - 1] : null;
   }
 
-  // A finished turn (own copy control up, nothing generating) that stays empty for
-  // EMPTY_SETTLE_MS is read through its copy control instead of waiting out the timeout.
   var emptySince = null;
   function finishedEmpty() {
     var turn = getLatestAssistantTurn();
@@ -294,12 +254,8 @@ export const CHATGPT_READ_JS = `async function chatgptWaitAndRead(submitted, opt
   }
 
   await waitFor(hasNewResponse, 'new ChatGPT response', TIMEOUT, WAIT_MS);
-  // ChatGPT names a new chat only after answering, so the title now is its placeholder, in
-  // whatever language the page uses.
   var pendingTitle = (document.title || '').trim();
 
-  // Thinking (a code run, a GIF built frame by frame, minutes before the first word) shows no
-  // text for long: the limit counts from the last sign of work, up to four times it.
   var textWaitStart = Date.now();
   var lastWorkAt = Date.now();
   while (true) {
@@ -316,17 +272,13 @@ export const CHATGPT_READ_JS = `async function chatgptWaitAndRead(submitted, opt
   var stableCount = 0;
   var lastChangeAt = null;
   var copyBtn = null;
-  // Stopped waiting while the page still generates (a stall, the timeout): what was read is part
-  // of an answer, and the caller is told so.
   var cut = false;
   while (true) {
     var turn = getLatestAssistantTurn();
     var text = getTurnText(turn);
     copyBtn = findCopyButtonForTurn(turn);
     if (copyBtn && text) break;
-    // Same escape as the wait above: without it this loop spins out the timeout instead.
     if (!text && finishedEmpty()) { copyBtn = ownCopyButton(turn); break; }
-    // Pictures with no words: nothing to copy.
     if (!text && picturesDone(turn)) break;
     if (text !== stableText) {
       stableText = text;
@@ -352,7 +304,6 @@ export const CHATGPT_READ_JS = `async function chatgptWaitAndRead(submitted, opt
   var answerText = getTurnText(latestTurn);
   var copiedText = copyBtn && textTurnOf(latestTurn) ? ((await interceptCopy(copyBtn)) || '').trim() : '';
 
-  // Words may finish before the pictures do; read those once they are final.
   var images = [];
   if (turnPictures(latestTurn).length) {
     var loadDeadline = Date.now() + IMAGE_LOAD_MS;
@@ -361,7 +312,6 @@ export const CHATGPT_READ_JS = `async function chatgptWaitAndRead(submitted, opt
   }
 
   var finalAnswer = copiedText || answerText;
-  // Pictures its code runner made are links in the words, not images on the page.
   var sandboxPictures = images.length < ${MAX_GENERATED_IMAGES}
     ? await readSandboxPictures(finalAnswer, latestTurn, ${MAX_GENERATED_IMAGES} - images.length, ${MAX_GENERATED_IMAGE_BYTES})
     : [];
@@ -371,15 +321,8 @@ export const CHATGPT_READ_JS = `async function chatgptWaitAndRead(submitted, opt
 }`;
 
 const CHATGPT_TITLE_SUFFIX_RE = /\s*[-–—]\s*ChatGPT\s*$/i;
-/** The brand, not UI words: the placeholder of an unnamed chat comes from the page itself. */
 const CHATGPT_SITE_TITLES = new Set(['chatgpt', 'chatgpt.com']);
 
-/**
- * Trims the site name off a ChatGPT conversation title. `placeholders` are titles the page showed
- * for this chat before it was named (before the send, and when the answer appeared), in whatever
- * language the page uses; a title equal to one of them is not the chat's name. Kept outside the
- * injected script: a regex literal inside a template string loses its escapes.
- */
 export function cleanChatgptTitle(rawTitle: string, placeholders: readonly string[] = []): string {
   const clean = (value: string): string => (value || '').trim().replace(CHATGPT_TITLE_SUFFIX_RE, '').trim();
   const title = clean(rawTitle);

@@ -13,17 +13,9 @@ import { readSnapchatPage, snapchatPost } from './snapchatPosts';
 import type { XPost, XThread } from './xPosts';
 import type { XRead } from './xReader';
 
-/*
- * Reads a Spotlight video signed out: one request for its page, and for an analysis the few the page
- * itself makes for its comments. A Spotlight that does not exist also answers 200, as a page about
- * other people's videos; only what the page says about this id tells the two apart.
- */
-
 const stayOnSnapchat = stayOnHosts('Snapchat', isSnapchatHost);
 
-/** Pages of some 25 comments. */
 const COMMENT_PAGES = 3;
-/** The most-liked comments whose first replies (10 at most) are read too. */
 const REPLY_THREADS = 3;
 const REQUEST_PAUSE_MS = 300;
 
@@ -38,7 +30,6 @@ async function commentPage(url: string, postLink: string, signal: AbortSignal | 
   return page;
 }
 
-/** Whether all was read; what came before a failure is kept. A Stop ends the read, anything else only the list. */
 async function upToFailure(what: string, signal: AbortSignal | undefined, read: () => Promise<void>): Promise<boolean> {
   try {
     await read();
@@ -50,7 +41,6 @@ async function upToFailure(what: string, signal: AbortSignal | undefined, read: 
   }
 }
 
-/** The first comments in the site's order, each of the most-liked followed by its first replies. */
 async function readComments(id: string, postLink: string, signal: AbortSignal | undefined): Promise<XPost[]> {
   const comments: SnapchatComment[] = [];
   const answered = await upToFailure('Comments', signal, async () => {
@@ -64,7 +54,6 @@ async function readComments(id: string, postLink: string, signal: AbortSignal | 
       if (!cursor) return;
     }
   });
-  // A site that just refused one is not asked again.
   if (!answered) return comments.map(({ post }) => post);
   const replies = new Map<string, XPost[]>();
   const threads = comments.filter((comment) => comment.replies > 0)
@@ -80,10 +69,6 @@ async function readComments(id: string, postLink: string, signal: AbortSignal | 
   return comments.flatMap(({ post }) => [post, ...(replies.get(post.id) ?? [])]);
 }
 
-/**
- * The Spotlight and, when `comments`, its first comments; `value` null when there is none (404 for
- * one that does not exist). `signal` (a flow's Stop) aborts the request in flight and ends the read.
- */
 export async function readSnapchatThread(link: PostLink, { comments, signal }: SiteReadOptions): Promise<XRead<XThread>> {
   const spotlight = parseSnapchatUrl(link.url);
   if (!spotlight) return { status: 400, value: null };

@@ -3,7 +3,6 @@ import { textOf } from '../pageExtract';
 import type { PageSiteReader } from './index';
 import { readerPage } from './readerPage';
 
-/** A topic on Mobile01. The opening post is its own kind of article; a later page has none. */
 export const mobile01Reader: PageSiteReader = {
   matches: (url) => /^(?:www|m)\.mobile01\.com$/.test(url.hostname) && url.pathname === '/topicdetail.php',
   read(html, url) {

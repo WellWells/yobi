@@ -38,7 +38,6 @@ async function withMusicWindow<T>(signal: AbortSignal, read: (contents: WebConte
   const close = (): void => { if (!win.isDestroyed()) win.destroy(); };
   signal.addEventListener('abort', close, { once: true });
   try {
-    // Install before the first page script, including on subsequent full navigations.
     await win.loadURL('about:blank');
     contents.debugger.attach();
     await contents.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: PAUSE_MEDIA });
@@ -56,7 +55,6 @@ async function searchRows(contents: WebContents, current: () => boolean, search:
   void contents.loadURL(`${YOUTUBE_MUSIC_ORIGIN}/search?q=${encodeURIComponent(search)}`).catch(() => {});
   let rows: MusicResult[] = [];
   const done = resultsSettled(wanted);
-  // The last list read stands when the step runs out: the rows drawn by then are all there is.
   await waitFor<MusicResult[]>(contents, READ_RESULTS, (read) => {
     rows = read;
     return done(read);
@@ -64,7 +62,6 @@ async function searchRows(contents: WebContents, current: () => boolean, search:
   return rows;
 }
 
-/** Look up the credited recording on a ranked music service before choosing among namesakes in LRCLIB. */
 export function findMusicRecording(query: LyricsQuery, signal: AbortSignal, fold: (value: string) => string) {
   const stop = AbortSignal.any([signal, AbortSignal.timeout(25_000)]);
   return raceAbort(youtubeLane.runExclusive(() => withMusicWindow(stop, async (contents, current) => {
@@ -77,7 +74,6 @@ export function findMusicRecording(query: LyricsQuery, signal: AbortSignal, fold
   })), stop);
 }
 
-/** Why the Music page gave no words: one log line, since every way out returns the same null. */
 function gaveUp(why: string): null {
   sendLog(`[lyrics] YouTube Music read nothing: ${why}`);
   return null;
@@ -118,7 +114,6 @@ async function readMusicPage(query: LyricsQuery, id: string | null, signal: Abor
   });
 }
 
-/** Each read owns its muted window; the visible lyrics viewer can keep showing a different song. */
 export function readMusicLyrics(query: LyricsQuery, id: string | null, signal: AbortSignal, fold: (value: string) => string): Promise<LyricsDocument | null> {
   const stop = AbortSignal.any([signal, AbortSignal.timeout(45_000)]);
   return raceAbort(youtubeLane.runExclusive(() => readMusicPage(query, id, stop, fold)), stop);

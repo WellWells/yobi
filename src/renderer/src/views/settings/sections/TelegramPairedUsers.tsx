@@ -17,7 +17,6 @@ interface Props {
 export const TelegramPairedUsers: React.FC<Props> = ({
   pairedUsers, contacts, access, onUnpair, t,
 }) => {
-  // Confirmed like LINE's: unpairing also drops every grant the account had.
   const [pending, setPending] = useState<TelegramPairedUser | null>(null);
   if (pairedUsers.length === 0) {
     return (

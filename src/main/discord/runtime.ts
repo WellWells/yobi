@@ -29,7 +29,6 @@ import {
   discordMessages,
 } from './format';
 
-/** View channels, send messages (and in threads), embed links, attach files, read history. */
 const INVITE_PERMISSIONS = String((1n << 10n) | (1n << 11n) | (1n << 14n) | (1n << 15n) | (1n << 16n) | (1n << 38n));
 const READY_TIMEOUT_MS = 20_000;
 
@@ -38,7 +37,6 @@ export function discordInviteUrl(applicationId: string): string {
 }
 
 export interface DiscordRuntimeDeps extends SocketBotRuntimeDeps<DiscordTextEvent> {
-  /** Replacements for the gateway socket and the REST client; the real ones when absent. */
   socketFactory?: GatewaySocketFactory;
   createRest?: (token: string) => DiscordRest;
 }
@@ -50,7 +48,6 @@ function truncateLabel(label: string): string {
   return chars.length <= DISCORD_LABEL_MAX ? chars.join('') : `${chars.slice(0, DISCORD_LABEL_MAX - 1).join('')}…`;
 }
 
-/** Buttons in rows: a `rowStart` begins a new row, a full row wraps; whatever does not fit five rows is left off. */
 export function discordButtonRows(buttons: ReadonlyArray<{ label: string; customId: string; rowStart?: boolean }>): DiscordActionRow[] {
   const rows: DiscordButton[][] = [];
   for (const button of buttons) {
@@ -61,11 +58,6 @@ export function discordButtonRows(buttons: ReadonlyArray<{ label: string; custom
   return rows.slice(0, DISCORD_ROWS).map((components) => ({ type: 1, components }));
 }
 
-/**
- * The Discord bot: the gateway for messages and button presses, the HTTP API for everything it
- * sends. A DM is filed under the person's id and answered in its DM channel; a server channel is a
- * group, answered there with the asking message quoted.
- */
 export class DiscordRuntime extends SocketBotRuntime<DiscordTextEvent> {
   private rest: DiscordRest | null = null;
   private gateway: DiscordGateway | null = null;
@@ -142,7 +134,6 @@ export class DiscordRuntime extends SocketBotRuntime<DiscordTextEvent> {
     const event = parseDiscordMessage(data, this.botId);
     if (!event) return;
     if (!event.text) {
-      // A file alone: the bot cannot read it, and says so only to a paired person in their DM.
       if (event.hasAttachments && event.chatKind === 'user' && this.deps.isPairedUser(event.userId)) {
         void this.post(event.channelId, { text: t(this.deps.getStrings(), 'bot.socket.attachmentsUnsupported'), ...(event.messageId ? { replyTo: event.messageId } : {}) });
       }
@@ -160,8 +151,6 @@ export class DiscordRuntime extends SocketBotRuntime<DiscordTextEvent> {
     const choice = parsed && !blocked && parsed.prefix === CHOICE_BUTTON_PREFIX && parsed.index !== undefined
       ? this.choiceOutcome(press, parsed.token, parsed.index)
       : null;
-    // Answered at once, or Discord shows the press as failed after three seconds. Someone else's
-    // question is said so only to the presser: in a channel anyone can press the asker's buttons.
     const response = choice?.outcome.kind === 'notYours'
       ? { type: 4 as const, data: { content: t(this.deps.getStrings(), 'bot.socket.questionGone'), flags: 64 as const } }
       : { type: 6 as const };
@@ -187,11 +176,6 @@ export class DiscordRuntime extends SocketBotRuntime<DiscordTextEvent> {
     return { event, outcome: this.buttons.pressChoice(token, index, botChatKey('discord', event.chatId, event.userId), pending) };
   }
 
-  /**
-   * A question's choice: the answer it stands for, typed by the person asked. Anyone else's press
-   * leaves the question and its buttons as they are (the presser was told when it was
-   * acknowledged); a stale one takes the buttons off.
-   */
   private async pressChoice(press: DiscordButtonPress, { event, outcome }: { event: DiscordTextEvent; outcome: ChoicePress }): Promise<void> {
     if (outcome.kind === 'notYours') return;
     const s = this.deps.getStrings();
@@ -213,7 +197,6 @@ export class DiscordRuntime extends SocketBotRuntime<DiscordTextEvent> {
     const replyTo = event.messageId ? { replyTo: event.messageId } : {};
     const question = result.ok ? result.question : undefined;
     if (result.ok && result.verbatim) {
-      // Never clipped: an approval the user cannot read whole is not sent at all.
       const text = unfoldExpandableQuotes(question?.text ?? result.text);
       if (text.length > DISCORD_MESSAGE_MAX) return false;
       await this.sendQuestion(event, text, question?.runId, question?.choices ?? [], replyTo);
@@ -245,7 +228,6 @@ export class DiscordRuntime extends SocketBotRuntime<DiscordTextEvent> {
     return true;
   }
 
-  /** One message with a button per choice; the choices carry no numbers, so a typed "1" picks none of them. */
   private async sendQuestion(event: DiscordTextEvent, text: string, runId: string | undefined, choices: readonly string[], replyTo: { replyTo?: string }): Promise<void> {
     const rest = this.rest;
     if (!rest) return;
@@ -262,7 +244,6 @@ export class DiscordRuntime extends SocketBotRuntime<DiscordTextEvent> {
     if (token) this.deps.onAgentAskShown?.(event.chatId, event.userId, { numbered: false });
   }
 
-  /** A server channel's name as people see it: `Server #channel`. */
   private async groupName(channelId: string): Promise<string | undefined> {
     const known = this.groupNames.get(channelId);
     if (known) return known;
@@ -278,16 +259,10 @@ export class DiscordRuntime extends SocketBotRuntime<DiscordTextEvent> {
   async sendToChat(chatId: string, message: SocketBotOutgoing): Promise<void> {
     const rest = this.rest;
     if (!rest) throw new Error('Discord bot is not running');
-    // A paired person's id is their DM; anything else is a channel the bot was given.
     const channelId = this.deps.isPairedUser(chatId) ? await rest.openDm(chatId) : chatId;
     await this.post(channelId, withPictureLinks(message), { markdown: true });
   }
 
-  /**
-   * Sends text (split to Discord's limit), then files and buttons with the last piece; the first
-   * piece quotes `replyTo`. `markdown` renders the model's Markdown; without it the text is the
-   * app's own line, sent as written.
-   */
   private async post(channelId: string, message: SocketBotOutgoing, options: { markdown?: boolean } = {}): Promise<void> {
     const rest = this.rest;
     if (!rest) {
@@ -317,7 +292,6 @@ export class DiscordRuntime extends SocketBotRuntime<DiscordTextEvent> {
     })));
   }
 
-  /** The files Discord can take (ten, each within the upload limit); the rest are logged and left out. */
   private readFiles(paths: readonly string[]): Promise<DiscordFile[]> {
     return readUploadFiles(paths, { max: DISCORD_FILES_MAX, maxBytes: DISCORD_FILE_MAX_BYTES }, this.deps.onLog, '[discord]');
   }

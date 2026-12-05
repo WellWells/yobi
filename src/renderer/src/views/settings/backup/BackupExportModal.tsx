@@ -8,6 +8,17 @@ import { BACKUP_CATEGORY_IDS } from '../../../../../shared/types';
 import type { BackupCategoryId, BackupCategoryInfo } from '../../../../../shared/types';
 import { Z_MODAL } from '../../../config/zLayers';
 import { backupCountLabel } from './backupLabels';
+import { fillTemplate } from '../../../../../shared/fillTemplate';
+
+const SHOWN_UNREADABLE = 3;
+
+function unreadableMessage(t: (key: string) => string, files: string[]): string {
+  const shown = files.slice(0, SHOWN_UNREADABLE).join(', ');
+  return fillTemplate(t('settings.backup.export.unreadable'), {
+    count: files.length,
+    files: files.length > SHOWN_UNREADABLE ? `${shown}, …` : shown,
+  });
+}
 
 interface Props {
   open: boolean;
@@ -50,6 +61,7 @@ export const BackupExportModal: React.FC<Props> = ({ open, t, onClose }) => {
       const ordered = BACKUP_CATEGORY_IDS.filter((id) => selected.has(id));
       const result = await backupApi.export(ordered);
       if (result.ok || result.canceled) onClose();
+      else if (result.unreadable?.length) setError(unreadableMessage(t, result.unreadable));
       else setError(t('settings.backup.export.failed'));
     } finally {
       setBusy(false);

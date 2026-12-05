@@ -3,6 +3,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import dayjs from 'dayjs';
 import { IPC } from '../../shared/types';
+import { isFailedTurn } from '../../shared/conversationDoc';
 import {
   TRANSLATE_TEXT_MAX_CHARS, parseConversationTranslateRequest, parseTranslateRequest, parseTurnTranslationRequest,
 } from '../../shared/translate';
@@ -23,17 +24,9 @@ import { getLangCache, t } from '../i18n';
 import { isAllowedFilePath } from './context';
 import { busyUntilSettled, markConversationBusy } from '../conversationBusy';
 
-/**
- * Translation's own slots, apart from the writing tools': translating never cancels a rewrite.
- * One answer at a time (a new one replaces the one before), and one whole conversation at a time.
- */
 let running: { id: string; controller: AbortController } | null = null;
 let conversationRun: { id: string; path: string; controller: AbortController } | null = null;
 
-/**
- * Stops a whole-conversation translation whose source is among `filePaths`, as it is deleted: the
- * copy would otherwise appear after the conversation it was made from is gone.
- */
 export function cancelConversationTranslationFor(filePaths: readonly string[]): void {
   if (!conversationRun) return;
   const source = path.resolve(conversationRun.path);
@@ -70,7 +63,6 @@ export async function handleTranslateRun(raw: unknown): Promise<TranslateResult>
     const io = oneShotIo(controller.signal, (phase) => {
       sendToRenderer(IPC.TRANSLATE_PROGRESS, { id: request.id, phase } satisfies TranslateProgress);
     });
-    // An answer's translation is written back into its conversation: not moved or deleted meanwhile.
     const result = await busyUntilSettled(request.filePath, 'translating', runTranslate(request, io));
     if (!result.ok && result.reason === 'failed') sendLog(`⚠️ [Translate] failed: ${result.error ?? ''}`);
     if (result.ok && result.unmatched) sendLog('⚠️ [Translate] code, formulas or links did not come back exactly once');
@@ -91,13 +83,12 @@ export async function handleTranslateConversation(raw: unknown): Promise<Convers
   if (conversationRun) return { ok: false, reason: 'busy' };
   const loaded = await loadConversation(request.filePath);
   if (!loaded) return { ok: false, reason: 'invalid' };
-  const turns = loaded.doc.turns.filter((turn) => turn.prompt.trim() || turn.response.trim());
+  const turns = loaded.doc.turns.filter((turn) => !isFailedTurn(turn) && (turn.prompt.trim() || turn.response.trim()));
   if (turns.length === 0) return { ok: false, reason: 'empty' };
   rememberQuickActionModel(request.providerUrl);
 
   const controller = new AbortController();
   conversationRun = { id: request.id, path: request.filePath, controller };
-  // The copy is named after the source and saved beside it, so the source stays where it is meanwhile.
   const releaseBusy = markConversationBusy(request.filePath, 'translating');
   sendLog(`🌐 [Translate] ${turns.length} turn(s) of ${path.basename(request.filePath)} into ${request.to}`);
   let done = 0;
@@ -113,7 +104,6 @@ export async function handleTranslateConversation(raw: unknown): Promise<Convers
       if (result.reason === 'failed') sendLog(`⚠️ [Translate] turn ${result.turn ?? '?'} failed: ${result.error ?? ''}`);
       return result;
     }
-    // Deleted while it was being translated: no copy of a conversation the user just removed.
     if (controller.signal.aborted || !await exists(request.filePath)) return { ok: false, reason: 'cancelled' };
     const name = languageDisplayName(request.to, config.locale);
     const sourceTitle = loaded.doc.title?.trim() || path.basename(request.filePath, path.extname(request.filePath));
@@ -130,7 +120,6 @@ export async function handleTranslateConversation(raw: unknown): Promise<Convers
       turns: result.turns,
     });
     const target = await getUniquePath(path.join(path.dirname(request.filePath), `${buildSafeFileNameFromTitle(title)}.md`), '');
-    // Written once, whole: a cancel or a failure above leaves no half-translated file.
     await writeFileAtomic(target, content);
     sendToRenderer(IPC.FILE_LIST, await listOutputFiles());
     sendLog(`🌐 [Translate] saved ${path.basename(target)}`);

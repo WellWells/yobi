@@ -1,5 +1,4 @@
 import { dialog } from 'electron';
-import * as path from 'node:path';
 import type {
   BrowserWindow,
   OpenDialogOptions,
@@ -9,7 +8,7 @@ import type {
 } from 'electron';
 import type { SettingsSnapshot } from '../../shared/types';
 import { config } from '../config';
-import { getOutputDir } from '../files';
+import { isInsideOutputDir } from '../outputPaths';
 import type { QueueManager } from '../queueManager';
 import type { TelegramRuntime } from '../telegram';
 import type { LineRuntime } from '../line';
@@ -20,7 +19,6 @@ export interface IpcContext {
   queue: QueueManager;
   telegramRuntime: TelegramRuntime;
   lineRuntime: LineRuntime;
-  /** Discord's and Slack's runtimes. */
   socketBots: SocketBotRuntimes;
   getMainWin: () => BrowserWindow | null;
   bindHotkey: () => boolean;
@@ -58,11 +56,8 @@ export function buildSettingsSnapshot(): SettingsSnapshot {
   };
 }
 
-export async function isAllowedFilePath(filePath: string): Promise<boolean> {
-  if (!filePath || typeof filePath !== 'string') return false;
-  const resolved = path.resolve(filePath);
-  const outputDir = await getOutputDir();
-  return resolved.startsWith(outputDir + path.sep) || resolved === outputDir;
+export function isAllowedFilePath(filePath: string): Promise<boolean> {
+  return isInsideOutputDir(filePath);
 }
 
 export function showSaveDialogForWin(

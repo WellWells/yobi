@@ -27,31 +27,21 @@ import { SyncStatusLabel } from './SyncStatusLabel';
 import { useNotionDoc } from './useNotionDoc';
 import { fillTemplate } from '../../../../shared/fillTemplate';
 
-/** The same reading column as a conversation's answers. */
 const MAX_WIDTH = 720;
 
 interface DocumentViewProps {
   path: string;
   content: string;
-  /** The document as one answer (`notionConversation`): what the editor and the rewrite tools work on. */
   conversation: ConversationDoc;
-  /** The chat's scroll area: the selection bar and Ctrl+F work on what this view puts in it. */
   contentAreaRef: React.RefObject<HTMLDivElement | null>;
   titleEdit: HeaderTitleEditProps;
   onOpenHistory: () => void;
-  /** Export ▸ in ⋮: the same dialogs as a conversation's, which show the page as it reads. */
   captureBusy: boolean;
   onOpenCaptureDialog: () => void;
   onOpenShareDialog: () => void;
   t: (key: string) => string;
 }
 
-/**
- * A Notion page kept in Yobi: read it, edit it with the answer tools or the writing assistant, and
- * see — before anything is sent — where it differs from Notion: the document marks each change in
- * its margin, with Notion's text a hover away, and the header's one button sends them. Takes the
- * conversation's place beside the sidebar; there is no composer.
- */
 export const DocumentView: React.FC<DocumentViewProps> = ({
   path, content, conversation, contentAreaRef, titleEdit, onOpenHistory, captureBusy, onOpenCaptureDialog, onOpenShareDialog, t,
 }) => {
@@ -67,16 +57,13 @@ export const DocumentView: React.FC<DocumentViewProps> = ({
   const [menuOpen, setMenuOpen] = useState(false);
   const [editActionsSlot, setEditActionsSlot] = useState<HTMLDivElement | null>(null);
   const line = useMemo(() => syncLine(sync.status, sync.busy), [sync.status, sync.busy]);
-  // The same reading zoom as a conversation (Ctrl+= / Ctrl+-).
   const zoomStyle = markdownZoom === 100 ? undefined : { zoom: markdownZoom / 100 };
 
-  // The conflict's own block (by place: the same text may sit elsewhere on the page too).
   const editConflict = useCallback((conflict: NotionConflictView): void => {
     const at = notionBlockRanges(body)[conflict.localAt]?.start;
     startEdit(path, 0, body, at);
   }, [body, path, startEdit]);
 
-  // Refreshing is the document's own row, first in the shared menu.
   const { pull } = sync;
   const pullAction = useMemo(() => ({
     label: t('notion.menu.pull'),
@@ -93,7 +80,6 @@ export const DocumentView: React.FC<DocumentViewProps> = ({
 
   const applyBlocked = editing ? t('notion.assistant.blocked.editing') : sync.busy ? t('notion.assistant.blocked.busy') : null;
 
-  // One button sends every change that can go; the document itself, marked, is what it sends.
   const toSend = sendCount(sync.status);
   const asking = useDocAssistantStore((s) => Boolean(s.threads[path]?.job));
   const syncBlocked = editing ? t('notion.sync.editingReason') : asking ? t('notion.sync.assistantReason') : null;
@@ -109,7 +95,7 @@ export const DocumentView: React.FC<DocumentViewProps> = ({
     <Stack component="main" data-region="main" gap={0} flex={1} miw={0} pos="relative" style={{ overflow: 'hidden' }}>
       <ChatHeaderRow atWindowEdge={!assistantOpen}>
         <HeaderTitleField {...titleEdit} t={t} icon={NotionIcon} extra={<SyncStatusLabel line={line} t={t} />} />
-        {/* The document's two actions sit in the header, where they are at hand wherever the page is scrolled to. */}
+        {}
         <Group gap={6} wrap="nowrap" ml="auto" style={{ flexShrink: 0 }}>
           {url && (
             <AppButton size="compact-sm" variant="subtle" leftSection={<ExternalLink size={13} />} onClick={() => { void clipboardApi.openExternalUrl(url); }}>
@@ -123,7 +109,6 @@ export const DocumentView: React.FC<DocumentViewProps> = ({
                 variant="light"
                 leftSection={<CloudUpload size={13} />}
                 loading={sync.busy}
-                // data-disabled keeps the tooltip saying why reachable; a disabled button gets no pointer events.
                 data-disabled={syncBlocked !== null || undefined}
                 aria-disabled={syncBlocked !== null || undefined}
                 onClick={() => { if (!syncBlocked && !sync.busy) pushAll(); }}
@@ -132,7 +117,7 @@ export const DocumentView: React.FC<DocumentViewProps> = ({
               </AppButton>
             </Tooltip>
           )}
-          {/* While editing, the editor puts its Cancel and Save here (AnswerEditor's actionsTarget). */}
+          {}
           <Box ref={setEditActionsSlot} display={editing ? 'flex' : 'none'} />
           {!editing && (
             <AppButton size="compact-sm" variant="default" leftSection={<Pencil size={13} />} onClick={() => startEdit(path, 0, body)}>
@@ -144,7 +129,7 @@ export const DocumentView: React.FC<DocumentViewProps> = ({
               {t('notion.assistant.open')}
             </AppButton>
           )}
-          {/* The conversation's own ⋮, minus "ask another model": a page has no question to re-ask. */}
+          {}
           <HeaderMoreMenu opened={menuOpen} onToggle={() => setMenuOpen((open) => !open)} onClose={() => setMenuOpen(false)} t={t}>
             <HeaderMenuDropdown
               t={t}
@@ -217,7 +202,7 @@ export const DocumentView: React.FC<DocumentViewProps> = ({
                 <MessageMarkdown notion>{body}</MessageMarkdown>
               </Box>
             )}
-            {/* Where a rewrite's result card goes when its block is no longer on the page. */}
+            {}
             {!editing && <Box data-rewrite-slot={0} />}
           </Box>
           {!editing && sync.status?.connected && !sync.status.unsynced && sync.status.pending.length > 0 && (

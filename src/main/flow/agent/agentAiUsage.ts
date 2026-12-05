@@ -11,11 +11,9 @@ export interface AiUsageContext {
   skills?: SkillRunState;
   signal?: AbortSignal;
   remainingMs?: () => number;
-  /** One query per run, also coalescing concurrent calls. A missing install may be checked again. */
   aiUsage?: Promise<AiUsageReport>;
 }
 
-/** Recognize whole status requests, never a command prefix or an arbitrary shell program. */
 export function isAiUsageStatusCommand(config: Record<string, string>): boolean {
   if (Object.keys(config).some((key) => !['command', 'shell', 'skill'].includes(key))) return false;
   if (config.skill && config.skill !== 'ai-usage') return false;

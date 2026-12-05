@@ -65,16 +65,11 @@ function classifyHeading(heading: string, headingAliases: HeadingAliases): Headi
   return null;
 }
 
-/** The line the page title is read from: the first `# ` heading outside a code fence, or -1. */
 function titleLineIndex(lines: string[]): number {
   const fenced = fencedLines(lines);
   return lines.findIndex((line, index) => !fenced[index] && /^#\s+/.test(line));
 }
 
-/**
- * The file as the reading column draws it under the page title: markers dropped, and the title's
- * own line taken out, or a note with no Prompt/Response sections shows its H1 twice.
- */
 export function markdownBodyWithoutTitle(raw: string): string {
   const lines = stripConversationMarkers(raw).split('\n');
   const index = titleLineIndex(lines);

@@ -11,8 +11,6 @@ const DROPZONE_SELECTORS = [
   'chat-window-content',
 ];
 const LOGIN_SELECTOR = 'a[gem-open-account-menu], sidenav-mavatar-footer .mavatar-image';
-/** Attachment chips pinned to the composer. Exported so the page-reuse gate can refuse a
- *  composer that is still holding the previous run's files. */
 export const GEMINI_CHIP_SELECTOR = 'uploader-file-preview-container uploader-file-preview';
 
 const CONSENT_DISMISS_SCRIPT = `(function () {

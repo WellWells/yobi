@@ -16,7 +16,6 @@ import type { EmailSettingsSnapshot, MailAccountView } from '../../../../../../s
 
 interface Props {
   t: (key: string) => string;
-  /** Called after the accounts change, so a caller showing them can refresh. */
   onSaved?: () => void;
 }
 
@@ -28,7 +27,6 @@ interface Servers {
 }
 
 interface FormState extends Servers {
-  /** '' while adding a new mailbox. */
   id: string;
   address: string;
   password: string;
@@ -44,7 +42,6 @@ function formFor(account: MailAccountView): FormState {
   };
 }
 
-/** The one place mailboxes are entered: the email step and the Mail connector both use them. */
 export const MailAccountSetup: React.FC<Props> = ({ t, onSaved }) => {
   const [snapshot, setSnapshot] = useState<EmailSettingsSnapshot>({ accounts: [], defaultId: '' });
   const [form, setForm] = useState<FormState | null>(null);
@@ -52,7 +49,6 @@ export const MailAccountSetup: React.FC<Props> = ({ t, onSaved }) => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [confirmRemove, setConfirmRemove] = useState<MailAccountView | null>(null);
-  /** Which Microsoft sign-in is open in the browser: a mailbox id, or 'new'. */
   const [msBusy, setMsBusy] = useState<string | null>(null);
   const [msError, setMsError] = useState('');
   const msAvailable = microsoftSignInAvailable();
@@ -78,7 +74,6 @@ export const MailAccountSetup: React.FC<Props> = ({ t, onSaved }) => {
 
   const provider = detectMailProvider(form?.address ?? '');
 
-  // Typing a known address fills its servers, until the user edits them under "Advanced".
   const changeAddress = (value: string): void => {
     setError('');
     const match = detectMailProvider(value);
@@ -105,8 +100,6 @@ export const MailAccountSetup: React.FC<Props> = ({ t, onSaved }) => {
     changed(await emailApi.getSettings());
   };
 
-  // Opens Microsoft's sign-in in the browser; `id` signs an existing Microsoft mailbox in again.
-  // An error is shown where the sign-in was started: in the open form, else under the list.
   const signInMicrosoft = async (id?: string): Promise<void> => {
     const fromForm = form !== null && !id;
     setMsBusy(id ?? 'new');
@@ -128,8 +121,6 @@ export const MailAccountSetup: React.FC<Props> = ({ t, onSaved }) => {
   const showServers = Boolean(form) && !microsoftOnly
     && (advanced || (provider.kind === 'unknown' && Boolean(form?.address.includes('@'))));
 
-  // While Microsoft's page is open in the browser the button waits; "Cancel" stops the wait (the
-  // user may have closed the tab, which Yobi cannot see).
   const microsoftButton = (busyKey: string, label: string, onClick: () => void) => (
     <Group gap={4} wrap="nowrap">
       <AppButton
@@ -315,7 +306,6 @@ export const MailAccountSetup: React.FC<Props> = ({ t, onSaved }) => {
                     </AppButton>
                   )}
                   {microsoft ? (
-                    // Nothing to edit on a Microsoft mailbox: its servers are fixed and its secret is the sign-in.
                     microsoftButton(account.id, t('settings.mail.microsoft.signInAgain'), () => { void signInMicrosoft(account.id); })
                   ) : (
                     <ActionIcon

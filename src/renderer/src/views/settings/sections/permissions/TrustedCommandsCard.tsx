@@ -16,11 +16,6 @@ interface Props {
   sectionGap: number;
 }
 
-/**
- * The programs and actions `/agent` runs without asking: its own block, shown empty too, so the
- * user can find where "Always allow" went. Added only from a command's confirmation (the desktop
- * dialog, or the owner's bot question); removed here one by one or all at once.
- */
 export const TrustedCommandsCard: React.FC<Props> = ({ t, shown, sectionGap }) => {
   const [list, setList] = useState<TrustedCommand[]>([]);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -64,7 +59,7 @@ export const TrustedCommandsCard: React.FC<Props> = ({ t, shown, sectionGap }) =
                         ? fillTemplate(t('settings.trustedCommands.options'), { options: entry.options.join(' ') })
                         : t('settings.trustedCommands.noOptions')}
                     </Text>
-                    {/* The full path: two programs can share a name, and this is the one that runs. */}
+                    {}
                     <Text span inherit display="block" style={{ wordBreak: 'break-all' }}>{entry.program}</Text>
                   </>
                 )}

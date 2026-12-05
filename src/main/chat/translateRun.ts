@@ -7,16 +7,11 @@ import {
 import { cleanOneShotReply, fitsProvider, restoreParagraphs, runOneShot, type OneShotIo } from './oneShot';
 import { buildTranslatePrompt } from './translatePrompt';
 
-/** The reply as text to unmask: one wrapping fence or pair of quotes off, paragraph marks back to blank lines. */
 function finishReply(raw: string, sent: string, browser: boolean): string {
   const cleaned = cleanOneShotReply(raw, sent);
   return (browser ? restoreParagraphs(cleaned) : cleaned).trim();
 }
 
-/**
- * One answer translated whole: masked, sent once, unmasked. Too long for the provider is refused,
- * never cut. A reply that lost a placeholder comes back as written, flagged `unmatched`.
- */
 export async function runTranslate(request: TranslateRequest, io: OneShotIo): Promise<TranslateResult> {
   const browser = !isByokTargetUrl(request.providerUrl);
   const masked = maskTranslation(request.text);
@@ -41,12 +36,10 @@ export type TurnPairResult =
     ok: true;
     prompt: string;
     response: string;
-    /** Parts left in the original language: the model lost a code block, formula or link there. */
     kept: number;
   }
   | { ok: false; reason: 'cancelled' | 'tooLong' | 'empty' | 'failed'; error?: string };
 
-/** One part on its own; an unmatched reply keeps the original rather than a patched-together one. */
 async function translatePart(
   text: string,
   to: TranslateLanguage,
@@ -62,10 +55,6 @@ async function translatePart(
   return result.unmatched ? { ok: true, text, kept: 1 } : { ok: true, text: result.text, kept: 0 };
 }
 
-/**
- * A question and its answer in one request, divided by a placeholder line. When the two do not
- * fit together, or the reply loses the divider, each goes on its own.
- */
 export async function translateTurnPair(
   prompt: string,
   response: string,

@@ -1,21 +1,8 @@
-/**
- * A picture converted, cropped or resized, for `export_file` (a WebP from a phone as a JPEG, the
- * one item the model found cut out of a photo). Electron's `nativeImage` reads PNG and JPEG only
- * (measured on Electron 44: WebP, GIF, BMP and AVIF come back empty), so the work is
- * done by Chromium in a hidden page: `createImageBitmap` reads PNG, JPEG, WebP, GIF (first frame),
- * BMP, AVIF and ICO, an `<img>` reads SVG, and `OffscreenCanvas` writes PNG, JPEG and WebP. TIFF
- * and HEIC are not read; they are refused in words the model passes on.
- *
- * The page loads nothing: every request but data: and blob: is cancelled, popups are denied,
- * navigation is stopped, downloads are refused. It is never shown: decoding and encoding need no
- * painting (the same measurement), so it is not mapped either.
- */
 import { BrowserWindow, session } from 'electron';
 import { SILENT_WEB_PREFERENCES, muteWindow } from '../silentWindow';
 
 export type PictureFormat = 'png' | 'jpeg' | 'webp';
 
-/** A rectangle in thousandths of the picture's width and height (0 = left/top edge, 1000 = right/bottom). */
 export interface CropBox {
   left: number;
   top: number;
@@ -26,11 +13,9 @@ export interface CropBox {
 export interface PictureOptions {
   format: PictureFormat;
   crop?: CropBox;
-  /** The width to scale to, in pixels; the height keeps the proportions. */
   width?: number;
 }
 
-/** A picture that could not be made; the message is written for the model. */
 export class PictureError extends Error {
   constructor(message: string) {
     super(message);
@@ -38,9 +23,7 @@ export class PictureError extends Error {
   }
 }
 
-/** Past this a "picture" is not one a chat sends; it is refused before the page decodes it. */
 export const PICTURE_MAX_BYTES = 40 * 1024 * 1024;
-/** Chromium's canvas limit per side. */
 export const PICTURE_MAX_SIDE = 16_384;
 const PICTURE_MAX_PIXELS = 120_000_000;
 const CROP_SCALE = 1_000;
@@ -72,10 +55,6 @@ function cropNumbers(text: string): number[] | null {
   return parts.map(Number);
 }
 
-/**
- * "left,top,right,bottom" in thousandths (also `[l,t,r,b]` or `{"left":…}`); all four at most 1 =
- * fractions. A string is the reason it cannot be used, for the model.
- */
 export function readCropBox(text: string): CropBox | string {
   const numbers = cropNumbers(text);
   if (!numbers || numbers.length !== 4 || numbers.some((n) => !Number.isFinite(n))) {
@@ -96,7 +75,6 @@ export interface PixelRect {
   height: number;
 }
 
-/** The pixels a crop box covers in a `width`×`height` picture: edges rounded outward, at least 1 pixel. */
 export function cropRect(box: CropBox | undefined, width: number, height: number): PixelRect {
   if (!box) return { x: 0, y: 0, width, height };
   const x = Math.min(width - 1, Math.floor((box.left / CROP_SCALE) * width));
@@ -106,7 +84,6 @@ export function cropRect(box: CropBox | undefined, width: number, height: number
   return { x, y, width: right - x, height: bottom - y };
 }
 
-/** The size written: the crop's, or scaled to `width` keeping the proportions. */
 export function outputSize(rect: PixelRect, width?: number): { width: number; height: number } {
   if (!width || width === rect.width) return { width: rect.width, height: rect.height };
   return { width, height: Math.max(1, Math.round((rect.height * width) / rect.width)) };
@@ -121,10 +98,6 @@ function installGuard(): void {
 }
 let guardInstalled = false;
 
-/*
- * Browser-side scripts (run by executeJavaScript): plain ES2017, no `??`, no imports. The first
- * decodes the picture and keeps it on the page for the second, which draws the crop and encodes it.
- */
 const DECODE_SCRIPT = `(async (input) => {
   const bin = atob(input.data);
   const bytes = new Uint8Array(bin.length);
@@ -209,7 +182,6 @@ async function withPage<T>(work: (win: BrowserWindow) => Promise<T>, signal?: Ab
   }
 }
 
-/** The picture `bytes` (of type `mime`) as `options.format`, cropped and scaled as asked. */
 export async function convertPicture(bytes: Buffer, mime: string, options: PictureOptions, signal?: AbortSignal): Promise<{ data: Buffer; width: number; height: number }> {
   if (bytes.length > PICTURE_MAX_BYTES) throw new PictureError(`The picture is larger than ${PICTURE_MAX_BYTES / 1024 / 1024} MB.`);
   if (options.width !== undefined && (!Number.isInteger(options.width) || options.width < 1 || options.width > PICTURE_MAX_SIDE)) {

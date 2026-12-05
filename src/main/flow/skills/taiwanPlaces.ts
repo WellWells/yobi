@@ -1,7 +1,6 @@
 import type { GeocodedPlace } from './dataSources';
 import { TAIWAN_CHAR_FOLD, TAIWAN_TOWNS } from './taiwanPlacesData';
 
-/** Seat of each county-level government; a bare county name resolves to this township. */
 export const COUNTY_SEATS: Readonly<Record<string, string>> = {
   臺北市: '信義區', 新北市: '板橋區', 桃園市: '桃園區', 臺中市: '西屯區', 臺南市: '安平區', 高雄市: '苓雅區',
   基隆市: '中正區', 新竹市: '北區', 嘉義市: '東區',
@@ -10,12 +9,6 @@ export const COUNTY_SEATS: Readonly<Record<string, string>> = {
   連江縣: '南竿鄉',
 };
 
-/**
- * Default county for a name shared by several (keyed by `stemOf`): a special municipality
- * (直轄市) over a provincial city or county, then the more populous district. 新竹／嘉義 alone
- * mean the city, not the county. A bare 仁愛 means 南投's 仁愛鄉 (合歡山, 清境), where people check
- * mountain weather; 基隆's district is still reached as 仁愛區.
- */
 export const AMBIGUOUS_DEFAULTS: Readonly<Record<string, string>> = {
   中山: '臺北市', 中正: '臺北市', 信義: '臺北市', 大同: '臺北市', 大安: '臺北市',
   仁愛: '南投縣', 東勢: '臺中市',
@@ -29,11 +22,8 @@ const SUFFIXES = new Set(['市', '縣', '區', '鄉', '鎮', '县', '区', '乡'
 interface Town { county: string; town: string; latitude: number; longitude: number }
 
 interface PlaceIndex {
-  /** Folded full and suffix-less county names → counties, in table order. */
   counties: Map<string, string[]>;
-  /** Folded full and suffix-less township names → townships, in table order. */
   towns: Map<string, Town[]>;
-  /** County keys, longest first, for splitting "高雄鳳山" into county + township. */
   countyPrefixes: string[];
   seats: Map<string, Town>;
   defaults: Map<string, string>;
@@ -42,12 +32,10 @@ interface PlaceIndex {
 let index: PlaceIndex | null = null;
 let charFold: Map<string, string> | null = null;
 
-/** The suffix-less form when at least two characters remain (東區 stays 東區); also the ambiguity key. */
 export function stemOf(name: string): string {
   return name.length >= 3 && SUFFIXES.has(name.slice(-1)) ? name.slice(0, -1) : name;
 }
 
-/** Traditional and Simplified spellings of the table's characters folded together (臺→台, 橋→桥). */
 function fold(text: string): string {
   if (!charFold) {
     const chars = [...TAIWAN_CHAR_FOLD];
@@ -86,7 +74,6 @@ function getIndex(): PlaceIndex {
   return index;
 }
 
-/** Whitespace and list commas dropped, characters folded, a leading or trailing 臺灣 dropped. */
 export function normalizeTaiwanPlace(input: string): string {
   const country = fold(COUNTRY);
   let name = fold(input.replace(/[\s,，、]+/gu, ''));
@@ -111,11 +98,6 @@ function countyPlace(idx: PlaceIndex, county: string): GeocodedPlace | null {
   return { displayName: `${county}, ${COUNTRY}`, countryCode: 'TW', latitude: seat.latitude, longitude: seat.longitude };
 }
 
-/**
- * Resolves a Taiwan county or township written in Chinese, Traditional or Simplified (「高雄」
- * 「板橋區」「台中大安」「新北市板橋區」「板桥」) from the bundled table. A name shared by several counties takes the
- * documented default, and the display name always carries the county.
- */
 export function lookupTaiwanPlace(input: string): GeocodedPlace | null {
   const name = normalizeTaiwanPlace(input);
   if (!name) return null;

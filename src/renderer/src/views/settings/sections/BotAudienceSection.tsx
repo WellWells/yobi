@@ -21,21 +21,15 @@ import { fillTemplate } from '../../../../../shared/fillTemplate';
 interface GroupListProps {
   audience: BotAudienceControls;
   connectors: readonly BotConnectorOption[];
-  /** Telegram's flow recipients (channels and groups); merged into the group rows by chat id. */
   channels?: readonly TelegramChannel[];
   contacts?: readonly BotContact[];
   onForgetChannel?: (chatId: number) => void;
-  /** Shown above the list (Telegram's "allow in group chats" switch). */
   header?: React.ReactNode;
   t: (key: string) => string;
 }
 
 const ROW_STYLE = { border: '1px solid var(--mantine-color-default-border)', borderRadius: 'var(--radius-sm)' } as const;
 
-/**
- * The group list's words. LINE PC's groups wait for nobody (`botGroupsNeedApproval`): there the
- * list is the groups Yobi was used in, and what it grants is for everyone, so nobody has to ask.
- */
 function groupCopy(platform: BotPlatform): { hint: string; none: string; nothing: string } {
   return botGroupsNeedApproval(platform)
     ? { hint: 'settings.bot.group.hint', none: 'settings.bot.group.none', nothing: 'settings.bot.group.nothing' }
@@ -49,8 +43,6 @@ const GrantChips: React.FC<{
   nothing: string;
   t: (key: string) => string;
 }> = ({ grants, connectors, onChange, nothing, t }) => {
-  // A connector of the owner's own data reaches everyone in the group: the owner reads what that
-  // means before it is added, and decides.
   const [sharing, setSharing] = useState<GroupGrantItem | null>(null);
   const [query, setQuery] = useState('');
   const chips = groupGrantChips(grants, connectors, t);
@@ -115,17 +107,11 @@ const GrantChips: React.FC<{
   );
 };
 
-/**
- * One channel or group, listed once: name, kind and @username, then — for a group — its
- * approval and what it grants everyone in it, with every action for that chat on the same row.
- */
 const ChatRow: React.FC<{
   row: BotChatRow;
   connectors: readonly BotConnectorOption[];
-  /** `null` puts the group back to waiting for approval. */
   onChange: (grants: BotGroupGrant[] | null) => void;
   onForget?: () => void;
-  /** Whether a group can be put back to waiting (the platform's groups wait for approval). */
   revocable: boolean;
   nothing: string;
   t: (key: string) => string;
@@ -201,7 +187,7 @@ const UserRow: React.FC<{
         </Text>
       </Stack>
       <Group gap={4} wrap="nowrap">
-        {/* Anyone listed may be let in from here, asked or not; a request is the one that stands out. */}
+        {}
         {!user.blocked && (
           <Button variant={user.requested ? 'light' : 'subtle'} size="compact-xs" leftSection={<Check size={12} />} onClick={onApprove}>
             {t('settings.bot.users.approve')}
@@ -223,12 +209,6 @@ export interface BotAudienceControls {
   approve: (userId: string) => Promise<void>;
 }
 
-/**
- * A bot's groups and the unpaired people who addressed it, read from main on open, after every
- * change and whenever the platform's snapshot is re-read (`refreshKey`). One read feeds both
- * lists, which sit in different parts of the card: the people next to the paired accounts, the
- * groups in their own section.
- */
 export function useBotAudience(platform: BotPlatform, refreshKey: unknown, t: (key: string) => string): BotAudienceControls {
   const [audience, setAudience] = useState<BotAudienceSnapshot | null>(null);
 
@@ -265,16 +245,9 @@ export function useBotAudience(platform: BotPlatform, refreshKey: unknown, t: (k
   return { platform, audience, setGroup, setBlocked, approve };
 }
 
-/**
- * A bot's channels and groups, each listed once — a group pending the owner's approval (the bot
- * does nothing there until allowed) or with what it grants everyone in it (paired or not), a
- * Telegram flow recipient removable from the list.
- */
 export const BotGroupList: React.FC<GroupListProps> = ({
   audience: { platform, audience, setGroup }, connectors, channels = [], contacts = [], onForgetChannel, header, t,
 }) => {
-  // Confirmed like the other permanent removals: forgetting a recipient drops it from the
-  // directory, and every flow that sends there stops knowing its name.
   const [forgetting, setForgetting] = useState<BotChatRow | null>(null);
   const rows = mergeBotChats(audience?.groups ?? [], channels, contacts);
   const recipients = onForgetChannel !== undefined;
@@ -320,11 +293,6 @@ export const BotGroupList: React.FC<GroupListProps> = ({
   );
 };
 
-/**
- * The unpaired people who addressed the bot, each with a block switch and, when they asked to
- * pair, "approve". It sits right under the paired accounts: after the groups,
- * pairing would be split across the card.
- */
 export const BotUserList: React.FC<{ audience: BotAudienceControls; t: (key: string) => string }> = ({
   audience: { audience, setBlocked, approve }, t,
 }) => {

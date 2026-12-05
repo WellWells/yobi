@@ -13,7 +13,10 @@ import { Z_POPOVER } from '../../config/zLayers';
 import { useScrollEdgeFade } from '../../hooks/useScrollEdgeFade';
 import { isComposingKey } from '../../utils/imeKeys';
 import { useFlowStore } from '../../store/useFlowStore';
+import { useFlowOutlineStore } from '../../store/useFlowOutlineStore';
 import { homeGroupKey, useFlowFolderStore } from '../../store/flowFolderStore';
+import { searchFlows } from './flowSearch';
+import { useFlowSearchIndex } from './useFlowSearchIndex';
 import type { FlowTemplate } from './examples';
 import { FlowTemplateGallery } from './FlowTemplateGallery';
 import { FlowCard, TRIGGER_ICON, TemplateCard } from './FlowHomeCards';
@@ -28,7 +31,6 @@ import { useFlowLastRuns, useFlowNextRuns } from './useFlowRowFacts';
 
 type HomeTab = 'flows' | 'templates';
 
-/** Cards two to a row once the page is this wide (by the grid's own width, not the window's). */
 const TWO_CARDS_FROM = '520px';
 const NO_FILTER: FlowHomeFilter = { status: 'all', kinds: [] };
 const SORTS: readonly FlowHomeSort[] = ['order', 'name', 'lastRun'];
@@ -39,13 +41,10 @@ interface FlowHomeProps {
   folders: FlowFolder[];
   t: (key: string) => string;
   locale: string;
-  /** Opens 智慧分類 (the sidebar's ✨ beside 新增分類); unset while every flow is in a category. */
   onSmartSort?: () => void;
   onOpenFlow: (flowId: string) => void;
-  /** A card's ▶ and its stop while it runs. */
   onRunFlow: (flowId: string) => void;
   onStopFlow: (flowId: string) => void;
-  /** A category's 「全部執行」 (asks first) and its stop. */
   onRunFolder: (name: string) => void;
   onStopFolder: (name: string) => void;
   onBlank: () => void;
@@ -54,17 +53,11 @@ interface FlowHomeProps {
   onPickTemplate: (template: FlowTemplate) => void;
 }
 
-/**
- * The flow page with no flow open, after Claude's scheduled-tasks page: a page title, your flows
- * or the templates, one toolbar. Your flows are cards grouped by category (as the sidebar); with
- * none yet, a way to start blank and six templates to start from.
- */
 export const FlowHome: React.FC<FlowHomeProps> = ({
   flows, folders, t, locale, onSmartSort, onOpenFlow, onRunFlow, onStopFlow, onRunFolder, onStopFolder,
   onBlank, onGenerate, onImport, onPickTemplate,
 }) => {
   const [tab, setTab] = useState<HomeTab>('flows');
-  // Each tab searches its own list.
   const [queries, setQueries] = useState<Record<HomeTab, string>>({ flows: '', templates: '' });
   const [searchOpen, setSearchOpen] = useState(false);
   const [filter, setFilter] = useState<FlowHomeFilter>(NO_FILTER);
@@ -79,7 +72,6 @@ export const FlowHome: React.FC<FlowHomeProps> = ({
   const toggleHomeClosed = useFlowFolderStore((s) => s.toggleHomeClosed);
   const folderRuns = useFlowFolderStore((s) => s.runs);
   const query = queries[tab];
-  // A tab whose search has words shows them: the list is never filtered by a box the user can't see.
   const showSearch = searchOpen || query !== '';
 
   useEffect(() => {
@@ -87,21 +79,28 @@ export const FlowHome: React.FC<FlowHomeProps> = ({
   }, [searchOpen]);
 
   const compareNames = useMemo(() => new Intl.Collator(locale, { numeric: true, sensitivity: 'base' }).compare, [locale]);
+  const searching = queries.flows.trim() !== '';
+  const searchIndex = useFlowSearchIndex(flows, searching);
+  const hits = useMemo(() => (searching ? searchFlows(flows, searchIndex, queries.flows) : null), [searching, flows, searchIndex, queries.flows]);
+  const requestFind = useFlowOutlineStore((s) => s.requestFind);
+  const openFlow = (flowId: string): void => {
+    onOpenFlow(flowId);
+    const hit = hits?.get(flowId);
+    if (hit) requestFind({ flowId, target: hit.place.target, query: queries.flows.trim(), stops: hit.stops });
+  };
   const groups = useMemo(() => {
     const shown = sortFlows(
-      filterFlows(flows, queries.flows, filter),
+      filterFlows(flows, filter, hits),
       sort,
       (id) => (lastRuns[id] ? Date.parse(lastRuns[id].at) : undefined),
       compareNames,
     );
     return groupByCategory(shown, folders, compareNames);
-  }, [flows, folders, queries.flows, filter, sort, lastRuns, compareNames]);
-  // Only the ways to start that some flow has: a filter for none would list nothing.
+  }, [flows, folders, hits, filter, sort, lastRuns, compareNames]);
   const kinds = useMemo(() => [...new Set(flows.flatMap(triggerKindsOf))], [flows]);
   const featured = useMemo(() => featuredTemplates(), []);
   const filtered = filter.status !== 'all' || filter.kinds.length > 0;
-  // A search or filter shows every match: a closed group never hides what was asked for.
-  const allOpen = queries.flows.trim() !== '' || filtered;
+  const allOpen = searching || filtered;
   const shownCount = groups.reduce((sum, group) => sum + group.flows.length, 0);
 
   const setQuery = (value: string): void => setQueries((current) => ({ ...current, [tab]: value }));
@@ -185,7 +184,7 @@ export const FlowHome: React.FC<FlowHomeProps> = ({
           {onSmartSort && <ToolbarIconButton icon={Sparkles} label={t('flow.folder.sort.title')} onClick={onSmartSort} />}
         </>
       )}
-      {/* The one framed control in the row. */}
+      {}
       <Menu position="bottom-end" offset={4} withinPortal zIndex={Z_POPOVER}>
         <Menu.Target>
           <AppButton size="xs" variant="default" leftSection={<Plus size={14} />} rightSection={<ChevronDown size={13} />} ml={4}>
@@ -238,7 +237,6 @@ export const FlowHome: React.FC<FlowHomeProps> = ({
         {groups.map((group) => {
           const { name } = group;
           const open = !grouped || allOpen || !homeClosed.has(homeGroupKey(name));
-          // The whole category runs, not only the cards a search or filter left.
           const folder = name === null ? undefined : folders.find((each) => each.name === name);
           const run = name === null ? null : folderRuns[homeGroupKey(name)] ?? null;
           return (
@@ -264,7 +262,8 @@ export const FlowHome: React.FC<FlowHomeProps> = ({
                       status={flowRowStatus({ last: lastRuns[flow.id], next: nextRuns[flow.id] }, t)}
                       running={isRunning(flow.id)}
                       t={t}
-                      onOpen={() => onOpenFlow(flow.id)}
+                      hit={hits?.get(flow.id)}
+                      onOpen={() => openFlow(flow.id)}
                       onRun={() => onRunFlow(flow.id)}
                       onStop={() => onStopFlow(flow.id)}
                     />

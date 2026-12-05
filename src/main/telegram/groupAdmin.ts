@@ -1,13 +1,3 @@
-/**
- * Managing the bot's groups from Telegram itself: `/groups` in an admin's private chat lists the
- * groups the bot is in, and each one opens a card with "Allow" (pending) or its grants as toggles
- * plus "Revoke" (allowed) — the same writes the settings page makes. When the bot is added to a
- * group, every admin gets that group's card in their private chat, so a phone is enough to allow it.
- *
- * An admin here is the owner ("me") or a Telegram admin-grant holder, still paired, in their own
- * private chat (`isFlowAdmin`). Every press is checked again: callback data comes back from the
- * client as it likes, so it only ever names a group and a grant, never a right.
- */
 import { t } from '../i18n';
 import { telegramCallbackData } from './callbackRouter';
 import { BUILTIN_CONNECTOR_TITLES } from '../../shared/builtinConnectors';
@@ -20,31 +10,22 @@ import type { TelegramCommandOptions, TelegramContext } from './commandHandlers'
 
 export type { ManagedGroup } from '../botPermissions/groupAdminPlan';
 
-/** Prefix of a group-management button's `callback_data`; flow and export buttons use their own. */
 export const GROUP_ADMIN_CB_PREFIX = 'gm';
 
-/** Telegram allows 100 buttons per keyboard; a longer list is cut (the settings page has them all). */
 const MAX_LISTED_GROUPS = 60;
 const MAX_TITLE_CHARS = 40;
 
 const CHECKED = '☑';
 const UNCHECKED = '☐';
 
-/** What the runtime gives the group cards; absent = the command and buttons do nothing. */
 export interface GroupAdminDeps {
-  /** The groups the bot is in (the settings page's list). */
   listGroups: () => Promise<ManagedGroup[]>;
-  /** Allows a group with these grants, or (`null`) puts it back to pending. False = not saved. */
   setGrants: (chatId: string, grants: BotGroupGrant[] | null) => boolean;
-  /** Whether a built-in connector is switched on; an off one is offered only to take it away. */
   isConnectorOn: (serverId: string) => boolean;
-  /** `getMe`'s `can_read_all_group_messages`; undefined while the bot is not running. */
   readsAllGroupMessages: () => boolean | undefined;
 }
 
-/** What the app gives the runtime; the runtime adds what only it knows (the bot's privacy mode). */
 export type GroupAdminSource = Omit<GroupAdminDeps, 'readsAllGroupMessages'> & {
-  /** The private chats that get a joined group's card: the owner and admin-grant holders, paired. */
   getManagerIds: () => Promise<number[]>;
 };
 
@@ -84,7 +65,6 @@ export function parseGroupAdminCallback(data: string | undefined): GroupAdminAct
     if (!index || !/^\d{1,2}$/.test(index)) return null;
     return { op: 'toggle', chatId, index: Number(index) };
   }
-  // Own keys only: `in` would also accept `constructor`, `toString`, `__proto__`… from the prototype.
   if (index !== undefined || !Object.hasOwn(OPS, code)) return null;
   return { op: OPS[code as keyof typeof OPS] as 'view' | 'allow' | 'revoke', chatId };
 }
@@ -117,10 +97,6 @@ export interface GroupCardEnv {
   allowGroupCommands: boolean;
 }
 
-/**
- * One group's card. `joined` words the header as the news that the bot was just added (the card
- * an admin receives unasked); the buttons are the same.
- */
 export function groupCardView(group: ManagedGroup, env: GroupCardEnv, options: { joined?: boolean } = {}): GroupAdminView {
   const { strings } = env;
   const name = groupName(group);
@@ -163,7 +139,6 @@ function cardEnv(options: GroupAdminOptions, deps: GroupAdminDeps): GroupCardEnv
   };
 }
 
-/** Admin, paired, in their own private chat — checked on every command and every press. */
 async function isGroupManager(ctx: TelegramContext, options: GroupAdminOptions): Promise<boolean> {
   const from = ctx.from;
   const chat = ctx.chat;
@@ -191,7 +166,6 @@ export async function handleGroupsCommand(ctx: TelegramContext, options: GroupAd
   await ctx.reply(view.text, { reply_markup: view.keyboard });
 }
 
-/** A card shown in place of the pressed one; Telegram refuses an edit that changes nothing. */
 async function showInPlace(ctx: TelegramContext, view: GroupAdminView, options: GroupAdminOptions): Promise<void> {
   try {
     await ctx.editMessageText(view.text, { reply_markup: view.keyboard });
@@ -201,10 +175,6 @@ async function showInPlace(ctx: TelegramContext, view: GroupAdminView, options: 
   }
 }
 
-/**
- * A press on a group-management button. Returns false when the press is not one of ours, so the
- * next handler sees it.
- */
 export async function handleGroupAdminCallback(ctx: TelegramContext, options: GroupAdminOptions): Promise<boolean> {
   const action = parseGroupAdminCallback(ctx.callbackQuery?.data);
   if (!action) return false;
@@ -245,10 +215,6 @@ export async function handleGroupAdminCallback(ctx: TelegramContext, options: Gr
   return true;
 }
 
-/**
- * Sends the card of a group the bot was just added to, to every admin's private chat. Returns
- * how many got it; one that cannot be reached (never started the bot, blocked it) is logged.
- */
 export async function offerGroupApproval(
   send: (chatId: number, view: GroupAdminView) => Promise<unknown>,
   group: { id: string; title?: string },

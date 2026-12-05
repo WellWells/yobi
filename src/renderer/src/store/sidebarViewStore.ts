@@ -7,12 +7,6 @@ import {
 } from '../../../shared/sidebarView';
 import { sidebarViewApi } from '../api/electronApi';
 
-/*
- * The conversation list's Sort By and Group by Date. config.json is the truth (factory reset and
- * backups carry it like the reading preferences); the localStorage mirror only makes the first
- * paint right.
- */
-
 export const SIDEBAR_VIEW_STORAGE_KEY = 'yobi-sidebar-view';
 
 export function parseStoredSidebarView(raw: string | null): SidebarViewPrefs {
@@ -44,7 +38,6 @@ interface SidebarViewState {
   setSidebarView: (patch: Partial<SidebarViewPrefs>) => void;
 }
 
-/** Bumped per change, so only the reply to the latest one is adopted. */
 let updateSeq = 0;
 
 function adoptSidebarView(raw: unknown): void {
@@ -68,7 +61,6 @@ export const useSidebarViewStore = create<SidebarViewState>((set, get) => ({
   },
 }));
 
-/** Reconciles with config.json: at startup, and after a backup restore brought back another config. */
 export function initSidebarViewFromConfig(): void {
   const seq = updateSeq;
   sidebarViewApi.get().then((raw) => {

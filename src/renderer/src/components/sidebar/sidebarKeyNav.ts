@@ -8,11 +8,8 @@ import { isTypingTarget } from '../../utils/domUtils';
 import { folderRowKey } from '../../utils/sidebarOrder';
 import { matchesShortcut } from '../../store/shortcutStore';
 
-/** What the keys do on a folder row; the same key ids as on a conversation row. */
 export interface FolderKeyActions {
-  /** The folder a row key (`folderRowKey`) names, or null for a conversation's row. */
   folderFor: (key: string) => ConversationFolder | null;
-  /** The folder a conversation is drawn inside, or null at the top level or pinned. */
   parentOf: (path: string) => ConversationFolder | null;
   isOpen: (folder: ConversationFolder) => boolean;
   setOpen: (folder: ConversationFolder, open: boolean) => void;
@@ -22,10 +19,8 @@ export interface FolderKeyActions {
 
 interface SidebarKeyNavDeps {
   editingPath: string | null;
-  /** A dialog over the list (deleting for good what could not go to Recently Deleted). */
   dialogOpen: boolean;
   visibleFiles: OutputFile[];
-  /** Every focusable row's key in drawn order (folders and conversations); defaults to the conversations. */
   navKeys?: readonly string[];
   fileItemRefs: React.RefObject<Map<string, HTMLDivElement>>;
   scrollToKey?: (key: string) => void;
@@ -39,16 +34,13 @@ interface SidebarKeyNavDeps {
   folders?: FolderKeyActions;
   sections?: SectionKeyActions;
   knowledge?: KnowledgeKeyActions;
-  /** Shift+F10 / the menu key on a row: its "⋯" menu, under the row (the button is not a Tab stop). */
   onRowMenu?: (key: string, row: HTMLElement) => void;
 }
 
-/** Shift+F10 or the context-menu key: a row's menu from the keyboard, as in a file manager. */
 export function isMenuKey(e: Pick<KeyboardEvent, 'key' | 'shiftKey'>): boolean {
   return e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey);
 }
 
-/** Where ↑ ↓ Home End move within `count` rows from `index`; null = not one of them. */
 export function walkTarget(key: string, index: number, count: number): number | null {
   if (count === 0 || index < 0) return null;
   if (key === 'Home') return 0;
@@ -58,7 +50,6 @@ export function walkTarget(key: string, index: number, count: number): number | 
   return null;
 }
 
-/** What the keys do on a knowledge base row: Enter/Space start a chat with it, F2 renames it. */
 export interface KnowledgeKeyActions {
   open: (id: string) => void;
   rename: (id: string) => void;
@@ -76,13 +67,11 @@ function handleKnowledgeKey(e: React.KeyboardEvent, id: string, actions: Knowled
   }
 }
 
-/** What the keys do on a section heading (Pinned, Folders, Conversations). */
 export interface SectionKeyActions {
   isCollapsed: (section: SidebarSectionKey) => boolean;
   setCollapsed: (section: SidebarSectionKey, collapsed: boolean) => void;
 }
 
-/** A section heading's keys: Enter/Space close or open it, → opens, ← closes. */
 function handleSectionKey(e: React.KeyboardEvent, section: SidebarSectionKey, actions: SectionKeyActions): void {
   if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
     e.preventDefault();
@@ -95,7 +84,6 @@ function handleSectionKey(e: React.KeyboardEvent, section: SidebarSectionKey, ac
   }
 }
 
-/** The folder side of the keys, read off the drawn rows: which row key is a folder, which folder a row is in. */
 export function folderKeyActionsFor(
   rows: readonly SidebarRow[],
   open: ReadonlySet<string>,
@@ -128,7 +116,6 @@ function focusLater(fileItemRefs: React.RefObject<Map<string, HTMLDivElement>>, 
   window.requestAnimationFrame(() => fileItemRefs.current.get(key)?.focus());
 }
 
-/** A folder row's keys: Enter/Space open or close it, → opens, ← closes, F2 renames, Delete deletes. */
 function handleFolderKey(e: React.KeyboardEvent, folder: ConversationFolder, actions: FolderKeyActions): void {
   if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
     e.preventDefault();
@@ -151,14 +138,6 @@ function handleFolderKey(e: React.KeyboardEvent, folder: ConversationFolder, act
   }
 }
 
-/**
- * The conversation list's own keys (registry owner `sidebarList`): arrows (and Home/End) move focus through the
- * section headings, folder and conversation rows, Enter and Space open the focused conversation
- * (`sidebar.activate`) — the open one included, which reloads it — or open/close a folder or a
- * section, ← on a conversation in a folder goes to its folder; F2 edits the title (renames a
- * folder), Alt+R reveals it, Alt+P pins or unpins it, Delete moves it (or a folder's
- * conversations) to Recently Deleted (no confirmation).
- */
 export function createSidebarKeyDownHandler({
   editingPath, dialogOpen, visibleFiles, navKeys, fileItemRefs, scrollToKey,
   scrollToIndex, getFocusedFile, onSelect, onEditH1, onDelete, onTogglePin, onCloseContextMenu, folders, sections, knowledge,

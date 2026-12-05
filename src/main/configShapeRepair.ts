@@ -2,9 +2,6 @@ import type { StoredConfig } from './configTypes';
 
 const OBJECT_FIELDS = ['telegram', 'line', 'discord', 'slack'] as const;
 
-// Ciphertext every container must hold as a string: `decryptTokenChecked` calls `startsWith` on
-// it during boot. The legacy single mail account (`smtp`) is read once by its migration, which
-// tolerates any shape, so it is not repaired here.
 const SECRET_FIELDS: Record<(typeof OBJECT_FIELDS)[number], readonly string[]> = {
   telegram: ['botTokenEncrypted', 'apiHashEncrypted'],
   line: ['channelAccessTokenEncrypted', 'channelSecretEncrypted'],
@@ -18,11 +15,6 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
-/**
- * Returns a copy of `container` with each non-string secret emptied, or null when every secret
- * present is already a string. A number or object where ciphertext belongs holds no usable
- * secret, so emptying it loses nothing; the string secrets beside it are kept untouched.
- */
 function repairSecrets(container: Record<string, unknown>, keys: readonly string[]): Record<string, unknown> | null {
   const bad = keys.filter((key) => container[key] !== undefined && typeof container[key] !== 'string');
   if (bad.length === 0) return null;
@@ -31,7 +23,6 @@ function repairSecrets(container: Record<string, unknown>, keys: readonly string
   return fixed;
 }
 
-/** A list of secret-holding entries (BYOK keys, mail accounts): non-objects dropped, bad ciphertext emptied. */
 function repairList(list: unknown, secretFields: readonly string[]): unknown[] | null {
   if (!Array.isArray(list)) return [];
   let changed = false;
@@ -48,15 +39,6 @@ function repairList(list: unknown, secretFields: readonly string[]): unknown[] |
   return changed ? repaired : null;
 }
 
-/**
- * Repairs the sensitive containers of a stored config that parsed but has the wrong shape.
- *
- * `openStoreWithRecovery` only catches parse failures, and electron-store merges defaults one
- * level deep, so a hand-edited `"telegram": null` or a non-string ciphertext would otherwise
- * crash boot. Only the bad field is replaced, so every other setting is kept.
- *
- * Returns the repaired store and the names of the fields it fixed, or null when nothing was wrong.
- */
 export function repairStoredShape(
   stored: Record<string, unknown>,
   defaults: StoredConfig,
@@ -83,7 +65,6 @@ export function repairStoredShape(
     fields.push('byokInstances');
   }
 
-  // Absent is fine (a config from before multiple mailboxes); the migration fills it in.
   const mail = stored.mailAccounts === undefined ? null : repairList(stored.mailAccounts, MAIL_SECRET_FIELDS);
   if (mail) {
     patch.mailAccounts = mail;

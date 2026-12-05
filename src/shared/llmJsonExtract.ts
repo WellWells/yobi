@@ -41,11 +41,6 @@ function stripTrailingCommas(text: string): string {
 const JSON_ESCAPE = /["\\/bfnrt]/;
 const UNICODE_ESCAPE = /^u[0-9a-fA-F]{4}/;
 
-/**
- * Doubles every backslash inside a string that cannot start a valid JSON escape. Browser-UI models
- * write Windows paths with single backslashes ("C:\Users\…"); JSON.parse rejects `\U`, and
- * jsonrepair then drops the backslashes, turning the path into "C:Users…".
- */
 export function escapeStrayBackslashes(text: string): string {
   let out = '';
   let inString = false;
@@ -71,7 +66,6 @@ export function escapeStrayBackslashes(text: string): string {
       out += '\\\\';
       continue;
     }
-    // A valid escape: copy it whole so an escaped quote does not end the string.
     out += ch + next;
     i++;
   }
@@ -88,27 +82,22 @@ function repairParse(text: string): unknown | undefined {
   }
 }
 
-/** `repaired` marks a parse that only survived jsonrepair, which rewrites structure. */
 interface Parsed {
   value: unknown;
   repaired: boolean;
 }
 
 function attemptParse(raw: string): Parsed | undefined {
-  // Before the first parse: a TeX command parses cleanly as a control character, so no later
-  // repair would ever see it (see escapeLiteralBackslashes).
   const text = escapeLiteralBackslashes(raw);
   const direct = tryParse(text);
   if (direct !== undefined) return { value: direct, repaired: false };
   const noTrailing = tryParse(stripTrailingCommas(text));
   if (noTrailing !== undefined) return { value: noTrailing, repaired: false };
-  // Literal backslashes restored before anything else touches the text (see escapeStrayBackslashes).
   const escaped = escapeStrayBackslashes(text);
   if (escaped !== text) {
     const literal = tryParse(stripTrailingCommas(escaped));
     if (literal !== undefined) return { value: literal, repaired: false };
   }
-  // Unescaped quotes inside a string, before jsonrepair: it gives up on `("…")` and CJK after them.
   const quoted = escapeInnerQuotes(escaped);
   if (quoted !== escaped) {
     const inner = tryParse(stripTrailingCommas(quoted));
@@ -118,11 +107,6 @@ function attemptParse(raw: string): Parsed | undefined {
   return repaired === undefined ? undefined : { value: repaired, repaired: true };
 }
 
-/**
- * One JSON object or array written by a person (a flow step's arguments): parsed as written, else
- * with the same repairs a model's reply gets (trailing commas, stray backslashes, jsonrepair).
- * `repaired` marks a parse jsonrepair had to rewrite, which can guess (`{"a": }` reads as null).
- */
 export function parseJsonLenient(text: string): { value: unknown; repaired: boolean } | undefined {
   const trimmed = text.trim();
   return trimmed ? attemptParse(trimmed) : undefined;
@@ -175,12 +159,6 @@ function looksLikeFlow(value: unknown): boolean {
 
 type Picker = (parsed: Parsed | undefined, whole: boolean) => unknown | null;
 
-/**
- * Candidates are ranked by shape, not by the order the recovery ladder reaches them: a repair of
- * the whole body can fold a citation footer (`[1]: https://…`) into a list ahead of the clean
- * object inside it. WHOLE outranks OBJECT so a cleanly parsed `[{…},{…}]` is returned as is; a
- * scalar never gets WHOLE, so a fenced `42` cannot beat a real object later in the reply.
- */
 const RANK_FLOW = 4;
 const RANK_WHOLE = 3;
 const RANK_OBJECT = 2;
@@ -204,7 +182,6 @@ function makePicker(): { consider: Picker; fallback: () => unknown | null } {
     consider: (parsed, whole) => {
       if (parsed === undefined || parsed.value === null || parsed.value === undefined) return null;
       const rank = rankOf(parsed, whole);
-      // Flow-shaped is the one rank that ends the search: nothing can outrank it.
       if (rank === RANK_FLOW) return parsed.value;
       if (rank > bestRank) {
         best = parsed.value;
@@ -238,11 +215,6 @@ function sweep(body: string, consider: Picker): unknown | null {
 const MARKDOWN_HARD_BREAK = /\\(?=\r?\n)/g;
 const NUMERIC_ENTITY = /&#(?:x([0-9a-f]{1,6})|(\d{1,7}));/gi;
 
-/**
- * An unfenced reply copied out of a chat page as Markdown: the serializer writes each line break as
- * a hard break (a backslash at the line end) and each leading space as `&#x20;`. Undone only when
- * the hard breaks are there, so text that merely mentions an entity is left alone.
- */
 export function undoMarkdownCopy(body: string): string | null {
   if (!/\\\r?\n/.test(body)) return null;
   return body

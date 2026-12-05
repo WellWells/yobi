@@ -9,7 +9,6 @@ interface CollapsibleContentProps {
   collapsedMaxHeight?: number;
 }
 
-/** Dispatched on a `[data-clamped]` element to expand it. */
 export const REVEAL_EVENT = 'yobi:reveal';
 
 const DEFAULT_MAX_HEIGHT = 300;
@@ -34,7 +33,6 @@ export const CollapsibleContent = React.memo<CollapsibleContentProps>(({
 
   const toggle = useCallback((): void => setExpanded((prev) => !prev), []);
 
-  // Something outside (find in conversation) needs what the clamp hides.
   const rootRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const root = rootRef.current;

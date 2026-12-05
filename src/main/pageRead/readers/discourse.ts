@@ -4,7 +4,6 @@ import { textOf } from '../pageExtract';
 import type { PageSiteReader } from './index';
 import { commentCountOf, jsonLdNodes, readerPage } from './readerPage';
 
-/** What the other posts quote: said again above each of them. */
 const QUOTED = 'aside.quote';
 
 function dateOf(post: Cheerio<Element>): string {
@@ -20,13 +19,10 @@ function bodyOf($: CheerioAPI, post: Cheerio<Element>, drop?: string): string {
   return body ? textOf($, body, drop) : '';
 }
 
-/** Any Discourse forum: it serves every visitor the same plain page of the topic's posts. */
 export const discourseReader: PageSiteReader = {
   matches: (url, html) => url.pathname.startsWith('/t/') && /<meta name="generator" content="Discourse /.test(html),
   read(html, url) {
-    // The posts sit in a `<noscript>`, which is plain text to a parser that runs scripts.
     const $ = load(html, { scriptingEnabled: false });
-    // A link to a later post opens the page it is on: the topic's first post is not there.
     const first = $('#post_1');
     const text = first.length ? bodyOf($, first) : '';
     if (!text) return null;

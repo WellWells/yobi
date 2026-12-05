@@ -7,16 +7,11 @@ import { useAppStore } from '../../store/appStore';
 import { draftKey, useAnswerEditStore } from '../../store/answerEditStore';
 import { useI18nStore } from '../../store/i18nStore';
 
-/** Puts the saved file on screen at once, instead of waiting for the folder watcher to notice it. */
 export function showSavedContent(path: string, content: string): void {
   if (useAppStore.getState().selectedFile?.path !== path) return;
   startTransition(() => useAppStore.getState().setFileContent(content));
 }
 
-/**
- * Writes a new answer over the turn's, if the file still holds `expected`. A success shows at once
- * and offers undo, the same for an edit saved in the editor and a rewrite put in place.
- */
 export async function writeAnswer(args: {
   path: string;
   turnIndex: number;
@@ -34,10 +29,6 @@ export async function writeAnswer(args: {
   return result;
 }
 
-/**
- * Saves the draft over the turn's answer. `overwrite` is the answer the file has now, given when
- * the user chose to keep their text after a conflict.
- */
 export async function saveAnswerDraft(args: {
   path: string;
   turnIndex: number;
@@ -69,7 +60,6 @@ export async function saveAnswerDraft(args: {
   showAppNotice({ level: 'error', message: t(result.reason === 'missing' ? 'chat.edit.missing' : 'chat.edit.failed') });
 }
 
-/** Puts back the answer from before the last save. `current` is the answer on screen now. */
 export async function undoAnswerEdit(current: string): Promise<void> {
   const saved = useAnswerEditStore.getState().saved;
   if (!saved) return;

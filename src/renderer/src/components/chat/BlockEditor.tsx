@@ -21,15 +21,12 @@ import { READING_TEXT_STYLE } from '../../styles/readingText';
 
 interface Layout {
   blocks: MarkdownBlock[];
-  /** The text length the blocks were measured against. */
   length: number;
 }
 
 interface ActiveBlock {
   index: number;
-  /** Frozen while a block is open: only that block's text changes, so the others just shift. */
   layout: Layout;
-  /** Where the caret goes when the block opens, relative to the block. */
   caret: number;
 }
 
@@ -38,11 +35,9 @@ interface BlockEditorProps {
   turnIndex: number;
   text: string;
   onChange: (text: string) => void;
-  /** Open the block holding this source offset, caret there; then `onFocusConsumed`. */
   focus?: number;
   onFocusConsumed: () => void;
   t: (key: string) => string;
-  /** A Notion document: Notion's blocks, shown as Notion has them; tables and child pages stay closed. */
   notion?: boolean;
 }
 
@@ -52,7 +47,6 @@ function measure(text: string, notion: boolean): Layout {
   return { blocks: notion ? notionEditorBlocks(text) : splitMarkdownBlocks(text), length: text.length };
 }
 
-/** Blocks against the current text: those after the open block move by however much it grew. */
 function placeBlocks(layout: Layout, active: ActiveBlock | null, length: number): MarkdownBlock[] {
   if (!active) return layout.blocks;
   const delta = length - layout.length;
@@ -67,7 +61,6 @@ function visibleLength(text: string): number {
   return text.replace(/\s+/g, '').length;
 }
 
-/** Where in the block's Markdown a click landed, from the text rendered before the caret. */
 function caretFromClick(content: HTMLElement, source: string, locate: SelectionLocator): number | null {
   const selection = window.getSelection();
   if (!selection || selection.rangeCount === 0 || !content.contains(selection.focusNode)) return null;
@@ -80,19 +73,12 @@ function caretFromClick(content: HTMLElement, source: string, locate: SelectionL
   return locate(source, tail, { before: visibleLength(shown) - tail.length })?.end ?? null;
 }
 
-/**
- * The answer editor's paragraph mode: every block shows as it will read, and turns into its
- * Markdown only when clicked, one at a time. Nothing converts the Markdown to and from another
- * model, so footnotes, formulas, diagrams and `<details>` survive editing untouched. Each block
- * can also be sent through the writing tools; the result lands under it and changes the draft.
- */
 export const BlockEditor: React.FC<BlockEditorProps> = ({ path, turnIndex, text, onChange, focus, onFocusConsumed, t, notion = false }) => {
   const [active, setActive] = useState<ActiveBlock | null>(null);
   const [toolsFor, setToolsFor] = useState<number | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const job = useWritingToolsStore((s) => s.job);
-  // The question this answer replied to, sent with a paragraph's rewrite as context.
   const question = useAppStore((s) => (
     s.selectedFile?.path === path ? s.conversation?.turns[turnIndex]?.prompt : undefined
   ));
@@ -104,10 +90,6 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({ path, turnIndex, text,
   const blocks = placeBlocks(layout, active, text.length);
   const definitions = definitionsSource(text, blocks);
 
-  /**
-   * Opens the block holding `offset`, measured afresh: the block closed a moment ago may have been
-   * split in two or joined to the next, so an index from the old layout could name the wrong one.
-   */
   const openAt = useCallback((offset: number): void => {
     const current = measure(text, notion);
     const index = blockIndexAt(current.blocks, offset);
@@ -115,14 +97,12 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({ path, turnIndex, text,
     setActive({ index, layout: current, caret: Math.max(0, offset - current.blocks[index].start) });
   }, [text, notion]);
 
-  // Opened from a selection ("edit" on the bar): straight to that block, caret where the selection began.
   useEffect(() => {
     if (focus === undefined) return;
     openAt(focus);
     onFocusConsumed();
   }, [focus, openAt, onFocusConsumed]);
 
-  // Only when a block opens: typing changes the text, never `active`, so the caret is left alone.
   useLayoutEffect(() => {
     const area = textareaRef.current;
     if (!active || !area) return;
@@ -133,12 +113,10 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({ path, turnIndex, text,
   }, [active]);
 
   const rootRef = useRef<HTMLDivElement>(null);
-  /** Focus back on the editor card, so Ctrl+S and Esc keep working after a panel or a paragraph closes. */
   const focusEditor = useCallback((): void => {
     rootRef.current?.closest<HTMLElement>('[tabindex="-1"]')?.focus({ preventScroll: true });
   }, []);
 
-  // A press on a paragraph's own "rewrite" button is its toggle, not a press outside.
   usePressOutside([panelRef], (target) => {
     if (!target.closest('[data-block-tools]')) setToolsFor(null);
   }, toolsFor !== null);
@@ -169,7 +147,6 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({ path, turnIndex, text,
   const draftJob = draftTarget ? job : null;
   const jobBlock = draftTarget ? blockIndexAt(blocks, draftTarget.range.start) : -1;
 
-  // The result card held focus (its buttons); when it goes, focus comes back to the editor so Ctrl+S still saves.
   const hadCard = useRef(false);
   useEffect(() => {
     const hasCard = draftJob !== null;
@@ -190,8 +167,6 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({ path, turnIndex, text,
           const value = event.currentTarget.value;
           const caret = event.currentTarget.selectionStart;
           onChange(value);
-          // The first character makes a paragraph, which would replace this box and drop the focus:
-          // that paragraph opens right away, caret where the typing is.
           const next = measure(value, notion);
           const index = blockIndexAt(next.blocks, caret);
           if (index >= 0) setActive({ index, layout: next, caret: Math.max(0, caret - next.blocks[index].start) });
@@ -220,7 +195,6 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({ path, turnIndex, text,
                   onChange={(event) => onChange(`${text.slice(0, block.start)}${event.currentTarget.value}${text.slice(block.end)}`)}
                   onBlur={() => setActive(null)}
                   onKeyDown={(event) => {
-                    // Esc closes the open paragraph first; the next Esc reaches the editor and cancels.
                     if (isComposingKey(event.nativeEvent) || !matchesShortcut(event, 'answerEditor.cancel')) return;
                     event.preventDefault();
                     event.stopPropagation();
@@ -251,9 +225,6 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({ path, turnIndex, text,
             <Box
               className={styles.block}
               data-rewriting={index === jobBlock || undefined}
-              // A link in an answer being edited is text to edit, not a page to open.
-              // Events from the writing tools panel reach here through the React tree (it is portalled
-              // out of the block in the DOM); only presses on the block itself count.
               onClickCapture={(event) => {
                 if (!event.currentTarget.contains(event.target as Node)) return;
                 if ((event.target as Element).closest('a')) event.preventDefault();
@@ -272,7 +243,6 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({ path, turnIndex, text,
                   onChange={(opened) => { if (!opened) setToolsFor(null); }}
                   position="bottom-end"
                   shadow="md"
-                  // The panel is taller than a short window: capped to the room on its side, its list scrolls.
                   middlewares={{ flip: true, shift: true, size: { padding: 12 } }}
                   closeOnClickOutside={false}
                   closeOnEscape={false}

@@ -9,16 +9,10 @@ import { applyEventChanges, buildEventIcs, inspectEventIcs } from './eventIcs';
 import type { EditRefusal, EventTimes } from './eventIcs';
 import { CalendarArgumentError, MAX_READ_SPAN_DAYS, eventTimesFrom, formatTimes, parseWhen } from './eventTime';
 
-/**
- * What the Calendar connector's tools do: list the calendars, read a window of events (every kind
- * of calendar), and add, change or delete one event on a CalDAV calendar the account may write.
- */
-
 export interface CalendarServiceDeps {
   find: (ref: string) => CalendarLookup;
   read: (calendar: ResolvedCalendar, window: CalendarWindow, signal?: AbortSignal) => Promise<CalendarEventRead[]>;
   dav: (accountId: string) => DavClient;
-  /** Reads the calendar lists that are due again (before every tool); names the accounts whose list may be out of date. */
   freshen: () => Promise<string[]>;
   now: () => Date;
   newUid: () => string;
@@ -38,7 +32,6 @@ export interface EventArgs {
   description?: string;
 }
 
-/** `<calendar id>~<resource name>`: the calendar says where, the name which resource. */
 export function eventIdOf(calendarId: string, resourceUrl: string): string {
   const name = new URL(resourceUrl).pathname.split('/').filter(Boolean).pop() ?? '';
   return `${calendarId}~${name}`;
@@ -52,11 +45,6 @@ function splitEventId(eventId: string): { calendarId: string; name: string } {
   return { calendarId, name };
 }
 
-/**
- * The resource inside the calendar's own collection, and nowhere else: the URL parser reads "\" as
- * "/" and ".." as up, so the name is checked again after resolving, against the collection's origin
- * and path (a request carries the account's password).
- */
 function resourceUrl(calendar: ResolvedCalendar, name: string): string {
   const base = new URL(calendar.url.endsWith('/') ? calendar.url : `${calendar.url}/`);
   const invalid = new CalendarArgumentError('event_id must be one calendar_events returned');
@@ -142,7 +130,6 @@ export function createCalendarService(deps: CalendarServiceDeps) {
     const calendars = args.calendar?.trim() ? lookup(args.calendar) : lookup('');
     const failed: { calendar: string; error: string }[] = [];
     const found: CalendarEventRead[] = [];
-    // Side by side: each calendar is its own request, and a slow one should not hold up the rest.
     const results = await Promise.allSettled(calendars.map((calendar) => deps.read(calendar, window, signal)));
     if (signal?.aborted) throw signal.reason ?? new Error('aborted');
     results.forEach((result, index) => {

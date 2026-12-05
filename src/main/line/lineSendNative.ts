@@ -1,10 +1,8 @@
-/**
- * Requests to the native send core. Key material comes picked by readySendKeys, which stops on a
- * missing key or disabled sealing first, and is passed in the request only; it is never logged.
- */
-import { LineError } from './errors';
+import { isLineErrorCode, LineError } from './errors';
+import type { NativeSourceFields } from './nativeAccountsContract';
+import { adaptMessage } from './nativeMessageAdapt';
 import type { NativeClientEnv, NativeSendFileRequest, NativeSendRequest, NativeSendResult } from './nativeContract';
-import { CONTENT_TEXT, readySendKeys, type NativeKeyPicker, type ReadyKeys } from './lineSendText';
+import { CONTENT_TEXT, NO_SEND_KEYS, readySendKeys, type NativeKeyPicker, type ReadyKeys } from './lineSendText';
 import type { PreparedFile } from './lineSendFilePrep';
 import type { LineReader } from './reader';
 
@@ -18,17 +16,33 @@ export interface NativeTextPlanInput {
   ready: ReadyKeys;
   clientId: string;
   createdTime: number;
-  /** The id of the message replied to; '' for none. */
   relatedId?: string;
-  /** The MENTION metadata value; '' for none. */
   mentionMeta?: string;
   randomSeedB64?: string;
-  /** A real send (dryRun false) carries the access tokens and the client env for the native POST. */
   tokens?: string[];
   clientEnv?: NativeClientEnv;
+  source?: NativeSourceFields;
 }
 
-/** Builds the native request for a text send. */
+export function nativeSourceKeys(chatId: string): ReadyKeys {
+  return { version: chatId.startsWith('c') ? 2 : 1, keys: { myPrivB64: '', myKeyId: 0, recvKeyId: 0 } };
+}
+
+export const sourceKeyPicker: NativeKeyPicker = async (req) => ({ state: 'ready', ...nativeSourceKeys(req.chatId) });
+
+export function withStoredKeyColumns(pick: NativeKeyPicker): NativeKeyPicker {
+  return async (req) => {
+    const km = await pick(req);
+    if (km.code || (km.state !== 'ready' && km.state !== 'disabled')) return km;
+    const stored = { ...(req.keychain ? { keychain: req.keychain } : {}), ...(req.publicKeys ? { publicKeys: req.publicKeys } : {}) };
+    return { ...km, keys: { ...(km.keys ?? NO_SEND_KEYS), ...stored } };
+  };
+}
+
+function toTypeOf(chatId: string): 0 | 2 {
+  return chatId.startsWith('c') ? 2 : 0;
+}
+
 export function buildNativeTextRequest(input: NativeTextPlanInput): NativeSendRequest {
   const real = input.tokens !== undefined;
   const { version, keys } = input.ready;
@@ -36,7 +50,7 @@ export function buildNativeTextRequest(input: NativeTextPlanInput): NativeSendRe
     chatId: input.chatId,
     from: input.from,
     version,
-    toType: version === 2 ? 2 : 0,
+    toType: toTypeOf(input.chatId),
     contentType: CONTENT_TEXT,
     text: input.text,
     keys,
@@ -48,21 +62,29 @@ export function buildNativeTextRequest(input: NativeTextPlanInput): NativeSendRe
     ...(real && input.clientEnv ? { clientEnv: input.clientEnv } : {}),
     tokens: input.tokens ?? [],
     dryRun: !real,
+    ...input.source,
   };
 }
 
-/** Sends the text through the native core (POST, token iteration, reply classification). One call, never retried. */
 export async function nativeTextSend(input: NativeTextPlanInput & { tokens: string[] }, send: NativeSender): Promise<NativeSendResult> {
   return send(buildNativeTextRequest(input));
 }
 
-/** Runs the text dry run through native and returns its plan vectors. */
-export async function nativeTextDryRun(input: NativeTextPlanInput, send: NativeSender): Promise<NativeSendResult> {
-  const res = await send(buildNativeTextRequest(input));
+export async function nativeTextDryRun(input: NativeTextPlanInput, send: NativeSender, notify?: (note: string) => void): Promise<NativeSendResult> {
+  return dryRunResult(await send(buildNativeTextRequest(input)), notify);
+}
+
+function dryRunResult(res: NativeSendResult, notify?: (note: string) => void): NativeSendResult {
+  for (const note of res.notes ?? []) notify?.(adaptMessage(note));
   if (res.outcome !== 'dryrun') {
+    if (res.code && isLineErrorCode(res.code)) throw new LineError(res.code, adaptMessage(res.reason || res.code));
     throw new LineError('SEND_FAILED', `native dry run failed: ${res.code || res.outcome}`);
   }
   return res;
+}
+
+export async function nativeFileProbe(req: NativeSendFileRequest, send: NativeFileSender, notify?: (note: string) => void): Promise<NativeSendResult> {
+  return dryRunResult(await send({ ...req, dryRun: true }), notify);
 }
 
 export interface NativeFileInput {
@@ -75,16 +97,16 @@ export interface NativeFileInput {
   album?: { gid: string; seq: number; total: number };
   tokens: string[];
   clientEnv: NativeClientEnv;
+  source?: NativeSourceFields;
 }
 
-/** Builds the native request for one file, with the keys of this moment (state checked first). */
 export async function buildNativeFileRequest(reader: LineReader, pick: NativeKeyPicker | undefined, input: NativeFileInput): Promise<NativeSendFileRequest> {
-  const { version, keys } = await readySendKeys(reader, input.chatId, pick);
+  const { keys } = await readySendKeys(reader, input.chatId, pick);
   const f = input.job.file;
   return {
     chatId: input.chatId,
     from: input.from,
-    toType: version === 2 ? 2 : 0,
+    toType: toTypeOf(input.chatId),
     keys,
     clientId: input.clientId,
     createdTime: input.createdTime,
@@ -101,8 +123,10 @@ export async function buildNativeFileRequest(reader: LineReader, pick: NativeKey
       ...(f.width ? { width: f.width } : {}),
       ...(f.height ? { height: f.height } : {}),
       ...(f.duration_ms ? { durationMs: f.duration_ms } : {}),
+      ...(input.job.animated ? { animated: true } : {}),
     },
     ...(input.album ? { album: input.album } : {}),
     dryRun: false,
+    ...input.source,
   };
 }

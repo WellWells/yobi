@@ -1,12 +1,5 @@
-/**
- * The notes and albums tools: their argument checks, in line-cli's order and words (flags named as
- * parameters, commands as tools), and the call each one makes. As everywhere in this connector, an
- * empty string is a parameter not given (models fill optional fields with ""); a parameter with
- * older names is read with timelineArg, as the action gate reads it. Ids are strings: an
- * 18-digit id sent as a number has already lost digits to JSON.
- */
 import { boolArg, invalid, limitArg, stringArg } from './lineArgs';
-import { timelineArg } from './lineTimelineArgs';
+import { ALBUM_ID_NAMES, NOTE_ID_NAMES, timelineArg } from './lineTimelineArgs';
 import { TOOL_WORDS } from './lineNotes';
 import type { LineServiceLike } from './lineService';
 import { goQuote } from './lineGoText';
@@ -24,14 +17,12 @@ function given(value: unknown): boolean {
   return value !== undefined && value !== null && value !== '';
 }
 
-/** An id parameter: '' when not given; anything but a string is refused. */
 function idArg(value: unknown, name: string, kind: string): string {
   if (!given(value)) return '';
   if (typeof value !== 'string') throw invalid(`${name} needs a ${kind} id as a string, exactly as the notes and albums tools give it`);
   return value.trim();
 }
 
-/** An id the call cannot do without (line-cli's needID). */
 function needId(tool: string, name: string, value: unknown, kind: string): string {
   const id = idArg(value, name, kind);
   if (!id) throw invalid(`${tool} requires ${name} <${kind} id>`);
@@ -39,7 +30,6 @@ function needId(tool: string, name: string, value: unknown, kind: string): strin
   return id;
 }
 
-/** A list parameter (photo, file): one value is a list of one; '' is no entry. */
 function listArg(value: unknown, name: string, what: string): string[] {
   if (!given(value)) return [];
   return (Array.isArray(value) ? value : [value]).map((entry) => {
@@ -72,7 +62,6 @@ function messageArg(args: Args, tool: string): string {
   return args.message;
 }
 
-/** line-cli's notes cursor, POSTID:TIME as a note of an earlier call printed it. */
 function cursorArg(value: unknown): NativeNoteCursor | undefined {
   if (!given(value)) return undefined;
   const s = stringArg(value).trim();
@@ -91,7 +80,7 @@ async function getNotes(run: TimelineRun, args: Args): Promise<TimelineAnswer> {
   const limit = limitArg(args.limit);
   const comments = limitArg(args.comments, TOOL_WORDS.comments);
   const ids = boolArg(args.ids, 'ids');
-  const id = idArg(timelineArg(args, 'id', 'post_id', 'note_id'), TOOL_WORDS.id, 'note');
+  const id = idArg(timelineArg(args, ...NOTE_ID_NAMES), TOOL_WORDS.id, 'note');
   if (id) {
     if (given(args.limit) || given(args.since) || given(args.until) || given(args.cursor)) {
       throw invalid(`${TOOL_WORDS.id} reads one note; ${TOOL_WORDS.limit}, ${TOOL_WORDS.since}, ${TOOL_WORDS.until} and ${TOOL_WORDS.cursor} apply to the list of notes`);
@@ -113,7 +102,7 @@ async function getAlbums(run: TimelineRun, args: Args): Promise<TimelineAnswer> 
   const chat = chatArg(args, tool);
   const limit = limitArg(args.limit);
   const ids = boolArg(args.ids, 'ids');
-  const id = idArg(timelineArg(args, 'id', 'album_id'), TOOL_WORDS.id, 'album');
+  const id = idArg(timelineArg(args, ...ALBUM_ID_NAMES), TOOL_WORDS.id, 'album');
   if (!id) {
     if (given(args.limit)) throw invalid(`${TOOL_WORDS.limit} applies to the photos of one album; add ${TOOL_WORDS.id} <album id>`);
     return listAlbums(run, chat);
@@ -125,13 +114,13 @@ async function getAlbums(run: TimelineRun, args: Args): Promise<TimelineAnswer> 
 async function downloadNote(run: TimelineRun, args: Args): Promise<TimelineAnswer> {
   const tool = TOOL_WORDS.notesDownload;
   const chat = chatArg(args, tool);
-  return downloadNoteMedia(run, chat, needId(tool, TOOL_WORDS.id, timelineArg(args, 'id', 'post_id', 'note_id'), 'note'));
+  return downloadNoteMedia(run, chat, needId(tool, TOOL_WORDS.id, timelineArg(args, ...NOTE_ID_NAMES), 'note'));
 }
 
 async function downloadAlbumPhotos(run: TimelineRun, args: Args): Promise<TimelineAnswer> {
   const tool = TOOL_WORDS.albumsDownload;
   const chat = chatArg(args, tool);
-  const id = needId(tool, TOOL_WORDS.id, timelineArg(args, 'id', 'album_id'), 'album');
+  const id = needId(tool, TOOL_WORDS.id, timelineArg(args, ...ALBUM_ID_NAMES), 'album');
   const limit = limitArg(args.limit);
   const photos = timelineArg(args, 'photo', 'photos', 'photo_ids');
   if (given(photos) && listArg(photos, TOOL_WORDS.photo, 'photo ids').length > 0 && given(args.limit)) {
@@ -147,18 +136,18 @@ async function addNote(run: TimelineRun, args: Args): Promise<TimelineAnswer> {
   return writeNoteText(run, 'note_add', { to, message, dryRun: boolArg(args.dry_run, 'dry_run'), allowDuplicate: boolArg(args.allow_duplicate, 'allow_duplicate') });
 }
 
-async function commentNote(run: TimelineRun, args: Args): Promise<TimelineAnswer> {
-  const tool = TOOL_WORDS.notesComment;
+async function noteText(run: TimelineRun, args: Args, op: 'note_comment' | 'note_edit'): Promise<TimelineAnswer> {
+  const tool = op === 'note_comment' ? TOOL_WORDS.notesComment : TOOL_WORDS.notesEdit;
   const to = toArg(args, tool);
-  const id = needId(tool, TOOL_WORDS.id, timelineArg(args, 'id', 'post_id', 'note_id'), 'note');
+  const id = needId(tool, TOOL_WORDS.id, timelineArg(args, ...NOTE_ID_NAMES), 'note');
   const message = messageArg(args, tool);
-  return writeNoteText(run, 'note_comment', { to, id, message, dryRun: boolArg(args.dry_run, 'dry_run'), allowDuplicate: boolArg(args.allow_duplicate, 'allow_duplicate') });
+  return writeNoteText(run, op, { to, id, message, dryRun: boolArg(args.dry_run, 'dry_run'), allowDuplicate: boolArg(args.allow_duplicate, 'allow_duplicate') });
 }
 
 async function removeNote(run: TimelineRun, args: Args): Promise<TimelineAnswer> {
   const tool = TOOL_WORDS.notesDelete;
   const to = toArg(args, tool);
-  const id = needId(tool, TOOL_WORDS.id, timelineArg(args, 'id', 'post_id', 'note_id'), 'note');
+  const id = needId(tool, TOOL_WORDS.id, timelineArg(args, ...NOTE_ID_NAMES), 'note');
   const raw = timelineArg(args, 'comment', 'comment_id');
   const comment = given(raw) ? needId(tool, TOOL_WORDS.comment, raw, 'comment') : '';
   return deleteNote(run, { to, id, ...(comment ? { comment } : {}), dryRun: boolArg(args.dry_run, 'dry_run') });
@@ -168,7 +157,7 @@ async function addPhotos(run: TimelineRun, args: Args): Promise<TimelineAnswer> 
   const tool = TOOL_WORDS.albumsAdd;
   const to = toArg(args, tool);
   const title = stringArg(args.title);
-  const rawId = timelineArg(args, 'id', 'album_id');
+  const rawId = timelineArg(args, ...ALBUM_ID_NAMES);
   const files = listArg(args.file, TOOL_WORDS.file, 'the paths of photos on this computer');
   let id = '';
   if (given(title) && given(rawId)) throw invalid(`give ${TOOL_WORDS.title} for a new album or ${TOOL_WORDS.id} for an existing one, not both`);
@@ -187,7 +176,7 @@ async function addPhotos(run: TimelineRun, args: Args): Promise<TimelineAnswer> 
 async function removeAlbum(run: TimelineRun, args: Args): Promise<TimelineAnswer> {
   const tool = TOOL_WORDS.albumsDelete;
   const to = toArg(args, tool);
-  const id = needId(tool, TOOL_WORDS.id, timelineArg(args, 'id', 'album_id'), 'album');
+  const id = needId(tool, TOOL_WORDS.id, timelineArg(args, ...ALBUM_ID_NAMES), 'album');
   return deleteAlbum(run, { to, id, photos: photoIds(timelineArg(args, 'photo', 'photos', 'photo_ids')), dryRun: boolArg(args.dry_run, 'dry_run') });
 }
 
@@ -197,13 +186,13 @@ const CALLS: Readonly<Record<string, (run: TimelineRun, args: Args) => Promise<T
   line_download_note_media: downloadNote,
   line_download_album: downloadAlbumPhotos,
   line_add_note: addNote,
-  line_comment_note: commentNote,
+  line_comment_note: (run, args) => noteText(run, args, 'note_comment'),
+  line_edit_note: (run, args) => noteText(run, args, 'note_edit'),
   line_delete_note: removeNote,
   line_add_album_photos: addPhotos,
   line_delete_album: removeAlbum,
 };
 
-/** Runs one of the notes and albums tools; null when `name` is not one of them. */
 export function callLineTimelineTool(service: LineServiceLike, name: string, args: Args, signal?: AbortSignal): Promise<TimelineAnswer> | null {
   const call = Object.hasOwn(CALLS, name) ? CALLS[name] : undefined;
   if (!call) return null;

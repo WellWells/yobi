@@ -16,27 +16,19 @@ import { SettingField } from './SettingField';
 import { StatusLine } from './StatusLine';
 import { useI18nStore } from '../store/i18nStore';
 
-/**
- * What applying did. `changed` = the field is no longer the text the draft started from (edited
- * elsewhere, or a different target), so nothing was written and the draft stays.
- */
 export type PromptDraftApply = boolean | 'changed';
 
 export interface PromptAuthorDialogProps {
   kind: PromptAuthorKind;
   currentPrompt: string;
   t: (key: string) => string;
-  /** Receives the draft and the text it was made from, as it was when the dialog opened. */
   onApply: (prompt: string, base: string) => Promise<PromptDraftApply>;
   onClose: () => void;
-  /** Overrides the kind's own title (the flow fields and custom instructions name their field). */
   title?: string;
-  /** Flow kinds: the step's data, the same catalog as its Insert data menu. */
   variables?: PromptDraftVariable[];
   context?: PromptDraftContext;
 }
 
-/** The refs as the app language lists them: 「{{a}}、{{b}}」, "{{a}}, {{b}}". */
 export function draftRefList(list: string[], locale: string): string {
   const refs = list.map((name) => `{{${name}}}`);
   try {
@@ -47,7 +39,6 @@ export function draftRefList(list: string[], locale: string): string {
 }
 
 export function PromptAuthorDialog({ kind, currentPrompt, t, onApply, onClose, title, variables, context }: PromptAuthorDialogProps) {
-  // The text the draft is for, fixed when the dialog opens: a late change to the field is not it.
   const [base] = useState(currentPrompt);
   const locale = useI18nStore((s) => s.locale);
   const [instructions, setInstructions] = useState('');
@@ -134,7 +125,7 @@ export function PromptAuthorDialog({ kind, currentPrompt, t, onApply, onClose, t
   return (
     <AppModal opened onClose={close} title={title ?? t(`settings.promptAuthor.${kind}Title`)} icon={<Sparkles size={18} />} size="lg" zIndex={Z_MODAL}>
       <Stack gap={14}>
-        {/* Separate lines: a joining space reads wrong after CJK punctuation. */}
+        {}
         <Stack gap={2}>
           <Text fz="var(--font-size-sm)" c="dimmed">
             {t(writing && kind !== 'youtube' && kind !== 'maps' ? 'settings.promptAuthor.writeHint' : 'settings.promptAuthor.hint')}

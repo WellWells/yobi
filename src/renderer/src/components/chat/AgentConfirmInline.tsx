@@ -5,11 +5,6 @@ import { useI18nStore } from '../../store/i18nStore';
 import { useAgentConfirmStore } from '../../store/agentConfirmStore';
 import { AgentConfirmContent, confirmHeading } from '../AgentConfirmContent';
 
-/**
- * A run's confirmation inside its own turn instead of a modal over the whole window.
- * The same content and buttons as the modal; it registers itself as shown so the modal stays down
- * for it (`confirmPlace`).
- */
 export const AgentConfirmInline: React.FC<{ runId: string }> = ({ runId }) => {
   const request = useAgentConfirmStore((s) => s.queue.find((item) => item.runId === runId));
   if (!request) return null;
@@ -24,7 +19,6 @@ function InlineCard({ request }: { request: AgentConfirmPayload }) {
   const titleId = useId();
 
   useEffect(() => showInline(request.id), [showInline, request.id]);
-  // It arrives under the turn being watched; bring it into view without taking focus from the composer.
   useEffect(() => {
     if (ref.current?.checkVisibility?.() === false) return;
     ref.current?.scrollIntoView?.({ block: 'nearest' });

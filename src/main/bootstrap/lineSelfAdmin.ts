@@ -1,8 +1,3 @@
-/**
- * What LINE PC's `Yobi /users` and `Yobi /groups` read and write: the settings page's own writes
- * (approve, block, grants, unpair, group grants), each followed by the broadcast the settings page
- * refetches on — so a change made from LINE shows there at once.
- */
 import type { BotGrant, BotGroupGrant } from '../../shared/botPermissions';
 import {
   approveBotPairingRequest,
@@ -22,7 +17,6 @@ import { isLineDirectChat } from '../lineSelf/chats';
 const LINE_SELF_ACCOUNTS: ManagedAccountSource = {
   platform: 'lineSelf',
   paired: () => config.lineSelf.pairing.pairedUsers.map((user) => ({ id: user.userId, name: user.displayName ?? '' })),
-  // A LINE person's id is `u` and 32 hex digits — the same shape as a 1:1 chat's id.
   isUserId: isLineDirectChat,
 };
 

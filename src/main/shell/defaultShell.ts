@@ -3,21 +3,11 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { jsonrepair } from 'jsonrepair';
 
-/*
- * The shell a chat `!` command runs in: the one the user's own terminal opens. On Windows that is
- * Windows Terminal's default profile, when it is a shell Yobi can drive (PowerShell 7, Windows
- * PowerShell, cmd); a profile that is not one (WSL, ssh, Git Bash, a program) and a machine
- * without Windows Terminal fall back to PowerShell 7 → Windows PowerShell → cmd. On macOS and
- * Linux it is the login shell. Read on every run, so a changed default applies without a restart.
- */
-
 export type ShellKind = 'pwsh' | 'powershell' | 'cmd' | 'posix' | 'fish';
 
 export interface ResolvedShell {
   kind: ShellKind;
-  /** The executable: an absolute path, or a bare name the process search path finds. */
   path: string;
-  /** What the chat shows: pwsh, Windows PowerShell, cmd, zsh. */
   label: string;
 }
 
@@ -26,7 +16,6 @@ export interface ShellEnvironment {
   env: NodeJS.ProcessEnv;
   readText: (file: string) => Promise<string | null>;
   exists: (file: string) => Promise<boolean>;
-  /** The account's login shell (`os.userInfo().shell`), or null. */
   loginShell: () => string | null;
 }
 
@@ -49,7 +38,6 @@ export interface TerminalProfile {
   source?: string;
 }
 
-/** Windows Terminal's settings files, packaged (stable, preview) and unpackaged, in that order. */
 export function terminalSettingsFiles(env: NodeJS.ProcessEnv): string[] {
   const local = envValue(env, 'LOCALAPPDATA');
   if (!local) return [];
@@ -61,7 +49,6 @@ export function terminalSettingsFiles(env: NodeJS.ProcessEnv): string[] {
   ];
 }
 
-/** The profile Windows Terminal opens by default, from its settings text (comments allowed). */
 export function defaultTerminalProfile(settingsText: string): TerminalProfile | null {
   let settings: unknown;
   try {
@@ -76,12 +63,10 @@ export function defaultTerminalProfile(settingsText: string): TerminalProfile | 
     (entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === 'object',
   );
   const wanted = typeof defaultProfile === 'string' ? defaultProfile.trim().toLowerCase() : '';
-  // Without a default, Windows Terminal opens the first profile.
   const chosen = wanted
     ? list.find((entry) => [entry.guid, entry.name].some((id) => typeof id === 'string' && id.trim().toLowerCase() === wanted))
     : list[0];
   if (!chosen) {
-    // A built-in profile that the file never lists still has a known shell.
     return wanted === WINDOWS_POWERSHELL_PROFILE || wanted === COMMAND_PROMPT_PROFILE ? { guid: wanted } : null;
   }
   const text = (key: string): string | undefined => (typeof chosen[key] === 'string' ? (chosen[key] as string) : undefined);
@@ -97,10 +82,6 @@ function expandWindowsVariables(text: string, env: NodeJS.ProcessEnv): string {
   return text.replace(/%([^%]+)%/g, (whole, name: string) => envValue(env, name) || whole);
 }
 
-/**
- * The program a command line starts, with `%VAR%` expanded: the quoted first token, else up to the
- * first `.exe` (an unquoted `C:\Program Files\…\pwsh.exe`), else the first word.
- */
 export function commandLineProgram(commandline: string, env: NodeJS.ProcessEnv): string {
   const expanded = expandWindowsVariables(commandline.trim(), env);
   const quoted = /^"([^"]*)"/.exec(expanded);

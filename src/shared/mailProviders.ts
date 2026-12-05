@@ -1,8 +1,3 @@
-/**
- * Mail services the Mail card can fill in from the address alone. Each one signs in to IMAP and
- * SMTP with the same app password; the card links to the page that issues it.
- */
-
 export interface MailServer {
   host: string;
   port: number;
@@ -15,9 +10,7 @@ export interface MailProvider {
   domains: readonly string[];
   imap: MailServer;
   smtp: MailServer;
-  /** Where the user makes an app password: the page itself where known, else the service's help. */
   helpUrl?: string;
-  /** Takes no password at all: the card offers the service's own sign-in instead. */
   signIn?: 'microsoft';
 }
 
@@ -27,7 +20,6 @@ export const MAIL_PROVIDERS: readonly MailProvider[] = [
     domains: ['gmail.com', 'googlemail.com'],
     imap: { host: 'imap.gmail.com', port: 993 },
     smtp: { host: 'smtp.gmail.com', port: 465 },
-    // The page that creates one (it asks the user to sign in and to have 2-Step Verification on).
     helpUrl: 'https://myaccount.google.com/apppasswords',
   },
   {
@@ -45,8 +37,6 @@ export const MAIL_PROVIDERS: readonly MailProvider[] = [
     helpUrl: 'https://support.apple.com/102654',
   },
   {
-    // Microsoft ended Basic Authentication for Outlook.com on 2024-09-16, so app passwords are
-    // refused: these mailboxes sign in with a Microsoft account (`microsoftMail.ts`).
     id: 'outlook',
     domains: ['outlook.com', 'hotmail.com', 'live.com', 'msn.com', 'outlook.com.tw', 'hotmail.com.tw', 'live.com.tw'],
     imap: { host: 'outlook.office365.com', port: 993 },
@@ -73,7 +63,6 @@ export function detectMailProvider(address: string): MailProviderMatch {
   return provider ? { kind: 'preset', provider } : { kind: 'unknown' };
 }
 
-/** The IMAP server for an account: the one the user typed, else the one its address implies. */
 export function resolveImapServer(address: string, typed: { host: string; port: number }): MailServer | null {
   const host = typed.host.trim();
   if (host) return { host, port: typed.port > 0 ? typed.port : IMAP_TLS_PORT };

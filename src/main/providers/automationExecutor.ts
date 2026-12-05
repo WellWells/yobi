@@ -1,10 +1,6 @@
 import type { WebContents } from 'electron';
 import { withTimeout } from '../promiseRace';
 
-/**
- * The longest a page script may run when `timeoutMs` is the provider's no-output limit: the script
- * itself gives up after that long without a new word, so a slow but steady answer runs on to here.
- */
 export function automationHardTimeoutMs(timeoutMs: number): number {
   return Math.max(timeoutMs * 5, 300_000);
 }
@@ -23,12 +19,10 @@ export async function executeAutomationWithTimeout<T>(
       () => new Error(`${providerLabel} automation timed out (Node side)`),
     )) as T;
   } catch (err: unknown) {
-    // i18n.ts reads this prefix (AUTOMATION_FAILED_RE) to localize the failure.
     throw new Error(`${providerLabel} automation failed: ${(err as Error).message}`);
   }
 }
 
-/** Runs a page script with a user gesture; rejects with "timed out after N ms" if it hangs. */
 export function executeWithTimeout<T>(wc: WebContents, script: string, timeoutMs: number): Promise<T> {
   return withTimeout(
     wc.executeJavaScript(script, true) as Promise<T>,
@@ -48,7 +42,6 @@ export async function countElements(wc: WebContents, selector: string): Promise<
   }
 }
 
-/** One count per selector, all read in a single round trip; 0 for each when the page cannot answer. */
 async function countEach(wc: WebContents, selectors: readonly string[]): Promise<number[]> {
   try {
     const counts = (await wc.executeJavaScript(
@@ -59,7 +52,6 @@ async function countEach(wc: WebContents, selectors: readonly string[]): Promise
       return counts.map((n) => (typeof n === 'number' ? n : 0));
     }
   } catch {
-    // Mid-navigation the page cannot answer; treat it like countElements does.
   }
   return selectors.map(() => 0);
 }
@@ -68,7 +60,6 @@ const SETTLE_INTERVAL_MS = 200;
 const SETTLE_SAMPLES = 3;
 const SETTLE_TIMEOUT_MS = 8_000;
 
-/** Counts once every selector has read the same for SETTLE_SAMPLES samples in a row. */
 export async function settledElementCounts(wc: WebContents, selectors: readonly string[]): Promise<number[]> {
   const deadline = Date.now() + SETTLE_TIMEOUT_MS;
   let counts = await countEach(wc, selectors);
@@ -86,10 +77,6 @@ export async function settledElementCounts(wc: WebContents, selectors: readonly 
   return counts;
 }
 
-/**
- * Answer counts to anchor a send on, one per selector. Only a page that may still be rendering
- * earlier answers in waits for them to hold still; any other page's counts are final as read.
- */
 export async function anchorCounts(
   wc: WebContents,
   selectors: readonly string[],

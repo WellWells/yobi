@@ -10,7 +10,6 @@ import { DEFAULT_STEP_TIMEOUT_MS } from '../../shared/flowStepTimeout';
 export const BROWSER_STEP_TIMEOUT_MS = 300_000;
 const DEFAULT_LLM_TIMEOUT_MS = 120_000;
 const MAX_DELAY_MS = 3_600_000;
-/** A 4K video over a home connection: the download and its merge, not one HTTP request. */
 export const YTDL_STEP_TIMEOUT_MS = 1_800_000;
 
 function normalizeTimeoutMs(value: number | undefined, fallbackMs: number): number {
@@ -18,15 +17,10 @@ function normalizeTimeoutMs(value: number | undefined, fallbackMs: number): numb
   return Math.max(1_000, Math.trunc(value));
 }
 
-/** An explicit 0 waits 0 ms; only a missing, blank or non-numeric value falls back to 1 s. */
 export function resolveDelayMs(config: Record<string, string> | undefined): number {
   return clampIntField(config?.delayMs, 1_000, 0, MAX_DELAY_MS);
 }
 
-/**
- * The response timeout: how long the model may go without a new word. Every provider reads it that
- * way (the page scripts' idle limit, the BYOK stream's), chat included.
- */
 export function llmIdleTimeoutMs(deps: FlowExecutorDeps): number {
   return normalizeTimeoutMs(deps.getResponseTimeoutMs?.(), DEFAULT_LLM_TIMEOUT_MS);
 }
@@ -37,21 +31,15 @@ export function resolveStepTimeoutMs(
   config?: Record<string, string>,
 ): number {
   if (type === 'llm') {
-    // The whole step, not the idle limit: capped at the response timeout itself, a flow cut off a
-    // long answer still arriving that chat would have waited for.
     return automationHardTimeoutMs(llmIdleTimeoutMs(deps));
   }
   if (type === 'delay') {
     return resolveDelayMs(config) + 10_000;
   }
-  // Several videos of a post one after another, then Gemini watching one, can outlast five minutes.
-  // A sticker pack is downloaded, converted sticker by sticker and uploaded to Telegram in one step.
   if (type === 'youtube_download' || type === 'x_media' || type === 'sticker_store') return YTDL_STEP_TIMEOUT_MS;
-  // A file goes up a home connection: a large upload (up to Telegram's 2000 MiB) can take as long
-  // as the download did, so it gets the download's time.
-  if (type === 'bot' && (config?.attachment ?? '').trim()) return YTDL_STEP_TIMEOUT_MS;
+  if ((type === 'bot' || type === 'line_send') && (config?.attachment ?? '').trim()) return YTDL_STEP_TIMEOUT_MS;
+  if (type === 'line_send') return BROWSER_STEP_TIMEOUT_MS;
   if (type === 'browser' || type === 'rss' || type === 'scraper' || type === 'research' || type === 'gmap_reviews' || type === 'youtube' || type === 'youtube_subs' || type === 'youtube_info' || type === 'x_posts' || type === 'ptt_board' || type === 'x_thread' || type === 'x_trends' || type === 'browser_js' || type === 'file_download' || type === 'share'
-    // A connector call may wait out a connect and then the registry's own 120 s call timeout.
     || type === 'mcp') {
     return BROWSER_STEP_TIMEOUT_MS;
   }
@@ -140,7 +128,6 @@ export function emitLog(
   });
 }
 
-/** A step skipped on purpose: it carries a note code for the run panel to word, never an `error`. */
 export function emitSkipNote(
   onLog: LogCallback | undefined,
   flowId: string,
@@ -195,10 +182,6 @@ export function execContinue(): string {
   throw new ContinueLoopSignal();
 }
 
-/**
- * Where the loop/if block opened at `startIdx` ends. An unclosed block (hand-edited, imported or
- * an old save) runs to the end of the flow, so a missing closer is `steps.length`, not -1.
- */
 export function findBlockEndIndex(steps: SkillInstance[], startIdx: number): number {
   const end = findMatchingMarker(steps, startIdx);
   return end < 0 ? steps.length : end;

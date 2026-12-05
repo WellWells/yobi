@@ -1,8 +1,3 @@
-/**
- * Sending as the user for the LINE PC bot: one message at a time with a gap between them, the
- * access token kept between sends (finding it means reading LINE's memory, seconds each time), and
- * the server ids of what was sent, so the bot never takes its own answer for a request.
- */
 import { basename } from 'node:path';
 import { Mutex } from '../flow/lanes';
 import { LineError } from '../line/errors';
@@ -10,21 +5,14 @@ import type { SendFilesRequest, SendRequest } from '../line/lineService';
 import type { SendFilesPlan } from '../line/lineSendFiles';
 import type { SendPlan } from '../line/lineSendText';
 
-/** Between two sends: a burst of answers reads as a person typing, not a script. */
 export const LINE_SELF_SEND_GAP_MS = 1_000;
 const SENT_IDS_KEPT = 500;
-/** What LINE sends as a photo (one too large still goes, as a file, in its place); a WebP is made a JPEG first. */
 const PHOTO_PATH = /\.(?:jpe?g|png)$/i;
 
 export interface LineSelfSenderDeps {
   send: (req: SendRequest) => Promise<SendPlan>;
   sendFiles: (req: SendFilesRequest) => Promise<SendFilesPlan>;
-  /** A fresh read of LINE's memory for access-token candidates. */
   scanTokens: () => Promise<string[]>;
-  /**
-   * A file as LINE sends it as a photo: a WebP made a JPEG (LINE takes only JPEG and PNG as photos),
-   * any other file itself. Without it a WebP goes as a file.
-   */
   photoFile?: (path: string) => Promise<string>;
   onLog: (message: string) => void;
   now?: () => number;
@@ -33,34 +21,21 @@ export interface LineSelfSenderDeps {
 }
 
 export interface LineSelfQuote {
-  /** A message of that chat to quote (LINE's Reply); left out when LINE will not take it. */
   replyTo?: string;
 }
 
 export interface LineSelfFileOptions extends LineSelfQuote {
-  /** Photos and videos as files. */
   asFile?: boolean;
 }
 
 export interface LineSelfSender {
-  /** Sends one text to a chat; resolves with LINE's id for it ('' when LINE did not say). */
   send: (chatId: string, text: string, quote?: LineSelfQuote) => Promise<string>;
-  /**
-   * Sends files on this computer to a chat as LINE shows them (unless `asFile`): two or more photos
-   * (a WebP made a JPEG) as one album where the first one is, every other file its own message; a
-   * file LINE will not take is logged and left out. The quote goes on the first send unless that is
-   * the album. Resolves with how many went.
-   */
   sendFiles: (chatId: string, paths: readonly string[], options?: LineSelfFileOptions) => Promise<number>;
-  /** Whether this message id is one the bot sent. */
   sentByBot: (messageId: string) => boolean;
-  /** The access-token candidates the sends use, read once and kept (a download of a request's photo uses them too). */
   tokens: () => Promise<string[]>;
-  /** Forgets the kept token (the bot stopped, or LINE was signed out). */
   reset: () => void;
 }
 
-/** A send that certainly did not reach LINE, so trying once more with a new token is safe. */
 function notDelivered(err: unknown): boolean {
   return err instanceof LineError && notDeliveredCode(err.code);
 }
@@ -69,7 +44,6 @@ function notDeliveredCode(code: string): code is 'SEND_FAILED' | 'TOKEN_NOT_FOUN
   return code === 'SEND_FAILED' || code === 'TOKEN_NOT_FOUND';
 }
 
-/** Refused before anything was sent: the quote, a file, or the text LINE will not take. */
 function refusedBeforeSending(err: unknown): boolean {
   return err instanceof LineError && err.code === 'INVALID_ARGUMENT';
 }
@@ -78,7 +52,6 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** The sends of a list of files: the photos together where the first one is, every other file alone. */
 export function fileSends(paths: readonly string[], asFile: boolean): string[][] {
   const photos = asFile ? [] : paths.filter((path) => PHOTO_PATH.test(path));
   if (photos.length < 2) return paths.map((path) => [path]);
@@ -114,8 +87,6 @@ export function createLineSelfSender(deps: LineSelfSenderDeps): LineSelfSender {
     return tokens;
   };
 
-  // One send after the gap. A kept token LINE no longer takes: scan once more and try again —
-  // never after SEND_UNCERTAIN, which may have been delivered.
   const paced = async <T>(run: () => Promise<T>): Promise<T> => {
     const wait = lastAt + gap - now();
     if (wait > 0) await sleep(wait);
@@ -134,8 +105,6 @@ export function createLineSelfSender(deps: LineSelfSenderDeps): LineSelfSender {
     }
   };
 
-  // A send quoting a message LINE will not take (unsent since, or not in this chat) is refused
-  // before anything goes: it goes once more without the quote. Any other failure is the send's own.
   const quoting = async <T>(replyTo: string | undefined, run: (replyTo?: string) => Promise<T>): Promise<T> => {
     if (!replyTo) return paced(() => run());
     try {
@@ -147,16 +116,12 @@ export function createLineSelfSender(deps: LineSelfSenderDeps): LineSelfSender {
     }
   };
 
-  // Every send is the bot's own decision: a repeated line ("Working on it…") or picture is not a
-  // mistake to stop, so the ten-minute duplicate guard of `line_send` does not apply.
   const sendText = (chatId: string, text: string, replyTo?: string): Promise<SendPlan> =>
     deps.send({ to: chatId, text, dryRun: false, allowDuplicate: true, tokens: keptTokens, ...(replyTo ? { replyTo } : {}) });
 
   const postFiles = (chatId: string, files: readonly string[], extra: Pick<SendFilesRequest, 'asFile' | 'replyTo' | 'album'>): Promise<SendFilesPlan> =>
     deps.sendFiles({ to: chatId, files, dryRun: false, allowDuplicate: true, tokens: keptTokens, ...extra });
 
-  // One file per send: alone, a file LINE refuses (a type it does not allow, too large) fails by
-  // itself instead of stopping the ones after it.
   const sendOne = async (chatId: string, path: string, asFile: boolean, replyTo?: string): Promise<number> => {
     try {
       const plan = await quoting(replyTo, (quote) => postFiles(chatId, [path], { ...(asFile ? { asFile } : {}), ...(quote ? { replyTo: quote } : {}) }));
@@ -174,10 +139,6 @@ export function createLineSelfSender(deps: LineSelfSenderDeps): LineSelfSender {
     return delivered;
   };
 
-  // The photos as one album, in one send. Nothing went because of the token: a throw, so `paced`
-  // reads a new one. A photo LINE will not take (refused before anything went) must not cost the
-  // others: each goes alone. Once the album started, only the photos never tried go alone — one
-  // that failed may have reached LINE.
   const sendAlbum = async (chatId: string, paths: readonly string[]): Promise<number> => {
     let plan: SendFilesPlan;
     try {
@@ -196,8 +157,6 @@ export function createLineSelfSender(deps: LineSelfSenderDeps): LineSelfSender {
     return plan.sent_count + (await sendEach(chatId, left));
   };
 
-  // Before any goes, so a WebP joins the album as its JPEG. One at a time: each is a decode by the
-  // platform. One that fails goes as it is.
   const asPhotos = async (paths: readonly string[]): Promise<readonly string[]> => {
     const photoFile = deps.photoFile;
     if (!photoFile) return paths;

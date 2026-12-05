@@ -14,7 +14,6 @@ import type { FlowVariable, TelegramSettingsSnapshot } from '../../../shared/typ
 
 const isGroupType = (type: string | undefined): boolean => type === 'group' || type === 'supergroup';
 
-/** The bot's groups by name: the ones it found it can post in, then any other it has met. */
 function groupsOf(snapshot: TelegramSettingsSnapshot): Array<{ id: string; name: string }> {
   const out = new Map<string, string>();
   for (const channel of snapshot.channels) {
@@ -28,27 +27,18 @@ function groupsOf(snapshot: TelegramSettingsSnapshot): Array<{ id: string; name:
 
 interface GroupList {
   groups: Array<{ id: string; name: string }>;
-  /** A bot token is saved and Telegram is on: the only setup the bot's groups need. */
   configured: boolean;
 }
 
 export interface TelegramGroupPickerProps {
-  /** The picked groups' ids, in order. */
   value: readonly string[];
   onChange: (value: string[]) => void;
   label: string;
   placeholder?: string;
   hint: string;
-  /** The flow's settings, so a `{{var.x}}` in the field shows the setting's name. */
   variables?: readonly FlowVariable[];
 }
 
-/**
- * Picks Telegram groups the bot is in, by name. What the field holds is always a named pill (a
- * group not in the list, from another computer, is "not in the list N"; a flow setting is its
- * name), and a Telegram that is not set up says so with the way to set it up. The list is read
- * once the picker is on screen.
- */
 export const TelegramGroupPicker: React.FC<TelegramGroupPickerProps> = ({ value, onChange, label, placeholder, hint, variables }) => {
   const t = useI18nStore((s) => s.t);
   const currentView = useAppStore((s) => s.currentView);

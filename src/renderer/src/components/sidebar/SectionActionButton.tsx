@@ -6,15 +6,9 @@ interface SectionActionButtonProps {
   icon: LucideIcon;
   label: string;
   onClick: () => void;
-  /** Something is set through it (a filter is on): drawn in the accent tint until it is cleared. */
   active?: boolean;
 }
 
-/**
- * A button on a section heading (the folders' 「＋」, the conversations' filter): unframed and
- * small, so the heading keeps its height. Forwards its ref and props so it can be a `Menu.Target`.
- * Its keys and presses stay its own — the list's keys and the row's drag never see them.
- */
 export const SectionActionButton = React.forwardRef<
   HTMLButtonElement,
   SectionActionButtonProps & Omit<React.ComponentPropsWithoutRef<'button'>, keyof SectionActionButtonProps | 'color' | 'style'>

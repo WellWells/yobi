@@ -80,12 +80,10 @@ export function isUploadable(mimeType: string | undefined, fileName: string | un
   return UPLOADABLE_EXTENSIONS.has(extensionOf(fileName));
 }
 
-/** The picture formats every image-taking BYOK preset reads (Gemini's API has no GIF). */
 const BYOK_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const BYOK_IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp'] as const;
 
 export function isByokImageFile(mimeType: string | undefined, fileName: string | undefined): boolean {
-  // The bytes decide in main (`byokImages.ts`); this only keeps other kinds of file out.
   if (BYOK_IMAGE_MIMES.has(normalizeMime(mimeType))) return true;
   return (BYOK_IMAGE_EXTENSIONS as readonly string[]).includes(extensionOf(fileName));
 }
@@ -106,7 +104,6 @@ const SOURCE_FILE_ATTACHMENT_ACCEPT = [
   ...[...TEXT_EXTENSIONS].sort().map((ext) => `.${ext}`),
 ].join(',');
 
-/** Providers whose composers accept source and data files as uploads, not just images and documents. */
 const SOURCE_FILE_PROVIDERS: ReadonlySet<Provider> = new Set(['chatgpt', 'claude', 'deepseek']);
 
 export function attachmentAcceptFor(provider: Provider): string {
@@ -120,10 +117,6 @@ export type AttachmentRefusal =
   | { kind: 'tooLarge'; maxBytes: number }
   | { kind: 'format'; extension: string };
 
-/**
- * Why this provider's page would refuse the file, from its measured policy; null when nothing
- * measured stands in the way. The renderer asks before holding a file, main before uploading one.
- */
 export function attachmentRefusalFor(provider: Provider, fileName: string, size: number): AttachmentRefusal | null {
   const policy = PROVIDER_ATTACHMENT_POLICIES[provider];
   const extension = extensionOf(fileName);
@@ -134,7 +127,6 @@ export function attachmentRefusalFor(provider: Provider, fileName: string, size:
   return null;
 }
 
-/** A byte ceiling as whole megabytes for messages ("100"). */
 export function megabytesLabel(bytes: number): string {
   return String(Math.floor(bytes / (1024 * 1024)));
 }

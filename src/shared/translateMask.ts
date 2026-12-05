@@ -1,17 +1,8 @@
 import { codeSpans, mathSpans, type TextSpan } from './inlineMathDelimiters';
 import { fencedLines } from './markdownFences';
 
-/**
- * Translation masking: what must come back exactly as written — code, formulas, web addresses,
- * footnote markers — is swapped for numbered `{{n}}` placeholders before the text is sent, and put
- * back afterwards. A reply where any placeholder is missing, repeated or invented is not patched
- * together: the caller shows it as the model wrote it, flagged.
- */
-
 export interface MaskedText {
-  /** The text with placeholders. */
   text: string;
-  /** The number of the first placeholder; `tokens[i]` is `{{first + i}}`. */
   first: number;
   tokens: string[];
 }
@@ -21,14 +12,11 @@ export type UnmaskResult =
   | { ok: false; text: string };
 
 const URL_RE = /\b(?:https?:\/\/|mailto:)[^\s<>()[\]{}"'`]+/gi;
-/** Punctuation that ends a sentence around an address rather than belonging to it. */
 const URL_TAIL = /[.,;:!?。，、；：！？）」』]+$/;
 const FOOTNOTE_RE = /\[\^[^\]\s]+\]/g;
-/** Text that already looks like a placeholder is masked too, so it cannot be mistaken for one. */
 const PLACEHOLDER_LIKE = /\{\{\s*\d+\s*\}\}/g;
 const PLACEHOLDER_IN_REPLY = /\{\{\s*(\d+)\s*\}\}/g;
 
-/** Spans in order, a later one dropped where it overlaps one already taken. */
 function claim(taken: TextSpan[], candidates: TextSpan[]): TextSpan[] {
   const out = [...taken];
   for (const span of candidates) {
@@ -48,7 +36,6 @@ function regexSpans(text: string, re: RegExp, trimTail?: RegExp): TextSpan[] {
   return spans;
 }
 
-/** Each closed fenced block, opener to closer, as one span: a code block travels as one placeholder. */
 function fenceBlocks(text: string): TextSpan[] {
   const lines = text.split('\n');
   const fenced = fencedLines(lines);
@@ -69,7 +56,6 @@ function fenceBlocks(text: string): TextSpan[] {
   return spans;
 }
 
-/** The text with everything that must survive word for word replaced by `{{n}}`, counting from `first`. */
 export function maskTranslation(source: string, first = 1): MaskedText {
   let spans = claim([], fenceBlocks(source));
   spans = claim(spans, codeSpans(source));
@@ -90,10 +76,6 @@ export function maskTranslation(source: string, first = 1): MaskedText {
   return { text: text + source.slice(copied), first, tokens };
 }
 
-/**
- * The reply with each placeholder put back. Every one must appear exactly once, and none that was
- * never sent; otherwise the reply is returned as the model wrote it, with `ok: false`.
- */
 export function unmaskTranslation(reply: string, masked: Pick<MaskedText, 'first' | 'tokens'>): UnmaskResult {
   const counts = new Map<number, number>();
   for (const match of reply.matchAll(PLACEHOLDER_IN_REPLY)) {
@@ -110,15 +92,12 @@ export function unmaskTranslation(reply: string, masked: Pick<MaskedText, 'first
   };
 }
 
-/** Parts sent together in one request, divided by a placeholder of their own. */
 export interface MaskedParts {
   text: string;
   parts: MaskedText[];
-  /** The placeholder numbers between parts, in order. */
   separators: number[];
 }
 
-/** Several texts in one request (a question and its answer), each masked, joined by a placeholder line. */
 export function maskTranslationParts(sources: readonly string[]): MaskedParts {
   const parts: MaskedText[] = [];
   const separators: number[] = [];
@@ -138,10 +117,6 @@ export function maskTranslationParts(sources: readonly string[]): MaskedParts {
   return { text: pieces.join('\n\n'), parts, separators };
 }
 
-/**
- * Each part of the reply, unmasked on its own; null when the dividing placeholders did not come
- * back exactly once and in order, so the parts cannot be told apart.
- */
 export function unmaskTranslationParts(reply: string, masked: MaskedParts): UnmaskResult[] | null {
   const pieces: string[] = [];
   let rest = reply;

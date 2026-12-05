@@ -5,13 +5,8 @@ import { defaultMapReviewsPrompt, MAP_REVIEW_FOCUS_PROMPTS } from '../../../../.
 import { withLanguagePlaceholder } from '../../../../../shared/promptLanguage';
 import { settingsApi } from '../../../api/electronApi';
 
-// The same in every app language, so it is built once.
 const MAPS_DEFAULT = defaultMapReviewsPrompt();
 
-/**
- * '' for an empty field or the untouched built-in report, which then keeps following the app
- * language; a copy of the old built-in report that spelled out a language counts as untouched too.
- */
 export function mapsPromptToStore(text: string): string {
   const trimmed = text.trim();
   return !trimmed || withLanguagePlaceholder(trimmed) === MAPS_DEFAULT.trim() ? '' : text;
@@ -19,7 +14,6 @@ export function mapsPromptToStore(text: string): string {
 
 export type MapsPreset = 'default' | keyof typeof MAP_REVIEW_FOCUS_PROMPTS;
 
-/** The template the text is, unchanged; null for anything the user edited. */
 export function mapsPresetOf(text: string): MapsPreset | null {
   if (!mapsPromptToStore(text)) return 'default';
   const trimmed = text.trim();

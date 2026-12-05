@@ -49,9 +49,7 @@ export const ShareConfig: React.FC<SkillConfigProps> = ({ step, onChange, t }) =
   }, [sharing, settings]);
 
   const rawFormat = (step.config.format ?? '').trim();
-  // A word the runner does not know falls back to PDF; a variable is read at run time.
   const unknownFormat = rawFormat !== '' && !rawFormat.includes('{{') && !isShareFormatToken(rawFormat);
-  // A primitive, so the card draws again only when the answer changes.
   const losingFile = useFlowStore((s) => {
     if (!sharing) return '';
     const flow = s.flows.find((f) => f.id === s.selectedFlowId);
@@ -70,7 +68,7 @@ export const ShareConfig: React.FC<SkillConfigProps> = ({ step, onChange, t }) =
 
   return (
     <Stack gap="xs">
-      {/* First: the format decides which fields follow. */}
+      {}
       <Input.Wrapper label={t('flow.skill.share.format')}>
         <AppSegmentedControl
           value={parsed.format}

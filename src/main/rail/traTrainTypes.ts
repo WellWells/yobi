@@ -1,8 +1,3 @@
-/**
- * TRA's fine-grained train classes (the ODS `CarClass`, TDX `TrainTypeID`) folded into the categories
- * a rider uses. The class → code pairs follow TDX's `v3/Rail/TRA/TrainType` list; the ODS
- * timetable carries only the class, so the fold has to live here.
- */
 const CATEGORY_BY_CODE: Readonly<Record<string, readonly [zh: string, en: string]>> = {
   '1': ['太魯閣', 'Taroko Express'],
   '2': ['普悠瑪', 'Puyuma Express'],
@@ -28,7 +23,6 @@ export const TRA_CLASS_CODES: Readonly<Record<string, string>> = {
   '4200': '7', '5230': '7',
 };
 
-/** The category of a TRA class; an unknown class is shown as its code rather than guessed. */
 export function traTypeName(carClass: string): { zh: string; en: string } {
   const code = TRA_CLASS_CODES[carClass];
   const category = code ? CATEGORY_BY_CODE[code] : undefined;
@@ -36,7 +30,6 @@ export function traTypeName(carClass: string): { zh: string; en: string } {
   return { zh: category[0], en: category[1] };
 }
 
-/** The category from TRA's own page, which prints it fused to the train number. */
 export function traTypeFromLabel(label: string): string {
   const names = Object.values(CATEGORY_BY_CODE).map(([zh]) => zh).sort((a, b) => b.length - a.length);
   return names.find((name) => label.startsWith(name)) ?? label.replace(/\d+$/, '');

@@ -43,7 +43,6 @@ export interface BotBuiltinDeps {
 }
 
 export interface BotBuiltinRunResult {
-  /** Send the original lines as ordinary chat messages, including on platforms that clip formatted answers. */
   inlineLyrics?: true;
   ok: boolean;
   text: string;
@@ -52,79 +51,40 @@ export interface BotBuiltinRunResult {
   providerLabel: string;
   elapsedSeconds: string;
   awaitingAnswer: boolean;
-  /**
-   * Send `text` exactly as written, as plain text in one message, or not at all: it asks
-   * to approve a shell command or a connector change, and what the user reads must be what runs.
-   */
   verbatim?: boolean;
-  /**
-   * The question on its own, when it offers choices: a platform with buttons shows them instead of
-   * the numbered list in `text`. A press sends the choice's text back, as typing it would.
-   */
   question?: { runId: string; text: string; choices: string[] };
-  /** Pictures that go with the text (a drawn picture), kept in the chat's media folder. */
   files?: string[];
-  /** Files that go with the text as files, not photos (a PDF of an answer), kept in the chat's media folder. */
   documents?: string[];
-  /** `text` is a page forwarded as it stands: where it came from, and the site's own media for it. */
   pageForward?: BotPageForward;
-  /**
-   * Photos sent as their own message before the text (a Maps place's), kept in the chat's media
-   * folder. Telegram and LINE PC send them; a platform that does not leaves them out.
-   */
   leadPhotos?: string[];
-  /**
-   * The memory changes this answer made, already written at the end of `text`. Telegram puts an
-   * undo button under the answer for each; the other platforms send `text` as it is.
-   */
   memoryNotes?: MemoryNote[];
 }
 
-/**
- * What a platform that attaches any kind of file sends with the answer: the pictures, then the
- * files made for it.
- */
 export function withAnswerFiles(result: BotBuiltinRunResult): { files?: string[] } {
   const files = [...(result.files ?? []), ...(result.documents ?? [])];
   return files.length > 0 ? { files } : {};
 }
 
-/**
- * When a chat message was sent, as far as the platform says: Telegram's `message_id` (in one chat a
- * later message has a larger id) and the latest moment it can have been sent (Telegram's `date` is
- * whole seconds, so the end of that second; LINE: its own timestamp or when its webhook arrived
- * here, whichever is earlier).
- */
 export interface BotMessageSent {
   messageId?: number;
   sentAt?: number;
 }
 
-/** How a question reached the user, once it was sent. */
 export interface AgentAskShown {
-  /** The message that carries it (Telegram), when one does. */
   messageId?: number;
-  /** Its choices were listed with numbers; buttons show none (`applyAnswer`). */
   numbered: boolean;
 }
 
 interface PendingAsk {
   runId: string;
   expiresAt: number;
-  /** When the run asked (this computer's clock). */
   askedAt: number;
   shownMessageId?: number;
-  /** The text form numbers the choices; a platform that shows buttons instead says so when sent. */
   numbered: boolean;
 }
 
 const pendingAsks = new Map<string, PendingAsk>();
 
-/**
- * Whether a message can be the answer: only one sent after the question was (a second "1" sent
- * while the run that asked was still working is not). Telegram compares message ids when the
- * question's is known, else times.
- */
 function sentAfterAsk(pending: PendingAsk, sent: BotMessageSent): boolean {
   if (sent.messageId !== undefined && pending.shownMessageId !== undefined) return sent.messageId > pending.shownMessageId;
   return sent.sentAt === undefined || sent.sentAt > pending.askedAt;
@@ -139,7 +99,6 @@ function askTtlMs(): number {
   return minutes * 60_000;
 }
 
-/** Takes the question this chat key answers: the run that asked, and whether its choices were numbered. */
 export function takePendingAgentAnswer(chatKey: string): { runId: string; numbered: boolean } | null {
   const pending = pendingAsks.get(chatKey);
   if (!pending) return null;
@@ -151,7 +110,6 @@ export function clearPendingAgentAsk(chatKey: string): void {
   pendingAsks.delete(chatKey);
 }
 
-/** The run whose question this chat key still has to answer, without taking it; null when none or expired. */
 export function pendingAgentAskRunId(chatKey: string): string | null {
   const pending = pendingAsks.get(chatKey);
   if (!pending) return null;
@@ -160,17 +118,12 @@ export function pendingAgentAskRunId(chatKey: string): string | null {
   return null;
 }
 
-/**
- * Whether a question is waiting in this chat key — and, given a message's `sent`, whether that
- * message answers it. One sent before the question is a request of its own, paced like any other.
- */
 export function hasPendingAgentAsk(chatKey: string, sent?: BotMessageSent): boolean {
   if (pendingAgentAskRunId(chatKey) === null) return false;
   const pending = pendingAsks.get(chatKey);
   return !sent || !pending || sentAfterAsk(pending, sent);
 }
 
-/** The question went out: the message that carries it, and whether its choices were numbered. */
 export function markAgentAskShown(chatKey: string, shown: AgentAskShown): void {
   const pending = pendingAsks.get(chatKey);
   if (!pending) return;
@@ -183,7 +136,6 @@ export function rememberPendingAsk(chatKey: string, runId: string): void {
   pendingAsks.set(chatKey, { runId, expiresAt: now + askTtlMs(), askedAt: now, numbered: true });
 }
 
-/** The name a new conversation file gets for this chat; a lookup that fails only costs the name. */
 export function newConversationLabel(chatKey: string): Promise<string> {
   return botConversationFileLabel(chatKey).catch(() => '');
 }
@@ -199,13 +151,11 @@ function toResult(
 ): BotBuiltinRunResult {
   const elapsedSeconds = ((Date.now() - startedAt) / 1_000).toFixed(1);
   const providerLabel = getProviderLabel(targetUrl);
-  // A cited document opens only on this computer: the chat gets its name, the saved conversation the link.
   const inlineLyrics = 'inlineLyrics' in outcome && outcome.inlineLyrics === true;
   const rawAnswer = outcome.answer?.trim() ?? '';
   const answer = inlineLyrics ? rawAnswer : withoutKbLinks(rawAnswer);
 
   if (!outcome.success || !answer) {
-    // A failed turn may still be in the file, someone else's words with it: the mark is kept.
     if (othersText && outcome.filePath) void markBotConversationOthersText(sessionKey, outcome.filePath);
     return {
       ok: false,
@@ -223,12 +173,10 @@ function toResult(
   const awaitingAnswer = Boolean(question && runId && askChatKey);
   if (awaitingAnswer && askChatKey && runId) rememberPendingAsk(askChatKey, runId);
 
-  // Marked once someone else's words came in; a plain turn leaves the mark as it is.
   if (outcome.filePath) void setBotConversation(sessionKey, outcome.filePath, ...(othersText ? [true] as const : []));
 
   const memoryNotes = 'memoryNotes' in outcome ? outcome.memoryNotes ?? [] : [];
   const choices = 'choices' in outcome ? outcome.choices ?? [] : [];
-  // Pictures the agent drew and files it made go with its answer, never with a question.
   const files = !awaitingAnswer && 'files' in outcome ? outcome.files ?? [] : [];
   const documents = !awaitingAnswer && 'documents' in outcome ? outcome.documents ?? [] : [];
   const leadPhotos = !awaitingAnswer && 'leadPhotos' in outcome ? outcome.leadPhotos ?? [] : [];
@@ -254,11 +202,6 @@ function toResult(
   };
 }
 
-/**
- * The page a model command chose when that page draws ("/chatgpt draw a cat" draws on ChatGPT);
- * null for a page that does not (Claude, Perplexity, DeepSeek,
- * a BYOK key), which leaves it to the words and then Gemini.
- */
 function modelCommandPainter(targetUrl: string): ImageProvider | null {
   const url = targetUrl.trim();
   if (!url || isByokTargetUrl(url)) return null;
@@ -283,15 +226,11 @@ function imageResult(outcome: ImageRunOutcome, strings: Strings, startedAt: numb
 
 type BotRunScope = Pick<AgentRunRequest, 'toolScope' | 'linkQuestions' | 'allowedMcpServerIds' | 'deniedMcpServerIds' | 'shellInChat' | 'shellTrustInChat' | 'connectorChangesInChat' | 'flowsInChat'>;
 
-/** What the person behind a chat key may approve in the chat, read now (a start and every resume). */
 interface BotChatApprovals {
-  /** The owner, in any chat: connector changes are asked, not refused (and shell keeps their "always allow" list). */
   connectorChanges: boolean;
-  /** A flow admin's own private chat: flows are built and asked about, not left out. */
   flows: { owner: boolean; requester: { platform: BotPlatform; userId: string } } | null;
 }
 
-/** `othersText`: the run carries someone else's words, so nothing is put to them to approve. */
 async function botChatApprovals(chatKey: string, othersText: boolean): Promise<BotChatApprovals> {
   const [connectorChanges, builder] = await Promise.all([botChatApprovesConnectorChanges(chatKey), botChatFlowBuilder(chatKey)]);
   const parsed = parseBotChatKey(chatKey);
@@ -301,21 +240,6 @@ async function botChatApprovals(chatKey: string, othersText: boolean): Promise<B
   }, othersText);
 }
 
-/**
- * The tools a bot run may use, read off its saved state, so a resume can never widen the run. Fails
- * closed: only a run recorded as `agent` gets the wider kit; the account's grants then remove local,
- * web and ungranted connector tools, and the shell grant adds `shell` (each command is confirmed in
- * the chat). The owner's connector changes are put to them as questions in the chat they asked
- * from; anyone else's are refused. A flow admin's own private chat gets the flow builders, each flow held
- * and put to them as a question before it is saved.
- *
- * A Maps link with a question is answered from reviews on either kit: the words around the link are
- * a question about the place.
- */
-/**
- * Whether a platform's bot can send a file of any kind. LINE's Messaging API sends a picture only
- * from a public https address and no other file, so `export_file` is not offered there.
- */
 const SENDS_FILES: Readonly<Record<BotPlatform, boolean>> = {
   telegram: true,
   line: false,
@@ -330,11 +254,7 @@ function botRunScope(state: AgentRunState, approvals: BotChatApprovals, chatKey:
   const shell = full && grants?.shell === true;
   const web = grants?.web !== false && state.web !== false;
   const flows = full ? approvals.flows : null;
-  // Drawing uses the owner's web account, as the image command does, so it takes the same grant on
-  // either kit; with it, `draw_image` is offered whatever the words and the model decides.
-  // A file of the answer is the answer in another form: either kit, wherever the chat can take one.
   const platform = parseBotChatKey(chatKey)?.platform;
-  // The knowledge bases this account holds (`kb:<id>`, all for the owner and an admin), agent kit only.
   const knowledge = full ? grants?.knowledge ?? 'none' : 'none';
   const toolScope = withKnowledgeCapability(withDocumentCapability(withFlowCapability(withPictureCapability(withWebCapability(
     withShellCapability(withLocalCapability(full ? BOT_TOOL_SCOPE : BOT_CHAT_TOOL_SCOPE, grants?.local === true), shell),
@@ -342,8 +262,6 @@ function botRunScope(state: AgentRunState, approvals: BotChatApprovals, chatKey:
   ), web), flows !== null), platform ? SENDS_FILES[platform] : false), knowledgeEntriesFor(knowledge === 'none' ? [] : knowledge, [], ''));
   const reach = botRunConnectorScope(grants);
   const manage = full && grants?.manage === true;
-  // The owner's own chat asks about any connector's change; anyone else holding `manage` only
-  // about Yobi's own (each still confirmed in the chat), and every other connector's is refused.
   const changes = full && approvals.connectorChanges && grants?.connectors !== 'none'
     ? { connectorChangesInChat: true as const }
     : manage ? { connectorChangesInChat: [BUILTIN_YOBI_SERVER_ID] } : {};
@@ -352,8 +270,6 @@ function botRunScope(state: AgentRunState, approvals: BotChatApprovals, chatKey:
     linkQuestions: true,
     ...(reach.allowed ? { allowedMcpServerIds: reach.allowed } : {}),
     ...(reach.denied ? { deniedMcpServerIds: reach.denied } : {}),
-    // The owner, here and with nobody else's words in the run (`othersTextApprovals`), is the one
-    // who keeps the desktop "always allow" list: it applies here, and the question may add to it.
     ...(shell ? { shellInChat: true, ...(approvals.connectorChanges ? { shellTrustInChat: true } : {}) } : {}),
     ...changes,
     ...(flows ? { flowsInChat: flows } : {}),
@@ -373,31 +289,19 @@ function deniedResult(targetUrl: string, text: string): BotBuiltinRunResult {
 }
 
 export interface BotBuiltinRunRequest {
-  /** `agent` answers a message or a model command (`/gemini …`); `search` is the typed `/search`. */
   key: BotRunKind;
   input: string;
   targetUrl: string;
   chatKey: string;
   onProgressText?: (text: string) => void;
-  /** The agent run's steps as they go, for a bot's step-by-step status; an agent run only. */
   watch?: AgentRunWatch;
-  /** The chat message the request replies to; an agent run only. */
   replyTo?: AgentReplyContext;
-  /** The group talk around the request; an agent run only. */
   recentChat?: AgentChatLine[];
-  /** The request is about the group's talk itself. */
   chatRecap?: true;
-  /** A model command (`/gemini …`), not a plain message. */
   modelNamed?: true;
-  /** Pictures or files the request is about, uploaded with the run; an agent run only. */
   attachments?: string[];
 }
 
-/**
- * The turn as the conversation file keeps it: the requester's words, then the message they replied
- * to as a quote, so the record — and the history a later turn replays — says what "this" was. Every
- * quoted line starts with `>`, so nothing in it can pass for a heading or a turn marker.
- */
 export function promptWithReply(input: string, replyTo: AgentReplyContext | undefined): string {
   const text = replyTo?.text.trim() ?? '';
   if (!text) return input;
@@ -415,9 +319,6 @@ export async function runBotBuiltinCommand(
   const targetUrl = request.targetUrl.trim() || config.targetUrl;
   const startedAt = Date.now();
 
-  // Decided here as well as in the chat handlers, which refuse before anything is queued: whoever
-  // calls this, someone who may not talk to the bot in this chat (unpaired outside a group that
-  // grants it, or blocked) gets no run, and a typed command it was not granted never runs.
   const granted = await botChatRights(request.chatKey);
   if (!granted.chat) {
     sendLog(`[bot] ${request.key} refused for ${request.chatKey}: may not use the bot here`);
@@ -432,8 +333,6 @@ export async function runBotBuiltinCommand(
 
   const conversationPath = await getBotConversation(request.chatKey);
   const fileLabel = conversationPath ? '' : await newConversationLabel(request.chatKey);
-  // Someone else's words in the run (the group's talk, a quoted message) or in the conversation it
-  // continues: what a group may have.
   const othersText = request.key === 'agent' && await runCarriesOthersText(request.chatKey, request, conversationPath);
   const rights = othersTextRights(granted, othersText);
 
@@ -459,7 +358,6 @@ export async function runBotBuiltinCommand(
     ...(request.recentChat?.length ? { recentChat: request.recentChat } : {}),
     ...(request.chatRecap ? { chatRecap: true as const } : {}),
     ...(request.attachments?.length ? { attachments: [...request.attachments] } : {}),
-    // Everyone allowed to talk here is answered; the agent grant decides how much the answer may use.
     botScope: rights.agent ? 'agent' : 'chat',
     status: 'running',
     turns: [],
@@ -467,14 +365,8 @@ export async function runBotBuiltinCommand(
     updatedAt: now,
   };
   const grants = applyBotRunGrants(state, rights, false);
-  // Only the user's own words name a connector: not the message they replied to, not the group talk.
   const disclosed = await discloseBotConnectors(request.input, conversationPath ?? undefined, grants.connectors);
 
-  // A picture asked for and nothing else: drawn on the web page it names ("使用 gpt…"; Gemini when
-  // none) without an agent turn, the pictures back as photos. A shortcut, not the only way to a
-  // picture: the agent has `draw_image` too, so a message asking for more (`pictureIsWholeJob`: a
-  // connector named, the web, a flow) goes to it, as do a reply to someone else's message and a
-  // recap of the group's talk. That uses the owner's web account as a search does, so it takes the same grant.
   if (
     request.key === 'agent' && rights.web && !request.replyTo && !request.chatRecap && !request.attachments?.length
     && pictureIsWholeJob(request.input, disclosed.named.length > 0) && parseImageRequest(request.input)
@@ -517,7 +409,6 @@ export async function resumeBotAgentAsk(
     runId: string;
     answer: string;
     chatKey: string;
-    /** The question's choices were shown numbered (`takePendingAgentAnswer`); omitted = the text form, which numbers them. */
     numbered?: boolean;
     onProgressText?: (text: string) => void;
     watch?: AgentRunWatch;
@@ -530,11 +421,6 @@ export async function resumeBotAgentAsk(
     return null;
   }
 
-  // Re-read now: a grant taken away while the question was pending applies to the answer too.
-  // Someone who may no longer talk to the bot here (unpaired, blocked, the group's grant gone)
-  // gets nothing; otherwise the answer goes on, on the chat kit if the agent grant is gone.
-  // Read off the saved run and its conversation: someone else's words narrow the answer's run as
-  // they did its start.
   const othersText = await runCarriesOthersText(params.chatKey, state, state.conversationPath);
   const rights = othersTextRights(await botChatRights(params.chatKey), othersText);
   if (!rights.chat) {
@@ -564,7 +450,6 @@ export async function resumeBotAgentAsk(
       deliveredPrompt: answer || state.goal,
       origin: 'bot',
       memory: othersText ? { surface: 'bot' } : botChatMemoryResolver(params.chatKey),
-      // Read again: no longer marked as the owner (or no longer an admin), a waiting change or flow is not saved on this answer.
       ...botRunScope(state, await botChatApprovals(params.chatKey, othersText), params.chatKey),
       ...(params.onProgressText ? { onProgressText: params.onProgressText } : {}),
       ...(params.watch ? { watch: params.watch } : {}),

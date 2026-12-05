@@ -27,7 +27,6 @@ import { GEMINI_SIGNED_OUT_PROMPT_CAP, geminiPromptCap, noteGeminiComposerCut } 
 import { GEMINI_PROMPT_TOO_LONG, geminiPromptTooLongMessage, parseGeminiPromptTooLong } from './geminiPromptTooLong';
 import { charsPlusBreaks } from '../../shared/textBudget';
 
-/** What the page script returns: the pictures still base64, checked by `decodePageImages`. */
 interface PageRunResult {
   response: string;
   title: string;
@@ -64,11 +63,6 @@ export async function runGeminiAutomation(
   }
 }
 
-/**
- * Where the send stood when it failed. Only this attempt's state counts: a kept page still holds
- * the previous send's. Skipped once the worker is gone (closed, or replaced for a sign-in): there
- * is no page to ask, and waiting on it only delays the failure.
- */
 export async function logGeminiFailure(workerWin: BrowserWindow, sendId: string): Promise<void> {
   try {
     if (workerWin.isDestroyed() || workerWin.webContents.isDestroyed()) return;
@@ -117,14 +111,10 @@ async function runGeminiAttempt(
   if (!reused) await waitForInputArea(wc, 15_000);
 
   await applyVisibilityPatch(wc);
-  // First of all: the switch is a fresh conversation, which would drop the model pick and uploads.
   if (temporary && !continuingThread && !(await wc.executeJavaScript(buildGeminiTemporaryChatScript(), true))) {
     sendLog('⚠️ Gemini has no temporary chat on this page — sending as a normal chat');
   }
-  // Before anything is typed: the model and thinking switch apply to the next message only.
   await syncGeminiModel(wc);
-  // The picker read just now can have shown the page signed out: a prompt sized for the signed-in
-  // cap would lose its tail on the page, so it is refused before anything is typed or uploaded.
   const cap = geminiPromptCap();
   const size = charsPlusBreaks(prompt);
   if (size > cap) throw new Error(geminiPromptTooLongMessage(cap, size));
@@ -134,9 +124,6 @@ async function runGeminiAttempt(
     for (const line of uploadLog) sendLog(`[gemini-upload] ${line}`);
   }
 
-  // Only a freshly loaded thread can still be rendering earlier answers in: a kept page finished
-  // its last turn under this same lane, and a new conversation's landing page has none. Both
-  // counts are sampled together, so a thread pays one settle rather than one per selector.
   const [baseline = 0, responseBaseline = 0] = await anchorCounts(
     wc,
     continuingThread ? [COPY_BTN_SELECTOR, 'model-response'] : [COPY_BTN_SELECTOR],
@@ -185,7 +172,6 @@ async function runGeminiAttempt(
 
     const images = decodePageImages(result?.images);
     if (images.length > 0) sendLog(`🖼️ Gemini drew ${images.length} picture(s) for this answer`);
-    // A picture with no words is an answer; nothing at all is not.
     if (!result || ((!result.response || result.response.trim() === '') && images.length === 0)) {
       throw new Error('Clipboard interceptor returned empty text');
     }
@@ -201,8 +187,6 @@ async function runGeminiAttempt(
     if (err instanceof Error && err.message.includes('GEMINI_LOGIN_REQUIRED')) {
       await showLoginWindowIfNeeded('Gemini', PROVIDER_URLS.gemini);
     }
-    // The page kept less than the whole prompt and nothing was sent. No login window: a scheduled
-    // flow or a bot must not open one. Reported in the cap the next prompt is sized for.
     const cut = parseGeminiPromptTooLong(err instanceof Error ? err.message : String(err));
     if (cut) {
       noteGeminiComposerCut(cut.limit);
@@ -213,12 +197,6 @@ async function runGeminiAttempt(
   }
 }
 
-/**
- * Gemini went idle with nothing to show. Signed out, signing in is what the user can do about it:
- * a sign-in error (login window, provider fallback as `signIn`). Signed in, it stays a no-answer
- * failure — fallback still moves on, and nobody is told to sign in to an account that already is.
- * An unreadable cookie store counts as signed in, so a doubt never opens a login window.
- */
 export async function signedOutNoAnswer(err: unknown): Promise<unknown> {
   if (!(err instanceof Error) || !err.message.includes(GEMINI_NO_ANSWER)) return err;
   const signedIn = await getAccountStatus('gemini').catch(() => true);
@@ -264,7 +242,6 @@ async function waitForInputArea(wc: WebContents, timeoutMs: number): Promise<voi
   throw new Error('Gemini input area not found after navigation');
 }
 
-/** Resolves true once the page is a temporary chat, false where Gemini offers none. */
 export function buildGeminiTemporaryChatScript(): string {
   return `
 (async function geminiTemporary() {
@@ -283,7 +260,6 @@ export function buildGeminiAutomationScript(
   wantTitle: boolean,
   continuingThread = false,
   temporary = false,
-  /** Tags the page's send state, so a failure log never reads a kept page's earlier send. */
   sendId = '',
 ): string {
   const escapedPrompt = JSON.stringify(prompt);
@@ -302,7 +278,6 @@ export function buildGeminiAutomationScript(
   var TEMPORARY = ${temporary && !continuingThread};
   var SEND_STATE = { id: ${JSON.stringify(sendId)}, stage: 'preparing', startedAt: Date.now() };
   window.__yobiGeminiSendState = SEND_STATE;
-  // Before the send, so the answer's GIF blobs are kept whole as the page makes them.
   ${INJECTED_RECORD_PAGE_BLOBS_JS}
   var SAFE_CAP = ${GEMINI_SIGNED_OUT_PROMPT_CAP};
   var TOO_LONG_TAG = ${JSON.stringify(GEMINI_PROMPT_TOO_LONG)};
@@ -356,8 +331,6 @@ export function buildGeminiAutomationScript(
     }
   }
 
-  // The runner switched before syncing the model and uploading; a new chat started just above
-  // can have left that, so check again (a no-op on a page that already is one).
   if (TEMPORARY) await geminiEnterTemporaryChat();
 
   function placeCursorAtEnd(el) {
@@ -375,7 +348,6 @@ export function buildGeminiAutomationScript(
   function fillViaEvents(el) {
     el.focus();
     document.execCommand('selectAll', false, null);
-    // The browser emits the editor input; adding synthetic events can stall signed-in sends.
     document.execCommand('insertText', false, PROMPT);
   }
 
@@ -415,9 +387,6 @@ export function buildGeminiAutomationScript(
     return false;
   }
 
-  // Signed out, the composer silently keeps only the first 32,000 characters and the send button
-  // stays enabled, so the only check is the composer itself, after filling and before clicking.
-  // Lone surrogates may come back as U+FFFD; whitespace (Quill's breaks, nbsp, U+FEFF) is skipped.
   function norm(s) {
     return String(s || '')
       .replace(/[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|(?<![\\uD800-\\uDBFF])[\\uDC00-\\uDFFF]/g, '\\uFFFD')
@@ -432,8 +401,6 @@ export function buildGeminiAutomationScript(
     var quill = container ? container.__quill : null;
     return quill && typeof quill.getText === 'function' ? quill : null;
   }
-  // How much of the prompt, in the page's own unit ('\\n' = 1), the composer text covers: up to the
-  // next non-space character after what it holds; 0 when it does not hold the prompt's start.
   function keptOfPrompt(got) {
     if (EXP_SQ.slice(0, got.length) !== got) return 0;
     var seen = 0;
@@ -444,7 +411,6 @@ export function buildGeminiAutomationScript(
     }
     return EXP.length;
   }
-  // Quill's model is what Gemini sends; innerText would count every break twice.
   function composerSnapshot(el) {
     var quill = quillOf(el);
     if (quill) {
@@ -478,7 +444,6 @@ export function buildGeminiAutomationScript(
   }
   async function verifyComposerHoldsPrompt(el) {
     var snap = composerSnapshot(el);
-    // Only a prompt the signed-out cap can cut waits for the composer to settle; others judge at once.
     if (EXP.length > SAFE_CAP) {
       var last = norm(snap.text).length;
       for (var i = 0; i < 2; i++) {
@@ -492,8 +457,6 @@ export function buildGeminiAutomationScript(
     var verdict = judge(snap);
     if (verdict === 'whole') return;
     clearComposer(getComposer() || el);
-    // A cap keeps the prompt's start, at least the signed-out 32,000 (measured: never less). Less,
-    // or text that is not the prompt's start, is a fill that went wrong, not a cap to remember.
     var head = norm(snap.text);
     if (EXP.length > SAFE_CAP && verdict === 'short' && snap.kept >= SAFE_CAP && EXP_SQ.slice(0, head.length) === head) {
       throw new Error(TOO_LONG_TAG + ': Gemini keeps only ' + snap.kept + ' of ' + EXP.length

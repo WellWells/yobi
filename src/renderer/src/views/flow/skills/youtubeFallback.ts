@@ -6,10 +6,6 @@ export interface FallbackChoice {
   label: string;
 }
 
-/**
- * The BYOK entries that can read a YouTube video: Gemini API keys, and groups holding at least
- * one. Entries hidden in Settings stay out unless the step already uses them.
- */
 export function geminiFallbackChoices(
   snapshot: ByokSettingsSnapshot,
   hidden: HiddenSources,

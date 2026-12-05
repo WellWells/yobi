@@ -16,19 +16,16 @@ import { readAccessOf } from './readAccess';
 import type { SignInUse } from './readAccess';
 import { VIDEO_SITES } from './videoSites';
 
-export function buildYoutubeEnvelope(result: YoutubeVideoResult, image = ''): string {
+export function buildYoutubeEnvelope(result: YoutubeVideoResult, image = '', note = ''): string {
   return JSON.stringify({
     transcript: result.transcript,
     title: result.title,
     isFailed: result.ok ? '0' : '1',
     image,
+    ...(note ? { note: `\n\n${note}` } : {}),
   });
 }
 
-/**
- * The video's own words when YouTube has no captions for it, most often a brand-new upload.
- * A video Gemini cannot read either stays a failed step; only a stop throws.
- */
 async function transcribeWithoutCaptions(
   fallbackUrl: string,
   videoId: string,
@@ -54,42 +51,36 @@ async function transcribeWithoutCaptions(
   }
 }
 
-/**
- * A video link another video row takes (not YouTube's, which this skill reads itself), or null.
- * A whole playlist is no video: it is read as any other link here, as before the rows took it.
- */
 function otherVideoSite(url: string): VideoRef | null {
   const ref = matchVideoRef(url);
   return ref && ref.site !== 'youtube' && ref.kind !== PLAYLIST_KIND && ref.kind !== SEARCH_KIND ? ref : null;
 }
 
-/**
- * Another video site's words, through its adapter; a site with no transcript has none. `signIn`:
- * how far the run may use the site's sign-in (`readAccessOf`).
- */
-async function siteTranscript(ref: VideoRef, signal: AbortSignal | undefined, signIn: SignInUse): Promise<YoutubeVideoResult> {
+async function siteTranscript(
+  ref: VideoRef,
+  signal: AbortSignal | undefined,
+  signIn: SignInUse,
+  viewerWords: boolean,
+): Promise<{ result: YoutubeVideoResult; note: string }> {
   const site = VIDEO_SITES[ref.site];
-  const transcript = site.transcript ? await site.transcript(ref, signal, { signIn }) : null;
+  const words = site.transcript ? await site.transcript(ref, signal, { signIn }, { viewerWords }) : null;
   signal?.throwIfAborted();
-  sendLog(`▶️ [Flow] ${siteLabel(ref.site)}: ${transcript ? `transcript fetched — ${transcript.length} chars` : 'no transcript available'}`);
-  return { title: '', transcript: transcript ?? '', ok: Boolean(transcript) };
+  const transcript = typeof words === 'string' ? words : words?.text ?? '';
+  const note = words !== null && typeof words === 'object' ? words.note : '';
+  const found = note ? `no words of the video's own — ${transcript.length} chars of what viewers wrote` : `transcript fetched — ${transcript.length} chars`;
+  sendLog(`▶️ [Flow] ${siteLabel(ref.site)}: ${transcript ? found : 'no transcript available'}`);
+  return { result: { title: '', transcript, ok: Boolean(transcript) }, note: transcript ? note : '' };
 }
 
-/**
- * The words of a video, as `{ transcript, title, isFailed, image }`. A YouTube link is read here
- * (captions, then the step's Gemini key if one is set); a link of another video row through its
- * site's `transcript`. With `requireTranscript` (the built-in summary), no words at all is not a
- * failed result but the error the person reads: there is nothing to sum up.
- */
 export async function execYoutube(config: Record<string, string>, signal?: AbortSignal): Promise<string> {
   const other = otherVideoSite(ensureHttpScheme(config.url ?? ''));
-  const { result, image } = other
-    ? { result: await siteTranscript(other, signal, readAccessOf(config).signIn), image: '' }
-    : await youtubeTranscript(config, signal);
+  const { result, image, note } = other
+    ? { ...(await siteTranscript(other, signal, readAccessOf(config).signIn, config.viewerWords === 'true')), image: '' }
+    : { ...(await youtubeTranscript(config, signal)), note: '' };
   if (config.requireTranscript === 'true' && !(result.ok && result.transcript.trim())) {
     throw new FlowUserError('flow.error.videoNoCaptions', {}, 'The video has no captions or transcript to summarize');
   }
-  return buildYoutubeEnvelope(result, image);
+  return buildYoutubeEnvelope(result, image, note);
 }
 
 async function youtubeTranscript(

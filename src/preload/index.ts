@@ -81,7 +81,7 @@ import type {
   QuickExportSettings, LinkAnalysisPreferences,
   FeedCandidate, FlowDefinition, FlowExecutionEvent, FlowExecutionLog, FlowExecutionResult, HiddenSources,
   ScraperPickRequest, ScraperPickResult,
-  FlowBuildOutcome, FlowBuildPayload, FlowBuildRequestPayload, MarkdownCaptureRequest, MarkdownCaptureResult, MetricsSnapshot, NotifyEventPrefs, OutputFile, PromptPreferences, StartedConversation, ConversationImportResult, ConversationPinRequest, ResponseEditRequest, ResponseEditResult, PromptRewindRequest, PromptRewindResult,
+  FlowBuildOutcome, FlowBuildPayload, FlowBuildRequestPayload, MarkdownCaptureRequest, MarkdownCaptureResult, MetricsSnapshot, NotifyEventPrefs, OutputFile, PromptPreferences, StartedConversation, ConversationImportResult, ConversationPinRequest, ResponseEditRequest, ResponseEditResult, PromptRewindRequest, PromptRewindResult, FailedTurnDropRequest, FailedTurnDropResult,
   SchedulePreview, ShareLinkRequest, ShareLinkResult, ShareSettings, StashedAttachment, TriggerConfig, TurnFileAction,
   SiteAccount, SiteAccountStatus, NetflixBrowserList, NetflixBrowserPick,
 } from '../shared/types';
@@ -110,6 +110,7 @@ import type {
   PromptTriggerOptions, Provider, QueueState, EmailSettingsSnapshot, DataKeyStatus, AgentCommandResult, AgentRunState, AgentRunSummary, AgentTracePayload, AgentConfirmPayload, AgentConfirmChoice, MailAccountInput, MailAccountSaveResult,
   SelectPathRequest, SelectPathResult, SettingsSnapshot, TempChatResult, BotProviderCommand, TelegramRuntimeSnapshot,
   TelegramSettingsSnapshot, LineSettingsSnapshot, LineRuntimeSnapshot, LineCredentialsUpdate, LineChatListResult, LineSelfTargetListResult,
+  LineAccountsResult, LineLoginResult, LineLoginStart,
   SocketBotPlatform, SocketBotRuntimeSnapshot, SocketBotSettingsSnapshot, SocketBotActionResult,
   McpServerView, McpServerSaveRequest, McpServerActionResult, SecretHealth, SecretTarget,
   UpdateAvailablePayload, UpdateSource, UiNotificationPayload, ComposerEditorEventPayload, ExternalEditorSettings,
@@ -176,7 +177,6 @@ export type ElectronAPI = {
   listSkills: () => Promise<AgentSkillView[]>;
   restoreBundledSkill: (change: BundledSkillChange) => Promise<SkillSaveResult>;
   setSkillEnabled: (name: string, enabled: boolean) => Promise<AgentSkillView[]>;
-  /** Opens the picker; null when the user cancelled it. */
   pickSkillImport: (kind: 'folder' | 'file') => Promise<SkillImportResult | null>;
   inspectSkillImport: (source: Exclude<SkillImportSource, { kind: 'path' }>) => Promise<SkillImportResult>;
   installSkills: (previewId: string, keys: string[]) => Promise<SkillInstallResult>;
@@ -186,10 +186,8 @@ export type ElectronAPI = {
   createSkill: (files: SkillTextFiles) => Promise<SkillSaveResult>;
   deleteSkill: (name: string) => Promise<AgentSkillView[]>;
   exportSkill: (name: string) => Promise<boolean>;
-  /** No name opens the skills folder itself. */
   openSkillFolder: (name?: string) => Promise<boolean>;
   onSkillsChanged: (cb: (skills: AgentSkillView[]) => void) => () => void;
-  /** The agent's always-allowed programs and actions; only main adds to it. */
   listTrustedCommands: () => Promise<TrustedCommand[]>;
   removeTrustedCommand: (entry: Pick<TrustedCommand, 'program' | 'verb'>) => Promise<TrustedCommand[]>;
   clearTrustedCommands: () => Promise<TrustedCommand[]>;
@@ -259,6 +257,7 @@ export type ElectronAPI = {
   onConversationMenuCommand: (cb: (event: ConversationMenuCommandEvent) => void) => () => void;
   editTurnResponse: (request: ResponseEditRequest) => Promise<ResponseEditResult>;
   rewindConversation: (request: PromptRewindRequest) => Promise<PromptRewindResult>;
+  dropFailedTurn: (request: FailedTurnDropRequest) => Promise<FailedTurnDropResult>;
   listConversationVersions: (filePath: string) => Promise<ConversationHistoryList>;
   getConversationVersion: (filePath: string, vid: string) => Promise<string | null>;
   restoreConversationVersion: (filePath: string, vid: string) => Promise<ConversationRestoreResult>;
@@ -296,12 +295,9 @@ export type ElectronAPI = {
   startConversation: (prompt: string) => Promise<StartedConversation | null>;
   importConversations: (filePaths: string[]) => Promise<ConversationImportResult>;
   startFileDrag: (filePaths: string[]) => void;
-  /** `folder`: '' for the outputs folder, or a folder directly in it. */
   moveConversations: (filePaths: string[], folder: string) => Promise<ConversationMoveResult>;
   onConversationMoved: (cb: (event: ConversationMovedEvent) => void) => () => void;
-  /** Folders are addressed by name; main finds them in outputs itself. */
   listFolders: () => Promise<ConversationFolder[]>;
-  /** `restoring`: making a deleted folder again (its undo), which may be a system folder. */
   createFolder: (name: string, options?: { restoring?: boolean }) => Promise<FolderActionResult>;
   renameFolder: (from: string, to: string) => Promise<FolderActionResult>;
   deleteFolder: (name: string) => Promise<FolderDeleteResult>;
@@ -319,7 +315,6 @@ export type ElectronAPI = {
   getAiUrl: () => Promise<string>;
   updateAiUrl: (url: string) => Promise<boolean>;
   onAiUrlChanged: (cb: (url: string) => void) => () => void;
-  /** Settings were changed from outside the Settings page (the Yobi connector): read them again. */
   onSettingsChanged: (cb: () => void) => () => void;
   getHiddenSources: () => Promise<HiddenSources>;
   updateHiddenSources: (next: HiddenSources) => Promise<{ ok: boolean }>;
@@ -366,7 +361,6 @@ export type ElectronAPI = {
   resetSettings: () => Promise<SettingsSnapshot | null>;
 
   triggerPromptWithOptions: (options: PromptTriggerOptions) => Promise<string | null>;
-  /** The composer's Stop for one chat send; false when it has already ended. */
   stopChatSend: (sendId: string) => Promise<boolean>;
   cancelQueueTask: (taskId: string) => Promise<boolean>;
   forceSkipActiveTask: () => Promise<boolean>;
@@ -423,8 +417,21 @@ export type ElectronAPI = {
   forgetTelegramChannel: (chatId: number) => Promise<boolean>;
 
   getLineSettings: () => Promise<LineSettingsSnapshot>;
-  listLineChats: () => Promise<LineChatListResult>;
-  listLineSelfTargets: () => Promise<LineSelfTargetListResult>;
+  listLineChats: (account?: string) => Promise<LineChatListResult>;
+  listLineSelfTargets: (account?: string) => Promise<LineSelfTargetListResult>;
+  listLineAccounts: () => Promise<LineAccountsResult>;
+  labelLineAccount: (id: string, label: string) => Promise<LineAccountsResult>;
+  logoutLineAccount: (id: string, history: 'keep' | 'delete') => Promise<LineAccountsResult>;
+  setLineAccountScope: (scope: string) => Promise<LineAccountsResult>;
+  syncLineAccounts: (id?: string) => Promise<LineAccountsResult>;
+  setLineAccountBot: (id: string, on: boolean) => Promise<LineAccountsResult>;
+  setLineAccountRelogin: (id: string, on: boolean) => Promise<LineAccountsResult>;
+  setLinePcInUse: (on: boolean) => Promise<LineAccountsResult>;
+  getLinePcInUse: () => Promise<boolean>;
+  onLinePcInUse: (cb: (inUse: boolean) => void) => () => void;
+  startLineLogin: (start: LineLoginStart) => Promise<LineLoginResult>;
+  pollLineLogin: (session: string) => Promise<LineLoginResult>;
+  cancelLineLogin: (session: string) => Promise<{ ok: boolean }>;
   updateLineEnabled: (enabled: boolean) => Promise<{ ok: boolean; message?: string }>;
   updateLineCredentials: (creds: LineCredentialsUpdate) => Promise<{ ok: boolean; message?: string }>;
   updateLinePort: (port: number) => Promise<{ ok: boolean; message?: string }>;
@@ -503,7 +510,6 @@ export type ElectronAPI = {
   getLaunchAtStartup: () => Promise<boolean>;
   updateLaunchAtStartup: (enabled: boolean) => Promise<boolean>;
 
-  /** `category`: the settings page to open; absent opens settings where it was. */
   onNavigateSettings: (cb: (category?: string) => void) => () => void;
 
   onNotifyOnCompleteChanged: (cb: (enabled: boolean) => void) => () => void;
@@ -511,7 +517,6 @@ export type ElectronAPI = {
 
   isWindowMaximized: () => Promise<boolean>;
   onWindowMaximizedChanged: (cb: (maximized: boolean) => void) => () => void;
-  /** macOS only: main forwards nothing on other platforms. */
   onTrackpadGesture: (cb: (event: TrackpadGestureEvent) => void) => () => void;
 
   onShowCloseDialog: (cb: () => void) => () => void;
@@ -562,14 +567,11 @@ export type ElectronAPI = {
   duplicateFlow: (flowId: string) => Promise<FlowDefinition | null>;
   reorderFlows: (orderedIds: string[]) => Promise<FlowDefinition[]>;
   listFlowFolders: () => Promise<FlowFolder[]>;
-  /** `restoreIds`: undoing a delete — those still at the top level go back in. */
   createFlowFolder: (name: string, restoreIds?: string[]) => Promise<FlowFolderResult>;
   renameFlowFolder: (from: string, to: string) => Promise<FlowFolderResult>;
   deleteFlowFolder: (name: string) => Promise<FlowFolderDeleteResult>;
-  /** `folder`: '' for the top level; `before`: the flow they were dropped on. */
   moveFlowsToFolder: (flowIds: string[], folder: string, before?: string) => Promise<FlowFolderMoveResult>;
   onFlowFoldersChanged: (cb: (folders: FlowFolder[]) => void) => () => void;
-  /** 「全部執行」: the folder's flows one after another, in main. */
   runFlowFolder: (folder: string) => Promise<FlowFolderRunStartResult>;
   stopFlowFolderRun: (folder: string) => Promise<boolean>;
   listFlowFolderRuns: () => Promise<FlowFolderRunState[]>;
@@ -585,13 +587,12 @@ export type ElectronAPI = {
   runAgentCommand: (goal: string, targetUrl: string, runId: string, conversationPath?: string, attachments?: string[], mcpServerIds?: string[], web?: boolean, knowledgeOnly?: boolean, knowledgeFiles?: KnowledgeFileScope) => Promise<AgentCommandResult>;
   setConversationConnectors: (filePath: string, serverIds: string[], web?: boolean, agent?: boolean, knowledgeOnly?: boolean, knowledgeFiles?: KnowledgeFileScope) => Promise<boolean>;
   resumeAgentRun: (runId: string, answer?: string, providerUrl?: string) => Promise<AgentCommandResult>;
-  cancelAgentRun: (runId: string) => Promise<boolean>;
+  cancelAgentRun: (runId: string, takeBack?: boolean) => Promise<boolean>;
   listResumableAgentRuns: () => Promise<AgentRunSummary[]>;
   getAgentRun: (runId: string) => Promise<AgentRunState | null>;
   discardAgentRun: (runId: string) => Promise<boolean>;
   onAgentTrace: (cb: (payload: AgentTracePayload) => void) => () => void;
   abortFlow: (flowId: string) => Promise<boolean>;
-  /** The composer's Stop for a chat command, by the progress id it was started with. */
   stopChatCommand: (progressId: string) => Promise<boolean>;
   generateFlow: (request: FlowBuildRequestPayload) => Promise<FlowBuildOutcome>;
   onFlowBuildProgress: (cb: (payload: FlowBuildPayload) => void) => () => void;
@@ -916,6 +917,7 @@ const api: ElectronAPI = {
   },
   editTurnResponse: (request) => ipcRenderer.invoke(IPC.EDIT_TURN_RESPONSE, request),
   rewindConversation: (request) => ipcRenderer.invoke(IPC.REWIND_CONVERSATION, request),
+  dropFailedTurn: (request) => ipcRenderer.invoke(IPC.DROP_FAILED_TURN, request),
   listConversationVersions: (filePath) => ipcRenderer.invoke(IPC.CONVERSATION_HISTORY_LIST, filePath),
   getConversationVersion: (filePath, vid) => ipcRenderer.invoke(IPC.CONVERSATION_HISTORY_GET, filePath, vid),
   restoreConversationVersion: (filePath, vid) => ipcRenderer.invoke(IPC.CONVERSATION_HISTORY_RESTORE, filePath, vid),
@@ -1123,8 +1125,25 @@ const api: ElectronAPI = {
   forgetTelegramChannel: (chatId) => ipcRenderer.invoke(IPC.FORGET_TELEGRAM_CHANNEL, chatId),
 
   getLineSettings: () => ipcRenderer.invoke(IPC.GET_LINE_SETTINGS),
-  listLineChats: () => ipcRenderer.invoke(IPC.LIST_LINE_CHATS),
-  listLineSelfTargets: () => ipcRenderer.invoke(IPC.LIST_LINE_SELF_TARGETS),
+  listLineChats: (account?: string) => ipcRenderer.invoke(IPC.LIST_LINE_CHATS, account),
+  listLineSelfTargets: (account?: string) => ipcRenderer.invoke(IPC.LIST_LINE_SELF_TARGETS, account),
+  listLineAccounts: () => ipcRenderer.invoke(IPC.LINE_ACCOUNTS_LIST),
+  labelLineAccount: (id, label) => ipcRenderer.invoke(IPC.LINE_ACCOUNTS_LABEL, id, label),
+  logoutLineAccount: (id, history) => ipcRenderer.invoke(IPC.LINE_ACCOUNTS_LOGOUT, id, history),
+  setLineAccountScope: (scope) => ipcRenderer.invoke(IPC.LINE_ACCOUNTS_SCOPE, scope),
+  syncLineAccounts: (id) => ipcRenderer.invoke(IPC.LINE_ACCOUNTS_SYNC, id),
+  setLineAccountBot: (id, on) => ipcRenderer.invoke(IPC.LINE_ACCOUNTS_BOT, id, on),
+  setLineAccountRelogin: (id, on) => ipcRenderer.invoke(IPC.LINE_ACCOUNTS_RELOGIN, id, on),
+  setLinePcInUse: (on) => ipcRenderer.invoke(IPC.LINE_ACCOUNTS_PC, on),
+  getLinePcInUse: () => ipcRenderer.invoke(IPC.LINE_PC_IN_USE),
+  onLinePcInUse: (cb) => {
+    const handler = (_: Electron.IpcRendererEvent, inUse: boolean) => cb(inUse);
+    ipcRenderer.on(IPC.LINE_PC_IN_USE_CHANGED, handler);
+    return () => ipcRenderer.removeListener(IPC.LINE_PC_IN_USE_CHANGED, handler);
+  },
+  startLineLogin: (start) => ipcRenderer.invoke(IPC.LINE_LOGIN_START, start),
+  pollLineLogin: (session) => ipcRenderer.invoke(IPC.LINE_LOGIN_POLL, session),
+  cancelLineLogin: (session) => ipcRenderer.invoke(IPC.LINE_LOGIN_CANCEL, session),
   updateLineEnabled: (enabled) => ipcRenderer.invoke(IPC.UPDATE_LINE_ENABLED, enabled),
   updateLineCredentials: (creds) => ipcRenderer.invoke(IPC.UPDATE_LINE_CREDENTIALS, creds),
   updateLinePort: (port) => ipcRenderer.invoke(IPC.UPDATE_LINE_PORT, port),
@@ -1367,7 +1386,7 @@ const api: ElectronAPI = {
   setConversationConnectors: (filePath, serverIds, web, agent, knowledgeOnly, knowledgeFiles) =>
     ipcRenderer.invoke(IPC.AGENT_SET_CONNECTORS, filePath, serverIds, web, agent, knowledgeOnly, knowledgeFiles),
   resumeAgentRun: (runId, answer, providerUrl) => ipcRenderer.invoke(IPC.AGENT_RESUME, runId, answer, providerUrl),
-  cancelAgentRun: (runId) => ipcRenderer.invoke(IPC.AGENT_CANCEL, runId),
+  cancelAgentRun: (runId, takeBack) => ipcRenderer.invoke(IPC.AGENT_CANCEL, runId, takeBack),
   listResumableAgentRuns: () => ipcRenderer.invoke(IPC.AGENT_LIST_RESUMABLE),
   getAgentRun: (runId) => ipcRenderer.invoke(IPC.AGENT_GET_RUN, runId),
   discardAgentRun: (runId) => ipcRenderer.invoke(IPC.AGENT_DISCARD, runId),

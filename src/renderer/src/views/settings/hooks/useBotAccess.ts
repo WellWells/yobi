@@ -21,21 +21,14 @@ interface Sources {
 }
 
 export interface BotAccess {
-  /** The editors under each paired list's rows. */
   telegram: BotAccessControls;
   line: BotAccessControls;
   discord: BotAccessControls;
   slack: BotAccessControls;
   lineSelf: BotAccessControls;
-  /** Saved grants and owner marks of every paired account, for the read-only captions. */
   roster: BotRoster;
 }
 
-/**
- * The settings page's one view of bot grants: both platforms' editors and the roster the
- * built-in command rows, connector cards and memory page read. Grants come from the platform
- * snapshots, the owner mark from the memory file, the connector names from the connector list.
- */
 export function useBotAccess({ telegram, line, discord, slack, lineSelf, memory, mcp, t }: Sources): BotAccess {
   const connectors = useMemo(() => botConnectorOptions(mcp.servers, t), [mcp.servers, t]);
   const botSelf = memory.snapshot?.botSelf;

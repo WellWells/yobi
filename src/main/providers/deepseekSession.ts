@@ -1,10 +1,3 @@
-/**
- * DeepSeek keeps its sign-in in the page's localStorage (`userToken`, sent as a Bearer token), not
- * in a cookie: the only cookies on chat.deepseek.com are the WAF's and a session id every visitor
- * gets. So the account check reads that origin's localStorage — from a page
- * already open there when there is one, otherwise from a hidden window on a static same-origin URL
- * that runs no DeepSeek script.
- */
 import { BrowserWindow, webContents } from 'electron';
 import type { Session, WebContents } from 'electron';
 import { userAgentForUrl } from '../userAgent';
@@ -14,13 +7,10 @@ export const DEEPSEEK_LOGIN_REQUIRED = 'DEEPSEEK_LOGIN_REQUIRED';
 export const DEEPSEEK_ORIGIN = 'https://chat.deepseek.com';
 export const DEEPSEEK_SIGN_IN_URL = `${DEEPSEEK_ORIGIN}/sign_in`;
 
-/** A CloudFront 403 page today; any response from the origin gives its localStorage. */
 const PROBE_URL = `${DEEPSEEK_ORIGIN}/robots.txt`;
 const PROBE_TIMEOUT_MS = 15_000;
-/** A probed answer is kept this long; a page on the origin is always read fresh. */
 const PROBE_TTL_MS = 10 * 60_000;
 
-/** Evaluated on chat.deepseek.com: true while the page holds a sign-in token. */
 export const DEEPSEEK_TOKEN_PROBE_JS = `(function () {
   try {
     var stored = JSON.parse(localStorage.getItem('userToken') || 'null');
@@ -30,7 +20,6 @@ export const DEEPSEEK_TOKEN_PROBE_JS = `(function () {
   }
 })()`;
 
-/** The sign-in and sign-up pages: where a signed-out visitor is sent. */
 export function isDeepseekSignedOutPath(url: string): boolean {
   try {
     const parsed = new URL(url);
@@ -56,7 +45,6 @@ function isOnDeepseek(url: string): boolean {
 let probed: { signedIn: boolean; at: number } | null = null;
 let probing: Promise<boolean> | null = null;
 
-/** Forget the last answer: the session was cleared, or a send just learned the truth. */
 export function noteDeepseekSignedIn(signedIn: boolean | null): void {
   probed = signedIn === null ? null : { signedIn, at: Date.now() };
 }
@@ -92,7 +80,6 @@ async function probeInHiddenWindow(ses: Session): Promise<boolean> {
   }
 }
 
-/** Whether the worker's session holds a DeepSeek sign-in; an unreadable store counts as signed out. */
 export async function isDeepseekSignedIn(ses: Session): Promise<boolean> {
   const page = openPage(ses);
   if (page) {
@@ -101,7 +88,6 @@ export async function isDeepseekSignedIn(ses: Session): Promise<boolean> {
       noteDeepseekSignedIn(signedIn);
       return signedIn;
     } catch {
-      // The page navigated away mid-read; fall through to the probe.
     }
   }
   if (probed && Date.now() - probed.at < PROBE_TTL_MS) return probed.signedIn;

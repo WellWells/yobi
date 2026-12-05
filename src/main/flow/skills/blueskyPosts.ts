@@ -3,27 +3,17 @@ import { blueskyEmbed, cdnPicture, type BlueskyVideo, type EmbedParts } from './
 import { arr, num, obj, str, type Json } from './jsonPick';
 import type { XMedia, XPost } from './xPosts';
 
-/*
- * Parsing what Bluesky's public API answers a visitor for a post (`app.bsky.feed.getPostThread`):
- * the post, the post it quotes, its replies. Every choice is on the `$type`, the record or a label's
- * value; nothing the site translates is read. Embeds are in `blueskyMedia.ts`.
- */
-
-/** The author shows their posts to signed-in people only: the API hands them over all the same, so the rule is kept here. */
 const SIGNED_IN_ONLY = '!no-unauthenticated';
-/** A moderator's label for what no app shows. */
 const HIDDEN = '!hide';
 
 const THREAD_POST = 'app.bsky.feed.defs#threadViewPost';
 const QUOTED_POST = 'app.bsky.embed.record#viewRecord';
-/** A quoted post the API names but does not give: deleted, blocked, or detached by its author. */
 const QUOTED_GONE = new Set([
   'app.bsky.embed.record#viewNotFound',
   'app.bsky.embed.record#viewBlocked',
   'app.bsky.embed.record#viewDetached',
 ]);
 
-/** The most-liked replies that are read with their own replies, and how many of those each. */
 export const NESTED_PARENTS = 3;
 export const NESTED_PER_PARENT = 5;
 
@@ -35,12 +25,10 @@ function signedInOnly(view: Json): boolean {
   return hasLabel(obj(view.author), SIGNED_IN_ONLY);
 }
 
-/** Whether a visitor of the site is shown this post or reply. */
 function shownToVisitors(view: Json): boolean {
   return !signedInOnly(view) && !hasLabel(view, HIDDEN) && !hasLabel(obj(view.author), HIDDEN);
 }
 
-/** A post URI's parts; a list, feed or starter pack is not one. */
 function postKey(uri: string): { did: string; key: string } | null {
   const found = /^at:\/\/([^/]+)\/app\.bsky\.feed\.post\/([^/]+)$/.exec(uri);
   return found ? { did: found[1], key: found[2] } : null;
@@ -50,16 +38,10 @@ function accountOf(view: Json): { handle: string; name: string } {
   const author = obj(view.author);
   const did = str(author?.did);
   const handle = str(author?.handle);
-  // A handle whose domain no longer names the account is no name of theirs.
   const named = handle && handle !== 'handle.invalid' ? handle : did;
   return { handle: named, name: str(author?.displayName).replace(/\s+/g, ' ').trim() || named };
 }
 
-/**
- * A post's id among all accounts': its key and its account. The key alone is its author's choosing,
- * and a video's address differs from another's in its query only: told by the key, a saved copy of
- * one post's video could answer for another's (`mediaSource`).
- */
 function idOf(view: Json): string {
   const post = postKey(str(view.uri));
   return post ? `${post.key}-${post.did.replace(/^did:[a-z]+:/, '')}` : '';
@@ -75,12 +57,10 @@ function createdAt(record: Json, view: Json): number {
   return Number.isFinite(at) ? at : 0;
 }
 
-/** A shown address without what the app leaves out of it: its scheme, "www." and, when shortened, its end. */
 function bare(address: string): string {
   return address.trim().replace(/^https?:\/\//i, '').replace(/^www\./i, '').replace(/(?:\.{3,}|…)$/, '').replace(/\/$/, '').toLowerCase();
 }
 
-/** Whether a link's words are its address, whole or shortened ("bsky.app/settings/bet..."), rather than a name for it. */
 function isItsAddress(words: string, uri: string): boolean {
   const shown = bare(words);
   if (!shown.includes('.')) return false;
@@ -88,23 +68,16 @@ function isItsAddress(words: string, uri: string): boolean {
   try {
     readable = decodeURI(uri);
   } catch {
-    // Not percent-encoded text: compared as it is.
   }
   return [uri, readable].some((address) => bare(address).startsWith(shown));
 }
 
-/** What an address must not run into: the next character would be read as part of it. */
 const JOINS_ADDRESS = /^[^\s.,!?;:)\]}'"]/;
 
-/** Whether a cut here would split a character (a range another client counted in something other than bytes). */
 function insideCharacter(bytes: Buffer, index: number): boolean {
   return index < bytes.length && (bytes[index] & 0xc0) === 0x80;
 }
 
-/**
- * A record's text with its links whole: the app writes a long address shortened and keeps the real
- * one in a facet, whose range counts UTF-8 bytes. Words that are not the address stay before it.
- */
 export function blueskyText(record: Json): string {
   let bytes = Buffer.from(str(record.text), 'utf8');
   const links = arr(record.facets).flatMap((raw) => {
@@ -116,7 +89,6 @@ export function blueskyText(record: Json): string {
     return [{ start: start as number, end: end as number, uri }];
   }).sort((a, b) => b.start - a.start);
   let from = bytes.length;
-  // Last to first, so an earlier range still counts the same bytes.
   for (const { start, end, uri } of links) {
     if (start < 0 || end <= start || end > from || insideCharacter(bytes, start) || insideCharacter(bytes, end)) continue;
     const words = bytes.subarray(start, end).toString('utf8');
@@ -128,12 +100,10 @@ export function blueskyText(record: Json): string {
   return bytes.toString('utf8').trim();
 }
 
-/** An address without the slash or the sentence's punctuation after it. */
 function unended(address: string): string {
   return address.replace(/[/.,!?;:)\]}'"]+$/, '');
 }
 
-/** The text and the link card under it, unless the text already has the card's address. */
 function textWithCard(text: string, card: EmbedParts['card']): string {
   if (!card) return text;
   const uri = unended(card.uri);
@@ -147,10 +117,6 @@ interface Quote {
   video?: BlueskyVideo;
 }
 
-/**
- * What a post quotes. A post: its words and media; one the API does not give, or whose author shows
- * it to signed-in people only, is its link alone. A feed, list or starter pack: its title.
- */
 function quoteOf(view: Json | undefined): Quote {
   const none: Quote = { text: '', media: [] };
   if (!view) return none;
@@ -176,14 +142,12 @@ function quoteLines(text: string): string {
   return text ? text.split('\n').map((line) => `> ${line}`).join('\n') : '';
 }
 
-/** A read post, and where the videos among its media come from: `blueskyVideo.ts` fills in their versions. */
 export interface BlueskyRead {
   post: XPost;
   video?: BlueskyVideo;
   quoteVideo?: BlueskyVideo;
 }
 
-/** One post view (`app.bsky.feed.defs#postView`) as a post. */
 export function blueskyPost(view: Json): BlueskyRead {
   const record = obj(view.record) ?? {};
   const { handle, name } = accountOf(view);
@@ -205,7 +169,6 @@ export function blueskyPost(view: Json): BlueskyRead {
       isRepost: false,
       media: embed.media,
       quoteMedia: quote.media,
-      // Posts are public records; one for signed-in people only is refused before this.
       audience: 'public',
     },
     ...(embed.video ? { video: embed.video } : {}),
@@ -213,10 +176,8 @@ export function blueskyPost(view: Json): BlueskyRead {
   };
 }
 
-/** What the thread answer holds for the linked post. */
 export type BlueskyAnswer =
   | { kind: 'post'; view: Json; thread: Json }
-  /** Deleted, blocked or hidden by a moderator: no app shows it. */
   | { kind: 'missing' }
   | { kind: 'signedInOnly' }
   | { kind: 'unreadable' };
@@ -230,7 +191,6 @@ export function blueskyAnswer(body: unknown): BlueskyAnswer {
   return shownToVisitors(view) ? { kind: 'post', view, thread } : { kind: 'missing' };
 }
 
-/** A reply as the analysis reads it: who, when and the words; one under another reply says whom it answers. */
 function reply(view: Json, answering?: XPost): XPost {
   const record = obj(view.record) ?? {};
   const { handle, name } = accountOf(view);
@@ -251,11 +211,6 @@ function reply(view: Json, answering?: XPost): XPost {
   };
 }
 
-/**
- * The replies, most liked first (the API gives them in no order), the first few followed by their
- * own. Left out: what the site does not show a visitor, what the post's author hid (its thread
- * gate), and replies with no words.
- */
 export function blueskyReplies(thread: Json): XPost[] {
   const gate = obj(obj(obj(thread.post)?.threadgate)?.record);
   const seen = new Set(arr(gate?.hiddenReplies).map(str));

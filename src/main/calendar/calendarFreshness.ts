@@ -2,17 +2,7 @@ import { sendLog } from '../helpers';
 import { defaultClient, refreshCalDavAccount } from './calDavAccounts';
 import { listDavAccounts } from './calDavStore';
 
-/**
- * Each CalDAV account's calendar list, kept fresh for whoever reads calendars (the AI's tools, the
- * calendar step): a list older than `CALENDAR_LIST_FRESH_MS` is read again first, so a calendar
- * made on the phone is there without a trip to Settings. Events are never cached; every read asks
- * the server. Accounts refresh side by side, a refresh already running is joined, and a slow
- * server is waited on for `CALENDAR_LIST_WAIT_MS` at most: the read then uses the last list.
- */
-
-/** How old a calendar list may be when calendars are read (bursts of calls within a request refresh once). */
 export const CALENDAR_LIST_FRESH_MS = 60_000;
-/** How long a read waits for a slow server's list; the refresh goes on in the background. */
 export const CALENDAR_LIST_WAIT_MS = 5_000;
 
 export interface FreshnessAccount {
@@ -23,20 +13,16 @@ export interface FreshnessAccount {
 
 export interface FreshnessDeps {
   accounts: () => FreshnessAccount[];
-  /** True when the list was read and stored. */
   refresh: (accountId: string) => Promise<boolean>;
   now: () => number;
 }
 
 export interface CalendarFreshness {
-  /** Refreshes the lists that are due; names the accounts whose list may be out of date. */
   freshen: () => Promise<string[]>;
-  /** A list just read elsewhere (Settings' refresh, a new account) counts as fresh. */
   markFresh: (accountId: string) => void;
 }
 
 export function createCalendarFreshness(deps: FreshnessDeps): CalendarFreshness {
-  // When the last refresh started, failed ones too: a server that is down is not asked on every call.
   const startedAt = new Map<string, number>();
   const running = new Map<string, Promise<boolean>>();
 
@@ -86,7 +72,6 @@ export function createCalendarFreshness(deps: FreshnessDeps): CalendarFreshness 
 
 let live: CalendarFreshness | null = null;
 
-/** The app's one instance: the AI's tools, the calendar step and Settings share the timestamps. */
 export function calendarFreshness(): CalendarFreshness {
   live ??= createCalendarFreshness({
     accounts: listDavAccounts,

@@ -1,5 +1,3 @@
-/* Mantine's subtle hover darkens on dark themes; use the elevated fill ComposerPill hovers to. */
-
 .button:hover:not([data-disabled]) {
   background: var(--mantine-color-bg-tertiary) !important;
 }

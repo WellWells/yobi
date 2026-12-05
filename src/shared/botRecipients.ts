@@ -4,39 +4,16 @@ import type {
 import { BOT_PLATFORMS, parseBotPlatform } from './types';
 import { escapeRegExp } from './regex';
 
-/**
- * Who a flow's bot step can send to, and how a recipient the user NAMED becomes the chat id the
- * step needs.
- *
- * The model writing a flow never sees this list. It writes what the user said — "me", a name,
- * "all" — and the program looks that up here, so neither the names nor the ids of the people the
- * user paired travel to a provider just to fill in one field. The only time names leave the
- * machine is a question that offers them as choices, which the user is about to read anyway.
- */
-
 export interface RecipientEntry {
   platform: BotPlatform;
-  /** What the step sends to: a Telegram chat id, a LINE user id. */
   id: string;
-  /** How the recipient picker shows it. */
   label: string;
-  /** Normalized names it answers to: the label, the first name, the @username, a chat's title. */
   keys: string[];
   kind: 'person' | 'chat';
-  /** Marked as the user themself in Settings, and still paired. */
   self: boolean;
-  /**
-   * A LINE PC group or friend read from LINE's own database, not a paired account. It resolves a
-   * name the user wrote, and names an id in the confirmation; it is never offered as a choice in a
-   * question (those words reach the model in /agent) and never counted in what the model reads.
-   */
   live?: true;
 }
 
-/**
- * At most this many LINE PC chats per bot step: every message goes from the user's own account,
- * and one account messaging many chats at once is what LINE is most likely to restrict.
- */
 export const LINE_SELF_MAX_RECIPIENTS = 20;
 
 export interface RecipientDirectory {
@@ -53,7 +30,6 @@ export const EMPTY_RECIPIENT_DIRECTORY: RecipientDirectory = {
   entries: [],
 };
 
-/** A bot whose accounts pair by string id (LINE, Discord, Slack): its paired people are its recipients. */
 interface PairedPeopleSource {
   connected: boolean;
   pairedUsers: readonly LinePairedUser[];
@@ -65,15 +41,12 @@ const STRING_ID_PLATFORMS: readonly StringIdPlatform[] = ['line', 'discord', 'sl
 export interface RecipientSources extends Partial<Record<Exclude<StringIdPlatform, 'line' | 'lineSelf'>, PairedPeopleSource>> {
   telegram: { connected: boolean; pairedUsers: readonly TelegramPairedUser[]; channels: readonly TelegramChannel[] };
   line: PairedPeopleSource;
-  /** LINE PC: its paired people, and the groups and friends LINE PC has (`chats`), when read for this build. */
   lineSelf?: PairedPeopleSource & { chats?: readonly { id: string; label: string }[] };
-  /** The ids ticked as "this is me" in Settings, per platform. */
   self: Partial<Record<BotPlatform, readonly string[]>>;
 }
 
 export const PLATFORM_ORDER: readonly BotPlatform[] = BOT_PLATFORMS;
 
-/** NFKC folds the styled letters people put in display names ("Alice 𝕏" is typed "Alice X"). */
 export function normalizeRecipientName(value: string): string {
   return value.normalize('NFKC').toLowerCase().trim().replace(/^@+/, '').replace(/\s+/g, ' ').trim();
 }
@@ -122,22 +95,16 @@ export function buildRecipientDirectory(src: RecipientSources): RecipientDirecto
     const paired = new Set(entries.filter((entry) => entry.platform === 'lineSelf').map((entry) => entry.id));
     for (const chat of src.lineSelf.chats ?? []) {
       if (paired.has(chat.id)) continue;
-      // A chat, never a person: people decide what "me", a blank field and the recipient question mean.
       entries.push({ platform: 'lineSelf', id: chat.id, label: chat.label, kind: 'chat', keys: keysOf(chat.label), self: false, live: true });
     }
   }
   return { connected, entries };
 }
 
-/** The entries the recipient question and the setup line may use: never LINE PC's own chat list. */
 export function pairedEntries(dir: RecipientDirectory): RecipientEntry[] {
   return dir.entries.filter((entry) => !entry.live);
 }
 
-/**
- * The directory as one bot account sees it: "me" is that account, not whoever is marked as the user
- * in Settings. An admin asking the bot for a flow 「推送到我這個帳號」 means their own chat.
- */
 export function directorySeenBy(dir: RecipientDirectory, platform: BotPlatform, id: string): RecipientDirectory {
   return {
     ...dir,
@@ -145,7 +112,6 @@ export function directorySeenBy(dir: RecipientDirectory, platform: BotPlatform, 
   };
 }
 
-/** The step's recipients as written: `chatIds`, or the older `chatId` it replaced. */
 export function botStepTargets(config: Record<string, string>): string {
   return (config.chatIds ?? '').trim() || (config.chatId ?? '').trim();
 }
@@ -157,12 +123,9 @@ export function splitTargets(raw: string): string[] {
 const TEMPLATE_RE = /\{\{[^}]+\}\}/;
 const TELEGRAM_ID_RE = /^-?\d+$/;
 const LINE_ID_RE = /^[UCR][0-9a-f]{32}$/i;
-/** A Discord snowflake: a user (their DM) or a channel. */
 const DISCORD_ID_RE = /^\d{17,20}$/;
-/** A Slack user (their DM) or a channel: an uppercase letter and 8–12 more. */
 const SLACK_ID_RE = /^[UWCGD][A-Z0-9]{8,12}$/;
-/** LINE PC: the user's own account (their paired chats) or a paired group, as LINE PC stores them. */
-const LINE_PC_ID_RE = /^[uc][0-9a-f]{32}$/;
+const LINE_PC_ID_RE = /^(?:u[0-9a-f]{32}\/)?[uc][0-9a-f]{32}$/;
 
 const RECIPIENT_ID_PATTERNS: Readonly<Record<StringIdPlatform, RegExp>> = {
   line: LINE_ID_RE,
@@ -173,12 +136,10 @@ const RECIPIENT_ID_PATTERNS: Readonly<Record<StringIdPlatform, RegExp>> = {
 const SELF_TOKENS = new Set(['me', 'myself', 'self', '我', '我自己', '自己', '本人', '我本人']);
 const ALL_TOKENS = new Set(['all', 'everyone', '*', '所有人', '全部', '大家']);
 
-/** "me", "我自己"…: the user themself, as the run reads the word. */
 export function namesSelf(token: string): boolean {
   return SELF_TOKENS.has(normalizeRecipientName(token));
 }
 
-/** "all", "所有人"…: every paired person, as the run reads the word. */
 export function namesEveryone(token: string): boolean {
   return ALL_TOKENS.has(normalizeRecipientName(token));
 }
@@ -190,7 +151,6 @@ export function isRecipientId(token: string, platform: BotPlatform): boolean {
 }
 
 export type RecipientMatch =
-  /** Already an id, or a variable the run fills in. */
   | { kind: 'keep' }
   | { kind: 'all' }
   | { kind: 'entry'; entry: RecipientEntry }
@@ -203,14 +163,12 @@ function pickOne(candidates: readonly RecipientEntry[]): RecipientMatch {
   return { kind: 'ambiguous', candidates: [...candidates] };
 }
 
-/** The one paired person is the user whether or not they ticked "this is me"; among several, only the ticked ones. */
 function selfCandidates(pool: readonly RecipientEntry[]): RecipientEntry[] {
   const people = pool.filter((entry) => entry.kind === 'person');
   const marked = people.filter((entry) => entry.self);
   return marked.length > 0 ? marked : people;
 }
 
-/** Exact name first; a fragment only when it names exactly one chat, since sending to a guess is worse than asking. */
 export function matchRecipient(token: string, platform: BotPlatform, dir: RecipientDirectory): RecipientMatch {
   const raw = token.trim();
   if (TEMPLATE_RE.test(raw) || isRecipientId(raw, platform)) return { kind: 'keep' };
@@ -226,13 +184,10 @@ export function matchRecipient(token: string, platform: BotPlatform, dir: Recipi
 
 export interface SendTargets {
   targets: string[];
-  /** Names that matched no chat, or more than one. */
   missing: string[];
-  /** "all" was written: every paired user. */
   everyone: boolean;
 }
 
-/** The recipient field at send time: ids pass through, names become ids, and an unclear name is not guessed. */
 export function resolveTargetsForSend(tokens: readonly string[], platform: BotPlatform, dir: RecipientDirectory): SendTargets {
   const targets: string[] = [];
   const missing: string[] = [];
@@ -255,7 +210,6 @@ const SELF_PHRASES: readonly RegExp[] = [
 ];
 const EVERYONE_PHRASES = /所有人|每個人|每个人|大家|全部的人|所有已配對|所有已配对|廣播|广播|(?<![a-z])(?:everyone|everybody|broadcast)(?![a-z])|(?<![a-z])all (?:paired|users|of us)(?![a-z])/i;
 
-/** Whether the user's own words say the message is for them ("send it to me", "my phone"). */
 export function saysForMe(words: string): boolean {
   return SELF_PHRASES.some((pattern) => pattern.test(words));
 }
@@ -266,7 +220,6 @@ export function saysEveryone(words: string): boolean {
 
 const ASCII_KEY_RE = /^[\x20-\x7e]+$/;
 
-/** The chats the user's words name. An ASCII name must stand as its own word, so "Test" is not found in "testing". */
 export function namedIn(words: string, entries: readonly RecipientEntry[]): RecipientEntry[] {
   const haystack = normalizeRecipientName(words);
   return entries.filter((entry) => entry.keys.some((key) => {
@@ -283,12 +236,9 @@ export function connectedPlatforms(dir: RecipientDirectory): BotPlatform[] {
 const BOT_COMMAND_TRIGGER: TriggerType = 'bot';
 
 export interface RecipientIssue {
-  /** Index into `flow.steps`. */
   index: number;
-  /** `unknown`/`ambiguous`: a name that matched no chat or several. `broadcast`: blank, so everyone gets it. */
   kind: 'unknown' | 'ambiguous' | 'broadcast';
   token: string;
-  /** For `broadcast`: how many people that is. */
   count: number;
 }
 
@@ -306,7 +256,6 @@ interface StepResult {
   issue?: Omit<RecipientIssue, 'index'>;
 }
 
-/** "auto" outside a bot command falls back to Telegram at run time, which is wrong when another bot is the only one. */
 function defaultPlatform(dir: RecipientDirectory): BotPlatform {
   return connectedPlatforms(dir)[0] ?? 'telegram';
 }
@@ -321,8 +270,6 @@ function resolveBlank(
   const people = dir.entries.filter((entry) => entry.platform === platform && entry.kind === 'person');
   const settled = choice === platform ? config : { ...config, platform };
   if (people.length <= 1 || saysEveryone(words)) return { config: settled };
-  // Only "it's for me" fills a blank. A name in the request is the model's to write: guessing one
-  // out of free text could hand the digest to a channel whose title happens to be a common word.
   const self = people.filter((entry) => entry.self);
   if (saysForMe(words) && self.length === 1) return { config: withTargets(config, platform, self[0]!.id) };
   return { config: settled, issue: { kind: 'broadcast', token: '', count: people.length } };
@@ -334,7 +281,6 @@ function resolveStep(
   botTriggered: boolean,
   words: string,
 ): StepResult {
-  // A flow variable picks the bot at run time (the X gallery template's Telegram/LINE setting).
   if (TEMPLATE_RE.test(config.platform ?? '')) return { config };
   const choice = platformChoice(config);
   const tokens = splitTargets(botStepTargets(config));
@@ -348,13 +294,9 @@ function resolveStep(
   });
   const best = attempts.reduce((winner, attempt) => (attempt.failed.length < winner.failed.length ? attempt : winner));
 
-  // A recipient that names a chat pins the platform. Otherwise a bot command keeps "auto" — sending
-  // to {{bot.triggerChatId}} or "all" answers on whichever bot the command came from — and anything
-  // else takes the same platform a blank field would.
   const pinned = best.matches.some(({ token, match }) => match.kind === 'entry' || isRecipientId(token, best.platform));
   const platform: BotPlatform | 'auto' = choice !== 'auto' || pinned ? best.platform : botTriggered ? 'auto' : defaultPlatform(dir);
   const everyone = best.matches.some(({ match }) => match.kind === 'all');
-  // Unresolved names stay in the field: at run time they fail loudly instead of turning into a broadcast.
   const ids = everyone ? '' : [...new Set(best.matches.map(({ token, match }) => (match.kind === 'entry' ? match.entry.id : token)))].join(',');
   const resolved = withTargets(config, platform, ids);
   const firstFailure = best.failed[0];
@@ -364,11 +306,6 @@ function resolveStep(
 
 const SENDER_TOKEN = '{{bot.triggerChatId}}';
 
-/**
- * Who the bot steps send to, by name — for the confirmation the user approves before a flow is
- * saved. The generator writes recipients from the agent's rewording of the request, so this line
- * is where the user sees who will actually get the messages.
- */
 export function flowRecipients(
   flow: FlowDefinition,
   dir: RecipientDirectory,
@@ -395,13 +332,10 @@ export function flowRecipients(
 }
 
 export interface ResolveRecipientsOptions {
-  /** The user's own words for this request, read for "send it to me". */
   words: string;
-  /** Only these steps (indexes into `flow.steps`); the rest are the user's and stay as they are. */
   only?: ReadonlySet<number>;
 }
 
-/** Every bot step's recipients turned into ids where the user's words make that unambiguous. */
 export function resolveFlowRecipients(
   flow: FlowDefinition,
   dir: RecipientDirectory,

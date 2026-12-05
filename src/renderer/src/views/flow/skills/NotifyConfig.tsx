@@ -8,7 +8,6 @@ import { ipcEvents, settingsApi } from '../../../api/electronApi';
 import { useAppStore } from '../../../store/appStore';
 import type { SkillConfigProps } from './types';
 
-/** The "notify me" switch in Settings › Notifications: off, a notify step shows nothing. */
 function useNotificationsOn(): boolean {
   const [on, setOn] = useState(true);
   useEffect(() => {
@@ -23,7 +22,6 @@ function useNotificationsOn(): boolean {
 export const NotifyConfig: React.FC<SkillConfigProps> = ({ step, onChange, t }) => {
   const notificationsOn = useNotificationsOn();
   const openSettingsCategory = useAppStore((s) => s.openSettingsCategory);
-  // Said once a field is left, so a new step is not called wrong before anything is typed.
   const [checked, setChecked] = useState(false);
   const empty = !(step.config.title ?? '').trim() && !(step.config.body ?? '').trim();
   return (

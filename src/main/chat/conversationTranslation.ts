@@ -4,13 +4,6 @@ import type { TranslateLanguage } from '../../shared/translateLanguages';
 import type { OneShotIo } from './oneShot';
 import { translateTurnPair } from './translateRun';
 
-/**
- * A whole conversation translated into a new file, as Google Docs and Word do: the original stays
- * as it is. One request per turn (question and answer together), so the user's own questions can
- * go in between; the file is written only once every turn is done, so a failure or a cancel
- * leaves nothing half-made.
- */
-
 export interface TranslatedTurn {
   prompt: string;
   response: string;
@@ -21,10 +14,6 @@ export type ConversationTurnsResult =
   | { ok: true; turns: TranslatedTurn[]; kept: number }
   | { ok: false; reason: 'cancelled' | 'tooLong' | 'empty' | 'failed'; error?: string; turn?: number };
 
-/**
- * What a turn of the copy keeps from the original's marker: who answered, when, and the attachment
- * names. Nothing tied to the original's run, thread, memory, recap, edits or translation.
- */
 export function copiedTurnMeta(meta: TurnMeta): TurnMeta {
   const kept: TurnMeta = {};
   if (typeof meta.p === 'string' && meta.p) kept.p = meta.p;
@@ -36,7 +25,6 @@ export function copiedTurnMeta(meta: TurnMeta): TurnMeta {
   return kept;
 }
 
-/** Each turn translated in order; `onTurn(done)` before each one starts. Stops at the first failure. */
 export async function translateConversationTurns(
   turns: readonly ConversationTurn[],
   to: TranslateLanguage,
@@ -80,12 +68,6 @@ export interface TranslatedConversationLabels extends TurnLabels {
   time: string;
 }
 
-/**
- * The new file: title, an empty thread marker, provider and time sections, then the turns. The
- * marker binds the copy to no conversation on a provider's website (its first follow-up opens a
- * new one) and carries no version id; written out, it is the file's thread marker, so a stray
- * marker-shaped line in a translated turn could never become one — and those lines are dropped too.
- */
 export function assembleTranslatedConversation(args: {
   title: string;
   provider: string | null;

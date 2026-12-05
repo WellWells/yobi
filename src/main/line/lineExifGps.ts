@@ -1,24 +1,12 @@
-/**
- * Finding a JPEG's location data before it is sent.
- *
- * LINE's apps blank the GPS part of a JPEG's EXIF data before they send it, as a photo or as a file,
- * so a photo does not tell where it was taken. Yobi does the same, and more thoroughly: LINE blanks
- * the GPS entries only, leaving the coordinates they pointed to in the file, while Yobi also blanks
- * those values. The zeroing itself happens in the native core as the file is uploaded; this only
- * finds the ranges, so the send plan can mark the file gps_removed.
- */
 import { open } from 'node:fs/promises';
 
-/** A span of a file, by offset and length. */
 export interface ByteRange {
   off: number;
   n: number;
 }
 
-/** How much of a JPEG is read to find its EXIF data (APP1 segments, at most 64 KB each, near the start). */
 const MAX_EXIF_HEAD = 256 << 10;
 
-/** The ranges to blank in a file: its EXIF GPS data if it is a JPEG (whatever its name), else none. */
 export async function jpegGPSRangesOf(path: string): Promise<ByteRange[]> {
   const fh = await open(path, 'r');
   try {
@@ -35,25 +23,21 @@ export async function jpegGPSRangesOf(path: string): Promise<ByteRange[]> {
   }
 }
 
-/**
- * In the start of a JPEG, the GPS IFD of each EXIF segment: its entry count and entries, and the
- * values stored outside them.
- */
 export function jpegGPSRanges(b: Buffer): ByteRange[] {
   if (b.length < 4 || b[0] !== 0xff || b[1] !== 0xd8) return [];
   const out: ByteRange[] = [];
   for (let p = 2; p + 4 <= b.length;) {
     if (b[p] !== 0xff) break;
     const m = b[p + 1];
-    if (m === 0xff) { // fill byte
+    if (m === 0xff) {
       p++;
       continue;
     }
-    if (m === 0x01 || (m >= 0xd0 && m <= 0xd7)) { // no length
+    if (m === 0x01 || (m >= 0xd0 && m <= 0xd7)) {
       p += 2;
       continue;
     }
-    if (m === 0xda || m === 0xd9) return out; // image data or end: no EXIF after this
+    if (m === 0xda || m === 0xd9) return out;
     const size = b.readUInt16BE(p + 2);
     if (size < 2) break;
     const start = p + 4;
@@ -76,7 +60,6 @@ export interface ByteOrder {
 const LITTLE: ByteOrder = { u16: (b, at) => b.readUInt16LE(at), u32: (b, at) => b.readUInt32LE(at) };
 const BIG: ByteOrder = { u16: (b, at) => b.readUInt16BE(at), u32: (b, at) => b.readUInt32BE(at) };
 
-/** The TIFF byte order of an EXIF block ("II" or "MM"), or null. */
 export function tiffByteOrder(t: Buffer): ByteOrder | null {
   if (t.length < 8) return null;
   const mark = t.toString('latin1', 0, 2);
@@ -85,7 +68,6 @@ export function tiffByteOrder(t: Buffer): ByteOrder | null {
   return null;
 }
 
-/** The GPS IFD in EXIF (TIFF) data that starts at `base` in the file. */
 function tiffGPSRanges(t: Buffer, base: number): ByteRange[] {
   const bo = tiffByteOrder(t);
   if (!bo || bo.u16(t, 2) !== 42) return [];
@@ -95,7 +77,7 @@ function tiffGPSRanges(t: Buffer, base: number): ByteRange[] {
   for (let i = 0, n = bo.u16(t, ifd0); i < n; i++) {
     const e = ifd0 + 2 + 12 * i;
     if (e + 12 > t.length) break;
-    if (bo.u16(t, e) === 0x8825) { // GPSInfo: the GPS IFD's offset
+    if (bo.u16(t, e) === 0x8825) {
       gps = bo.u32(t, e + 8);
       break;
     }
@@ -106,20 +88,19 @@ function tiffGPSRanges(t: Buffer, base: number): ByteRange[] {
   for (let i = 0; i < n; i++) {
     const e = gps + 2 + 12 * i;
     const size = tiffTypeSize(bo.u16(t, e + 2)) * bo.u32(t, e + 4);
-    if (size <= 4) continue; // the value is inside the entry
+    if (size <= 4) continue;
     const off = bo.u32(t, e + 8);
     if (off >= 8 && off + size <= t.length) out.push({ off: base + off, n: size });
   }
   return out;
 }
 
-/** The size of one value of a TIFF field type. */
 function tiffTypeSize(typ: number): number {
   switch (typ) {
-    case 1: case 2: case 6: case 7: return 1; // BYTE, ASCII, SBYTE, UNDEFINED
-    case 3: case 8: return 2; // SHORT, SSHORT
-    case 4: case 9: case 11: return 4; // LONG, SLONG, FLOAT
-    case 5: case 10: case 12: return 8; // RATIONAL, SRATIONAL, DOUBLE
+    case 1: case 2: case 6: case 7: return 1;
+    case 3: case 8: return 2;
+    case 4: case 9: case 11: return 4;
+    case 5: case 10: case 12: return 8;
     default: return 0;
   }
 }

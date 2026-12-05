@@ -10,7 +10,6 @@ import { SKILL_DRAFT_REQUEST_MAX } from '../../../../../../shared/skillAuthoring
 import { SkillDraftProgress } from './SkillDraftProgress';
 import type { DraftProgress } from './skillDraftProgressModel';
 
-/** What the request box asks for: a new skill, a change, or (optional) notes on a conversation. */
 export type SkillAiMode = 'new' | 'revise' | 'conversation';
 
 interface Props {
@@ -20,9 +19,7 @@ interface Props {
   modelUrl: string;
   onModel: (url: string) => void;
   drafting: boolean;
-  /** What the running (or last) draft is doing. */
   progress: DraftProgress | null;
-  /** Another model call (a try, a test case) is running: one at a time. */
   blocked: boolean;
   error: string | null;
   onDraft: () => void;
@@ -36,11 +33,6 @@ const PLACEHOLDER: Record<SkillAiMode, string> = {
   conversation: 'settings.skills.ai.placeholder.conversation',
 };
 
-/**
- * The editor's AI row: say what the skill should do (or what to change), pick the model, and the
- * draft comes back into the editor. The same model writes, tries and runs the test cases, and is
- * remembered for next time. Nothing is saved from here; the editor's Save does that.
- */
 export const SkillAiBar: React.FC<Props> = ({ mode, request, onRequest, modelUrl, onModel, drafting, progress, blocked, error, onDraft, onStop, t }) => {
   const needsRequest = mode !== 'conversation';
   const canDraft = Boolean(modelUrl) && !blocked && (!needsRequest || Boolean(request.trim()));

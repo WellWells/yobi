@@ -11,23 +11,12 @@ import { arr, obj, str } from './jsonPick';
 import { stayOnHosts } from './siteFetch';
 import type { XVideoVariant } from './xPosts';
 
-/*
- * Where a Bluesky video's bytes are. The author's own server (PDS) keeps the original mp4, which
- * anyone may fetch: one file, no FFmpeg, an address Gemini can read. The site's HLS copy (360p and
- * 720p, segments to put together) is used when that server is not one of Bluesky's own, and beside
- * an mp4 over what a Telegram chat takes, which would send nothing.
- */
-
 const DIRECTORY = 'plc.directory';
 const stayOnDirectory = stayOnHosts('Bluesky', (host) => host === DIRECTORY);
-/** Bluesky's own servers; anyone may run another, whose address is its owner's choosing. */
 const SERVER = /^(?:[a-z0-9-]+\.)+host\.bsky\.network$/;
-/** A segment's address on the first redirects to the second. */
 const STREAM_HOSTS = ['video.bsky.app', 'video.cdn.bsky.app'];
 
-/** The server that keeps the account's files, as the account directory names it; "" when it is none of Bluesky's. */
 async function serverOf(did: string, signal: AbortSignal | undefined): Promise<string> {
-  // A `did:web` account's document is on a host of its owner's choosing.
   if (!/^did:plc:[a-z2-7]{24}$/.test(did)) return '';
   const url = `https://${DIRECTORY}/${did}`;
   const { status, text } = await fetchRawResponse(url, {
@@ -56,7 +45,6 @@ async function originalFile(video: BlueskyVideo, signal: AbortSignal | undefined
   }];
 }
 
-/** The site's HLS copy, best first, its sound inside each version. */
 async function hlsVersions(video: BlueskyVideo, signal: AbortSignal | undefined): Promise<XVideoVariant[]> {
   if (!video.playlist) return [];
   const request = { isAllowedHost: hostAllowlist(STREAM_HOSTS), ...(signal ? { signal } : {}) };
@@ -77,7 +65,6 @@ async function hlsVersions(video: BlueskyVideo, signal: AbortSignal | undefined)
   }));
 }
 
-/** One of the two ways; none when it fails. A Stop is thrown on. */
 async function versionsFrom(
   source: typeof originalFile,
   video: BlueskyVideo,
@@ -92,10 +79,6 @@ async function versionsFrom(
   }
 }
 
-/**
- * The video's versions: its original mp4, else the HLS copy; none when neither can be had, which
- * leaves the post without it. A Stop ends the read.
- */
 export async function blueskyVideoVariants(video: BlueskyVideo, signal: AbortSignal | undefined): Promise<XVideoVariant[]> {
   const [original] = await versionsFrom(originalFile, video, signal);
   if (original && video.sizeBytes <= TELEGRAM_UPLOAD_LIMIT_BYTES) return [original];
@@ -103,7 +86,6 @@ export async function blueskyVideoVariants(video: BlueskyVideo, signal: AbortSig
   if (!original) return copies;
   const seconds = video.media.durationMs / 1_000;
   if (seconds <= 0) return [original];
-  // The streams state their peak, over the original's average: the original stays the better one.
   const bitrate = Math.round((video.sizeBytes * 8) / seconds);
   return [{ ...original, bitrate }, ...copies.map((copy) => ({ ...copy, bitrate: Math.min(copy.bitrate, bitrate - 1) }))];
 }

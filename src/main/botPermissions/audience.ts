@@ -1,8 +1,3 @@
-/**
- * What the settings page lists under a bot: the groups it is in (each pending the owner's approval,
- * or with what it grants everyone in it) and the unpaired people who addressed it, most recent
- * first — the list the owner blocks from. Built purely from the contact directory and the config.
- */
 import { listBotContacts } from '../botDirectory';
 import { config } from '../config';
 import { botGroupGrantsOf } from '../../shared/botPermissions';
@@ -69,8 +64,6 @@ export function buildBotAudience(source: AudienceSource): BotAudienceSnapshot {
       };
     })
     .sort((a, b) => Number(Boolean(b.requested)) - Number(Boolean(a.requested)) || b.lastUsedAt.localeCompare(a.lastUsedAt));
-  // Requests first, then the newest; a blocked person is never dropped off the end, or they could
-  // not be unblocked.
   const kept = users.filter((u, index) => index < MAX_AUDIENCE_USERS || u.blocked);
   return { groups, users: kept };
 }

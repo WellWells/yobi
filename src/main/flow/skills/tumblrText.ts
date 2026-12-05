@@ -1,12 +1,5 @@
 import { arr, num, obj, str, type Json } from './jsonPick';
 
-/*
- * The words of a Tumblr post's content blocks (its Neue Post Format, the same in a post, in each
- * entry of a reblog chain and in a reply). Text arrives as plain characters, never HTML: its links
- * are ranges beside it.
- */
-
-/** One web address, with Tumblr's own redirects opened; "" for anything that is not http(s). */
 export function tumblrWebLink(raw: unknown): string {
   let url: URL;
   try {
@@ -25,7 +18,6 @@ interface LinkRange {
   url: string;
 }
 
-/** A text block's links in order; a link cut in two by other formatting is one again. */
 function linkRanges(block: Json, length: number): LinkRange[] {
   const ranges = arr(block.formatting).flatMap((raw) => {
     const range = obj(raw);
@@ -43,7 +35,6 @@ function linkRanges(block: Json, length: number): LinkRange[] {
   return merged;
 }
 
-/** A linked range as text: its words and where they lead, or the address alone when the words are one. */
 function linkText(words: string, url: string): string {
   const shown = words.trim();
   const bare = (value: string): string => value.replace(/^https?:\/\//i, '').replace(/^www\./i, '').replace(/\/$/, '');
@@ -51,7 +42,6 @@ function linkText(words: string, url: string): string {
   return isAddress ? url : `${shown} (${url})`;
 }
 
-/** A text block's words with its links opened out. Ranges count code points, not UTF-16 units. */
 function textOf(block: Json): string {
   const chars = Array.from(str(block.text));
   let out = '';
@@ -61,7 +51,6 @@ function textOf(block: Json): string {
     const trailing = /\s*$/.exec(words)?.[0] ?? '';
     out += chars.slice(at, start).join('') + linkText(words, url) + trailing;
     at = end;
-    // A word straight after would join the address; a sentence's own comma or stop does not.
     if (!trailing && at < chars.length && !/^(?:\s|[.,;:!?](?:\s|$))/.test(chars.slice(at, at + 2).join(''))) out += ' ';
   }
   return (out + chars.slice(at).join('')).replace(/[ \t]+$/gm, '').trim();
@@ -76,7 +65,6 @@ function pollText(block: Json): string {
   return [str(block.question).trim(), ...answers.map((answer) => `- ${answer}`)].filter(Boolean).join('\n');
 }
 
-/** A block that is no text: the words that name it and its address; "" for a picture or a Tumblr video. */
 function otherText(block: Json): string {
   switch (block.type) {
     case 'link':
@@ -86,7 +74,6 @@ function otherText(block: Json): string {
     case 'video':
       return block.provider === 'tumblr' ? '' : tumblrWebLink(block.url) || tumblrWebLink(block.embedUrl);
     case 'audio':
-      // A chat takes no sound from a post: what it is, and where to hear it.
       return [[str(block.artist), str(block.title), str(block.album)].filter(Boolean).join(' - '), tumblrWebLink(block.url) || tumblrWebLink(obj(block.media)?.url)]
         .filter(Boolean).join('\n');
     default:
@@ -96,17 +83,14 @@ function otherText(block: Json): string {
 
 const LIST_SUBTYPES = new Set(['ordered-list-item', 'unordered-list-item']);
 
-/** Whether two blocks read as one run: items of one list, lines of one conversation. */
 function sameRun(previous: Json | undefined, block: Json): boolean {
   if (!previous || previous.type !== 'text' || block.type !== 'text') return false;
   const [a, b] = [str(previous.subtype), str(block.subtype)];
   return (LIST_SUBTYPES.has(a) && LIST_SUBTYPES.has(b)) || (a === 'chat' && b === 'chat');
 }
 
-/** The blocks as text, a blank line apart, lists and conversations kept together. */
 export function tumblrBlocksText(blocks: readonly Json[]): string {
   let out = '';
-  /** The last number of each list still open, by its depth: a list inside one does not restart it. */
   let items: number[] = [];
   let previous: Json | undefined;
   for (const block of blocks) {
@@ -127,7 +111,6 @@ export function tumblrBlocksText(blocks: readonly Json[]): string {
   return out.replace(/\n{3,}/g, '\n\n').trim();
 }
 
-/** Someone else's words in a post: "> name: text", without the name where the site gives none. */
 export function tumblrQuote(name: string, text: string): string {
   return text ? quoteLines(`${name ? `${name}: ` : ''}${text}`) : '';
 }

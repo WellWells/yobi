@@ -22,14 +22,11 @@ export interface McpConfirmRequest {
   serverId: string;
   serverName: string;
   toolName: string;
-  /** The server's own display name for the tool, if it gave one. */
   toolTitle?: string;
-  /** The model's plain description of the change (`McpAction.confirm`), shown above what the program read. */
   summary?: string;
   args: Record<string, unknown>;
   risk?: ToolRisk;
   rows?: DescribedRow[];
-  /** Sending and deleting are asked every time, whatever "always allow" says. */
   forceAsk?: boolean;
 }
 
@@ -41,33 +38,17 @@ export interface McpStepContext {
   ledger: EvidenceLedger;
   runId: string;
   intent: GoalIntent | null;
-  /**
-   * The user's answers to this run's questions: an explicit "yes, delete it" widens the boundary, and
-   * so does picking the first choice when this run was already held back for it (`latestPickedFirst`).
-   */
   answers?: readonly string[];
   latestPickedFirst?: boolean;
   gate: { blocked: number; autoContext: number };
-  /** No one can review a window this run opens, so nothing that changes things skips confirmation. */
   unattended?: boolean;
   confirm: (request: McpConfirmRequest) => Promise<boolean>;
-  /**
-   * A change that needs confirming is not confirmed here but handed back as `deferred`: the run
-   * pauses with it as a question in the chat, and the approved answer runs it (the owner's bot chat).
-   * A list defers only those connectors' changes (the Yobi connector for a `manage` holder); any
-   * other change goes to `confirm`, which a bot run answers no.
-   */
   deferChanges?: boolean | readonly string[];
   onStage?: (stage: McpStage) => void;
-  /** Keeps the pictures a built-in connector's read saved (the metro map) for the answer. */
   keepPictures?: (files: readonly string[]) => Promise<void>;
-  /** Keeps lyrics outside the observations and history the model can read. */
   keepDisplayText?: (text: string) => void;
-  /** Keeps the files a built-in connector's call wrote (an edited spreadsheet) for the answer. */
   keepDocuments?: (files: readonly string[]) => Promise<void>;
-  /** False when the chat cannot receive files: a saved file's observation says so. */
   deliversFiles?: boolean;
-  /** What the run may read on this computer, read at each call (its own files grow as it makes them). */
   callAccess?: () => McpCallAccess;
   log: (line: string) => void;
   signal?: AbortSignal;
@@ -77,21 +58,16 @@ export interface McpStepResult {
   observation: string;
   status: 'ok' | 'error';
   write: boolean;
-  /** A change that happened and was not contradicted by its own check. */
   landed: boolean;
-  /** Held back only until something is looked at — the identical call may pass afterwards. */
   transientBlock: boolean;
   record?: ActionRecord;
-  /** Nothing was sent: this change waits for the user's answer to a question (`deferChanges`). */
   deferred?: McpConfirmRequest;
 }
 
 const MAX_AUTO_CONTEXT = 2;
 
-/** Said after a saved file when the chat cannot take one (a LINE official account), whatever the tool promised. */
 export const FILES_NOT_DELIVERED = 'This chat cannot receive files: the file stays on the computer. Never describe it as sent or attached.';
 
-/** One registry call, with what the run may read when it is narrowed (a bot run without the local grant). */
 function callRegistry(ctx: McpStepContext, serverId: string, name: string, args: Args, replayable: boolean): ReturnType<McpStepContext['registry']['callTool']> {
   const access = ctx.callAccess?.();
   if (access) return ctx.registry.callTool(serverId, name, args, ctx.signal, replayable, access);
@@ -112,10 +88,6 @@ function clipArgs(args: Args): Args {
   ]));
 }
 
-/**
- * A call the registry refused before it reached the server, or null. Read by shape: a runtime
- * import of the registry would pull its whole connection stack in here.
- */
 function unsentReason(err: unknown): UnsentReason | null {
   if (!(err instanceof Error)) return null;
   if ((err as Partial<McpCallNotSentError>).notSent === true) return 'notSent';
@@ -128,14 +100,12 @@ function contractOf(ctx: McpStepContext, serverId: string, name: string): { tool
   return tool ? { tool, contract: resolveToolContract(serverId, tool) } : null;
 }
 
-/** Lookups a contract makes on its own. Anything that is not a read is refused, not attempted. */
 function readerFor(ctx: McpStepContext, serverId: string): ReadCaller {
   return async (name, args) => {
     const found = contractOf(ctx, serverId, name);
     if (!found) return { text: `unknown tool ${name}`, isError: true };
     if (found.contract.risk(args) !== 'read') return { text: `refused: ${name} is not a read`, isError: true };
     try {
-      // A read, so the registry may send it again if the server dropped its session.
       const result = await callRegistry(ctx, serverId, name, args, true);
       if (!result.isError) {
         ctx.ledger.add(found.contract.extractFacts?.(args, result.text) ?? []);
@@ -151,11 +121,7 @@ function readerFor(ctx: McpStepContext, serverId: string): ReadCaller {
 
 function observationOf(text: string, isError: boolean, interpreted: InterpretedResult, tool: McpTool): string {
   const failed = interpreted.outcome === 'failed';
-  // No entropy masking: connectors return opaque handles (message ids, SHAs) the model must pass
-  // back verbatim. Known prefixes and named credentials are still masked.
   const base = maskSecrets(formatMcpObservation({ text, isError }), false);
-  // A server that rejects the arguments reports it rather than throwing, so the schema rides along
-  // here — otherwise the model spends a whole turn on `tool_help` to learn names it was just told.
   const shown = failed && !isError ? `ERROR: ${base}` : base;
   return failed && isArgumentError(shown) ? `${shown}${schemaHint(tool)}` : shown;
 }
@@ -167,7 +133,6 @@ async function runRead(ctx: McpStepContext, serverId: string, tool: McpTool, con
     const failed = interpreted.outcome === 'failed';
     if (!failed) {
       ctx.ledger.add(contract.extractFacts?.(args, result.text) ?? []);
-      // The arguments go in too: an id a read accepted is an id the server itself vouched for.
       ctx.ledger.addObservation(`${JSON.stringify(args)}\n${result.text}`);
       if (result.displayText) ctx.keepDisplayText?.(result.displayText);
       if (result.pictures?.length) await ctx.keepPictures?.(result.pictures);
@@ -299,7 +264,6 @@ export async function executeMcpProposal(
       rows: contract.describe?.(args, ctx.ledger) ?? [],
       forceAsk: policy === 'always',
     };
-    // Recorded nowhere: nothing happened yet, and approving it later runs it through this gate again.
     if (ctx.deferChanges === true || (Array.isArray(ctx.deferChanges) && ctx.deferChanges.includes(serverId))) {
       return { observation: '', status: 'ok', write: true, landed: false, transientBlock: false, deferred: request };
     }
@@ -308,8 +272,6 @@ export async function executeMcpProposal(
   if (confirmed === 'denied') {
     const record: ActionRecord = { ...base, confirmed };
     ctx.ledger.actions.push(record);
-    // An unattended run has nobody to approve it, so nobody declined: saying so had the model tell
-    // the user they had refused a change they were never asked about.
     return {
       observation: ctx.unattended
         ? 'ERROR: Nothing was sent: this change cannot be approved from this chat. Do not retry it — tell the user it was not made and finish.'
@@ -366,8 +328,6 @@ export async function executeMcpProposal(
     status: failed ? 'error' : 'ok',
     write: true,
     landed: !failed && record.verification?.status !== 'not_found',
-    // Nothing reached the server, so the identical call may be proposed, and confirmed, again.
-    // Not when the server is down: another confirmation would buy a call that cannot go anywhere.
     transientBlock: unsent === 'notSent',
     record,
   };

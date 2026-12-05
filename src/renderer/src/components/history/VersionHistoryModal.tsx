@@ -8,11 +8,8 @@ import { Z_MODAL_CONFIRM } from '../../config/zLayers';
 
 export interface VersionListItem {
   id: string;
-  /** The save time, already formatted for the UI language. */
   time: string;
-  /** Why or by whom this version was made. */
   label: string;
-  /** A second short line under the label (a name, "same as now"). */
   detail?: string;
 }
 
@@ -20,26 +17,18 @@ export interface VersionHistoryModalProps {
   opened: boolean;
   onClose: () => void;
   t: (key: string) => string;
-  /** Shown above the list, under the title: what this history is of. */
   subject?: string;
   loading: boolean;
   items: VersionListItem[];
   selectedId: string | null;
   onSelect: (id: string) => void;
-  /** Said in place of the list when there are no versions, or when this file cannot have any. */
   emptyText: string;
-  /** Called after the user confirmed deleting every version. */
   onDeleteAll: () => void;
-  /** The selected version: what it changed, and its actions. */
   children: React.ReactNode;
 }
 
 const NUMERIC = { fontVariantNumeric: 'tabular-nums' } as const;
 
-/**
- * The version history of a conversation or a flow: the versions, newest first, on the left; the one
- * picked on the right. Deleting every version asks first — it cannot be undone.
- */
 export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
   opened, onClose, t, subject, loading, items, selectedId, onSelect, emptyText, onDeleteAll, children,
 }) => {

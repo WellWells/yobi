@@ -1,7 +1,3 @@
-/**
- * What the connector reads from TDX, parsed into the connector's own shapes. Paths are TDX's
- * documented ones.
- */
 import { clockMinutes, rollStops } from './railTime';
 import { railNode } from './railTypes';
 import type { RailMode, RailNode, RailTrain } from './railTypes';
@@ -48,12 +44,10 @@ export function parseThsrDaily(json: unknown): RailTrain[] {
 
 export interface TraDelay {
   minutes: number;
-  /** The station TRA last reported the train at. */
   station: string;
   at: string;
 }
 
-/** Train number → its latest delay report. A train not in the list is not running now. */
 export function parseTraDelays(json: unknown): Map<string, TraDelay> {
   if (!Array.isArray(json)) throw new Error('TDX TRA delay list is not a list');
   const delays = new Map<string, TraDelay>();
@@ -80,7 +74,6 @@ export interface SeatInfo {
   business: SeatStatus;
 }
 
-/** `${trainNo}>${destination node}` → seats from the station asked about to that destination. */
 export function parseThsrSeats(json: unknown): Map<string, SeatInfo> {
   const list = (json as { AvailableSeats?: unknown } | null)?.AvailableSeats;
   if (!Array.isArray(list)) throw new Error('TDX THSR seat list has no AvailableSeats');
@@ -101,10 +94,8 @@ export function seatKey(trainNo: string, to: RailNode): string {
   return `${trainNo}>${to}`;
 }
 
-/** The whole title says service is normal — not a notice that mentions it. */
 const NORMAL_TITLE = /^(全線)?營運正常\s*(\(normal\))?$/iu;
 
-/** The operator's current notices; empty while it says service is normal. */
 export function parseAlerts(json: unknown, mode: RailMode): string[] {
   const list = mode === 'thsr' ? json : (json as { Alerts?: unknown } | null)?.Alerts;
   if (!Array.isArray(list)) return [];

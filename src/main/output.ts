@@ -10,6 +10,8 @@ import { isThreadMarkerLine } from '../shared/conversationHistory';
 import { botConversationFolder } from '../shared/conversationFolders';
 import type { SystemFolderName } from '../shared/conversationFolders';
 import { writeFileAtomic } from './atomicWrite';
+import { isInsideOutputDir } from './outputPaths';
+import { conversationHeldByOthers } from './conversationBusy';
 import { withConversationFile } from './chat/conversationStore';
 import { newConversationId } from './history/conversationHistory';
 
@@ -23,18 +25,12 @@ export interface MarkdownOptions {
   timestampLabel?: string;
   providerLabel?: string;
   turnMeta?: TurnMeta;
-  /** Written in the thread marker under the title; `saveOutput` gives every new file one. */
   conversationId?: string;
 }
 
 interface SaveOptions extends MarkdownOptions {
   outputDir: string;
-  /** Put ahead of the timestamp in the file name (a bot chat's `tg-Name`); already file-safe. */
   fileLabel?: string;
-  /**
-   * A system folder in `outputDir` to write into (flow results). A bot chat's file needs none: its
-   * `fileLabel` already says which (`botConversationFolder`).
-   */
   folder?: SystemFolderName;
 }
 
@@ -72,12 +68,10 @@ export function buildOutputMarkdown({
   ].join('\n');
 }
 
-/** The marker a new file is born with: only its id, so a move can always find it again. */
 function threadIdMarker(id: string): string {
   return `<!-- yobi:thread ${stringifyMarker({ id, v: 1 })} -->`;
 }
 
-/** The folder, made when missing; the top of outputs when a file (not a folder) holds its name. */
 async function folderOrTop(outputDir: string, folder: string): Promise<string> {
   const dir = path.join(outputDir, folder);
   await fs.mkdir(dir, { recursive: true }).catch(() => undefined);
@@ -92,10 +86,6 @@ async function freeOutputPath(outputDir: string, fileLabel = ''): Promise<string
   return getUniquePath(desired, '');
 }
 
-/**
- * Writes a new conversation file. A bot chat's goes into `Telegram/` or `LINE/`, a flow result into
- * `Flows/` (made again when the user deleted it); everything else stays at the top of outputs.
- */
 export async function saveOutput({ outputDir, fileLabel, folder, ...markdownOptions }: SaveOptions): Promise<string> {
   const systemFolder = folder ?? botConversationFolder(fileLabel);
   const filePath = await freeOutputPath(systemFolder ? await folderOrTop(outputDir, systemFolder) : outputDir, fileLabel);
@@ -130,7 +120,6 @@ export async function ensureConversationHeader(filePath: string, args: {
 }): Promise<void> {
   if (!args.provider.trim()) return;
   try {
-    // Queued with every other write to this file, and staged: a move takes the same queue.
     await withConversationFile(filePath, async () => {
       const content = await fs.readFile(filePath, 'utf-8');
       const lines = content.split('\n');
@@ -144,14 +133,17 @@ export async function ensureConversationHeader(filePath: string, args: {
   }
 }
 
-/** A title and nothing else (its id marker is not content): the placeholder of a first send that failed. */
-export async function discardEmptyConversation(filePath: string): Promise<boolean> {
+export async function discardEmptyConversation(filePath: string, owner?: string): Promise<boolean> {
   try {
-    const content = await fs.readFile(filePath, 'utf-8');
-    const lines = content.split('\n').map((line) => line.trim()).filter((line) => line && !isThreadMarkerLine(line));
-    if (lines.length !== 1 || !lines[0].startsWith('# ')) return false;
-    await fs.unlink(filePath);
-    return true;
+    if (conversationHeldByOthers(filePath, owner) || !await isInsideOutputDir(filePath)) return false;
+    return await withConversationFile(filePath, async () => {
+      const content = await fs.readFile(filePath, 'utf-8');
+      const lines = content.split('\n').map((line) => line.trim()).filter((line) => line && !isThreadMarkerLine(line));
+      if (lines.length !== 1 || !lines[0].startsWith('# ')) return false;
+      if (conversationHeldByOthers(filePath, owner)) return false;
+      await fs.unlink(filePath);
+      return true;
+    });
   } catch {
     return false;
   }

@@ -36,7 +36,6 @@ export interface SearchRunRequest {
   clientToken?: string;
   origin?: CommandOrigin;
   onProgressText?: (text: string) => void;
-  /** Name prefix for the file the answer starts when there is no conversation yet (a bot chat's). */
   fileLabel?: string;
 }
 
@@ -44,7 +43,6 @@ function summarizeQuery(query: string): string {
   return compactPreview(query, 96);
 }
 
-/** One line of status, or null for the bookkeeping events a status line has nothing to say about. */
 function progressText(progress: SearchProgress, strings: Strings): string | null {
   switch (progress.stage) {
     case 'planning':
@@ -63,7 +61,6 @@ function progressText(progress: SearchProgress, strings: Strings): string | null
     case 'searched':
     case 'readFailed':
     case 'summarized':
-    // A deep research's own phases; the bot's `/search` never runs one.
     case 'finding':
     case 'found':
     case 'reviewing':
@@ -83,7 +80,6 @@ export function runSearchCommand(
   const searchMode: SearchMode = request.mode === 'quick' ? 'quick' : 'standard';
   const commandName = searchMode === 'quick' ? BUILTIN_QUICKSEARCH_COMMAND : BUILTIN_SEARCH_COMMAND;
   const resolvedTarget = (request.targetUrl ?? '').trim() || config.targetUrl;
-  // Reset when the run leaves the queue, so the turn's duration is the search, not the wait.
   let startedAt = Date.now();
 
   const deliver = async (
@@ -158,7 +154,6 @@ export function runSearchCommand(
         }
       }
 
-      // Read at run time, not when the command was typed: turns can land while it waits in the queue.
       const history = await buildSearchHistory({
         conversationPath,
         targetUrl: resolvedTarget,
@@ -186,9 +181,7 @@ export function runSearchCommand(
     }
   };
 
-  // A bot's /search reads the public web only, the link shortcut included.
   const scoped = (taskId?: string): Promise<SearchRunOutcome> => publicWebOnlyIf(origin === 'bot', () => run(taskId));
-  // Busy from queued to delivered: the answer is written into this conversation.
   if (!flowManager) return busyUntilSettled(conversationPath, 'search', scoped());
   return busyUntilSettled(conversationPath, 'search', flowManager.enqueueExternalTask(
     `/${commandName} ${summarizeQuery(query)}`,

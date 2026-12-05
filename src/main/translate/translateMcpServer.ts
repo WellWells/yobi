@@ -1,12 +1,3 @@
-/**
- * In-process MCP server for free machine translation: a piece of text, or a whole subtitle file by
- * its path, so the lines never pass through the model. Takes the translator and the file operations
- * as parameters; the real ones are in translateConnection.ts.
- *
- * This connector is on by default, so it carries no connector notes: they sit in every turn of every
- * run. What the model must know before calling is in each description's first sentence, the part the
- * catalog shows (130 characters); the rest is there for `tool_help`.
- */
 import * as path from 'node:path';
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { RelayedToolResult, ToolError, createToolServer, type ToolServer } from '../mcp/inProcessServer';
@@ -26,32 +17,16 @@ export interface TranslateMcpDeps {
   translate: Translator;
   fileSize: (file: string) => Promise<number>;
   readFile: (file: string) => Promise<Uint8Array>;
-  /**
-   * Stores a new file: `file` is where it is, `name` the path the agent reads it back by (never
-   * the absolute path, which carries the account name).
-   */
   saveOutput: (fileName: string, content: string) => Promise<SavedSubtitle>;
 }
 
-/**
- * Sized against the /agent observation caps: the translation comes back through the model, and a
- * BYOK observation is cut at 16,000 characters. A translation into a Latin script runs longer than
- * its Chinese source, so this leaves room for that.
- */
 const TEXT_MAX_CHARS = 10_000;
 const SUBTITLE_MAX_BYTES = 5 * 1024 * 1024;
-/** About twenty hours of dialogue; more than this is not one subtitle file. */
 const SUBTITLE_MAX_LINES = 20_000;
 const BOM = '﻿';
 
-/** Every result says what it is, so a reply does not hand a context-free draft over as finished. */
 export const MT_NOTE = 'Machine translation, line by line with no context: names, slang and wordplay can come out wrong. Tell the user it is a quick draft.';
 
-/*
- * Both are reads to the action gate, translate_subtitle included: it only adds a new file under a
- * fresh name in the workspace folder (Downloads/Yobi), as file_write may without asking, and this connector is on by
- * default, so a change tool here would make every run on every computer carry the change rules.
- */
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, openWorldHint: true } as const;
 
 const TO = { type: 'string', description: 'Target language: zh-TW, zh-CN, en, ja, ko…', [ALSO_NAMED]: ['target', 'target_language', 'target_lang', 'language', 'lang'] };
@@ -127,7 +102,6 @@ async function translateText(deps: TranslateMcpDeps, args: Record<string, unknow
   return { translation: result.lines.join('\n'), to: input.to.tag, note: MT_NOTE };
 }
 
-/** The file's bytes. Errors name the file only: the path here is resolved and carries the account name. */
 async function subtitleBytes(deps: TranslateMcpDeps, file: string): Promise<Uint8Array> {
   const name = path.basename(file);
   try {
@@ -149,11 +123,9 @@ async function translateSubtitle(deps: TranslateMcpDeps, args: Record<string, un
   if (doc.spans.length === 0) throw new ToolError('no_subtitles', 'No subtitle lines were found in this file.');
   if (doc.spans.length > SUBTITLE_MAX_LINES) throw new ToolError('too_large', `${doc.spans.length} lines is over the ${SUBTITLE_MAX_LINES} one call takes.`);
   const input = requestOf(args, doc.spans.map((span) => span.text), signal);
-  // All or nothing: half a translated film is not a file anyone wants, and the model would call it done.
   const result = await run(deps, input);
   if (result.changed === 0) throw new ToolError('nothing_translated', `Every line came back unchanged, so the file is probably already in ${input.to.tag}. Nothing was saved.`);
   const { name, ext } = path.parse(file);
-  // Players on Windows need the BOM to read CJK as UTF-8; a WebVTT file has to start with its header.
   const rendered = renderSubtitle(doc, result.lines, args.bilingual === true);
   const saved = await deps.saveOutput(`${name}.${input.to.tag}${ext}`, ext.toLowerCase() === '.vtt' ? rendered : `${BOM}${rendered}`);
   const body = {
@@ -165,8 +137,6 @@ async function translateSubtitle(deps: TranslateMcpDeps, args: Record<string, un
     to: input.to.tag,
     note: MT_NOTE,
   };
-  // The saved file travels with the result, so the run lists it with the answer (a bot sends it)
-  // and the next turn sees it under the files that answer showed.
   return new RelayedToolResult({ content: [{ type: 'text', text: JSON.stringify(body) }] }, [saved.file]);
 }
 

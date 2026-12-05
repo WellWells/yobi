@@ -83,8 +83,6 @@ export const ExportPromptPanel: React.FC<Props> = ({ payload, onSubmit, onCancel
   const trimmed = name.trim();
   const ready = !busy && (sharing || !named || trimmed.length > 0);
 
-  // The card main will render, drawn for real in the preview. The format is not part of it: the
-  // card looks the same in all three, so switching format does not redraw the preview.
   const shownPalette = hoveredPalette ?? palette;
   const previewRequest = React.useMemo<MarkdownCaptureRequest | null>(() => {
     const preview = payload.preview;
@@ -100,8 +98,6 @@ export const ExportPromptPanel: React.FC<Props> = ({ payload, onSubmit, onCancel
     };
   }, [payload.preview, payload.direction, payload.pixelRatio, shownPalette, backgroundStyle, width, margin, cardOpacity]);
 
-  // The capture's own height guard, run on the preview's measurement: warned here, before the
-  // export, instead of after a render that came back too tall. Main still checks for itself.
   const imageFormat = format === 'png' || format === 'webp' ? format : null;
   const verdict = imageFormat && cardHeight > 0
     ? checkCaptureHeight(imageFormat, cardHeight, payload.pixelRatio, width)

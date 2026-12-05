@@ -1,13 +1,6 @@
 import type * as Tyme from 'tyme4ts';
 import { toHant } from './almanacHant';
 
-/**
- * One day of the farmer's almanac (農民曆), field for field what tw.piliapp.com/lunar shows.
- * The computation is tyme4ts (6tail): astronomical new moons and solar terms in China time for the
- * date, and the 協紀辨方書 tables for activities and spirits. The one decision made here is
- * presentation — Traditional characters, 冬月/臘月, 正-prefixed god directions, the year by the
- * lunar new year — each pinned against piliapp captures.
- */
 export interface AlmanacDay {
   date: string;
   weekday: string;
@@ -49,7 +42,6 @@ type TymeModule = typeof Tyme;
 
 let tymeModule: Promise<TymeModule> | null = null;
 
-/** tyme4ts carries ~290 KB of tables; only an almanac lookup pays for parsing them. */
 function loadTyme(): Promise<TymeModule> {
   tymeModule ??= import('tyme4ts');
   return tymeModule;
@@ -59,16 +51,9 @@ const HOUR_RANGES = ['23-1', '1-3', '3-5', '5-7', '7-9', '9-11', '11-13', '13-15
 
 const HOUR_BRANCHES = ['子', '丑', '寅', '卯', '辰', '巳', '午', '未', '申', '酉', '戌', '亥'] as const;
 
-// 青龍 takes the hour of this branch on a day of the indexed branch: 子午 → 申, 丑未 → 戌, 寅申 → 子,
-// 卯酉 → 寅, 辰戌 → 辰, 巳亥 → 午; then 明堂, 天刑, 朱雀, 金匱, 天德, 白虎, 玉堂, 天牢, 玄武, 司命, 勾陳.
 const DRAGON_HOUR = [8, 10, 0, 2, 4, 6, 8, 10, 0, 2, 4, 6] as const;
-const GOOD_OFFSETS = new Set([0, 1, 4, 5, 7, 10]); // 青龍 明堂 金匱 天德 玉堂 司命
+const GOOD_OFFSETS = new Set([0, 1, 4, 5, 7, 10]);
 
-/**
- * The 黃道 hours of a day, by its branch — the same as tyme4ts's per-hour twelve stars, which cost
- * ~1.7 ms a day (95% of a day's almanac) and made a year of good-day search take seconds. A day's
- * 子 is its own early 子 at 00:00, as piliapp shows it, not the late one belonging to the next day.
- */
 export function goodHourBranches(dayBranch: number): number[] {
   return HOUR_BRANCHES.map((_, i) => i).filter((i) => GOOD_OFFSETS.has((i - DRAGON_HOUR[dayBranch] + 12) % 12));
 }
@@ -77,7 +62,6 @@ function lunarMonthName(name: string): string {
   return name.replace(/十一月$/, '冬月').replace(/十二月$/, '腊月');
 }
 
-/** A god's bearing on one of the four sides reads 正北, the way almanacs print it. */
 function godDirection(name: string): string {
   return name.length === 1 ? `正${name}` : name;
 }
@@ -130,7 +114,6 @@ function buildDay(solar: Tyme.SolarDay, script: AlmanacScript): AlmanacDay {
   };
 }
 
-/** The almanac for `days` consecutive days from a Gregorian date. Throws RangeError on a bad date. */
 export async function almanacDays(start: YmdDate, days: number, script: AlmanacScript): Promise<AlmanacDay[]> {
   const T = await loadTyme();
   let solar = solarDayOrThrow(T, start);
@@ -142,7 +125,6 @@ export async function almanacDays(start: YmdDate, days: number, script: AlmanacS
   return out;
 }
 
-/** The Gregorian date of a lunar date (`leap` = the intercalary month). Throws RangeError when it does not exist. */
 export async function solarFromLunar(lunar: YmdDate, leap: boolean): Promise<YmdDate> {
   const T = await loadTyme();
   let solar: Tyme.SolarDay;
@@ -154,7 +136,6 @@ export async function solarFromLunar(lunar: YmdDate, leap: boolean): Promise<Ymd
   return { year: solar.getYear(), month: solar.getMonth(), day: solar.getDay() };
 }
 
-/** A lunar month (the leap month when `leap`), or a whole lunar year, as Gregorian start + length. */
 export async function solarSpanOfLunar(year: number, month: number | null, leap: boolean): Promise<{ start: YmdDate; days: number }> {
   const T = await loadTyme();
   try {
@@ -174,7 +155,6 @@ function solarDayOrThrow(T: TymeModule, d: YmdDate): Tyme.SolarDay {
   }
 }
 
-/** One 時辰 of a day, and the eight characters (八字) of that moment. */
 export interface AlmanacHour {
   time: string;
   name: string;
@@ -186,10 +166,6 @@ export interface AlmanacHour {
   eightChar: string;
 }
 
-/**
- * The 時辰 holding `hour:minute` on a Gregorian day. 23:00 onwards is the late 子 hour, whose
- * eight characters already take the next day's pillar (子時換日), as 八字 is read.
- */
 export async function almanacHour(d: YmdDate, hour: number, minute: number, script: AlmanacScript): Promise<AlmanacHour> {
   const T = await loadTyme();
   const conv = script === 'hant' ? toHant : (s: string): string => s;
@@ -214,7 +190,6 @@ export async function almanacHour(d: YmdDate, hour: number, minute: number, scri
   };
 }
 
-/** Every activity name the almanac can list under 宜 or 忌, in the given script. */
 export async function almanacActivityNames(script: AlmanacScript): Promise<string[]> {
   const T = await loadTyme();
   const names = (T.Taboo as unknown as { NAMES: string[] }).NAMES;

@@ -15,7 +15,6 @@ const LINE_STYLE = {
   textOverflow: 'ellipsis',
 };
 
-/** What one phase says: its name, then its counts once it has any, then what it carries. */
 export function phaseText(phase: ResearchPhase, t: Translate): string {
   switch (phase.id) {
     case 'plan':
@@ -51,7 +50,6 @@ export function phaseText(phase: ResearchPhase, t: Translate): string {
   }
 }
 
-/** The one line a finished research leaves behind. */
 export function researchSummary(progress: ResearchProgress, t: Translate): string {
   const read = researchPhase(progress, 'read');
   const parts: string[] = [];
@@ -74,11 +72,6 @@ function PhaseIcon({ status }: { status: ResearchPhase['status'] }) {
   return <Circle size={9} color="var(--mantine-color-dimmed)" />;
 }
 
-/**
- * A research call's progress under its trace row: every phase with its state while it runs, and a
- * bar that only moves on counts it really has. Once the call has ended well it shrinks to one line;
- * a failed one keeps the list, because where it stopped is the useful part.
- */
 export function ResearchChecklist({ progress, ended, t }: { progress: ResearchProgress; ended: boolean; t: Translate }) {
   if (ended && !researchFailed(progress)) {
     return <Text component="span" style={LINE_STYLE}>{researchSummary(progress, t)}</Text>;

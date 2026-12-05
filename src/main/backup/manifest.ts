@@ -30,10 +30,8 @@ export interface CategoryDef {
   kind: 'file' | 'dir';
   zipPrefix: string;
   resolveSource: () => string | Promise<string>;
-  /** Which files belong to the category, by their `/`-separated path inside its folder. */
   fileFilter?: (relativePath: string) => boolean;
   replaceMode?: 'whole-dir' | 'by-filter';
-  /** A file category's other files, saved beside it at the zip's root when they exist. */
   companions?: () => string[];
 }
 
@@ -49,7 +47,6 @@ export const CATEGORY_DEFS: Record<BackupCategoryId, CategoryDef> = {
     kind: 'file',
     zipPrefix: 'flows.json',
     resolveSource: () => path.join(getFlowDataDir(), 'flows.json'),
-    // The sidebar folders the flows are sorted into travel with them.
     companions: () => [path.join(getFlowDataDir(), FLOW_FOLDERS_FILE)],
   },
   checkpoints: {
@@ -73,7 +70,6 @@ export const CATEGORY_DEFS: Record<BackupCategoryId, CategoryDef> = {
     resolveSource: () => userMemoryDir(),
     replaceMode: 'whole-dir',
   },
-  // Agent Skills with their on/off state (`.state.json`); a skill is the user's own, like a flow.
   skills: {
     id: 'skills',
     kind: 'dir',

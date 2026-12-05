@@ -23,12 +23,6 @@ export function interpolateConfig(
   return result;
 }
 
-/**
- * URL rows keep their JSON structure; a whole-row variable may expand into several sources. A JSON
- * array value is taken as it is; a newline or comma list is split like a whole-field list and
- * keeps only the addresses (a model's "Here are the URLs:" is not a source). A list with nothing
- * usable, or an empty array, still holds its row's place, so `requireAll` sees the gap.
- */
 export function interpolateBrowserUrls(template: string, context: Map<string, string>): string {
   const rows = parseJsonStringArray(template);
   if (!rows) return interpolate(template, context);
@@ -50,9 +44,7 @@ export function inferTelegramSendAs(filePath: string): 'photo' | 'video' | 'audi
   if (ext === '.png' || ext === '.jpg' || ext === '.jpeg' || ext === '.webp' || ext === '.gif') {
     return 'photo';
   }
-  // Played in the chat rather than handed over as a file.
   if (ext === '.mp4') return 'video';
-  // In Telegram's music player, with its title and length.
   if (ext === '.mp3' || ext === '.m4a') return 'audio';
   if (ext === '') return 'auto';
   return 'document';
@@ -60,7 +52,6 @@ export function inferTelegramSendAs(filePath: string): 'photo' | 'video' | 'audi
 
 export const PRODUCED_FILES_KEY = '__producedFiles';
 
-/** One path per line: a post's several files are named each, and each is this run's file. */
 export function recordProducedFile(context: Map<string, string>, filePath: string): void {
   const paths = filePath.split(/\r?\n/).map((p) => p.trim()).filter(Boolean);
   if (paths.length === 0) return;

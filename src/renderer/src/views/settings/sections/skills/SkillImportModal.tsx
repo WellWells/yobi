@@ -12,7 +12,6 @@ import { hasFatalIssue } from '../../../../../../shared/agentSkills';
 import type { SkillImportCandidate, SkillImportResult, SkillInstallResult } from '../../../../../../shared/agentSkills';
 import { fillTemplate } from '../../../../../../shared/fillTemplate';
 
-/** How the dialog opens: asking for a link, or on what a picker (or the other agents' folders) found. */
 export type SkillImportStart = { kind: 'url' } | { kind: 'result'; result: SkillImportResult };
 
 interface Props {
@@ -61,10 +60,6 @@ const CandidateRow: React.FC<{
   );
 };
 
-/**
- * Import is a preview the user decides on: nothing reaches the skills folder until "Install",
- * and main checks every file again then. Closing without installing drops the preview's copy.
- */
 export const SkillImportModal: React.FC<Props> = ({ start, onClose, t }) => {
   const [url, setUrl] = useState('');
   const [result, setResult] = useState<SkillImportResult | null>(null);

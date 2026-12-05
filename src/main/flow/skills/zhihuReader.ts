@@ -13,46 +13,25 @@ import { answerFromFeed, zhihuAnswers, zhihuPost, type ZhihuPageData } from './z
 import type { XThread } from './xPosts';
 import type { XRead } from './xReader';
 
-/*
- * Reads a Zhihu link in a hidden window (`sitePage.ts`): a script check in front of every page
- * answers anything that is not a browser 403. The page's own data holds the whole item for a
- * visitor. The sign-in in Settings (its own partition) adds comments and more of a question's
- * answers, so only a read that wants replies starts with it; each such read lands in the account's
- * own reading history, as opening the page does.
- */
-
-/** Past the check a page shows its data within 3 s; the first one in a partition has to pass it. */
 const PAGE_WAIT_MS = 25_000;
-/** A question's answers the analysis reads, signed in. */
 const MAX_ANSWERS = 20;
 const FEED_PAGES = 3;
 
-/** How a page answered: the item, or why there is none. */
 export type ZhihuOutcome =
   | { state: 'post'; thread: XThread; comments: ZhihuComments }
-  /** The site says there is no such item. */
   | { state: 'missing' }
-  /** Its sign-in page, or words the page keeps for accounts. */
   | { state: 'signIn' }
-  /** The check stayed up, or another refusal; `status` is the page's. */
   | { state: 'wall'; status: number }
-  /** A page, but not with this item where it always is. */
   | { state: 'unreadable' };
 
-/** Why a page holds no item. */
 export type ZhihuNoPost = Exclude<ZhihuOutcome, { state: 'post' }>;
 
-/** The item's fields a read uses: nothing of the viewer (votes, follows) or of the rest of the page. */
 const ENTITY_KEYS = [
   'id', 'type', 'title', 'titleImage', 'content', 'detail', 'description', 'createdTime', 'created', 'publishedAt', 'voteupCount',
   'likeCount', 'reactionCount', 'commentCount', 'answerCount', 'answerType', 'articleType', 'forceLoginWhenClickReadMore', 'paidInfo',
   'isPaidVideo', 'attachment', 'video', 'viewPermission',
 ] as const;
 
-/**
- * The script polled in the page: null until Zhihu's page (not its check) is there, then its path
- * and, when its data holds the item, the item. Told by the data's keys, never by the page's words.
- */
 export function pageProbe({ kind, id }: Pick<ZhihuLink, 'kind' | 'id'>): string {
   return `(() => {
     if (!/(^|\\.)zhihu\\.com$/.test(location.hostname) || document.readyState === 'loading') return null;
@@ -72,7 +51,6 @@ export function pageProbe({ kind, id }: Pick<ZhihuLink, 'kind' | 'id'>): string 
       return Object.assign(Object.fromEntries(KEYS.filter((k) => o[k] !== undefined).map((k) => [k, o[k]])), { author });
     };
     const found = (entities.${ZHIHU_BAGS[kind]} || {})['${id}'];
-    // Still this item's address: its data may be one reload away.
     if (!found) return path.split('/').includes('${id}') ? null : JSON.stringify({ path });
     const out = { path, entity: pick(found), answers: [], users: {} };
     const asked = found.question && (found.question.id || found.question);
@@ -92,7 +70,6 @@ export function pageProbe({ kind, id }: Pick<ZhihuLink, 'kind' | 'id'>): string 
   })()`;
 }
 
-/** What a page that never showed its data is: the check still up, and the status it answered with. */
 const STUCK_PROBE = `(() => ({
   check: Boolean(document.getElementById('zh-zse-ck')),
   status: (performance.getEntriesByType('navigation')[0] || {}).responseStatus || 0,
@@ -105,7 +82,6 @@ async function stuckOutcome(page: SitePage): Promise<ZhihuNoPost> {
   return status >= 400 ? { state: 'wall', status } : { state: 'unreadable' };
 }
 
-/** The page's data, or why the page holds none of this item. */
 async function pageData(page: SitePage, link: ZhihuLink, visitor: boolean): Promise<ZhihuPageData | ZhihuNoPost> {
   let raw: unknown;
   try {
@@ -118,7 +94,6 @@ async function pageData(page: SitePage, link: ZhihuLink, visitor: boolean): Prom
   const path = str(read?.path);
   const entity = obj(read?.entity);
   if (entity) {
-    // The text is there but Zhihu keeps it behind its sign-in: not a visitor's to read.
     if (visitor && entity.forceLoginWhenClickReadMore === true) return { state: 'signIn' };
     return {
       entity,
@@ -129,18 +104,13 @@ async function pageData(page: SitePage, link: ZhihuLink, visitor: boolean): Prom
     };
   }
   if (path.startsWith('/account/unhuman')) return { state: 'wall', status: 403 };
-  // Its error page goes on to the home page, which sends a visitor to sign in and come back to it:
-  // a sign-in page that comes back anywhere else is the item's own.
   if (path.startsWith('/signin') && str(read?.next) !== '/') return { state: 'signIn' };
-  // Zhihu's error page, or where it goes on to (an answer's question, the home page).
   const gone = read?.error === true || path === '/' || path.startsWith('/signin') || link.kind === 'answer';
-  // Anywhere else (a question merged into another) is not Zhihu saying there is none.
   return { state: gone ? 'missing' : 'unreadable' };
 }
 
 const FEED_FIELDS = 'data[*].content,voteup_count,comment_count,paid_info,answer_type';
 
-/** A question's answers, whole, in Zhihu's own order, from the list its page scrolls through (signed in only). */
 async function feedAnswers(page: SitePage, questionId: string, limit: number, signal: AbortSignal | undefined): Promise<Json[]> {
   const base = `https://www.zhihu.com/api/v4/questions/${questionId}/feeds?`;
   const found = new Map<string, Json>();
@@ -160,7 +130,6 @@ async function feedAnswers(page: SitePage, questionId: string, limit: number, si
   return [...found.values()].slice(0, limit);
 }
 
-/** A question and up to `limit` of its answers, each whole, on the sign-in's page; null when that page shows no question. */
 export async function readZhihuAnswers(question: ZhihuLink, limit: number, signal?: AbortSignal): Promise<XThread | null> {
   return withAccountPage('zhihu', question.url, signal, async (page) => {
     const data = await pageData(page, question, false);
@@ -202,7 +171,6 @@ async function readOpenPage(
       : NO_COMMENTS;
     return { state: 'post', thread: { focal, replies: read.posts }, comments: read };
   } catch (err) {
-    // A Stop is not an unreadable list: it ends the read.
     signal?.throwIfAborted();
     sendLog(`📘 [Zhihu] Comments unreadable: ${err instanceof Error ? err.message : String(err)}`);
     return { state: 'post', thread: { focal, replies: [] }, comments: NO_COMMENTS };
@@ -210,13 +178,11 @@ async function readOpenPage(
 }
 
 export interface ZhihuPageOptions {
-  /** The sign-in's page rather than a visitor's. */
   account: boolean;
   comments: boolean;
   signal?: AbortSignal;
 }
 
-/** One read of a link, on the visitor's partition or the sign-in's; a page that does not load is `unreadable`. */
 export async function readZhihuPage(link: ZhihuLink, options: ZhihuPageOptions): Promise<ZhihuOutcome> {
   const open = options.account ? withAccountPage : withSitePage;
   try {
@@ -228,18 +194,11 @@ export async function readZhihuPage(link: ZhihuLink, options: ZhihuPageOptions):
   }
 }
 
-/** The question an answer belongs to (its id), or why its page did not say. */
 export type ZhihuAnswerQuestion = { state: 'question'; id: string } | ZhihuNoPost;
 
-/**
- * The question an `/answer/<id>` link's answer belongs to, off a visitor's page. Only the question's
- * id is read, never the answer's text: an answer whose text is kept for accounts
- * (`forceLoginWhenClickReadMore`) still names its question to a visitor.
- */
 export async function readZhihuAnswerQuestion(answer: ZhihuLink, signal?: AbortSignal): Promise<ZhihuAnswerQuestion> {
   try {
     return await withSitePage('zhihu', answer.url, signal, async (page): Promise<ZhihuAnswerQuestion> => {
-      // Not as a visitor: the text the sign-in keeps is not read here, only the question it names.
       const data = await pageData(page, answer, false);
       if ('state' in data) return data;
       const id = String(data.question?.id ?? '');
@@ -261,17 +220,10 @@ function signInRequired(url: string, allowed: boolean): FlowUserError {
   );
 }
 
-/** Whether Yobi holds a Zhihu sign-in; a status that cannot be read counts as none. */
 async function isSignedIn(): Promise<boolean> {
   return getSiteAccountStatus('zhihu').catch(() => false);
 }
 
-/**
- * The item and, when `comments`, its comments (a question's: its answers); `value` null when there
- * is none, with the status that says why. Replies are read with the sign-in when there is one and
- * this read may use it; a forward reads as a visitor, and with the sign-in only what a visitor is
- * refused. `signal` (a flow's Stop) closes the hidden window.
- */
 export async function readZhihuThread(target: PostLink, options: SiteReadOptions): Promise<XRead<XThread>> {
   const link = parseZhihuUrl(target.url);
   if (!link) return { status: 400, value: null };
@@ -292,7 +244,6 @@ export async function readZhihuThread(target: PostLink, options: SiteReadOptions
       return { status: 200, value: read.thread };
     }
     sendLog(`📘 [Zhihu] Nothing read ${who} (${read.state === 'wall' ? `HTTP ${read.status}` : read.state}): ${link.url}`);
-    // The account's page is the last word; a visitor's may be all a visitor is told.
     if (read.state === 'missing' && account) return { status: 404, value: null };
     if (read.state === 'missing') missing = true;
     if (read.state === 'wall') wall = read.status;

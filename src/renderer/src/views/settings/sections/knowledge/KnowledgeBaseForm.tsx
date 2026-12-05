@@ -11,18 +11,15 @@ import type { KnowledgeBase } from '../../../../../../shared/knowledgeBase';
 import type { KnowledgeSaveError } from '../../../../../../shared/knowledgeStatus';
 
 interface Props {
-  /** Absent for a new base. */
   base?: KnowledgeBase;
   onDone: () => void;
   t: (key: string) => string;
 }
 
-/** Aliases are typed as one line: commas (half or full width) and the CJK enumeration comma split them. */
 function splitAliases(text: string): string[] {
   return text.split(/[,，、]/).map((alias) => alias.trim()).filter(Boolean);
 }
 
-/** Add or edit one knowledge base: a name, a folder picked in the system dialog, other names. */
 export const KnowledgeBaseForm: React.FC<Props> = ({ base, onDone, t }) => {
   const [name, setName] = useState(base?.name ?? '');
   const [folder, setFolder] = useState(base?.folder ?? '');
@@ -35,7 +32,6 @@ export const KnowledgeBaseForm: React.FC<Props> = ({ base, onDone, t }) => {
     const picked = await knowledgeApi.pickFolder();
     if (!picked) return;
     setFolder(picked);
-    // A new base named after its folder unless the user typed a name first.
     if (!name.trim()) setName(picked.split(/[\\/]/).filter(Boolean).pop()?.slice(0, KB_NAME_MAX) ?? '');
   };
 
@@ -53,9 +49,7 @@ export const KnowledgeBaseForm: React.FC<Props> = ({ base, onDone, t }) => {
   };
 
   const onKeyDown = (event: React.KeyboardEvent): void => {
-    // An input method keeps its own Enter and Escape (Escape cancels its candidate).
     if (isComposingKey(event.nativeEvent)) return;
-    // Escape cancels this edit only: taken, the Settings dialog around it stays open.
     if (event.key === 'Escape') {
       event.preventDefault();
       onDone();

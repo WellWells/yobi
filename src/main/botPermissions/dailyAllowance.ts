@@ -1,10 +1,4 @@
-/**
- * A count of messages the bot may send unasked per local calendar day — on LINE every push costs
- * the owner's monthly quota, so a burst of strangers or groups must not spend it. In memory: a
- * restart starts the day's count again, which at worst sends one day's allowance twice.
- */
 export interface DailyAllowance {
-  /** Takes one from today's allowance; false when it is used up. */
   take: (now?: Date) => boolean;
   reset: () => void;
 }

@@ -25,12 +25,6 @@ function percent(state: ManagedToolState): number {
   return Math.min(100, Math.round((p.receivedBytes / p.totalBytes) * 100));
 }
 
-/**
- * A program Yobi runs but does not ship (`shared/managedTools.ts`), as one line under its feature:
- * which copy is in use (its path and last update check on hover), or the download when there is
- * none. Everything else — the project page, an update check, another location, removing Yobi's
- * copy — waits in the ⋯ menu. Every managed program gets this same line.
- */
 export const ManagedToolSetup: React.FC<Props> = ({ id, t }) => {
   const state = useManagedToolState(id);
   const apply = useManagedToolsStore((s) => s.apply);

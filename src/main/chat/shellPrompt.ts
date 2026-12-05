@@ -2,16 +2,12 @@ import { fenceUntrusted } from '../../shared/promptFencing';
 import { maskSecrets } from '../flow/agent/secretMask';
 import { clipOutput, type OutputText } from '../shell/shellOutputText';
 
-/** The most output a conversation keeps of one command. */
 export const SHELL_RECORD_MAX_CHARS = 20_000;
-/** The most output the model is sent, before the provider's own prompt cap shrinks it. */
 export const SHELL_PROMPT_OUTPUT_MAX = 16_000;
-/** Share of a capped provider's prompt the output may take; the instruction and history get the rest. */
 const PROMPT_CAP_SHARE = 0.45;
 
 export const SHELL_OUTPUT_TAG = 'shell_output';
 
-/** How much output a provider capped at `promptCap` characters can take (0 = no cap). */
 export function shellOutputBudget(promptCap: number): number {
   return promptCap > 0
     ? Math.min(SHELL_PROMPT_OUTPUT_MAX, Math.floor(promptCap * PROMPT_CAP_SHARE))
@@ -24,15 +20,10 @@ export interface ShellPromptInput {
   command: string;
   output: OutputText;
   exitCode: number | null;
-  /** The user stopped it before it finished. */
   stopped?: boolean;
   outputBudget: number;
 }
 
-/**
- * What the model reads for a `!` command. Secrets are masked by name and shape only: the entropy
- * pass would also blank commit hashes and ids the user is asking about.
- */
 export function buildShellResultPrompt(input: ShellPromptInput): string {
   const clipped = clipOutput(input.output, input.outputBudget, (lines) => `[... ${lines} lines left out ...]`);
   const cut = input.output.droppedLines > 0 || clipped !== input.output.head;
@@ -57,7 +48,6 @@ export function buildShellResultPrompt(input: ShellPromptInput): string {
   ].join('\n');
 }
 
-/** The output as the conversation keeps it, with `omittedLine(n)` for left-out lines. */
 export function shellRecordOutput(output: OutputText, omittedLine: (lines: number) => string): string {
   return clipOutput(output, SHELL_RECORD_MAX_CHARS, omittedLine);
 }

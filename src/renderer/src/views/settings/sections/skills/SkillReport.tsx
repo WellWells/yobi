@@ -12,18 +12,14 @@ type T = (key: string) => string;
 
 interface Props {
   report: SkillVerifyReport | null;
-  /** Model calls the last draft spent; null when the files were not drafted here. */
   calls: number | null;
   testing: boolean;
   onTest: () => void;
-  /** "Ask AI to fix": one revise call with what the checks found. */
   onFix: () => void;
-  /** Another model call is running, or there is no model to ask. */
   fixDisabled: boolean;
   t: T;
 }
 
-/** Lines of a run's output shown: enough to read the values, without a scroll box inside the dialog. */
 const OUTPUT_LINES = 8;
 
 function outputShown(text: string): string {
@@ -42,7 +38,6 @@ function summary(report: SkillVerifyReport, calls: number | null, t: T): string 
   return parts.join(' · ');
 }
 
-/** Whether there is something for "fix" to send: an error, a script with no example, or a failed run. */
 export function reportHasProblems(report: SkillVerifyReport | null): boolean {
   if (!report) return false;
   return report.issues.some((issue) => issue.level === 'error' || issue.code === 'noExample') || report.runs.some((run) => !run.ok);
@@ -63,11 +58,6 @@ const Run: React.FC<{ run: ScriptRunResult; t: T }> = ({ run, t }) => {
   );
 };
 
-/**
- * What the checks on this computer found (no model call): problems with the files, then each
- * script run once with the example its SKILL.md gives, and what it printed — the user reads the
- * values. "Ask AI to fix" is one revise call with those findings; nothing is fixed unasked.
- */
 export const SkillReport: React.FC<Props> = ({ report, calls, testing, onTest, onFix, fixDisabled, t }) => {
   const problems = reportHasProblems(report);
   const clean = report !== null && report.issues.length === 0 && report.runs.every((run) => run.ok);

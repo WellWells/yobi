@@ -4,7 +4,6 @@ import { pttRegionCode } from '../../../../../shared/linkSites/pttRegions';
 import { formatPostTime, type PostCard } from '../../../../../shared/postCard';
 import { fillTemplate as fill } from '../../../../../shared/fillTemplate';
 
-// 31 KB of flags, wanted only when an article says where it came from.
 const RegionFlag = React.lazy(() => import('./RegionFlag'));
 
 const NUMERIC: React.CSSProperties = { fontVariantNumeric: 'tabular-nums' };
@@ -18,11 +17,6 @@ function Tally({ tag, count, color }: { tag: string; count: number; color: strin
   );
 }
 
-/**
- * A forwarded forum article's header (a PTT article) as a card: its board, its title, who wrote
- * it, when and from where, and how the pushes went. The answer's opening block says the same in
- * words; the turn hides that block while the card stands for it.
- */
 export function PostCardView({ card, t }: { card: PostCard; t: (key: string) => string }): React.ReactElement {
   const time = formatPostTime(card.at);
   const code = pttRegionCode(card.from);

@@ -1,24 +1,14 @@
-/**
- * Chat and sender resolution. Pure functions over rows the reader loads, so the tiers, the
- * candidates and the error texts are the same as line-cli's without a database.
- *
- * line-cli's texts name its own flags; here they name the tool parameters instead ("search
- * --from" is line_search_messages with from), and are otherwise the same.
- */
 import { LineError } from './errors';
 import { isLineMid, tsToIso } from './schema';
 
-/** At most this many candidates travel with an ambiguity error. */
 export const MAX_CANDIDATES = 20;
 
-/** The start of a chat_id, like a short git commit id: its kind letter and 3 or more hex digits. */
 const CHAT_ID_PREFIX = /^[ucmtr][0-9a-f]{3,31}$/;
 
 export function isChatIdPrefix(lowered: string): boolean {
   return CHAT_ID_PREFIX.test(lowered);
 }
 
-/** What resolution needs of a chat: its summary fields and, for a nicknamed contact, their own name. */
 export interface ChatPickRow {
   summary: { chat_id: string; name: string; type: string; last_message_at?: string };
   alt: string;
@@ -53,7 +43,6 @@ function chatAmbiguous(arg: string, hits: readonly ChatPickRow[]): LineError {
   return ambiguous(`${hits.length} chats match: ${arg}; use chat_id`, hits);
 }
 
-// A chat_id prefix several chats start with, or that a chat name also contains: never pick one.
 function prefixAmbiguous(arg: string, hits: readonly ChatPickRow[]): LineError {
   return ambiguous(
     `${hits.length} chats match ${arg} (the start of a chat_id or part of a name); add characters of the chat_id or pick from candidates`,
@@ -61,7 +50,6 @@ function prefixAmbiguous(arg: string, hits: readonly ChatPickRow[]): LineError {
   );
 }
 
-// The full name of a person without a 1:1 chat: chats that merely contain it are only candidates.
 function personAmbiguous(arg: string, hits: readonly ChatPickRow[]): LineError {
   return ambiguous(`${arg} is ${PERSON_HINT}; ${hits.length} chats contain it in their name, use chat_id`, hits);
 }
@@ -70,14 +58,6 @@ function chatNotFound(arg: string, person: boolean): LineError {
   return new LineError('CHAT_NOT_FOUND', `no chat matches: ${arg}${person ? ` (${PERSON_HINT})` : ''}`);
 }
 
-/**
- * Finds one chat by exact chat_id, then by name: exact, case-insensitive, a chat_id prefix (a chat
- * whose name contains the same text competes), then a name substring. `exactOnly` (send) stops
- * after the exact name. Threads and the user's own chat count only when no other chat matches,
- * except with exactOnly. Several hits in the deciding tier are CHAT_AMBIGUOUS, most recently active
- * first (`rows` comes in that order); so is any substring hit on the full name of a person with no
- * 1:1 chat. `isPerson` is asked only when needed: it loads every name the user knows.
- */
 export function pickChat<R extends ChatPickRow>(
   arg: string,
   rows: readonly R[],
@@ -129,7 +109,6 @@ export function pickChat<R extends ChatPickRow>(
   throw chatNotFound(needle, isPerson(needle));
 }
 
-/** One name a sender id is known by. */
 export interface Person {
   id: string;
   name: string;
@@ -137,21 +116,16 @@ export interface Person {
   community?: string;
 }
 
-/** Whether `arg` is the id or, ignoring case, the full name of the user, a contact or a member. */
 export function isPersonIn(people: readonly Person[], arg: string): boolean {
   const low = arg.toLowerCase();
   return people.some((p) => p.id === arg || (p.name !== '' && p.name.toLowerCase() === low));
 }
 
-/** What sender resolution reads from the database, loaded only when a step needs it. */
 export interface SenderLookup {
   own: ReadonlySet<string>;
   people(): Person[];
-  /** Whether the id has a stored message (a non-friend group member is in no name table). */
   hasSent(id: string): boolean;
-  /** Each id's newest message that is neither an event nor unsent: when and in which chat. */
   activity(ids: readonly string[]): Map<string, { ms: number; chat: string }>;
-  /** The ids that have a chat of their own (their 1:1 chat with the user). */
   withChat(ids: readonly string[]): Set<string>;
 }
 
@@ -171,8 +145,6 @@ function sortedOwn(own: ReadonlySet<string>): string[] {
   return [...own].sort();
 }
 
-// The needle as an id or a comma-separated list of ids, each in a name table or with a stored
-// message; null when it is not ids.
 function knownIds(needle: string, people: readonly Person[], lookup: SenderLookup): string[] | null {
   const known = new Set(people.map((p) => p.id));
   const parts = needle.split(',');
@@ -226,11 +198,6 @@ function senderAmbiguous(needle: string, hits: Person[], lookup: SenderLookup): 
   return new LineError('SENDER_AMBIGUOUS', message, candidates);
 }
 
-/**
- * The sender ids a `from` value means: "me" is every id the user posts under; a known id (or a
- * comma-separated list of them) is taken as-is; a name tries exact, then case-insensitive, then
- * substring, and a tier naming more than one person is SENDER_AMBIGUOUS with candidates.
- */
 export function senderMids(nameOrMid: string, lookup: SenderLookup): string[] {
   const needle = nameOrMid.trim();
   if (!needle) throw new LineError('INVALID_ARGUMENT', 'from is empty');

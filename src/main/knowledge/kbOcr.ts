@@ -1,24 +1,11 @@
-/**
- * Text from scanned PDFs and pictures, on this computer only, with what Windows already has: the
- * built-in PDF renderer (`Windows.Data.Pdf`) draws each page, the built-in OCR (`Windows.Media.Ocr`,
- * in the user's own profile languages) reads it. Nothing to install, nothing leaves the computer.
- * Measured on a scanned zh-TW phone bill: one page in 1.5 s including PowerShell's start,
- * every number, date and line item read; only a vertical side banner came out garbled.
- *
- * Other platforms have no OCR here yet: their scans stay listed as unreadable.
- */
 import { spawn } from 'node:child_process';
 import * as path from 'node:path';
 
 export const KB_IMAGE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.bmp', '.tif', '.tiff'] as const;
-/** A scan longer than this is read up to here: OCR is ~1 s a page. */
 export const KB_OCR_MAX_PAGES = 300;
-/** One file's OCR is given up after this. */
 const KB_OCR_TIMEOUT_MS = 10 * 60_000;
-/** The error a file keeps when OCR ran and found nothing: such a file is not read again until it changes. */
 export const KB_OCR_ERROR_PREFIX = 'ocr:';
 
-/** How OCR took part in reading a file: not at all, the whole file, or some of a PDF's pages. */
 export type KbOcrRead = 'none' | 'full' | 'partial';
 
 export function ocrAvailable(platform: NodeJS.Platform = process.platform): boolean {
@@ -29,8 +16,6 @@ export function isKbImage(file: string): boolean {
   return (KB_IMAGE_EXTENSIONS as readonly string[]).includes(path.extname(file).toLowerCase());
 }
 
-// The WinRT plumbing both scripts share: awaiting WinRT calls from PowerShell, and the types used.
-// A file's path comes in an environment variable, never inside the script text.
 const WINRT_PRELUDE = String.raw`
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -89,16 +74,10 @@ if ($env:YOBI_OCR_KIND -eq 'pdf') {
 `;
 
 const CJK = String.raw`\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}　-〿＀-￯`;
-// A space after CJK before CJK, a digit or a colon; and after a digit, colon or bracket before CJK.
 const SPACE_AFTER_CJK = new RegExp(String.raw`(?<=[${CJK}])[ \t]+(?=[${CJK}\d:(])`, 'gu');
 const SPACE_BEFORE_CJK = new RegExp(String.raw`(?<=[\d:)])[ \t]+(?=[${CJK}])`, 'gu');
 const SPACE_IN_NUMBER = /(?<=\d)[ \t]*([,.\/:])[ \t]*(?=\d)|(?<=\d)[ \t]+(?=\d)/g;
 
-/**
- * Windows' OCR puts a space between every CJK character (「中 華 電 信」) and around a number's
- * separators (「$ 3 , 250」): neither a search for 中華電信 nor for 3,250 would find them. Latin
- * words keep their spaces (「MOD 專案」).
- */
 export function tidyOcrLine(line: string): string {
   return line
     .replace(SPACE_IN_NUMBER, (_match, sep: string | undefined) => sep ?? '')
@@ -114,7 +93,6 @@ interface OcrLine {
   error?: string;
 }
 
-/** Each page OCR recognised text on, tidied, in the order read; and the document's page count. */
 export function ocrOutputPages(stdout: string): { pages: number; text: Map<number, string> } {
   const text = new Map<number, string>();
   let pages = 0;
@@ -134,7 +112,6 @@ export function ocrOutputPages(stdout: string): { pages: number; text: Map<numbe
   return { pages, text };
 }
 
-/** The OCR output as the PDF reader writes text: each page after its `--- page N ---` line. */
 export function ocrOutputText(stdout: string, kind: 'pdf' | 'image'): string {
   const { pages, text } = ocrOutputPages(stdout);
   const sections = [...text].map(([page, body]) => (kind === 'pdf' ? `--- page ${page} ---\n${body}` : body));
@@ -143,10 +120,8 @@ export function ocrOutputText(stdout: string, kind: 'pdf' | 'image'): string {
   return sections.join('\n\n');
 }
 
-/** Runs one of these scripts in Windows PowerShell; resolves its standard output. */
 function runWinRtScript(script: string, env: Record<string, string>, label: string, signal?: AbortSignal): Promise<string> {
   return new Promise((resolve, reject) => {
-    // -EncodedCommand, not a script on stdin: stdin is run line by line and breaks every block.
     const encoded = Buffer.from(script, 'utf16le').toString('base64');
     const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded], {
       env: { ...process.env, ...env },
@@ -178,13 +153,11 @@ function runWinRtScript(script: string, env: Record<string, string>, label: stri
   });
 }
 
-/** The text OCR finds in a scanned PDF or a picture; '' when it finds none. Throws when OCR cannot run. */
 export async function ocrFileText(file: string, kind: 'pdf' | 'image', signal?: AbortSignal): Promise<string> {
   const stdout = await runWinRtScript(OCR_SCRIPT, { YOBI_OCR_FILE: file, YOBI_OCR_KIND: kind, YOBI_OCR_MAX_PAGES: String(KB_OCR_MAX_PAGES) }, 'OCR', signal);
   return ocrOutputText(stdout, kind);
 }
 
-/** OCR of these pages of a PDF only (1-based): the text each one yielded; pages with none are absent. */
 export async function ocrPdfPages(file: string, pages: readonly number[], signal?: AbortSignal): Promise<Map<number, string>> {
   const list = pages.slice(0, KB_OCR_MAX_PAGES).join(',');
   if (!list) return new Map();
@@ -216,13 +189,8 @@ for ($i = 0; $i -lt $count; $i++) {
 }
 `;
 
-/**
- * The PDF's first `maxPages` pages as PNG files in `outDir` (1600 px wide), for a model that reads
- * pictures but not PDFs (an API key). Windows only, like OCR.
- */
 export async function renderPdfPages(file: string, outDir: string, maxPages: number, signal?: AbortSignal): Promise<{ files: string[]; pages: number }> {
   const stdout = await runWinRtScript(RENDER_SCRIPT, { YOBI_OCR_FILE: file, YOBI_RENDER_DIR: outDir, YOBI_OCR_MAX_PAGES: String(maxPages) }, 'PDF render', signal);
   const files = stdout.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.toLowerCase().endsWith('.png'));
-  // The script's first line is the document's page count: past `maxPages` the summary saw part of it.
   return { files, pages: ocrOutputPages(stdout).pages || files.length };
 }

@@ -6,12 +6,10 @@ import {
 import { describeRef, scopeAt, sourceOf } from './refs';
 import type { StepSummary, StepSummaryContext, Summarizer } from './types';
 
-/** A URL field as the row shows it: a reference as written, an address without its scheme. */
 export function target(raw: string, max = 40): string {
   return wholeRef(raw) ? raw.trim() : shortUrl(raw, max);
 }
 
-/** A named step keeps its name on the first line; what it does moves to the second. */
 export function named(step: SkillInstance, ctx: StepSummaryContext, primary: string, secondary?: string, extra: Partial<StepSummary> = {}): StepSummary {
   if (isNamed(step, ctx.t)) return ok(step.label.trim(), parts(primary, secondary), { secondaryCode: extra.code });
   return ok(primary, secondary, extra);
@@ -30,7 +28,6 @@ const browser: Summarizer = (step, ctx) => {
     : t(ctx, 'flow.summary.browser.many', { url: first, count: urls.length });
   const flag = step.config.requireAll === 'true'
     ? t(ctx, 'flow.summary.browser.requireAll')
-    // The runner reads the cover for a single page only.
     : step.config.includeImage === 'true' && urls.length === 1
       ? t(ctx, 'flow.summary.browser.image')
       : step.config.emitFailFlag === 'true' ? t(ctx, 'flow.summary.failSoft') : undefined;
@@ -61,12 +58,10 @@ const scraper: Summarizer = (step, ctx) => {
 
 const HTTP_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
 
-/** Method and address only: headers and body carry tokens, and a webhook path can be one. */
 const http: Summarizer = (step, ctx) => {
   const url = value(step, 'url');
   if (!url) return unset(ctx, 'http', ['url']);
   const method = value(step, 'method').toUpperCase() || 'GET';
-  // The query string is dropped: `?key=…` is where an API key usually rides.
   const path = url.replace(/^[a-z]+:\/\/[^/?#]+/i, '').split(/[?#]/, 1)[0];
   const shown = wholeRef(url) ? url : `${hostOf(url) ?? ''}${cut(path, 32)}` || shortUrl(url);
   const sent = parts(
@@ -86,11 +81,9 @@ const http: Summarizer = (step, ctx) => {
   return badUrl(url) ? flagged(summary, 'error', t(ctx, 'flow.summary.issue.badUrl')) : summary;
 };
 
-/** The tab a browser step works on: the opening step it names, everything, or something unknowable. */
 interface TabLink {
   open: number | null;
   all: boolean;
-  /** It names a tab, but no opening step before it in scope makes that tab. */
   broken: boolean;
 }
 
@@ -103,7 +96,6 @@ function tabLink(ctx: StepSummaryContext, page: string): TabLink {
   return { open: opener, all: false, broken: opener === null };
 }
 
-/** Whether a close step closes this tab: it names it, or closes them all. */
 function closes(step: SkillInstance, tabKey: string): boolean {
   if (step.type !== 'browser_close') return false;
   const page = value(step, 'page');
@@ -156,7 +148,6 @@ function tabLine(ctx: StepSummaryContext, link: TabLink, page: string): string |
   return parts(page, t(ctx, 'flow.summary.tab.unknown'));
 }
 
-/** What it does to which tab, never the code: page scripts log in with real passwords. */
 const browserJs: Summarizer = (step, ctx) => {
   const page = value(step, 'page');
   const code = step.config.code ?? '';

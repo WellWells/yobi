@@ -11,9 +11,10 @@ import { TemplateIcon } from './TemplateIcon';
 import type { FlowTemplate } from './examples';
 import type { FlowRowStatus } from './flowRowStatus';
 import { runsFromButton, triggerFact } from './flowHomeModel';
+import type { FlowSearchHit } from './flowSearch';
+import { FlowHitLine, hitHasLine } from './FlowHitLine';
 import classes from './FlowHome.module.css';
 
-/** How a flow starts, as a glyph on its card (the sidebar row says it in a badge). */
 export const TRIGGER_ICON: Record<TriggerType, LucideIcon> = {
   hotkey: Keyboard,
   cron: Clock,
@@ -33,21 +34,16 @@ const TONE_COLOR: Record<FlowRowStatus['tone'], string> = {
 
 interface FlowCardProps {
   flow: FlowDefinition;
-  /** Whether it is working (`flowRowStatus`); none = say how it starts. */
   status: FlowRowStatus | null;
   running: boolean;
   t: (key: string) => string;
+  hit?: FlowSearchHit;
   onOpen: () => void;
   onRun: () => void;
   onStop: () => void;
 }
 
-/**
- * One of your flows: how it starts, its name, what it does, whether it is working. The card opens
- * it; its ▶ runs it (the sidebar menu's 「執行」), and while it runs the same place stops it. A flow
- * only a bot command can start has no ▶: from here it could only fail.
- */
-export const FlowCard: React.FC<FlowCardProps> = ({ flow, status, running, t, onOpen, onRun, onStop }) => {
+export const FlowCard: React.FC<FlowCardProps> = ({ flow, status, running, t, hit, onOpen, onRun, onStop }) => {
   const Icon = TRIGGER_ICON[flow.trigger.type] ?? MousePointerClick;
   const name = flow.name || t('flow.flowName');
   const description = flow.description?.trim()
@@ -57,7 +53,7 @@ export const FlowCard: React.FC<FlowCardProps> = ({ flow, status, running, t, on
   const runLabel = `${t(running ? 'flow.stopFlow' : 'flow.runFlow')} ${name}`;
   return (
     <Box className={classes.card} data-disabled={!flow.enabled || undefined}>
-      {/* Named by its own text (WCAG 2.5.3): a separate aria-label drifted from what is shown. */}
+      {}
       <UnstyledButton
         className={classes.cardOpen}
         onClick={onOpen}
@@ -65,7 +61,7 @@ export const FlowCard: React.FC<FlowCardProps> = ({ flow, status, running, t, on
         <Box className={classes.triggerMark} aria-hidden><Icon size={15} /></Box>
         <Box className={classes.body}>
           <Text fz="sm" fw={600} truncate>{name}</Text>
-          <Text fz="xs" c="var(--text-muted)" lineClamp={2} lh={1.45}>{description}</Text>
+          {hit && hitHasLine(hit) ? <FlowHitLine flow={flow} hit={hit} t={t} /> : <Text fz="xs" c="var(--text-muted)" lineClamp={2} lh={1.45}>{description}</Text>}
           <Group gap={6} wrap="nowrap" mt={2}>
             <Text fz="xs" c={TONE_COLOR[tone]} truncate style={{ fontVariantNumeric: 'tabular-nums' }}>
               {line}
@@ -94,7 +90,6 @@ interface TemplateCardProps {
   onPick: (template: FlowTemplate) => void;
 }
 
-/** A featured template for someone with no flows yet: the gallery tile, with its description. */
 export const TemplateCard: React.FC<TemplateCardProps> = ({ template, t, locale, onPick }) => {
   const invoked = Boolean(template.command || template.hotkey);
   const trigger = invoked ? null : template.build(t, locale).trigger;
@@ -108,7 +103,7 @@ export const TemplateCard: React.FC<TemplateCardProps> = ({ template, t, locale,
       <Box className={classes.body}>
         <Text fz="sm" fw={600} truncate>{t(template.titleKey)}</Text>
         <Text fz="xs" c="var(--text-muted)" lineClamp={2} lh={1.45}>{t(template.descKey)}</Text>
-        {/* One fact, as on the gallery tile: how you invoke it, when it runs, or what it asks. */}
+        {}
         <Box mt={2}>
           {invoked ? (
             <Code fz={11} fw={600}>

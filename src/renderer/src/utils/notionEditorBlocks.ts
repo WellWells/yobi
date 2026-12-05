@@ -13,16 +13,11 @@ const KINDS: Record<NotionBlockKind, BlockKind> = {
   empty: 'other',
 };
 
-/** Whether `range` of a Notion document's text reaches into a block that is edited in Notion. */
 export function touchesLockedBlock(text: string, range: { start: number; end: number }): boolean {
   return notionEditorBlocks(text).some((block) => block.kind === 'locked'
     && block.start < Math.max(range.end, range.start + 1) && range.start < block.end);
 }
 
-/**
- * A Notion document's text as the paragraph editor's blocks: Notion's own blocks (a callout is one,
- * whatever blank lines its code holds), a run of list items as one list, the way it reads.
- */
 export function notionEditorBlocks(text: string): MarkdownBlock[] {
   const blocks: MarkdownBlock[] = [];
   for (const range of notionBlockRanges(text)) {
@@ -37,15 +32,8 @@ export function notionEditorBlocks(text: string): MarkdownBlock[] {
   return blocks;
 }
 
-/** Past this many comparisons a block's characters are left untied (its selections do not resolve). */
 const ALIGN_CELLS_MAX = 4_000_000;
 
-/**
- * For each character of `shown`, the index of the same character in `raw` (-1 when it has none),
- * as the longest common subsequence pairs them: `raw` is the block as written, with characters
- * the page does not show ("****" where Notion joins two bold runs), and the page has a few the
- * source does not (a citation's arrow, a mention's "@").
- */
 function alignChars(shown: string, raw: string): number[] {
   const tied = new Array<number>(shown.length).fill(-1);
   let head = 0;
@@ -61,8 +49,6 @@ function alignChars(shown: string, raw: string): number[] {
   const a = shown.slice(head, shown.length - tail);
   const b = raw.slice(head, raw.length - tail);
   if (!a || !b || a.length * b.length > ALIGN_CELLS_MAX) return tied;
-  // Lengths of the common subsequence of each pair of suffixes; the shorter side is at most 2,000
-  // characters under the cap, so the counts fit 16 bits.
   const width = b.length + 1;
   const table = new Uint16Array((a.length + 1) * width);
   for (let i = a.length - 1; i >= 0; i--) {
@@ -90,7 +76,6 @@ function alignChars(shown: string, raw: string): number[] {
 
 const NOTION_TAG = /<(\/?)([a-z][a-z_-]*)(?:\s[^<>]*)?\/?>/gi;
 
-/** Each tag of the text, and each element from its opening tag to its closing one. */
 function notionTags(text: string): { tags: SourceRange[]; elements: SourceRange[] } {
   const tags: SourceRange[] = [];
   const elements: SourceRange[] = [];
@@ -113,11 +98,6 @@ function notionTags(text: string): { tags: SourceRange[]; elements: SourceRange[
   return { tags, elements };
 }
 
-/**
- * The range holding the whole of each element it reaches into — half of
- * "<mention-user …>Bob</mention-user>" replaced would leave a stray tag — or null when an end
- * still falls inside a tag.
- */
 function wholeElements(text: string, range: SourceRange): SourceRange | null {
   const { tags, elements } = notionTags(text);
   const grown = widenToSpans(elements, range);
@@ -125,12 +105,6 @@ function wholeElements(text: string, range: SourceRange): SourceRange | null {
   return inside(grown.start) || inside(grown.end) ? null : grown;
 }
 
-/**
- * Where in a Notion document's text the selected text came from (see `locateSelection`). The page
- * shows the text through `notionToDisplay`, so the characters to look in are the page's, block by
- * block, each tied back to the block as written; matching the written text alone fails on what
- * the display tidies away — "**`mount`**** (mount a file system)**" shows no asterisks.
- */
 export function locateNotionSelection(text: string, selected: string, hint: SelectionHint, labels: NotionDisplayLabels): SourceRange | null {
   const shown: Skeleton = { chars: '', offsets: [] };
   for (const block of notionBlockRanges(text)) {
@@ -146,7 +120,6 @@ export function locateNotionSelection(text: string, selected: string, hint: Sele
 
 export type SelectionLocator = (source: string, selected: string, hint: SelectionHint) => SourceRange | null;
 
-/** How a selection on the page is traced back to the text: through the display, in a Notion document. */
 export function selectionLocator(notion: boolean, t: (key: string) => string): SelectionLocator {
   if (!notion) return locateSelection;
   const labels = { unsupported: t('notion.block.unsupported') };

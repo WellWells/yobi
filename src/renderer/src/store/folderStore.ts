@@ -3,11 +3,6 @@ import type { ConversationFolder } from '../../../shared/conversationFolders';
 import { folderKey } from '../../../shared/conversationFolders';
 import { folderApi } from '../api/electronApi';
 
-/*
- * The sidebar's folders and which of them are open. Folders come from main (an empty one too);
- * which are open is this window's own view state, kept in localStorage. Folders start closed.
- */
-
 export const FOLDERS_OPEN_STORAGE_KEY = 'yobi-sidebar-folders-open';
 
 export function parseStoredOpenFolders(raw: string | null): Set<string> {
@@ -37,12 +32,10 @@ function writeOpen(open: ReadonlySet<string>): void {
 
 interface FolderState {
   folders: ConversationFolder[];
-  /** `folderKey`s of the open folders. */
   open: ReadonlySet<string>;
   setFolders: (folders: ConversationFolder[]) => void;
   setOpen: (name: string, open: boolean) => void;
   toggleOpen: (name: string) => void;
-  /** A renamed folder stays open under its new name. */
   renameOpen: (from: string, to: string) => void;
 }
 
@@ -74,14 +67,12 @@ export const useFolderStore = create<FolderState>((set, get) => {
   };
 });
 
-/** Reads the folders from main again; cheap (one directory listing). */
 export function refreshFolders(): void {
   void folderApi.list().then((folders) => useFolderStore.getState().setFolders(folders), () => undefined);
 }
 
 let listening = false;
 
-/** Subscribes once to main's folder broadcasts and reads the list; later calls only re-read. */
 export function initFolderStore(): void {
   refreshFolders();
   if (listening) return;

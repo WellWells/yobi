@@ -3,7 +3,6 @@ import { trackActivity, type ActivityState } from '../utils/recapState';
 
 const INPUT_EVENTS = ['keydown', 'pointerdown', 'wheel', 'pointermove'] as const;
 
-/** Reports how long the user was gone each time they come back to the window. */
 export function useWindowAway(onReturn: (awayMs: number) => void): void {
   const callback = useRef(onReturn);
   callback.current = onReturn;

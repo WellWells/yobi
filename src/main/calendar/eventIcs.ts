@@ -2,22 +2,10 @@ import ICAL from 'ical.js';
 import { localMidnight } from './calendarFormat';
 import { toJsDate } from './icsEvents';
 
-/**
- * The iCalendar text Yobi writes to a CalDAV server. A new event is one plain VEVENT: timed ones in
- * UTC (`Z`, valid without a VTIMEZONE and shown in local time by every client), all-day ones as
- * DATE values with the exclusive DTEND (the day after the last). A change keeps every property it
- * does not touch (alarms, URL, categories …) and bumps SEQUENCE.
- *
- * Repeating events and meetings are refused, not edited: "delete tomorrow's meeting" must not
- * remove a whole series, and changing an invitation would answer or notify other people.
- */
-
 const PRODID = '-//Yobi//Calendar//EN';
 
 export interface EventTimes {
-  /** Timed: the instant. All-day: local midnight of the first day. */
   start: Date;
-  /** Timed: the instant (exclusive). All-day: local midnight after the last day. */
   end: Date;
   allDay: boolean;
 }
@@ -107,7 +95,6 @@ function timesOf(event: ICAL.Component): EventTimes | null {
   return { start, end: end < start ? start : end, allDay };
 }
 
-/** What an edit would change, and why it may not. Only a single plain VEVENT may be changed. */
 export function inspectEventIcs(ics: string): InspectedEvent {
   const calendar = parseCalendar(ics);
   const events = calendar?.getAllSubcomponents('vevent') ?? [];
@@ -135,7 +122,6 @@ export interface EventChanges {
   times?: EventTimes;
 }
 
-/** The resource with the changes applied; null when `inspectEventIcs` would refuse it. */
 export function applyEventChanges(ics: string, changes: EventChanges, now: Date): string | null {
   if (inspectEventIcs(ics).refused) return null;
   const calendar = parseCalendar(ics);

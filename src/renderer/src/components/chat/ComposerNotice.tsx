@@ -2,18 +2,12 @@ import React from 'react';
 import { Anchor, Box, Flex, Group, Text } from '@mantine/core';
 
 interface ComposerNoticeProps {
-  /** The connector's own brand mark where there is one; a mode glyph otherwise. */
   icon?: React.ReactNode;
   message: string;
   actionLabel?: string | null;
   onAction?: (() => void) | null;
 }
 
-/**
- * A single status line inside the composer box, sharing the "what is riding on this send"
- * region with the attachment and quote chips. It lives above the textarea so it grows upward
- * and stays visibly attached to the input, rather than hanging off the bottom of the window.
- */
 export const ComposerNotice: React.FC<ComposerNoticeProps> = ({
   icon,
   message,
@@ -33,8 +27,7 @@ export const ComposerNotice: React.FC<ComposerNoticeProps> = ({
           {icon}
         </Box>
       )}
-      {/* A flex child defaults to `min-width: auto`, which refuses to shrink below its text —
-          without this the ellipsis never appears and a long notice shoves the undo off the row. */}
+      {}
       <Text
         fz="var(--font-size-sm)"
         c="var(--mantine-color-dimmed)"

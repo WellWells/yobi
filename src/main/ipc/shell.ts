@@ -24,15 +24,8 @@ import { resolveDefaultShell, type ResolvedShell } from '../shell/defaultShell';
 import { runShellCommand, ShellStartError, stopAllShellRuns } from '../shell/shellRun';
 import type { IpcContext } from './context';
 
-/*
- * A chat line starting with `!`: the command runs in the user's default shell, in the folder the
- * conversation's last command left it in, its output shows as it comes, and the model is then
- * asked to read it as an ordinary chat turn. Only the desktop window sends these; no bot can.
- */
-
 const TEMPORARY_KEY = '\u0000temporary';
 
-/** Where each conversation's last command left the shell, until the app quits; the file has it after that. */
 const folders = new Map<string, string>();
 const running = new Map<string, AbortController>();
 
@@ -51,7 +44,6 @@ async function rememberedFolder(conversationPath: string | undefined): Promise<s
     const loaded = await loadConversation(conversationPath).catch(() => null);
     return loaded ? lastShellFolder(loaded.doc.turns) : null;
   }
-  // A temporary chat that was cleared (or never started) begins again at home.
   const doc = isTempChatMode() ? await getTempChatConversation() : null;
   if (!doc) {
     folders.delete(TEMPORARY_KEY);
@@ -60,7 +52,6 @@ async function rememberedFolder(conversationPath: string | undefined): Promise<s
   return folders.get(TEMPORARY_KEY) ?? lastShellFolder(doc.turns);
 }
 
-/** The folder a command in this conversation starts in: where the last one left off, else the home folder. */
 export async function shellFolderFor(conversationPath: string | undefined): Promise<string> {
   const remembered = await rememberedFolder(conversationPath);
   return remembered && await isFolder(remembered) ? remembered : os.homedir();
@@ -76,9 +67,8 @@ function shellTurnMeta(shell: ResolvedShell, folder: string, cwdAfter: string, e
   };
 }
 
-/** Nothing ran: the file the chat made for this first message goes again, as a failed send's does. */
-async function refuse(conversationPath: string | undefined, error: string): Promise<ShellRunReply> {
-  if (conversationPath && await discardEmptyConversation(conversationPath)) {
+async function refuse(conversationPath: string | undefined, error: string, sendId?: string): Promise<ShellRunReply> {
+  if (conversationPath && await discardEmptyConversation(conversationPath, sendId || undefined)) {
     sendToRenderer(IPC.FILE_LIST, await listOutputFiles());
   }
   return { ok: false, error };
@@ -100,7 +90,6 @@ export function registerShellHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle(IPC.CHAT_SHELL_RUN, async (event, request: ShellRunRequest): Promise<ShellRunReply> => {
-    // Only the chat window runs commands: no other window's page may reach this, whatever it loads.
     if (event.sender !== getMainWindow()?.webContents) return { ok: false, error: '' };
     const strings = (await loadLanguageData(config.locale)) ?? {};
     const command = String(request?.command ?? '').trim();
@@ -110,14 +99,12 @@ export function registerShellHandlers(ctx: IpcContext): void {
       ? t(strings, 'chat.shell.error.empty')
       : command.length > SHELL_COMMAND_MAX
         ? t(strings, 'chat.shell.error.tooLong', { max: String(SHELL_COMMAND_MAX) })
-        // What is on screen has to be what runs: a pasted line can hide text-direction controls.
         : shellTextDenyReason({ command }, process.platform)
           ? t(strings, 'chat.shell.error.hidden')
           : null;
-    if (refusal) return refuse(conversationPath, refusal);
+    if (refusal) return refuse(conversationPath, refusal, sendId);
 
     const targetUrl = request.targetUrl?.trim() ? normalizeAiUrl(request.targetUrl) : config.targetUrl;
-    // Sampled once, as `processTask` does: a temporary chat's commands share one folder.
     const temporary = isTempChatMode();
     const folderOwner = temporary ? undefined : conversationPath;
     const controller = new AbortController();
@@ -161,8 +148,6 @@ export function registerShellHandlers(ctx: IpcContext): void {
           outputBudget: shellOutputBudget(promptCapFor(targetUrl)),
         });
 
-        // Stopped: the user wanted it to end there, so no answer is asked for. The masked copy is
-        // what a later question replays, never the raw output the record shows.
         if (result.stopped) {
           const kept = await keepUnansweredShellTurn({ prompt: record, sent: prompt, shell: meta, conversationPath, temporary });
           if (kept) sendToRenderer(IPC.FILE_LIST, await listOutputFiles());
@@ -197,10 +182,10 @@ export function registerShellHandlers(ctx: IpcContext): void {
         const error = err instanceof ShellStartError
           ? t(strings, 'chat.shell.error.start', { shell: err.shell.label })
           : t(strings, 'chat.shell.error.failed');
-        return refuse(conversationPath, error);
+        return refuse(conversationPath, error, sendId);
       } finally {
         running.delete(sendId);
       }
-    });
+    }, sendId);
   });
 }

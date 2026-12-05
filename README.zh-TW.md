@@ -32,8 +32,8 @@
 
 - **聊天與書寫**：切換 AI 服務商與模型，改寫選取段落、翻譯回答或整段對話，匯出 Markdown、PDF 或圖片。
 - **Agent**：用一句話交代工作，由 AI 搜尋、讀取資料、呼叫工具；也能使用你安裝的技能。操作確認的範圍見[安全與隱私](#安全與隱私)。
-- **流程**：64 種步驟，以 `{{變數}}` 串接。從選單加入，或描述需求讓 AI 建立，再自行修改每一步。
-- **連接器**：使用本機 LINE（Windows）、Thunderbird、信箱、行事曆、Notion、GitHub 與其他 MCP 服務。
+- **流程**：65 種步驟，以 `{{變數}}` 串接。從選單加入，或描述需求讓 AI 建立，再自行修改每一步。
+- **連接器**：LINE（Windows，可用多個帳號）、Thunderbird、信箱、行事曆、Notion、GitHub 與其他 MCP 服務。
 - **連結與媒體**：讀取文章與貼文、分析留言或 Google 地圖評論，下載支援網站的影片、MP3 與字幕，也可請 Gemini 或 ChatGPT 產圖。
 - **台灣查詢**：PTT、台鐵、高鐵、七個捷運系統、全國法規與統一發票對獎。
 - **介面語言**：英文、繁體中文、简体中文，另可放入[語言包](language/README.md)。
@@ -124,6 +124,8 @@ Telegram  送出 {{summary}}
 
 流程是單純的 `.json` 檔。匯出時不含你填的變數值與 Bot 帳號 ID；匯入前會先列出它會取用什麼。
 
+搜尋會找遍整個流程，包括步驟的設定，打開後直接到對應的欄位。
+
 流程按「儲存」才寫入，啟用後依觸發條件執行；可在版本紀錄查看與還原舊版。**已設定的流程不會在每個動作前再次詢問**，請先檢查寄送、寫檔、刪除與系統指令。Bot 觸發的連接器步驟只允許讀取，不能修改遠端資料。
 
 ---
@@ -132,7 +134,7 @@ Telegram  送出 {{summary}}
 
 **這台電腦上：**
 
-- **LINE**（Windows）— 從執行中的 LINE 電腦版列出聊天室、搜尋訊息、讀取對話，也能以你的身分傳送，每次都先問你。不會標成已讀。流程用 **LINE 訊息** 步驟。
+- **LINE**（Windows）— 使用執行中的 LINE 電腦版，或在**設定 → 連接器 → LINE** 登入一個或多個帳號；電腦版也可以在那裡關掉。Agent 依你說的選帳號，列出聊天室、搜尋與讀取對話，使用群組記事本、相簿與投票，也能以你的身分傳送，每次都先問你。不會標成已讀。流程用 **讀取 LINE 訊息** 與 **傳送 LINE 訊息**，各自指定帳號。
 - **Thunderbird** — 搜尋、閱讀、撰寫、回覆、轉寄、歸檔郵件，以及行事曆、工作與聯絡人。需要 Thunderbird MCP 擴充功能（**設定 → 連接器**有連結）。流程寄信用 **寄送 Email** 步驟。
 
 **信箱。** 在**設定 → 連接器 → 信箱**加入信箱：Gmail、Yahoo、iCloud 用應用程式密碼，Outlook、Hotmail、Microsoft 365 用**用 Microsoft 登入**，其他填 IMAP／SMTP 伺服器。Agent 會一次搜尋全部信箱，可以讀信、存附件、寫草稿、回覆、寄出、整理與丟垃圾桶；寄出與丟垃圾桶每次都會問。流程用 **讀新信** 與 **寄送 Email**。
@@ -141,7 +143,7 @@ Telegram  送出 {{summary}}
 
 **免費翻譯。** 預設開啟，Agent 可透過 Microsoft 翻譯文字與字幕檔，不需翻譯 API 金鑰。字幕支援 SRT、VTT、SBV、ASS、SSA、LRC，保留時間碼並另存譯文。請提供電腦上的檔案路徑；拖曳附件不會直接交給這個工具。內容會送給 Microsoft，逐行翻譯不會參考前後文，結果適合當草稿；Agent 本身仍會使用所選模型的額度。
 
-**讀取網頁。** 預設開啟。給一個連結，Agent 就讀到內文本身：新聞、部落格、文件、論壇，以及 Reddit、X、LinkedIn、PTT 這類貼文，不含選單與相關文章。把連結貼到聊天或傳給 Bot 就會用到，Google 新聞的連結會跟到原文。只傳一個連結給 Bot 時，內容完整就直接轉主文，不用等模型，下面有「分析」按鈕；連結加了字或讀不完整才交給 Agent。只讀公開內容：要登入才看得到的頁面讀不到，要訂閱的文章只讀得到公開的開頭。
+**讀取網頁。** 預設開啟。給一個連結，Agent 就讀到內文本身：新聞、部落格、文件、論壇，以及 Reddit、X、LinkedIn、PTT 這類貼文，不含選單與相關文章；WordPress、Blogger 的文章連圖片與留言一起讀。把連結貼到聊天或傳給 Bot 就會用到，Google 新聞的連結會跟到原文。只傳一個連結給 Bot 時，內容完整就直接轉主文，不用等模型，下面有「分析」按鈕；連結加了字或讀不完整才交給 Agent。只讀公開內容：要登入才看得到的頁面讀不到，要訂閱的文章只讀得到公開的開頭。
 
 **台灣。** 台灣的使用者預設開啟，資料都讀自各營運單位的網站：
 
@@ -213,8 +215,8 @@ Telegram  送出 {{summary}}
 
 貼上支援的連結，可直接顯示內容或下載選單；加上問題則交給 Agent。自動辨識的網站可在**設定 → 連結與下載**逐一開關，預設值依介面語言與地區而定。
 
-- **貼文**：X、Threads、Instagram、Facebook、TikTok、Reddit、微博、Truth Social、Bluesky、Mastodon、LinkedIn、Pinterest、Tumblr、知乎、豆瓣、9GAG、500px、Snapchat Spotlight、Odysee、OK.ru，以及台灣使用者的 PTT、Dcard。可讀內文、取得可用的媒體，並分析讀到的留言；留言可能只是抽樣，限時動態不提供留言分析。
-- **影片與音訊**：YouTube、bilibili、Vimeo、SoundCloud 與未加密的 `.m3u8` 串流。可用畫質、MP3、字幕與分析依網站及該支內容而定；SoundCloud 以音訊為主，整個播放清單與直播不支援，一次下載一支。
+- **貼文**：X、Threads、Instagram、Facebook、TikTok、Reddit、微博、Truth Social、Bluesky、Mastodon、LinkedIn、Pinterest、Tumblr、知乎、豆瓣、9GAG、500px、Snapchat Spotlight、Odysee、OK.ru、Matters、HackMD，以及台灣使用者的 PTT、Dcard、痞客邦、方格子、udn 部落格、窩客島、巴哈姆特小屋、iT 邦幫忙、愛食記。可讀內文、取得可用的媒體，並分析讀到的留言；留言可能只是抽樣，限時動態不提供留言分析。
+- **影片與音訊**：YouTube、bilibili、Vimeo、SoundCloud 與未加密的 `.m3u8` 串流。可用畫質、MP3、字幕與分析依網站及該支內容而定，bilibili 影片沒有字幕可讀時改分析留言與彈幕；SoundCloud 以音訊為主，整個播放清單與直播不支援，一次下載一支。
 - **地點評論**：貼 Google 地圖連結分析讀到的評論，也可請 Agent 查 Agoda 飯店評論；結果受可取得的評論範圍限制。
 - **產圖**：直接描述要畫的內容，可指定 Gemini 或 ChatGPT，未指定時用 Gemini；Agent 也能依查到的資料請網頁版產圖。BYOK 不直接產圖，仍需可用的網頁服務與額度。
 
@@ -292,7 +294,7 @@ npm run dev
 2. 在**設定 → Bot 整合**開啟**啟用 Telegram Bot**，把 token 貼到 **Bot Token**，按**儲存 Token**。
 3. 按**建立配對碼**，對 Bot 傳 `/start <配對碼>`，或按**開啟 Telegram**。
 
-**LINE PC（Windows）：** 使用自己的 LINE 帳號，不需建立官方帳號或架設 webhook。在**設定 → 連接器**開啟本機 LINE，再到**Bot 整合**啟用 LINE PC；LINE 電腦版需開啟並登入。在群組或你發出的 1 對 1 訊息以「Yobi」開頭，例如「Yobi 明天會下雨嗎」。回答用你的帳號送出，標示 `[Yobi]`；群組中的其他人首次使用會請你允許，1 對 1 的對方訊息不會觸發。可回傳圖片、影片與檔案。
+**LINE PC（Windows）：** 使用自己的 LINE 帳號，不需建立官方帳號或架設 webhook。在**設定 → 連接器**開啟 LINE，再到**Bot 整合**替要回覆的帳號啟用 LINE PC：LINE 電腦版（需開啟並登入）或在 Yobi 登入的帳號。在群組或你發出的 1 對 1 訊息以「Yobi」開頭，例如「Yobi 明天會下雨嗎」。回答由收到訊息的那個帳號送出，標示 `[Yobi]`；群組中的其他人首次使用會請你允許，1 對 1 的對方訊息不會觸發。可回傳圖片、影片與檔案。
 
 **LINE 官方帳號：** 在 LINE Developers Console 建立 Messaging API channel，把 **Channel access token** 與 **Channel secret** 填進 LINE 卡片，再開一條通道連到 Yobi 的本機 webhook（卡片上有 `cloudflared` 指令）。配對時按**產生配對碼**，把連結傳給對方。這個模式不能直接上傳電腦裡的檔案，下載結果可能只存到電腦。
 

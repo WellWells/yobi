@@ -13,13 +13,6 @@ import type { ICryptoProvider } from '@mtcute/core/utils.js';
 import { ige256Decrypt, ige256Encrypt, initSync } from '@mtcute/wasm';
 import { mtcuteWasmBytes } from './wasm';
 
-/*
- * The Node pieces mtcute needs, written here rather than taken from @mtcute/node: that package
- * hard-depends on better-sqlite3 (a native module, for a storage Yobi does not use) and reads its
- * .wasm from node_modules at run time. Same behaviour as its NodeCryptoProvider, NodePlatform and
- * TcpTransport otherwise.
- */
-
 export class YobiCryptoProvider extends BaseCryptoProvider implements ICryptoProvider {
   initialize(): void {
     initSync(mtcuteWasmBytes());
@@ -68,8 +61,6 @@ export class YobiCryptoProvider extends BaseCryptoProvider implements ICryptoPro
     return gunzipSync(data);
   }
 
-  // Raw zlib inflate, capped (mtcute 0.32.8 uses it for widget payloads). Over the cap zlib
-  // throws ERR_BUFFER_TOO_LARGE, as @mtcute/node's provider does.
   inflate(data: Uint8Array, maxSize: number): Uint8Array {
     return inflateSync(data, { maxOutputLength: maxSize });
   }
@@ -79,12 +70,10 @@ export class YobiCryptoProvider extends BaseCryptoProvider implements ICryptoPro
   }
 }
 
-/** mtcute's log levels: 1 error, 2 warn. Anything chattier stays out of yobi.log. */
 const LOG_WARN = 2;
 
 export function createPlatform(log: (message: string) => void): ICorePlatform {
   return {
-    // The app closes the client itself on quit; mtcute's own exit hook would race that.
     beforeExit: () => () => undefined,
     log: (_color, level, tag, fmt, args) => {
       if (level > LOG_WARN) return;

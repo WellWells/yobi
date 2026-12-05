@@ -79,7 +79,6 @@ export function useShortcutSettings(legacyCombos: Record<string, string> = {}) {
     setMessages((prev) => ({ ...prev, [id]: message }));
     if (message?.level === 'refuse') return;
 
-    // An empty combo (Backspace while recording) is stored as such: it is the shortcut's "off".
     const next = { ...overrides };
     if (comboOverlaps(rawCombo, resolveDefaultCombo(def, isMac), isMac)) delete next[id];
     else next[id] = { combo: rawCombo };

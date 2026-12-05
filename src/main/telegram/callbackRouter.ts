@@ -1,23 +1,11 @@
-/**
- * Presses on Telegram inline buttons. A button's `callback_data` is `<prefix>:<payload>`; each
- * feature registers its own prefix and gets the payload of its buttons, so a new kind of button
- * adds a handler instead of another `if` in a chain (the LINE side is `line/postbackRouter.ts`).
- *
- * The data comes back from the pressing client as it likes: a handler checks who pressed and what
- * the payload names every time. A press nobody handles still gets an answer, or the client keeps
- * its spinner on the button for a quarter of a minute.
- */
 import type { TelegramContext } from './commandHandlers';
 
-/** Telegram's limit on `callback_data`, in bytes. */
 export const TELEGRAM_CALLBACK_DATA_MAX = 64;
 
 const PREFIX_PATTERN = /^[a-z][a-z0-9]{0,7}$/;
 
-/** Handles one press; `payload` is the data after `<prefix>:`. */
 export type TelegramCallbackHandler = (ctx: TelegramContext, payload: string) => Promise<void>;
 
-/** A button's data for this prefix; throws for anything Telegram would refuse, so no dead button is sent. */
 export function telegramCallbackData(prefix: string, payload: string): string {
   if (!PREFIX_PATTERN.test(prefix)) throw new Error(`Invalid Telegram callback prefix: ${prefix}`);
   const data = `${prefix}:${payload}`;

@@ -1,10 +1,5 @@
-/**
- * Unread chats and their unread messages: LINE's own read boundary says where a chat's unread messages
- * start, and an open chat's unread messages LINE for PC has not synced are read from LINE's
- * server (lineOnline readGap). Read only: nothing is marked read.
- */
 import type { ReaderAccess } from './reader';
-import { MAX_LIMIT, resolveChat, saneLimit, type ChatType, type ParsedMessage } from './schema';
+import { MAX_LIMIT, resolveChat, saneLimit, setRowMs, type ChatType, type ParsedMessage } from './schema';
 import { eventSql, plainKindSql, unsentSql, type HasColumn } from './lineSearchSql';
 import { chatOptions, freshness, isBehind, isOpenChat, isStale, timeIso, type Freshness } from './lineFreshness';
 import { plainSquare, readContext, readGap, squareToMessage, type ReadContext } from './lineOnline';
@@ -13,15 +8,8 @@ import type { OnlineServer } from './lineSquareServer';
 export const DEFAULT_UNREAD_CHATS = 50;
 export const DEFAULT_UNREAD_PER_CHAT = 200;
 
-/**
- * Where a chat's unread messages start: LINE's first unread message (groups, 1:1), or after the
- * read marker (open chats, whose _firstUnreadId is not a message id, and chats whose first unread
- * message is not stored). A marker covering more than _unreadCount messages lags behind, so only
- * the newest _unreadCount after it are taken (unread_count).
- */
 export type UnreadBoundary = 'first_unread' | 'read_marker' | 'unread_count' | 'not_stored' | 'none';
 
-/** One unread chat, keys in line-cli's order. */
 export interface LineUnreadChat {
   chat_id: string;
   name: string;
@@ -39,10 +27,8 @@ export interface LineUnreadChat {
   messages: ParsedMessage[];
 }
 
-/** An unread chat with what its notes need. */
 export interface UnreadEntry {
   chat: LineUnreadChat;
-  /** More unread messages than per_chat_limit returned. */
   more: boolean;
   freshness: Freshness | null;
 }
@@ -52,7 +38,6 @@ export interface UnreadOptions {
   includeOfficial?: boolean;
   includeHidden?: boolean;
   perChatLimit?: number;
-  /** LINE is not running, so nothing counts as fully synced. */
   lineStopped?: boolean;
 }
 
@@ -83,7 +68,6 @@ interface Boundary {
   params: unknown[];
 }
 
-/** Picks the boundary and returns the matching _message filter. */
 function unreadBoundary(acc: ReaderAccess, chatId: string): Boundary {
   const b: Boundary = { boundary: 'none', where: '_chatId=?', params: [chatId] };
   const row = acc.all(
@@ -94,12 +78,23 @@ function unreadBoundary(acc: ReaderAccess, chatId: string): Boundary {
     [chatId],
   )[0];
   if (!row) return b;
-  // Not a message id in open chats.
   const firstUnread = isOpenChat(chatId) ? '' : String(row.fu ?? '');
   if (firstUnread !== '' && row.fut != null) {
-    return { boundary: 'first_unread', where: `${b.where} AND _createdTime>=?`, params: [chatId, Number(row.fut)] };
+    const at = Number(row.fut);
+    return {
+      boundary: 'first_unread',
+      where: `${b.where} AND (_createdTime>? OR _createdTime=? AND CAST(_id AS INTEGER)>=CAST(? AS INTEGER))`,
+      params: [chatId, at, at, firstUnread],
+    };
   }
-  if (row.rct != null) return { boundary: 'read_marker', where: `${b.where} AND _createdTime>?`, params: [chatId, Number(row.rct)] };
+  if (row.rct != null) {
+    const at = Number(row.rct);
+    return {
+      boundary: 'read_marker',
+      where: `${b.where} AND (_createdTime>? OR _createdTime=? AND CAST(_id AS INTEGER)>CAST(? AS INTEGER))`,
+      params: [chatId, at, at, String(row.rc ?? '')],
+    };
+  }
   if (firstUnread !== '' || String(row.rc ?? '') !== '') b.boundary = 'not_stored';
   return b;
 }
@@ -113,21 +108,15 @@ interface ChatBase {
   hidden: boolean;
 }
 
-/**
- * The boundary, counts and messages of one unread chat. Event and unsent rows, which LINE does not
- * count as unread, are returned but neither counted nor charged to perChat.
- */
 async function fillUnread(ctx: ReadContext, server: OnlineServer | null, c: ChatBase, perChat: number, lineStopped: boolean): Promise<UnreadEntry> {
   const acc = ctx.acc;
   const f = freshness(acc.all, c.id);
   let stale = f ? isStale(f) : false;
   let { boundary, where, params } = unreadBoundary(acc, c.id);
-  // Online, an open chat's messages after the newest stored one come from LINE's server; all are
-  // newer than any stored message, so unread.
   const gap: ParsedMessage[] = [];
   const gapPlain: boolean[] = [];
   let gapCount = 0;
-  if (server?.opt.enabled && f && isBehind(f) && boundary === 'read_marker') {
+  if (server?.opt.enabled && !server.opt.savedHistory && f && isBehind(f) && boundary === 'read_marker') {
     const read = await readGap(ctx, server, c.id, f, 0, 0);
     for (const m of read.messages) {
       gap.push(squareToMessage(ctx, m, ''));
@@ -139,7 +128,7 @@ async function fillUnread(ctx: ReadContext, server: OnlineServer | null, c: Chat
   const cols = acc.columns('_message');
   const has: HasColumn = (column) => cols.has(column);
   let available = 0;
-  let want = c.unread; // non-event messages to return
+  let want = c.unread;
   if (boundary === 'not_stored') {
     want = 0;
   } else if (boundary === 'first_unread' || boundary === 'read_marker') {
@@ -159,7 +148,7 @@ async function fillUnread(ctx: ReadContext, server: OnlineServer | null, c: Chat
   messages.reverse();
   const lastActivity = f ? timeIso(f.lastActivity) : '';
   const newestStored = f ? timeIso(f.newestStored) : '';
-  const chat: LineUnreadChat = {
+  const chat: LineUnreadChat = setRowMs({
     chat_id: c.id,
     name: c.name,
     type: c.type,
@@ -174,7 +163,7 @@ async function fillUnread(ctx: ReadContext, server: OnlineServer | null, c: Chat
     muted: c.muted,
     ...(c.hidden ? { hidden: true } : {}),
     messages,
-  };
+  }, f?.lastActivity ?? 0);
   return { chat, more, freshness: f };
 }
 
@@ -183,15 +172,10 @@ interface Quota {
   params: unknown[];
   want: number;
   quota: number;
-  /** The whole range fits, events before the first unread one included. */
   whole: boolean;
   has: HasColumn;
 }
 
-/**
- * Takes the unread messages newest first into `out`: the ones from LINE's server, then the stored
- * rows. Returns whether more unread messages exist than were taken.
- */
 function collectUnread(ctx: ReadContext, out: ParsedMessage[], gap: ParsedMessage[], gapPlain: boolean[], q: Quota): boolean {
   if (q.quota === 0 && !q.whole) return false;
   let taken = 0;
@@ -206,10 +190,9 @@ function collectUnread(ctx: ReadContext, out: ParsedMessage[], gap: ParsedMessag
     if (stop) return taken < q.want;
     out.push(gap[i]);
   }
-  // Every row read is either taken or ends the loop, so this many rows always suffice.
   const lim = MAX_LIMIT - out.length + 1;
   const rows = ctx.acc.all(
-    `SELECT *, (${eventSql(q.has)} OR ${unsentSql(q.has)}) AS yobi_event FROM _message WHERE ${q.where} ORDER BY _createdTime DESC LIMIT ?`,
+    `SELECT *, (${eventSql(q.has)} OR ${unsentSql(q.has)}) AS yobi_event FROM _message WHERE ${q.where} ORDER BY _createdTime DESC, CAST(_id AS INTEGER) DESC LIMIT ?`,
     [...q.params, lim],
   );
   let rowsLeft = true;

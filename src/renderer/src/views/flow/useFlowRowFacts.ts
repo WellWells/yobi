@@ -4,12 +4,9 @@ import { useFlowStore } from '../../store/useFlowStore';
 import { lastRunsOf, type FlowLastRun, type FlowMetricsSnapshot } from '../../../../shared/flowMetrics';
 import type { FlowDefinition, TriggerConfig } from '../../../../shared/types';
 
-/** Asked again a little after the soonest run is due, so the row moves on to the one after it. */
 const AFTER_DUE_MS = 5_000;
-/** A timer longer than ~24.8 days overflows and fires at once; a far-off run is re-asked well before. */
 const MAX_WAIT_MS = 6 * 60 * 60_000;
 
-/** Each flow's latest run, from the flow statistics; follows them as they flush. */
 export function useFlowLastRuns(): Record<string, FlowLastRun> {
   const [runs, setRuns] = useState<Record<string, FlowLastRun>>({});
   useEffect(() => {
@@ -17,7 +14,6 @@ export function useFlowLastRuns(): Record<string, FlowLastRun> {
     const take = (snapshot: FlowMetricsSnapshot): void => {
       if (!alive) return;
       const next = lastRunsOf(snapshot);
-      // A flush that changed only step counters must not redraw every row.
       setRuns((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
     };
     void flowMetricsApi.get().then(take).catch(() => {});
@@ -43,10 +39,6 @@ async function soonestRun(triggers: TriggerConfig[]): Promise<number | null> {
   return times.length > 0 ? Math.min(...times) : null;
 }
 
-/**
- * The next run of every saved, enabled flow with a schedule, asked of the scheduler that runs it.
- * The saved copy, not the editor's: an unsaved schedule is not what will run.
- */
 export function useFlowNextRuns(): Record<string, Date> {
   const savedFlows = useFlowStore((s) => s.savedFlows);
   const plan = useMemo(() => JSON.stringify(

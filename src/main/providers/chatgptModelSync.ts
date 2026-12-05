@@ -24,7 +24,6 @@ import type {
 import { CHATGPT_PICKER_PILL_SELECTOR, buildChatgptModelPickerScript } from './chatgptModelScript';
 import type { ChatgptPickerResult } from './chatgptModelScript';
 
-/** A read plus a switch stays around a second; this only stops a hang. */
 const PICKER_TIMEOUT_MS = 20_000;
 
 export function getChatgptModelState(): ChatgptModelState {
@@ -35,7 +34,6 @@ function publish(): void {
   sendToRenderer(IPC.CHATGPT_MODEL_CHANGED, getChatgptModelState());
 }
 
-/** Every version offers the same kind of steps and the page keeps the step across a switch, so a model change keeps the effort. */
 export function setChatgptModelChoice(patch: Partial<ChatgptModelChoice>): ChatgptModelState {
   const current = config.chatgptModel;
   const next = normalizeChatgptModelChoice({ ...current, ...patch });
@@ -47,7 +45,6 @@ export function setChatgptModelChoice(patch: Partial<ChatgptModelChoice>): Chatg
   return getChatgptModelState();
 }
 
-/** Signed out, or a different account: what was cached belongs to someone else's plan. */
 export function clearChatgptModels(): void {
   if (!config.chatgptModelCatalog && sameChatgptChoice(config.chatgptModel, EMPTY_CHATGPT_CHOICE)) return;
   config.chatgptModel = EMPTY_CHATGPT_CHOICE;
@@ -64,8 +61,6 @@ function remember(snapshot: ChatgptPickerSnapshot, choice: ChatgptModelChoice): 
   const catalog = chatgptCatalogFromSnapshot(config.chatgptModelCatalog, snapshot, new Date().toISOString());
   const catalogChanged = !sameChatgptCatalogContent(config.chatgptModelCatalog, catalog);
   const choiceChanged = !sameChatgptChoice(config.chatgptModel, choice);
-  // The conversion hands back the very same object when nothing could be read; only a real read
-  // counts as "checked" (see MODEL_CATALOG_RESTAMP_MS).
   const restamp = catalog !== config.chatgptModelCatalog && needsModelCatalogRestamp(config.chatgptModelCatalog);
   if (!catalogChanged && !choiceChanged && !restamp) return;
   const ids = (list: typeof catalog): string => (list?.models.map((m) => m.id) ?? []).join();
@@ -106,10 +101,6 @@ function tookEffect(target: ChatgptPickerTarget, modelId: string, snapshot: Chat
   return target.thinking === null || snapshot.thinking === null || snapshot.thinking.selected === target.thinking;
 }
 
-/**
- * Makes chatgpt.com's controls match Yobi's ChatGPT setting, refreshing the cached list on the way.
- * Never throws: controls that moved or cannot be read must not cost the user their answer.
- */
 export async function syncChatgptModel(wc: WebContents): Promise<void> {
   try {
     const read = await runPicker(wc, null);
@@ -158,10 +149,6 @@ async function waitForPicker(wc: WebContents, timeoutMs: number): Promise<void> 
   }
 }
 
-/**
- * Loads ChatGPT just far enough to read its controls: a first run with nothing cached, or right
- * after signing in (the account, and so the plan, may have changed).
- */
 export async function refreshChatgptModels(workerWin: BrowserWindow): Promise<void> {
   const wc = workerWin.webContents;
   if (!isProviderHost(wc.getURL(), 'chatgpt') || wc.isLoading()) {
@@ -173,7 +160,6 @@ export async function refreshChatgptModels(workerWin: BrowserWindow): Promise<vo
   await syncChatgptModel(wc);
 }
 
-/** A pick made in the menu reaches the page at once when the worker already sits on ChatGPT. */
 export async function syncChatgptModelIfParked(workerWin: BrowserWindow | null): Promise<void> {
   if (!workerWin || workerWin.isDestroyed()) return;
   const wc = workerWin.webContents;

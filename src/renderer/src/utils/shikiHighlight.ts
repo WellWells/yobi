@@ -1,12 +1,6 @@
 import type { Theme } from '../../../shared/themes';
 import { ensureShikiTheme, getHighlighterSync, loadShiki, shikiThemeFor } from './shikiPlugins';
 
-/**
- * Highlighted HTML per (Shiki theme, language, code). Code blocks remount whenever the user
- * switches back to a conversation; without this every mount re-ran codeToHtml and painted
- * uncoloured text for a frame. A Map keeps insertion order, so re-inserting on a hit makes the
- * first key the least recently used one.
- */
 export const SHIKI_CACHE_LIMIT = 200;
 
 const _cache = new Map<string, string>();
@@ -33,7 +27,6 @@ export function getCachedHighlight(code: string, lang: string, theme: Theme): st
   return html;
 }
 
-/** Drops one entry, so a block whose code changes in place (a streaming answer) keeps one entry, not one per chunk. */
 export function forgetHighlight(code: string, lang: string, theme: Theme): void {
   _cache.delete(cacheKey(code, lang, theme));
 }
@@ -58,12 +51,10 @@ async function runHighlight(code: string, lang: string, theme: Theme, key: strin
       return null;
     }
   }
-  // A theme that failed to load renders in the fallback theme; return it but let the next mount retry.
   if (shikiTheme === wanted) remember(key, html);
   return html;
 }
 
-/** Resolves to the highlighted HTML, or null when Shiki is unavailable. Concurrent calls for one key share a run. */
 export function highlightCode(code: string, lang: string, theme: Theme): Promise<string | null> {
   const key = cacheKey(code, lang, theme);
   const cached = _cache.get(key);

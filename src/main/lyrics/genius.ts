@@ -20,7 +20,6 @@ export function geniusPage(raw: string): string | null {
   }
 }
 
-/** Match the page itself; a search result for a cover or a translation can rank first. */
 export function geniusLyrics(html: string, query: LyricsQuery, url: string, fold: (value: string) => string): LyricsDocument | null {
   const $ = load(html);
   const title = $('h1').first().text().trim();
@@ -39,7 +38,6 @@ export function geniusLyrics(html: string, query: LyricsQuery, url: string, fold
   return parts.length ? { title, artist, source: 'Genius', url, text: parts.join('\n\n') } : null;
 }
 
-/** A candidate, never a source link until the returned page confirms both credits. */
 export function geniusCandidate(query: LyricsQuery): string | null {
   const words = [query.artist, query.title].map((part) => (part ?? '').normalize('NFKD').replace(/\p{M}/gu, '')
     .replace(/['’]/g, '').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase());

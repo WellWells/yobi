@@ -22,15 +22,9 @@ function buildSummaryPrompt(turns: ConversationTurn[], previousSummary: string):
 
 export interface SummaryResult {
   summary: string;
-  /** How many of the supplied turns the summary actually covers. */
   covered: number;
 }
 
-/**
- * Fits the transcript to the provider's limit by covering fewer turns, never by sending a truncated
- * one (the caller advances its offset by `covered`). A single turn too large to fit is still sent
- * truncated and counted, or the same chunk would come back forever.
- */
 function fitSummaryPrompt(
   turns: ConversationTurn[],
   previousSummary: string,
@@ -57,8 +51,6 @@ export async function summarizeTurns(args: {
   timeoutMs: number;
 }): Promise<SummaryResult | null> {
   const { turns, previousSummary, targetUrl, timeoutMs } = args;
-  // Nothing to fold in: keep the summary as it stands and consume nothing. A null return is
-  // reserved for "this failed, drop the oldest turns instead".
   if (turns.length === 0) return { summary: previousSummary.trim(), covered: 0 };
 
   const { prompt, covered } = fitSummaryPrompt(turns, previousSummary, targetUrl);

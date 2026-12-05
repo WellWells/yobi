@@ -12,9 +12,7 @@ export type CommandIcon = ComponentType<{ size?: number }>;
 
 export const BUILTIN_COMMAND_ICONS = new Map<string, CommandIcon>([
   [BUILTIN_NEW_FLOW_ID, SquarePen],
-  // Not a provider's mark: those stand for the providers in the model menu right below.
   [BUILTIN_MODEL_FLOW_ID, BrainCircuit],
-  // The same glyph as the recap line it shows.
   [BUILTIN_RECAP_FLOW_ID, NotebookText],
   [BUILTIN_CHAT_FLOW_ID, MessageSquare],
   [BUILTIN_AGENT_FLOW_ID, Waypoints],
@@ -74,12 +72,6 @@ export function chatModeForCommandId(commandId: string): ChatMode | null {
   return CHAT_MODES.find((option) => option.commandId === commandId)?.mode ?? null;
 }
 
-/**
- * Which form a send takes. Agent can be switched on by itself — its own tools (files, YouTube,
- * weather…) need no web — and holding a capability, the web or any connector, implies it as well.
- * With all of them off there is nothing to act with, and a plain chat turn is both faster and the
- * only shape that can continue the provider's own thread natively.
- */
 export function chatModeForCapabilities(agent: boolean, web: boolean, connectorIds: readonly string[]): ChatMode {
   return agent || web || connectorIds.length > 0 ? 'agent' : 'chat';
 }

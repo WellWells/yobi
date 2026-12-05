@@ -1,10 +1,3 @@
-/**
- * Fetching a 淡海 / 安坑 station's official timetable and picking the version in force on a date.
- * The station's 搭乘時刻表 page lists the file(s) (`parseTimetablePage`); while the 淡海 pages carry
- * the old and the new file (until the switch on 2026-10-24, news node 911), a date before the
- * switch reads the old one. Both the page and each file are memoized 6 hours: the page is where a
- * new version appears, the file never changes under its name.
- */
 import type { MetroDeps } from './metroTypes';
 import { browserHeaders, railFetch, railText } from '../rail/railHttp';
 import { taipeiClock } from '../rail/railTime';
@@ -14,7 +7,6 @@ import { effectiveFrom, odtText, parseStationTimetable, parseTimetablePage } fro
 const SITE = 'https://www.ntmetro.com.tw';
 const TIMETABLE_TTL_MS = 6 * 60 * 60_000;
 
-/** Each station's 搭乘時刻表 page (`?mode=detail&node=`), from the tabs on node 460 / 602. */
 const TIMETABLE_NODE: Readonly<Record<string, number>> = {
   V01: 460, V02: 459, V03: 458, V04: 457, V05: 456, V06: 455, V07: 454, V08: 453, V09: 452, V10: 451, V11: 450,
   V28: 449, V27: 448, V26: 447,
@@ -28,26 +20,21 @@ export function timetablePage(code: string): string | undefined {
   return node ? `${SITE}/basic/?mode=detail&node=${node}` : undefined;
 }
 
-/** A path as the page writes it ("/archive/file/%E6%B7%A1…(4).odt") as a URL with every segment encoded once. */
 export function timetableFileUrl(path: string): string {
   return `${SITE}${path.split('/').map((part) => encodeURIComponent(decodeURIComponent(part))).join('/')}`;
 }
 
 interface LoadedFile {
   table: StationTimetable;
-  /** Taipei date of the file's Last-Modified, when the server sends one. */
   uploadedOn?: string;
 }
 
-/** The timetable in force on the asked date, and where it came from. */
 export interface ChosenTimetable {
   station: string;
   table: StationTimetable;
   page: string;
   file: string;
-  /** Set when the page lists two versions: the date the newer one starts. */
   switchOn?: string;
-  /** Which of the two this is. */
   version?: 'old' | 'new';
 }
 
@@ -69,7 +56,6 @@ async function loadFile(code: string, path: string, deps: MetroDeps): Promise<Lo
   });
 }
 
-/** The station's timetable for `date` (`YYYY-MM-DD`, Taipei); `today` stands in for a missing Last-Modified. */
 export async function stationTimetable(code: string, date: string, deps: MetroDeps, today: string = taipeiClock(new Date()).date): Promise<ChosenTimetable> {
   const files = await timetableFiles(code, deps);
   const page = timetablePage(code) ?? SITE;

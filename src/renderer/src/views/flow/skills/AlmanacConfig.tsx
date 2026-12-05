@@ -10,7 +10,6 @@ import { ALMANAC_ACTIVITY_PRESETS, MAX_ALMANAC_DAYS, MAX_ALMANAC_FILTER_DAYS } f
 import { almanacDateSpanDays, almanacFiltered, almanacOneDay } from '../../../../../shared/almanacSpan';
 import type { SkillConfigProps } from './types';
 
-/** The twelve signs in order, as stored (Traditional; the run reads either script). */
 export const ZODIAC_CHIPS = [
   { id: 'rat', sign: '鼠' }, { id: 'ox', sign: '牛' }, { id: 'tiger', sign: '虎' }, { id: 'rabbit', sign: '兔' },
   { id: 'dragon', sign: '龍' }, { id: 'snake', sign: '蛇' }, { id: 'horse', sign: '馬' }, { id: 'goat', sign: '羊' },
@@ -19,16 +18,11 @@ export const ZODIAC_CHIPS = [
 
 const SIMPLIFIED_SIGN: Readonly<Record<string, string>> = { 龙: '龍', 马: '馬', 鸡: '雞', 猪: '豬' };
 
-/** The signs a free-form field names (「屬虎」「龍、狗」「龙」), in chip order. */
 export function zodiacSigns(raw: string): string[] {
   const named = new Set([...raw].map((ch) => SIMPLIFIED_SIGN[ch] ?? ch));
   return ZODIAC_CHIPS.map((chip) => chip.sign).filter((sign) => named.has(sign));
 }
 
-/**
- * The field after a chip is toggled: the signs joined with 、. Until then the text stays as the
- * AI or the person wrote it (「屬虎」), so opening the card never rewrites it.
- */
 export function toggledZodiac(raw: string, sign: string): string {
   const signs = new Set(zodiacSigns(raw));
   if (signs.has(sign)) signs.delete(sign);
@@ -36,12 +30,6 @@ export function toggledZodiac(raw: string, sign: string): string {
   return ZODIAC_CHIPS.map((chip) => chip.sign).filter((item) => signs.has(item)).join('、');
 }
 
-/**
- * The almanac step: which day (Gregorian, or a lunar date), how many days, and optionally an
- * activity to keep only the good days for. An activity the AI wrote that is not a preset stays
- * selectable as itself. The days field follows a month, year or range in the date, and the time
- * field shows only when the run reads it (one day, no filter) or already holds something.
- */
 export const AlmanacConfig: React.FC<SkillConfigProps> = ({ step, onChange, t }) => {
   const set = (key: string, value: string): void => onChange({ ...step.config, [key]: value });
   const lunar = step.config.lunar === 'true';

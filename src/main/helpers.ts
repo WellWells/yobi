@@ -12,9 +12,7 @@ let _mainWin: BrowserWindow | null = null;
 let _notifyEnabled = true;
 let _workerReveal: (() => void) | null = null;
 let _secretSettingsReveal: (() => void) | null = null;
-/** Shows the main window on one settings category (`appMenuSetup.ts`). */
 let _settingsCategoryReveal: ((category: string) => void) | null = null;
-/** Opens the verification window a site's notification offers (`siteVerification.ts`). */
 let _siteVerificationOpener: ((site: string) => void) | null = null;
 let _workerAttention: WorkerAttention = 'idle';
 
@@ -51,7 +49,6 @@ export function applyLaunchAtStartup(enabled: boolean, hideOnStart: boolean = fa
       args: enabled && hideOnStart ? ['--hidden'] : [],
     });
   } else {
-    // Electron offers no hidden launch on macOS; only openAtLogin applies.
     app.setLoginItemSettings({ openAtLogin: enabled });
   }
 }
@@ -73,7 +70,6 @@ export function sendLog(msg: string): void {
   const now = new Date();
   const time = now.toLocaleTimeString('en-GB', { hour12: false });
   console.log(`[${time}] ${msg}`);
-  // The Logs page gets the line as it is filed, so the two can be put one after the other.
   const line = `[${fileStamp(now)}] ${msg}`;
   sendToRenderer(IPC.LOG, line);
   appendLogLine(line);
@@ -93,11 +89,6 @@ export function isMainWindowAlive(): boolean {
   return _mainWin !== null && !_mainWin.isDestroyed();
 }
 
-/**
- * Whether the user is looking at Yobi right now. Callers use this to skip a banner that would
- * only repeat what is already on screen — it is deliberately NOT consulted inside
- * `emitNotification()`: a security notice or a login prompt has to arrive whatever has focus.
- */
 export function isMainWindowFocused(): boolean {
   return getMainWindow()?.isFocused() === true;
 }
@@ -115,16 +106,12 @@ export function sendWebNotification(
   body: string,
   level: UiNotificationPayload['level'] = 'success',
   action?: UiNotificationPayload['action'],
+  noticeId?: string,
 ): void {
   if (!_notifyEnabled) return;
-  emitNotification(title, body, level, action);
+  emitNotification(title, body, level, action, noticeId);
 }
 
-/**
- * Ignores the "notify me" preference on purpose: that switch is about task chatter, and a
- * secret the app can no longer decrypt is not chatter — silencing it is how a dead bot token
- * goes unnoticed for weeks.
- */
 export function sendSecurityNotification(
   title: string,
   body: string,
@@ -133,11 +120,6 @@ export function sendSecurityNotification(
   emitNotification(title, body, 'error', action);
 }
 
-/**
- * For the notice the app is stuck without: an AI site signed out, a site asking for a human
- * check. It ignores the "notify me" preference like the security notice does — muted, a scheduled
- * flow fails and nobody is told why.
- */
 export function sendActionNeededNotification(
   title: string,
   body: string,
@@ -147,23 +129,13 @@ export function sendActionNeededNotification(
   emitNotification(title, body, level, action);
 }
 
-/**
- * How long the native notification gets to report `show` (emitted once the OS accepts it)
- * before the in-app toast steps in.
- */
 export const NATIVE_SHOW_GRACE_MS = 1_500;
 
-/** The two verdicts a native notification can give. */
 export interface NativeDeliveryEvents {
   once(event: 'show', listener: () => void): unknown;
   once(event: 'failed', listener: (event: unknown, error: string) => void): unknown;
 }
 
-/**
- * Calls `onUndelivered` exactly once if the native notification never reaches the user:
- * the OS reported `failed`, or stayed silent past the grace period. A verdict that arrives
- * after that is ignored, so the user never gets the same notice twice.
- */
 export function watchNativeDelivery(
   notification: NativeDeliveryEvents,
   onUndelivered: (reason: string) => void,
@@ -181,16 +153,12 @@ export function watchNativeDelivery(
   notification.once('failed', (_event, error) => settle(`failed: ${error}`));
 }
 
-/**
- * Native first; the in-app toast exists for the notice the OS could not show. The two are
- * never sent together: a banner is the right channel while the window is hidden, and the
- * toast covers a platform without notifications or a Mac that has not allowed them yet.
- */
 function emitNotification(
   title: string,
   body: string,
   level: UiNotificationPayload['level'],
   action?: UiNotificationPayload['action'],
+  noticeId?: string,
 ): void {
   const showInApp = (): void => {
     sendToRenderer(IPC.UI_NOTIFICATION, { title, body, level, action });
@@ -204,6 +172,7 @@ function emitNotification(
     body,
     urgency: level === 'error' ? 'critical' : 'normal',
     silent: false,
+    ...(noticeId ? { id: noticeId } : {}),
   });
   if (action?.id === 'open-worker-window' && _workerReveal) {
     notification.on('click', _workerReveal);

@@ -1,9 +1,5 @@
 import type { ClaudePickerSnapshot, ClaudePickerTarget } from '../../shared/claudeModels';
 
-/*
- * claude.ai's model picker. Rows are matched by attributes and roles only; labels are localized.
- * `/api/account` is a second source for model names, never a replacement for the menu.
- */
 export const CLAUDE_MODEL_TRIGGER_SELECTOR = '[data-testid="model-selector-dropdown"]';
 export const CLAUDE_MODEL_MENU_SELECTOR = '[role="menu"][data-cds="ModelSelector"]';
 export const CLAUDE_CUSTOM_TOGGLE_SELECTOR = '[data-testid="cw-ms-toggle"]';
@@ -12,14 +8,9 @@ export type ClaudePickerResult =
   | { ok: true; changed: boolean; snapshot: ClaudePickerSnapshot }
   | { ok: false; reason: 'no-picker' | 'menu-did-not-open' };
 
-/**
- * Browser-side: the official model list from the page's account data, or `null`. Kept apart from
- * the menu walk so a change in one cannot break the other.
- */
 const READ_OFFICIAL_SOURCE = `
   async function readOfficial() {
     var abort = typeof AbortController === 'function' ? new AbortController() : null;
-    // Covers the body too: a response whose headers arrive and whose body stalls is aborted.
     var timer = setTimeout(function() { if (abort) abort.abort(); }, 5000);
     try {
       var res = await fetch('/api/account', { credentials: 'include', signal: abort ? abort.signal : undefined });
@@ -53,7 +44,6 @@ const READ_OFFICIAL_SOURCE = `
   }
 `;
 
-/** Opens the picker, reads it, switches to `target` when asked, and closes it. `null` only reads. */
 export function buildClaudeModelPickerScript(target: ClaudePickerTarget | null): string {
   return `
 (async function claudeModelPicker() {
@@ -62,7 +52,6 @@ export function buildClaudeModelPickerScript(target: ClaudePickerTarget | null):
   var CUSTOM_SEL = ${JSON.stringify(CLAUDE_CUSTOM_TOGGLE_SELECTOR)};
   var TARGET = ${JSON.stringify(target)};
 ${READ_OFFICIAL_SOURCE}
-  // Started first and awaited last: it costs the menu walk nothing.
   var official = readOfficial();
 
   function sleep(ms) { return new Promise(function(r) { setTimeout(r, ms); }); }
@@ -136,15 +125,10 @@ ${READ_OFFICIAL_SOURCE}
     });
   }
 
-  // The button that revealed the model rows, so a read that changed nothing can put it back.
   var revealedBy = null;
-  // Model rows may sit behind a view switch: press the known toggle, else the menu's only pressable
-  // button; never one of several, and never left pressed when it revealed nothing.
   async function revealModels() {
     var open = root();
     if (!open || open.querySelector('[data-model-id]')) return;
-    // The known toggle already pressed with no rows is a page change to report, not a reason to
-    // try some other button.
     if (open.querySelector(CUSTOM_SEL + '[aria-pressed="true"]')) return;
     var known = slice(open.querySelectorAll(CUSTOM_SEL + '[aria-pressed="false"]'));
     var pressable = known.length > 0
@@ -167,9 +151,6 @@ ${READ_OFFICIAL_SOURCE}
     }
   }
 
-  // Opening one submenu unmounts the other, so each is handled by \`visit\` while it is open; a
-  // row kept from an earlier submenu is detached and can neither be read nor clicked.
-  // \`visit\` returning true stops the walk.
   async function eachSubmenu(visit) {
     var triggers = submenuTriggers();
     var allOpened = true;
@@ -190,7 +171,6 @@ ${READ_OFFICIAL_SOURCE}
   function modelRow(menu, id) {
     return selectableModels(menu).filter(function(row) { return row.getAttribute('data-model-id') === id; })[0] || null;
   }
-  // True when it clicked; the page closes the whole menu on a model pick.
   async function pickModel(id) {
     var open = root();
     var direct = open ? modelRow(open, id) : null;
@@ -224,8 +204,6 @@ ${READ_OFFICIAL_SOURCE}
     var efforts = slice(menu.querySelectorAll('[data-effort-id]')).map(function(row) {
       return describe(row, row.getAttribute('data-effort-id'));
     });
-    // More than one switch means the page grew something new; flipping the wrong one would change
-    // an unrelated setting on the user's account, so none is reported.
     var switches = slice(menu.querySelectorAll('[role="menuitemcheckbox"]'));
     var thinking = null;
     if (switches.length === 1) {
@@ -234,8 +212,6 @@ ${READ_OFFICIAL_SOURCE}
     }
     return { efforts: efforts, thinking: thinking };
   }
-  // Options are "none" only when every submenu opened and none held them; a submenu that refused
-  // to open leaves them unknown rather than guessed.
   async function read() {
     var open = root();
     var models = open ? describeModels(open, false) : [];
@@ -250,7 +226,6 @@ ${READ_OFFICIAL_SOURCE}
       return false;
     });
     if (!options && allOpened) options = { efforts: [], thinking: null };
-    // A new chat lists its featured models in the main menu; a conversation shows only its own.
     var pageOrdered = !!open && selectableModels(open).length > 1;
     return { models: models, options: options, pageOrdered: pageOrdered, locked: locked };
   }
@@ -261,7 +236,6 @@ ${READ_OFFICIAL_SOURCE}
     return true;
   }
 
-  // A page that showed no picker once will not grow one; pay the wait once per document.
   if (!trigger() && window.__yobiClaudeNoPicker) return { ok: false, reason: 'no-picker' };
   if (!(await waitUntil(function() { return !!trigger(); }, 2000))) {
     window.__yobiClaudeNoPicker = true;
@@ -300,10 +274,8 @@ ${READ_OFFICIAL_SOURCE}
   }
 
   var snapshot = await read();
-  // Only a pure read puts the view back; a switch made in the custom view stays where it was made.
   if (!changed) await hideModelsAgain();
   await closeAll();
-  // A second source must never cost the menu read: whatever has not arrived by now is skipped.
   snapshot.official = await Promise.race([official, sleep(3000).then(function() { return null; })]);
   return { ok: true, changed: changed, snapshot: snapshot };
 })()`;

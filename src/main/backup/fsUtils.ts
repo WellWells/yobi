@@ -3,15 +3,8 @@ import { existsSync } from 'node:fs';
 import { fdir } from 'fdir';
 import type { CategoryDef } from './manifest';
 
-/** Deeper than this many folders is not something Yobi or a person filing conversations makes. */
 export const OUTPUTS_MAX_FOLDER_DEPTH = 8;
 
-/**
- * A conversation file the outputs category carries, by its path inside outputs: a `.md` whose
- * folders and name do not start with a dot (not conversations: `.git`, editors' settings, temp
- * files), at most OUTPUTS_MAX_FOLDER_DEPTH folders deep, with no `..`, empty segment or drive colon.
- * One folder level is what the sidebar has; a file deeper belongs to its top folder there.
- */
 export function isBackupConversationPath(relativePath: string): boolean {
   const segments = relativePath.split(/[\\/]/);
   if (segments.length === 0 || segments.length > OUTPUTS_MAX_FOLDER_DEPTH + 1) return false;
@@ -24,7 +17,6 @@ export interface WalkedFile {
   rel: string;
 }
 
-/** Every file under `dir`; `filter` gets each one's `/`-separated path inside it. */
 export function walkDirFiles(dir: string, filter?: (relativePath: string) => boolean): WalkedFile[] {
   if (!existsSync(dir)) return [];
   const rels = new fdir().withRelativePaths().crawl(dir).sync();

@@ -1,23 +1,3 @@
-/**
- * Generates src/main/flow/skills/taiwanPlacesData.ts: every Taiwan township-level division
- * (鄉／鎮／市／區, 368 of them) with its county and one representative coordinate.
- *
- * Sources (both downloaded by hand; this script never touches the network):
- *  - Names, codes and boundaries: 內政部國土測繪中心「鄉(鎮、市、區)界線(TWD97經緯度)」
- *    (data.gov.tw dataset 7441, SHP, UTF-8). License: 政府資料開放授權條款－第1版
- *    (Open Government Data License, version 1.0), https://data.gov.tw/license
- *  - Coordinates: GeoNames Taiwan dump (download.geonames.org/export/dump/TW.zip), ADM3
- *    features. License: CC BY 4.0, https://www.geonames.org/
- *    GeoNames places a township at its town centre, which is what a weather lookup wants;
- *    a polygon centroid lands mid-mountain for districts like 高雄市桃源區.
- *
- * A township takes the GeoNames ADM3 point that lies inside its own polygon (by romanised name
- * when several do; romanisations differ, e.g. Tamsui/Danshui, so a lone point is taken as is);
- * with none it falls back to the polygon's area centroid (reported).
- *
- * Usage:
- *   npx tsx scripts/generate-taiwan-places.ts <TOWN_MOI_xxx.shp> <TOWN_MOI_xxx.dbf> <GeoNames TW.txt>
- */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import OpenCC from 'opencc-js/t2cn';
@@ -127,16 +107,10 @@ function readGeoNamesAdm3(file: string): GeoPoint[] {
   return out;
 }
 
-/** "Yongkang District" / "Yong'an Dist." → "yongkang"; romanisations differ only in punctuation and suffix. */
 function romanStem(name: string): string {
   return name.toLowerCase().split(/\s+/)[0].replace(/[^a-z]/g, '');
 }
 
-/**
- * GeoNames' admin3 codes predate the 2010 municipality mergers (臺南 townships still carry R..
- * codes, the MOI file D..), so the join is spatial: the ADM3 point inside the township polygon
- * whose romanised name matches.
- */
 function pickGeoPoint(town: TownRecord, rings: Ring[], points: GeoPoint[]): GeoPoint | null {
   const inside = points.filter((p) => insidePolygon(p.lon, p.lat, rings));
   if (inside.length === 1) return inside[0];
@@ -175,8 +149,6 @@ function main(): void {
     throw new Error(`expected 368 towns in 22 counties, got ${rows.length} in ${counties.size}`);
   }
 
-  // Every Traditional character in the table paired with its Simplified form, so 板桥 finds 板橋
-  // (and 台 finds 臺) without shipping a converter.
   const toSimplified = OpenCC.Converter({ from: 'tw', to: 'cn' });
   const chars = [...new Set(rows.flatMap((r) => [...`${r.county}${r.town}`]))].sort();
   const fold = chars.map((c) => [c, toSimplified(c)]).filter(([c, s]) => s !== c && [...s].length === 1);

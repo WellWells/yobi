@@ -1,21 +1,8 @@
-/**
- * Every station Taipei Metro lists, as its own station menu (`apis/metrostationapi/menuline`, Lang
- * tw and en, 2026-10-22) prints them: 136 line entries over six lines (BR, R, G, O, BL and the
- * Circular line Y07–Y20) are 120 stations, one per SID. A transfer station is one SID on two lines
- * and one row here; its codes are in the order Taipei Metro prints them on the route map
- * (`StationLabelForRoadmap`, the same string on both lines: 台北車站 "BL12 R10", 景安 "Y11 O02"),
- * so the first code — the key — is the route map's first. 板橋 (BL07 SID 082, Y16 SID 209) and
- * 新埔 / 新埔民生 (BL08 083, Y17 210) are two SIDs each, with one code on the map, so they stay two
- * rows. Names are `StationName`; the bracketed `StationSubName` (科技大樓「國北教大」) is kept apart in
- * `TRTC_SUBNAMES`. The self-test compares this table with the live menu.
- */
 import type { MetroStation } from './metroTypes';
 
-/** SID, route-map codes, zh, en, then the sub-name in zh and en when the station has one. */
 type Row = readonly [sid: string, codes: string, zh: string, en: string, subZh?: string, subEn?: string];
 
 const ROWS: readonly Row[] = [
-  // BR 文湖線
   ['019', 'BR01', '動物園', 'Taipei Zoo'],
   ['018', 'BR02', '木柵', 'Muzha'],
   ['017', 'BR03', '萬芳社區', 'Wanfang Community'],
@@ -40,7 +27,6 @@ const ROWS: readonly Row[] = [
   ['029', 'BR22', '東湖', 'Donghu'],
   ['030', 'BR23', '南港軟體園區', 'Nangang Software Park'],
   ['031', 'BL23 BR24', '南港展覽館', 'Taipei Nangang Exhibition Center'],
-  // R 淡水信義線
   ['104', 'R01', '廣慈/奉天宮', 'Guangci/Fengtian Temple', '松山慈惠堂', 'Songshan Cihui Temple'],
   ['099', 'R02', '象山', 'Xiangshan'],
   ['100', 'R03', '台北101/世貿', 'Taipei 101/World Trade Center'],
@@ -69,7 +55,6 @@ const ROWS: readonly Row[] = [
   ['069', 'R26', '竹圍', 'Zhuwei'],
   ['070', 'R27', '紅樹林', 'Hongshulin'],
   ['071', 'R28', '淡水', 'Tamsui'],
-  // G 松山新店線
   ['033', 'G01', '新店', 'Xindian', '碧潭', 'Bitan'],
   ['034', 'G02', '新店區公所', 'Xindian District Office'],
   ['035', 'G03', '七張', 'Qizhang'],
@@ -87,7 +72,6 @@ const ROWS: readonly Row[] = [
   ['109', 'G17', '台北小巨蛋', 'Taipei Arena'],
   ['110', 'G18', '南京三民', 'Nanjing Sanmin'],
   ['111', 'G19', '松山', 'Songshan'],
-  // O 中和新蘆線
   ['048', 'O01', '南勢角', 'Nanshijiao'],
   ['047', 'Y11 O02', '景安', 'Jingan'],
   ['046', 'O03', '永安市場', 'Yongan Market'],
@@ -110,7 +94,6 @@ const ROWS: readonly Row[] = [
   ['176', 'O52', '徐匯中學', 'St. Ignatius High School'],
   ['175', 'O53', '三民高中', 'Sanmin Senior High School', '空中大學', 'National Open University'],
   ['174', 'O54', '蘆洲', 'Luzhou', '蘆洲李宅', 'The Luzhou Lee Family Historic Estate'],
-  // BL 板南線
   ['076', 'BL01', '頂埔', 'Dingpu'],
   ['077', 'BL02', '永寧', 'Yongning'],
   ['078', 'BL03', '土城', 'Tucheng'],
@@ -129,7 +112,6 @@ const ROWS: readonly Row[] = [
   ['095', 'BL20', '後山埤', 'Houshanpi', '五分埔商圈', 'Wufenpu Commercial Zone'],
   ['096', 'BL21', '昆陽', 'Kunyang'],
   ['097', 'BL22', '南港', 'Nangang'],
-  // Y 環狀線 (Y07 大坪林, Y11 景安, Y18 頭前庄 are above as transfer stations)
   ['201', 'Y08', '十四張', 'Shisizhang'],
   ['202', 'Y09', '秀朗橋', 'Xiulang Bridge'],
   ['203', 'Y10', '景平', 'Jingping'],
@@ -143,7 +125,6 @@ const ROWS: readonly Row[] = [
   ['213', 'Y20', '新北產業園區', 'New Taipei Industrial Park'],
 ];
 
-/** "BL12" → "BL", "R22A" → "R". */
 export function trtcLineOf(code: string): string {
   return code.replace(/\d.*$/u, '');
 }
@@ -153,14 +134,12 @@ export const TRTC_STATIONS: readonly MetroStation[] = ROWS.map(([sid, codes, zh,
   return { network: 'trtc', codes: list, zh, en, lines: list.map(trtcLineOf), ref: sid };
 });
 
-/** The bracketed second name Taipei Metro prints after some stations, by SID (科技大樓「國北教大」). */
 export const TRTC_SUBNAMES: Readonly<Record<string, { zh: string; en: string }>> = Object.fromEntries(
   ROWS.filter((row) => row[4]).map(([sid, , , , subZh = '', subEn = '']) => [sid, { zh: subZh, en: subEn }]),
 );
 
 const BY_CODE = new Map(TRTC_STATIONS.flatMap((station) => station.codes.map((code) => [code, station] as const)));
 
-/** Any of a station's codes finds it ("R10" and "BL12" are both 台北車站). */
 export function trtcStationByCode(code: string): MetroStation | undefined {
   return BY_CODE.get(code.toUpperCase());
 }

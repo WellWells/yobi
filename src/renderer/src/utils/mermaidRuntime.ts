@@ -35,12 +35,8 @@ export function baseConfig(): MermaidConfig {
     securityLevel: 'strict',
     suppressErrorRendering: true,
     htmlLabels: false,
-    // mermaid 12 defaults to the ELK layout and the `neo` look; both are pinned to what the
-    // app has always rendered so an upgrade never silently restyles a user's saved diagrams.
     layout: 'dagre',
     look: 'classic',
-    // mermaid 12's 120px minimum node width leaves an SVG label at the box's left edge;
-    // zero sizes nodes to their labels.
     flowchart: { minNodeWidth: 0 },
     state: { minNodeWidth: 0 },
     theme: 'base',

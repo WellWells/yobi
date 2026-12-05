@@ -58,7 +58,7 @@ export const GeneralSection: React.FC<Props> = ({
           <>
             {t('settings.language.customHint')}{' '}
             <ExternalLink url={LANGUAGE_PACK_GUIDE_URL} label={t('settings.language.guide')} />
-            {/* In the hint, not beside the select: a button there would push the select past the right edge the page's other controls share. */}
+            {}
             <Anchor
               component="button"
               type="button"

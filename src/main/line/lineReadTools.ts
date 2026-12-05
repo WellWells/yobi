@@ -1,13 +1,8 @@
-/**
- * The LINE tools that read this PC's database (other than line_get_history and line_get_unread,
- * in lineReadTool.ts): the same argument checks in the same order, the same reader calls, and the
- * notes line-cli prints on stderr, in its order. The LINE-not-running note comes first, when the
- * database opens.
- */
 import { argOf, boolArg, CHAT_AND_TYPE, chatTypeArg, invalid, limitArg, notesOf, orderArg, pageEnds, stringArg } from './lineArgs';
 import { DEFAULT_CONTACTS_LIMIT } from './lineContacts';
-import { chatFreshness, historyNote, staleFor, staleNote, type Freshness } from './lineFreshness';
-import { limitNote, pageNote, resolvedNote } from './lineNotes';
+import { fieldsArg, selectFields, selects } from './lineFields';
+import { chatFreshness, historyHint, historyNote, staleFor, staleNote, type Freshness, type ServerHint } from './lineFreshness';
+import { limitNote, nextPage, pageNote, resolvedNote } from './lineNotes';
 import { dropSenderIds, shapeAroundMessages, shapeSearchHits } from './lineOutput';
 import type { ToolOutput } from './lineReadTool';
 import type { LineServiceLike } from './lineService';
@@ -22,35 +17,32 @@ type Args = Readonly<Record<string, unknown>>;
 const MORE = 'raise limit (max 5000) or add a query';
 const LINK_NOTE = 'note: type link is the older name of type post (album and note posts); for messages with a URL or link preview use type url';
 
-// The reader with line-cli's first note: LINE stopped means the data ends at its last run.
-async function open(service: LineServiceLike): Promise<{ reader: LineReader; notes: string[] }> {
+async function open(service: LineServiceLike): Promise<{ reader: LineReader; notes: string[]; hint: ServerHint }> {
   const reader = await service.getReader();
-  return { reader, notes: (await service.stoppedNotes?.()) ?? [] };
+  const hint = historyHint('read', { saved: service.nativeLogin === true });
+  return { reader, notes: (await service.stoppedNotes?.()) ?? [], hint };
 }
 
 function freshnessOf(reader: LineReader, chatId: string): Freshness | null {
   return chatFreshness(reader.access().all, chatId);
 }
 
-// The stale note with a read hint: the chat has newer activity than this PC stores.
-function staleNotes(fr: Freshness | null, untilTs: number): string[] {
-  return fr && staleFor(fr, untilTs) ? [staleNote(fr.chatId, fr, 'read')] : [];
-}
-
-function nextPage(order: 'asc' | 'desc'): string {
-  return order === 'asc' ? 'newer: rerun with since <last sent_at>' : 'older: rerun with until <last sent_at>';
+function staleNotes(fr: Freshness | null, untilTs: number, hint: ServerHint): string[] {
+  return fr && staleFor(fr, untilTs) ? [staleNote(fr.chatId, fr, hint)] : [];
 }
 
 async function listChats(service: LineServiceLike, args: Args): Promise<ToolOutput<unknown>> {
+  const fields = fieldsArg('line_list_chats', args.fields);
   const chatType = chatTypeArg(argOf(args, 'chat_type', 'type'));
   const limit = limitArg(args.limit);
   const { reader, notes } = await open(service);
   const chats = reader.listChats({ query: stringArg(args.query), ...(chatType ? { chatType } : {}), limit });
   notes.push(...notesOf(limitNote(chats.length, saneLimit(limit, 50), MORE)));
-  return { value: chats, notes };
+  return { value: selectFields(chats, fields), notes };
 }
 
 async function getContacts(service: LineServiceLike, args: Args): Promise<ToolOutput<unknown>> {
+  const fields = fieldsArg('line_get_contacts', args.fields);
   const limit = limitArg(args.limit);
   const includeMembers = boolArg(args.include_members, 'include_members');
   const { reader, notes } = await open(service);
@@ -61,10 +53,11 @@ async function getContacts(service: LineServiceLike, args: Args): Promise<ToolOu
   } else if (res.moreMembers > 0) {
     notes.push(`note: ${res.moreMembers} open-chat members also match; add include_members: true to list them`);
   }
-  return { value: res.contacts, notes };
+  return { value: selectFields(res.contacts, fields), notes };
 }
 
 async function getMembers(service: LineServiceLike, args: Args): Promise<ToolOutput<unknown>> {
+  const fields = fieldsArg('line_get_members', args.fields);
   const chat = stringArg(argOf(args, 'chat', 'chat_id'));
   if (!chat.trim()) throw invalid('line_get_members requires a chat_id or name');
   const limit = limitArg(args.limit);
@@ -73,7 +66,7 @@ async function getMembers(service: LineServiceLike, args: Args): Promise<ToolOut
   notes.push(...notesOf(resolvedNote(chat, res.chat)));
   if (res.note) notes.push(`note: ${res.note}`);
   if (res.total > res.members.length) notes.push(`note: returned ${res.members.length} of ${res.total} members; raise limit (max 5000)`);
-  return { value: res.members, notes };
+  return { value: selectFields(res.members, fields), notes };
 }
 
 async function getStats(service: LineServiceLike, args: Args): Promise<ToolOutput<unknown>> {
@@ -84,12 +77,12 @@ async function getStats(service: LineServiceLike, args: Args): Promise<ToolOutpu
   const limit = limitArg(args.limit);
   const includeEvents = boolArg(args.include_events, 'include_events');
   const { sinceTs, untilTs } = parseLineRange(stringArg(args.since), stringArg(args.until));
-  const { reader, notes } = await open(service);
+  const { reader, notes, hint } = await open(service);
   const res = reader.stats(chat, { by, sinceTs, untilTs, limit, includeEvents });
   const fr = freshnessOf(reader, res.chat_id);
   notes.push(...notesOf(resolvedNote(chat, { chat_id: res.chat_id, name: res.chat_name, type: res.chat_type })));
-  notes.push(...staleNotes(fr, untilTs));
-  if (res.total === 0) notes.push(...notesOf(historyNote(res.chat_id, fr, [], sinceTs, untilTs, 'read')));
+  notes.push(...staleNotes(fr, untilTs, hint));
+  if (res.total === 0) notes.push(...notesOf(historyNote(res.chat_id, fr, [], sinceTs, untilTs, hint)));
   if (res.group_count > res.groups.length) {
     notes.push(`note: returned ${res.groups.length} of ${res.group_count} groups; raise limit (max 5000) to get them all`);
   }
@@ -97,6 +90,7 @@ async function getStats(service: LineServiceLike, args: Args): Promise<ToolOutpu
 }
 
 async function searchMessages(service: LineServiceLike, args: Args): Promise<ToolOutput<unknown>> {
+  const fields = fieldsArg('line_search_messages', args.fields);
   const text = stringArg(argOf(args, 'text', 'query'));
   const chat = stringArg(argOf(args, 'chat', 'chat_id'));
   const from = stringArg(argOf(args, 'from', 'sender'));
@@ -113,7 +107,7 @@ async function searchMessages(service: LineServiceLike, args: Args): Promise<Too
   const ids = boolArg(args.ids, 'ids');
   const { sinceTs, untilTs } = parseLineRange(since, until);
   const linkNote = type === 'link' ? [LINK_NOTE] : [];
-  const { reader, notes } = await open(service);
+  const { reader, notes, hint } = await open(service);
   const hits = reader.searchMessages({
     query: text,
     ...(chat ? { chat } : {}),
@@ -125,27 +119,27 @@ async function searchMessages(service: LineServiceLike, args: Args): Promise<Too
     limit,
     order,
   });
-  if (chat) notes.push(...staleNotes(freshnessOf(reader, reader.resolveChatId(chat)), untilTs));
+  if (chat) notes.push(...staleNotes(freshnessOf(reader, reader.resolveChatId(chat)), untilTs, hint));
   const [first, last] = pageEnds(hits);
-  notes.push(...notesOf(pageNote(hits.length, saneLimit(limit, 50), first, last, nextPage(order))));
-  return { value: shapeSearchHits(hits, ids), notes: [...linkNote, ...notes] };
+  notes.push(...notesOf(pageNote(hits.length, saneLimit(limit, 50), first, last, nextPage(order), fields !== null)));
+  return { value: selectFields(shapeSearchHits(hits, ids || selects(fields, 'sender_id')), fields), notes: [...linkNote, ...notes] };
 }
 
 async function readAround(service: LineServiceLike, args: Args): Promise<ToolOutput<unknown>> {
+  const fields = fieldsArg('line_read_around', args.fields);
   const around = stringArg(argOf(args, 'message_id', 'id', 'around')).trim();
   const chatArg = stringArg(argOf(args, 'chat', 'chat_id'));
   if (!around) throw invalid('line_read_around requires message_id');
   if (stringArg(args.since) || stringArg(args.until)) throw invalid('line_read_around cannot be combined with since or until');
   const limit = limitArg(args.limit);
   const ids = boolArg(args.ids, 'ids');
-  const { reader, notes } = await open(service);
-  // Without a chat everything below works on the message's own chat.
+  const { reader, notes, hint } = await open(service);
   const chat = chatArg.trim() ? chatArg : reader.messageChat(around);
   const resolved = reader.resolveChatInfo(chat, false);
   const messages = reader.readAround(around, limit, resolved.chat_id);
   const fr = freshnessOf(reader, resolved.chat_id);
-  notes.push(...notesOf(resolvedNote(chat, resolved), historyNote(resolved.chat_id, fr, messages.map((m) => m.id), 0, 0, 'read')));
-  return { value: shapeAroundMessages(messages, ids), notes };
+  notes.push(...notesOf(resolvedNote(chat, resolved), historyNote(resolved.chat_id, fr, messages.map((m) => m.id), 0, 0, hint)));
+  return { value: selectFields(shapeAroundMessages(messages, ids || selects(fields, 'sender_id')), fields), notes };
 }
 
 async function findFile(service: LineServiceLike, args: Args): Promise<ToolOutput<unknown>> {
@@ -187,7 +181,6 @@ const CALLS: Readonly<Record<string, (service: LineServiceLike, args: Args) => P
   line_find_file: findFile,
 };
 
-/** Runs one of these tools; null when `name` is not one of them. */
 export function callLineReadTool(service: LineServiceLike, name: string, args: Args): Promise<ToolOutput<unknown>> | null {
   const call = Object.hasOwn(CALLS, name) ? CALLS[name] : undefined;
   return call ? call(service, args) : null;

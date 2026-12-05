@@ -37,17 +37,12 @@ export const TAG_SETS = {
   memory: ['settings.memory', 'settings.search.alias.memory'],
   accounts: ['settings.accounts', 'settings.modelSources', 'settings.search.alias.accounts'],
   byok: ['settings.byok', 'settings.search.alias.byok'],
-  // Calendars are entered on the Calendar connector's card, so their words find this card.
   mcp: ['settings.mcp', 'settings.calendars', 'settings.search.alias.mcp', 'settings.search.alias.calendars'],
   skills: ['settings.skills', 'settings.search.alias.skills'],
   trustedCommands: ['settings.trustedCommands', 'settings.search.alias.trustedCommands'],
   trustedConnectors: ['settings.trustedConnectors', 'settings.search.alias.trustedConnectors'],
   agentRules: ['settings.agentRules', 'settings.search.alias.agentRules'],
   knowledge: ['settings.knowledge', 'settings.search.alias.knowledge'],
-  // The shared commands card, and each platform card on its own: one platform's name must not
-  // pull in the other platform's card. The per-account permission editor renders inside each
-  // platform's paired list, so both carry its strings; the admin grant is on the platforms with
-  // admins (Telegram, LINE, LINE PC) only.
   bots: ['settings.bot.commands', 'settings.bot.builtin', 'settings.bot.perm.who.command', 'settings.search.alias.bots'],
   telegram: ['settings.telegram', ...BOT_ACCOUNT_KEYS, 'settings.bot.perm.grant.admin', 'settings.search.alias.telegram'],
   line: ['settings.line', ...BOT_ACCOUNT_KEYS, 'settings.bot.perm.grant.admin', 'settings.search.alias.line'],
@@ -59,8 +54,6 @@ export const TAG_SETS = {
   danger: ['settings.danger', 'settings.reset', 'settings.group.danger', 'settings.search.alias.danger'],
 } as const;
 
-// Key order is the nav order (what a first-time user needs first) and the stacking order of
-// search results; SettingsView renders its category blocks in the same order.
 export const CATEGORY_TAG_MAP: Record<Category, (keyof typeof TAG_SETS)[]> = {
   accounts: ['modelDefaults', 'accounts', 'byok'],
   ai: ['prompt', 'youtube', 'mapsPrompt', 'timeout'],
@@ -81,7 +74,6 @@ export const CATEGORY_TAG_MAP: Record<Category, (keyof typeof TAG_SETS)[]> = {
 
 export const CATEGORY_IDS = Object.keys(CATEGORY_TAG_MAP) as Category[];
 
-/** The page Settings opens on until the user picks another (the view stays mounted after that). */
 export const DEFAULT_SETTINGS_CATEGORY: Category = 'accounts';
 
 export function ownsKey(prefixes: readonly string[], key: string): boolean {
@@ -90,12 +82,6 @@ export function ownsKey(prefixes: readonly string[], key: string): boolean {
 
 type Dict = Record<string, string>;
 
-/**
- * Strings a search never reads. The downloader's description names LINE STORE and Telegram, and
- * every platform's card carries it (the per-account editor): read, a search for one platform would
- * unfold them all. It shows only in the add-permission menu and the chip's tooltip, not on the
- * page; the grant's label stays searchable.
- */
 const UNSEARCHED_KEYS: ReadonlySet<string> = new Set(['settings.bot.perm.grant.download.desc']);
 
 export function buildHaystacks(dicts: Dict[], groupLabel: (category: Category) => string): Map<readonly string[], string> {

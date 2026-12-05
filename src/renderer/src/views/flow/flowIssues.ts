@@ -7,15 +7,10 @@ type T = (key: string) => string;
 const OPENER_OF = { end_if: 'if', end_loop: 'loop' } as const;
 const CLOSER_OF = { if: 'end_if', loop: 'end_loop' } as const;
 
-/** A step type by the name the add-step menu gives it. */
 function skillName(type: string, t: T): string {
   return t(`flow.skill.${type}`);
 }
 
-/**
- * One sentence about a structure issue, said on the step it belongs to (so it names no step
- * number of its own; the outline and the card already show it).
- */
 export function describeStructureIssue(issue: StructureIssue, t: T): string {
   switch (issue.kind) {
     case 'crossed':
@@ -37,7 +32,6 @@ export function describeStructureIssue(issue: StructureIssue, t: T): string {
   }
 }
 
-/** One sentence about a reference that will not resolve, with the `{{…}}` as written. */
 export function describeReferenceIssue(issue: ReferenceIssue, t: T): string {
   const vars = { token: `{{${issue.ref}}}`, step: issue.source === undefined ? '' : String(issue.source + 1) };
   switch (issue.reason) {

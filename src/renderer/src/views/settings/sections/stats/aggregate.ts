@@ -18,7 +18,6 @@ export type StatsScope = (typeof SCOPES)[number];
 
 export const OUTCOME_KEYS = ['success', 'failure', 'timeout'] as const;
 
-/** Display order of the per-domain breakdowns, matching the scope filter. */
 export const DOMAINS: readonly MetricDomain[] = ['chat', 'agent', 'flow'];
 
 function zero(): MetricCounts {
@@ -62,7 +61,6 @@ export interface DomainSplit {
 
 export interface StatsAggregate {
   labels: string[];
-  /** Day-by-day counts for the stacked chart, in `OUTCOME_KEYS` order. */
   runsByDay: Record<MetricOutcome, number[]>;
   tokensByDay: { input: number[]; output: number[] };
   runs: MetricCounts;
@@ -72,16 +70,10 @@ export interface StatsAggregate {
   tokens: { input: number; output: number };
   split: Record<MetricDomain, DomainSplit>;
   keys: Record<string, KeyMetrics>;
-  /** Downloader uses by link-site id; not split by scope, every one runs as a flow step. */
   downloads: Record<string, DownloadCounts>;
   downloadTotals: DownloadCounts;
 }
 
-/**
- * `all` reads the day's own token total rather than summing the domains: it also covers
- * calls made outside a run and days written before domain attribution existed, which would
- * otherwise read as zero.
- */
 export function aggregateStats(
   snapshot: MetricsSnapshot | null,
   rangeDays: number,
@@ -148,10 +140,6 @@ export function aggregateStats(
   return result;
 }
 
-/**
- * Whether anything is recorded at all, whatever the selected range: the daily entries expire
- * after 30 days, but the lifetime totals stay until the user clears them.
- */
 export function hasStoredStats(snapshot: MetricsSnapshot | null, flowSnapshot: FlowMetricsSnapshot | null): boolean {
   if (flowSnapshot && (flowSnapshot.since || Object.keys(flowSnapshot.flows).length > 0)) return true;
   if (!snapshot) return false;
@@ -175,7 +163,6 @@ export function formatShare(value: number, total: number): string {
   return `${rounded}%`;
 }
 
-/** Requests per run — the number that separates "I asked once" from "the agent looped 20 times". */
 export function perRun(requests: number, runs: number): string {
   if (runs <= 0) return '—';
   return (Math.round((requests / runs) * 10) / 10).toFixed(1);

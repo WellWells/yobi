@@ -24,7 +24,6 @@ export interface ModelOption {
   url: string;
   icon: ModelIcon;
   shortLabel?: string;
-  /** A BYOK key (or a group with one) whose preset reads pictures (`byokTypeTakesImages`). */
   imageInput?: true;
 }
 
@@ -70,7 +69,6 @@ export function makeByokModelOption(instance: ByokInstanceSnapshot): ModelOption
   };
 }
 
-/** `instances` decide whether the group takes pictures: it does when any of its keys does. */
 export function makeByokGroupModelOption(group: ByokGroupSnapshot, instances: readonly ByokInstanceSnapshot[]): ModelOption {
   const takesImages = group.memberIds.some((memberId) => {
     const member = instances.find((instance) => instance.id === memberId);

@@ -20,7 +20,6 @@ export interface McpServerHandle {
   handle: string;
   serverId: string;
   serverName: string;
-  /** This server reads the user's own world, so the catalog marks it and the prompt prefers it. */
   userData: boolean;
   tools: McpTool[];
 }
@@ -59,12 +58,6 @@ function foldHandle(value: string): string {
   return value.trim().normalize('NFKC').toLowerCase();
 }
 
-/**
- * The server a model-written handle names. Exact first; otherwise a case- and width-folded match,
- * but only when exactly one handle folds to it. Models write `"X"` for the handle `"x"`, and a
- * rejection for that alone costs a whole repair round trip on a web provider. Callers record the
- * returned server's own `handle`, so the repeat guard, the evidence and the trace see one spelling.
- */
 export function findMcpServer(index: McpRuntimeIndex, written: string): McpServerHandle | undefined {
   const exact = index.byHandle.get(written);
   if (exact) return exact;
@@ -74,7 +67,6 @@ export function findMcpServer(index: McpRuntimeIndex, written: string): McpServe
   return matches.length === 1 ? matches[0] : undefined;
 }
 
-/** Some of an index's servers, with the handles that index gave them. */
 export function subIndex(index: McpRuntimeIndex, keep: (serverId: string) => boolean): McpRuntimeIndex {
   const handles = index.handles.filter((server) => keep(server.serverId));
   return { handles, byHandle: new Map(handles.map((h) => [h.handle, h])) };
@@ -99,7 +91,6 @@ export function isWriteAutoApproved(
   return servers.some((s) => s.id === serverId && s.autoApproveWrites === true);
 }
 
-/** What the catalog prints next to a tool: the connector's own contract when Yobi has one. */
 function toolLabel(tool: McpTool, serverId: string): string {
   return riskLabel(resolveToolContract(serverId, tool).risk({}));
 }
@@ -109,11 +100,6 @@ const SAFETY_MARGIN = 1_200;
 const MCP_MIN_BUDGET = 1_000;
 const BYOK_CATALOG_BUDGET = 40_000;
 
-/**
- * Observation slots the budgets reserve: fewer than the window `renderScratch` prints. On a browser
- * provider only turn 1 (empty scratchpad) and a thread-loss rebuild send the full prompt; every other
- * turn is a delta with one observation, and `scratchFitFor`/`historyThatFits` already trim the rebuild.
- */
 export const MCP_SCRATCH_RESERVE_SLOTS = 1;
 
 export function mcpScratchReserveChars(scratchSlots: number, observationLimit: number): number {
@@ -161,18 +147,9 @@ function renderToolLine(tool: McpTool, serverId: string): string {
   return `- ${tool.name} (${rw}): ${desc} args: ${argSummary(tool.inputSchema)}`;
 }
 
-/**
- * Description widths for tier-1 lines, widest first: descriptions are squeezed before any tool is
- * dropped. The last is a floor; below ~30 characters a description no longer tells tools apart.
- */
 const BRIEF_DESC_LIMITS = [72, 48, 32] as const;
 const BRIEF_ARGS_SHOWN = 4;
 
-/**
- * Tier-1 line: name, read/write, a clipped description and the required arguments only, about half
- * the cost of a full line. `OPTS_MARKER` is shared with the built-in catalog so the model learns one
- * grammar.
- */
 function renderBriefToolLine(tool: McpTool, serverId: string, descLimit: number): string {
   const rw = toolLabel(tool, serverId);
   const schema = tool.inputSchema;
@@ -189,7 +166,6 @@ export interface McpCatalogFill {
   text: string;
   includedCount: number;
   omitted: number;
-  /** True when the tools were listed as tier-1 briefs, so the prompt has to explain `tool_help`. */
   brief: boolean;
 }
 
@@ -203,26 +179,12 @@ interface CatalogBlock {
   next: number;
 }
 
-/**
- * One tail per truncated server, naming the handle and the call that expands it. Per server
- * because `fillCatalog` hands out equal shares, so one global count cannot say which server was cut.
- */
 function tailLine(handle: string, hidden: number): string {
   return `  …and ${hidden} more tool(s) on [${handle}] — call "${AGENT_HELP_TOOL}" with that handle for the full list.`;
 }
 
-/**
- * Upper bound on one `tailLine` (fits a 60-character handle). Tails come out of `SAFETY_MARGIN`,
- * not the catalog budget: at most one per server, so four connectors overspend by at most 640 of
- * 1,200. Charging them up front would leave small budgets with no room for any tool.
- */
 export const TAIL_LINE_MAX = 160;
 
-/**
- * Equal shares first, leftovers second. Registry order is `config.json` add-order, not the order the
- * user named connectors, so a greedy fill would let the oldest connector take the whole budget, and
- * silently: a run that named no connector never throws `AgentScopeError('no-room')`.
- */
 function fillCatalog(
   index: McpRuntimeIndex,
   budgetChars: number,
@@ -242,8 +204,6 @@ function fillCatalog(
   const take = (block: CatalogBlock, limit: number): void => {
     while (block.next < block.tools.length) {
       const line = render(block.tools[block.next], block.serverId);
-      // A header is only charged once its server actually contributes a tool, so a server that
-      // cannot fit even one line costs nothing instead of spending the budget on its own name.
       const cost = line.length + 1 + (block.lines.length === 0 ? block.header.length + 1 : 0);
       if (block.used + cost > limit) return;
       if (block.lines.length === 0) block.lines.push(block.header);
@@ -258,7 +218,6 @@ function fillCatalog(
   for (const block of blocks) take(block, share);
   for (const block of blocks) take(block, block.used + (budgetChars - spent()));
 
-  // Each tail follows its server's block; a server with no line fitted gets the tail alone, no header.
   const lines = blocks.flatMap((block) => {
     const hidden = block.tools.length - block.next;
     if (hidden === 0) return block.lines;
@@ -273,26 +232,14 @@ function spentTools(blocks: readonly CatalogBlock[]): number {
   return blocks.reduce((sum, block) => sum + block.next, 0);
 }
 
-/** How many tool names a summary line carries as the scent of what its server is for. */
 const SUMMARY_SAMPLE = 4;
 
-/**
- * Spread across the list rather than taken off the front. A 40-tool mail server lists its folder
- * and account tools first, so a sample of the first four describes a file browser and says
- * nothing about the calendar, the contacts or the filters sitting behind the same handle.
- */
 function sampleToolNames(tools: readonly McpTool[], count: number): string[] {
   if (tools.length <= count) return tools.map((tool) => tool.name);
   const step = (tools.length - 1) / (count - 1);
   return Array.from({ length: count }, (_unused, index) => tools[Math.round(index * step)].name);
 }
 
-/**
- * The third catalog tier: one line per server, because tiers 1 and 2 scale with the tools connected
- * rather than the tools a goal can use. Nothing is hidden: `tool_help` with a bare handle returns the
- * server's tier-1 listing and `resolveMcpTool` matches the runtime index. The "covers:" nouns
- * (`toolNouns`) surface capabilities a four-name sample misses.
- */
 export function buildMcpSummary(index: McpRuntimeIndex): string {
   return index.handles.map((server) => {
     const marker = server.userData ? ` ${USER_DATA_MARKER}` : '';
@@ -303,10 +250,6 @@ export function buildMcpSummary(index: McpRuntimeIndex): string {
   }).join('\n');
 }
 
-/**
- * Full lines while they fit, tier-1 briefs when they do not. The fallback is measured, not
- * guessed: it is only taken when it discloses strictly more tools than the full listing did.
- */
 export function buildMcpCatalog(
   index: McpRuntimeIndex,
   budgetChars: number,
@@ -327,10 +270,6 @@ export function buildMcpCatalog(
   return { ...best, brief: bestIsBrief };
 }
 
-/**
- * One server's tools, tier-1, for a `tool_help` call that named a bare handle. Squeezed and tailed
- * like the catalog, because the observation it lands in has its own cap.
- */
 export function describeMcpServer(
   index: McpRuntimeIndex,
   handle: string,
@@ -349,10 +288,6 @@ export function describeMcpServer(
   return last;
 }
 
-/**
- * `tool_help` for a connector tool. Returns null — not an error — when the name is not one, so
- * the caller can fall through to the built-in catalog lookup with the same single tool call.
- */
 export function describeMcpTool(
   index: McpRuntimeIndex,
   wanted: string,
@@ -366,9 +301,6 @@ export function describeMcpTool(
     const tool = server?.tools.find((t) => t.name === raw.slice(colon + 1));
     if (server && tool) return `${renderToolLine(tool, server.serverId)}${schemaHint(tool)}`;
   }
-  // A bare handle lists the server. Checked before the bare tool-name search, because a name that
-  // is BOTH a handle and a tool almost certainly means the server the catalog just advertised —
-  // and that tool is still reachable the explicit way, as `handle:tool`.
   if (serverListBudget > 0 && findMcpServer(index, raw)) {
     return describeMcpServer(index, raw, serverListBudget);
   }
@@ -401,10 +333,6 @@ function enumSpec(values: readonly unknown[]): string {
   return `one of: ${shown.join('|')}`;
 }
 
-/**
- * The one value a nested key may take, if it has exactly one, so a discriminator shows as
- * `type="page_id"` instead of a bare `type`.
- */
 function fixedValue(raw: unknown): string | null {
   const schema = asSchema(raw);
   if (!schema) return null;
@@ -426,11 +354,6 @@ function objectSpec(schema: JsonSchema): string {
   return `object{${shown.join(', ')}}`;
 }
 
-/**
- * One argument's shape in a single phrase. Enum values and the keys of a nested object are the
- * parts that decide whether a call is accepted at all, so they are spelled out; everything below
- * `MAX_SPEC_DEPTH` collapses to a bare type rather than nesting without end.
- */
 function typeSpec(raw: unknown, depth = 0): string {
   const schema = asSchema(raw);
   if (!schema) return 'any';
@@ -460,7 +383,6 @@ function schemaEntries(schema: JsonSchema): SchemaEntry[] {
   const required = (Array.isArray(schema.required) ? schema.required.map(String) : [])
     .filter((key) => Object.hasOwn(props, key));
   const requiredSet = new Set(required);
-  // Required first, so a budget squeeze can only ever cost an argument the call could omit.
   const ordered = [...required, ...Object.keys(props).filter((key) => !requiredSet.has(key))];
   return ordered.map((key) => {
     const prop = asSchema(props[key]);
@@ -475,11 +397,6 @@ function withDesc(entry: SchemaEntry, limit: number): string {
   return `${entry.head}: ${desc}`;
 }
 
-/**
- * Heads are the floor and whatever is left buys descriptions, in required-first order. A uniform
- * tier is tried first so the listing reads consistently; only when no tier fits does it fall back
- * to explaining as many arguments as the budget allows.
- */
 function fitDescriptions(entries: readonly SchemaEntry[], budget: number): string {
   for (const limit of SCHEMA_DESC_LIMITS) {
     const text = entries.map((entry) => withDesc(entry, limit)).join('\n');
@@ -498,7 +415,6 @@ function fitDescriptions(entries: readonly SchemaEntry[], budget: number): strin
   return lines.join('\n');
 }
 
-/** Bare heads still overflow: keep the ones that fit and say plainly how many did not. */
 function dropOverflow(entries: readonly SchemaEntry[], budget: number): string {
   const footerCost = `\n(+${entries.length} more argument(s) omitted.)`.length;
   const kept: string[] = [];
@@ -512,11 +428,6 @@ function dropOverflow(entries: readonly SchemaEntry[], budget: number): string {
   return omitted === 0 ? kept.join('\n') : `${kept.join('\n')}\n(+${omitted} more argument(s) omitted.)`;
 }
 
-/**
- * A readable digest of a tool's input schema, required arguments first, inside a fixed budget.
- * Enum values and nested shapes decide whether a call is accepted, so they are never traded away;
- * only descriptions are squeezed, and anything still over budget is reported as omitted.
- */
 export function schemaHint(tool: McpTool): string {
   const schema = asSchema(tool.inputSchema);
   if (!schema) return '';
@@ -531,11 +442,6 @@ export function schemaHint(tool: McpTool): string {
 
 const ARGUMENT_ERROR = /\b(invalid|validation|unrecognized|malformed)|\b(required|expected|missing|unknown)\b.{0,40}\b(argument|arguments|param|parameter|parameters|field|property|input|option|value)\b/i;
 
-/**
- * Does the failure look like the arguments were wrong, rather than the call itself failing? Only
- * then is the schema worth its share of the observation budget — a rate limit or an outage gains
- * nothing from it and would crowd out the message the model actually has to read.
- */
 export function isArgumentError(text: string): boolean {
   return ARGUMENT_ERROR.test(text);
 }
@@ -543,7 +449,6 @@ export function isArgumentError(text: string): boolean {
 export function validateMcpArguments(tool: McpTool, args: Record<string, unknown>): { ok: boolean; error?: string } {
   const raw = tool.inputSchema?.required;
   const required = Array.isArray(raw) ? raw : [];
-  // An empty string is a value, not an absence (a search `query: ""` can mean "match everything").
   const missing = required.filter((key) => {
     const value = (args ?? {})[key];
     return value === undefined || value === null;
@@ -554,7 +459,6 @@ export function validateMcpArguments(tool: McpTool, args: Record<string, unknown
   return { ok: true };
 }
 
-/** Does `outer` hold every word of `inner`, in a row (from_station holds from; tomorrow does not hold to)? */
 function holdsWords(outer: readonly string[], inner: readonly string[]): boolean {
   if (inner.length === 0) return false;
   for (let i = 0; i + inner.length <= outer.length; i++) {
@@ -571,7 +475,6 @@ function nameKey(name: string): string {
   return nameTokens(name).join('_');
 }
 
-/** Each absent argument filled from the one other name its schema declares for it, if exactly one was sent. */
 function declaredNames(props: JsonSchema, args: Record<string, unknown>): Record<string, unknown> {
   let out: Record<string, unknown> | null = null;
   for (const [prop, spec] of Object.entries(props)) {
@@ -587,14 +490,6 @@ function declaredNames(props: JsonSchema, args: Record<string, unknown>): Record
   return out ?? args;
 }
 
-/**
- * The arguments with other names put right: first the names the schema declares (`ALSO_NAMED`, any
- * argument), then an unknown name that holds a missing required argument as a whole word
- * (`from_station` → `from`, `toStation` → `to`), when the pairing is one-to-one both ways. The guess
- * only touches a call the schema would refuse anyway, so a server that takes extra arguments of its
- * own keeps them; an optional argument is never filled from a guess. The same object comes back
- * when nothing changed.
- */
 export function canonicalArgumentNames(tool: McpTool, sent: Record<string, unknown>): Record<string, unknown> {
   if (!sent) return sent;
   const props = asSchema(tool.inputSchema?.properties) ?? {};
@@ -620,20 +515,12 @@ function enumKey(value: string): string {
   return value.normalize('NFKC').toLowerCase();
 }
 
-/** The option an `ENUM_ALIASES` word stands for, when the server declared one and it is a real option. */
 function enumAlias(spec: JsonSchema | null, value: string, allowed: readonly unknown[]): string | null {
   const aliases = asSchema(spec?.[ENUM_ALIASES]);
   const hit = aliases ? lookupAlias(aliases, value) : null;
   return hit !== null && allowed.includes(hit) ? hit : null;
 }
 
-/**
- * The arguments with each string that matches exactly one enum option apart from case or width
- * replaced by that option (same rule as `findMcpServer` for handles), or else by the option its
- * schema lists it as an alias of (`ENUM_ALIASES`). Models write "Kaohsiung" for `kaohsiung`, and the
- * refusal alone does not get them there: the repeat guard ignores case, so the corrected call looks
- * like the refused one. The same object comes back when nothing changed.
- */
 export function canonicalEnumArguments(tool: McpTool, args: Record<string, unknown>): Record<string, unknown> {
   const props = asSchema(tool.inputSchema?.properties);
   if (!props || !args) return args;
@@ -652,12 +539,6 @@ export function canonicalEnumArguments(tool: McpTool, args: Record<string, unkno
   return out ?? args;
 }
 
-/**
- * The arguments with "true" and "false" given to a boolean turned into booleans. Models write them
- * as strings (`dry_run: "true"`), and a tool that checks `=== true`
- * then reads a preview as the real call, in the gate and on the server alike. The same object comes
- * back when nothing changed.
- */
 export function canonicalBooleanArguments(tool: McpTool, args: Record<string, unknown>): Record<string, unknown> {
   const props = asSchema(tool.inputSchema?.properties);
   if (!props || !args) return args;
@@ -672,20 +553,10 @@ export function canonicalBooleanArguments(tool: McpTool, args: Record<string, un
   return out ?? args;
 }
 
-/**
- * The arguments a connector call runs with: names, enum spellings and "true"/"false" put right, in
- * that order. The one chain both the gate (`executeMcpProposal`) and the batch rules read a change
- * by — judged from the raw arguments, a `skipReview: "true"` would look like a change that never
- * asks and could slip in ahead of another confirmable call.
- */
 export function canonicalArguments(tool: McpTool, args: Record<string, unknown>): Record<string, unknown> {
   return canonicalBooleanArguments(tool, canonicalEnumArguments(tool, canonicalArgumentNames(tool, args)));
 }
 
-/**
- * A value outside an argument's enum, caught before the action gate so the model gets the real
- * values from the schema instead of a gate verdict on a call the server would refuse anyway.
- */
 function enumMismatch(tool: McpTool, args: Record<string, unknown>): string | null {
   const props = asSchema(tool.inputSchema?.properties);
   if (!props) return null;
@@ -712,26 +583,14 @@ export interface McpAction {
   arguments: Record<string, unknown>;
   plan?: string[];
   planDone?: number[];
-  /** Same field as on `AgentAction`: the validator is chosen per RESPONSE, so both shapes read it. */
   stepsNeeded?: number;
   intent?: GoalIntent;
-  /** Same field as on `AgentAction`: the title of this step (`readDoing`). */
   doing?: string;
-  /**
-   * The model's one-sentence description of a change, in the user's language, for the confirmation
-   * the user approves from. The model's words, not a check: the confirmation also shows what the
-   * program read off the call itself.
-   */
   confirm?: string;
 }
 
-/** Long enough for "move KAN-10 from In progress to Done"; a paragraph is not a confirmation. */
 export const MCP_CONFIRM_MAX = 300;
 
-/**
- * The sentence as one plain line: unseen characters (direction overrides, zero-width) taken out, so
- * it reads as it is, and no leading `>`, so it cannot pass for the start of the folded details.
- */
 function readConfirm(obj: Record<string, unknown>): { confirm?: string } {
   if (typeof obj.confirm !== 'string') return {};
   const line = withoutUnseen(obj.confirm).replace(/\s+/g, ' ').trim().replace(/^(?:>\s*)+/, '');
@@ -739,13 +598,8 @@ function readConfirm(obj: Record<string, unknown>): { confirm?: string } {
   return { confirm: line.length > MCP_CONFIRM_MAX ? `${line.slice(0, MCP_CONFIRM_MAX - 1)}…` : line };
 }
 
-/** Room the real tool names get in a rejection; a long server ends on a pointer to `tool_help`. */
 const TOOL_NAMES_IN_ERROR_MAX = 1_200;
 
-/**
- * The names a guessed tool should have been. Without them a model that saw only a server summary
- * guesses again — "getResources", "resources", "guide" — and spends every repair on the same miss.
- */
 function realToolNames(handle: McpRuntimeIndex['handles'][number]): string {
   const shown: string[] = [];
   let length = 0;
@@ -759,12 +613,6 @@ function realToolNames(handle: McpRuntimeIndex['handles'][number]): string {
   return ` Its tools: ${shown.join(', ')}${more}.`;
 }
 
-/**
- * A built-in "tool" that is really a connector, or one of a connector's tools: the rejection names
- * the call shape that reaches it. Without this the model reads a list of built-in tools only and
- * gives up on the connector — it writes "taiwan-rail" as the tool, is refused, and takes
- * train times from a third-party page instead. Only names already in this run's prompt are matched.
- */
 export function connectorNamedAsTool(index: McpRuntimeIndex | null, tool: unknown): string | undefined {
   if (!index || typeof tool !== 'string') return undefined;
   const written = tool.trim().replace(/^mcp:/i, '');

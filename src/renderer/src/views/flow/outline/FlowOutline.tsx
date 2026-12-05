@@ -1,8 +1,7 @@
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { ActionIcon, Box, Group, Stack, Text, UnstyledButton } from '@mantine/core';
-import { Search, TriangleExclamationPoint, X } from 'lucide-react';
+import { Box, Group, Stack, Text, UnstyledButton } from '@mantine/core';
+import { TriangleExclamationPoint } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
-import { AppTextInput } from '../../../components/AppTextInput';
 import { GroupHeader } from '../../../components/GroupHeader';
 
 import type { ProgressState } from '../../../components/ProgressMark';
@@ -14,21 +13,24 @@ import { isComposingKey } from '../../../utils/imeKeys';
 import { scrollBehavior } from '../../../utils/motion';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
 import type { FlowDefinition, SkillInstance } from '../../../../../shared/types';
-import { ATOMIC_STEPS } from '../StepCard';
+import { SECTION_LABEL_KEY } from '../FlowHitLine';
+import { findInFlow, flowPlaces, type FindSection, type FindStop } from '../flowFind';
 import { useNamedModels } from '../useNamedModels';
-import { locateStep } from './locateStep';
+import { FLOW_SECTION_IDS, locateStep } from './locateStep';
+import { findCursor, landOnStop, showStep, useFindMove } from './findMove';
+import { FindBox } from './FindBox';
 import { guardTexts } from './guardText';
-import { guardBlocks, hiddenByFold, hiddenByGuards, matchRow, outlineRows, searchRows, selectionAfterDelete, usedBy, type OutlineRow as Row, type RowMatch } from './outlineModel';
+import { guardBlocks, hiddenByFold, hiddenByGuards, outlineRows, searchRows, selectionAfterDelete, usedBy, type OutlineRow as Row, type RowMatch } from './outlineModel';
 import { OutlineRow } from './OutlineRow';
+import { MATCH_FIELD_KEY, MatchExcerpt } from './MatchExcerpt';
 import { rowText, summaryContext } from './rowText';
-import { stepDisplayName, stepSearchText } from '../stepSummary';
+import { stepDisplayName } from '../stepSummary';
 import { useI18nStore } from '../../../store/i18nStore';
 import type { StepIssue } from './stepIssues';
 
-/** Where the editor's own sections are, for the outline's 「流程」 entries. */
-export const FLOW_SECTION_IDS = { name: 'flow-section-name', trigger: 'flow-section-trigger', settings: 'flow-section-settings', results: 'flow-section-results' } as const;
+const NO_STOPS: readonly FindStop[] = [];
+const SECTIONS: readonly FindSection[] = ['name', 'trigger', 'settings'];
 
-/** The last element the user worked in inside the editor, where Escape from the outline returns. */
 let lastEditorFocus: HTMLElement | null = null;
 let handledFocusRequest = 0;
 export function noteEditorFocus(el: HTMLElement | null): void {
@@ -41,63 +43,45 @@ function scrollToSection(id: string): void {
 
 export interface FlowOutlineProps {
   flow: FlowDefinition;
+  flowId: string;
   t: (key: string) => string;
   issues: ReadonlyMap<string, StepIssue>;
   runStates: ReadonlyMap<string, ProgressState>;
-  /** "Failed at step 3" and the like, for the results entry at the bottom; null with no run. */
   runSummary: string | null;
   triggerSummary: string;
-  /** In the drawer: a pick closes it. */
   onPicked?: () => void;
 }
 
-const MATCH_FIELD_KEY: Record<RowMatch['field'], string> = {
-  name: 'flow.outline.match.name',
-  type: 'flow.outline.match.type',
-  output: 'flow.outline.match.output',
-  summary: 'flow.outline.match.summary',
-  prompt: 'flow.outline.match.prompt',
-  code: 'flow.outline.match.code',
-  url: 'flow.outline.match.url',
-  message: 'flow.outline.match.message',
-  setting: 'flow.outline.match.settings',
-};
-
-/**
- * The open flow's steps as a list beside the editor: where each step is, what it does, which have
- * problems and how the last run went; a pick scrolls the editor to that card. It never edits the
- * flow except through the row menus (duplicate, delete), which call the same store actions as the
- * cards, so searching, folding and jumping never make the flow unsaved.
- */
-export const FlowOutline: React.FC<FlowOutlineProps> = ({ flow, t, issues, runStates, runSummary, triggerSummary, onPicked }) => {
+export const FlowOutline: React.FC<FlowOutlineProps> = ({ flow, flowId, t, issues, runStates, runSummary, triggerSummary, onPicked }) => {
   const models = useNamedModels();
   const locale = useI18nStore((s) => s.locale);
-  const { selected, folded, openGuardIds, focusSearch, select, toggleFold, unfold, toggleGuard, openGuardsOf } = useFlowOutlineStore(useShallow((s) => ({
+  const { selected, folded, openGuardIds, focusSearch, select, toggleFold, toggleGuard, setSearchQuery } = useFlowOutlineStore(useShallow((s) => ({
     selected: s.selected[flow.id],
     folded: s.folded[flow.id],
     openGuardIds: s.openGuards[flow.id],
     focusSearch: s.focusSearch,
     select: s.select,
     toggleFold: s.toggleFold,
-    unfold: s.unfold,
     toggleGuard: s.toggleGuard,
-    openGuardsOf: s.openGuardsOf,
+    setSearchQuery: s.setSearchQuery,
   })));
-  const [query, setQuery] = useState('');
+  const search = useFlowOutlineStore((s) => (s.search?.flowId === flowId ? s.search : null));
+  const query = search?.query ?? '';
   const deferredQuery = useDeferredValue(query);
+  const at = search?.at ?? null;
   const [focusId, setFocusId] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const fadeClass = useScrollEdgeFade(listRef);
+  const moveFind = useFindMove(flowId, t);
 
-  // A different flow: a fresh search, focus back to the top of the list.
   useEffect(() => {
-    setQuery('');
     setFocusId(null);
-  }, [flow.id]);
+  }, [flowId]);
+
+  const changeQuery = (next: string): void => setSearchQuery(flowId, next);
 
   useEffect(() => {
-    // Once per request: the outline mounting later (opened by its button) does not take the focus.
     if (focusSearch === 0 || focusSearch === handledFocusRequest) return;
     handledFocusRequest = focusSearch;
     searchRef.current?.focus();
@@ -110,8 +94,6 @@ export const FlowOutline: React.FC<FlowOutlineProps> = ({ flow, t, issues, runSt
   const texts = useMemo(() => new Map(rows.map((row) => [row.step.id, rowText(row, ctx)])), [rows, ctx]);
   const foldedSet = useMemo(() => new Set(folded ?? []), [folded]);
 
-  // The checks' issue first; else the step's own (a video step without a video link).
-  // "Read by #5, #9" in the tooltip: what a rename or a delete would break.
   const usedByText = useMemo(() => {
     const list = new Intl.ListFormat(locale, { type: 'conjunction' });
     const texts = new Map<string, string>();
@@ -128,17 +110,26 @@ export const FlowOutline: React.FC<FlowOutlineProps> = ({ flow, t, issues, runSt
     return merged;
   }, [issues, texts]);
 
+  const searching = deferredQuery.trim() !== '';
+  const places = useMemo(() => (searching ? flowPlaces(flow, ctx) : null), [searching, flow, ctx]);
+  const found = useMemo(() => (places ? findInFlow(places, deferredQuery) : null), [places, deferredQuery]);
   const matches = useMemo(() => {
-    const found = new Map<string, RowMatch>();
-    if (!deferredQuery.trim()) return found;
-    for (const row of rows) {
-      const match = matchRow(stepSearchText(row.step, { ...ctx, index: row.index }), deferredQuery);
-      if (match) found.set(row.step.id, match);
+    const byStep = new Map<string, RowMatch>();
+    for (const { place, match } of found?.places ?? []) {
+      if (place.target.stepId) byStep.set(place.target.stepId, match);
     }
-    return found;
-  }, [rows, ctx, deferredQuery]);
+    return byStep;
+  }, [found]);
+  const sectionMatches = useMemo(() => {
+    const bySection = new Map<FindSection, RowMatch>();
+    for (const { place, match } of found?.places ?? []) {
+      if (place.target.section) bySection.set(place.target.section, match);
+    }
+    return bySection;
+  }, [found]);
+  const stops = found?.stops ?? NO_STOPS;
+  const current = findCursor(stops, at, flow.steps).on;
 
-  // Skip-only conditions read as one row, as in the editor; one with a problem inside stays open.
   const guards = useMemo(() => {
     const all = guardBlocks(rows);
     for (const [id, guard] of all) {
@@ -154,7 +145,6 @@ export const FlowOutline: React.FC<FlowOutlineProps> = ({ flow, t, issues, runSt
     else toggleFold(flow.id, id);
   };
 
-  const searching = deferredQuery.trim() !== '';
   const shown = useMemo(() => {
     if (searching) return searchRows(rows, matches);
     const hidden = hiddenByFold(rows, foldedSet);
@@ -170,12 +160,18 @@ export const FlowOutline: React.FC<FlowOutlineProps> = ({ flow, t, issues, runSt
   const pick = useCallback((id: string, focusCard: boolean) => {
     const row = rows.find((r) => r.step.id === id);
     if (!row) return;
-    select(flow.id, id);
-    unfold(flow.id, row.ancestors);
-    openGuardsOf(flow.id, row.ancestors);
-    locateStep(id, { expand: !ATOMIC_STEPS.includes(row.step.type), focus: focusCard });
+    showStep(flow.id, row, { focus: focusCard });
     onPicked?.();
-  }, [rows, select, unfold, openGuardsOf, flow.id, onPicked]);
+  }, [rows, flow.id, onPicked]);
+
+  const goTo = (stop: FindStop, focus: boolean): void => {
+    landOnStop(flow, stop, query.trim(), focus, stops);
+    onPicked?.();
+  };
+
+  const move = (delta: 1 | -1): void => {
+    if (moveFind(delta)) onPicked?.();
+  };
 
   const focusRow = (id: string | undefined): void => {
     if (!id) return;
@@ -183,7 +179,6 @@ export const FlowOutline: React.FC<FlowOutlineProps> = ({ flow, t, issues, runSt
     listRef.current?.querySelector<HTMLElement>(`[data-outline-id="${CSS.escape(id)}"]`)?.focus();
   };
 
-  // Read through a ref: every row gets the same function while the flow is edited (rows are memo).
   const menuState = useRef({ rows, pick, selected, flowId: flow.id, t });
   menuState.current = { rows, pick, selected, flowId: flow.id, t };
   const onMenu = useCallback((action: 'duplicate' | 'delete' | 'owner', id: string) => {
@@ -217,7 +212,8 @@ export const FlowOutline: React.FC<FlowOutlineProps> = ({ flow, t, issues, runSt
       return;
     }
     setFocusId(id);
-    pick(id, false);
+    if (searching) goTo({ target: { stepId: id }, nth: 0 }, true);
+    else pick(id, false);
   };
 
   const onListKeyDown = (event: React.KeyboardEvent): void => {
@@ -241,8 +237,14 @@ export const FlowOutline: React.FC<FlowOutlineProps> = ({ flow, t, issues, runSt
         event.preventDefault();
         if (foldable && isFolded(id)) toggleRow(id);
         break;
-      case 'Enter': event.preventDefault(); pick(id, true); break;
-      case ' ': event.preventDefault(); pick(id, false); break;
+      case 'Enter':
+      case ' ': {
+        event.preventDefault();
+        const focus = event.key === 'Enter';
+        if (searching) goTo({ target: { stepId: id }, nth: 0 }, focus);
+        else pick(id, focus);
+        break;
+      }
       case 'Escape':
         event.preventDefault();
         (lastEditorFocus?.isConnected ? lastEditorFocus : searchRef.current)?.focus();
@@ -261,14 +263,14 @@ export const FlowOutline: React.FC<FlowOutlineProps> = ({ flow, t, issues, runSt
     if (isComposingKey(event.nativeEvent)) return;
     if (event.key === 'Enter') {
       event.preventDefault();
-      if (pickable[0]) pick(pickable[0], true);
+      move(event.shiftKey ? -1 : 1);
     } else if (event.key === 'ArrowDown') {
       event.preventDefault();
       focusRow(pickable[0]);
     } else if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
-      if (query) setQuery('');
+      if (query) changeQuery('');
       else lastEditorFocus?.focus();
     }
   };
@@ -287,33 +289,41 @@ export const FlowOutline: React.FC<FlowOutlineProps> = ({ flow, t, issues, runSt
   return (
     <Stack gap={6} h="100%" miw={0} style={{ overflow: 'hidden' }}>
       <Box px={8} pt={8}>
-        <AppTextInput
-          ref={searchRef}
-          size="xs"
+        <FindBox
+          inputRef={searchRef}
           value={query}
-          onChange={(e) => setQuery(e.currentTarget.value)}
+          onChange={changeQuery}
           onKeyDown={onSearchKeyDown}
-          placeholder={t('flow.outline.search')}
-          aria-label={t('flow.outline.search')}
-          leftSection={<Search size={13} />}
-          rightSection={query ? (
-            <ActionIcon variant="subtle" size="sm" aria-label={t('flow.outline.search.clear')} onClick={() => { setQuery(''); searchRef.current?.focus(); }}>
-              <X size={12} />
-            </ActionIcon>
-          ) : undefined}
+          count={stops.length}
+          current={current}
+          noMatch={searching && stops.length === 0 ? fillTemplate(t('flow.outline.noMatch'), { query: deferredQuery.trim() }) : ''}
+          onPrevious={() => move(-1)}
+          onNext={() => move(1)}
+          onClear={() => { changeQuery(''); searchRef.current?.focus(); }}
+          t={t}
         />
       </Box>
       <Box ref={listRef} className={fadeClass} flex={1} px={4} pb={8} style={{ overflowY: 'auto', minHeight: 0 }}>
-        <GroupHeader variant="plain" label={t('flow.outline.flow')} />
+        {(!searching || sectionMatches.size > 0) && <GroupHeader variant="plain" label={t('flow.outline.flow')} />}
         <Stack gap={0} mb={6}>
-          <FlowEntry label={t('flow.flowName')} value={flow.name || t('flow.flowName.placeholder')} onClick={() => scrollToSection(FLOW_SECTION_IDS.name)} />
-          <FlowEntry label={t('flow.trigger')} value={triggerSummary} onClick={() => scrollToSection(FLOW_SECTION_IDS.trigger)} />
-          <FlowEntry
-            label={t('flow.variables')}
-            value={variableCount ? fillTemplate(t('flow.outline.settingsCount'), { count: String(variableCount) }) : t('flow.outline.settingsNone')}
-            error={missingSetting}
-            onClick={() => scrollToSection(FLOW_SECTION_IDS.settings)}
-          />
+          {SECTIONS.map((section) => {
+            if (searching && !sectionMatches.has(section)) return null;
+            const value = section === 'name' ? flow.name || t('flow.flowName.placeholder')
+              : section === 'trigger' ? triggerSummary
+                : variableCount ? fillTemplate(t('flow.outline.settingsCount'), { count: String(variableCount) }) : t('flow.outline.settingsNone');
+            return (
+              <FlowEntry
+                key={section}
+                label={t(SECTION_LABEL_KEY[section])}
+                value={value}
+                match={sectionMatches.get(section)}
+                matchLabel={sectionMatches.get(section)?.field === 'description' ? t(MATCH_FIELD_KEY.description) : undefined}
+                error={section === 'settings' && missingSetting}
+                t={t}
+                onClick={() => (searching ? goTo({ target: { section }, nth: 0 }, true) : scrollToSection(FLOW_SECTION_IDS[section]))}
+              />
+            );
+          })}
         </Stack>
         <Group justify="space-between" wrap="nowrap" pr={4}>
           <GroupHeader variant="plain" label={fillTemplate(t('flow.outline.steps'), { count: String(flow.steps.length) })} />
@@ -324,7 +334,7 @@ export const FlowOutline: React.FC<FlowOutlineProps> = ({ flow, t, issues, runSt
             </UnstyledButton>
           )}
         </Group>
-        {searching && matches.size === 0 ? (
+        {searching && stops.length === 0 ? (
           <Text fz={12} c="var(--text-muted)" px={10} py={6}>{fillTemplate(t('flow.outline.noMatch'), { query: deferredQuery.trim() })}</Text>
         ) : (
           <Box ref={undefined} role="tree" aria-label={t('flow.outline.steps.label')} onClick={onListClick} onKeyDown={onListKeyDown}>
@@ -352,7 +362,7 @@ export const FlowOutline: React.FC<FlowOutlineProps> = ({ flow, t, issues, runSt
         )}
         {runSummary && (
           <Box mt={6}>
-            <FlowEntry label={t('flow.outline.results')} value={runSummary} onClick={() => scrollToSection(FLOW_SECTION_IDS.results)} />
+            <FlowEntry label={t('flow.outline.results')} value={runSummary} t={t} onClick={() => scrollToSection(FLOW_SECTION_IDS.results)} />
           </Box>
         )}
       </Box>
@@ -360,12 +370,23 @@ export const FlowOutline: React.FC<FlowOutlineProps> = ({ flow, t, issues, runSt
   );
 };
 
-/** One of the flow's own sections (name, trigger, settings, results): a row that scrolls to it. */
-function FlowEntry({ label, value, error, onClick }: { label: string; value: string; error?: boolean; onClick: () => void }) {
+interface FlowEntryProps {
+  label: string;
+  value: string;
+  match?: RowMatch;
+  matchLabel?: string;
+  error?: boolean;
+  t: (key: string) => string;
+  onClick: () => void;
+}
+
+function FlowEntry({ label, value, match, matchLabel, error, t, onClick }: FlowEntryProps) {
   return (
     <UnstyledButton onClick={onClick} px={10} py={3} style={{ borderRadius: 6, display: 'block', minWidth: 0 }}>
       <Text fz={12} c="var(--text-muted)" lineClamp={1}>{label}</Text>
-      <Text fz={13} lineClamp={1} c={error ? 'var(--error-text)' : undefined} style={{ wordBreak: 'break-all' }}>{value}</Text>
+      <Text fz={13} lineClamp={1} c={error ? 'var(--error-text)' : undefined} style={{ wordBreak: 'break-all' }}>
+        {match?.hit ? <MatchExcerpt match={match} label={matchLabel} t={t} fz={13} /> : value}
+      </Text>
     </UnstyledButton>
   );
 }
@@ -388,7 +409,6 @@ interface EntryProps {
   runState?: ProgressState;
   selected: boolean;
   folded: boolean;
-  /** A closed skip-only condition: what it does when it holds, in place of its second line. */
   guardText?: string;
   searching: boolean;
   tabbable: boolean;
@@ -398,7 +418,6 @@ interface EntryProps {
   onMenu: (action: 'duplicate' | 'delete' | 'owner', id: string) => void;
 }
 
-/** Turns a row's model into the primitives the memoised row compares. */
 function OutlineEntry({ row, context, text, match, issue, runState, selected, folded, guardText, searching, tabbable, byId, usedByText, t, onMenu }: EntryProps) {
   const { step } = row;
   const typeName = t(`flow.skill.${step.type}`);
@@ -421,7 +440,6 @@ function OutlineEntry({ row, context, text, match, issue, runState, selected, fo
       color={step.color}
       depth={row.depth}
       primary={text.primary}
-      /* An end says whose it is in its first line and its corner shows where it belongs: one line. */
       secondary={end ? undefined : guardText ?? text.secondary ?? (folded && row.childCount ? fillTemplate(t('flow.outline.foldedCount'), { count: String(row.childCount) }) : undefined)}
       match={match && match.field !== 'name' && match.field !== 'summary' ? match : undefined}
       matchLabel={match ? t(MATCH_FIELD_KEY[match.field]) : undefined}

@@ -4,14 +4,12 @@ import type { SkillDraftRequest, SkillDraftResult, SkillTextFiles, SkillVerifyRe
 import { applyDraftStep, finishDraftProgress, startDraftProgress } from './skillDraftProgressModel';
 import type { DraftOutcome, DraftProgress } from './skillDraftProgressModel';
 
-/** The draft's questions, waiting for the user's answers; the request goes again with them. */
 export interface PendingQuestions {
   questions: string[];
   calls: number;
   request: SkillDraftRequest;
 }
 
-/** A draft over files the user had typed: shown file by file before it goes in. */
 export interface DraftProposal {
   files: SkillTextFiles;
   changed: string[];
@@ -19,7 +17,6 @@ export interface DraftProposal {
 
 function draftError(result: Extract<SkillDraftResult, { ok: false }>, mode: SkillDraftRequest['mode'], t: (key: string) => string): string | null {
   if (result.reason === 'cancelled') return null;
-  // Only a conversation draft is refused for its source; any other refusal reads as "no usable skill".
   if (result.reason === 'invalid' && mode === 'conversation') return t('settings.skills.ai.unreadable');
   return result.error ?? t('settings.skills.ai.invalidOutput');
 }
@@ -33,16 +30,10 @@ let draftCount = 0;
 
 interface Options {
   t: (key: string) => string;
-  /** Whether the editor still holds what it opened with: then a draft goes straight in. */
   isPristine: () => boolean;
-  /** A draft that goes straight in: all of its files, and which of them AI wrote or changed. */
   onFiles: (files: SkillTextFiles, changed: string[]) => void;
 }
 
-/**
- * One draft from request to editor: the first call, the questions round if the model asked any,
- * and the result (files, the local checks, the calls it spent). Nothing is saved here.
- */
 export function useSkillDraft({ t, isPristine, onFiles }: Options) {
   const [drafting, setDrafting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -51,9 +42,7 @@ export function useSkillDraft({ t, isPristine, onFiles }: Options) {
   const [report, setReport] = useState<SkillVerifyReport | null>(null);
   const [calls, setCalls] = useState<number | null>(null);
   const [progress, setProgress] = useState<DraftProgress | null>(null);
-  // A reply that lands after the dialog closed or reopened is dropped.
   const generation = useRef(0);
-  // The draft whose steps are shown: steps of an older one are dropped.
   const draftId = useRef('');
 
   useEffect(() => skillsApi.onDraftProgress((payload) => {
@@ -96,7 +85,6 @@ export function useSkillDraft({ t, isPristine, onFiles }: Options) {
     }
   }, [t, isPristine, onFiles]);
 
-  /** The second call: the questions with the answers, or "write it with your assumptions". */
   const answer = useCallback((answers: string[], useAssumptions: boolean): void => {
     if (!questions) return;
     const { questions: asked, calls: spent, request } = questions;

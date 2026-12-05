@@ -4,10 +4,6 @@ import type { ConversationMoveOutcome, ConversationMoveResult } from '../../shar
 import { MOVE_MAX_FILES, moveConversations } from '../conversationMove';
 import { isAllowedFilePath } from './context';
 
-/**
- * `folder`: '' for the outputs folder, or the name (or full path) of a folder directly in it.
- * Only paths inside outputs reach the move; any other is reported `invalid` and left alone.
- */
 export async function handleConversationMove(paths: unknown, folder: unknown): Promise<ConversationMoveResult> {
   if (!Array.isArray(paths) || typeof folder !== 'string') return { outcomes: [], error: 'invalidTarget' };
   const rejected = new Map<number, ConversationMoveOutcome>();
@@ -24,7 +20,6 @@ export async function handleConversationMove(paths: unknown, folder: unknown): P
   }
   const result = await moveConversations(allowed, folder);
   if (result.error) return result;
-  // Back in the order asked for, the refused ones in their places.
   const moved = [...result.outcomes];
   const outcomes = order.map((entry) => (typeof entry === 'number' ? rejected.get(entry)! : moved.shift()!));
   return { outcomes };

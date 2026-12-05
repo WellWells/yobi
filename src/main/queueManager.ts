@@ -5,7 +5,6 @@ import { stopTask } from './chat/taskStop';
 
 type QueueListener = (state: QueueState) => void;
 
-/** Stops that found no task yet; only the newest few can still be on their way. */
 const STOPPED_BEFORE_QUEUED_CAP = 32;
 
 export class TaskHardTimeoutError extends Error {
@@ -15,10 +14,6 @@ export class TaskHardTimeoutError extends Error {
   }
 }
 
-/**
- * The user stopped waiting for the running task. It rejects so the renderer gets exactly one
- * outcome; provider automation itself is not cancelled.
- */
 export class TaskSkippedError extends Error {
   constructor(taskId: string) {
     super(`Task ${taskId} was skipped by the user`);
@@ -54,15 +49,12 @@ export class QueueManager {
   }
 
   enqueue(task: Task): void {
-    // Stopped before it got here (a pasted link was still being read): it never runs.
     if (task.sendId && this.stoppedBeforeQueued.delete(task.sendId)) {
       stopTask(task);
       this.discardListener?.(task);
       return;
     }
-    // The conversation is busy from queued until its answer is written, which can be after the
-    // queue has given up on the task (hard timeout, skip): it is released by the worker itself.
-    if (task.conversationPath) this.busyReleases.set(task, markConversationBusy(task.conversationPath, 'sending'));
+    if (task.conversationPath) this.busyReleases.set(task, markConversationBusy(task.conversationPath, 'sending', task.sendId));
     this.queue.push(task);
     this.notify();
     this.drain();
@@ -83,11 +75,6 @@ export class QueueManager {
     return true;
   }
 
-  /**
-   * The composer's Stop for one chat send. A queued send leaves the queue; the running one is
-   * stopped (its worker sees the signal and drops the answer) and the queue stops waiting for it
-   * at once. False when no task carries that send id any more.
-   */
   stopSend(sendId: string): boolean {
     if (!sendId) return false;
     const queued = this.queue.find((task) => task.sendId === sendId);
@@ -97,7 +84,6 @@ export class QueueManager {
     }
     const active = this.activeTask;
     if (active?.sendId !== sendId) {
-      // Not here yet, or already over: remembered so a late arrival is dropped (send ids are unique).
       this.stoppedBeforeQueued.add(sendId);
       if (this.stoppedBeforeQueued.size > STOPPED_BEFORE_QUEUED_CAP) {
         const oldest = this.stoppedBeforeQueued.values().next().value;
@@ -110,6 +96,10 @@ export class QueueManager {
     return true;
   }
 
+  stoppedBeforeQueue(sendId: string): boolean {
+    return this.stoppedBeforeQueued.has(sendId);
+  }
+
   forceSkipActive(): boolean {
     if (!this.running || !this.skipCurrentTask) return false;
     this.skipCurrentTask();
@@ -118,6 +108,10 @@ export class QueueManager {
 
   get size(): number {
     return this.queue.length;
+  }
+
+  inFlight(): Task[] {
+    return this.activeTask ? [this.activeTask, ...this.queue] : [...this.queue];
   }
 
   get isRunning(): boolean {
@@ -182,7 +176,6 @@ export class QueueManager {
         await Promise.race([work, hardTimeout, skipSignal]).finally(() => {
           clearTimeout(hardTimeoutId);
           this.skipCurrentTask = null;
-          // A worker given up on that never settles must not hold its conversation for good.
           const fallback = setTimeout(release, this.TASK_HARD_TIMEOUT_MS);
           fallback.unref?.();
           void settled.then(() => clearTimeout(fallback));
@@ -205,10 +198,6 @@ interface FlowQueueSource {
   getPendingQueueItems(): QueueTaskItem[];
 }
 
-/**
- * What the app is doing as a whole: the prompt queue plus the flow queue, where flows, /agent
- * and /search run. The title bar and the bot's /status both read this, so they cannot disagree.
- */
 export function appQueueState(queue: Pick<QueueManager, 'getState'>, flows: FlowQueueSource | null): QueueState {
   const promptState = queue.getState();
   const flowItems = flows?.getPendingQueueItems() ?? [];

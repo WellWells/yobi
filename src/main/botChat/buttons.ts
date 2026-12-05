@@ -1,17 +1,5 @@
 import { randomBytes } from 'node:crypto';
 
-/**
- * What a button the bot sent stands for, kept here so its data carries only a random code (and a
- * choice's index): nothing a client sends back is trusted as the text to act on. Two kinds:
- *
- * - a question's choices (`registerChoices`): a press answers that question with the choice's
- *   text, as typing it would — only for the person asked, in that chat, while that question is
- *   still the one waiting (`pendingRunId`);
- * - a menu's lines (`registerLine`): a press is that line typed to the bot (a link, a command).
- *
- * In memory only: after a restart a press finds nothing and is told the button has expired.
- */
-
 const MAX_ENTRIES = 500;
 
 function newToken(): string {
@@ -26,9 +14,7 @@ interface ChoiceEntry {
 
 export type ChoicePress =
   | { kind: 'answer'; text: string; choices: string[] }
-  /** Someone else's question (another person, or another chat): it may still be waiting for them. */
   | { kind: 'notYours' }
-  /** Already answered or replaced, no such choice, or expired. */
   | { kind: 'stale' };
 
 export interface BotButtonRegistry {
@@ -41,7 +27,6 @@ export interface BotButtonRegistry {
 
 function remember<V>(map: Map<string, V>, key: string, value: V): void {
   map.set(key, value);
-  // Oldest first: a Map iterates in insertion order.
   while (map.size > MAX_ENTRIES) map.delete(map.keys().next().value as string);
 }
 
@@ -75,7 +60,6 @@ export function createBotButtonRegistry(): BotButtonRegistry {
   };
 }
 
-/** `<prefix>:<token>[:<index>]`, the data a button carries back. */
 export function buttonData(prefix: string, token: string, index?: number): string {
   return index === undefined ? `${prefix}:${token}` : `${prefix}:${token}:${index}`;
 }

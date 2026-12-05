@@ -6,7 +6,6 @@ import { botApi } from '../../../api/electronApi';
 import { useAnnounceOnScreen } from '../../../hooks/useAnnounceOnScreen';
 import type { BotPlatform, TelegramRuntimeStatus } from '../../../../../shared/types';
 
-/** Telegram's has every status the other platforms have, and "stopping". */
 type ConnectionStatus = TelegramRuntimeStatus;
 
 const STATUS_COLOR: Readonly<Record<ConnectionStatus, string>> = {
@@ -18,7 +17,6 @@ const STATUS_COLOR: Readonly<Record<ConnectionStatus, string>> = {
   idle: 'var(--mantine-color-dimmed)',
 };
 
-/** The light in a bot card's header. Hidden when off: the switch says so, and an idle dot would read as "on, waiting". */
 export const BotStatusLight: React.FC<{ status?: ConnectionStatus; enabled: boolean; t: (key: string) => string }> = ({ status = 'idle', enabled, t }) => (
   <Group gap={6} align="center" display={enabled ? 'flex' : 'none'}>
     <Box w={7} h={7} bg={STATUS_COLOR[status]} style={{ borderRadius: '50%', flexShrink: 0 }} />
@@ -32,15 +30,9 @@ interface NoticeProps {
   t: (key: string) => string;
 }
 
-/**
- * Why a bot that is on is not connected, with the button that connects it now. A bot that keeps
- * trying says so; one that gave up (a wrong token) waits for the button or a changed setting.
- */
 export const BotConnectionNotice: React.FC<NoticeProps> = ({ platform, runtime, t }) => {
   const [busy, setBusy] = useState(false);
   const reasonRef = useRef<HTMLParagraphElement>(null);
-  // Said once per reason through the window's one live region, and only while the card is on
-  // screen (settings stays mounted while closed); a reconnect loop does not repeat it.
   useAnnounceOnScreen(reasonRef, true);
   if (!runtime?.errorMessage) return null;
   const retrying = runtime.status === 'reconnecting';

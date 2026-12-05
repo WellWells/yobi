@@ -37,15 +37,8 @@ const REJECT_KEYS: Record<AttachmentRejectReason, string> = {
   'context-full': 'telegram.media.reject.contextFull',
 };
 
-/** Office and older document formats: the agent reads them with its own tools (OfficeCLI), or says it cannot. */
 const AGENT_DOCUMENT_EXT = /\.(?:docx|xlsx|pptx|doc|xls|ppt|odt|ods|odp|rtf)$/i;
 
-/**
- * Whether a picture or a file goes to an agent run instead of the single question: the caption
- * asks for a file (only a run has `export_file` and the file tools), or a document is an Office
- * file (the run reads it through OfficeCLI whatever the model can upload). A shortcut, not the only
- * way: a later message in the chat reaches the same tools.
- */
 export function mediaGoesToAgent(caption: string, items: readonly { kind: TelegramMediaKind; fileName?: string }[]): boolean {
   if (asksForAFile(caption)) return true;
   return items.some((item) => item.kind === 'document' && AGENT_DOCUMENT_EXT.test(item.fileName ?? ''));
@@ -65,7 +58,6 @@ export function extractMediaItem(msg: Message): MediaItem | null {
     if (!best) return null;
     return { kind: 'photo', fileId: best.file_id, mimeType: 'image/jpeg', sizeBytes: best.file_size };
   }
-  // A video (or a round video message) is fetched only for a conversion; the plan decides.
   const video = msg.video ?? msg.video_note;
   if (video) {
     return {
@@ -137,11 +129,9 @@ const MEDIA_EXT_BY_MIME: Readonly<Record<string, string>> = {
   'audio/flac': 'flac',
 };
 
-/** The extension the scratch copy gets when the sender's own is not one `safeLocalFileName` keeps. */
 export function fallbackExtFor(item: Pick<MediaItem, 'kind' | 'mimeType'>, route: 'upload' | 'inline' | 'tools'): string {
   if (route === 'inline') return 'txt';
   if (route === 'tools') {
-    // FFmpeg reads the container by its extension's family; a voice note is Ogg Opus.
     if (item.kind === 'voice') return 'ogg';
     return MEDIA_EXT_BY_MIME[(item.mimeType ?? '').toLowerCase()] ?? (item.kind === 'video' ? 'mp4' : 'm4a');
   }
@@ -162,11 +152,6 @@ export function mediaGate(ctx: TelegramContext, options: TelegramCommandOptions)
   });
 }
 
-/**
- * Who may hand the bot a picture or a file: a paired account in its private chat, or one that
- * mentions the bot in a group that takes commands — `text` is the caption, or the message replying
- * to the media.
- */
 function addressedGate(
   ctx: TelegramContext,
   options: TelegramCommandOptions,
@@ -237,7 +222,6 @@ async function prepareItems(
       out.rejections.push(plan.reason);
       continue;
     }
-    // Fewer slots than an album has items (a BYOK key): the rest are counted as skipped.
     if (plan.route === 'upload' && uploads >= uploadCapacity) {
       out.failures += 1;
       continue;
@@ -254,7 +238,6 @@ async function prepareItems(
       localPath = await downloadTelegramFile({
         token,
         filePath: file.file_path,
-        // Text is only ever read, so its copy is a .txt whatever the sender named it (.bat, .ps1…).
         ...(plan.route !== 'inline' && item.fileName ? { originalName: item.fileName } : {}),
         fallbackExt: fallbackExtFor(item, plan.route),
       });
@@ -270,7 +253,6 @@ async function prepareItems(
     }
 
     if (plan.route === 'upload' || plan.route === 'tools') {
-      // A tools-only file rides with the run's attachments; the run never uploads it (`modelUploads`).
       if (plan.route === 'upload') uploads += 1;
       out.attachments.push(localPath);
       continue;
@@ -297,13 +279,6 @@ async function prepareItems(
   return out;
 }
 
-/**
- * A picture or a file (an album is one) is a request like a message, paced the same way
- * (`admitPaced`). Only paired accounts hand the bot media, so no run holds the ticket: it goes
- * back once the task is queued. Only a request taken drops the question waiting for this person:
- * one the pace refuses runs nothing, so the question keeps waiting (dropped first, a refused photo
- * reply would leave the run paused for good under buttons that no longer worked).
- */
 async function pacedBatch(
   ctx: TelegramContext,
   options: TelegramCommandOptions,
@@ -340,7 +315,6 @@ async function processBatch(
   const planTarget = uploadTargetFor(capped, targetUrl, options.getUploadFallbackUrl?.() ?? '');
   const viaFallback = planTarget !== targetUrl;
   if (viaFallback) options.onLog('[telegram] the bot model takes no uploads — this media goes to the fallback model');
-  // Only a run converts: a video or a recording is fetched when the caption asks for a file and a run takes it.
   const forTools = Boolean(options.onBuiltinCommand) && asksForAFile(caption);
   const batch = await prepareItems(capped, ctx, options, planTarget, forTools);
 
@@ -365,7 +339,6 @@ async function processBatch(
       .catch(() => {});
   }
 
-  // Only uploads go to a run: a text file's words are read into the single question instead.
   if (options.onBuiltinCommand && batch.inlineBlocks.length === 0 && mediaGoesToAgent(caption, capped)) {
     options.onLog(`[telegram] media from ${from.id} → agent run`);
     try {
@@ -375,7 +348,6 @@ async function processBatch(
         attachments: batch.attachments,
       });
     } finally {
-      // The run keeps its own copies in the chat media folder from its start.
       await deleteTempAttachments(batch.attachments);
     }
     return;
@@ -447,21 +419,10 @@ async function queueMediaTask(
 export interface MediaIntake {
   handle: (ctx: TelegramContext) => Promise<void>;
   handleUnsupported: (ctx: TelegramContext) => Promise<void>;
-  /**
-   * A text message replying to a picture or a file, addressed to the bot: true when it was handled
-   * here, as if that media had been sent with this text as its caption.
-   */
   handleReply: (ctx: TelegramContext) => Promise<boolean>;
   dispose: () => void;
 }
 
-/**
- * The media a text message replies to, when the bot can read it. An open agent question takes the
- * text as its answer when it was sent after the question (one sent before is a request of its
- * own), and a prompt starting with `/` gets the mention usage; both stay with the
- * text handler. A person who may not hand the bot media also falls through: the agent is told the
- * message carries something it cannot see.
- */
 async function handleRepliedMedia(ctx: TelegramContext, options: TelegramCommandOptions): Promise<boolean> {
   const message = ctx.message;
   const replied = message?.reply_to_message;

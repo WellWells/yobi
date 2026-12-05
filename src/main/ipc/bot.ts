@@ -13,7 +13,6 @@ function botRuntime(ctx: IpcContext, platform: BotPlatform): { reconnect: () => 
 
 export function registerBotHandlers(ctx: IpcContext): void {
   setSettingsContext(ctx);
-  // How it went reaches the settings page with the runtime's own broadcast.
   ipcMain.handle(IPC.BOT_RECONNECT, async (_event, raw: unknown) => {
     if (typeof raw !== 'string' || !isBotPlatform(raw)) return;
     await botRuntime(ctx, raw).reconnect().catch(() => undefined);

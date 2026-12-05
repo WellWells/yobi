@@ -36,15 +36,9 @@ import styles from './FlowSidebarItem.module.css';
 
 const LONG_PRESS_MS = 500;
 
-/** Shared empty array so a healthy row does not get a new prop identity each render. */
 const EMPTY_ISSUES: FlowIssue[] = [];
-/** A flow in a category the ✨ names: its name and this much of its description. */
 const FLOW_ITEM_DESCRIPTION_CHARS = 60;
 
-/**
- * Bring the row of `flowId` into view inside `container`. `block: 'nearest'` leaves an
- * already-visible row untouched, so this never yanks the list while the user is reading it.
- */
 export function scrollFlowRowIntoView(container: HTMLElement | null, flowId: string): boolean {
   if (!container) return false;
   const rows = Array.from(container.querySelectorAll<HTMLElement>('[data-flow-id]'));
@@ -53,11 +47,6 @@ export function scrollFlowRowIntoView(container: HTMLElement | null, flowId: str
   return Boolean(row);
 }
 
-/**
- * Follows the selection with the scroll position: a newly created / duplicated / imported flow is
- * selected below the fold, and one picked from search may be in a closed folder that opens on a
- * later render. So the scroll waits for the row to be drawn (`rows` changes), then happens once.
- */
 export function useFollowSelectedRow(
   listRef: React.RefObject<HTMLElement | null>,
   selectedFlowId: string | null,
@@ -74,10 +63,6 @@ export function useFollowSelectedRow(
   }, [listRef, selectedFlowId, rows]);
 }
 
-/**
- * A folder row or the flows heading under the pointer takes the drop (into that folder, out to the
- * top level); otherwise the flow row nearest the dragged one does.
- */
 const collision: CollisionDetection = (args) => {
   const targets = args.droppableContainers.filter((container) => isFlowDropTargetId(String(container.id)));
   const hit = pointerWithin({ ...args, droppableContainers: targets });
@@ -88,7 +73,6 @@ const collision: CollisionDetection = (args) => {
   });
 };
 
-/** Folder rows and section headings have no list walk: their own keys open and close them. */
 function toggleKeys(e: React.KeyboardEvent<HTMLElement>, expanded: boolean, toggle: () => void): void {
   if (e.target !== e.currentTarget.querySelector('[aria-expanded]')) return;
   const wanted = e.key === 'Enter' || e.key === ' ' ? !expanded
@@ -105,16 +89,13 @@ export interface FlowFolderRowUi {
   setRenameText: (text: string) => void;
   commitRename: () => void;
   cancelRename: () => void;
-  /** The folder whose menu is open, if any. */
   menuName: string | null;
   openMenu: (e: React.MouseEvent<HTMLElement>, folder: FlowFolder, flowIds: string[]) => void;
   openMenuAt: (folder: FlowFolder, flowIds: string[], at: MenuAnchor) => void;
   onToggleFolder: (name: string) => void;
   onToggleSection: (key: FlowSectionKey) => void;
   onNewFolder: () => void;
-  /** Opens "smart sort" for the flows in no folder; unset when every flow is already filed. */
   onSmartSort?: () => void;
-  /** `folder`: '' = the top level. */
   onMove: (flowIds: string[], folder: string, before?: string) => void;
 }
 
@@ -131,9 +112,7 @@ export interface FlowSidebarListProps {
   onToggleSelect: (flowId: string) => void;
   onRowClick: (flowId: string, mods: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) => void;
   onContextMenu: (e: React.MouseEvent, flowId: string) => void;
-  /** A row's "⋯" button or swipe "More": the right-click menu, at a point. */
   onOpenMenuAt: (flowId: string, at: MenuAnchor) => void;
-  /** The flow whose menu is open, if any. */
   menuFlowId: string | null;
   onToggleEnabled: (flow: FlowDefinition, enabled: boolean) => void;
   onDelete: (flowId: string) => void;
@@ -144,13 +123,10 @@ const SortableFlowRow: React.FC<{
   flow: FlowDefinition;
   renderItem: (flow: FlowDefinition, inFolder?: string) => React.ReactNode;
   inFolder?: string;
-  /** The tree's one Tab stop (roving focus). */
   tabbable: boolean;
   selected: boolean;
   registerItemRef: (key: string, node: HTMLDivElement | null) => void;
 }> = ({ flow, renderItem, inFolder, tabbable, selected, registerItemRef }) => {
-  // A tree item (not dnd-kit's default role="button", which may not hold the row's switch: axe
-  // nested-interactive), still the sortable's handle.
   const {
     attributes, listeners, setNodeRef, transform, transition, isDragging,
   } = useSortable({ id: flow.id, attributes: { role: 'treeitem', tabIndex: tabbable ? 0 : -1 } });
@@ -158,7 +134,6 @@ const SortableFlowRow: React.FC<{
     setNodeRef(node);
     registerItemRef(flowRowKey(flow.id), node);
   }, [setNodeRef, registerItemRef, flow.id]);
-  // While dragged, the row stays in its list as the placeholder; the copy in the overlay moves.
   return (
     <Box
       ref={ref}
@@ -178,13 +153,11 @@ const SortableFlowRow: React.FC<{
   );
 };
 
-/** A drop target that is not a flow: a folder row (into it) or the flows heading (out to the top level). */
 const DropZone: React.FC<{ id: string; disabled: boolean; children: React.ReactNode }> = ({ id, disabled, children }) => {
   const { setNodeRef } = useDroppable({ id, disabled });
   return <Box ref={setNodeRef}>{children}</Box>;
 };
 
-/** The flows of one list (a folder's, or the top level's), each list sortable on its own. */
 interface FlowRun { key: string; inFolder?: string; flows: FlowDefinition[] }
 
 export const FlowSidebarList: React.FC<FlowSidebarListProps> = ({
@@ -193,7 +166,6 @@ export const FlowSidebarList: React.FC<FlowSidebarListProps> = ({
   onRowClick, onContextMenu, onOpenMenuAt, menuFlowId, onToggleEnabled, onDelete, onReorder,
 }) => {
   const sensors = useFlowSensors({ delay: LONG_PRESS_MS, enterOpens: true });
-  // Drag announcements name a flow, a category, or the "Flows" heading — never a raw id.
   const dragNameOf = useCallback((id: string): string | null => {
     if (id === FLOWS_SECTION_DROP_ID) return t('flow.section.flows');
     const folder = folderOfDropId(id);
@@ -201,7 +173,6 @@ export const FlowSidebarList: React.FC<FlowSidebarListProps> = ({
     return flows.find((flow) => flow.id === id)?.name ?? null;
   }, [flows, t]);
   const dndAccessibility = useDndAccessibility(dragNameOf, t);
-  // Rows by key, for the tree's keys and its roving Tab stop.
   const itemRefs = useRef(new Map<string, HTMLElement>());
   const registerItemRef = useCallback((key: string, node: HTMLElement | null) => {
     if (node) itemRefs.current.set(key, node);
@@ -214,21 +185,17 @@ export const FlowSidebarList: React.FC<FlowSidebarListProps> = ({
     return null;
   }, []);
   const roving = useRovingRow(treeKeys, selectedFlowId ? flowRowKey(selectedFlowId) : null, rowKeyOf);
-  // While selecting, every row stays a stop (the checkboxes carry the keys then).
   const isTabStop = (key: string): boolean => selectMode || roving.tabKey === key;
   const listRef = useRef<HTMLDivElement>(null);
   const fadeClass = useScrollEdgeFade(listRef);
   const [overId, setOverId] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
-  // Read from the store rather than the `flows` prop: which flow wins a duplicated
-  // command depends on the whole list, so a filtered view would name the wrong one.
   const issues = useFlowIssues();
   const lastRuns = useFlowLastRuns();
   const nextRuns = useFlowNextRuns();
 
   useFollowSelectedRow(listRef, selectedFlowId, rows);
 
-  // A closed folder or section shows the warning and running marks of the flows it hides.
   const attentionFor = useCallback((flowIds: readonly string[]) => attentionOf(
     flowIds,
     flows,
@@ -288,7 +255,6 @@ export const FlowSidebarList: React.FC<FlowSidebarListProps> = ({
     return <DropZone id={FLOWS_SECTION_DROP_ID} disabled={selectMode}>{heading}</DropZone>;
   };
 
-  // The ✨ in a category's rename box names it from its flows: each one's name and how it begins.
   const folderAiSource = (name: string, flowIds: readonly string[]): AiNameSource | null => {
     const byId = new Map(flows.map((flow) => [flow.id, flow]));
     const items = flowIds.flatMap((id) => {
@@ -332,7 +298,6 @@ export const FlowSidebarList: React.FC<FlowSidebarListProps> = ({
     );
   };
 
-  // The rows in order, the flow rows of each list gathered so each list is sortable on its own.
   const blocks = useMemo(() => {
     const out: (FlowSidebarRow | FlowRun)[] = [];
     for (const row of rows) {
@@ -364,7 +329,6 @@ export const FlowSidebarList: React.FC<FlowSidebarListProps> = ({
   const renderBlocks = (): React.ReactNode => blocks.map((block, index) => {
     if ('flows' in block) {
       const items = block.flows.map((flow) => flow.id);
-      // While selecting, the row's checkbox is the stop; the row is still the tree's item.
       if (selectMode) {
         return block.flows.map((flow) => (
           <Box key={flow.id} role="treeitem" aria-level={block.inFolder ? 3 : 2} aria-selected={isSelected(flow.id)}>
@@ -399,7 +363,6 @@ export const FlowSidebarList: React.FC<FlowSidebarListProps> = ({
       flex={1}
       className={fadeClass}
       style={{ overflowY: 'auto', padding: '4px 0' }}
-      // A tree (WCAG 1.3.1, 4.1.2), one Tab stop whose arrows walk it (2.1.1, 2.4.3).
       role={rows.length > 0 ? 'tree' : undefined}
       aria-label={rows.length > 0 ? t('a11y.c.flowList') : undefined}
       aria-multiselectable={(rows.length > 0 && selectMode) || undefined}
@@ -429,7 +392,7 @@ export const FlowSidebarList: React.FC<FlowSidebarListProps> = ({
           onDragEnd={handleDragEnd}
         >
           {renderBlocks()}
-          {/* No drop animation: a drop into another list redraws the row there, not back home. */}
+          {}
           <DragOverlay modifiers={[restrictToVerticalAxis]} dropAnimation={null}>
             {activeFlow && (
               <Box className={styles.sortableWrap} data-dragging aria-hidden style={{ cursor: 'grabbing' }}>

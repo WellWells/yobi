@@ -11,7 +11,6 @@ import {
 
 const MAX_PATH_CHARS = 1_024;
 
-/** A custom path from the settings page, `null` (clear), or undefined for anything else. */
 export function parseCustomToolPath(raw: unknown): string | null | undefined {
   if (raw === null) return null;
   if (typeof raw !== 'string') return undefined;
@@ -19,7 +18,6 @@ export function parseCustomToolPath(raw: unknown): string | null | undefined {
   return file && file.length <= MAX_PATH_CHARS ? file : undefined;
 }
 
-/** Every tool's state, after looking each one up again (the card shows a copy installed meanwhile). */
 async function allStates(): Promise<ManagedToolState[]> {
   for (const { id } of MANAGED_TOOL_ROWS) {
     await resolveTool(id, { fresh: true }).catch((err) => sendLog(`⚠️ [Tools] Looking up ${id} failed: ${errorText(err)}`));
@@ -27,11 +25,6 @@ async function allStates(): Promise<ManagedToolState[]> {
   return MANAGED_TOOL_ROWS.map(({ id }) => managedToolState(id));
 }
 
-/**
- * Managed only from this computer's own window, like the download tools: nothing a bot message,
- * a flow step or the agent sends reaches these handlers, so no chat installs a program or points
- * Yobi at one.
- */
 export function registerManagedToolHandlers(): void {
   onManagedToolState((state) => sendToRenderer(IPC.MANAGED_TOOLS_STATE, state));
 

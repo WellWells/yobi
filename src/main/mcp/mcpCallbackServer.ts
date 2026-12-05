@@ -38,10 +38,6 @@ function respond(res: http.ServerResponse, status: number, message: string): voi
   );
 }
 
-/**
- * `pageText` is asked at the moment the browser arrives, so the page follows a language
- * changed after boot. Without one the page shows the keys.
- */
 export function startCallbackServer(pageText: McpAuthPageText = (key) => key): Promise<CallbackServer> {
   return new Promise((resolve, reject) => {
     let pending: Pending | null = null;

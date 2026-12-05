@@ -16,11 +16,9 @@ import type { FlowStatsAggregate, IncidentRow, StepRow } from './aggregate';
 import type { FailureStatus } from './incidents';
 import classes from '../stats.module.css';
 
-/** Long enough to show a pattern, short enough that the worst offender still leads. */
 const TOP_ISSUES = 6;
 const MAX_MESSAGES = 5;
 
-/** The chevron and the gap after it; what a row expands to starts where its title does. */
 const CHEVRON_SIZE = 14;
 const CHEVRON_GAP = 7;
 
@@ -29,9 +27,7 @@ type Translate = (key: string) => string;
 interface Props {
   stats: FlowStatsAggregate;
   t: Translate;
-  /** Opens the log on the step's flow. */
   onInspect: (row: StepRow) => void;
-  /** Opens the log on every flow. */
   onInspectAll: () => void;
 }
 
@@ -58,10 +54,6 @@ interface FailureRowProps {
   children: React.ReactNode;
 }
 
-/**
- * One failure, opening in place: the log is a step further, and holds a few days where the
- * statistics hold thirty.
- */
 const FailureRow: React.FC<FailureRowProps> = ({ title, detail, status, count, second, t, children }) => {
   const [opened, setOpened] = useState(false);
   return (
@@ -131,11 +123,9 @@ const LogButton: React.FC<{ t: Translate; onClick: () => void }> = ({ t, onClick
 
 const IssueRow: React.FC<{ row: StepRow; t: Translate; onInspect: (row: StepRow) => void }> = ({ row, t, onInspect }) => {
   const { title, skill } = useStepLabelParts(row.label, row.type, t);
-  // What the row says it is: the newest message of the reason it is listed under.
   const shown = row.messages.find((sample) => sample.reason === row.ownReason) ?? row.messages[0];
   const reasons = (Object.entries(row.reasons) as [FlowErrorReason, number][]).sort((a, b) => b[1] - a[1]);
   const failingDays = row.days.filter((day) => day.failures > 0);
-  // The days and reasons below count these too, so without saying so they would not add up to the row.
   const shared = row.failures - row.ownFailures;
   return (
     <FailureRow
@@ -155,7 +145,6 @@ const IssueRow: React.FC<{ row: StepRow; t: Translate; onInspect: (row: StepRow)
             </Text>
           )}
           {shown?.message && (
-            // The whole sample on hover: the row cuts it, and the log may no longer hold that run.
             <Tooltip label={shown.message} multiline maw={420} openDelay={400}>
               <Text fz="var(--font-size-sm)" c="dimmed" truncate>{shown.message}</Text>
             </Tooltip>
@@ -208,7 +197,6 @@ const IssueRow: React.FC<{ row: StepRow; t: Translate; onInspect: (row: StepRow)
   );
 };
 
-/** `11/24 05:00–12:00`, with the second date only when it is another day. */
 function spanLabel({ from, to }: IncidentRow, t: Translate): string {
   const end = toIsoDate(from) === toIsoDate(to)
     ? formatTimeOfDay(to.getHours(), to.getMinutes())
@@ -243,7 +231,6 @@ const IncidentLine: React.FC<{ row: IncidentRow; t: Translate; onInspectAll: () 
 export const StepIssuesCard: React.FC<Props> = ({ stats, t, onInspect, onInspectAll }) => {
   const [showAll, setShowAll] = useState(false);
   const shown = showAll ? stats.issues : stats.issues.slice(0, TOP_ISSUES);
-  // Still going on outranks everything; one that is over waits below the steps that need looking at.
   const open = stats.incidents.filter((row) => row.status !== 'recovered');
   const over = stats.incidents.filter((row) => row.status === 'recovered');
   const incidentLine = (row: IncidentRow): React.ReactNode => (

@@ -15,7 +15,6 @@ function text(value: unknown): string {
   return typeof value === 'string' ? value : '';
 }
 
-/** The boards matching what is typed in the step's board field, best match first. */
 export async function handleFindBoards(query: unknown, service: PttService = pttService()): Promise<PttBoardChoice[]> {
   const typed = text(query).trim().slice(0, MAX_QUERY_CHARS);
   if (!typed) return [];

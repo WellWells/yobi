@@ -1,11 +1,3 @@
-/**
- * Requests to TDX (the Transport Data eXchange of Taiwan's MOTC), only with the user's own Client
- * ID/Secret: a bearer token (one day, from the token endpoint, itself limited to 20 calls a minute
- * per IP) is fetched once and reused. Without a key nothing is sent — TDX's visitor allowance (20
- * calls a day per IP, shared by everything on that IP) is never used: it runs out quickly and every
- * TDX step then answers 429. Yobi never ships a key of its own either: points may not be passed to
- * anyone else.
- */
 import { browserHeaders, railFetch } from './railHttp';
 import type { FetchFn } from './railHttp';
 import type { TdxQuota } from './quota';
@@ -21,7 +13,6 @@ export interface TdxCredentials {
 
 export type TdxResult = { status: 200; body: unknown; lastModified?: string } | { status: 304 };
 
-/** Today's TDX allowance is used up (or TDX said 429); the answer falls back to timetables. */
 export class TdxQuotaError extends Error {
   constructor() {
     super('TDX daily allowance used up');
@@ -29,7 +20,6 @@ export class TdxQuotaError extends Error {
   }
 }
 
-/** No TDX key is set, so TDX is not asked at all; the answer comes from the operators' own sites. */
 export class TdxNoKeyError extends Error {
   constructor() {
     super('needs a TDX key (Settings → Connectors → Taiwan Rail); Yobi does not use TDX without one');
@@ -53,7 +43,6 @@ export class TdxClient {
 
   constructor(private readonly opts: TdxClientOptions) {}
 
-  /** Whether a key is set now: callers skip TDX entirely, and say so, when it is not. */
   hasKey(): boolean {
     return hasTdxKey(this.opts.credentials());
   }
@@ -80,10 +69,6 @@ export class TdxClient {
     return this.token.value;
   }
 
-  /**
-   * GET `path` (e.g. `v2/Rail/TRA/LiveTrainDelay`) as JSON; `ifModifiedSince` may answer 304.
-   * Throws `TdxNoKeyError` without sending anything when no key is set.
-   */
   async get(path: string, opts: { ifModifiedSince?: string; signal?: AbortSignal } = {}): Promise<TdxResult> {
     if (!this.hasKey()) throw new TdxNoKeyError();
     if (this.opts.quota.exhausted()) throw new TdxQuotaError();
@@ -96,7 +81,6 @@ export class TdxClient {
       ...(opts.ifModifiedSince ? { 'If-Modified-Since': opts.ifModifiedSince } : {}),
     });
     const res = await railFetch(this.opts.fetchFn, url.toString(), { headers }, opts.signal);
-    // A 304 reports a counter of its own, so only other answers say what is left.
     if (res.status === 304) return { status: 304 };
     this.opts.quota.observe(res.headers, res.status);
     if (res.status === 429) throw new TdxQuotaError();

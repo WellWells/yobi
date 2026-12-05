@@ -45,17 +45,12 @@ export interface ChatRecipientPickerProps {
   emptyHint?: string;
   blankHint?: string;
   error?: string;
-  /** The bot step also offers the chat that started the flow and the flow's chat settings. */
   offerStepChoices?: boolean;
   variables?: readonly FlowVariable[];
   onBeforeNavigate?: () => void;
+  account?: string;
 }
 
-/**
- * The recipients of a bot step or a template's chat question, as one searchable list of names:
- * paired people, channels, and the "Other" group (`withOtherRecipients`). There is no field to type
- * an id into — nobody knows a chat's id, and every value the step holds is shown by name.
- */
 const PairedRecipientPicker: React.FC<ChatRecipientPickerProps> = ({
   value, onChange, platform = 'auto', label, hint, emptyHint, blankHint, error,
   offerStepChoices, variables, onBeforeNavigate,
@@ -66,10 +61,8 @@ const PairedRecipientPicker: React.FC<ChatRecipientPickerProps> = ({
   const [telegramUsers, setTelegramUsers] = useState<TelegramPairedUser[]>([]);
   const [telegramChannels, setTelegramChannels] = useState<TelegramChannel[]>([]);
   const [telegramContacts, setTelegramContacts] = useState<BotContact[]>([]);
-  /** Paired people on the platforms with string ids (LINE, Discord, Slack). */
   const [stringIdUsers, setStringIdUsers] = useState<Partial<Record<BotPlatform, LinePairedUser[]>>>({});
 
-  /** Every list has answered, so a saved id none of them has is really not found. */
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
@@ -92,7 +85,6 @@ const PairedRecipientPicker: React.FC<ChatRecipientPickerProps> = ({
     openSettingsCategory('bots');
   };
 
-  // `auto` answers on the bot that triggered the flow and otherwise Telegram, so it offers Telegram's chats.
   const isTelegram = platform === 'telegram' || platform === 'auto';
   const pairedUsers: RecipientChoice[] = useMemo(() => (
     isTelegram
@@ -102,7 +94,6 @@ const PairedRecipientPicker: React.FC<ChatRecipientPickerProps> = ({
   const channels = useMemo(() => (isTelegram ? telegramChannels : []), [isTelegram, telegramChannels]);
 
   const tokens = useMemo(() => recipientTokens(value), [value]);
-  /** Saved Telegram ids the lists do not offer, named once the startup backfill has asked Telegram. */
   const names = useMemo(() => {
     if (!isTelegram) return undefined;
     return new Map(namedTelegramRecipients(tokens, { contacts: telegramContacts }, t).map((entry) => [entry.id, entry.label]));
@@ -121,7 +112,6 @@ const PairedRecipientPicker: React.FC<ChatRecipientPickerProps> = ({
         items: channels.map((channel) => {
           const choice = channelChoice(channel);
           if (channel.canPost) return { value: choice.id, label: choice.label };
-          // A channel the bot lost stays removable once picked, and cannot be picked anew.
           return {
             value: choice.id,
             label: fillTemplate(t('flow.recipient.channelLostLabel'), { name: choice.label }),
@@ -171,11 +161,6 @@ const PairedRecipientPicker: React.FC<ChatRecipientPickerProps> = ({
   );
 };
 
-/**
- * LINE PC sends from the user's own account, so its recipients are any group or friend LINE PC has,
- * not only the paired people: it has its own picker. Two components, so switching the platform
- * remounts rather than changing which hooks run.
- */
 export const ChatRecipientPicker: React.FC<ChatRecipientPickerProps> = (props) => (
   props.platform === 'lineSelf'
     ? <LineSelfRecipientPicker {...props} />

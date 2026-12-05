@@ -22,7 +22,6 @@ import type { MemoryOp } from './memoryProtocol';
 export interface UserMemoryState {
   version: 1;
   enabled: boolean;
-  /** The next id to hand out. Only ever grows, so a deleted id is never reused. */
   nextId: number;
   entries: UserMemoryEntry[];
   botSelf: UserMemoryBotSelf;
@@ -152,16 +151,6 @@ export interface ApplyContext {
   conversation?: string;
 }
 
-/**
- * Applies the changes a reply asked for and reports what really happened, one note per change
- * that landed or was refused for lack of room. Unknown ids, duplicates and no-op updates change
- * nothing and say nothing: the note is the user's only view of the memory changing, and a line
- * for something that did not change would be the same kind of false claim the notes exist to stop.
- *
- * A reply that asks for a review keeps only its additions: tidying rewrites and deletes entries,
- * and that happens on the review screen, one confirmed change at a time — never straight from a
- * reply, however sure the model was.
- */
 export function applyMemoryOps(
   state: UserMemoryState,
   ops: readonly MemoryOp[],
@@ -205,10 +194,6 @@ export function applyMemoryOps(
   return { state: next, notes };
 }
 
-/**
- * Reverses one note if the memory still looks the way the note left it. A forgotten entry comes
- * back under its own id, so an old thread that still names it keeps pointing at the right one.
- */
 export function undoMemoryNote(state: UserMemoryState, note: MemoryNote, now: string): UserMemoryState | null {
   if (!note.id) return null;
   const current = state.entries.find((entry) => entry.id === note.id);

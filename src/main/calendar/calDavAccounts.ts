@@ -7,16 +7,10 @@ import {
 import { calDavServerForMailbox, findCalDavProvider, normalizeCalDavServer } from '../../shared/calDav';
 import type { CalDavAccountInput, CalDavRefreshResult, CalDavSaveError, CalDavSaveResult } from '../../shared/calDav';
 
-/**
- * Adding, changing and refreshing a CalDAV account. Saving always discovers first: an account is
- * stored only once its server signed it in and named at least one calendar that holds events.
- */
-
 export interface LinkedMailbox {
   address: string;
   password: string;
   imapHost: string;
-  /** A mailbox that signs in with Microsoft has a token, not a password a calendar server takes. */
   auth: string;
 }
 
@@ -26,7 +20,6 @@ export interface CalDavAccountDeps {
   log: (line: string) => void;
 }
 
-/** A refresh signs in with what is stored (its own password or its mailbox's): no mailbox lookup. */
 export type CalDavRefreshDeps = Pick<CalDavAccountDeps, 'client' | 'log'>;
 
 export function defaultClient(signIn: { username: string; password: string }): DavClient {
@@ -50,7 +43,6 @@ interface SignIn {
   server: string;
   username: string;
   password: string;
-  /** Undefined = keep the stored password (only the same user on the same server). */
   newPassword: string | undefined;
   mailAccountId?: string;
 }
@@ -72,8 +64,6 @@ function resolveSignIn(input: CalDavAccountInput, deps: CalDavAccountDeps): Sign
   if (!username) return 'username';
   const typed = String(input.password ?? '').trim();
   if (typed) return { provider: provider.id, server, username, password: typed, newPassword: typed };
-  // A blank field keeps the stored password only for the same user on the same server: a password
-  // must never be sent to a server it was not typed for.
   if (!existing || existing.mailAccountId || !sameDavSignIn(existing, { server, username })) return 'password';
   const stored = davCredentials(existing.id);
   if (!stored) return 'password';
@@ -110,11 +100,6 @@ export async function saveCalDavAccount(input: CalDavAccountInput, deps: CalDavA
   return { ok: true, id, accounts: listDavAccounts() };
 }
 
-/**
- * The account's calendars as the server lists them now: one PROPFIND on the home discovery found
- * before; the whole discovery again only when there is no home yet, or it no longer answers as
- * one (RFC 6764 §6). A refused password or a dead network is reported, not rediscovered.
- */
 async function readCalendarList(client: DavClient, account: StoredDavAccount, deps: CalDavRefreshDeps): Promise<DiscoveredAccount> {
   if (account.home) {
     try {
@@ -129,7 +114,6 @@ async function readCalendarList(client: DavClient, account: StoredDavAccount, de
   return client.discover(account.server);
 }
 
-/** Reads the account's calendar list again (a calendar made on the phone shows up here). */
 export async function refreshCalDavAccount(id: string, deps: CalDavRefreshDeps): Promise<CalDavRefreshResult> {
   const account = findDavAccount(id);
   if (!account) return { ok: false, error: 'missing', accounts: listDavAccounts() };
@@ -147,7 +131,6 @@ export async function refreshCalDavAccount(id: string, deps: CalDavRefreshDeps):
   }
 }
 
-/** A client signed in as the account; throws when the account can no longer sign in. */
 export function davClientFor(accountId: string, client: CalDavAccountDeps['client'] = defaultClient): DavClient {
   const signIn = davCredentials(accountId);
   if (!signIn) throw new DavError('auth', 0, 'The calendar account has no usable password; enter it again in Settings');

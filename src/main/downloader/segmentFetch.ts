@@ -6,24 +6,9 @@ import type { StreamRequestOptions } from './streamFetch';
 import { StreamHttpError, StreamRefusedError, StreamTooLargeError, streamAbortError } from './streamTypes';
 import type { FetchLimit, SegmentPlan, SegmentRef } from './streamTypes';
 
-/*
- * Fetching a `SegmentPlan` into one file: a few segments in flight at once but written in order,
- * each retried on its own, the whole stopped by the step's Stop. A plan of one whole file (a
- * progressive mp4 or mp3) is streamed to disk instead, resuming with a Range after a dropped
- * connection. Everything goes to a hidden temporary file next to `file`, renamed only once
- * complete; on failure or Stop the partial file is deleted.
- *
- * A `ByteBudget` counts every byte received across the whole download against its `FetchLimit`,
- * since a playlist's declared sizes cannot be trusted, and stops the download the moment it is passed.
- */
-
-/** The bytes a download has received, held to its limit; shared by every request of the download. */
 export interface ByteBudget {
-  /** Counts `n` more bytes received; past the limit throws `StreamTooLargeError` (and aborts `signal`). */
   take: (n: number) => void;
-  /** Aborted once the limit is passed, so requests waiting on other segments end too. */
   signal: AbortSignal;
-  /** The error the limit was passed with; null while within it. */
   overrun: () => StreamTooLargeError | null;
 }
 
@@ -45,30 +30,17 @@ export function byteBudget(limit: FetchLimit): ByteBudget {
 }
 
 export interface SegmentFetchOptions extends StreamRequestOptions {
-  /** The site's name, for the Stop error (`Vimeo download stopped`). */
   label: string;
-  /** Segments in flight (and held in memory) at once; 4 by default. */
   concurrency?: number;
-  /** Further attempts per segment after the first; 3 by default. */
   retries?: number;
-  /** The wait before attempt n+1 is n times this; 1 s by default. */
   retryDelayMs?: number;
-  /** New bytes arrived; a retried segment does not count its bytes twice. */
   onBytes?: (added: number) => void;
-  /** Every byte received counts against it, retries included; the download stops past its limit. */
   budget?: ByteBudget;
 }
 
-/** A download is given up when no byte arrives for this long, however long the whole file takes. */
 export const STALL_TIMEOUT_MS = 30_000;
-/**
- * One HLS or DASH segment is seconds of media, held whole in memory until its turn to be written
- * (up to `concurrency` of them at once): 10 s of 4K at 50 Mbit/s is about 62 MB, so anything
- * larger is not a segment. Bounds what a download holds in memory to concurrency × this.
- */
 export const MAX_SEGMENT_BYTES = 64_000_000;
 
-/** Network failures, timeouts, 5xx, 408 and 429 are worth another try; a refused URL, a 403/404 or a passed limit is not. */
 export function isRetryable(err: unknown): boolean {
   if (err instanceof StreamRefusedError || err instanceof StreamTooLargeError) return false;
   if (err instanceof StreamHttpError) return err.status === 0 || err.status === 408 || err.status === 429 || err.status >= 500;
@@ -90,7 +62,6 @@ function wait(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-/** Counts bytes towards progress only past the most this piece has reached on any attempt. */
 function counter(onBytes: ((added: number) => void) | undefined): { reset: () => void; add: (n: number) => void } {
   let reached = 0;
   let current = 0;
@@ -108,7 +79,6 @@ function counter(onBytes: ((added: number) => void) | undefined): { reset: () =>
   };
 }
 
-/** The response's chunks, with the stall timer re-armed on each one. */
 async function* chunksOf(response: Response, stall: { arm: () => void }): AsyncGenerator<Uint8Array> {
   if (!response.body) throw new StreamHttpError('The answer has no body', response.status);
   stall.arm();
@@ -132,7 +102,6 @@ function stallTimer(): { signal: AbortSignal; arm: () => void; stop: () => void 
   };
 }
 
-/** Whether the answer is the bytes asked for: a 206 for a range (or a 200 that is exactly that range), a 200 otherwise. */
 function answersRange(response: Response, ref: SegmentRef): boolean {
   if (!ref.range) return response.ok;
   if (response.status === 206) return true;
@@ -150,7 +119,6 @@ async function fetchSegmentOnce(ref: SegmentRef, options: SegmentFetchOptions, c
     }
     const parts: Uint8Array[] = [];
     let size = 0;
-    // A declared range is the server's word too: never more than a segment is held, whatever it says.
     const most = Math.min(ref.range?.length ?? MAX_SEGMENT_BYTES, MAX_SEGMENT_BYTES);
     count.reset();
     for await (const chunk of chunksOf(response, stall)) {
@@ -180,10 +148,8 @@ async function withRetries<T>(options: SegmentFetchOptions, attempt: () => Promi
   }
 }
 
-/** Segments `concurrency` at a time, appended to `handle` strictly in order. */
 async function fetchOrdered(plan: SegmentPlan, handle: fs.FileHandle, options: SegmentFetchOptions): Promise<number> {
   const concurrency = Math.max(1, options.concurrency ?? 4);
-  // Ends the segments still in flight when one fails for good.
   const failed = new AbortController();
   const signals = [failed.signal, ...(options.signal ? [options.signal] : []), ...(options.budget ? [options.budget.signal] : [])];
   const inner: SegmentFetchOptions = { ...options, signal: AbortSignal.any(signals) };
@@ -211,7 +177,6 @@ async function fetchOrdered(plan: SegmentPlan, handle: fs.FileHandle, options: S
   }
 }
 
-/** One whole file streamed to `handle`; a dropped connection resumes with a Range when the server allows it. */
 async function fetchWhole(ref: SegmentRef, handle: fs.FileHandle, options: SegmentFetchOptions): Promise<number> {
   const count = counter(options.onBytes);
   let written = 0;
@@ -225,7 +190,6 @@ async function fetchWhole(ref: SegmentRef, handle: fs.FileHandle, options: Segme
           await response.body?.cancel().catch(() => {});
           throw new StreamHttpError(`HTTP ${response.status} for the file`, response.status);
         }
-        // A fresh start: the server ignored the range, or this is the first attempt.
         await handle.truncate(0);
         written = 0;
         count.reset();
@@ -243,12 +207,6 @@ async function fetchWhole(ref: SegmentRef, handle: fs.FileHandle, options: Segme
   return written;
 }
 
-/**
- * Fetches `plan` into `file` (a name in the job folder) and returns its size. Throws
- * `StreamHttpError` / `StreamRefusedError` for a failure retries did not heal, `StreamTooLargeError`
- * once `options.budget` is passed, and an error named AbortError on Stop; either way no partial
- * file is left.
- */
 export async function fetchPlanToFile(plan: SegmentPlan, file: string, options: SegmentFetchOptions): Promise<number> {
   if (plan.segments.length === 0) throw new StreamHttpError('Nothing to download', 0);
   const temp = path.join(path.dirname(file), `.${path.basename(file)}.${randomUUID()}.part`);
@@ -265,7 +223,6 @@ export async function fetchPlanToFile(plan: SegmentPlan, file: string, options: 
     if (!closed) await handle.close().catch(() => {});
     await fs.rm(temp, { force: true }).catch(() => {});
     if (options.signal?.aborted) throw streamAbortError(options.label);
-    // The segment that passed the limit may not be the one awaited: its neighbours end as aborts.
     throw options.budget?.overrun() ?? err;
   }
 }

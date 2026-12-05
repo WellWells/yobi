@@ -6,14 +6,6 @@ import { sendLog } from '../helpers';
 import type { CategoryDef } from './manifest';
 import { safeResolveWithin, walkDirFiles } from './fsUtils';
 
-/*
- * Restoring a directory category swaps the current files for the archive's. The user agreed to
- * that swap, not to losing both sides, so nothing on disk changes until every incoming entry has
- * been decompressed (a damaged entry throws its CRC error here), and a write that fails part-way
- * puts the originals back. The originals are moved aside — a rename, same volume — into a hidden
- * sibling of the target, never inside it, so file listings and category counts cannot see them.
- */
-
 export interface IncomingFile {
   dest: string;
   data: Buffer;
@@ -24,10 +16,13 @@ interface MovedFile {
   aside: string;
 }
 
-/**
- * Decodes every entry of the category before anything is touched. Entries the zip-slip guard
- * refuses are skipped, as is one naming the target directory itself.
- */
+export class RestoreStrandedError extends Error {
+  constructor(cause: unknown, readonly holding: string) {
+    super(`${cause instanceof Error ? cause.message : String(cause)}; some original files are still in ${holding}`);
+    this.name = 'RestoreStrandedError';
+  }
+}
+
 export function readIncomingFiles(zip: AdmZip, def: CategoryDef, targetDir: string): IncomingFile[] {
   const root = path.resolve(targetDir);
   const prefix = `${def.zipPrefix}/`;
@@ -57,19 +52,29 @@ async function moveAside(root: string, holding: string, filter: CategoryDef['fil
   }
 }
 
-async function writeIncoming(incoming: IncomingFile[], written: string[]): Promise<void> {
+async function mkdirRecorded(dir: string, created: string[]): Promise<void> {
+  const missing: string[] = [];
+  for (let at = dir; ; at = path.dirname(at)) {
+    const stat = await fs.stat(at).catch(() => null);
+    if (stat) break;
+    missing.unshift(at);
+    if (path.dirname(at) === at) break;
+  }
+  created.push(...missing);
+  await fs.mkdir(dir, { recursive: true });
+}
+
+async function writeIncoming(incoming: IncomingFile[], written: string[], created: string[]): Promise<void> {
   for (const file of incoming) {
-    await fs.mkdir(path.dirname(file.dest), { recursive: true });
-    // Recorded before the write so a half-written file is cleaned up too.
+    await mkdirRecorded(path.dirname(file.dest), created);
     written.push(file.dest);
     await fs.writeFile(file.dest, file.data);
   }
 }
 
-/** Returns false when some original could not be moved back; it is then still in `holding`. */
-async function rollBack(moved: MovedFile[], written: string[]): Promise<boolean> {
-  // Not recursive: a failed write's path may be a directory that was there before the restore.
+async function rollBack(moved: MovedFile[], written: string[], created: string[]): Promise<boolean> {
   for (const dest of [...written].reverse()) await fs.rm(dest, { force: true }).catch(() => undefined);
+  for (const dir of [...created].reverse()) await fs.rmdir(dir).catch(() => undefined);
   let complete = true;
   for (const file of [...moved].reverse()) {
     try {
@@ -92,27 +97,21 @@ async function pruneEmptyDirs(dir: string): Promise<void> {
   }
 }
 
-/**
- * Replaces the category's files with `incoming`: every file for a whole-dir category, only the
- * files passing the category's filter for a by-filter one (other files in the folder stay).
- * Throws with the originals back in place when any step fails.
- */
 export async function replaceDirFiles(targetDir: string, def: CategoryDef, incoming: IncomingFile[]): Promise<void> {
   const root = path.resolve(targetDir);
   const wholeDir = def.replaceMode === 'whole-dir';
   const holding = holdingDirFor(root);
   const moved: MovedFile[] = [];
   const written: string[] = [];
+  const created: string[] = [];
 
   try {
-    // A by-filter category moves aside only its own files: a dot-folder's Markdown is not a conversation.
     await moveAside(root, holding, wholeDir ? undefined : def.fileFilter, moved);
-    await fs.mkdir(root, { recursive: true });
-    await writeIncoming(incoming, written);
+    if (wholeDir) await pruneEmptyDirs(root);
+    await mkdirRecorded(root, created);
+    await writeIncoming(incoming, written, created);
   } catch (err: unknown) {
-    if (!(await rollBack(moved, written))) {
-      throw new Error(`${err instanceof Error ? err.message : String(err)}; some original files are still in ${holding}`);
-    }
+    if (!(await rollBack(moved, written, created))) throw new RestoreStrandedError(err, holding);
     await fs.rm(holding, { recursive: true, force: true }).catch(() => undefined);
     throw err;
   }
@@ -120,6 +119,5 @@ export async function replaceDirFiles(targetDir: string, def: CategoryDef, incom
   await fs.rm(holding, { recursive: true, force: true }).catch((err: unknown) => {
     sendLog(`⚠️ Backup restore could not remove ${holding}: ${err instanceof Error ? err.message : String(err)}`);
   });
-  // A whole-dir restore also drops subfolders the backup does not have.
   if (wholeDir) await pruneEmptyDirs(root);
 }

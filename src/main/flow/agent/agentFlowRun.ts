@@ -7,21 +7,12 @@ import type { FlowHold } from './agentFlowShared';
 import { targetError } from './agentFlowEdit';
 import type { FlowToolOutcome } from './agentFlowEdit';
 
-/**
- * `/agent`'s `run_flow`: "test it" runs a saved flow once, now, the way Run in the editor does —
- * a switched-off flow too, since testing comes before switching on. Which flow is decided here
- * like `edit_flow`'s (blank = the last one this conversation made or changed).
- *
- * From a bot, `mayRunFromChat` decides; the rest wait for the desktop, where the owner sees them.
- */
-
 export const RUN_FLOW_LINE = '- "run_flow": Run a saved flow once now, to test it (off ones too). config keys: "flow" (its name; omit for the last one in this chat) → returns: how the run went.';
 
 export interface FlowRunToolContext {
   listFlows?: () => readonly FlowDefinition[];
   runFlow?: (flowId: string) => Promise<FlowExecutionResult>;
   recentFlows: readonly FlowRef[];
-  /** A bot run (the asker answers in the chat): set for every bot run that may use flow tools. */
   hold?: FlowHold;
 }
 
@@ -32,7 +23,6 @@ function preview(text: string): string {
   return flat.length > RUN_OUTPUT_PREVIEW_CHARS ? `${flat.slice(0, RUN_OUTPUT_PREVIEW_CHARS)}…` : flat;
 }
 
-/** How the run went, for the model to tell the user: never a raw dump of every step's output. */
 export function describeRun(flow: FlowDefinition, result: FlowExecutionResult): string {
   const name = `"${flow.name}"`;
   if (result.aborted) return `The test run of ${name} was stopped before it finished (${result.completedSteps} of ${result.totalSteps} steps ran).`;
@@ -47,12 +37,6 @@ export function describeRun(flow: FlowDefinition, result: FlowExecutionResult): 
   return lines.join('\n');
 }
 
-/**
- * A bot run may test a flow unless that skips a review: a flow that acts on the computer and is
- * switched off was switched off for the owner to look at on the computer, and an admin who is not
- * the owner never runs such steps nor ones that read the owner's data or act as the owner. The
- * owner's own switched-on flow runs on its trigger anyway, so testing it is no new power.
- */
 export function mayRunFromChat(flow: FlowDefinition, hold: FlowHold): boolean {
   const sensitive = sensitiveTypesOf(flow.steps.map((step) => String(step.type))).length > 0;
   if (!hold.owner) return !sensitive && !ownerOnlyReason(flow, hold);

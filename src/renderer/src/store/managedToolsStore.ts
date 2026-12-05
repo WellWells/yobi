@@ -4,10 +4,8 @@ import { managedToolsApi } from '../api/electronApi';
 import type { ManagedToolId, ManagedToolState } from '../../../shared/managedTools';
 
 interface ManagedToolsStore {
-  /** Empty until main has answered the first read. */
   states: Partial<Record<ManagedToolId, ManagedToolState>>;
   initialize: () => void;
-  /** Reads every tool again, looking each one up on this computer (a copy installed meanwhile). */
   refresh: () => Promise<void>;
   apply: (states: readonly ManagedToolState[]) => void;
 }
@@ -37,7 +35,6 @@ export const useManagedToolsStore = create<ManagedToolsStore>((set, get) => ({
   }),
 }));
 
-/** One tool's state, subscribing to main's broadcasts the first time anything asks. */
 export function useManagedToolState(id: ManagedToolId): ManagedToolState | null {
   useEffect(() => useManagedToolsStore.getState().initialize(), []);
   return useManagedToolsStore((s) => s.states[id] ?? null);

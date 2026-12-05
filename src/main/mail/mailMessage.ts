@@ -1,8 +1,3 @@
-/**
- * Turns what the IMAP client and the MIME parser return into the compact shapes the model and the
- * flow step read: addresses as one string, times in the host zone, the body cut to a budget with
- * the cut said out loud, and attachments listed by name — never their bytes.
- */
 import { localIsoString } from '../../shared/localTime';
 
 export const BODY_MAX_CHARS = 8_000;
@@ -25,13 +20,10 @@ export interface MailSummaryInput {
   labels?: readonly string[];
 }
 
-/** One line of a search result. Flags and counts are left out when they are off or zero. */
 export interface MailSummary {
   id: string;
-  /** With several mailboxes searched together: the one that received it. */
   account?: string;
   from: string;
-  /** Only when replies go somewhere other than `from`. */
   reply_to?: string;
   to?: string;
   subject: string;
@@ -69,19 +61,16 @@ export interface MailAttachmentInfo {
 export interface MailDetail {
   id: string;
   from: string;
-  /** Only when replies go somewhere other than `from`. */
   reply_to?: string;
   to: string;
   cc?: string;
   subject: string;
   date: string;
   body: string;
-  /** Set when `body` was cut; the rest of the message was not read. */
   truncated?: { shown_chars: number; total_chars: number };
   attachments?: MailAttachmentInfo[];
 }
 
-/** "Re: " once, whatever the original already had (Re:, RE:, 回覆:). */
 export function replySubject(subject: string | undefined): string {
   const bare = (subject ?? '').trim();
   return /^(re|回覆|回复)\s*[:：]/i.test(bare) ? bare : `Re: ${bare}`.trim();
@@ -98,10 +87,6 @@ export function formatAddresses(list: readonly AddressLike[] | undefined): strin
   return (list ?? []).map(formatAddress).filter(Boolean).join(', ');
 }
 
-/**
- * The Reply-To written out when it points somewhere other than the sender, else ''. A reply goes
- * there, so it has to be visible: phishing sets From to the boss and Reply-To to itself.
- */
 export function divergentReplyTo(from: readonly AddressLike[] | undefined, replyTo: readonly AddressLike[] | undefined): string {
   const addresses = (list: readonly AddressLike[] | undefined) => new Set((list ?? []).map((a) => (a.address ?? '').trim().toLowerCase()).filter(Boolean));
   const target = addresses(replyTo);
@@ -133,7 +118,6 @@ export function toMailSummary(input: MailSummaryInput): MailSummary {
   return summary;
 }
 
-/** Line endings unified, trailing spaces dropped, runs of blank lines folded to one. */
 export function cleanBody(text: string): string {
   return text
     .replace(/\r\n?/g, '\n')
@@ -147,7 +131,6 @@ export function clipBody(text: string, max: number): { text: string; truncated: 
   return { text: text.slice(0, max), truncated: true };
 }
 
-/** Real attachments only: inline images that a signature or HTML body shows have no filename. */
 export function listAttachments(parsed: ParsedMailLike): MailAttachmentInfo[] {
   return (parsed.attachments ?? [])
     .map((part, index) => ({ part, index }))
@@ -181,7 +164,6 @@ export function toMailDetail(id: string, parsed: ParsedMailLike, maxChars: numbe
   return detail;
 }
 
-/** The MIME tree IMAP's BODYSTRUCTURE returns, as much of it as counting attachments needs. */
 export interface BodyStructureLike {
   type?: string;
   disposition?: string;

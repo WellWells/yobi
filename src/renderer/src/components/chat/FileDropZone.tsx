@@ -17,13 +17,11 @@ function isExternalFileDrag(event: { dataTransfer: DataTransfer | null }): boole
 
 const FileDragActive = createContext(false);
 
-/** The chat view's outer row: a file dragged over it raises every `FileDropZone` inside (import vs attach). */
 export const FileDragArea: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [active, setActive] = useState(false);
   const depth = useRef(0);
 
   useEffect(() => {
-    // A file dropped anywhere the zones do not cover must not navigate the window to it.
     const prevent = (event: DragEvent) => {
       if (carriesFiles(event)) event.preventDefault();
     };
@@ -34,8 +32,6 @@ export const FileDragArea: React.FC<{ children: React.ReactNode }> = ({ children
     const onLeave = (event: DragEvent) => {
       if (isLeavingWindow(event, window.innerWidth, window.innerHeight)) clearInternalFileDrag();
     };
-    // An OS drag delivers no mouse moves, and the moves before it takes over hold the button;
-    // a bare move means the drag is over — the only sign left after Esc cancels it in-window.
     const onMove = (event: MouseEvent) => {
       if (event.buttons === 0) clearInternalFileDrag();
     };
@@ -73,7 +69,6 @@ export const FileDragArea: React.FC<{ children: React.ReactNode }> = ({ children
     <FileDragActive.Provider value={active}>
       <Flex
         flex={1}
-        // The narrow window's sidebar drawer and its backdrop are placed in this row.
         pos="relative"
         style={{ overflow: 'hidden' }}
         onDragEnter={handleDragEnter}
@@ -91,7 +86,6 @@ interface FileDropZoneProps {
   icon: LucideIcon;
   title: string;
   detail?: string;
-  /** Take the remaining width of the row (the chat), rather than the child's own (the list). */
   grow?: boolean;
   children: React.ReactNode;
 }

@@ -15,13 +15,8 @@ export interface FolderWatchHandle {
   close(): void;
 }
 
-/** The file system as the folder trigger uses it, so a test can stand in for it. */
 export interface FileWatchFs {
   stat(target: string): Promise<WatchedFileStat | null>;
-  /**
-   * Every file under the folder (one level, or all levels), by absolute path. Names only: a
-   * Downloads folder holds thousands of files, and only the new ones are ever looked at closer.
-   */
   list(folder: string, recursive: boolean): Promise<Set<string>>;
   canRead(target: string): Promise<boolean>;
   watch(folder: string, recursive: boolean, onEvent: () => void, onError: (err: unknown) => void): FolderWatchHandle;
@@ -44,8 +39,6 @@ function openWatcher(folder: string, recursive: boolean, onEvent: () => void): f
     return fs.watch(folder, { recursive, persistent: false }, () => onEvent());
   } catch (err) {
     if (!recursive) throw err;
-    // A platform without recursive watching: changes in subfolders are still found by the next
-    // read of the folder, which any change at the top starts.
     sendLog(`⚠️ [Flow] This system cannot watch inside subfolders of "${folder}" — watching the folder itself`);
     return fs.watch(folder, { persistent: false }, () => onEvent());
   }

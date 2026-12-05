@@ -6,13 +6,9 @@ import type { SkillInstance, TriggerConfig } from '../../../../../shared/types';
 import { list, stepDisplayName, t } from './core';
 import type { StepSummaryContext } from './types';
 
-/** What the steps before one can hand it: the outputs and loop variables in its scope. */
 export interface StepScope {
-  /** Output name → index of the step that makes it, for outputs still in scope. */
   outputs: ReadonlyMap<string, number>;
-  /** Open loops around the step, outermost first. */
   loops: ReadonlyArray<{ name: string; index: number }>;
-  /** The latest step in scope whose file is `{{file}}`, or null. */
   fileStep: number | null;
 }
 
@@ -25,12 +21,6 @@ interface Frame {
 
 const scopeCache = new WeakMap<readonly SkillInstance[], StepScope[]>();
 
-/**
- * The scope before each step, walked the way the runner and `checkVariableReferences` walk it:
- * an output made inside a loop, and a file made there, are gone after its `end_loop`. One walk
- * per steps array (the store replaces the array on every edit), so a 200-step outline is O(n²)
- * copies once, not per row.
- */
 export function flowScopes(steps: readonly SkillInstance[]): StepScope[] {
   const cached = scopeCache.get(steps);
   if (cached) return cached;
@@ -66,15 +56,12 @@ export function scopeAt(steps: readonly SkillInstance[], index: number): StepSco
 export type RefKind = 'step' | 'loop' | 'file' | 'builtin' | 'variable' | 'missing' | 'outOfScope';
 
 export interface DescribedRef {
-  /** "#2 讀取訂閱", "觸發輸入", "流程設定：語言"; the raw `{{ref}}` when it resolves to nothing. */
   text: string;
   resolved: boolean;
   kind: RefKind;
-  /** The step it comes from (a step output, a loop's item, a step's file). */
   stepIndex?: number;
 }
 
-/** "#4 整理文章": a step by its card number and name. */
 export function stepRef(ctx: StepSummaryContext, index: number): string {
   const step = ctx.steps[index];
   return step ? `#${index + 1} ${stepDisplayName(step, ctx.t)}` : `#${index + 1}`;
@@ -88,11 +75,6 @@ function inputVariables(triggers: readonly TriggerConfig[]): string[] {
   });
 }
 
-/**
- * What a `{{…}}` in this step's fields stands for, in words: the step that makes it (in this
- * step's scope), the loop item, the trigger's input, a flow setting by its name. Without
- * `ctx.triggers` / `ctx.variables` the trigger inputs and settings are taken on trust.
- */
 export function describeRef(ref: string, ctx: StepSummaryContext): DescribedRef {
   const name = ref.trim().replace(/^\{\{\s*/, '').replace(/\s*\}\}$/, '');
   const raw = `{{${name}}}`;
@@ -137,12 +119,10 @@ export function describeRef(ref: string, ctx: StepSummaryContext): DescribedRef 
 
 const REF_RE = /\{\{\s*([^{}]+?)\s*\}\}/g;
 
-/** Every `{{…}}` in a text, in order, without repeats. */
 export function refsIn(text: string): string[] {
   return [...new Set([...text.matchAll(REF_RE)].map((match) => match[1]))];
 }
 
-/** The first reference in these fields that resolves to nothing here, with why. */
 export function firstBadRef(ctx: StepSummaryContext, texts: readonly string[]): string | undefined {
   for (const text of texts) {
     for (const ref of refsIn(text)) {
@@ -157,10 +137,6 @@ export function firstBadRef(ctx: StepSummaryContext, texts: readonly string[]): 
   return undefined;
 }
 
-/**
- * "← #3 讀取文章": where a field's data comes from, by the steps and loops it reads (built-ins
- * such as the clipboard count too). Nothing when the field reads nothing.
- */
 export function sourceOf(ctx: StepSummaryContext, ...texts: string[]): string | undefined {
   const names: string[] = [];
   for (const text of texts) {

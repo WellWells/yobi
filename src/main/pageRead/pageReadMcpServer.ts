@@ -1,10 +1,3 @@
-/**
- * In-process MCP server for reading a page's text by its link. Takes the reader as a parameter; the
- * real one is wired in pageReadConnection.ts.
- *
- * On by default, so it carries no connector notes (they sit in every turn): what the model must know
- * is in the description's first sentence, the part the catalog shows.
- */
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { ToolError, createToolServer, type ToolServer } from '../mcp/inProcessServer';
 import { ALSO_NAMED } from '../mcp/schemaAliases';
@@ -16,7 +9,6 @@ export interface PageReadMcpDeps {
   read: (url: string, signal?: AbortSignal) => Promise<PageRead>;
 }
 
-/** Sized like `ptt_read_post`: arrives whole as a BYOK observation and on a browser run. */
 export const PAGE_TEXT_MAX_CHARS = 12_000;
 
 const PREVIEW_NOTE = 'The page marks itself as for subscribers, so this may be its public opening only. If the text stops short, tell the user so.';
@@ -51,8 +43,6 @@ function noteOn(page: PageRead): Record<string, string> {
 }
 
 export function createPageReadMcpServer(deps: PageReadMcpDeps): ToolServer {
-  // Going on through a long page names the same link again, and reading it can take a hidden
-  // window half a minute. Only public pages, read signed out, so any caller may share it.
   let last: { asked: string; page: PageRead } | null = null;
   const pageFor = async (url: string, start: number, signal?: AbortSignal): Promise<PageRead> => {
     if (start > 0 && last && (last.asked === url || last.page.url === url)) return last.page;

@@ -33,7 +33,6 @@ export function getLineRuntimeSnapshot(): LineRuntimeSnapshot {
   return _lineRuntimeSnapshot;
 }
 
-/** The Messaging API bot's own user id while it runs ('' = stopped or not read yet). */
 let _lineBotUserId = '';
 
 export function setLineBotUserId(userId: string): void {
@@ -57,7 +56,6 @@ export function consumeLinePairingCode(
   return pairingBridge.consumePairingCode(code, user);
 }
 
-/** Pairs without a code, as `/pair <code>` would; false = already paired, nothing changed. */
 export function pairLineUserWithoutCode(user: LinePairingUserProfile): boolean {
   return pairingBridge.pairWithoutCode(user);
 }

@@ -19,17 +19,12 @@ interface TurnFileMenuState {
   file: string;
 }
 
-/** Does it, and says so when the file has gone since the turn was saved. */
 async function runTurnFileAction(action: TurnFileAction, file: string, t: Translate): Promise<boolean> {
   const done = await fileApi.turnFileAction(action, file);
   if (!done) showAppNotice({ message: t('chat.attachment.missing'), level: 'warning' });
   return done;
 }
 
-/**
- * What a click on a file does: its default app, or for a type a click must not hand to one (a
- * script), its place in the folder.
- */
 export function openTurnFile(file: string, t: Translate): void {
   if (turnFileOpens(file)) void runTurnFileAction('open', file, t);
   else void fileApi.showInFolder(file);
@@ -78,7 +73,6 @@ const TurnFileMenu: React.FC<{ menu: TurnFileMenuState; onClose: () => void }> =
   );
 };
 
-/** The right-click menu of the files a conversation shows: draw `menu`, call `openMenu` on the event. */
 export function useTurnFileMenu(): {
   openMenu: (file: string, event: React.MouseEvent) => void;
   menu: React.ReactNode;

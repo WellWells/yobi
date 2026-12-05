@@ -21,14 +21,7 @@ interface LanguageMenuItemsProps {
   microsoft?: boolean;
   defaultTag: TranslateLanguage;
   onPick: (tag: TranslateLanguage) => void;
-  /** Which side the nested menus open to (the ⋮ sits at the window's right edge). */
   subPosition?: 'left-start' | 'right-start';
-  /**
-   * When the search box takes focus. `open`: as the menu opens (a menu of its own, whose `Menu`
-   * sets `withInitialFocusPlaceholder={false}` so the focus trap lands here). `keyboard`: in a
-   * submenu, only when it was opened from the keyboard — opened by hovering past it, focus stays
-   * where the reader was typing (the ⋮'s own search).
-   */
   searchFocus?: 'open' | 'keyboard';
   t: (key: string) => string;
 }
@@ -36,11 +29,6 @@ interface LanguageMenuItemsProps {
 const LIST_MAX_HEIGHT = 300;
 const MODEL_DROPDOWN_STYLE = { maxHeight: 320, overflowY: 'auto' } as const;
 
-/**
- * The languages to translate into: a search box, then the recently used languages and the
- * default, then every language in name order (a query narrows it to one list), and, last, the
- * model that translates (the quick-action model the writing tools share).
- */
 export const LanguageMenuItems: React.FC<LanguageMenuItemsProps> = ({
   defaultTag, onPick, microsoft, subPosition = 'right-start', searchFocus = 'open', t,
 }) => {
@@ -59,14 +47,12 @@ export const LanguageMenuItems: React.FC<LanguageMenuItemsProps> = ({
     void ensureWritingModel();
   }, []);
 
-  // Layout effect: the listener is in place before Mantine's first-row focus (16 ms) can arrive.
   useLayoutEffect(() => {
     const input = inputRef.current;
     if (searchFocus !== 'keyboard' || !input) return undefined;
     return watchSubmenuKeyboardFocus(input);
   }, [searchFocus]);
 
-  // A query highlights its first match, so Enter takes it; no query, no highlight.
   useEffect(() => {
     const dropdown = menuDropdownOf(inputRef.current);
     if (searching && matches.length > 0) setMenuActive(dropdown, menuItemsOf(dropdown)[0] ?? null);
@@ -88,7 +74,6 @@ export const LanguageMenuItems: React.FC<LanguageMenuItemsProps> = ({
     event.stopPropagation();
   };
 
-  // Focus on a row (reached with the arrow keys) and a letter typed: the letter goes to the search.
   const redirectTyping = (event: React.KeyboardEvent): void => {
     if (event.target === inputRef.current || !isTypingKey(event)) return;
     event.stopPropagation();

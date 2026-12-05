@@ -12,42 +12,31 @@ import type { ShortcutRowMessage } from './useShortcutSettings';
 
 export const IS_MAC = isMac;
 
-/** Another OS hotkey slot: main refuses a combo one of these already holds. */
 export interface OtherHotkeySlot {
   labelKey: string;
   combo: string;
 }
 
 export interface HotkeySlot {
-  /** The stored combo, read from a store so every page showing it follows one value. Empty = off. */
   current: string;
   save: (accelerator: string) => Promise<HotkeyBindResult>;
-  /** Called after main accepted the combo, for slots whose store is not updated by `save` itself. */
   onSaved?: (accelerator: string) => void;
   defaultValue: string;
-  /** The other OS hotkeys, the only ones main checks a conflict against. */
   others: readonly OtherHotkeySlot[];
 }
 
-/** The ask, quick-export and screen-region hotkeys, as each slot's `others` lists them. */
 export const OS_HOTKEY_LABEL_KEYS = {
   ask: 'settings.shortcut.global.ask',
   quickExport: 'settings.shortcut.global.quickExport',
   region: 'settings.shortcut.global.regionAsk',
 } as const;
 
-/** The name of the slot holding `attempted`; the first one when main's view was newer than ours. */
 export function conflictLabelKey(others: readonly OtherHotkeySlot[], attempted: string): string {
   return (others.find((other) => comboOverlaps(other.combo, attempted, isMac)) ?? others[0])?.labelKey ?? '';
 }
 
-/**
- * One of the OS-wide hotkeys. They have no on/off switch: an empty combo is "off", recorded
- * with Backspace, and restoring the default turns the hotkey back on.
- */
 export function useHotkeyRecorderCore({ current, save, onSaved, defaultValue, others }: HotkeySlot) {
   const t = useI18nStore((s) => s.t);
-  // Keyed by the combo it was reported for, so a value restored from a backup drops a stale warning.
   const [status, setStatus] = useState<{ combo: string; result: HotkeyBindResult; attempted: string } | null>(null);
 
   const commitCombo = useCallback(async (next: string): Promise<HotkeyBindResult> => {
@@ -85,7 +74,6 @@ export function useHotkeyRecorderCore({ current, save, onSaved, defaultValue, ot
   return {
     currentHotkey: current,
     defaultValue,
-    /** Anything but the default, an empty (switched-off) combo included. */
     modified: !comboOverlaps(current, defaultValue, isMac),
     message,
     commitCombo,
@@ -113,7 +101,6 @@ export function useHotkeyRecorder(): HotkeyRecorder {
   });
 }
 
-/** Box a screen region and ask about it. */
 export function useRegionHotkeyRecorder(): HotkeyRecorder {
   const current = useAppStore((s) => s.regionHotkey);
   const setRegionHotkey = useAppStore((s) => s.setRegionHotkey);

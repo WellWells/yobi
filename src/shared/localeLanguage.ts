@@ -1,4 +1,3 @@
-/** English names of the app's languages, for telling a model which one to write in. */
 export const LOCALE_LANGUAGE_NAMES: Readonly<Record<string, string>> = {
   'en-US': 'English',
   de: 'German',

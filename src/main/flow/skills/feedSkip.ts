@@ -4,34 +4,19 @@ import { fenceUntrusted } from '../../../shared/promptFencing';
 import { responseLanguage } from '../../../shared/promptLanguage';
 import { extractJsonFromLlmResponse } from '../../../shared/llmJsonExtract';
 
-/**
- * "Skip these kinds of articles": the user writes, one per line, the kinds of feed article they do
- * not want (sponsored posts, deal roundups) and a model reads each new item's title, author,
- * categories and the feed's own summary to say KEEP or SKIP before the flow fetches it. No keyword
- * matching: the rules are in the user's language, the feed often in another, and the same words
- * appear in articles of another kind ("tickets go on sale").
- */
-
-/** Items per judging call: one run hands on at most a burst cap of them; a setup try reads more. */
 export const SKIP_JUDGE_BATCH = 30;
-/** The summary the judge reads, shorter than the parsed one so a batch stays small. */
 const JUDGE_SUMMARY_CHARS = 200;
-/** The most items a setup analysis or try reads, in feed order. */
 export const FEED_ANALYSIS_MAX_ITEMS = 60;
 export const SKIP_RULES_MAX = 10;
 
 export interface SkipVerdict {
   skip: boolean;
-  /** 1-based rule the item matched; absent when kept. */
   rule?: number;
-  /** Why the model skipped it, in a few words, so the user can check the call later. */
   reason?: string;
 }
 
-/** The longest reason kept from an answer. */
 const SKIP_REASON_MAX_CHARS = 120;
 
-/** The user's rules: one per non-blank line, at most `SKIP_RULES_MAX`. */
 export function parseSkipRules(text: string | undefined): string[] {
   return (text ?? '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean).slice(0, SKIP_RULES_MAX);
 }
@@ -70,10 +55,6 @@ export function buildSkipJudgePrompt(items: readonly RssFeedItem[], rules: reado
   ].join('\n');
 }
 
-/**
- * The verdicts in item order. An item the answer leaves out, or a rule number that does not exist,
- * is kept; an answer with no verdict line at all is not an answer and throws.
- */
 export function parseSkipVerdicts(answer: string, itemCount: number, ruleCount: number): SkipVerdict[] {
   const verdicts: SkipVerdict[] = Array.from({ length: itemCount }, () => ({ skip: false }));
   let read = 0;
@@ -84,7 +65,6 @@ export function parseSkipVerdicts(answer: string, itemCount: number, ruleCount: 
     const index = Number(match[1]) - 1;
     if (index < 0 || index >= itemCount || match[2].toUpperCase() !== 'SKIP') continue;
     const rule = match[3] === undefined ? undefined : Number(match[3]);
-    // A skip that names no rule, or one that is not there, cannot be shown or trusted.
     if (rule === undefined || rule < 1 || rule > ruleCount) continue;
     const reason = cut((match[4] ?? '').replace(/[*`]/g, '').trim(), SKIP_REASON_MAX_CHARS);
     verdicts[index] = { skip: true, rule, ...(reason ? { reason } : {}) };
@@ -95,7 +75,6 @@ export function parseSkipVerdicts(answer: string, itemCount: number, ruleCount: 
 
 export interface FeedKind {
   name: string;
-  /** 0-based indexes into the analysed items. */
   items: number[];
 }
 
@@ -119,7 +98,6 @@ export function buildFeedKindsPrompt(items: readonly RssFeedItem[], locale: stri
   ].join('\n');
 }
 
-/** The kinds the answer names, with item numbers turned into indexes; each item counted once. */
 export function parseFeedKinds(answer: string, itemCount: number): FeedKind[] {
   const parsed = extractJsonFromLlmResponse(answer);
   const list = (parsed as { kinds?: unknown } | null)?.kinds;
@@ -143,17 +121,14 @@ export function parseFeedKinds(answer: string, itemCount: number): FeedKind[] {
   return kinds.sort((a, b) => b.items.length - a.items.length);
 }
 
-/** Batches of items to judge, in order. */
 export function judgeBatches<T>(items: readonly T[]): T[][] {
   const batches: T[][] = [];
   for (let i = 0; i < items.length; i += SKIP_JUDGE_BATCH) batches.push(items.slice(i, i + SKIP_JUDGE_BATCH));
   return batches;
 }
 
-/** Sends one prompt to the model the step names and returns its answer. */
 export type SkipAsk = (prompt: string) => Promise<string>;
 
-/** What a run judges with: the model, and the interface language its reasons are written in. */
 export interface SkipJudge {
   ask: SkipAsk;
   locale: string;
@@ -161,22 +136,15 @@ export interface SkipJudge {
 
 export interface SkipJudgement {
   verdicts: SkipVerdict[];
-  /** Batches whose answer failed or could not be read: their items were kept. */
   failedBatches: number;
-  /** The first failure's message, for the log. */
   firstError?: string;
 }
 
-/** A stop the user asked for: passed on, never read as a failed judgement that keeps everything. */
 function isStop(err: unknown): boolean {
   const name = err instanceof Error ? err.name : '';
   return name === 'FlowAbortError' || name === 'AbortError';
 }
 
-/**
- * Every item's verdict, batch by batch. A batch the model fails or answers unreadably keeps all its
- * items (the flow goes on as if there were no rules); a stop is thrown.
- */
 export async function judgeFeedItems(
   items: readonly RssFeedItem[],
   rules: readonly string[],

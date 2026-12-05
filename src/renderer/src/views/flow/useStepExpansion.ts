@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
-/** A new step, or a loop or condition with its end marker; more at once is a whole flow replaced. */
 const MAX_OPENED_ON_ADD = 2;
 
 export interface StepExpansion {
@@ -9,18 +8,12 @@ export interface StepExpansion {
   setAll: (stepIds: readonly string[], open: boolean) => void;
 }
 
-/**
- * Which step cards are drawn open. A flow opens with every card folded; a step that appears while
- * it is open (one added, or a loop with its end) opens, and so does a step the last run failed on.
- * The editor stays mounted across flows, so a different flow id starts over.
- */
 export function useStepExpansion(flowId: string, stepIds: readonly string[], failedIds: readonly string[]): StepExpansion {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set(failedIds));
   const seen = useRef({ flowId, ids: new Set(stepIds) });
   const stepKey = stepIds.join('\n');
   const failedKey = failedIds.join('\n');
 
-  // Layout effect: a step just added must not flash folded for a frame.
   useLayoutEffect(() => {
     const ids = stepKey ? stepKey.split('\n') : [];
     const before = seen.current;

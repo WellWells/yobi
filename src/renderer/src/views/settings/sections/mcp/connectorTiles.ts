@@ -13,10 +13,6 @@ export interface ConnectorTile {
   haystack: string;
 }
 
-/**
- * The line under a connector's name. A failure reason replaces the description, except for a
- * server that only needs signing in again: its badge already says so.
- */
 export function connectorCardDetail(server: McpServerView | undefined, description: string): string {
   if (!server?.error || server.status === 'connected' || server.status === 'needs_auth') return description;
   return server.error;
@@ -42,7 +38,7 @@ export function buildTiles(servers: readonly McpServerView[], t: (key: string) =
   }
 
   for (const server of servers) {
-    if (findBuiltinConnector(server.id)) continue; // rendered by its own built-in card
+    if (findBuiltinConnector(server.id)) continue;
     if (findCatalogEntry(server.url)) continue;
     tiles.push({
       key: server.id,
@@ -56,10 +52,6 @@ export function buildTiles(servers: readonly McpServerView[], t: (key: string) =
   return tiles;
 }
 
-/**
- * A built-in card goes through the same search and chips as the catalog: it has no catalog
- * category and no open-access entry, so only "All" and "Connected" can keep it.
- */
 export function builtinTile(
   id: string,
   servers: readonly McpServerView[],
@@ -83,10 +75,6 @@ export function matchesFilter(tile: ConnectorTile, filter: string): boolean {
   return tile.category === filter;
 }
 
-/**
- * Stable split: what the user already added (a saved remote server, a built-in switched on)
- * comes first, the rest of the gallery after it, each part in its original order.
- */
 export function addedFirst<T>(items: readonly T[], isAdded: (item: T) => boolean): { added: T[]; rest: T[] } {
   const added: T[] = [];
   const rest: T[] = [];

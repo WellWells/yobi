@@ -4,17 +4,10 @@ import type { FlowDefinition, TriggerConfig } from '../../../../shared/types';
 import { hasFileTrigger } from '../../../../shared/flowFileTrigger';
 import { hasMessageTrigger } from '../../../../shared/flowMessageTrigger';
 
-/** The trigger a step's Bot fields describe: the flow's first Bot trigger, else its main one. */
 export function flowBotTrigger(flow: FlowDefinition): TriggerConfig {
   return [flow.trigger, ...(flow.extraTriggers ?? [])].find((tr) => tr.type === 'bot') ?? flow.trigger;
 }
 
-/**
- * What the step at `index` can take from the flow, for its Insert data menu and its draft button.
- * Built when one of those opens, from the flow as it is then, instead of handing every card arrays
- * of the steps before it: those arrays change with every keystroke anywhere above, so each card
- * would draw again on each key.
- */
 export function stepVarInput(flow: FlowDefinition, index: number): AvailableVarsInput {
   const allPrevSteps = flow.steps.slice(0, Math.max(0, index));
   const loopVars: LoopVarHint[] = [];

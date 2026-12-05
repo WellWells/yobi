@@ -29,10 +29,6 @@ import {
 
 export * from './state';
 
-/**
- * Lives outside config.json on purpose: a second file with its own lifecycle lets pairings survive a
- * config reset or the restore of an older backup.
- */
 let cache: BotContactMap | null = null;
 let writeChain: Promise<void> = Promise.resolve();
 
@@ -42,11 +38,6 @@ function storePath(): string {
 
 let loading: Promise<void> | null = null;
 
-/**
- * Reads the file once; callers arriving while it is read wait for that one read, so a second read
- * landing late cannot replace a change made in between. Writers read `cache` again after the
- * await, never the value from before it.
- */
 async function load(): Promise<BotContactMap> {
   if (cache) return cache;
   loading ??= (async () => {
@@ -84,7 +75,6 @@ export async function recordBotContact(input: BotContactInput): Promise<void> {
   await persist();
 }
 
-/** An unpaired person addressed the bot in `chatId`; recorded for the owner's "used the bot" list. */
 export async function recordBotUse(input: Omit<BotContactInput, 'kind'>, chatId: string): Promise<void> {
   await load();
   const current = cache ?? {};
@@ -92,7 +82,6 @@ export async function recordBotUse(input: Omit<BotContactInput, 'kind'>, chatId:
   await persist();
 }
 
-/** An unpaired person asked in a private chat to use the bot; recorded with the time. */
 export async function recordBotPairingRequest(input: Omit<BotContactInput, 'kind'>, now = new Date().toISOString()): Promise<void> {
   await load();
   const current = cache ?? {};
@@ -102,7 +91,6 @@ export async function recordBotPairingRequest(input: Omit<BotContactInput, 'kind
   await persist();
 }
 
-/** The managers got the card of this person's waiting request. */
 export async function markBotPairingCardSent(platform: BotPlatform, id: string, now = new Date().toISOString()): Promise<void> {
   await load();
   const current = cache ?? {};
@@ -112,7 +100,6 @@ export async function markBotPairingCardSent(platform: BotPlatform, id: string, 
   await persist();
 }
 
-/** Drops a person's request to pair (they were paired or blocked); the entry stays. */
 export async function clearBotPairingRequest(platform: BotPlatform, id: string): Promise<void> {
   await load();
   const current = cache ?? {};
@@ -122,7 +109,6 @@ export async function clearBotPairingRequest(platform: BotPlatform, id: string):
   await persist();
 }
 
-/** One entry, or undefined when the directory never saw it. */
 export async function findBotContact(platform: BotPlatform, kind: BotContactKind, id: string): Promise<BotContact | undefined> {
   await load();
   return (cache ?? {})[contactKey(platform, kind, id.trim())];
@@ -160,10 +146,6 @@ export async function markBotReachable(
   await persist();
 }
 
-/**
- * Wraps one send. A permanent refusal is recorded against the recipient; anything else is left
- * alone so a network blip never greys out a working chat.
- */
 export async function trackBotSend<T>(
   platform: BotPlatform,
   kind: BotContactKind,

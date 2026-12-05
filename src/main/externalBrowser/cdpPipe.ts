@@ -1,19 +1,11 @@
 import type { Readable, Writable } from 'node:stream';
 
-/*
- * The DevTools protocol over `--remote-debugging-pipe`: JSON messages separated by a NUL byte, the
- * browser reading on its fd 3 and writing on its fd 4. No TCP port is opened, so no other program
- * can reach the browser. Chunks are kept as bytes until a NUL arrives, so a message split in the
- * middle of a multi-byte character still decodes.
- */
-
 export interface CdpEvent {
   method: string;
   params: Record<string, unknown>;
   sessionId?: string;
 }
 
-/** The browser went away (closed by the user, crashed, or shut down) before it answered. */
 export class BrowserClosedError extends Error {
   constructor() {
     super('The browser was closed');
@@ -34,7 +26,6 @@ export class CdpPipe {
   private chunks: Buffer[] = [];
   private ended = false;
   private markClosed: () => void = () => {};
-  /** Settles once the pipe is gone; every request still waiting has been rejected by then. */
   readonly closed: Promise<void>;
 
   constructor(private readonly toBrowser: Writable, fromBrowser: Readable) {
@@ -65,7 +56,6 @@ export class CdpPipe {
     return () => { this.listeners.delete(fn); };
   }
 
-  /** Ends the pipe on this side: waiting requests reject with `BrowserClosedError`. */
   close(): void {
     if (this.ended) return;
     this.ended = true;

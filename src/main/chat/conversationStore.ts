@@ -58,11 +58,6 @@ export async function loadConversation(filePath: string): Promise<LoadedConversa
 
 const fileChains = new Map<string, Promise<void>>();
 
-/**
- * Runs one read-modify-write of a conversation file after every earlier one on the same file. An
- * answer landing while the user saves an edit would otherwise be written over by whichever wrote
- * second, and two renames onto one file fail with EPERM on Windows.
- */
 export function withConversationFile<T>(filePath: string, work: () => Promise<T>): Promise<T> {
   const key = conversationPathKey(filePath);
   const run = (fileChains.get(key) ?? Promise.resolve()).then(work);
@@ -84,10 +79,6 @@ export function appendConversationTurn(
   });
 }
 
-/**
- * The caller's marker replaces the file's whole, except for the id and the pin: a send that began
- * before either was given must not erase it.
- */
 export function updateConversationThread(filePath: string, meta: ThreadMeta): Promise<void> {
   return withConversationFile(filePath, async () => {
     const raw = await fs.readFile(filePath, 'utf-8');
@@ -95,17 +86,14 @@ export function updateConversationThread(filePath: string, meta: ThreadMeta): Pr
   });
 }
 
-/** Far above any answer a provider returns; it only stops a runaway payload. */
 const EDITED_RESPONSE_MAX_CHARS = 2_000_000;
 
-/** The renderer's edit request, or null when any field is off. */
 export function parseResponseEditRequest(value: unknown): ResponseEditRequest | null {
   if (!value || typeof value !== 'object') return null;
   const { filePath, turnIndex, expected, response, editedAt } = value as Record<string, unknown>;
   if (typeof filePath !== 'string' || !filePath) return null;
   if (typeof turnIndex !== 'number' || !Number.isInteger(turnIndex) || turnIndex < 0) return null;
   if (typeof expected !== 'string' || typeof response !== 'string') return null;
-  // An empty answer would drop the turn out of every replay; deleting a turn is not this action.
   if (!response.trim() || response.length > EDITED_RESPONSE_MAX_CHARS) return null;
   if (editedAt !== undefined && editedAt !== null
     && (typeof editedAt !== 'string' || Number.isNaN(Date.parse(editedAt)))) return null;
@@ -118,15 +106,6 @@ export function parseResponseEditRequest(value: unknown): ResponseEditRequest | 
   };
 }
 
-/**
- * Replaces one turn's answer with the user's edit. `expected` is the answer the editor started
- * from: when the file says something else (another app changed it, or the turn moved), nothing is
- * written. `editedAt` defaults to now; undo passes back the turn's previous value, `null` for
- * a turn that had never been edited.
- *
- * An edited turn that the rolling summary already covers drops the summary, so the next replay
- * summarises the edited text instead of the original.
- */
 export function editConversationResponse(args: ResponseEditRequest): Promise<ResponseEditResult> {
   return withConversationFile(args.filePath, async (): Promise<ResponseEditResult> => {
     const raw = await fs.readFile(args.filePath, 'utf-8');
@@ -148,7 +127,6 @@ export function editConversationResponse(args: ResponseEditRequest): Promise<Res
       const { summary: _summary, summarizedTurns: _covered, ...thread } = doc.thread;
       next = writeThreadMeta(next, thread);
     }
-    // The text before the edit is kept as a version, under the id the file gets now if it had none.
     const versioned = withConversationId(next, newConversationId);
     if (versioned) {
       next = versioned.raw;
@@ -159,11 +137,6 @@ export function editConversationResponse(args: ResponseEditRequest): Promise<Res
   });
 }
 
-/**
- * A Notion document is edited as one answer (turn 0, the body): the editor and the rewrite tools
- * work on it unchanged, and the text before the save is kept as a version. Nothing goes to Notion
- * here; the document view offers what changed for the user to send.
- */
 async function editNotionDocBody(args: ResponseEditRequest, raw: string, body: string): Promise<ResponseEditResult> {
   if (args.turnIndex !== 0) return { ok: false, reason: 'missing' };
   if (body.trim() !== args.expected.trim()) return { ok: false, reason: 'conflict' };
@@ -176,12 +149,6 @@ async function editNotionDocBody(args: ResponseEditRequest, raw: string, body: s
   return { ok: true, content };
 }
 
-/**
- * Sets or removes one turn's translation (`tr`). Only that turn's marker changes: a translation is
- * not an edit (no `ed`, no version), the model never sees it (the summary and `threadTurns` stay),
- * and the answer's text is left byte for byte. `expected` is the answer the translation was made
- * from; when the file says something else, nothing is written.
- */
 export function setTurnTranslation(args: TurnTranslationRequest): Promise<TurnTranslationResult> {
   return withConversationFile(args.filePath, async (): Promise<TurnTranslationResult> => {
     const raw = await fs.readFile(args.filePath, 'utf-8');
@@ -198,23 +165,12 @@ export function setTurnTranslation(args: TurnTranslationRequest): Promise<TurnTr
   });
 }
 
-/**
- * Read-modify-write one part of the thread marker.
- *
- * `updateConversationThread` replaces the whole marker from the caller's snapshot, which is
- * correct for the chat turn runner (it owns every field) and wrong for anyone touching a single
- * one: a command run that takes minutes would write back a `threadUrl` and `threadTurns` from
- * before the turn it is landing beside, and native continuation would silently fall back to
- * replay.
- */
 export function mergeConversationThread(
   filePath: string,
   patch: Partial<Omit<ThreadMeta, 'v'>>,
 ): Promise<void> {
   return withConversationFile(filePath, async () => {
     const raw = await fs.readFile(filePath, 'utf-8');
-    // Without an h1, `writeThreadMeta` prepends the marker as line 1 and the sidebar preview (first 200
-    // chars) would show a raw HTML comment; user-dropped files may lack a title.
     if (!hasThreadMetaAnchor(raw)) return;
     const current = parseConversationDoc(raw, await conversationAliases()).thread;
     await writeFileAtomic(filePath, writeThreadMeta(raw, { ...current, ...patch, v: 1 }));

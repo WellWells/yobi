@@ -7,26 +7,17 @@ import { useSidebarViewStore } from '../../store/sidebarViewStore';
 import { MenuSwitchItem } from '../chat/MenuChoiceItem';
 import { SectionActionButton } from './SectionActionButton';
 
-/** The value of the "all models" choice; a provider name is never empty. */
 const ALL_MODELS = '';
 const MODEL_ICON_SIZE = 14;
 
 interface SidebarFilterMenuProps {
-  /** The models the 「對話」 section's conversations came from, the most used first. */
   providers: readonly string[];
-  /** The model the section is narrowed to, or null. */
   providerFilter: string | null;
   onProviderFilter: (provider: string | null) => void;
   providerIcon: (provider: string) => ModelIcon;
   t: (key: string) => string;
 }
 
-/**
- * The filter beside the 「對話」 heading, where ChatGPT, Gemini and Perplexity put theirs: Sort By
- * (it orders the folders' conversations too), Group by Date on the shared switch, and — once
- * there are conversations from two models or more — which model's to show. The model choice
- * narrows this section only; the pinned and the folders keep everything.
- */
 export const SidebarFilterMenu: React.FC<SidebarFilterMenuProps> = ({
   providers, providerFilter, onProviderFilter, providerIcon, t,
 }) => {

@@ -10,15 +10,7 @@ import type { ByokChatMessage, ByokImage, ByokPrompt } from './byokClient';
 
 export const BYOK_IMAGE_UNUSABLE_PREFIX = 'BYOK image unusable: ';
 
-/**
- * Longest edge sent. Claude scales anything larger down to about this before reading it, and
- * Gemini tiles it, so more pixels only cost upload time and request size.
- */
 const MAX_EDGE = 1_568;
-/**
- * Per picture, after re-encoding. Five of them stay well under Gemini's 20 MB inline request
- * limit once base64 grows them by a third.
- */
 const MAX_ENCODED_BYTES = 1_500_000;
 const MAX_PIXELS = 40_000_000;
 const JPEG_QUALITY = 85;
@@ -50,10 +42,6 @@ const nativeDecoder: ImageDecoder = (raw) => {
   return image.isEmpty() ? null : wrapNative(image);
 };
 
-/**
- * Puts `images` on the prompt's first user message — the opening request of a conversation, which
- * every later request of the same run sends again. No pictures = the prompt as it was.
- */
 export function withByokImages(prompt: ByokPrompt, images: readonly ByokImage[] | undefined): ByokPrompt {
   if (!images?.length) return prompt;
   const messages: readonly ByokChatMessage[] = typeof prompt === 'string' ? [{ role: 'user', content: prompt }] : prompt;
@@ -68,12 +56,6 @@ function asImage(mimeType: string, bytes: Buffer): ByokImage {
   return { mimeType, data: bytes.toString('base64') };
 }
 
-/**
- * A picture as one image-taking key reads it: PNG, JPEG or WebP, at most `MAX_EDGE` on its long
- * side and `MAX_ENCODED_BYTES` big. Sent as it is when it already fits; otherwise re-encoded — a
- * PNG stays PNG while that fits (screenshots keep sharp text and transparency), else JPEG.
- * null = not a picture this can send (unknown bytes, a GIF it cannot decode, a pixel bomb).
- */
 export function prepareByokImage(raw: Buffer, decode: ImageDecoder = nativeDecoder): ByokImage | null {
   const format = sniffImageFormat(raw);
   if (!format) return null;
@@ -83,7 +65,6 @@ export function prepareByokImage(raw: Buffer, decode: ImageDecoder = nativeDecod
 
   const decoded = decode(raw);
   if (!decoded) {
-    // Electron decodes PNG and JPEG everywhere, WebP not reliably: a small one goes as it is.
     return sendable && raw.length <= MAX_ENCODED_BYTES ? asImage(IMAGE_FORMAT_MIMES[format], raw) : null;
   }
   const { width, height } = decoded;
@@ -114,11 +95,6 @@ function unusable(filePath: string): Error {
   return new Error(`${BYOK_IMAGE_UNUSABLE_PREFIX}${path.basename(filePath)}`);
 }
 
-/**
- * Reads attached files as pictures for a BYOK request, in order, at most `BYOK_IMAGE_MAX_FILES`.
- * Throws `BYOK_IMAGE_UNUSABLE_PREFIX` + the file name for one it cannot send: answering without
- * a picture the user asked about would read as if the model had looked at it.
- */
 export async function loadByokImages(
   filePaths: readonly string[],
   decode: ImageDecoder = nativeDecoder,
@@ -140,11 +116,6 @@ export async function loadByokImages(
   return images;
 }
 
-/**
- * The pictures a BYOK request carries for `attachments`: none when there are none, or when the key
- * reads no pictures (the composer never offers one there; anything else that gets through is
- * logged and sent as text, as before pictures were supported).
- */
 export async function byokImagesFor(
   targetUrl: string,
   attachments: readonly string[] | undefined,

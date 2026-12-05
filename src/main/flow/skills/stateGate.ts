@@ -4,11 +4,6 @@ import { makeCheckpointStore } from '../checkpoint';
 import { compactLineDiff, normalizeWatchedText, sameDiffLines } from './changeDiff';
 import { envelope } from './dataSources';
 
-/**
- * `hash` is always the hash of the trimmed raw value, in both modes, so turning `withDiff` on or
- * off never reads as a change. `normHash` and `text` exist only while `withDiff` is on: the text
- * is the normalised value, kept so the next change can say what changed.
- */
 interface OnChangeCheckpoint {
   hash: string;
   updatedAt: string;
@@ -16,7 +11,6 @@ interface OnChangeCheckpoint {
   text?: string;
 }
 
-/** Past this the previous text is not kept (only its hashes), and the next change has no diff. */
 export const ON_CHANGE_TEXT_MAX_CHARS = 200_000;
 
 const store = makeCheckpointStore<unknown>('on_change');
@@ -25,7 +19,6 @@ function hashValue(value: string): string {
   return createHash('sha256').update(value, 'utf-8').digest('hex');
 }
 
-/** A hand-edited or partly restored file may hold anything; a field of the wrong type counts as absent. */
 function readCheckpoint(raw: unknown): Partial<OnChangeCheckpoint> | null {
   if (!raw || typeof raw !== 'object') return null;
   const record = raw as Record<string, unknown>;
@@ -38,7 +31,6 @@ function pad(n: number): string {
   return String(n).padStart(2, '0');
 }
 
-/** Local "YYYY-MM-DD HH:MM", or "" for a missing or unreadable time. */
 function localStamp(iso: string | undefined): string {
   if (!iso) return '';
   const date = new Date(iso);
@@ -53,7 +45,6 @@ function logUnchanged(): void {
 async function plainGate(value: string, stepId: string, previous: Partial<OnChangeCheckpoint> | null): Promise<string> {
   const hash = hashValue(value);
   if (previous?.hash === hash) {
-    // Text kept by an earlier withDiff run leaves the disk once the switch is off.
     if (previous.text !== undefined || previous.normHash !== undefined) {
       await store.save(stepId, { hash, updatedAt: previous.updatedAt ?? new Date().toISOString() });
     }
@@ -83,8 +74,6 @@ async function diffGate(value: string, stepId: string, previous: Partial<OnChang
   const previousAt = localStamp(previous?.updatedAt);
 
   const unchanged = async (resave: boolean): Promise<string> => {
-    // A hash-only checkpoint gains the text, so the next real change has a diff; a match that
-    // only whitespace allowed moves `hash` to this raw text, so switching withDiff off stays quiet.
     if (resave) {
       await store.save(stepId, {
         hash: rawHash,
@@ -104,7 +93,6 @@ async function diffGate(value: string, stepId: string, previous: Partial<OnChang
   const sameNorm = previous?.normHash !== undefined && previous.normHash === normHash;
   if (previous && (sameRaw || sameNorm)) return unchanged(previous.normHash === undefined || !sameRaw);
 
-  // Only spacing a long line's split trims away differs: the diff could not show it, so no change.
   if (previous?.text !== undefined && sameDiffLines(previous.text, norm)) return unchanged(true);
   const diff = previous?.text !== undefined ? compactLineDiff(previous.text, norm) : null;
 
@@ -117,8 +105,6 @@ async function diffGate(value: string, stepId: string, previous: Partial<OnChang
     });
   }
 
-  // Lines that only moved on a page too long for the line table list no "-" or "+" line: still a
-  // change, reported like one with no earlier text, never as an empty diff.
   if (previous.text === undefined || !diff || (diff.added === 0 && diff.removed === 0)) {
     sendLog('🔔 [Flow] on_change: value changed since last run — no line diff to show');
     return envelope(value, {
@@ -141,10 +127,6 @@ async function diffGate(value: string, stepId: string, previous: Partial<OnChang
   });
 }
 
-/**
- * Edge trigger: the value passes through only when it differs from what this step saw last run
- * (or on its first run), otherwise "". With `withDiff="true"` the step also reports what changed.
- */
 export async function execOnChange(config: Record<string, string>, stepId: string): Promise<string> {
   const value = (config.value ?? '').trim();
   const previous = readCheckpoint(await store.load(stepId));

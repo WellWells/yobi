@@ -28,10 +28,6 @@ export interface FlowSetupWizardProps {
   template: FlowTemplate | null;
   t: (key: string) => string;
   onClose: () => void;
-  /**
-   * Leaving for another view. Distinct from `onClose`, which only drops back to the template
-   * gallery still open underneath — that gallery would otherwise sit on top of Settings.
-   */
   onNavigateAway: () => void;
   onCreate: (flow: FlowDefinition) => void;
 }
@@ -49,7 +45,6 @@ export const FlowSetupWizard: React.FC<FlowSetupWizardProps> = ({ template, t, o
 
   const needsBot = useMemo(() => (flow ? analyzeFlow(flow).setup.includes('bot') : false), [flow]);
   const needsYtdlTools = useMemo(() => (flow ? flow.steps.some((s) => s.type === 'youtube_download') : false), [flow]);
-  // A string, so typing an answer (a new `flow` every keystroke) does not ask main again.
   const stepTypes = useMemo(() => (flow ? setupCheckSkills(flow).join(' ') : ''), [flow]);
 
   useEffect(() => {
@@ -61,15 +56,12 @@ export const FlowSetupWizard: React.FC<FlowSetupWizardProps> = ({ template, t, o
       lineApi.getSettings(),
       ...SOCKET_BOT_PLATFORMS.map((platform) => socketBotApi.getSettings(platform)),
     ]).then(([tg, ln, ...socket]) => {
-      // A socket bot counts once every secret it signs in with is saved (Slack has two).
       const socketReady = socket.some((s) => s !== null && Object.values(s.secrets).every((secret) => secret?.has));
       if (alive) setBotConfigured(tg.hasToken || ln.hasChannelAccessToken || socketReady);
     });
     return () => { alive = false; };
   }, [needsBot]);
 
-  // A mailbox or the LINE reader that is not set up yet stops the flow at its first run, after
-  // "Add" said nothing: the same check "Create with AI" runs before it builds, asked of main.
   useEffect(() => {
     setConnectionNeeds([]);
     if (!stepTypes) return undefined;
@@ -203,7 +195,7 @@ export const FlowSetupWizard: React.FC<FlowSetupWizardProps> = ({ template, t, o
         )}
 
         <Group justify="flex-end">
-          {/* Not "cancel": this drops back into the still-open template gallery. */}
+          {}
           <Button variant="default" size="xs" onClick={onClose}>{t('flow.setup.back')}</Button>
           <Button variant="filled" size="xs" disabled={missing.length > 0} onClick={() => onCreate(flow)}>
             {t('flow.setup.add')}

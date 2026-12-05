@@ -6,7 +6,6 @@ import { fillTemplate } from '../../../shared/fillTemplate';
 
 const EDIT_ICON = { added: Plus, removed: Minus, changed: Pencil } as const;
 
-/** The flow-level changes beyond the steps, each with the line that names it. */
 const FLAG_KEYS = [
   ['description', 'flow.versions.change.description'],
   ['variables', 'flow.versions.change.variables'],
@@ -16,14 +15,9 @@ const FLAG_KEYS = [
 export interface FlowEditRowsProps {
   edit: FlowChangeSummary;
   t: (key: string) => string;
-  /** Taller lists scroll inside this height. */
   maxHeight?: number;
 }
 
-/**
- * One line per step a change touches, then the flow-level changes: the agent's confirmation before
- * it saves over a flow, and the flow's version history, read the same.
- */
 export const FlowEditRows: React.FC<FlowEditRowsProps> = ({ edit, t, maxHeight = 200 }) => {
   const rows = (['added', 'removed', 'changed'] as const).flatMap((kind) => edit[kind].map((step, index) => ({ kind, step, index })));
   const line = (text: string): React.ReactNode => (

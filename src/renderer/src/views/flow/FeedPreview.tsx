@@ -11,7 +11,6 @@ import { fillTemplate } from '../../../../shared/fillTemplate';
 import { isPreviewableFeedUrl } from '../../../../shared/feedPreview';
 import type { FeedPreviewItem, FeedPreviewResult } from '../../../../shared/feedPreview';
 
-/** Quiet time after the last keystroke before the feed is read. */
 export const FEED_PREVIEW_DEBOUNCE_MS = 600;
 
 type Shown = Exclude<FeedPreviewResult, { status: 'cancelled' }> | { status: 'loading' };
@@ -19,7 +18,6 @@ type Shown = Exclude<FeedPreviewResult, { status: 'cancelled' }> | { status: 'lo
 const DATE_STYLE = { flexShrink: 0, fontVariantNumeric: 'tabular-nums' } as const;
 const LINK_TOOLTIP_STYLE = { overflowWrap: 'anywhere' } as const;
 
-/** One previewed item: its title linked, its date on the right, and an optional figure before the title (a PTT score). */
 export const FeedItemRow: React.FC<{ item: FeedPreviewItem; locale: string; t: (key: string) => string; lead?: string }> = ({ item, locale, t, lead }) => {
   const date = item.date ? formatTimeLabel(item.date, { now: new Date(), locale, t }) : '';
   const title = (
@@ -51,11 +49,6 @@ export const FeedItemRow: React.FC<{ item: FeedPreviewItem; locale: string; t: (
   );
 };
 
-/**
- * The latest items a feed address gives, read in main exactly as the flow's rss step reads it.
- * Every edit drops what was shown; the read waits for typing to pause and a newer one stops it.
- * Once a read settles, "read again" repeats it at once (a feed that failed or changed since).
- */
 export const FeedPreview: React.FC<{ url: string; t: (key: string) => string }> = ({ url, t }) => {
   const slot = useId();
   const locale = useI18nStore((s) => s.locale);
@@ -90,7 +83,6 @@ export const FeedPreview: React.FC<{ url: string; t: (key: string) => string }> 
       clearTimeout(timer);
       if (sent) void rssApi.cancelPreview(slot);
     };
-    // `t` is left out on purpose: a language switch must not re-read the feed.
   },[address, previewable, slot, attempt]);
 
   if (!shown) return null;

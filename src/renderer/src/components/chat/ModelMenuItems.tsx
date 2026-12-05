@@ -60,9 +60,6 @@ export const ModelMenuItems: React.FC<ModelMenuItemsProps> = ({ value, onChange 
             );
             const itemStyle: React.CSSProperties = { fontWeight: isSelected ? 600 : 400 };
 
-            // A provider opens its own model menu once its list has been read; Claude and ChatGPT
-            // only while signed in, and ChatGPT only on a plan with several versions (Plus). The
-            // same answer decides what Shift+Tab and `/model` step through.
             const subProvider = providerSubmodels(
               model.url,
               { geminiModels, claudeModels, chatgptModels, perplexityModels, needsLogin },

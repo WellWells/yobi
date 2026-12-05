@@ -67,11 +67,8 @@ export interface TelegramMessagingContext {
   getStrings: () => Record<string, string>;
   onLog: (message: string) => void;
   isPollerActive: () => boolean;
-  /** A run's question reached the chat: its message, and whether its choices were numbered. */
   onAgentAskShown?: (target: TelegramReplyTarget, shown: AgentAskShown) => void;
-  /** The run whose question this person still has to answer in this chat, or null. */
   pendingAgentAskRunId?: (chatId: number, userId: number) => string | null;
-  /** Makes a WebP photo the JPEG it goes up as; without it a WebP goes as it is. */
   webpToJpeg?: WebpDecoder;
 }
 
@@ -100,7 +97,6 @@ export async function safeSendMessage(
   }
 }
 
-/** `reply_markup` for a flow step's buttons, minted for this chat. */
 export function replyMarkupFor(chatId: number, extras?: BotSendExtras): { reply_markup?: ReturnType<typeof flowButtonKeyboard> } {
   const buttons = extras?.buttons;
   if (!buttons || buttons.items.length === 0) return {};
@@ -109,7 +105,6 @@ export function replyMarkupFor(chatId: number, extras?: BotSendExtras): { reply_
 
 type ReplyQuote = { reply_parameters?: { message_id: number; allow_sending_without_reply: true } };
 
-/** Quotes the message a send answers (`BotSendExtras.replyTo`); it still goes out if that message is gone. */
 function quoteOf(replyTo: number | undefined): ReplyQuote {
   return replyTo ? { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } } : {};
 }
@@ -140,7 +135,6 @@ export async function sendProactive(
     }
     const fallbackBody = `<i>${escapeTelegramHtml(t(s, 'telegram.msg.emptyResponse'))}</i>`;
     const bodies = chunks.length > 0 ? chunks.map(renderCompactChunk) : [fallbackBody];
-    // Read as one answer: the first message quotes the request, the buttons close the last.
     for (const [index, body] of bodies.entries()) {
       await bot.api.sendMessage(chatId, body || fallbackBody, {
         parse_mode: 'HTML',
@@ -155,10 +149,6 @@ export async function sendProactive(
   }
 }
 
-/**
- * A GIF by its bytes. Telegram turns a GIF sent as a photo into a still of its first frame, and an
- * album takes no animation at all, so a GIF always goes on its own as an animation.
- */
 async function fileIsGif(resolvedPath: string): Promise<boolean> {
   let handle: fs.FileHandle | undefined;
   try {
@@ -205,10 +195,8 @@ async function fileLooksLikeImage(resolvedPath: string): Promise<boolean> {
   }
 }
 
-/** Files Telegram's music player takes (`sendAudio`); anything else goes as a document. */
 const AUDIO_FILE_RE = /\.(?:mp3|m4a)$/i;
 
-/** What Telegram's player shows for a sound file: its own title and artist tags, and its length. */
 interface AudioMeta {
   title?: string;
   performer?: string;
@@ -223,7 +211,6 @@ function audioMeta(probe: MediaProbe | null): AudioMeta {
   };
 }
 
-/** Width, height and length of a video, for Telegram to size its player before it has the file. */
 interface VideoMeta {
   width?: number;
   height?: number;
@@ -238,35 +225,23 @@ export function videoMeta(probe: MediaProbe | null): VideoMeta {
   };
 }
 
-/**
- * A local file over the Bot API's upload limit, uploaded over MTProto as the bot (`largeUpload.ts`)
- * for its Bot API file_id, which the usual send calls take at any size. Never tried while large
- * uploads are not set up; a failed upload is logged as it came and thrown in words
- * `localizeUserFacingError` knows.
- */
 export async function largeFileId(mctx: TelegramMessagingContext, chatId: number, file: LargeUploadFile): Promise<string> {
   if (!largeUploadReady()) throw new Error(TELEGRAM_LARGE_UPLOAD_NOT_READY);
   try {
     return await uploadLargeFile(chatId, file);
   } catch (err: unknown) {
     mctx.onLog(`[telegram] large upload of ${file.path} failed: ${String(err)}`);
-    // The uploader's own coded errors (bad API id, flood wait…) already say what to fix.
     if (err instanceof Error && err.message.startsWith(MTPROTO_ERROR_PREFIX)) throw err;
     throw new Error(TELEGRAM_LARGE_UPLOAD_FAILED);
   }
 }
 
-/** Over what one Bot API upload takes (the request, not just the file). */
 export function overUploadLimit(sizeBytes: number): boolean {
   return sizeBytes > TELEGRAM_UPLOAD_LIMIT_BYTES;
 }
 
 type CaptionedOpts = { caption?: string; parse_mode?: 'HTML'; reply_markup?: ReturnType<typeof flowButtonKeyboard> } & ReplyQuote;
 
-/**
- * `sendProactiveFile` for a local file over the upload limit: the same choice of video, audio or
- * document (a photo that large goes as a document), sent by the file_id the large upload gave.
- */
 async function sendLargeFile(
   mctx: TelegramMessagingContext,
   bot: TelegramBot,
@@ -313,10 +288,6 @@ async function sendLargeFile(
   });
 }
 
-/**
- * A flow's caption as Telegram HTML: whole when it fits the caption limit, otherwise cut at a
- * paragraph, line or word (`fitTelegramCaption`) and the cut written to the log.
- */
 export function flowCaptionHtml(mctx: TelegramMessagingContext, caption: string | undefined): string {
   const source = caption ? extractResponseSection(caption, mctx.getStrings()).trim() : '';
   if (!source) return '';
@@ -353,18 +324,14 @@ export async function sendProactiveFile(
     const resolvedLocal = isRemote ? '' : await resolveSafeLocalAttachment(filePath, authorizedPaths);
     const media = (): string | InputFile => (isRemote ? filePath : new InputFile(resolvedLocal));
 
-    // A file stat cannot read is sent the usual way and fails there, in Telegram's words.
     if (!isRemote && overUploadLimit(await fs.stat(resolvedLocal).then((s) => s.size, () => 0))) {
       await sendLargeFile(mctx, bot, chatId, resolvedLocal, sendAs, captionOpts);
       return;
     }
 
-    // A local file this bot sent before goes by its file_id, not uploaded again (`fileIdCache.ts`).
     const botId = botIdOf(bot.token);
     const label = path.basename(resolvedLocal);
     if (sendAs === 'video' && !isRemote && /\.mp4$/i.test(resolvedLocal)) {
-      // Width, height and length let Telegram size the player before it has the file; without
-      // them it guesses, and a portrait Short shows up letterboxed.
       const probe = await probeMedia(resolvedLocal).catch(() => null);
       const sendOpts = { ...captionOpts, supports_streaming: true, ...videoMeta(probe) };
       await sendWithSavedFileId({
@@ -379,8 +346,6 @@ export async function sendProactiveFile(
     }
 
     if (sendAs === 'audio' && !isRemote && AUDIO_FILE_RE.test(resolvedLocal)) {
-      // Without a title and an artist Telegram's player shows the file name; an MP3 Yobi made
-      // carries the video's title and channel (`--embed-metadata`).
       const probe = await probeMedia(resolvedLocal).catch(() => null);
       const sendOpts = { ...captionOpts, ...audioMeta(probe) };
       await sendWithSavedFileId({
@@ -404,7 +369,6 @@ export async function sendProactiveFile(
         await bot.api.sendAnimation(chatId, media(), captionOpts);
       } catch (sendErr: unknown) {
         if (sendAs !== 'auto') throw sendErr;
-        // As a document Telegram still plays a GIF.
         mctx.onLog(`[telegram] animation send failed, retrying as document: ${String(sendErr)}`);
         await bot.api.sendDocument(chatId, media(), captionOpts);
       }
@@ -420,11 +384,9 @@ export async function sendProactiveFile(
       mctx.onLog('[telegram] optimized image upload unavailable; falling back to URL send');
     }
 
-    // A WebP photo goes up as a JPEG, the document it falls back to too: a WebP document is a sticker.
     const jpeg = !isRemote && mode === 'photo' ? await webpPhotoJpeg(mctx, resolvedLocal) : null;
     const photo = (): string | InputFile => (jpeg ? new InputFile(jpeg, jpegName(resolvedLocal)) : media());
 
-    // What goes up is keyed by its own bytes: the JPEG a WebP photo became, else the file.
     const identityOf = async (kind: 'photo' | 'document', bytes: Buffer | null) =>
       (isRemote ? null : await uploadIdentity(botId, kind, resolvedLocal, bytes ?? undefined));
     const sendDocument = async (input: () => string | InputFile, bytes: Buffer | null) => sendWithSavedFileId({
@@ -441,7 +403,6 @@ export async function sendProactiveFile(
           identity: await identityOf('photo', jpeg),
           byId: (fileId) => bot.api.sendPhoto(chatId, fileId, captionOpts),
           upload: () => bot.api.sendPhoto(chatId, photo(), captionOpts),
-          // Telegram keeps several sizes; the last is the largest.
           idOf: (message) => message.photo?.at(-1)?.file_id,
           onLog: mctx.onLog,
           label,
@@ -463,10 +424,6 @@ export async function sendProactiveFile(
   }
 }
 
-/**
- * The JPEG a WebP photo goes up as (`webpPhoto.ts`); null for any other picture, and when there is
- * no decoder or it fails — the file then goes as it is, still as a photo.
- */
 async function webpPhotoJpeg(mctx: Pick<TelegramMessagingContext, 'webpToJpeg' | 'onLog'>, file: string): Promise<Buffer | null> {
   if (!mctx.webpToJpeg) return null;
   try {
@@ -477,12 +434,10 @@ async function webpPhotoJpeg(mctx: Pick<TelegramMessagingContext, 'webpToJpeg' |
   }
 }
 
-/** Telegram would not take an image as a photo (its dimensions, or it could not process it). */
 function isPhotoRefused(err: unknown): boolean {
   return /PHOTO_[A-Z_]+|IMAGE_PROCESS_FAILED/.test(String(err));
 }
 
-/** Telegram refused the request body as too large: its upload cap is per request, so an album's files count together. */
 function isTooLargeError(err: unknown): boolean {
   return /\b413\b|too large/i.test(String(err));
 }
@@ -494,20 +449,15 @@ interface AlbumFile {
   path: string;
   sizeBytes: number;
   kind: 'video' | 'photo' | 'audio' | 'document';
-  /** Width, height and length of a video. */
   video?: VideoMeta;
-  /** Title, artist and length of a sound file. */
   audio?: AudioMeta;
-  /** A WebP photo made a JPEG: what goes up in place of the file. */
   jpeg?: Buffer;
 }
 
-/** What goes up for an album file: a WebP photo's JPEG, or the file itself. */
 function albumUpload(file: AlbumFile): InputFile {
   return file.jpeg ? new InputFile(file.jpeg, jpegName(file.path)) : new InputFile(file.path);
 }
 
-/** One album file sent alone by its file_id: what is left when the album of them cannot be made. */
 async function sendByFileId(bot: TelegramBot, chatId: number, file: AlbumFile, fileId: string, opts: CaptionOpts): Promise<void> {
   if (file.kind === 'video') await bot.api.sendVideo(chatId, fileId, { ...opts, supports_streaming: true, ...file.video });
   else if (file.kind === 'audio') await bot.api.sendAudio(chatId, fileId, { ...opts, ...file.audio });
@@ -515,34 +465,24 @@ async function sendByFileId(bot: TelegramBot, chatId: number, file: AlbumFile, f
   else await bot.api.sendDocument(chatId, fileId, opts);
 }
 
-/** An album file on Telegram's servers: by a single message (to delete once the album is made) or none. */
 interface StagedFile {
   messageId: number | null;
   fileId: string | undefined;
-  /** The id is a saved one (`fileIdCache.ts`): nothing went up for it this time. */
   saved?: boolean;
 }
 
-/** The file_id a sent message carries, only when it came back as the kind it was sent as. */
 function sentFileId(kind: AlbumFile['kind'], message: Message): string | undefined {
   if (kind === 'video') return message.video?.file_id;
   if (kind === 'audio') return message.audio?.file_id;
-  // Telegram keeps several sizes; the last is the largest.
   if (kind === 'photo') return message.photo?.at(-1)?.file_id;
   return message.document?.file_id;
 }
 
-/** What each album file's send is keyed by: the bytes that go up (a WebP photo's JPEG) as its kind. */
 function albumIdentities(bot: TelegramBot, group: readonly AlbumFile[]): Promise<Array<UploadIdentity | null>> {
   const botId = botIdOf(bot.token);
   return Promise.all(group.map((file) => uploadIdentity(botId, file.kind, file.path, file.jpeg)));
 }
 
-/**
- * An album every file of which this bot sent before: sent by the saved file_ids, nothing uploaded.
- * False when one is not saved, or Telegram refused a saved id (all of them are then forgotten and
- * the album goes up as usual).
- */
 async function sendSavedAlbum(
   mctx: TelegramMessagingContext,
   bot: TelegramBot,
@@ -569,7 +509,6 @@ async function sendSavedAlbum(
   return true;
 }
 
-/** Notes the ids an uploaded album's messages came back with, in the album's order. */
 async function rememberAlbum(group: readonly AlbumFile[], identities: ReadonlyArray<UploadIdentity | null>, messages: readonly Message[]): Promise<void> {
   for (const [index, file] of group.entries()) {
     const identity = identities[index];
@@ -591,24 +530,12 @@ function albumMedia(group: readonly AlbumFile[], media: ReadonlyArray<string | I
 const ALBUM_PHOTO_RE = /\.(?:jpe?g|png|webp)$/i;
 const ALBUM_VIDEO_RE = /\.mp4$/i;
 
-/**
- * A sound file in an album: its tags and length, and when the album holds several, which one it
- * is (a post's videos as MP3s all carry the post's first line as their title).
- */
 async function albumAudio(file: string, index: number, total: number): Promise<AudioMeta> {
   const meta = audioMeta(await probeMedia(file).catch(() => null));
   if (total < 2 || !meta.title) return meta;
   return { ...meta, title: `${meta.title} (${index + 1}/${total})` };
 }
 
-/**
- * An album over the upload cap cannot go up in one request,
- * but one made of files already on Telegram's servers costs nothing to send. So each file goes up
- * on its own — silently as a single message, or over MTProto when it alone is over the limit
- * (`largeFileId`, no message) — then the album is sent by file id and the single messages are
- * deleted. If the album cannot be made, the single messages stay and the large files are sent on
- * their own by file id: the files still arrive, caption and all.
- */
 async function sendAlbumByFileId(
   mctx: TelegramMessagingContext,
   bot: TelegramBot,
@@ -618,7 +545,6 @@ async function sendAlbumByFileId(
   quote: ReplyQuote = {},
 ): Promise<void> {
   const identities = await albumIdentities(bot, group);
-  /** Puts file `index` on Telegram's servers: a single message, or over MTProto when it alone is too large. */
   const stage = async (index: number): Promise<StagedFile> => {
     const file = group[index];
     let entry: StagedFile;
@@ -626,7 +552,6 @@ async function sendAlbumByFileId(
       const fileId = await largeFileId(mctx, chatId, { path: file.path, kind: file.kind, video: file.video, audio: file.audio });
       entry = { messageId: null, fileId };
     } else {
-      // The first carries the caption and the quote, for when it stays as a message of its own.
       const opts = { ...(index === 0 ? { ...caption, ...quote } : {}), disable_notification: true };
       const upload = albumUpload(file);
       let message: Message;
@@ -642,13 +567,10 @@ async function sendAlbumByFileId(
   };
   const staged: StagedFile[] = [];
   for (const index of group.keys()) {
-    // A file this bot sent before is on Telegram's servers already: no message, no upload.
     const identity = identities[index];
     const saved = identity ? await savedFileId(identity).catch(() => null) : null;
     staged.push(saved ? { messageId: null, fileId: saved, saved: true } : await stage(index));
   }
-  // The large files have no message of their own yet: alone by file id, the first with the
-  // caption when no single message carries it already.
   const sendLargeAlone = async (): Promise<void> => {
     for (const [index, entry] of staged.entries()) {
       if (entry.messageId !== null || !entry.fileId) continue;
@@ -674,7 +596,6 @@ async function sendAlbumByFileId(
       await sendLargeAlone();
       return;
     }
-    // A saved id may be the one refused: those files go up after all, and the album is tried once more.
     mctx.onLog(`[telegram] album with saved file_ids refused (${String(err)}); uploading those ${reused.length} file(s) again`);
     for (const index of reused) {
       const identity = identities[index];
@@ -698,15 +619,6 @@ async function sendAlbumByFileId(
   });
 }
 
-/**
- * Several local files as one album (Telegram's limit is 10 per album; more go as further albums),
- * the caption under the first. MP4s go as videos with their size and length and JPEG/PNG/WebPs as
- * photos (a WebP made a JPEG) — Telegram mixes those two. An album of MP3/M4As only (a post's
- * videos as MP3s) goes as audio, which mixes with nothing else; any other mix is sent as
- * documents, since documents mix with nothing. An album within the upload cap goes up in one
- * request; a larger one by file id (`sendAlbumByFileId`, which takes each file over the cap up
- * over MTProto).
- */
 export async function sendProactiveAlbum(
   mctx: TelegramMessagingContext,
   chatId: number,
@@ -737,7 +649,6 @@ export async function sendProactiveAlbum(
     if (ALBUM_PHOTO_RE.test(file)) return { path: file, sizeBytes, kind: 'photo' };
     return { path: file, sizeBytes, kind: 'video', video: videoMeta(await probeMedia(file).catch(() => null)) };
   }));
-  // One at a time: each is a decode by the platform. Its JPEG is what counts against the upload cap.
   for (const [index, file] of files.entries()) {
     if (file.kind !== 'photo') continue;
     const jpeg = await webpPhotoJpeg(mctx, file.path);
@@ -747,10 +658,8 @@ export async function sendProactiveAlbum(
     for (let start = 0; start < files.length; start += TELEGRAM_ALBUM_MAX) {
       const group = files.slice(start, start + TELEGRAM_ALBUM_MAX);
       const groupCaption = start === 0 ? captionOpts : {};
-      // Only the first album quotes the asking message; the rest follow it.
       const groupQuote = start === 0 ? quote : {};
       if (group.length === 1) {
-        // `auto` for a photo: it falls back to a document when Telegram refuses the photo.
         const sendAs = group[0].kind === 'photo' ? 'auto' : group[0].kind;
         const extras = start === 0 && replyTo ? { replyTo } : undefined;
         await sendProactiveFile(mctx, chatId, group[0].path, sendAs, start === 0 ? caption : undefined, authorizedPaths, extras);
@@ -768,7 +677,6 @@ export async function sendProactiveAlbum(
         await rememberAlbum(group, identities, messages);
       } catch (err: unknown) {
         if (isPhotoRefused(err) && group.some((file) => file.kind === 'photo')) {
-          // A tall capture is past a photo's size rules; as documents the same files go through.
           mctx.onLog(`[telegram] album photos refused (${String(err)}); sending the album as documents`);
           const asDocuments = group.map((file): AlbumFile => ({ path: file.path, sizeBytes: file.sizeBytes, kind: 'document', jpeg: file.jpeg }));
           const messages = await bot.api.sendMediaGroup(chatId, albumMedia(asDocuments, asDocuments.map(albumUpload), groupCaption), groupQuote);
@@ -786,10 +694,6 @@ export async function sendProactiveAlbum(
   }
 }
 
-/**
- * An album that holds GIFs: the other files as the album (or the one file) with the caption and the
- * quote, then each GIF as its own animation; with nothing else, the first GIF carries them.
- */
 async function sendAlbumWithGifs(
   mctx: TelegramMessagingContext,
   chatId: number,
@@ -813,11 +717,6 @@ function commandLabel(s: Record<string, string>, command: string): string {
   return command === 'direct' ? t(s, 'telegram.msg.directLabel') : command;
 }
 
-/**
- * A finished answer: the answer itself, cut into at most three messages (`sendCompactReply`). The
- * memory changes it made (`memoryNotes`, already written at its end) get their undo buttons under
- * the last message (`memoryUndo.ts`).
- */
 export async function sendTaskSuccess(
   mctx: TelegramMessagingContext,
   target: TelegramReplyTarget,
@@ -830,12 +729,6 @@ export async function sendTaskSuccess(
   await deleteQueuedMessage(mctx, target);
 }
 
-/**
- * Drawn pictures as the reply itself: a photo (several: an album) answering the request, the
- * caption under it (an album: under the first), no title, saved-file or export lines. Returns
- * false, having sent nothing, when the caption does not fit one or Telegram refuses the pictures;
- * the caller then sends the text and the pictures apart.
- */
 export async function sendPictureReply(
   mctx: TelegramMessagingContext,
   target: TelegramReplyTarget,
@@ -851,7 +744,6 @@ export async function sendPictureReply(
   try {
     const paths = await Promise.all(files.map((file) => resolveSafeLocalAttachment(file, [...files])));
     const gifAt = await Promise.all(paths.map((file) => fileIsGif(file)));
-    // A GIF as a photo is its first frame, and an album takes no animation: GIFs go as animations.
     const stills = paths.filter((_file, index) => !gifAt[index]);
     animations = paths.filter((_file, index) => gifAt[index]);
     if (stills.length === 0) {
@@ -867,7 +759,6 @@ export async function sendPictureReply(
     mctx.onLog(`[telegram] pictures not sent as the reply: ${getErrorMessage(err)}`);
     return false;
   }
-  // The reply stands once its first message went: a GIF after it that fails is only logged.
   for (const file of animations) {
     try {
       await bot.api.sendAnimation(target.chatId, new InputFile(file));
@@ -879,7 +770,6 @@ export async function sendPictureReply(
   return true;
 }
 
-/** The answer as a caption under the reply's file; null when it does not fit one. */
 function replyCaption(mctx: TelegramMessagingContext, caption: string): CaptionOpts | null {
   const captionSource = extractResponseSection(caption, mctx.getStrings()).trim();
   const captionHtml = captionSource ? formatResponseForTelegramHtml(captionSource) : '';
@@ -893,13 +783,6 @@ function replyQuote(target: TelegramReplyTarget): { reply_parameters?: { message
     : {};
 }
 
-/**
- * A file made for the answer (a PDF of it, `export_file`) as the reply itself: the file answering
- * the request, the answer as its caption — one message, as a drawn picture is. Sent as a document,
- * never a photo: a PNG asked for as a file is wanted whole, not recompressed. Returns false, having
- * sent nothing, when the caption does not fit one or Telegram refuses the file; the caller then
- * sends the text and the file apart.
- */
 export async function sendDocumentReply(
   mctx: TelegramMessagingContext,
   target: TelegramReplyTarget,
@@ -921,23 +804,12 @@ export async function sendDocumentReply(
   return true;
 }
 
-/**
- * The buttons of every question of this person's that no longer waits come off, before a reply that
- * puts up no question of its own: a request that ran and failed, or answered with pictures, dropped
- * the question too. One refused before it ran dropped nothing, so the waiting run's buttons stay.
- */
 export async function clearStaleAskButtons(mctx: TelegramMessagingContext, target: TelegramReplyTarget): Promise<void> {
   if (!mctx.pendingAgentAskRunId) return;
   const waiting = mctx.pendingAgentAskRunId(target.chatId, target.userId) ?? undefined;
   await clearRetiredButtons(mctx.getBot()?.api, retireAskButtons(target.chatId, target.userId, waiting), mctx.getStrings());
 }
 
-/**
- * A bot run's reply. A question marked `verbatim` (a shell approval) goes out as plain text exactly
- * as written: the answer's formatting rewrites and cuts the text, and the user must read the whole
- * command that "1" would run. Returns false when a question could not be shown (an approval: not
- * whole); the caller then withdraws it.
- */
 export async function sendBuiltinReply(
   mctx: TelegramMessagingContext,
   target: TelegramReplyTarget,
@@ -948,8 +820,6 @@ export async function sendBuiltinReply(
     await sendTaskError(mctx, target, { providerLabel: result.providerLabel, message: result.text });
     return true;
   }
-  // Whatever ran (a new request, an answer, a newer question), the question this person had waiting
-  // no longer is: its buttons come off rather than stay looking answerable.
   await clearRetiredButtons(mctx.getBot()?.api, retireAskButtons(target.chatId, target.userId), mctx.getStrings());
   if (result.inlineLyrics) {
     const bot = mctx.getBot();
@@ -972,7 +842,6 @@ export async function sendBuiltinReply(
   return true;
 }
 
-/** The site's pictures above the words. Any that does not go is only logged: the words still do. */
 async function sendPageImages(mctx: TelegramMessagingContext, target: TelegramReplyTarget, images: readonly string[]): Promise<boolean> {
   const bot = mctx.getBot();
   if (!bot || images.length === 0) return false;
@@ -986,7 +855,6 @@ async function sendPageImages(mctx: TelegramMessagingContext, target: TelegramRe
   }
 }
 
-/** A page as it stands: pictures, the text folded, "analyze" under the last message. */
 async function sendPageForward(mctx: TelegramMessagingContext, target: TelegramReplyTarget, forward: BotPageForward): Promise<void> {
   const quoted = await sendPageImages(mctx, target, forward.images);
   const { label, line } = pageAnalyzeChoice(forward, mctx.getStrings());
@@ -997,12 +865,6 @@ async function sendPageForward(mctx: TelegramMessagingContext, target: TelegramR
   await deleteQueuedMessage(mctx, target);
 }
 
-/**
- * A question with choices: its words, then one button per choice (`askButtons.ts`) in place of the
- * numbered list. Always one text message — a question cut into chunks has nowhere to put the
- * buttons. An approval is shown exactly as written, the
- * model's own question keeps its formatting. Typing an answer still works.
- */
 async function sendQuestionReply(
   mctx: TelegramMessagingContext,
   target: TelegramReplyTarget,
@@ -1013,7 +875,6 @@ async function sendQuestionReply(
   if (!bot || !mctx.isPollerActive()) return false;
   const hint = t(mctx.getStrings(), 'telegram.ask.hint');
   const verbatim = result.verbatim ? telegramVerbatimMessage(`${question.text}\n\n${hint}`) : null;
-  // Never clipped: an approval too long to read whole is not sent at all (as `sendVerbatimReply`).
   if (verbatim && verbatim.text.length > TELEGRAM_MSG_LIMIT) return sendVerbatimReply(mctx, target, result);
   const text = verbatim
     ? verbatim.text
@@ -1037,19 +898,11 @@ async function sendQuestionReply(
     return sendNumberedQuestion(mctx, target, question);
   }
   noteAskMessage(target.chatId, target.userId, messageId);
-  // Buttons show no numbers, so a typed "1" is not a choice (and never an approval) here.
   mctx.onAgentAskShown?.(target, { messageId, numbered: false });
   await deleteQueuedMessage(mctx, target);
   return true;
 }
 
-/**
- * A question without choices: one message, as a question with buttons is, so the message that
- * carries it is known and only one sent after it answers (`sentAfterAsk`). Sent as an answer, its
- * id would not be kept, and Telegram's whole-second `date` would be weighed against this
- * computer's clock: a message sent in the same second, before the question, could answer it. HTML
- * Telegram refuses is sent again as plain text.
- */
 async function sendPlainQuestion(mctx: TelegramMessagingContext, target: TelegramReplyTarget, text: string): Promise<boolean> {
   const bot = mctx.getBot();
   if (!bot || !mctx.isPollerActive()) return false;
@@ -1077,11 +930,6 @@ async function sendPlainQuestion(mctx: TelegramMessagingContext, target: Telegra
   return true;
 }
 
-/**
- * The model's question when its buttons could not be sent: one plain-text message, the choices
- * numbered so a typed "2" answers — never as an answer's chunks (no place for a question).
- * Measured before it goes out, as the button message is.
- */
 async function sendNumberedQuestion(
   mctx: TelegramMessagingContext,
   target: TelegramReplyTarget,
@@ -1119,7 +967,6 @@ async function sendVerbatimReply(
   const bot = mctx.getBot();
   if (!bot || !mctx.isPollerActive()) return false;
   const message = telegramVerbatimMessage(result.text);
-  // Never clipped: a question too long to read whole is not sent at all.
   if (message.text.length > TELEGRAM_MSG_LIMIT) {
     mctx.onLog(`[telegram] a ${message.text.length}-character question does not fit one message — withdrawn`);
     await sendTaskError(mctx, target, { providerLabel: result.providerLabel, message: t(mctx.getStrings(), 'bot.builtin.failed') });
@@ -1141,7 +988,6 @@ async function sendVerbatimReply(
   return true;
 }
 
-/** `lastMarkup`: buttons under the last message only (memory undo), where the answer ends. */
 async function sendCompactReply(
   mctx: TelegramMessagingContext,
   target: TelegramReplyTarget,

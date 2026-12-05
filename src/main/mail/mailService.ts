@@ -1,9 +1,3 @@
-/**
- * The Mail connector's tools over the user's mailboxes: IMAP per account (`MailBackend`) and each
- * account's SMTP sign-in. Every message id carries its account, so reading, replying and moving
- * always reach the right mailbox. Every error says what to do next in words the model can act on;
- * nothing that fails to resolve comes back as an empty result.
- */
 import type { SearchObject } from 'imapflow';
 import type { MailBackend, MailFolder, OpenFolder, RawMessage, SpecialUse } from './mailBackend';
 import type { ComposedMail, OutgoingMail, ReplyContext } from './mailCompose';
@@ -16,20 +10,10 @@ import {
 import { LOCAL_BODY_SCAN_MAX, LOCAL_SCAN_MAX, localSearch } from './mailLocalSearch';
 import { parseMailQuery, splitNonAsciiTerms, toGmailRaw, toImapSearches } from './mailQuery';
 
-/**
- * 50 rows by default and at most: a row is about 250-350 characters on Gmail,
- * so 50 still fit what the agent shows the model of one result (`BYOK_OBSERVATION_LIMIT` 16,000).
- * Anything left out is said in `truncated`, with the offset of the next page.
- */
 export const SEARCH_LIMIT_DEFAULT = 50;
 export const SEARCH_LIMIT_MAX = 50;
-/**
- * A result longer than this loses rows from the end (and says so) rather than being cut mid-JSON
- * by the agent, which would hide how many messages went missing.
- */
 export const SEARCH_RESULT_MAX_CHARS = 14_000;
 
-/** The newest rows that fit in `maxChars` of JSON; always at least one. */
 export function fitRows<T>(rows: readonly T[], maxChars: number): T[] {
   let used = 0;
   const kept: T[] = [];
@@ -41,12 +25,6 @@ export function fitRows<T>(rows: readonly T[], maxChars: number): T[] {
   return kept;
 }
 
-/**
- * Newest first across mailboxes, each mailbox keeping its own (newest-arrival-first) order and only
- * the heads compared by date. Taking more from each mailbox never reorders what came before, so
- * offset pages fit together; sorting everything by date did not when a late arrival carried an old
- * Date (moved in, delivered late): one message came twice and another never.
- */
 export function mergeNewest<T extends { date: string }>(lists: readonly (readonly T[])[]): T[] {
   const heads = lists.map(() => 0);
   const merged: T[] = [];
@@ -61,40 +39,16 @@ export function mergeNewest<T extends { date: string }>(lists: readonly (readonl
   }
 }
 
-/**
- * Gmail matches whose ids one skipping search looks up (ids there need a fetch; elsewhere they are
- * known from the UID). Past this the result says older matches were not checked.
- */
 export const SKIP_SCAN_MAX = 2_000;
 
-/** Internal to Yobi's own callers, never filled from a tool call. */
 export interface SearchOptions {
-  /**
-   * Messages whose id this accepts are left out before anything is fetched (the read-new-mail
-   * step's seen cache): `total` counts only the rest, and mail already handed on costs nothing.
-   */
   skip?: (id: string) => boolean;
-  /**
-   * has:attachment off Gmail reads each candidate's BODYSTRUCTURE, and a message's attachments
-   * never change: the read-new-mail step remembers the ones that had none. `known` passes a message
-   * over unread; `found` hears of each one just read that carries none.
-   */
   attachmentless?: { known: (id: string) => boolean; found: (id: string) => void };
 }
 
-/**
- * Messages one has:attachment search looks through off Gmail (no IMAP criterion knows about
- * attachments, so each is fetched and its BODYSTRUCTURE read). Past this the result says so.
- */
 export const ATTACHMENT_SCAN_MAX = 1_000;
-/** Smallest read of an attachment scan: a small limit must not cost hundreds of round trips. */
 export const ATTACHMENT_SCAN_CHUNK_MIN = 100;
 
-/**
- * The newest matches that carry an attachment, read in chunks of `limit * 5` (at least
- * `ATTACHMENT_SCAN_CHUNK_MIN`) until one more than `limit` is found (so the caller knows more
- * exist), every uid is read, or the scan cap is reached. `onNone` hears of each one read without.
- */
 export async function scanForAttachments(opened: OpenFolder, uids: readonly number[], limit: number, onNone?: (message: RawMessage) => void): Promise<{ found: RawMessage[]; scanned: number }> {
   const chunk = Math.max(limit * 5, ATTACHMENT_SCAN_CHUNK_MIN);
   const max = Math.max(ATTACHMENT_SCAN_MAX, chunk);
@@ -113,10 +67,8 @@ export async function scanForAttachments(opened: OpenFolder, uids: readonly numb
 }
 
 export const UPDATE_IDS_MAX = 50;
-/** How long a non-Gmail server gets to file a sent message itself before Yobi files a copy. */
 export const SENT_COPY_WAIT_MS = 1_500;
 
-/** Why no mailbox could be used, for callers that word it themselves (the flow step). */
 export type MailAccountProblem = 'noAccount' | 'sendOnly' | 'unknownAccount';
 
 export class MailToolError extends Error {
@@ -133,27 +85,19 @@ export interface ParsedMail extends ParsedMailLike {
   attachments?: readonly (ParsedAttachmentLike & { content?: Buffer })[];
 }
 
-/** An account as the service sees it: who it is and whether it can read mail. */
 export interface MailAccountRef {
   id: string;
   address: string;
   canRead: boolean;
-  /**
-   * Its mail service files what its SMTP sends in Sent by itself (Gmail, Outlook.com, Microsoft
-   * 365), so Yobi never adds a copy: Outlook files it a few seconds after the send, so a copy
-   * added here would land in Sent twice.
-   */
   serverFilesSent?: boolean;
 }
 
 export interface MailServiceDeps {
-  /** Every usable account, the default first. */
   accounts: () => MailAccountRef[];
   backend: (accountId: string) => Promise<MailBackend>;
   compose: (mail: OutgoingMail) => Promise<ComposedMail>;
   send: (accountId: string, mail: OutgoingMail) => Promise<void>;
   parse: (raw: Buffer) => Promise<ParsedMail>;
-  /** Stores an attachment for the user and returns where; refuses programs. */
   saveFile: (name: string, content: Buffer) => Promise<string>;
   now: () => Date;
   wait: (ms: number) => Promise<void>;
@@ -163,7 +107,6 @@ export interface SearchArgs { query?: string; folder?: string; limit?: number; a
 export interface ComposeArgs {
   to?: string; cc?: string; bcc?: string; subject?: string; body?: string;
   reply_to?: string; attachments?: readonly string[];
-  /** The account it goes out from, by address or id; blank = the account of `reply_to`, else the default. */
   from?: string;
 }
 export interface SendArgs extends ComposeArgs { draft_id?: string }
@@ -175,15 +118,10 @@ export interface UpdateArgs {
 export interface MailSearchResult {
   total: number;
   messages: MailSummary[];
-  /** Only for one account: the folder searched. */
   folder?: string;
-  /** Accounts that could not be searched, so the model never reads their silence as "no mail". */
   failed?: { account: string; error: string }[];
-  /** Said when the search could only cover part of a mailbox (non-English text on Exchange). */
   note?: string;
-  /** Where this page starts, when not at the newest. */
   offset?: number;
-  /** Said whenever matches were left out of `messages`: how many, and how to get the rest. */
   truncated?: string;
 }
 
@@ -226,7 +164,6 @@ function hasFlag(message: RawMessage, flag: string): boolean {
   return message.flags.some((f) => f.toLowerCase() === flag.toLowerCase());
 }
 
-/** One account, connected. */
 interface Mailbox {
   account: MailAccountRef;
   backend: MailBackend;
@@ -237,7 +174,6 @@ export function createMailService(deps: MailServiceDeps) {
     return deps.accounts().map((account) => account.address).join(', ') || 'none';
   }
 
-  /** An account named by address or id; blank = the default. */
   function accountNamed(ref: string | undefined): MailAccountRef {
     const accounts = deps.accounts();
     const key = (ref ?? '').trim().toLowerCase();
@@ -255,11 +191,6 @@ export function createMailService(deps: MailServiceDeps) {
     return { account, backend: await deps.backend(account.id) };
   }
 
-  /**
-   * The mailbox a message id belongs to, and the id inside it. An id without a mailbox is from before
-   * multiple mailboxes: the upgraded account's, or the only one there is — never "the default now",
-   * where the same folder and UID could be someone else's message.
-   */
   async function mailboxOf(id: string): Promise<{ box: Mailbox; messageId: string }> {
     const { accountId, messageId } = splitMailId(id);
     const accounts = deps.accounts();
@@ -297,7 +228,6 @@ export function createMailService(deps: MailServiceDeps) {
     return qualifyMailId(box.account.id, encodeMailId(ref));
   }
 
-  /** Opens the folder holding message `id` in its own mailbox and runs `work` on it. */
   async function withMessage<T>(id: string, work: (box: Mailbox, folder: OpenFolder, uid: number) => Promise<T>): Promise<T> {
     const { box, messageId } = await mailboxOf(id);
     const ref = decodeMailId(messageId);
@@ -306,8 +236,6 @@ export function createMailService(deps: MailServiceDeps) {
         if (folder.uidValidity !== ref.uidValidity) {
           throw new MailIdError(`Message id "${id}" is out of date (the folder was rebuilt); search again`);
         }
-        // A STORE or MOVE on a UID that is gone succeeds silently: check first, or a second move of
-        // the same message would be reported as done.
         if (!(await folder.search({ uid: String(ref.uid) })).includes(ref.uid)) {
           throw new MailIdError(`Message "${id}" is no longer in ${ref.folder} (moved or deleted); search again`);
         }
@@ -333,10 +261,6 @@ export function createMailService(deps: MailServiceDeps) {
     return { box: found.box, parsed: await deps.parse(found.raw) };
   }
 
-  /**
-   * The matches `skip` does not accept, newest first. Off Gmail the id is known from the UID, so
-   * nothing is fetched; Gmail ids need a lookup, of the newest `SKIP_SCAN_MAX` at most.
-   */
   async function unskipped(box: Mailbox, opened: OpenFolder, uids: readonly number[], skip: (id: string) => boolean): Promise<{ uids: number[]; checked: number }> {
     if (!box.backend.gmail) return { uids: uids.filter((uid) => !skip(idOf(box, opened, { uid }))), checked: uids.length };
     const window = uids.slice(0, SKIP_SCAN_MAX);
@@ -351,11 +275,6 @@ export function createMailService(deps: MailServiceDeps) {
     };
   }
 
-  /**
-   * One mailbox's newest `limit` matches, in the mailbox's own order (newest arrival first).
-   * `atLeast` = `total` is only a lower bound (has:attachment off Gmail, or a skipping search on
-   * Gmail, where the count is known only as far as the scan went).
-   */
   async function searchOne(box: Mailbox, args: SearchArgs, limit: number, label: boolean, options: SearchOptions = {}): Promise<{ folder: string; total: number; atLeast?: boolean; messages: MailSummary[]; note?: string }> {
     const { backend } = box;
     const folder = await folderFor(backend, args.folder, backend.gmail ? '\\All' : 'INBOX');
@@ -380,8 +299,6 @@ export function createMailService(deps: MailServiceDeps) {
       };
       let uids = await run(criteria);
       let note: string | undefined;
-      // Nothing found for non-English text may only mean the server cannot search it (Exchange):
-      // check the newest messages here before answering "no such mail".
       if (uids.length === 0 && split?.local) {
         const pool = await run(toImapSearches(split.server));
         const candidates = (await opened.fetch(pool.slice(0, LOCAL_SCAN_MAX))).sort((a, b) => b.uid - a.uid);
@@ -408,14 +325,11 @@ export function createMailService(deps: MailServiceDeps) {
       let messages: RawMessage[];
       let total = uids.length;
       if (attachmentsOnly) {
-        // Mail already known to carry no attachment is passed over unread: it could not match.
         const candidates = attachmentless ? uids.filter((uid) => !attachmentless.known(idOf(box, opened, { uid }))) : uids;
         const scan = await scanForAttachments(opened, candidates, limit, attachmentless ? (m) => attachmentless.found(idOf(box, opened, m)) : undefined);
         messages = scan.found.slice(0, limit);
         total = scan.found.length;
         if (scan.scanned < candidates.length) {
-          // More matches than the page proves there are more to page to; fewer means the scan ran
-          // out of room, and paging would find nothing new.
           atLeast = true;
           if (scan.found.length <= limit) {
             const cut = `Only the newest ${scan.scanned} messages were checked for an attachment; older ones were not. Narrow the dates to search further back.`;
@@ -436,7 +350,6 @@ export function createMailService(deps: MailServiceDeps) {
             unread: !hasFlag(m, '\\Seen'), starred: hasFlag(m, '\\Flagged'),
             attachments: countAttachments(m.bodyStructure), labels: m.labels,
           });
-          // Mail to the mailbox itself says nothing by naming it: shorter rows, more of them read.
           const toOnlySelf = (m.to ?? []).length === 1 && (m.to?.[0]?.address ?? '').toLowerCase() === own;
           if (toOnlySelf) delete summary.to;
           return { ...summary, ...(label ? { account: box.account.address } : {}) };
@@ -446,14 +359,9 @@ export function createMailService(deps: MailServiceDeps) {
     });
   }
 
-  /**
-   * One account when named, otherwise every account that can read mail, newest first across all.
-   * An account that fails is listed in `failed` and the others still answer.
-   */
   async function search(args: SearchArgs, options: SearchOptions = {}): Promise<MailSearchResult> {
     const limit = Math.min(Math.max(Math.floor(args.limit ?? SEARCH_LIMIT_DEFAULT), 1), SEARCH_LIMIT_MAX);
     const offset = Math.max(Math.floor(args.offset ?? 0), 0);
-    // Each mailbox gives its newest `offset + limit`; the page is cut from the merged list.
     const take = offset + limit;
     let readable: MailAccountRef[];
     if (args.account?.trim()) readable = [accountNamed(args.account)];
@@ -551,10 +459,6 @@ export function createMailService(deps: MailServiceDeps) {
     return { saved_to: savedTo, name: pick.name, size: content.length };
   }
 
-  /**
-   * The mail a draft or send call describes, the account it goes out from (`from`, else the account
-   * that received the mail it answers, else the default) and reply headers from the original.
-   */
   async function outgoing(args: ComposeArgs): Promise<{ sender: MailAccountRef; mail: OutgoingMail }> {
     let reply: ReplyContext | undefined;
     let defaultTo = '';
@@ -623,13 +527,11 @@ export function createMailService(deps: MailServiceDeps) {
     return { trash: [...trashFolders], moved };
   }
 
-  /** Only a draft: `draft_id` must never be a way to trash some other message unasked. */
   async function trashDraft(id: string): Promise<void> {
     await withMessage(id, async (box, folder, uid) => {
       const drafts = await folderFor(box.backend, undefined, '\\Drafts');
       const trash = await folderFor(box.backend, undefined, '\\Trash');
       const [message] = await folder.fetch([uid]);
-      // Gmail's `\Draft` label arrives as the flag (`toRaw` in mailClient.ts).
       if (folder.path !== drafts.path && !(message && hasFlag(message, '\\Draft'))) {
         throw new MailToolError(`"${id}" is not a draft, so it was left where it is`);
       }
@@ -649,7 +551,6 @@ export function createMailService(deps: MailServiceDeps) {
         notes.push(`Sent, but the draft could not be removed: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
-    // Gmail and Microsoft file what their SMTP sends; other servers may not, so look and file a copy if absent.
     if (sender.canRead && !sender.serverFilesSent) {
       try {
         const box = await open(sender);
@@ -671,11 +572,6 @@ export function createMailService(deps: MailServiceDeps) {
     };
   }
 
-  /**
-   * The action gate reads `move_to` as words, and folder names are localized: a move into the
-   * folder the server marks as the trash or spam passes only when `move_to` said so, and no Gmail
-   * label may do it. Checked in every mailbox the ids name, before anything changes.
-   */
   async function refuseUnnamedDiscard(args: UpdateArgs): Promise<void> {
     const wanted = args.move_to?.trim() ?? '';
     const labels = args.add_labels ?? [];

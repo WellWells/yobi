@@ -1,10 +1,3 @@
-/*
- * A command's output as the chat keeps it. Bytes are held as a head and a tail (a build log can run
- * to megabytes, and the useful part is usually its end), both cut at a newline: 0x0A is a single
- * byte in UTF-8 and never the second byte of a Big5/GBK/Shift-JIS pair, so the cut never splits a
- * character whichever code page the console wrote in.
- */
-
 const NEWLINE = 0x0a;
 
 export const CAPTURE_HEAD_BYTES = 256 * 1024;
@@ -17,11 +10,8 @@ function newlinesIn(bytes: Buffer): number {
 }
 
 export interface CapturedBytes {
-  /** All of the output, or its first part when something was dropped. */
   head: Buffer;
-  /** The output's last part; empty when nothing was dropped. */
   tail: Buffer;
-  /** Lines dropped between head and tail; 0 when everything was kept. */
   droppedLines: number;
 }
 
@@ -70,12 +60,10 @@ export class OutputCapture {
     return {
       head: headEnd >= 0 ? head.subarray(0, headEnd) : head,
       tail: tailStart >= 0 ? tail.subarray(tailStart + 1) : tail,
-      // The partial line either side of the cut went too.
       droppedLines: this.droppedLines + 1,
     };
   }
 
-  /** The last `maxBytes` of output, from a line start: what the chat shows while it runs. */
   latest(maxBytes: number): Buffer {
     const source = this.dropped
       ? Buffer.concat(this.tailChunks)
@@ -90,10 +78,6 @@ export class OutputCapture {
 const ANSI_SEQUENCE = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b[@-Z\\-_]/g;
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
 
-/**
- * Terminal text as it would read on screen: colour codes gone, CRLF as LF, a line redrawn with a
- * bare CR (a progress bar) showing only what was drawn last, no blank lines at either end.
- */
 export function cleanTerminalText(text: string): string {
   return text
     .replace(ANSI_SEQUENCE, '')
@@ -109,27 +93,19 @@ export function cleanTerminalText(text: string): string {
     .replace(/^\n+|\n+$/g, '');
 }
 
-/** The last `maxLines` lines of `text`. */
 export function lastLines(text: string, maxLines: number): string {
   const lines = text.split('\n');
   return lines.length <= maxLines ? text : lines.slice(-maxLines).join('\n');
 }
 
 export interface OutputText {
-  /** All of the output, or its first part when `droppedLines` > 0. */
   head: string;
-  /** The output's last part when `droppedLines` > 0; '' otherwise. */
   tail: string;
   droppedLines: number;
 }
 
 const HEAD_SHARE = 0.4;
 
-/**
- * The output within about `maxChars`: its first lines and its last, with `marker(n)` standing for
- * the `n` lines left out between them. A first or last line longer than its share is cut by
- * characters.
- */
 export function clipOutput(output: OutputText, maxChars: number, marker: (omittedLines: number) => string): string {
   const whole = output.droppedLines === 0;
   if (whole && output.head.length <= maxChars) return output.head;

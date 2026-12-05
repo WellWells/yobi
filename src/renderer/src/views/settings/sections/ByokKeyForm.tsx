@@ -40,7 +40,6 @@ interface Props {
   mt?: number;
 }
 
-/** Add/edit form for one BYOK key; rendered under the edited row, or at the end when adding. */
 export const ByokKeyForm: React.FC<Props> = ({ byok, t, mt }) => {
   const { form } = byok;
   if (!form) return null;

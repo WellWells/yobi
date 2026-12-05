@@ -61,7 +61,6 @@ export interface LogSegment {
   href?: string;
 }
 
-// A URL clipped where the line was written ends in "…" and would open the wrong page.
 function openableHref(url: string): string | undefined {
   if (url.includes('…')) return undefined;
   try {

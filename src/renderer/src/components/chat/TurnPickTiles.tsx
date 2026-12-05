@@ -4,10 +4,6 @@ import type { TurnButton } from '../../../../shared/conversationDoc';
 import { turnMediaUrl } from '../../../../shared/turnMedia';
 import styles from './TurnPickTiles.module.css';
 
-/**
- * A menu's items drawn as their pictures (a person's stories): each picture is its button, with
- * the button's label — number, photo or video and length — over its foot. A picture gone from the cache since leaves the tile with its label alone.
- */
 export const TurnPickTiles: React.FC<{ buttons: readonly TurnButton[]; onPress: (commandLine: string) => void }> = ({ buttons, onPress }) => {
   const [missing, setMissing] = useState<ReadonlySet<string>>(() => new Set());
   return (

@@ -3,11 +3,6 @@ import { getLangCache, t } from '../i18n';
 import { takeStoreRecoveryNotices } from '../configStore';
 import type { StoreRecoveryNotice } from '../configStore';
 
-/**
- * Tells the user that a settings or secret file could not be read and was moved aside, on the
- * security channel so the "notify me" toggle cannot hide it. Called once the window and language
- * pack exist, since the notices are collected during module import and startup.
- */
 export function reportStoreRecoveries(notices = takeStoreRecoveryNotices()): void {
   if (notices.length === 0) return;
   const strings = getLangCache();

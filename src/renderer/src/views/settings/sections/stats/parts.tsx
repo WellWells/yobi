@@ -4,7 +4,6 @@ import { CircleQuestionMark } from 'lucide-react';
 import { formatShare } from './aggregate';
 import classes from './stats.module.css';
 
-/** The one display-scale number on the page; everything else stays at body scale. */
 export const Figure: React.FC<{ value: string; caption: React.ReactNode }> = ({ value, caption }) => (
   <Box>
     <Text
@@ -31,7 +30,6 @@ export const HelpDot: React.FC<{ hint: string }> = ({ hint }) => (
 );
 
 interface LegendItemProps {
-  /** The swatch of the chart or share bar segment this number belongs to; none when no mark draws it. */
   color?: string;
   label: string;
   value: string;
@@ -39,12 +37,6 @@ interface LegendItemProps {
   onClick?: () => void;
 }
 
-/**
- * Carries the secondary numbers itself, so the chart needs no separate table repeating them.
- * Clickable when the number leads somewhere — failures lead to the log. A swatch only appears when
- * something on the card is drawn in that colour; a dot with no chart behind it reads as a key to
- * nothing.
- */
 export const LegendItem: React.FC<LegendItemProps> = ({ color, label, value, hint, onClick }) => {
   const body = (
     <Group gap={7} wrap="nowrap">
@@ -83,10 +75,6 @@ export interface ShareSegment {
   label: string;
 }
 
-/**
- * One bar split by share, the way the big apps draw "usage by feature": it gives a breakdown legend
- * something to point at when the card has no day-by-day chart. Empty segments are left out.
- */
 export const ShareBar: React.FC<{ segments: ShareSegment[] }> = ({ segments }) => {
   const total = segments.reduce((sum, segment) => sum + segment.value, 0);
   if (total <= 0) return null;
@@ -104,7 +92,6 @@ export const ShareBar: React.FC<{ segments: ShareSegment[] }> = ({ segments }) =
   );
 };
 
-/** A label/value pair set on one line, used for the running breakdowns under a figure. */
 export const InlineStat: React.FC<{ label: string; value: string }> = ({ label, value }) => (
   <Group gap={5} wrap="nowrap">
     <Text fz="var(--font-size-sm)" c="dimmed">{label}</Text>

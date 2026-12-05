@@ -9,10 +9,8 @@ const NONE = 'none';
 const DESTRUCTIVE = new Set(['shutdown', 'restart', 'logout']);
 const ACTIONS = ['shutdown', 'restart', 'logout', 'sleep', 'lock', 'hibernate'] as const;
 
-/** Actions the runner has no command for on a platform (`resolvePowerCommand` returns null). */
 const UNSUPPORTED: Partial<Record<string, ReadonlySet<string>>> = { darwin: new Set(['hibernate']) };
 
-/** The actions this computer can take, plus the saved one so a step made elsewhere still shows it. */
 export function powerActionChoices(saved: string, platform: string = hostPlatform): string[] {
   const unsupported = UNSUPPORTED[platform];
   return ACTIONS.filter((action) => !unsupported?.has(action) || action === saved);

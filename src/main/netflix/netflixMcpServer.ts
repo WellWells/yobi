@@ -1,11 +1,3 @@
-/**
- * In-process MCP server exposing a Netflix title's subtitles, and Netflix's search of its titles,
- * as tools for `/agent`.
- *
- * Takes an injected reader; the real one, which reads the title's player page in a reading window
- * of the user's browser with their sign-in, is wired in netflixConnection.ts. Only the subtitles'
- * text is read: never the video or its sound.
- */
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { NETFLIX_QUERY_MAX_CHARS } from '../../shared/linkSites/netflixLinks';
 import { netflixVideoRef } from '../../shared/linkSites/rows';
@@ -13,27 +5,16 @@ import { createToolServer, type ToolServer } from '../mcp/inProcessServer';
 
 export const NETFLIX_SERVER_NAME = 'netflix';
 
-/** One title as the reader saw it. */
 export interface NetflixTitleRead {
-  /** The film's name, or the series with the episode's place and name. */
   title: string;
   durationS: number;
-  /** The title's player page. */
   link: string;
-  /** Every subtitle language the title has, by tag (`ko`, `zh-Hant`, `en-sdh` for closed captions). */
   languages: Array<{ tag: string; name: string }>;
-  /** The track read, or null when the title has no subtitles at all. */
   subtitles: { language: string; text: string } | null;
 }
 
 export interface NetflixServiceLike {
-  /**
-   * The title behind a Netflix link, its subtitles read in `language` ("" = the app's language,
-   * else the first Netflix lists for the account); throws what the person can act on. `signal`
-   * aborts when the call is cancelled, ending the page read and freeing the site's one-page slot.
-   */
   read: (url: string, language: string, signal?: AbortSignal) => Promise<NetflixTitleRead>;
-  /** The titles Netflix's own search lists for the account, in its order; empty when it finds none. */
   search: (query: string, signal?: AbortSignal) => Promise<Array<{ title: string; link: string }>>;
 }
 

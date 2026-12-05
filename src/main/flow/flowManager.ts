@@ -47,9 +47,11 @@ import {
   versionedStepIds,
   viewFlowVersions,
 } from './flowVersions';
+import { sameFlowContent } from '../../shared/flowVersions';
 import type { FlowSaveOrigin, FlowVersionRestoreResult, FlowVersionView } from '../../shared/flowVersions';
 import { FlowTriggerRegistry } from './flowTriggers';
 import type { TriggerFire } from './flowTriggers';
+import { FailureStreaks, flowNoticeId, startedOnItsOwn } from './runNotices';
 import { shouldDeleteAfterRun } from '../../shared/flowDeleteAfterRun';
 import { FILE_TRIGGER_NAME_VAR } from '../../shared/flowFileTrigger';
 import { flushScheduleState, loadScheduleState, pruneScheduleState } from './scheduleState';
@@ -61,14 +63,11 @@ import { botCommandAccessMode, normalizeAllowedUserIds, readsOwnerData } from '.
 import type { BotCommandAccessMode } from '../../shared/botCommandAccess';
 import type { StepProgress } from '../../shared/stepProgress';
 
-/** A built-in is built on demand, in the app language and with the current settings. */
 export function builtinBuildContext(): BuiltinBuildContext {
   const strings = getLangCache();
   return {
     t: (key, vars) => t(strings, key, vars),
     locale: config.locale,
-    // The summary uses the YouTube template from Settings, the app language's built-in one when
-    // empty; a film or an episode uses the story style chosen there, unless that is "video".
     summaryTemplate: (story) => {
       const style = normalizeStoryStyle(config.storyStyle);
       const template = story && style !== 'video' ? storyPrompt(style) : config.youtubePrompt.trim() || strings['youtube.prompt.default'] || '';
@@ -77,10 +76,6 @@ export function builtinBuildContext(): BuiltinBuildContext {
   };
 }
 
-/**
- * The run's context with the sign-in mark — `full`, `posts` or `others` — decided as it starts (a bot's
- * from the memory file and grants as they are then); without one the steps read as a visitor.
- */
 async function withSignedInMark(context: Record<string, string>, botRun: boolean): Promise<Record<string, string>> {
   const signIn = await signInUseForRun(botRun, context);
   return signIn === 'none' ? context : { ...context, [SIGNED_IN_RUN_KEY]: signIn };
@@ -91,10 +86,6 @@ export interface FlowBotCommandDef {
   command: string;
   description: string;
   inputVariable: string;
-  /**
-   * 'all' = every paired account; 'users' = only allowedUserIds, where an empty list is nobody;
-   * 'admins' = the owner and admin-grant holders in their own private chat. Already resolved.
-   */
   access: BotCommandAccessMode;
   allowedUserIds: string[];
 }
@@ -107,7 +98,6 @@ export class FlowManager {
   private flows: FlowDefinition[] = [];
   private deps: FlowExecutorDeps;
   private _running = new Set<string>();
-  /** Called once when the run under that key ends. */
   private _runEndWaiters = new Map<string, Array<() => void>>();
   private _abortControllers = new Map<string, AbortController>();
   private _onBotCommandsChanged: (() => void) | null = null;
@@ -118,6 +108,7 @@ export class FlowManager {
     return this.createQueueExecution(flowId, extraContext, 'ui', fire).result;
   }, (flowIds) => sendToRenderer(IPC.FLOW_WATCH_MISSING, flowIds));
   private queue = new FlowQueue();
+  private failureStreaks = new FailureStreaks();
 
   constructor(deps: FlowExecutorDeps) {
     this.deps = deps;
@@ -144,10 +135,6 @@ export class FlowManager {
     sendLog('🛑 [Flow] Shut down — all triggers unregistered');
   }
 
-  /**
-   * Anything keyed by a flow or step that no longer exists: checkpoints and counters alike. A step
-   * a kept version still has is not gone — restoring that version brings its read state back.
-   */
   private pruneFlowData(): void {
     const activeStepIds = new Set<string>();
     for (const flow of this.flows) {
@@ -161,10 +148,6 @@ export class FlowManager {
     });
   }
 
-  /**
-   * Lets go of every trigger of the current flows (hotkeys, schedules, watchers) until `reload()`
-   * registers the new ones; a restore uses it so a combo leaving a flow is free for the hotkeys.
-   */
   releaseTriggers(): void {
     this.triggers.unregisterAll(this.flows);
   }
@@ -186,7 +169,6 @@ export class FlowManager {
     return this.flows;
   }
 
-  /** Flows whose watched folder is not there right now (a file trigger's issue). */
   getWatchMissing(): string[] {
     return this.triggers.watchMissingFlowIds();
   }
@@ -252,7 +234,6 @@ export class FlowManager {
     return { ...flow, enabled: false };
   }
 
-  /** `origin` says who made the change, for the flow's version history. */
   async save(flow: FlowDefinition, origin: FlowSaveOrigin = { source: 'user' }): Promise<FlowDefinition> {
     const normalizedFlow = this.gateEnabled(this.normalizeFlow(flow));
     const idx = this.flows.findIndex((f) => f.id === flow.id);
@@ -274,6 +255,9 @@ export class FlowManager {
 
     await saveFlowsToDisk(this.flows);
     await recordFlowSave(previous, normalizedFlow, origin);
+    if (previous && (previous.enabled !== normalizedFlow.enabled || !sameFlowContent(previous, normalizedFlow))) {
+      this.failureStreaks.clear(flow.id);
+    }
 
     if (this.flowHasBotTrigger(normalizedFlow) || hadBotTrigger) {
       this._onBotCommandsChanged?.();
@@ -283,17 +267,12 @@ export class FlowManager {
     return normalizedFlow;
   }
 
-  /** The flow's versions, newest first, each against the flow as it is now. */
   async listVersions(flowId: string): Promise<FlowVersionView[] | null> {
     const current = this.flows.find((f) => f.id === flowId);
     if (!current) return null;
     return viewFlowVersions(await listFlowVersionRecords(flowId), current);
   }
 
-  /**
-   * Puts an earlier version back as a new save (the flow as it is now stays in the history). Its
-   * steps keep their ids; the flow keeps its own id, creation time and switch (see restoredFlowFrom).
-   */
   async restoreVersion(flowId: string, vid: string): Promise<FlowVersionRestoreResult> {
     const current = this.flows.find((f) => f.id === flowId);
     const version = current ? await getFlowVersion(flowId, vid) : null;
@@ -355,6 +334,7 @@ export class FlowManager {
       this.triggers.unregister(flow);
       flow.enabled = enabled;
       flow.updatedAt = new Date().toISOString();
+      this.failureStreaks.clear(flow.id);
       if (enabled) this.triggers.register(flow);
       if (this.flowHasBotTrigger(flow)) hadBotTrigger = true;
     }
@@ -428,7 +408,6 @@ export class FlowManager {
     makeErrorResult: (err: unknown) => T,
     agentRunId?: string,
     clientToken?: string,
-    /** The conversation the answer is written into: tasks for one conversation run one after another. */
     conversationPath?: string,
   ): Promise<T> {
     const taskId = createEntityId();
@@ -462,7 +441,6 @@ export class FlowManager {
     };
   }
 
-  /** A saved flow, or one Yobi runs itself for a pasted link, named in the app language. */
   flowById(flowId: string): FlowDefinition | undefined {
     const saved = this.flows.find((f) => f.id === flowId);
     if (saved) return saved;
@@ -519,10 +497,6 @@ export class FlowManager {
       };
     }
 
-    // Only a run the person started in the desktop chat may show them a window (a site's
-    // verification), only the owner's own may read with the site sign-ins, and a run a bot message
-    // started is marked so a connector step will not change anything; whatever a caller put under
-    // any of these keys is dropped.
     const {
       [INTERACTIVE_RUN_KEY]: _interactive,
       [SIGNED_IN_RUN_KEY]: _signedIn,
@@ -539,7 +513,6 @@ export class FlowManager {
       (err) => {
         const message = err instanceof Error ? err.message : String(err);
         if (message !== QUEUE_CANCELLED) return this.failureResult(flowId, message, flow.steps.length);
-        // Removed from the queue by the user: a stop, not a failure, for every caller that reports it.
         return {
           ...this.failureResult(flowId, message, flow.steps.length, localizeUserFacingError(message, getLangCache())),
           aborted: true,
@@ -561,13 +534,11 @@ export class FlowManager {
     return this.createQueueExecution(flowId, extraContext, source).result;
   }
 
-  /** `onStepProgress` hears where a long step is (a download's percentage) for this run only. */
   queueExecutionWithId(
     flowId: string,
     extraContext?: Record<string, string>,
     source: FlowExecutionSource = 'ui',
     onStepProgress?: (progress: StepProgress) => void,
-    /** The chat composer's Stop: leaves the queue, or aborts the run as the run panel's stop does. */
     stopSignal?: AbortSignal,
   ): { taskId: string; result: Promise<FlowExecutionResult> } {
     const execution = this.createQueueExecution(flowId, extraContext, source, undefined, onStepProgress, stopSignal);
@@ -589,10 +560,6 @@ export class FlowManager {
     return saved;
   }
 
-  /**
-   * Switches on a flow an agent saved once its user approved it in a bot chat. Returns the flow as it
-   * now is — still off when a required setting is missing — or null when it is gone.
-   */
   async enableFlowFromAgent(flowId: string): Promise<FlowDefinition | null> {
     if (!this.flows.some((flow) => flow.id === flowId)) return null;
     await this.setEnabledMany([flowId], true);
@@ -601,11 +568,6 @@ export class FlowManager {
     return flow;
   }
 
-  /**
-   * An agent's change to a saved flow, written over it. Refuses a flow that was deleted while the
-   * change was being made rather than bringing it back. A change may switch a flow off (one that
-   * adds a step acting on the computer does) but never on.
-   */
   async replaceFlowFromAgent(candidate: FlowDefinition): Promise<FlowDefinition> {
     const current = this.flows.find((flow) => flow.id === candidate.id);
     if (!current) throw new Error('That flow no longer exists, so the change was not saved');
@@ -614,11 +576,6 @@ export class FlowManager {
     return saved;
   }
 
-  /**
-   * One build attempt, streamed to the renderer under `buildId`. Answers arriving on a second
-   * call are what makes the ask gate one round deep: with any answer in hand the build no longer
-   * stops to ask, so it cannot loop back to the user twice for the same request.
-   */
   async queueBuild(
     description: string,
     options: {
@@ -658,11 +615,6 @@ export class FlowManager {
     );
   }
 
-  /**
-   * The flow editor's AI assistant changing the open draft: the same two calls `edit_flow` makes,
-   * through the same queue as a build, but the result goes back to the editor as a proposal —
-   * nothing is saved here (the user applies it to the draft, then presses Save).
-   */
   async queueEditProposal(
     taskId: string,
     draft: FlowDefinition,
@@ -693,15 +645,12 @@ export class FlowManager {
     void llmLane.runExclusive(async () => {
       if (this._running.size !== 0 || getWorkerAttention() !== 'idle') return;
       const workerWin = this.deps.getWorkerWin();
-      // A focusable worker is one the user revealed and is looking at (`revealWorkerWindow`):
-      // blanking it would empty the window under them.
       if (workerWin && !workerWin.isDestroyed() && !workerWin.isFocusable()) {
         void workerWin.webContents.loadURL('about:blank').catch(() => { });
       }
     });
   }
 
-  /** A run of this flow is in progress or waiting in the queue. */
   isQueuedOrRunning(flowId: string): boolean {
     return this._running.has(flowId) || this.queue.hasFlow(flowId);
   }
@@ -732,7 +681,6 @@ export class FlowManager {
       return this.notFoundResult(flowId);
     }
 
-    // A built-in keeps no state between runs, so two pasted links run side by side.
     const runKey = isBuiltinFlowId(flowId) ? `${flowId}#${createEntityId()}` : flowId;
     if (this._running.has(runKey)) {
       return this.failureResult(
@@ -751,16 +699,12 @@ export class FlowManager {
     else stopSignal?.addEventListener('abort', stopRun, { once: true });
     const event: FlowExecutionEvent = { flowId, name: flow.name };
     sendToRenderer(IPC.FLOW_EXECUTION_STARTED, event);
-    // A run that throws before it has a result failed.
     let outcome: FlowExecutionEvent['outcome'] = 'failed';
 
     try {
-      // A failed step arrives with both texts: the run panel shows `displayError`, while its copy
-      // button and the run export keep the raw `error`.
       const onLog = (log: FlowExecutionLog): void => {
         sendToRenderer(IPC.FLOW_EXECUTION_LOG, log);
       };
-      // A flow a non-owner bot admin made reads the public web only, however the run started.
       const result = await publicWebOnlyIf(flow.publicWebOnly === true, () => runInMetricDomain(
         'flow',
         () => executeFlow(
@@ -774,7 +718,7 @@ export class FlowManager {
       outcome = result.aborted ? 'stopped' : result.success ? 'succeeded' : 'failed';
       this.recordRunMetrics(result);
       const deleted = fire?.oneTimeSchedule === true && await this.deleteAfterOneTimeRun(flowId, result);
-      this.notifyRunOutcome(flow, result, deleted);
+      this.notifyRunOutcome(flow, result, deleted, fire);
       return result;
     } finally {
       stopSignal?.removeEventListener('abort', stopRun);
@@ -789,10 +733,6 @@ export class FlowManager {
     }
   }
 
-  /**
-   * Lock and unlock can come seconds apart, and a lid can flap: a copy queued behind a run of the
-   * same flow would only fail with "already running", so it is dropped here, and said so.
-   */
   private admitSystemFire(flowId: string, event: SystemEvent): boolean {
     const name = this.flows.find((f) => f.id === flowId)?.name ?? flowId;
     if (this.isQueuedOrRunning(flowId)) {
@@ -803,11 +743,6 @@ export class FlowManager {
     return true;
   }
 
-  /**
-   * A new file has one chance to run: no later fire brings it back. While the same flow is running
-   * (a Run, a schedule, a file run from before the flow was saved) it waits for that run to end
-   * rather than failing as "already running", and runs only if the flow still watches a folder.
-   */
   private runForFile(
     flowId: string,
     extraContext: Record<string, string> | undefined,
@@ -815,15 +750,12 @@ export class FlowManager {
   ): Promise<FlowExecutionResult | undefined> {
     const fileName = extraContext?.[FILE_TRIGGER_NAME_VAR] ?? '';
     return this.runWhenFree(flowId, extraContext, fire, {
-      // The watch itself, not the flow's settings: shutdown stops every watch but leaves the flow
-      // enabled with its file trigger.
       stillWanted: () => this.triggers.watchesFiles(flowId),
       waiting: `📂 [Flow] "${fileName}" waits for the run of "${this.flowById(flowId)?.name ?? flowId}" in progress`,
       dropped: `📂 [Flow] "${fileName}" waited for a flow that stopped watching — not run`,
     });
   }
 
-  /** Messages, like a new file, have one chance to run; they run only if the flow still hears its chats. */
   private runForMessages(
     flowId: string,
     extraContext: Record<string, string> | undefined,
@@ -837,7 +769,6 @@ export class FlowManager {
     });
   }
 
-  /** Runs when no run of the flow is in progress, waiting for one that is; skipped if no longer wanted after a wait. */
   private async runWhenFree(
     flowId: string,
     extraContext: Record<string, string> | undefined,
@@ -866,10 +797,6 @@ export class FlowManager {
     }
   }
 
-  /**
-   * A one-time flow set to delete itself, after its schedule's run. Judged against the flow as it
-   * is now, not as it was when the run started: the option may have been switched off meanwhile.
-   */
   private async deleteAfterOneTimeRun(flowId: string, result: FlowExecutionResult): Promise<boolean> {
     const current = this.flows.find((f) => f.id === flowId);
     if (!current || !shouldDeleteAfterRun(current, result)) return false;
@@ -879,45 +806,44 @@ export class FlowManager {
     return true;
   }
 
-  /**
-   * Two tallies from one run: the domain-wide one the headline success rate reads, and the
-   * per-flow one. `degraded` is the bridge between them — a run that lost steps to
-   * `emitFailFlag` still counts as a success here, and would otherwise leave no trace at all.
-   */
   private recordRunMetrics(result: FlowExecutionResult): void {
     if (result.aborted) return;
     const outcome = result.success ? 'success' : classifyFailure(result.error);
     recordTaskOutcome('flow', outcome);
-    // Per-flow statistics are for the user's own flows; a built-in has no row to show them in.
     if (isBuiltinFlowId(result.flowId)) return;
     recordFlowRun({
       flowId: result.flowId,
       outcome,
       degraded: (result.softFailures ?? 0) > 0,
       at: result.completedAt,
-      // What the notification said: the step that failed, in the user's language.
       message: result.success ? result.softFailureError : (result.displayError ?? result.error),
     });
   }
 
-  /**
-   * A run that lost steps to `emitFailFlag` gets its own notice, not a silent success: the skipped
-   * items are already marked as read.
-   */
-  private notifyRunOutcome(flow: FlowDefinition, result: FlowExecutionResult, deleted: boolean): void {
+  private notifyRunOutcome(
+    flow: FlowDefinition,
+    result: FlowExecutionResult,
+    deleted: boolean,
+    fire: TriggerFire | undefined,
+  ): void {
     if (result.aborted) return;
     const strings = getLangCache();
-    // Told whatever the success setting says: a flow vanishing from the list is not routine news.
+    const builtin = isBuiltinFlowId(flow.id);
+    const noticeId = builtin ? undefined : flowNoticeId(flow.id);
     if (deleted) {
+      this.failureStreaks.clear(flow.id);
       sendWebNotification(
         t(strings, 'notify.flow.deletedAfterRun.title'),
         t(strings, 'notify.flow.deletedAfterRun.body', { flow: flow.name }),
         'success',
+        undefined,
+        noticeId,
       );
       return;
     }
     const softFailures = result.softFailures ?? 0;
     if (result.success && softFailures > 0) {
+      this.failureStreaks.clear(flow.id);
       if (!config.notifyEvents.flowFailure && !config.notifyEvents.flowSuccess) return;
       sendWebNotification(
         t(strings, 'notify.flow.partial.title'),
@@ -927,22 +853,40 @@ export class FlowManager {
           error: compactPreview(result.softFailureError ?? '', 90),
         }),
         'warning',
+        undefined,
+        noticeId,
       );
-    } else if (result.success && config.notifyEvents.flowSuccess) {
-      sendWebNotification(
-        t(strings, 'notify.flow.success.title'),
-        t(strings, 'notify.flow.success.body', { flow: flow.name }),
-        'success',
-      );
-    } else if (!result.success && config.notifyEvents.flowFailure) {
-      const displayError = compactPreview(
-        result.displayError ?? localizeUserFacingError(result.error ?? '', strings),
-        90,
-      );
+    } else if (result.success) {
+      const failedRuns = this.failureStreaks.succeeded(flow.id);
+      if (failedRuns > 0 && config.notifyEvents.flowFailure) {
+        sendWebNotification(
+          t(strings, 'notify.flow.recovered.title'),
+          t(strings, 'notify.flow.recovered.body', { flow: flow.name, count: String(failedRuns) }),
+          'success',
+          undefined,
+          noticeId,
+        );
+      } else if (config.notifyEvents.flowSuccess) {
+        sendWebNotification(
+          t(strings, 'notify.flow.success.title'),
+          t(strings, 'notify.flow.success.body', { flow: flow.name }),
+          'success',
+          undefined,
+          noticeId,
+        );
+      }
+    } else if (config.notifyEvents.flowFailure && config.notifyOnComplete) {
+      const message = result.displayError ?? localizeUserFacingError(result.error ?? '', strings);
+      if (!builtin && !this.failureStreaks.failed(flow.id, message, startedOnItsOwn(fire))) {
+        sendLog(`🔕 [Flow] "${flow.name}" failed the same way again — not notified`);
+        return;
+      }
       sendWebNotification(
         t(strings, 'notify.flow.failure.title'),
-        t(strings, 'notify.flow.failure.body', { flow: flow.name, error: displayError }),
+        t(strings, 'notify.flow.failure.body', { flow: flow.name, error: compactPreview(message, 90) }),
         'error',
+        undefined,
+        noticeId,
       );
     }
   }

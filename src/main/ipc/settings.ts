@@ -41,7 +41,6 @@ import {
 import type { IpcContext } from './context';
 
 export function applyImportedConfigLiveEffects(importedConfig: Config, ctx: IpcContext): void {
-  // All three let go first: a backup may move a combo from a slot bound later to one bound earlier.
   releaseHotkeySlots();
   ctx.bindHotkey();
   ctx.bindQuickExportHotkey();
@@ -66,11 +65,8 @@ export function applyImportedConfigLiveEffects(importedConfig: Config, ctx: IpcC
     if (data) setEnCache(data);
   });
 
-  // The registry builds its runtime table once, so an imported server list is invisible to it
-  // until this runs — the view would keep listing the servers from before the import.
   getMcpRegistry()?.syncWithConfig();
 
-  // A failed start is logged and shown by the runtime itself.
   ctx.telegramRuntime.syncWithConfig().catch(() => undefined);
   ctx.lineRuntime.syncWithConfig().catch(() => undefined);
   for (const runtime of Object.values(ctx.socketBots)) void runtime.syncWithConfig();
@@ -86,11 +82,6 @@ function parseSecretTarget(raw: unknown): SecretTarget | null {
   return { scope: scope as SecretScope, id, field };
 }
 
-/**
- * Deletes a secret the app can no longer read, so a user who does not want to re-enter it can
- * stop being warned about it. Refused while the keychain is merely out of reach: that failure
- * is usually temporary, and honouring it would destroy a secret that was about to come back.
- */
 async function clearBrokenSecret(raw: unknown): Promise<{ ok: boolean }> {
   const target = parseSecretTarget(raw);
   if (!target) return { ok: false };
@@ -107,8 +98,6 @@ async function clearBrokenSecret(raw: unknown): Promise<{ ok: boolean }> {
 
 export function registerSettingsHandlers(ctx: IpcContext): void {
   ipcMain.handle(IPC.GET_SECRET_HEALTH, async () => {
-    // Asked again every time. A keychain that was out of reach at boot (a Linux keyring that
-    // came up late) gets the stores read again, so the warning stops naming secrets that are fine.
     const wasAvailable = isSecretEncryptionAvailable();
     if (await refreshSecretCipher() && !wasAvailable) await probeStoredSecrets();
     return getSecretHealth();
@@ -284,7 +273,6 @@ export function registerSettingsHandlers(ctx: IpcContext): void {
   ipcMain.handle(IPC.METRICS_GET, () => getMetricsSnapshot());
   ipcMain.handle(IPC.FLOW_METRICS_GET, () => getFlowMetricsView());
   ipcMain.handle(IPC.METRICS_CONVERSATION_TOKENS, () => getConversationTokenStats());
-  // "Clear statistics" empties both stores.
   ipcMain.handle(IPC.METRICS_RESET, () => {
     sendLog('📊 Usage statistics cleared');
     resetFlowMetrics();

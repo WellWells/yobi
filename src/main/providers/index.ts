@@ -75,11 +75,6 @@ export function getProviderLabel(url: string): string {
   return PROVIDER_LABELS[detectProvider(url)];
 }
 
-/**
- * Blank lines dropped, then cut to the provider's cap. `refuseCut` is for senders whose prompt ends
- * with the user's own words: on Gemini an over-cap prompt is refused instead of losing its tail
- * (the other providers keep today's cut).
- */
 export function preparePromptForProvider(
   prompt: string,
   targetUrl: string,
@@ -125,10 +120,6 @@ export function preparePromptForProvider(
   };
 }
 
-/**
- * How far past the provider's cap a prompt is, measured as `preparePromptForProvider` measures it
- * (blank lines dropped first) and in the cap's own unit; 0 when it fits.
- */
 export function promptOverflow(prompt: string, targetUrl: string): number {
   const policy = promptPolicyFor(detectProvider(targetUrl));
   const text = removeBlankLines(prompt).text;
@@ -137,7 +128,6 @@ export function promptOverflow(prompt: string, targetUrl: string): number {
   return Math.max(0, overBytes, overChars);
 }
 
-/** A thread is one page, so telling two threads apart is telling two pages apart. */
 export function isSameThread(a: string, b: string): boolean {
   return isSamePage(a, b);
 }
@@ -147,9 +137,7 @@ export interface AutomationResult {
   title: string;
   threadUrl: string | null;
   threadLost?: true;
-  /** Pictures the provider drew for this answer (Gemini, ChatGPT); absent when there are none. */
   images?: GeneratedImage[];
-  /** Read while the page was still generating: part of an answer (`ProviderRunResult.cut`). */
   cut?: true;
 }
 
@@ -169,11 +157,6 @@ export async function runAutomation(
   attachments?: string[],
   expectThreadUrl?: string,
   wantTitle = false,
-  /**
-   * Whether a new conversation is the provider's temporary chat. Left out = a one-shot send
-   * (flow step, translation, search), which follows the user's setting; a sender that keeps
-   * the conversation (chat, an /agent session) passes its own answer.
-   */
   temporary?: boolean,
 ): Promise<AutomationResult> {
   if (isByokTargetUrl(targetUrl)) {
@@ -181,22 +164,16 @@ export async function runAutomation(
   }
   const provider = detectProvider(targetUrl);
 
-  // DeepSeek's new conversations are deleted after reading. Rebuild from local history instead
-  // of adding turns to an old saved thread; the existing conversation must remain untouched.
   if (provider === 'deepseek' && expectThreadUrl) {
     return { response: '', title: '', threadUrl: null, threadLost: true };
   }
 
-  // A signed-out Perplexity visitor gets only a few answers. Past them the follow-up is replayed
-  // from local history as a new conversation, which starts as a fresh visitor.
   if (provider === 'perplexity' && expectThreadUrl && (await isPerplexityVisitorSpent(workerWin.webContents.session))) {
     return { response: '', title: '', threadUrl: null, threadLost: true };
   }
 
   if (expectThreadUrl) {
     try {
-      // Reuse rather than reload when the worker is still parked on the thread: the runner
-      // asks for the very same page next, and that ask is then free as well.
       await ensureOnPage(
         workerWin.webContents, expectThreadUrl, PAGE_REUSE[provider], { continuingThread: true },
       );
@@ -206,19 +183,15 @@ export async function runAutomation(
     if (!isSameThread(currentUrl(workerWin), expectThreadUrl)) {
       return { response: '', title: '', threadUrl: null, threadLost: true };
     }
-    // Some providers render a dead thread briefly before redirecting, so wait for it to settle.
     if ((await waitForThreadSettled(workerWin.webContents, expectThreadUrl, PAGE_REUSE[provider])) === 'left') {
       return { response: '', title: '', threadUrl: null, threadLost: true };
     }
   }
 
-  // A resumed thread is whatever it already is; only a new conversation can start temporary.
-  // A caller that keeps the conversation says so; anything else is a one-shot nobody continues.
   const wantsTemporary = temporary ?? config.oneShotTemporaryChat;
   const temporaryNewChat = wantsTemporary && !expectThreadUrl && supportsTemporaryChat(provider);
   const newChatTarget = migrateRemovedTargetUrl(targetUrl);
   const navigationTarget = expectThreadUrl ?? (temporaryNewChat ? temporaryChatUrl(newChatTarget) : newChatTarget);
-  // Only the send itself is a model request; a lost thread never reached the provider.
   const result = await meterLlmRequest(() => PROVIDER_RUNNER[provider](
     workerWin, prompt, timeoutMs, navigationTarget, attachments, wantTitle, Boolean(expectThreadUrl), temporaryNewChat,
   ));

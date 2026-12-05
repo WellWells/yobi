@@ -14,10 +14,6 @@ interface Props {
 
 const COUNTS = Array.from({ length: MAPS_PHOTO_COUNT_MAX }, (_unused, i) => String(i + 1));
 
-/**
- * Everything a pasted Google Maps place link does, in one card: whether Yobi analyzes it, then the
- * place photos that come first. Each row under a switch shows only while that switch is on.
- */
 export function MapsLinkSetting({ analysis, t, visible, sectionGap }: Props) {
   const analyzed = useLinkRecognitionStore((s) => s.state.maps);
   const loaded = useLinkRecognitionStore((s) => s.loaded);

@@ -30,10 +30,6 @@ async function edit(apply: (state: UserMemoryState) => MemoryStateOutcome): Prom
   return refused.reason ? { ok: false, reason: refused.reason, snapshot } : { ok: true, snapshot };
 }
 
-/**
- * `onBotSelfChanged`: which accounts are "me" decides what their Telegram "/" menus list, so the
- * caller rebuilds them after the mark changes.
- */
 export function registerMemoryHandlers(onBotSelfChanged?: () => void): void {
   onUserMemoryChanged((state) => sendToRenderer(IPC.MEMORY_CHANGED, memorySnapshot(state)));
 
@@ -60,8 +56,6 @@ export function registerMemoryHandlers(onBotSelfChanged?: () => void): void {
 
   ipcMain.handle(IPC.MEMORY_DELETE, (_event, id: string) => edit((state) => removeMemoryEntry(state, String(id ?? ''))));
 
-  // The id counter is kept: an old conversation may still name an id, and it must not start
-  // pointing at whatever the user tells Yobi next.
   ipcMain.handle(IPC.MEMORY_CLEAR, async (): Promise<UserMemorySnapshot> => {
     const { state } = await updateUserMemory((current) => (
       current.entries.length === 0 ? null : { state: { ...current, entries: [] }, result: true }
@@ -78,8 +72,6 @@ export function registerMemoryHandlers(onBotSelfChanged?: () => void): void {
     return { ok: result === true, snapshot: memorySnapshot(state) };
   });
 
-  // Read-modify-write of one account's mark inside the store's lock: the other marks are
-  // whatever the file holds now, never what the renderer last saw.
   ipcMain.handle(IPC.MEMORY_SET_BOT_SELF, async (_event, raw: Partial<BotSelfChange>): Promise<UserMemorySnapshot> => {
     const platform = typeof raw?.platform === 'string' && isBotPlatform(raw.platform) ? raw.platform : null;
     const userId = String(raw?.userId ?? '').trim();

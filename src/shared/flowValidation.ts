@@ -25,7 +25,6 @@ const REQUIRED_KEYS: Partial<Record<SkillType, string[]>> = Object.fromEntries(
   SKILL_SPECS.map((spec) => [spec.type, spec.fields.filter((f) => f.required).map((f) => f.key)]),
 );
 
-/** Legacy config key spellings, read under their current name instead of being dropped. */
 const CONFIG_KEY_ALIASES: Partial<Record<SkillType, Record<string, string>>> = {
   bot: { chatId: 'chatIds' },
 };
@@ -41,11 +40,6 @@ function coerceString(value: unknown): string {
   }
 }
 
-/**
- * Config keys whose value IS a URL, where a model-linkified `[x](https://x)` is a typo worth
- * undoing (`channels`/`accounts` take a URL or a handle per line). Every other key is prose (a
- * message, a prompt, file content) and keeps the user's own Markdown links verbatim.
- */
 const URL_VALUED_KEYS = new Set(['url', 'urls', 'provider', 'attachment', 'channels', 'accounts']);
 
 function unwrapFlow(obj: Record<string, unknown>): Record<string, unknown> {
@@ -72,7 +66,6 @@ function validateStep(raw: unknown, index: number): StepValidationResult {
     const entries = Object.entries(s.config as Record<string, unknown>);
     for (const [rawKey, value] of entries) {
       const key = aliases[rawKey] ?? rawKey;
-      // The current spelling wins when a reply carries both.
       if (key !== rawKey && entries.some(([other]) => other === key)) continue;
       if (!(key in config)) continue;
       const text = coerceString(value);

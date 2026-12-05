@@ -20,12 +20,9 @@ const WORKER_PARTITION = 'persist:gemini';
 function broadcastStatus(provider: AuthProvider, loggedIn: boolean): void {
   const status: AccountStatus = { provider, loggedIn };
   sendToRenderer(IPC.ACCOUNT_STATUS_CHANGED, status);
-  // Every sign-in runs in persist:gemini, and "Continue with Google" for another provider sets
-  // the Google cookies Gemini's check reads, so any provider's change can sign Gemini in or out.
   void refreshGeminiSignIn();
 }
 
-/** A model list depends on the account (its plan, or signed in at all), so a sign-in reads it again. */
 function afterSignIn(provider: AuthProvider): void {
   if (provider === 'gemini') void refreshGeminiModelList(true);
   if (provider === 'claude') void refreshClaudeModelList(true);
@@ -58,7 +55,6 @@ export async function openAccountLoginWindow(provider: AuthProvider): Promise<bo
       sendWebNotification(t(strings, 'notify.signedIn.title'), providerLabel, 'success');
     },
     onClosed: (loggedIn) => {
-      // A plain read: closing a window that changed nothing must not wipe what a send learned.
       if (provider === 'gemini') noteGeminiCookieRead(loggedIn);
       broadcastStatus(provider, loggedIn);
       if (loggedIn) afterSignIn(provider);
@@ -74,8 +70,6 @@ export async function clearProviderData(provider: Provider): Promise<boolean> {
     if (provider === 'chatgpt') clearChatgptModels();
     if (provider === 'perplexity') clearPerplexityModels();
     if (provider === 'gemini') noteGeminiSessionChanged(false);
-    // Every Provider is an AuthProvider today. If one ever is not, this stops
-    // type-checking rather than silently skipping the status broadcast.
     broadcastStatus(provider, false);
     sendLog(`🧹 Cleared ${label} data`);
     return true;

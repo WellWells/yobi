@@ -19,31 +19,17 @@ import type { FileWatchFs, FolderWatchHandle, WatchedFileStat } from './folderWa
 export { nodeFileWatchFs };
 export type { FileWatchFs, FolderWatchHandle, WatchedFileStat };
 
-/** How often a new file is looked at while it may still be being written. */
 export const FILE_STABLE_POLL_MS = 1_000;
-/** Looks in a row with the same size and time before the file counts as finished. */
 export const FILE_STABLE_CHECKS = 2;
-/** A file still changing (or still empty) after this is left alone, with a log line. */
 export const FILE_STABLE_GIVE_UP_MS = 30 * 60_000;
-/** Events arrive in bursts (one save can be five); one folder read answers the whole burst. */
 export const FILE_RESCAN_DEBOUNCE_MS = 300;
-/** How often a missing folder is looked for again, and a watched one checked that it still exists. */
 export const FOLDER_RECHECK_MS = 30_000;
-/** The same file appearing again this soon is the same arrival, not a second one. */
 export const FILE_REFIRE_WINDOW_MS = 60_000;
-/** A file that vanishes and returns this fast was replaced in place (an editor's save), not added. */
 export const FILE_VANISH_GRACE_MS = 5_000;
-/** Runs one flow may have waiting; files beyond it are logged and skipped. */
 export const MAX_PENDING_FILE_RUNS = 20;
 
-/** Starts one run of the flow for the file; resolves when that run has ended. */
 export type FileFire = (flowId: string, filePath: string) => Promise<unknown>;
 
-/**
- * What a run started by a new file begins with: {{file}} and {{file.name}}, and the file on the
- * run's own list, so a bot, email or AI step may send it like a file the run made itself — the
- * person chose the folder.
- */
 export function fileRunContext(filePath: string): Record<string, string> {
   return {
     [FILE_TRIGGER_PATH_VAR]: filePath,
@@ -68,9 +54,7 @@ interface FolderWatch {
   recursive: boolean;
   stopped: boolean;
   missing: boolean;
-  /** The files present at the start have been read; until then an event only marks a read as due. */
   ready: boolean;
-  /** A start is in flight (reading a large tree can outlast a recheck); a second would leak a watcher. */
   starting: boolean;
   watcher: FolderWatchHandle | null;
   known: Set<string>;
@@ -87,16 +71,9 @@ interface FlowRunQueue {
   files: string[];
   busy: boolean;
   recent: Map<string, number>;
-  /** Its flow stopped watching; dropped at the end of the tick unless the flow is re-registered. */
   detached: boolean;
 }
 
-/**
- * Watches folders for files that appear (created, or renamed or moved in) after the watch started
- * and hands each finished one to `fire`, one run at a time per flow. Events are only a nudge: every
- * one leads to a read of the folder compared with the files already known, because Windows reports
- * a create as "rename" and macOS merges events, so the event type and name say nothing reliable.
- */
 export class FileTriggers {
   private watches = new Map<string, FolderWatch>();
   private queues = new Map<string, FlowRunQueue>();
@@ -154,8 +131,6 @@ export class FileTriggers {
     }
     const queue = this.queues.get(flowId);
     if (!queue) return;
-    // A save unregisters and registers again in the same tick: the run in progress and the files
-    // waiting behind it carry over to the new watch instead of the next file starting beside it.
     queue.detached = true;
     queueMicrotask(() => {
       if (!queue.detached || this.queues.get(flowId) !== queue) return;
@@ -166,7 +141,6 @@ export class FileTriggers {
     });
   }
 
-  /** The flow has a folder watch right now: false once it was disabled, deleted or the app shut down. */
   watchesFiles(flowId: string): boolean {
     const queue = this.queues.get(flowId);
     return queue !== undefined && !queue.detached;
@@ -176,7 +150,6 @@ export class FileTriggers {
     for (const flowId of new Set([...this.watches.values()].map((w) => w.flowId))) this.remove(flowId);
   }
 
-  /** Flows with a watched folder that is not there right now. */
   missingFlowIds(): string[] {
     const ids = new Set<string>();
     for (const key of this.missingKeys) {
@@ -209,7 +182,6 @@ export class FileTriggers {
     this.onMissingChange(this.missingFlowIds());
   }
 
-  /** The files there now are the starting point: only what appears after this runs the flow. */
   private async start(watch: FolderWatch): Promise<void> {
     if (watch.starting) return;
     watch.starting = true;
@@ -262,7 +234,6 @@ export class FileTriggers {
     this.lose(watch);
   }
 
-  /** The folder went away (deleted, drive unplugged): wait for it to come back. */
   private lose(watch: FolderWatch): void {
     watch.ready = false;
     watch.watcher?.close();
@@ -378,7 +349,6 @@ export class FileTriggers {
         drop();
         return;
       }
-      // An empty file or a browser's partial beside it is a download that has not landed yet.
       const settled = st.size === pending.last.size && st.mtimeMs === pending.last.mtimeMs
         && st.size > 0 && !this.hasPartialSibling(watch, filePath);
       pending.unchanged = settled ? pending.unchanged + 1 : 0;
@@ -394,7 +364,6 @@ export class FileTriggers {
     next();
   }
 
-  /** In a download still in progress (Safari's "x.pdf.download/") or a hidden folder under the watched one. */
   private insideTemporaryFolder(watch: FolderWatch, filePath: string): boolean {
     const rel = path.relative(watch.folder, path.dirname(filePath));
     return rel !== '' && rel.split(path.sep).some(isTemporaryFolderName);
@@ -424,7 +393,6 @@ export class FileTriggers {
     this.pump(watch.flowId, queue);
   }
 
-  /** One file at a time per flow: two runs of the same flow cannot overlap. */
   private pump(flowId: string, queue: FlowRunQueue): void {
     if (queue.busy || queue.detached) return;
     const filePath = queue.files.shift();

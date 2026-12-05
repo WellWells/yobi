@@ -1,6 +1,3 @@
-// Minimal typings for better-sqlite3-multiple-ciphers. The package ships an index.d.ts,
-// but its package.json "exports" map hides it under moduleResolution "bundler", so tsc
-// cannot resolve it. This ambient declaration covers only the read-only API cipherDb uses.
 declare module 'better-sqlite3-multiple-ciphers' {
   namespace Database {
     interface Options {

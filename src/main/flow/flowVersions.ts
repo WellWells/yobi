@@ -22,11 +22,6 @@ import { flowHistoryRoot } from '../history/historyPaths';
 import { Mutex } from './lanes';
 import { diffFlows, restoredTriggers, sameStep, SENSITIVE_STEP_TYPES } from './flowRevision';
 
-/*
- * Every save that changes what a flow does is kept in `history/flows/<flowId>.json`, newest last,
- * at most FLOW_VERSION_CAP. One lock for all of them: each write reads, changes and writes a file.
- */
-
 const writes = new Mutex();
 
 function fileFor(flowId: string): string {
@@ -34,10 +29,6 @@ function fileFor(flowId: string): string {
   return path.join(flowHistoryRoot(), `${flowId}.json`);
 }
 
-/**
- * A flow's versions, oldest first. Only a missing file is an empty history: one that cannot be read
- * or makes no sense throws, so a save never writes a fresh history over versions it could not see.
- */
 async function readRecords(flowId: string): Promise<FlowVersionRecord[]> {
   if (!isHistoryFlowId(flowId)) return [];
   let raw: string;
@@ -53,7 +44,6 @@ async function readRecords(flowId: string): Promise<FlowVersionRecord[]> {
   return records;
 }
 
-/** For reading only: a history that cannot be read lists as empty, so the dialog still opens. */
 async function readRecordsOrEmpty(flowId: string): Promise<FlowVersionRecord[]> {
   try {
     return await readRecords(flowId);
@@ -73,7 +63,6 @@ async function writeRecords(flowId: string, records: FlowVersionRecord[]): Promi
   stepIdCache?.set(flowId, versionStepIds(records));
 }
 
-/** What `after` changed against `before`: the steps as `edit_flow` reports them, plus the rest. */
 export function summarizeFlowChange(before: FlowDefinition, after: FlowDefinition): FlowChangeSummary {
   const diff = diffFlows(before, after);
   const beforeIds = before.steps.map((step) => step.id);
@@ -96,11 +85,6 @@ export function summarizeFlowChange(before: FlowDefinition, after: FlowDefinitio
   };
 }
 
-/**
- * Keeps the flow as just saved, unless it reads the same as the newest version. The first time a
- * flow that predates its history changes, the flow as it was is kept first, so the change can be
- * undone. Never throws: a version that could not be kept must not fail the save.
- */
 export function recordFlowSave(
   previous: FlowDefinition | undefined,
   saved: FlowDefinition,
@@ -138,7 +122,6 @@ export function recordFlowSave(
   });
 }
 
-/** Oldest first. */
 export function listFlowVersionRecords(flowId: string): Promise<FlowVersionRecord[]> {
   return writes.runExclusive(() => readRecordsOrEmpty(flowId));
 }
@@ -158,7 +141,6 @@ export function deleteFlowVersion(flowId: string, vid: string): Promise<boolean>
   });
 }
 
-/** Every version of these flows, gone: deleting a flow deletes its history. */
 export function deleteFlowVersions(flowIds: readonly string[]): Promise<void> {
   return writes.runExclusive(async () => {
     for (const flowId of flowIds.filter(isHistoryFlowId)) {
@@ -168,7 +150,6 @@ export function deleteFlowVersions(flowIds: readonly string[]): Promise<void> {
   });
 }
 
-/** The versions newest first, each against the flow as it is now. */
 export function viewFlowVersions(records: readonly FlowVersionRecord[], current: FlowDefinition): FlowVersionView[] {
   const currentKey = flowContentKey(current);
   return [...records].reverse().map((record) => ({
@@ -183,12 +164,6 @@ export function viewFlowVersions(records: readonly FlowVersionRecord[], current:
   }));
 }
 
-/**
- * A version as it goes back in: its steps (with their ids, so read state carries over), triggers,
- * variables, name and description; the flow's own id and creation time, and whether it is on, stay
- * as they are now. Bot command access is never widened, and an enabled flow that gets back a step
- * acting on the computer is saved off, as `edit_flow` does.
- */
 export function restoredFlowFrom(current: FlowDefinition, version: FlowDefinition): { flow: FlowDefinition; paused: boolean } {
   const [trigger, ...extraTriggers] = restoredTriggers(
     [version.trigger, ...(version.extraTriggers ?? [])],
@@ -228,13 +203,8 @@ async function loadStepIds(): Promise<Map<string, Set<string>>> {
   return cache;
 }
 
-/**
- * Step ids still used by a kept version. Pruning keeps their checkpoints and counters: restoring a
- * version whose feed step was removed must not push every old article again.
- */
 export async function versionedStepIds(): Promise<Set<string>> {
   if (!stepIdCache) {
-    // Loaded inside the lock, so a version written meanwhile is either read here or added after.
     stepIdLoad ??= writes.runExclusive(async () => {
       stepIdCache ??= await loadStepIds();
     });
@@ -244,7 +214,6 @@ export async function versionedStepIds(): Promise<Set<string>> {
   return new Set([...(stepIdCache ?? new Map<string, Set<string>>()).values()].flatMap((ids) => [...ids]));
 }
 
-/** Versions were replaced on disk (a backup restored): read them again on next use. */
 export function resetFlowVersionCache(): void {
   stepIdCache = null;
   stepIdLoad = null;

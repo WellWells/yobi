@@ -51,19 +51,8 @@ function makeId(): string {
 
 type Translate = (key: string) => string;
 
-/**
- * The gallery rail a template sits on. `hotkey`, `file` and `command` say how it starts; the
- * scheduled ones are split by what they bring you (`brief` the day's own information and alerts,
- * `follow` new posts from sites and channels, `chats` the user's group chats), because eighteen
- * of them on one rail left two thirds of it off screen.
- */
 export type TemplateCategory = 'hotkey' | 'file' | 'brief' | 'follow' | 'chats' | 'command';
 
-/**
- * Gallery identity colour: what the template is about, not what its first step does
- * (`skillHue()`), since most templates start by fetching. Templates over the same source share
- * a hue. `gray` and `dark` are omitted: their `-light` value is darker than the tile on dark themes.
- */
 export type TemplateHue =
   | 'green' | 'red' | 'orange' | 'yellow' | 'blue' | 'cyan' | 'teal' | 'violet' | 'pink' | 'indigo';
 
@@ -74,13 +63,8 @@ export interface FlowTemplate {
   descKey: string;
   primarySkill: SkillType;
   hue: TemplateHue;
-  /**
-   * Overrides the `primarySkill` glyph where the first step misrepresents the whole template
-   * — the morning brief is not a weather report, and `/md` converts rather than shares.
-   */
   icon?: LucideIcon;
   command?: string;
-  /** The global hotkey a `hotkey` template is created with, shown on its tile like `/command`. */
   hotkey?: string;
   setupCount: number;
   build: (t: Translate, locale: string) => FlowDefinition;
@@ -136,7 +120,6 @@ function hourlyWeekdayCron(startHour: number, endHour: number): TriggerConfig {
   return { ...trigger, cronExpression: buildFlowCronExpression(trigger) };
 }
 
-/** These days of every month; a run missed while the PC was off happens at the next launch. */
 function monthlyCron(days: number[], hour: number, minute = 0): TriggerConfig {
   const trigger: TriggerConfig = {
     type: 'cron',
@@ -149,7 +132,6 @@ function monthlyCron(days: number[], hour: number, minute = 0): TriggerConfig {
   return { ...trigger, cronExpression: buildFlowCronExpression(trigger) };
 }
 
-/** One weekday only — `weekdayCron` is the Mon-Fri variant. */
 function singleWeekdayCron(weekday: number, hour: number, minute = 0): TriggerConfig {
   const trigger: TriggerConfig = {
     type: 'cron',
@@ -166,7 +148,6 @@ function singleWeekdayCron(weekday: number, hour: number, minute = 0): TriggerCo
   return { ...trigger, cronExpression: buildFlowCronExpression(trigger) };
 }
 
-/** `botAccess` names who may run the bot command; absent = the default for a new command. */
 function commandTriggers(
   command: string,
   descKey: string,
@@ -195,7 +176,6 @@ function replyStep(t: Translate): SkillInstance {
   }, t('flow.templates.step.reply'), 'bot_1');
 }
 
-/** A reply to whoever sent the command; an X post's media go along with it when given. */
 function chatVar(t: Translate): FlowVariable {
   return {
     key: 'chatId',
@@ -344,7 +324,6 @@ function selectVar(key: string, t: Translate, options: FlowVariableOption[], val
   };
 }
 
-/** The currency a `/cur` without a target converts into: the interface language's own. */
 function homeCurrencyFor(locale: string): string {
   if (locale === 'zh-TW') return 'TWD';
   if (locale === 'zh-CN') return 'CNY';
@@ -365,12 +344,6 @@ export const FOREX_GATE_CODE = [
 
 export { APP_WATCH_KIND_CODE, currencyPartCode, TESTFLIGHT_STATUS_CODE };
 
-/**
- * The page change alert's message: the summary, "" when the model found only noise (its marker
- * may come back escaped, bold or with a full stop), or a fixed line when the model failed — the
- * change gate has already moved on, so a failure must still say the page changed. On a first
- * capture a failure stays silent: there is no change to report.
- */
 function pageChangeGateCode(failedText: string): string {
   return [
     "if (String(vars['llm_1.isFailed'] || '') === '1') {",
@@ -397,7 +370,6 @@ function whenSet(varKey: string, labelKey: string, t: Translate, ...inner: Skill
   ];
 }
 
-/** Telegram or LINE, chosen in setup. A `chat` variable linked to it lists that bot's chats. */
 function botPlatformVar(t: Translate): FlowVariable {
   return selectVar('botPlatform', t, [
     { value: 'telegram', label: t('flow.skill.bot.platform.telegram') },
@@ -405,7 +377,6 @@ function botPlatformVar(t: Translate): FlowVariable {
   ], 'telegram');
 }
 
-/** The header is written here, not by the model, so the post link is never retyped. */
 const X_POST_HEADER = '**[{{post.name}} ({{post.author}})]({{post.link}})** · {{post.date}}';
 
 function xPostMessage(t: Translate, body: string, labelKey: string, outputKey: string): SkillInstance {
@@ -419,11 +390,6 @@ function xPostMessage(t: Translate, body: string, labelKey: string, outputKey: s
   }, t(labelKey), outputKey);
 }
 
-/**
- * The board and the net score a PTT template watches, then the bot and the chat, as in the X
- * template. Not required: each arrives set to the template's default, so it is usable as added
- * and the recipient guard holds it until a chat is picked.
- */
 function pttVariables(t: Translate, board: string, score: string): FlowVariable[] {
   return [
     { ...textVar('pttBoard', t, false), value: board, placeholder: board },
@@ -483,13 +449,6 @@ function timestamps(): { createdAt: string; updatedAt: string } {
   return { createdAt: now, updatedAt: now };
 }
 
-/**
- * Every message a chat receives, sent on through any bot: the "message" trigger's own use. The
- * wizard asks the trigger's chats (`setupQuestions.ts`), the app to send to (all five, unlike the
- * pushes' Telegram or LINE: forwarding is the point) and the recipient, which is required here,
- * since a forward with nowhere to go has nothing else to do. No AI step: a forward is the words
- * as they were said, photos and files along (`{{message.files}}` makes the trigger fetch them).
- */
 function forwardTemplate(key: string, source: MessageSourcePlatform, hue: TemplateHue): FlowTemplate {
   const stem = source === 'lineSelf' ? 'lineForward' : 'telegramForward';
   return {
@@ -533,24 +492,12 @@ function forwardTemplate(key: string, source: MessageSourcePlatform, hue: Templa
   };
 }
 
-/**
- * Defaults for the selected-text templates, written as the flow hotkey recorder writes them:
- * Ctrl+Alt on Windows, Cmd+Option on macOS. They clash with nothing Yobi ships (its own two are
- * Alt+G and Alt+H / Cmd+Ctrl+G and Cmd+Ctrl+H). On Windows AltGr is Ctrl+Alt, so no letter here
- * types a character with AltGr on the German, French, Spanish, Nordic or Polish layouts: S would
- * swallow the Polish ś, and on macOS Cmd+Option+S is Save All in editors. R is for recap.
- */
 const SELECTION_HOTKEYS = {
   translate: 'CommandOrControl+Alt+T',
   polish: 'CommandOrControl+Alt+P',
   summary: 'CommandOrControl+Alt+R',
 } as const;
 
-/**
- * Selected text in, AI result on the clipboard, one notification. The hotkey starts the flow even
- * with nothing selected, so an empty selection says so and ends the run before the AI step.
- * `stem` names the template's own strings: `flow.templates.<stem>.step.llm` / `.notify.title`.
- */
 function selectionSteps(t: Translate, stem: string, prompt: string): SkillInstance[] {
   return [
     step('if', { left: '{{selection}}', operator: 'is_empty', right: '' }, t('flow.templates.selection.step.ifEmpty')),
@@ -566,20 +513,14 @@ function selectionSteps(t: Translate, stem: string, prompt: string): SkillInstan
   ];
 }
 
-/**
- * The translation target, every language the chat's translator offers, in name order. The value is
- * the name the prompt uses ("Traditional Chinese as used in Taiwan"), so the step reads it as is.
- */
 function targetLanguageVar(t: Translate, locale: string): FlowVariable {
   const options = sortedTranslateLanguages(locale)
     .map((tag) => ({ value: promptLanguageName(tag), label: languageDisplayName(tag, locale) }));
-  // Not required: it arrives set to the UI language, so the template is usable as added.
   return { ...selectVar('targetLanguage', t, options, promptLanguageName(uiTargetLanguage(locale))), required: false };
 }
 
 interface SelectionTemplateSpec {
   key: string;
-  /** The template's string stem: `flow.templates.<stem>`, `.desc`, `.step.llm`, `.notify.title`. */
   stem: string;
   hotkey: string;
   icon: LucideIcon;
@@ -616,14 +557,8 @@ function selectionTemplate(spec: SelectionTemplateSpec): FlowTemplate {
   };
 }
 
-/** What the new-file summary watches for: what `file_read` reads as text (PDF, or UTF-8 text). */
 export const FILE_SUMMARY_PATTERN = '*.pdf; *.txt; *.md';
 
-/**
- * What the new-file summary appends to the original's name ("report.pdf.summary.md"). The
- * original's own extension stays in, so the two sort side by side and the template's first step
- * can tell its own output from a document by this suffix alone.
- */
 export function fileSummarySuffix(t: Translate): string {
   return `.${t('flow.templates.fileSummary.suffix')}.md`;
 }
@@ -659,12 +594,8 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
     descKey: 'flow.templates.fileSummary.desc',
     primarySkill: 'file_read',
     hue: 'yellow',
-    // The folder: the setup wizard asks for the file trigger's own folder (`setupQuestions.ts`).
     setupCount: 1,
     build: (t, locale): FlowDefinition => {
-      // The summary lands beside the file it summarises, inside the folder being watched, so it
-      // must never pass for a new document: with `*.md` watched, each summary would be summarised
-      // in turn. The first step drops any file carrying the summary's own suffix.
       const suffix = fileSummarySuffix(t);
       return {
         id: makeId(),
@@ -679,7 +610,6 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
           step('file_read', { path: '{{file}}' }, t('flow.templates.fileSummary.step.read'), 'doc_1'),
           step('stop', { value: FILE_SUMMARY_DOC_REF }, t('flow.templates.fileSummary.step.stopEmpty')),
           step('llm', llmConfig(fileSummaryPrompt(locale)), t('flow.templates.fileSummary.step.llm'), 'llm_1'),
-          // An absolute file name puts the summary in the original's folder, subfolder included.
           step('file_write', { folder: '', filename: `{{file}}${suffix}`, content: '{{llm_1}}' }, t('flow.templates.fileSummary.step.write')),
           step('notify', { title: `${t('flow.templates.fileSummary.notify.title')} · {{file.name}}`, body: '{{llm_1}}' }, t('flow.templates.fileSummary.step.notify')),
         ],
@@ -781,8 +711,6 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
       variables: [lineChatVar(t), chatVar(t)],
       steps: [
         recipientGuard(t),
-        // A fixed seven days, NOT sinceLastRun: a week the PC was switched off would make the
-        // next "weekly" review cover fourteen days. This is what the date range is for.
         step('line_read', { chat: '{{var.lineChat}}', limit: '400', query: '', range: 'last7d', since: '', until: '', sinceLastRun: 'false' }, t('flow.templates.lineWeekly.step.read'), 'line_1'),
         step('stop', { value: '{{line_1}}' }, t('flow.templates.lineWeekly.step.stop')),
         step('llm', llmConfig(lineWeeklyPrompt(locale)), t('flow.templates.lineWeekly.step.llm'), 'llm_1'),
@@ -801,7 +729,6 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
     command: 'linetopics',
     setupCount: 0,
     build: (t, locale): FlowDefinition => {
-      // Reads the owner's LINE chats: the owner and admins only, in a private chat.
       const { trigger, extraTriggers } = commandTriggers('linetopics', 'flow.templates.lineTopics.desc', t, 'admins');
       return {
         id: makeId(),
@@ -831,7 +758,6 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
     command: 'lineday',
     setupCount: 0,
     build: (t, locale): FlowDefinition => {
-      // Reads the owner's LINE chats: the owner and admins only, in a private chat.
       const { trigger, extraTriggers } = commandTriggers('lineday', 'flow.templates.lineToday.desc', t, 'admins');
       return {
         id: makeId(),
@@ -843,8 +769,6 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
         steps: [
           step('stop', { value: '{{input}}' }, t('flow.templates.lineToday.step.needChat')),
           step('line_read', { chat: '{{input}}', limit: '200', query: '', range: 'today', since: '', until: '', sinceLastRun: 'false' }, t('flow.templates.lineToday.step.read'), 'line_1'),
-          // Deliberately no stop on an empty transcript: someone typed a command and is owed an
-          // answer. The prompt turns a quiet day into one line instead of silence.
           step('llm', llmConfig(lineTodayPrompt(locale)), t('flow.templates.lineToday.step.llm'), 'llm_1'),
           replyStep(t),
         ],
@@ -932,10 +856,8 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
         step('youtube_subs', { channels: '{{var.channels}}', perChannel: '3', skipShorts: 'true' }, t('flow.templates.ytSubs.step.subs'), 'ytsubs_1'),
         step('stop', { value: '{{ytsubs_1}}' }, t('flow.templates.step.stop_noNew')),
         step('loop', { input: '{{ytsubs_1}}', loopVar: 'video', limitIterations: 'true', maxIterations: '5' }, t('flow.templates.ytSubs.step.loop'), 'loop_1'),
-        // A schedule has no trigger platform, so `auto` would only save to this computer.
         step('youtube_download', { url: '{{video.link}}', quality: 'mp3', destination: 'telegram', folder: '', emitFailFlag: 'true' }, t('flow.templates.ytMp3.step.download'), 'dl_1'),
         ...skipEmpty('flow.templates.ytMp3.step.skipFailed', t, '{{dl_1.isFailed}}', 'equals', '1'),
-        // Too long for one Telegram album: the file stays on this computer and the chat is told so.
         step('if', { left: '{{dl_1.savedLocally}}', operator: 'equals', right: '1' }, t('flow.templates.ytMp3.step.ifSaved')),
         step('bot', { chatId: '{{var.chatId}}', message: '**[{{video.title}}]({{video.link}})**\n\n{{dl_1.summary}}', attachment: '', attachmentType: 'auto', emitFailFlag: 'true' }, t('flow.templates.ytMp3.step.sendSaved'), 'bot_saved'),
         step('continue', {}, t('flow.skill.continue')),
@@ -959,7 +881,6 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
       name: t('flow.templates.xWatch'),
       description: t('flow.templates.xWatch.desc'),
       enabled: false,
-      // Half-hourly so a busy account's new posts are not missed between runs.
       trigger: intervalCron(30),
       variables: [
         { ...textVar('xAccounts', t, true, true), placeholder: '@nasa\n@github' },
@@ -982,7 +903,6 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
         step('continue', {}, t('flow.skill.continue')),
         step('end_if', {}, t('flow.skill.end_if')),
         step('end_if', {}, t('flow.skill.end_if')),
-        // The bare post, and the fallback when the explanation failed: the promise is the alert.
         xPostMessage(t, '{{post.text}}', 'flow.templates.xWatch.step.sendPost', 'bot_2'),
         step('end_loop', {}, t('flow.skill.end_loop')),
       ],
@@ -1002,7 +922,6 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
       name: t('flow.templates.pttHot'),
       description: t('flow.templates.pttHot.desc'),
       enabled: false,
-      // PTT caches its search pages for three minutes, so a tighter schedule reads the same page.
       trigger: intervalCron(10),
       variables: pttVariables(t, 'Gossiping', '80'),
       steps: [
@@ -1010,7 +929,6 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
         pttBoardStep(t),
         step('stop', { value: '{{ptt_1}}' }, t('flow.templates.step.stop_noNew')),
         step('loop', { input: '{{ptt_1}}', loopVar: 'post', limitIterations: 'true', maxIterations: '5' }, t('flow.templates.ptt.step.loop'), 'loop_1'),
-        // The site's own forward: title, author, board, text, photos and the push tally.
         step('x_media', { input: '{{post.link}}', destination: '{{var.botPlatform}}', folder: '', reader: '', emitFailFlag: 'true' }, t('flow.templates.pttHot.step.read'), 'xm'),
         ...skipEmpty('flow.templates.ptt.step.skipUnread', t, '{{xm.isFailed}}', 'equals', '1'),
         step('if', { left: '{{xm.overflow}}', operator: 'is_true', right: '' }, t('flow.templates.pttHot.step.ifLong')),
@@ -1042,12 +960,10 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
         pttBoardStep(t),
         step('stop', { value: '{{ptt_1}}' }, t('flow.templates.step.stop_noNew')),
         step('loop', { input: '{{ptt_1}}', loopVar: 'post', limitIterations: 'true', maxIterations: '5' }, t('flow.templates.ptt.step.loop'), 'loop_1'),
-        // As many pushes as fit the analysis budget; past it the step samples them.
         step('x_thread', { url: '{{post.link}}', maxReplies: '1000', emitFailFlag: 'true' }, t('flow.templates.pttAnalyze.step.read'), 'xt'),
         ...skipEmpty('flow.templates.ptt.step.skipUnread', t, '{{xt.isFailed}}', 'equals', '1'),
         step('llm', llmConfig(pushesAnalyzePrompt(locale), { emitFailFlag: 'true' }), t('flow.templates.pttAnalyze.step.llm'), 'llm_1'),
         ...skipEmpty('flow.templates.rss.step.skipFailed', t, '{{llm_1.isFailed}}', 'equals', '1'),
-        // The title is the poster's text, so it stays out of link brackets it could close early.
         pttMessage(t, '**{{post.title}}**\n{{post.link}}\n\n{{llm_1}}', '', 'flow.templates.pttAnalyze.step.send', 'bot_1'),
         step('end_loop', {}, t('flow.skill.end_loop')),
       ],
@@ -1083,8 +999,6 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
           step('stock', { symbol: '{{var.symbols}}' }, t('flow.templates.step.stock'), 'stock_1')),
         ...whenSet('fxPairs', 'flow.templates.morningBrief.ifForex', t,
           step('js', { code: FX_LOOKUP_CODE }, t('flow.templates.step.forexLookup'), 'fx_1')),
-        // Blank calendar = the only one there is. Without any (or with several) it fails soft and
-        // the brief leaves the schedule out.
         step('calendar', { ...DEFAULT_SKILL_CONFIG.calendar, range: 'today', emitFailFlag: 'true' }, t('flow.templates.step.agenda'), 'agenda'),
         step('llm', llmConfig(morningBriefPrompt(locale)), t('flow.templates.step.brief'), 'llm_1'),
         step('bot', { chatId: '{{var.chatId}}', message: '{{llm_1}}', attachment: '', attachmentType: 'auto', emitFailFlag: 'false' }, t('flow.templates.step.bot'), 'bot_1'),
@@ -1130,7 +1044,6 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
       name: t('flow.templates.mailWatch'),
       description: t('flow.templates.mailWatch.desc'),
       enabled: false,
-      // Every five minutes, reporting each matching mail once: as good as instant for a person.
       trigger: intervalCron(5),
       variables: [textVar('mailFrom', t, false), textVar('mailKeywords', t, false), chatVar(t)],
       steps: [
@@ -1222,8 +1135,6 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
       name: t('flow.templates.invoiceDraw'),
       description: t('flow.templates.invoiceDraw.instructions'),
       enabled: false,
-      // Check a few days around each draw to catch a late publication. The first run delivers
-      // the latest available period, even outside its draw month; later runs gate on the period.
       trigger: monthlyCron([25, 26, 27], 15),
       variables: [{ ...chatVar(t), hint: t('flow.templates.invoiceDraw.recipientHint') }],
       steps: [
@@ -1250,16 +1161,11 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
       name: t('flow.templates.pageChange'),
       description: t('flow.templates.pageChange.desc'),
       enabled: false,
-      // A page read is cheap; the AI runs only when the page changed.
       trigger: intervalCron(3, 'hours'),
       variables: [
         textVar('pageUrl', t),
         { ...chatVar(t), hint: t('flow.templates.pageChange.var.chatId.hint') },
       ],
-      // No recipient guard: a blank chat means a desktop notification. The page read fails the
-      // run rather than failing soft, since "" would be remembered as the page and the next read
-      // would report the whole page as new. The URL is part of the watched text, so a changed
-      // setting reads as a new page instead of a list of unrelated edits.
       steps: [
         step('browser', { url: '{{var.pageUrl}}', includeImage: 'false', emitFailFlag: 'false' }, t('flow.templates.step.fetchPage'), 'page_1'),
         step('stop', { value: '{{page_1}}' }, t('flow.templates.pageChange.step.stopEmpty')),
@@ -1299,11 +1205,8 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
       name: t('flow.templates.appWatch'),
       description: t('flow.templates.appWatch.desc'),
       enabled: false,
-      // One store page read per run, no AI: cheap enough to catch a short free-for-a-day sale.
       trigger: intervalCron(3, 'hours'),
       variables: [textVar('appQuery', t), chatVar(t)],
-      // One app per flow: on_change keeps one value per step, so inside a loop every app would
-      // be compared with the previous app instead of with itself.
       steps: [
         recipientGuard(t),
         step('app_store', { query: '{{var.appQuery}}', store: '', country: '' }, t('flow.templates.appWatch.step.read'), 'app_1'),
@@ -1337,8 +1240,6 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
       name: t('flow.templates.priceWatch'),
       description: t('flow.templates.priceWatch.desc'),
       enabled: false,
-      // The shops are read in code, no AI: a few reads a day cost nothing and stay well under any
-      // shop's patience.
       trigger: intervalCron(6, 'hours'),
       variables: [
         textVar('priceQuery', t),
@@ -1346,10 +1247,6 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
         textVar('priceMin', t, false),
         { ...chatVar(t), hint: t('flow.templates.priceWatch.var.chatId.hint') },
       ],
-      // No recipient guard: a blank chat means a desktop notification. The step remembers the
-      // lowest price itself, so nothing here compares numbers: `news` is "first" on the first
-      // run (the user sees what is being watched), "drop" when the lowest fell, and blank
-      // otherwise, which is where the run stops.
       steps: [
         step('price_search', {
           ...DEFAULT_SKILL_CONFIG.price_search,
@@ -1385,14 +1282,10 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
       name: t('flow.templates.testflightWatch'),
       description: t('flow.templates.testflightWatch.desc'),
       enabled: false,
-      // Open places on a public beta go within minutes; one small page read, no AI.
       trigger: intervalCron(15),
       variables: [textVar('tfUrl', t, true, true), chatVar(t)],
       steps: [
         recipientGuard(t),
-        // The js step lists the links with a place open, one per line; "none" when every link was
-        // read and none has one, "" when nothing could be read (then the run stops, and the next run
-        // tries again). on_change sees "none" too, so a link that fills up re-arms the alert.
         step('js', { code: TESTFLIGHT_STATUS_CODE }, t('flow.templates.testflightWatch.step.read'), 'tf_1'),
         step('stop', { value: '{{tf_1}}' }, t('flow.templates.testflightWatch.step.stopUnread')),
         step('on_change', { value: '{{tf_1}}' }, t('flow.templates.testflightWatch.step.compare'), 'changed_1'),
@@ -1479,16 +1372,12 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
     descKey: 'flow.templates.cmdCouncil.desc',
     primarySkill: 'llm',
     hue: 'violet',
-    // Not one answer but a comparison of three: the AI glyph alone reads as /ask.
     icon: Scale,
     command: 'council',
     setupCount: 0,
     build: (t, locale): FlowDefinition => {
       const { trigger, extraTriggers } = commandTriggers('council', 'flow.templates.cmdCouncil.desc', t);
       const memberPrompt = councilMemberPrompt(locale);
-      // One after another (the browser AIs share one window). A signed-out member is marked
-      // absent through its failure flag instead of failing the run; each step has its own
-      // response timeout and a flow run has no overall cap, so four in a row fit.
       const members = COUNCIL_MEMBERS.map(({ key, provider }) => step(
         'llm',
         llmConfig(memberPrompt, { provider: PROVIDER_URLS[provider], emitFailFlag: 'true' }),
@@ -1550,7 +1439,6 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
     setupCount: 0,
     build: (t): FlowDefinition => ({
       id: makeId(), name: t('flow.templates.cmdLyrics'), description: t('flow.templates.cmdLyrics.desc'), enabled: false,
-      // Desktop already owns /lyrics through the connector. Only bots need a flow trigger.
       trigger: commandTriggers('lyrics', 'flow.templates.cmdLyrics.desc', t, 'all').trigger,
       steps: [step('mcp', {
         server: BUILTIN_LYRICS_SERVER_ID, tool: 'lyrics_find', arguments: JSON.stringify({ query: '{{input}}' }), access: 'read',
@@ -1637,9 +1525,7 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
         enabled: false,
         trigger,
         extraTriggers,
-        // Filled in already, so the command works as soon as it is added.
         variables: [{ ...selectVar('homeCurrency', t, currencyOptions(t), homeCurrencyFor(locale)), required: false }],
-        // No AI: the numbers come from the exchange-rate step, the reply is a fixed sentence.
         steps: [
           step('js', { code: currencyPartCode('amount') }, t('flow.templates.cmdCurrency.step.amount'), 'cur_amount'),
           step('js', { code: currencyPartCode('base') }, t('flow.templates.cmdCurrency.step.base'), 'cur_base'),

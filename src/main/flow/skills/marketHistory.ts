@@ -7,7 +7,6 @@ import type { YahooMeta } from './quoteTime';
 import { parseNumberField } from './numberField';
 
 export { MAX_HISTORY_YEARS, type HistoryRequest };
-/** Calendar days fetched before the window, so "the close on or before" survives a Lunar New Year closure. */
 export const HISTORY_LOOKBACK_DAYS = 21;
 
 function badPeriod(value: string): FlowUserError {
@@ -25,10 +24,6 @@ export function badMarketDate(value: string): FlowUserError {
   );
 }
 
-/**
- * null when both fields are blank: the step then runs exactly as it did before they existed. The
- * reading itself is `readHistoryWindow`, which the step editor runs too.
- */
 export function readHistoryRequest(config: Record<string, string>, now: Date): HistoryRequest | null {
   const window = readHistoryWindow(config, now);
   if (window.ok) return window.request;
@@ -47,11 +42,6 @@ interface ChartResult {
 
 const finite = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
-/**
- * Daily bars dated in the exchange's own calendar. Yahoo pads a holiday with a flat, zero-volume
- * bar (O=H=L=C, volume 0), dropped when the series trades volume at all —
- * FX has no volume, so its bars all stay.
- */
 export function cleanBars(result: ChartResult, nowSec: number): HistoryData {
   const meta = result.meta ?? {};
   const q = result.indicators?.quote?.[0] ?? {};
@@ -78,17 +68,12 @@ export function cleanBars(result: ChartResult, nowSec: number): HistoryData {
   return { meta, bars, intradayLast };
 }
 
-/** Yahoo answered that it has no such symbol, as opposed to not answering at all. */
 export const HISTORY_NOT_FOUND = 'not-found';
 
 function isNotFound(error: unknown): boolean {
   return !!error && typeof error === 'object' && (error as { code?: unknown }).code === 'Not Found';
 }
 
-/**
- * The bars, HISTORY_NOT_FOUND when Yahoo said it has no such symbol (HTTP 404, "No data found"),
- * or null when it could not be reached.
- */
 export async function fetchHistory(
   symbol: string, req: HistoryRequest, timeoutMs: number, nowSec: number,
 ): Promise<HistoryData | typeof HISTORY_NOT_FOUND | null> {
@@ -109,10 +94,6 @@ export async function fetchHistory(
   return notFound ? HISTORY_NOT_FOUND : null;
 }
 
-/**
- * Decimals for history values: at least `min`, and enough for six significant figures of the
- * smallest close, so a 0.03 rate shown at a display precision of 2 still moves.
- */
 export function historyDecimals(bars: HistoryBar[], min: number): number {
   const closes = bars.map((b) => Math.abs(b.close)).filter((v) => v > 0);
   if (closes.length === 0) return min;
@@ -120,12 +101,10 @@ export function historyDecimals(bars: HistoryBar[], min: number): number {
   return Math.min(12, Math.max(min, 5 - Math.floor(Math.log10(smallest))));
 }
 
-/** Per-symbol series points: 30 for one symbol, fewer as symbols share the observation. */
 export function historySeriesCap(symbols: number): number {
   return symbols <= 1 ? 30 : Math.max(6, Math.floor(36 / symbols));
 }
 
-/** Evenly spaced points, first and last kept, the high and low added; at most cap + 2. */
 export function downsample<T extends { close: number }>(bars: T[], cap: number): T[] {
   if (cap <= 0) return [];
   if (bars.length <= cap) return bars;
@@ -145,10 +124,8 @@ export interface SummaryOptions {
   decimals: number;
   seriesCap: number;
   nowSec: number;
-  /** Forex: the pair's quote ("TWD per 1 USD") and the amount `at.converted` multiplies. */
   quote?: string;
   amount?: number;
-  /** Decimals of `at.converted`, the display precision; history values use `decimals`. */
   amountDecimals?: number;
 }
 
@@ -160,14 +137,12 @@ export interface HistorySummary {
   dateClose: number | null;
 }
 
-/** The last day the window may show: today, or the exchange's today when it is already ahead. */
 export function windowEnd(req: HistoryRequest, meta: YahooMeta, nowSec: number): string {
   if (!req.openEnd) return req.to;
   const exchangeToday = exchangeDateOf(meta, nowSec);
   return exchangeToday > req.to ? exchangeToday : req.to;
 }
 
-/** Whether the requested date has come for this exchange: on or before its today, or the computer's. */
 export function dateReached(req: HistoryRequest, meta: YahooMeta, nowSec: number): boolean {
   return !req.date || req.date <= windowEnd({ ...req, to: req.fetchTo, openEnd: true }, meta, nowSec);
 }
@@ -181,13 +156,6 @@ function lastOnOrBefore(bars: HistoryBar[], date: string): HistoryBar | null {
   return found;
 }
 
-/**
- * The window's figures, all computed here rather than by the model. `start` is the close on or
- * before `from` — the same rule as `at` — so a period starting on the requested date gives the
- * same change as `at.changePctToEnd`, and the window's first day of movement is counted.
- * A window without a trading day (a weekend, a holiday run, today before the open) shows the last
- * close before it, labelled; null only when no bar exists on or before the window's end.
- */
 export function summarizeHistory(data: HistoryData, req: HistoryRequest, opts: SummaryOptions): HistorySummary | null {
   const to = windowEnd(req, data.meta, opts.nowSec);
   const before = lastOnOrBefore(data.bars, req.from < to ? req.from : to);
@@ -201,8 +169,6 @@ export function summarizeHistory(data: HistoryData, req: HistoryRequest, opts: S
   const pct = (a: number, b: number): number | null => (a ? Number(((b - a) / a * 100).toFixed(2)) : null);
   const start = before ?? window[0];
   const end = window[window.length - 1];
-  // The fetched series may run past the window (a closed span, a date after it): only a window
-  // ending on that intraday bar is labelled intraday.
   const intraday = data.intradayLast && !noTradingDay && end === data.bars[data.bars.length - 1];
   let high = window[0];
   let low = window[0];

@@ -15,12 +15,6 @@ import { sendLog, sendToRenderer } from '../helpers';
 import { isAllowedFilePath } from './context';
 import { cancelConversationTranslationFor } from './translate';
 
-/*
- * Deleting a conversation moves it to Recently Deleted; restoring and deleting for good take trash
- * ids only, looked up in main's own index — never a path from the renderer.
- */
-
-/** The renderer's paths that are conversation files inside outputs, each once. */
 async function conversationPaths(raw: unknown): Promise<string[]> {
   if (!Array.isArray(raw)) return [];
   const allowed = new Set<string>();
@@ -41,7 +35,6 @@ async function broadcastFileList(): Promise<void> {
   sendToRenderer(IPC.FILE_LIST, await listOutputFiles());
 }
 
-/** A whole-conversation translation of a file that is gone has nowhere to write. */
 async function stopTranslatingDeleted(paths: readonly string[]): Promise<void> {
   const left = await Promise.all(paths.map((filePath) => fs.access(filePath).then(() => true, () => false)));
   cancelConversationTranslationFor(paths.filter((_, index) => !left[index]));
@@ -51,7 +44,6 @@ function failureText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** The sidebar's delete, and the Yobi connector's: Recently Deleted, the window told. */
 export async function moveToTrash(raw: unknown): Promise<TrashResult> {
   const paths = await conversationPaths(raw);
   if (paths.length === 0) return { trashIds: [], failed: [], busy: [] };
@@ -63,7 +55,6 @@ export async function moveToTrash(raw: unknown): Promise<TrashResult> {
     sendLog(`⏳ Left ${result.busy.length} conversation(s) in use out of Recently Deleted: ${result.busy.map((item) => item.reason).join(', ')}`);
   }
   if (result.trashIds.length > 0) {
-    // Only what actually moved: a busy file left in place may be the one being translated.
     const kept = new Set([...result.failed, ...result.busy.map((item) => item.path)]);
     cancelConversationTranslationFor(paths.filter((filePath) => !kept.has(filePath)));
     await broadcastFileList();
@@ -77,7 +68,6 @@ export function registerConversationTrashHandlers(): void {
 
   ipcMain.handle(IPC.DELETE_FILES, (_event, filePaths: unknown): Promise<TrashResult> => moveToTrash(filePaths));
 
-  // Only for files that could not go to the trash, after the user agreed to lose them.
   ipcMain.handle(IPC.DELETE_FILES_PERMANENTLY, async (_event, filePaths: unknown): Promise<number> => {
     const paths = await conversationPaths(filePaths);
     if (paths.length === 0) return 0;
@@ -89,7 +79,6 @@ export function registerConversationTrashHandlers(): void {
     return deleted;
   });
 
-  // Settings › Clear all history, already confirmed there: no conversation is left, in the trash either.
   ipcMain.handle(IPC.DELETE_ALL_FILES, async (): Promise<number> => {
     const outputDir = await getOutputDir();
     const paths = (await listOutputFiles()).map((file) => file.path);

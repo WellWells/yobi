@@ -8,7 +8,6 @@ import { QuickValueButtons, type QuickValue } from './QuickValueButtons';
 import { historyRefusal, refusalText } from './lookupChecks';
 import type { SkillConfigProps } from './types';
 
-/** The history windows people ask for most, as the codes the market step reads. */
 export function marketPeriodPresets(t: (key: string) => string): QuickValue[] {
   return [
     { value: '5d', label: fillTemplate(t('flow.summary.period.d'), { count: '5' }) },

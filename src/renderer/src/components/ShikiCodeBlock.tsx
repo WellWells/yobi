@@ -20,14 +20,12 @@ export const ShikiCodeBlock = React.memo<ShikiCodeBlockProps>(({ lang, code }) =
   const theme = forcedTheme ?? storeTheme;
   const staticRender = forcedTheme !== null;
   const t = useI18nStore((s) => s.t);
-  // A block seen before (switching back to a conversation) is coloured on its first paint.
   const [html, setHtml] = useState<string | null>(() => getCachedHighlight(code, lang, theme) ?? null);
   const latest = useRef({ code, lang, theme });
 
   useEffect(() => {
     const previous = latest.current;
     latest.current = { code, lang, theme };
-    // Code changing in place (a streaming answer) keeps only its newest entry in the cache.
     if (previous.code !== code) forgetHighlight(previous.code, previous.lang, previous.theme);
 
     const cached = getCachedHighlight(code, lang, theme);

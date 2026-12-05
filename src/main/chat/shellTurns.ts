@@ -6,19 +6,10 @@ import { getLangCache, stripSystemInstruction, t } from '../i18n';
 import { sendLog } from '../helpers';
 import type { TurnMeta, TurnShell } from '../../shared/conversationDoc';
 
-/*
- * A `!` command's turn stays in the conversation even when no answer comes (stopped, the model
- * failed, the analysis was cancelled in the queue): the user ran it, and a later question has to
- * be able to refer to its output. Replay keeps such a turn (`packReplayPrompt`).
- */
-
 export interface UnansweredShellTurn {
-  /** The record: the command line and its output. */
   prompt: string;
-  /** What the model would have been sent, when that differs from the record. */
   sent?: string;
   shell: TurnShell;
-  /** The open conversation; absent for a temporary chat. */
   conversationPath?: string;
   temporary: boolean;
 }
@@ -28,7 +19,6 @@ function labelOf(key: string, fallback: string): string {
   return value && value !== key ? value : fallback;
 }
 
-/** Writes the turn with no answer; returns the file it went into ('' for a temporary chat), or null when it could not be kept. */
 export async function keepUnansweredShellTurn(turn: UnansweredShellTurn): Promise<string | null> {
   const sent = turn.sent ? stripSystemInstruction(turn.sent) : '';
   const meta: TurnMeta = {
@@ -53,7 +43,6 @@ export async function keepUnansweredShellTurn(turn: UnansweredShellTurn): Promis
       return '';
     }
     if (!turn.conversationPath) return null;
-    // Moved into a folder while the command ran: found again by its id.
     const target = await resolveConversationPath({ path: turn.conversationPath }) ?? turn.conversationPath;
     await appendConversationTurn(target, { prompt: turn.prompt, response: '', meta });
     return target;

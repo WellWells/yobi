@@ -8,10 +8,9 @@ export function parseOutlineWidth(raw: string | null): number {
   return Number.isFinite(width) && width >= OUTLINE_WIDTH_MIN ? Math.round(width) : OUTLINE_WIDTH_DEFAULT;
 }
 
-/** Only the displayed width is constrained; a smaller window must not erase the preference. */
-export function outlineWidthLimits(editorWidth: number, narrow: boolean): { min: number; max: number } {
+export function outlineWidthLimits(editorWidth: number, narrow: boolean, textScale = 1): { min: number; max: number } {
   const max = editorWidth > 0
-    ? Math.max(0, Math.floor(editorWidth - (narrow ? DRAWER_BACKDROP_SPACE : EDITOR_SPACE_MIN)))
+    ? Math.max(0, Math.floor(editorWidth / textScale - (narrow ? DRAWER_BACKDROP_SPACE : EDITOR_SPACE_MIN)))
     : OUTLINE_WIDTH_DEFAULT;
   return { min: Math.min(OUTLINE_WIDTH_MIN, max), max };
 }

@@ -1,22 +1,8 @@
-/*
- * The packaged app ships no node_modules beyond its native modules, so every module the main and
- * preload bundles still load at run time has to be one Node or Electron provides. A dependency's
- * deep import left outside the bundle (`punycode/punycode.es6.js`, kept out because `punycode` is
- * also a built-in name) resolves fine in a checkout, where node_modules sits above `out/`, and
- * stops the installed app at its first line. Run after `build:compile`, before electron-builder.
- *
- *   tsx scripts/checkBundleExternals.ts [dir …]   (default: out/main out/preload)
- *
- * Only real calls count: require(), import() and import/export declarations with a literal name,
- * read from the parsed bundle — not comments, not strings that generated code writes. A require
- * inside a try block is a dependency probing for something optional and is left alone.
- */
 import * as fs from 'node:fs';
 import { builtinModules } from 'node:module';
 import * as path from 'node:path';
 import { parseAst } from 'vite';
 
-/** What the packaged app can load besides its own files: Node, Electron, and the native modules it ships. */
 export const PACKAGED_MODULES: ReadonlySet<string> = new Set([
   'electron',
   'better-sqlite3-multiple-ciphers',
@@ -42,7 +28,6 @@ function isBare(name: string): boolean {
   return !name.startsWith('.') && !name.startsWith('/') && !/^[a-z]:[\\/]/i.test(name) && !/^[a-z]+:\/\//i.test(name);
 }
 
-/** The module names a bundle loads at run time that the packaged app would not find. */
 export function unresolvableModules(source: string, packaged: ReadonlySet<string> = PACKAGED_MODULES): string[] {
   const found = new Set<string>();
   const visit = (node: unknown, inTry: boolean): void => {

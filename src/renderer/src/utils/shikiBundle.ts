@@ -1,19 +1,6 @@
 import { createBundledHighlighter } from 'shiki/core';
 import { createOnigurumaEngine } from 'shiki/engine/oniguruma';
 
-/**
- * Fine-grained Shiki bundle.
- *
- * The stock `shiki` entry point registers every grammar and theme it ships (~360 languages,
- * 66 themes) and Vite emits a lazy chunk for each, about 9.5 MB the app never loads. This module
- * registers only what Yobi actually highlights.
- *
- * Keys mirror Shiki's own registry: every alias is a separate key so markdown
- * fences such as ```cs, ```yml or ```c++ still resolve. Grammar dependencies
- * (php -> html/xml/sql/javascript/json/css, cpp -> cpp-macro/glsl/regexp) are
- * plain ESM imports inside each language module, so the bundler pulls them in
- * automatically — they must not be listed here.
- */
 export const BUNDLED_LANGS = {
   c: () => import('@shikijs/langs/c'),
   cpp: () => import('@shikijs/langs/cpp'),
@@ -65,7 +52,6 @@ export const BUNDLED_LANGS = {
   yml: () => import('@shikijs/langs/yaml'),
 } as const;
 
-/** Every theme referenced by `THEME_DEFS` in `src/shared/themes.ts`. */
 export const BUNDLED_THEMES = {
   'catppuccin-latte': () => import('@shikijs/themes/catppuccin-latte'),
   'catppuccin-mocha': () => import('@shikijs/themes/catppuccin-mocha'),

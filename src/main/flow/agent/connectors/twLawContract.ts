@@ -1,8 +1,3 @@
-/**
- * What the Taiwan law connector's tool descriptions cannot say on their own. Its tools need no
- * contract table: all are read-only and say so in their annotations. Paid for in the shared
- * connector catalog budget, so kept short.
- */
 export const TW_LAW_NOTES = [
   'TAIWAN LAW NOTES:',
   "- The text of Taiwan's laws and regulations from the official database, kept on this computer. Quote articles word for word from these tools, with the law name, article number and link; never write an article from memory.",

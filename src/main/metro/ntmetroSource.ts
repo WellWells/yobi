@@ -1,10 +1,3 @@
-/**
- * New Taipei Metro's three fare systems as `NetworkSource`s, plus the façade for its Circular-line
- * board and status banner. Fares are baked (`ntmetroFares.ts`); 淡海 / 安坑 departures and first /
- * last trains come from each station's official timetable file (`ntmetroTimetable.ts`, the version
- * in force on the asked date), with the live board's next train first when the rider asks about
- * now; 三鶯線 has a baked first/last-train table and published ride minutes but no live board.
- */
 import type { LegQuote, MetroDeparture, MetroDeps, MetroStation, NetworkSource, QuoteWhen } from './metroTypes';
 import { stationNode } from './metroTypes';
 import { NTMETRO_FARE_PAGES, NTMETRO_TICKETS_PAGE, fareBetween, ntmetroTickets } from './ntmetroFares';
@@ -22,16 +15,11 @@ export { NTMETRO_STATIONS } from './ntmetroStations';
 export { fareBetween } from './ntmetroFares';
 export { timetablePage } from './ntmetroTimetable';
 
-/** How to ride an LRT leg and which board entry answers "the next train". */
 export interface LrtPlan {
-  /** The line in travel direction, from end to end. */
   order: readonly string[];
-  /** Only this routeId reaches the destination (淡海 trunk → a branch). */
   route?: number;
   inbound: boolean;
-  /** Operator-style direction words (往崁頂). */
   ride: string;
-  /** Change at 濱海沙崙 between the two 淡海 branches. */
   change?: string;
 }
 
@@ -65,7 +53,6 @@ export function ankengPlan(from: string, to: string): LrtPlan {
     : { order: [...ANKENG_LINE].reverse(), inbound: true, ride: '往雙城' };
 }
 
-/** The board's next train at the leg's start, if it serves the leg; `when` gives Taipei "now". */
 export function lrtDeparture(entry: LrtBoardEntry | undefined, plan: LrtPlan, when: QuoteWhen, network: 'danhai' | 'ankeng'): MetroDeparture | null {
   if (!entry || entry.terminus || entry.seconds < 0) return null;
   if (plan.route !== undefined && entry.routeId !== plan.route) return null;
@@ -92,7 +79,6 @@ function fareNotes(network: string, from: string, to: string, fare: number | und
   return notes;
 }
 
-/** The termini (timetable direction codes) whose trains serve the leg's first ride. */
 export function lrtTowards(network: 'danhai' | 'ankeng', plan: LrtPlan): string[] {
   if (network === 'ankeng') return [plan.inbound ? 'K01' : 'K09'];
   if (plan.inbound) return ['V01'];
@@ -104,7 +90,6 @@ function message(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** The live board's next train, or null with the reason in `notes`. */
 async function liveNext(network: 'danhai' | 'ankeng', plan: LrtPlan, from: string, fromZh: string, toZh: string, when: QuoteWhen, deps: MetroDeps, notes: string[]): Promise<MetroDeparture | null> {
   try {
     const entry = boardEntry(await fetchLrtBoard(network, deps), plan.order, from);
@@ -119,7 +104,6 @@ async function liveNext(network: 'danhai' | 'ankeng', plan: LrtPlan, from: strin
   }
 }
 
-/** For a trip across the 淡海 branches: the other branch's first and last trains at 濱海沙崙. */
 async function changeNote(to: string, when: QuoteWhen, deps: MetroDeps): Promise<string> {
   const end = (DANHAI_GREEN as readonly string[]).includes(to) ? 'V11' : 'V26';
   const endZh = TERMINUS_ZH[end];

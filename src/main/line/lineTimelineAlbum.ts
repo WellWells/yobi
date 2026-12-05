@@ -1,13 +1,3 @@
-/**
- * line_add_album_photos: line-cli's albums add. Every photo is checked before anything is sent (a
- * dry run of the core's album_add, which reads only the file), then, with a title, the album is
- * created, and the photos are added one call each. A run that stops part way (a photo failed, or
- * the call's time ran out) still returns the whole plan with error and message at the top: photos
- * with status sent are in the album and must never be added again, not_sent ones were not tried.
- * line-cli logs the set of photos once; as the photos go one call each here, every photo is logged
- * on its own too, so a retry of only some of them (the uncertain one among them) is still a
- * DUPLICATE_SEND within the window.
- */
 import { basename } from 'node:path';
 import { isLineError, LineError } from './errors';
 import { hashFile } from './lineMediaFiles';
@@ -18,24 +8,18 @@ import { rec, recs, text, TIMELINE_BUDGET_MS, type TimelineRun } from './lineTim
 import { duplicateWarning, timelineKey, TimelineLog, type TimelineDup } from './lineTimelineWrite';
 import { adaptTimelineMessage } from './nativeMessageAdapt';
 
-/** How many photos one call adds, as line-cli takes them. */
 export const MAX_ALBUM_UPLOAD_FILES = 50;
-// What a dry run of album_add checks the photo against when the album does not exist yet: the core
-// needs an album id there, and a dry run never sends it anywhere.
 const NEW_ALBUM = 'new';
 
 export interface AlbumAdd {
   to: string;
-  /** A new album with this title… */
   title?: string;
-  /** …or an existing album. */
   id?: string;
   files: string[];
   dryRun: boolean;
   allowDuplicate?: boolean;
 }
 
-/** line-cli's TimelinePlan of an albums add, keys in its order, empty ones left out. */
 function albumPlan(p: {
   action: string; chat: TimelineChat; albumId?: string; title?: string; files: Record<string, unknown>[]; url?: string;
   dryRun: boolean; sent: boolean; error?: string; message?: string;
@@ -51,7 +35,6 @@ function albumPlan(p: {
   };
 }
 
-// The checked photos, as the plan lists them (status planned), with their SHA-256.
 async function checkPhotos(run: TimelineRun, chat: TimelineChat, albumId: string, files: string[], allowDuplicate: boolean): Promise<{ planned: Record<string, unknown>[]; sums: string[] }> {
   const planned: Record<string, unknown>[] = [];
   const sums: string[] = [];
@@ -70,12 +53,10 @@ async function checkPhotos(run: TimelineRun, chat: TimelineChat, albumId: string
   return { planned, sums };
 }
 
-/** The send-log key of adding photos: the same photos (by content, in any order) to the same album. */
 export function albumAddKey(albumId: string, sums: readonly string[]): string {
   return timelineKey('album_add', albumId, [...sums].sort().join(','));
 }
 
-/** Adds photos to an album, or with a title to a new one. */
 export async function addAlbumPhotos(run: TimelineRun, a: AlbumAdd): Promise<TimelineAnswer> {
   const tool = TOOL_WORDS.albumsAdd;
   if (a.files.length > MAX_ALBUM_UPLOAD_FILES) {
@@ -84,7 +65,6 @@ export async function addAlbumPhotos(run: TimelineRun, a: AlbumAdd): Promise<Tim
   const chat = await run.host.chat(a.to, true, tool);
   const title = a.title ?? '';
   const notes: string[] = [];
-  // With a title the dry run checks it (and the token) before any photo is read.
   if (title) await run.call({ op: 'album_create', chat: chat.chat_id, tool, params: { title, dryRun: true } });
   const { planned, sums } = await checkPhotos(run, chat, a.id || NEW_ALBUM, a.files, a.allowDuplicate === true);
   const dir = await run.host.storeDir();
@@ -93,8 +73,8 @@ export async function addAlbumPhotos(run: TimelineRun, a: AlbumAdd): Promise<Tim
   const createKey = timelineKey('album_create', '', title);
   if (a.dryRun) {
     const warning = a.allowDuplicate ? '' : title
-      ? await duplicateWarning(run, dir, chat.chat_id, createKey, createDup)
-      : await duplicateWarning(run, dir, chat.chat_id, albumAddKey(a.id ?? '', sums), { what: 'the same set of photos, or one of them,', check: `${check} --id ${a.id}` }, sums.map((sum) => albumAddKey(a.id ?? '', [sum])));
+      ? await duplicateWarning(run, dir, chat.chat_id, 'album_create', createKey, createDup)
+      : await duplicateWarning(run, dir, chat.chat_id, 'album_add', albumAddKey(a.id ?? '', sums), { what: 'the same set of photos, or one of them,', check: `${check} --id ${a.id}` }, sums.map((sum) => albumAddKey(a.id ?? '', [sum])));
     if (warning) notes.push(warning);
     return { value: albumPlan({ action: title ? 'album_create' : 'album_add', chat, albumId: a.id, title, files: planned, dryRun: true, sent: false }), notes };
   }
@@ -117,14 +97,10 @@ export async function addAlbumPhotos(run: TimelineRun, a: AlbumAdd): Promise<Tim
   }
   const action = title ? 'album_create' : 'album_add';
   const photoKeys = sums.map((sum) => albumAddKey(albumId, [sum]));
-  // A new album has no photos to repeat, so its photos skip the duplicate guard. Any one photo of
-  // the set added within the window is a duplicate too: photos go one call each, so a retry of the
-  // photos left after a stop is another set, yet the uncertain one among them may be in already.
   const log = new TimelineLog(run, dir, { to: chat.chat_id, action: 'album_add', message_id: albumId, sha256: albumAddKey(albumId, sums), length: a.files.length });
   try {
     await log.claim(a.allowDuplicate || title ? null : { what: 'the same set of photos, or one of them,', check: `${check} --id ${albumId}` }, photoKeys);
   } catch (err) {
-    // With a title the album exists by now: as line-cli's stop(), the plan says so, nothing added.
     if (!title || !isLineError(err)) throw err;
     const unsent = planned.map((f) => ({ ...f, status: 'not_sent' }));
     return { value: albumPlan({ action, chat, albumId, title, files: unsent, url, dryRun: false, sent: true, error: err.code, message: err.message }), notes };
@@ -141,7 +117,6 @@ export async function addAlbumPhotos(run: TimelineRun, a: AlbumAdd): Promise<Tim
       files[i] = { ...files[i], status: 'not_sent' };
       continue;
     }
-    // Each photo is logged on its own as well, so adding it again alone is caught.
     const photoLog = new TimelineLog(run, dir, { to: chat.chat_id, action: 'album_add', message_id: albumId, sha256: photoKeys[i], length: 1 });
     try {
       await photoLog.claim(null);
@@ -164,7 +139,6 @@ export async function addAlbumPhotos(run: TimelineRun, a: AlbumAdd): Promise<Tim
     }
   }
   const anySent = files.some((f) => f.status === 'sent');
-  // As line-cli logs one add of several photos: OK once some went in, unless the end is unknown.
   await log.finish(stop && (stop.code === 'SEND_UNCERTAIN' || !anySent) ? stop : undefined, '', notes);
   if (stop && !anySent && !title) throw stop;
   return {

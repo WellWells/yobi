@@ -4,12 +4,6 @@ import type { PromptAuthorKind, PromptAuthorRequest, PromptDraftContext, PromptD
 import { fenceUntrusted } from '../../shared/promptFencing';
 import { cleanOneShotReply, markParagraphs, PARAGRAPH_RULE, restoreParagraphs } from './oneShot';
 
-/**
- * The drafts that are not analysis templates: one field of a flow step (an AI step's prompt, a
- * Bot message, an email body) and the answer preferences' custom instructions. One request, one
- * reply; the reply is checked here, never trusted to say it complied.
- */
-
 export type FieldDraftKind = Extract<PromptAuthorKind, 'flowPrompt' | 'botMessage' | 'emailBody' | 'instructions'>;
 
 export type FieldDraftOutcome =
@@ -135,10 +129,8 @@ export function buildFieldDraftPrompt(request: PromptAuthorRequest & { kind: Fie
     : buildFlowFieldPrompt(request, request.kind, locale, browser);
 }
 
-// A marker as a chat model may dress it: bold, or followed by a colon.
 const MARK_RE = /(?:\*\*|__)?\[(CONFLICTS|INSTRUCTIONS)\](?:\*\*|__)?[ \t]*:?[ \t]*/gi;
 
-/** The instructions and the conflict lines of a reply; null when it does not carry the two parts. */
 export function splitInstructionsReply(reply: string): { instructions: string; conflicts: string[] } | null {
   const marks = [...reply.matchAll(MARK_RE)];
   const last = [...marks].reverse().find((match) => match[1].toUpperCase() === 'INSTRUCTIONS');
@@ -152,7 +144,6 @@ export function splitInstructionsReply(reply: string): { instructions: string; c
   return { instructions: reply.slice(last.index + last[0].length), conflicts };
 }
 
-/** The reply as the field's new text, or why it cannot be used. */
 export function readFieldDraft(request: PromptAuthorRequest & { kind: FieldDraftKind }, reply: string): FieldDraftOutcome {
   if (request.kind === 'instructions') {
     const parts = splitInstructionsReply(reply);

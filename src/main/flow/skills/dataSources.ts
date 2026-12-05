@@ -24,7 +24,6 @@ export interface GeocoderResult {
 }
 
 const HAN = /\p{Script=Han}/u;
-/** A zh-only match must be a capital, an admin seat, or a city this size to be trusted. */
 const ZH_FALLBACK_MIN_POPULATION = 100_000;
 const ZH_FALLBACK_SEAT_CODES = new Set(['PPLC', 'PPLA', 'PPLA2']);
 
@@ -38,7 +37,6 @@ async function searchGeocoder(name: string, language: 'en' | 'zh', count: number
 
 function toPlace(place: GeocoderResult, location: string): GeocodedPlace {
   const countryCode = (place.country_code ?? '').toUpperCase();
-  // The zh index names Taiwan in Simplified; the bundled table says 臺灣.
   const country = countryCode === 'TW' && HAN.test(place.country ?? '') ? '臺灣' : place.country;
   return {
     displayName: country ? `${place.name}, ${country}` : String(place.name ?? location),
@@ -48,22 +46,12 @@ function toPlace(place: GeocoderResult, location: string): GeocodedPlace {
   };
 }
 
-/**
- * The zh index is where the wrong places hide: 紐約 is a Kentucky hamlet, 清境 a Guangxi
- * village, 东京 two Chinese ones. A Taiwan match wins; otherwise only a capital, an admin seat
- * or a sizeable city is believed, and anything less is "not found" rather than a wrong forecast.
- */
 export function pickZhFallback(results: GeocoderResult[]): GeocoderResult | null {
   return results.find((r) => (r.country_code ?? '').toUpperCase() === 'TW')
     ?? results.find((r) => ZH_FALLBACK_SEAT_CODES.has(r.feature_code ?? '') || (r.population ?? 0) >= ZH_FALLBACK_MIN_POPULATION)
     ?? null;
 }
 
-/**
- * Chinese names try the bundled Taiwan table first (the geocoder's en index has no CJK names,
- * and its zh index puts 高雄 in Sichuan); then Open-Meteo in English, then — for CJK input
- * only — its zh index under `pickZhFallback`.
- */
 export async function geocodePlace(location: string, timeoutMs: number): Promise<GeocodedPlace | null> {
   const isHan = HAN.test(location);
   if (isHan) {
@@ -88,7 +76,6 @@ export async function execWeather(config: Record<string, string>, timeoutMs: num
   };
 
   if (!location) return fail('weather: a location is required');
-  // Outside the try: an unreadable or out-of-range date is the step's config, not the source, and fails the step.
   const forecast = readForecastRequest(config, new Date());
 
   try {

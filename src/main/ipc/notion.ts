@@ -23,14 +23,9 @@ import {
 } from '../notion/notionSync';
 import { isAllowedFilePath } from './context';
 
-/** At most this many changes in one push; the preview never lists more than a page has blocks. */
 const MAX_PUSH_IDS = 500;
 const MAX_QUERY_CHARS = 2_000;
 
-/**
- * `title` is the H1 the preview showed (null: leave the title alone). Main sends it only if the
- * file still says exactly that, so a title typed after the preview is never sent unseen.
- */
 export function parsePushRequest(filePath: unknown, ids: unknown, title: unknown): { filePath: string; ids: string[]; title: string | null } | null {
   if (typeof filePath !== 'string' || !filePath) return null;
   if (!Array.isArray(ids) || ids.length > MAX_PUSH_IDS || !ids.every((id) => typeof id === 'string' && id.length <= 200)) return null;
@@ -38,7 +33,6 @@ export function parsePushRequest(filePath: unknown, ids: unknown, title: unknown
   return { filePath, ids, title };
 }
 
-/** No cursor (null) asks for the first stretch; a cursor is whatever Notion handed back, kept short. */
 export function parseBrowseCursor(cursor: unknown): { cursor?: string } | null {
   if (cursor === null || cursor === undefined) return {};
   if (typeof cursor !== 'string' || !cursor || cursor.length > 200) return null;
@@ -56,11 +50,6 @@ async function broadcastFiles(): Promise<void> {
   sendToRenderer(IPC.FILE_LIST, await listOutputFiles());
 }
 
-/**
- * Notion documents: search and import from the sidebar, and the document view's sync. Every write
- * to Notion goes through NOTION_PUSH, which takes only the ids of changes main computes itself, so
- * the renderer can confirm what is sent but never say what it is.
- */
 export function registerNotionHandlers(): void {
   configureNotionSync({ apiFor: notionApiFor });
 

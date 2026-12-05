@@ -6,14 +6,8 @@ import { hitKey } from './fuse';
 import type { SearchProgress } from './index';
 import type { SerpHit } from './types';
 
-/*
- * Pure: the pipeline's events in, the checklist out. Every function returns a new object, because
- * each snapshot is sent to the renderer as it stands and must not change underneath it.
- */
-
 export const EMPTY_RESEARCH: ResearchProgress = { phases: [] };
 
-/* The snapshot is kept in the run file and sent whole on every event: the result lists are bounded. */
 export const MAX_RESULTS_PER_SEARCH = 20;
 export const MAX_SEARCHES = 12;
 export const MAX_RESULT_TITLE = 160;
@@ -32,7 +26,6 @@ function toSearch(query: string, hits: readonly SerpHit[], refused: boolean): Re
   return { query, results, ...(refused ? { refused: true as const } : {}) };
 }
 
-/** A query sent again (the retry without a recency filter) replaces its earlier list. */
 function withSearch(progress: ResearchProgress, search: ResearchSearch): ResearchProgress {
   const searches = progress.searches ?? [];
   const at = searches.findIndex((entry) => entry.query === search.query);
@@ -43,7 +36,6 @@ function withSearch(progress: ResearchProgress, search: ResearchSearch): Researc
 
 const STATE_RANK: Record<ResearchResultState, number> = { unreadable: 1, read: 2, used: 3 };
 
-/** Marks every listed copy of these pages; a mark only ever goes up (used > read > unreadable). */
 function markResults(progress: ResearchProgress, urls: readonly string[], state: ResearchResultState): ResearchProgress {
   if (!progress.searches || urls.length === 0) return progress;
   const keys = new Set(urls.map(hitKey));
@@ -55,15 +47,12 @@ function markResults(progress: ResearchProgress, urls: readonly string[], state:
   return { ...progress, searches: progress.searches.map((search) => ({ ...search, results: search.results.map(mark) })) };
 }
 
-/** The links-only `search` tool's step: its one search's results, no checklist. */
 export function searchSnapshot(query: string, hits: readonly SerpHit[], refused: boolean): ResearchProgress {
   return { phases: [], searches: [toSearch(query, hits, refused)] };
 }
 
 function withPhase(progress: ResearchProgress, id: ResearchPhaseId): ResearchPhase[] {
   if (progress.phases.some((phase) => phase.id === id)) return progress.phases;
-  // A phase the outline could not promise (a web provider summarizes only when the pages overflow)
-  // joins at its place in the order.
   const rank = RESEARCH_PHASE_ORDER.indexOf(id);
   const phases = [...progress.phases];
   const at = phases.findIndex((phase) => RESEARCH_PHASE_ORDER.indexOf(phase.id) > rank);
@@ -82,7 +71,6 @@ function update(
   };
 }
 
-/** Starts a phase; whatever ran before it in the order is finished by now. */
 function start(progress: ResearchProgress, id: ResearchPhaseId, patch: Partial<ResearchPhase> = {}): ResearchProgress {
   const rank = RESEARCH_PHASE_ORDER.indexOf(id);
   const started = update(progress, id, () => ({ status: 'running', ...patch }));
@@ -103,7 +91,6 @@ export function reduceResearchProgress(progress: ResearchProgress, event: Search
     case 'outline':
       return { phases: event.phases.map((id) => ({ id, status: 'pending' })) };
     case 'planning':
-      // Empty: the planner is still writing. Queries: the plan is settled and the search starts.
       if (event.queries.length === 0) return start(progress, 'plan');
       return start(
         progress.phases.some((phase) => phase.id === 'plan')
@@ -145,19 +132,16 @@ export function reduceResearchProgress(progress: ResearchProgress, event: Search
     case 'reviewing':
       return start(progress, 'review');
     case 'followups':
-      // No gaps: the check is all the review does. Gaps: each is counted as it is researched.
       return event.questions.length === 0
         ? finishPhase(progress, 'review', { queries: [] })
         : update(progress, 'review', () => ({ queries: event.questions, done: 0, total: event.questions.length }));
     case 'followedUp':
       return update(progress, 'review', (phase) => ({ done: (phase.done ?? 0) + 1 }));
     case 'fetchingMore':
-      // The read phase has finished once; its counts grow without starting it again.
       return update(progress, 'read', (phase) => ({ total: (phase.total ?? 0) + event.count }));
   }
 }
 
-/** `usedUrls`: the answer's sources, a result summary it cited included. */
 export function finishResearch(progress: ResearchProgress, sources: number, usedUrls: readonly string[] = []): ResearchProgress {
   return markResults({
     ...progress,
@@ -166,7 +150,6 @@ export function finishResearch(progress: ResearchProgress, sources: number, used
   }, usedUrls, 'used');
 }
 
-/** Marks where it stopped: the phase that was running, or the first one that never started. */
 export function failResearch(progress: ResearchProgress): ResearchProgress {
   const at = progress.phases.findIndex((phase) => phase.status === 'running');
   const target = at >= 0 ? at : progress.phases.findIndex((phase) => phase.status === 'pending');

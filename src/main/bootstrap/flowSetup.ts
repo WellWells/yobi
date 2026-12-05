@@ -32,7 +32,6 @@ export function broadcastMergedQueueState(queue: QueueManager, flowManager: Flow
   sendToRenderer(IPC.STATUS, state.status);
 }
 
-/** What the Yobi connector reaches of the flows and the queue (`yobiControl/yobiControlHost.ts`). */
 export function yobiControlHostFor(flowManager: FlowManager, queue: QueueManager): YobiControlHost {
   return {
     listFlows: () => flowManager.getAll(),
@@ -111,13 +110,11 @@ export function initFlowManager(deps: {
           zip: options?.zip === true,
           width: options?.width ?? DEFAULT_CAPTURE_WIDTH,
           margin: options?.margin,
-          // A flow card wears the same Card style opacity as every other export unless the step says.
           cardOpacity: options?.cardOpacity ?? config.captureSettings.cardOpacity,
           background,
           cardTheme: options?.cardTheme ?? 'dark',
         },
       });
-      // Stopped while the card was rendering: nothing asks for this file any more.
       options?.signal?.throwIfAborted();
       const outputDir = await getOutputDir();
       const wantsZip = options?.zip === true;
@@ -135,8 +132,6 @@ export function initFlowManager(deps: {
     getShareSettings: () => config.share,
     createShareLink: (markdown, opts) => createPaste(config.share.instanceUrl, markdown, opts),
     getPairedUsers: () => config.telegram.pairing.pairedUsers,
-    // A saved flow is the user's (another admin's that acts as them is kept off until reviewed),
-    // so a name in its LINE PC step may be any group or friend LINE PC has.
     getBotRecipients: () => loadRecipientDirectory({ lineSelfChats: true }),
     onSaveHistory: async ({ prompt, response, providerLabel }) => {
       const outputDir = await getOutputDir();
@@ -150,7 +145,6 @@ export function initFlowManager(deps: {
         prompt,
         response,
         outputDir,
-        // Filed with the other flow results, out of the way of the user's own conversations.
         folder: SYSTEM_FOLDERS.flows,
         title: fallbackTitle || 'Flow',
         provider: providerLabel,

@@ -1,19 +1,10 @@
 import { diffLines, diffRows } from '../../../shared/lineDiff';
 
-/**
- * What changed between two captures of a watched text (a whole page, usually), written compactly
- * enough to hand to a model: "- old" / "+ new" lines with a little context, "@@" between changes
- * far apart. No prose, so the format needs no translation.
- */
-
 export const ON_CHANGE_DIFF_MAX_CHARS = 8_000;
 export const ON_CHANGE_DIFF_LINE_MAX_CHARS = 400;
 export const ON_CHANGE_DIFF_CONTEXT = 2;
-/** About 16 MB of transient table; past it the diff falls back to a line multiset. */
 export const ON_CHANGE_DIFF_MAX_CELLS = 4_000_000;
-/** Page text often arrives as a few huge lines; longer lines are split at sentence ends first. */
 export const ON_CHANGE_SPLIT_LINE_CHARS = 300;
-/** Characters kept on each side of the part of a long line that actually changed. */
 export const ON_CHANGE_PAIR_CONTEXT_CHARS = 80;
 
 const ELLIPSIS = '…';
@@ -26,12 +17,6 @@ export interface CompactDiff {
   truncated: boolean;
 }
 
-/**
- * Line endings, spacing within and around each line and blank lines vary between fetches of the
- * same page (a redeploy re-indents markup, an empty ad slot comes and goes), so they are folded
- * away before comparing. Blank lines go entirely: the diff ignores them, so a capture that differs
- * only by one must hash the same, or the step would pass the page through with an empty diff.
- */
 export function normalizeWatchedText(text: string): string {
   return text
     .replace(/\r\n?/g, '\n')
@@ -43,7 +28,6 @@ export function normalizeWatchedText(text: string): string {
 
 const SENTENCE_END = /(?<=[。！？；!?;])|(?<=\.)\s+/;
 
-/** Long lines become one line per sentence, so edits in different sentences land on different lines. */
 function splitForDiff(text: string): string {
   return text
     .split('\n')
@@ -55,11 +39,6 @@ function splitForDiff(text: string): string {
     .join('\n');
 }
 
-/**
- * Both sides (normalised) are the same lines once long lines are split at sentence ends, so only
- * spacing the split trims differs. A diff with no "-" or "+" line is not enough: past the line
- * table's cap it compares line counts only, and lines that merely moved would read as the same.
- */
 export function sameDiffLines(before: string, after: string): boolean {
   return splitForDiff(before) === splitForDiff(after);
 }
@@ -76,10 +55,6 @@ function isHighSurrogate(code: number): boolean {
   return code >= 0xd800 && code <= 0xdbff;
 }
 
-/**
- * A long line and the line that replaced it, cut down to the part that differs plus a little
- * context on each side; capping the line start instead would hide a change deep inside it.
- */
 function pairWindow(before: string, after: string): [string, string] {
   if (Math.max(before.length, after.length) <= ON_CHANGE_DIFF_LINE_MAX_CHARS) return [before, after];
   const limit = Math.min(before.length, after.length);
@@ -103,7 +78,6 @@ function pairWindow(before: string, after: string): [string, string] {
   return [cut(before), cut(after)];
 }
 
-/** Without a line table: every line one side has more often than the other, in its own order. */
 function multisetLines(before: string[], after: string[]): { removed: string[]; added: string[] } {
   const surplus = (from: string[], against: string[]): string[] => {
     const left = new Map<string, number>();
@@ -119,7 +93,6 @@ function multisetLines(before: string[], after: string[]): { removed: string[]; 
   return { removed: surplus(before, after), added: surplus(after, before) };
 }
 
-/** Removed and added lines alternate, so a truncated list still shows both sides. */
 function interleave(removed: string[], added: string[]): string[] {
   const lines: string[] = [];
   for (let k = 0; k < Math.max(removed.length, added.length); k++) {
@@ -135,8 +108,6 @@ function changedLines(before: string, after: string, maxCells: number): { lines:
     const { removed, added } = multisetLines(before.split('\n'), after.split('\n'));
     return { lines: [FOLD, ...interleave(removed, added)], added: added.length, removed: removed.length };
   }
-  // A blank line added or removed is not a change: dropped before context is chosen, or it would
-  // leave hunks of context lines with nothing changed in them.
   const shown = ops.filter((op) => op.kind === 'same' || !isBlank(op.text));
   const added = shown.filter((op) => op.kind === 'added').length;
   const removed = shown.filter((op) => op.kind === 'removed').length;
@@ -158,7 +129,6 @@ function changedLines(before: string, after: string, maxCells: number): { lines:
   return { lines, added, removed };
 }
 
-/** Both sides are expected normalised (`normalizeWatchedText`). */
 export function compactLineDiff(
   before: string,
   after: string,
@@ -171,7 +141,6 @@ export function compactLineDiff(
   if (whole.length <= maxChars) return { text: whole, added, removed, truncated: false };
   const kept: string[] = [];
   let length = 0;
-  // Room is kept for the "\n…" marker, so a truncated diff still fits in maxChars.
   const budget = maxChars - (ELLIPSIS.length + 1);
   for (const line of lines) {
     const next = length + (kept.length > 0 ? 1 : 0) + line.length;

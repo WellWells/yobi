@@ -9,15 +9,9 @@ import { conversationPathKey } from './conversationPaths';
 import { conversationIdAt, resolveConversationPath } from './conversationIndex';
 import type { BotPlatform } from '../shared/types';
 
-/** Where a chat's conversation is, and its id so a file moved into a folder is found again. */
 export interface BotSession {
   path: string;
   id?: string;
-  /**
-   * A run in this conversation carried someone else's words (`botPermissions/othersText.ts`): its
-   * file holds them, so every later run that replays it is held to what a group may have. Belongs
-   * to this file only — a new conversation starts without it.
-   */
   othersText?: true;
 }
 
@@ -30,10 +24,6 @@ function storePath(): string {
   return path.join(getFlowDataDir(), 'bot-conversations.json');
 }
 
-/**
- * One saved value. Files written before ids kept a bare path string; both shapes load, and a value
- * of any other shape is dropped as before.
- */
 export function parseBotSession(value: unknown): BotSession | null {
   if (typeof value === 'string') return value ? { path: value } : null;
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
@@ -61,7 +51,6 @@ async function load(): Promise<SessionMap> {
   return cache;
 }
 
-/** A value with nothing but its path stays the bare path older versions wrote. */
 function storedValue(session: BotSession): string | BotSession {
   if (!session.id && !session.othersText) return session.path;
   return { path: session.path, ...(session.id ? { id: session.id } : {}), ...(session.othersText ? { othersText: true } : {}) };
@@ -81,13 +70,8 @@ function persist(): Promise<void> {
   return writeChain;
 }
 
-/**
- * A chat quiet this long starts a new conversation on its next message, as if `/new` had been sent.
- * The agent replays recent turns regardless of age; lasting facts belong in personal memory.
- */
 export const BOT_CONVERSATION_IDLE_MS = 6 * 60 * 60_000;
 
-/** When the conversation last had a turn: the newest turn's own time, else the file's. */
 async function lastActivityAt(conversationPath: string): Promise<number> {
   const raw = await fs.readFile(conversationPath, 'utf-8');
   const stamp = extractTurnMetas(raw).at(-1)?.t;
@@ -100,7 +84,6 @@ export async function getBotConversation(chatKey: string, now = Date.now()): Pro
   const sessions = await load();
   const session = sessions[chatKey];
   if (!session) return null;
-  // Moved into a folder (in Yobi or in Explorer/Finder): found again by its id.
   const conversationPath = await resolveConversationPath(session);
   let lastAt: number;
   try {
@@ -116,16 +99,10 @@ export async function getBotConversation(chatKey: string, now = Date.now()): Pro
     await persist();
   }
   if (now - lastAt < BOT_CONVERSATION_IDLE_MS) return conversationPath;
-  // The entry stays until the new file replaces it: the private-chat keys double as the record of
-  // who was once paired (collectPairedUserIdsFromKeys), and a reply that fails must not erase that.
   sendLog(`[Bot] ${chatKey} idle since ${new Date(lastAt).toISOString()} — starting a new conversation`);
   return null;
 }
 
-/**
- * `othersText`: the run just written carried someone else's words. The mark stays with the same file
- * once set and is never carried to a new one.
- */
 export async function setBotConversation(chatKey: string, conversationPath: string, othersText = false): Promise<void> {
   if (!chatKey || !conversationPath) return;
   const sessions = await load();
@@ -138,10 +115,6 @@ export async function setBotConversation(chatKey: string, conversationPath: stri
   await persist();
 }
 
-/**
- * Marks the chat's conversation as holding someone else's words when it is the file at
- * `conversationPath` (a failed turn, which does not make a file the chat's conversation).
- */
 export async function markBotConversationOthersText(chatKey: string, conversationPath: string): Promise<void> {
   const sessions = await load();
   const current = sessions[chatKey];
@@ -150,20 +123,12 @@ export async function markBotConversationOthersText(chatKey: string, conversatio
   await persist();
 }
 
-/**
- * Whether the conversation this chat continues at `conversationPath` holds someone else's words
- * (`BotSession.othersText`). No path = a new conversation, which holds nobody's yet.
- */
 export async function botConversationHasOthersText(chatKey: string, conversationPath: string | null | undefined): Promise<boolean> {
   if (!conversationPath) return false;
   const session = (await load())[chatKey];
   return session?.othersText === true && conversationPathKey(session.path) === conversationPathKey(conversationPath);
 }
 
-/**
- * Points every chat whose conversation was just moved at the file's new place. Keys are never
- * removed here: they double as the record of who was once paired.
- */
 export async function repointBotConversations(
   moves: ReadonlyArray<{ from: string; to: string; id?: string }>,
 ): Promise<number> {
@@ -190,11 +155,6 @@ export async function clearBotConversation(chatKey: string): Promise<boolean> {
   return true;
 }
 
-/**
- * Every saved key: one per private chat and one per person per group. A group key is written for
- * anyone the group's grants let talk to the bot, paired or not, so only the private-chat keys say
- * anything about who once held a pairing (`collectPairedUserIdsFromKeys`).
- */
 export async function listBotConversationKeys(): Promise<string[]> {
   return Object.keys(await load());
 }
@@ -209,11 +169,6 @@ export function parseBotChatKey(
   return { platform, chatId, userId };
 }
 
-/**
- * The accounts a private-chat key (chat id = user id) shows were once paired: only a paired account
- * gets a run in its private chat. A group key proves nothing — unpaired members get runs there
- * through the group's grants — so reading it as a pairing would re-pair strangers on the next start.
- */
 export function collectPairedUserIdsFromKeys(keys: string[], platform: BotPlatform): number[] {
   const ids = new Set<number>();
   for (const key of keys) {
@@ -226,10 +181,6 @@ export function collectPairedUserIdsFromKeys(keys: string[], platform: BotPlatfo
   return [...ids];
 }
 
-/**
- * Revoking a pairing has to drop the ledger entry too, or the next start would read it as proof of a
- * prior pairing and hand the access straight back.
- */
 export async function clearBotConversationsForUser(platform: BotPlatform, userId: number): Promise<number> {
   const sessions = await load();
   const doomed = Object.keys(sessions).filter((key) => {

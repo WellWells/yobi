@@ -1,9 +1,3 @@
-/**
- * Reading a chat with what LINE for PC does not store:
- * a thread (t…) with its replies, and an open chat (m…) with the messages after the newest stored
- * one and the replies of its threads active in the span, all read from LINE's server and merged in
- * by time. Without the server (offline, or it cannot be reached) a read gives what this PC stores.
- */
 import type { ChatSummary, ReaderAccess } from './reader';
 import { MAX_LIMIT, parseMessageRow, saneLimit, type ParsedMessage } from './schema';
 import { markThreadRoot, type ThreadRoot } from './lineThreadMark';
@@ -12,26 +6,18 @@ import { effectiveReadLimit, inSpan, limitTimed, pageSpan, rangeMs, readRange, s
 import { SquareError, SQUARE_PAGE_SIZE, type SquareMessage } from './lineSquare';
 import type { OnlineServer, ThreadMeta } from './lineSquareServer';
 
-/** The threads one read of an open chat fetches by default (max_threads). */
 export const DEFAULT_READ_THREADS = 20;
-/** Caps the calls spent on an open chat's messages after the newest stored one. */
 export const MAX_GAP_PAGES = 50;
-/** Absorbs the gap between LINE's record of a chat's last activity and the last event's createdTime (a few ms). */
 const LAST_EVENT_SLACK_MS = 1000;
 
-/** A read's output for a range of one chat. */
 export interface ReadResult {
   messages: ParsedMessage[];
-  /** What `limit` counts: an open chat's own messages, every message of other chats. */
   counted: ParsedMessage[];
-  /** LINE's server filled in what this PC lacks in the span read, so notes about activity that is not stored do not apply. */
   complete: boolean;
-  /** An open chat read from this PC alone: the threads with replies in the span, and those replies. */
   threadsNotRead?: number;
   repliesNotRead?: number;
 }
 
-/** What turning rows (stored or from the server) into output needs, read once per tool call. */
 export interface ReadContext {
   acc: ReaderAccess;
   parse: (row: Record<string, unknown>) => ParsedMessage;
@@ -52,11 +38,6 @@ function createdOf(m: SquareMessage): number {
   return m.row._createdTime ?? 0;
 }
 
-/**
- * The output of a message read from LINE's server, as a read would show it had LINE stored it: a
- * reply of `thread`, or (thread '') an open chat's own message, marked when it starts a thread
- * LINE for PC knows of.
- */
 export function squareToMessage(ctx: ReadContext, m: SquareMessage, thread: string): ParsedMessage {
   const msg = parseMessageRow(m.row, ctx.contacts, ctx.own);
   msg.id = m.id;
@@ -65,23 +46,16 @@ export function squareToMessage(ctx: ReadContext, m: SquareMessage, thread: stri
   return msg;
 }
 
-/** Whether LINE counts a message read from its server as unread: not unsent (events are not messages there). */
 export function plainSquare(m: SquareMessage): boolean {
   return m.row._attribute !== 1;
 }
 
-/**
- * Reads a range of a resolved chat. With the server (enabled), a thread comes with its replies, and
- * an open chat with its threads' replies and the messages after the newest stored one; otherwise,
- * or when the server cannot be reached, only what this PC stores.
- */
 export async function readChat(ctx: ReadContext, chat: ChatSummary, opt: RangeOptions, server: OnlineServer | null): Promise<ReadResult> {
   if (chat.type === 'thread') return readThreadChat(ctx, chat, opt, server);
   if (chat.type === 'open' && online(server)) return readOpenChat(ctx, chat, opt, server);
   return readStored(ctx, chat, opt);
 }
 
-/** A range from this PC alone; for an open chat, also what that leaves out, since the output looks complete. */
 function readStored(ctx: ReadContext, chat: ChatSummary, opt: RangeOptions): ReadResult {
   const timed = readRange(ctx.acc, chat.chat_id, opt);
   const messages = timed.map((t) => t.msg);
@@ -116,7 +90,6 @@ function threadMeta(ctx: ReadContext, threadId: string): ThreadMeta {
   return row ? threadMetaOf(row, threadId, String(row.chat ?? '')) : threadMetaOf({}, threadId, '');
 }
 
-/** An open chat's threads with replies that may fall in [lo, hi] (0 = open), most recently active first. */
 function threadsInSpan(ctx: ReadContext, chatId: string, lo: number, hi: number): ThreadMeta[] {
   return ctx.acc
     .all(
@@ -128,16 +101,11 @@ function threadsInSpan(ctx: ReadContext, chatId: string, lo: number, hi: number)
     .map((row) => threadMetaOf(row, String(row.id ?? ''), chatId));
 }
 
-/** One stored message and its _createdTime. */
 function messageById(ctx: ReadContext, id: string): Timed | null {
   const row = ctx.acc.all('SELECT * FROM _message WHERE _id=?', [id])[0];
   return row ? { msg: ctx.parse(row), created: Number(row._createdTime) || 0, main: false } : null;
 }
 
-/**
- * A thread: the message that starts it and the replies stored on this PC (rarely any), plus,
- * online, every reply from LINE's server.
- */
 async function readThreadChat(ctx: ReadContext, chat: ChatSummary, opt: RangeOptions, server: OnlineServer | null): Promise<ReadResult> {
   const t = threadMeta(ctx, chat.chat_id);
   if (!t.chat) t.chat = chat.parent_chat_id ?? '';
@@ -180,10 +148,6 @@ async function readThreadChat(ctx: ReadContext, chat: ChatSummary, opt: RangeOpt
   return { messages, counted: messages, complete };
 }
 
-/**
- * An open chat online: the stored messages, the ones after the newest stored message when LINE
- * knows of later activity, and the replies of the threads active in the span.
- */
 async function readOpenChat(ctx: ReadContext, chat: ChatSummary, opt: RangeOptions, server: OnlineServer): Promise<ReadResult> {
   let complete = true;
   let all = readRange(ctx.acc, chat.chat_id, opt).map((t) => ({ ...t, main: true }));
@@ -192,11 +156,8 @@ async function readOpenChat(ctx: ReadContext, chat: ChatSummary, opt: RangeOptio
   let { lo, hi } = rangeMs(opt.sinceSec, opt.untilSec);
   const limit = effectiveReadLimit(opt);
   const fromSince = opt.sinceSec !== 0;
-  // Messages that start a thread LINE for PC has no row for: the thread id comes from the server,
-  // and the reply count once the thread is read.
   const fresh = new Map<string, string>();
-  // A page that `since` already fills ends before the missing messages; the next page reads them.
-  if (f && isBehind(f) && (hi === 0 || hi > f.newestStored) && lo <= f.lastActivity && !(fromSince && mainCount === limit)) {
+  if (!server.opt.savedHistory && f && isBehind(f) && (hi === 0 || hi > f.newestStored) && lo <= f.lastActivity && !(fromSince && mainCount === limit)) {
     const gap = await readGap(ctx, server, chat.chat_id, f, lo, hi);
     complete = gap.complete;
     for (const m of gap.messages) {
@@ -208,14 +169,12 @@ async function readOpenChat(ctx: ReadContext, chat: ChatSummary, opt: RangeOptio
   sortTimed(all);
   all = limitTimed(all, limit, fromSince);
   const counted = all.map((t) => t.msg);
-  // The span the open chat's own messages cover: the asked range, narrowed to the page when the
-  // limit cut it, so thread replies follow the same pages.
   if (all.length > 0 && all.length === limit) {
     ({ lo, hi } = pageSpan(lo, hi, all[0].created, all[all.length - 1].created, fromSince));
   }
   let threads = threadsInSpan(ctx, chat.chat_id, lo, hi);
   const known = new Set(threads.map((t) => t.id));
-  const rootAt = new Map<string, number>(); // thread -> index of its root in all
+  const rootAt = new Map<string, number>();
   const newer: ThreadMeta[] = [];
   for (let i = all.length - 1; i >= 0; i--) {
     const th = fresh.get(all[i].msg.id ?? '');
@@ -235,7 +194,6 @@ async function readOpenChat(ctx: ReadContext, chat: ChatSummary, opt: RangeOptio
   for (const [i, t] of threads.entries()) {
     if (!server.isDown()) server.notify(`reading thread ${i + 1}/${threads.length} (${t.id}) from LINE's server`);
     const idx = rootAt.get(t.id);
-    // A thread this PC has no record of is read whole, for its reply count.
     const { replies, err } = await server.thread(t, idx !== undefined ? 0 : lo);
     if (err instanceof SquareError) {
       server.failed(t.id, err);
@@ -262,7 +220,6 @@ async function readOpenChat(ctx: ReadContext, chat: ChatSummary, opt: RangeOptio
 }
 
 function syncToken(ctx: ReadContext, chatId: string): string {
-  // An unreadable sync position only costs the missing messages, not the read.
   try {
     return String(ctx.acc.all("SELECT coalesce(_token,'') AS token FROM _squareToken WHERE _id=?", [chatId]).at(-1)?.token ?? '');
   } catch {
@@ -270,12 +227,6 @@ function syncToken(ctx: ReadContext, chatId: string): string {
   }
 }
 
-/**
- * An open chat's messages after the newest one this PC stores, from LINE's server: forward from
- * where LINE for PC's sync of the chat stopped, until LINE's last known activity, hiMs (0 = open)
- * or MAX_GAP_PAGES. It returns those in [loMs, hiMs], leaving out thread replies and messages this
- * PC has; complete is false when it stopped before the end.
- */
 export async function readGap(
   ctx: ReadContext,
   server: OnlineServer,
@@ -296,6 +247,7 @@ export async function readGap(
   const out: SquareMessage[] = [];
   const seen = new Set<string>();
   let reached = 0;
+  let near = false;
   for (let page = 0; ; page++) {
     if (page === MAX_GAP_PAGES) {
       server.report.cut.push(`${chatId}: stopped after ${MAX_GAP_PAGES} calls at ${timeIso(reached)}`);
@@ -306,7 +258,6 @@ export async function readGap(
     try {
       rep = await server.call({ chatMid: chatId, syncToken: sync, limit: SQUARE_PAGE_SIZE });
     } catch (err) {
-      // A SquareException is about this chat; anything else took the server down and its report says why.
       if (err instanceof SquareError) server.failed(chatId, err);
       return { messages: out, complete: false };
     }
@@ -321,9 +272,11 @@ export async function readGap(
     }
     reached = Math.max(reached, rep.lastEventAt);
     if (rep.events === 0 || rep.syncToken === '' || rep.syncToken === sync) return { messages: out, complete: true };
-    if ((hiMs > 0 && reached > hiMs) || (f.lastActivity > 0 && reached >= f.lastActivity - LAST_EVENT_SLACK_MS)) {
+    if ((hiMs > 0 && reached > hiMs) || (f.lastActivity > 0 && reached >= f.lastActivity)) {
       return { messages: out, complete: true };
     }
+    if (near && rep.messages.length === 0) return { messages: out, complete: true };
+    near = f.lastActivity > 0 && reached >= f.lastActivity - LAST_EVENT_SLACK_MS;
     sync = rep.syncToken;
   }
 }

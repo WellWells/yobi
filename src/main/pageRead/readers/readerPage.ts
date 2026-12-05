@@ -15,14 +15,12 @@ export interface ReaderPost {
   publishedAt: string;
   siteName: string;
   url: string;
-  /** The post itself. */
   text: string;
   replies?: readonly ReaderReply[];
   replyCount?: number;
   images?: readonly string[];
 }
 
-/** One run of replies is enough to read the mood, and the page may have thousands. */
 const MAX_REPLIES = 40;
 
 function replyBlock({ author, date, text }: ReaderReply): string {
@@ -30,7 +28,6 @@ function replyBlock({ author, date, text }: ReaderReply): string {
   return heading ? `${heading}\n${text}` : text;
 }
 
-/** What a reader found, as a read: the post whole, its replies after it for the analysis. */
 export function readerPage(post: ReaderPost): PageRead {
   const replies = (post.replies ?? []).slice(0, MAX_REPLIES).map(replyBlock);
   const whole = [post.text, ...replies].join('\n\n');
@@ -53,7 +50,6 @@ export function readerPage(post: ReaderPost): PageRead {
   };
 }
 
-/** The page's JSON-LD nodes, top level and in `@graph`; a block that does not parse is skipped. */
 export function jsonLdNodes(html: string): Array<Record<string, unknown>> {
   const $ = load(html);
   return $('script[type="application/ld+json"]').toArray().flatMap((script) => {
@@ -67,7 +63,6 @@ export function jsonLdNodes(html: string): Array<Record<string, unknown>> {
   });
 }
 
-/** What an API's HTML field says, as text. */
 export function htmlText(html: string): string {
   const $ = load(`<section>${html}</section>`, null, false);
   const wrapper = $('section').get(0);
@@ -83,7 +78,6 @@ function countIn(node: Record<string, unknown>): number | undefined {
   return replies && Number.isFinite(counted) ? counted : undefined;
 }
 
-/** How many replies the page's JSON-LD says the thread has, on it or on its `mainEntity`. */
 export function commentCountOf(nodes: ReadonlyArray<Record<string, unknown>>): number | undefined {
   for (const node of nodes) {
     const count = countIn(node) ?? countIn((node.mainEntity ?? {}) as Record<string, unknown>);
@@ -92,7 +86,6 @@ export function commentCountOf(nodes: ReadonlyArray<Record<string, unknown>>): n
   return undefined;
 }
 
-/** The addresses on one of the reader's own media hosts: a page may name a picture anywhere. */
 export function imagesOn(hosts: readonly string[], addresses: readonly unknown[]): string[] {
   return addresses.filter((address): address is string => {
     if (typeof address !== 'string') return false;

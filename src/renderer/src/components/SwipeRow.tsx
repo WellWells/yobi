@@ -11,9 +11,7 @@ import styles from './SwipeRow.module.css';
 export type { SwipeAction } from '../hooks/useRowSwipe';
 
 export interface SwipeRowProps {
-  /** Revealed by swiping right (Apple Notes: pin). */
   leading?: readonly SwipeAction[];
-  /** Revealed by swiping left (Mail: more, trash). */
   trailing?: readonly SwipeAction[];
   disabled?: boolean;
   children: React.ReactNode;
@@ -21,11 +19,6 @@ export interface SwipeRowProps {
 
 const NO_ACTIONS: readonly SwipeAction[] = [];
 
-/**
- * A list row that a two-finger trackpad swipe slides aside to reveal actions (macOS). Off macOS,
- * when disabled, or with no actions it is just its children: Windows and Linux keep right-click
- * and the keyboard, since their mice have no horizontal axis.
- */
 export function SwipeRow({ leading, trailing, disabled, children }: SwipeRowProps): React.ReactElement {
   const hasActions = (leading?.length ?? 0) + (trailing?.length ?? 0) > 0;
   if (!isMac || disabled || !hasActions) return <>{children}</>;
@@ -46,7 +39,6 @@ function SwipeSurface({ leading, trailing, children }: SwipeSurfaceProps): React
   const { rootRef, view, close, trigger } = useRowSwipe(leading, trailing);
   const reducedMotion = useReducedMotion() ?? false;
   const moved = view.offset !== 0;
-  // The actions stay drawn while the row slides back; the side is remembered for that slide.
   const [revealed, setRevealed] = useState(false);
   const sideRef = useRef<SwipeSide>('trailing');
   if (view.offset < 0) sideRef.current = 'trailing';
@@ -69,7 +61,6 @@ function SwipeSurface({ leading, trailing, children }: SwipeSurfaceProps): React
   return (
     <Box ref={rootRef} className={styles.root} data-swipe-row data-revealed={revealed || moved ? 'true' : undefined}>
       {(revealed || moved) && actions.length > 0 && (
-        // Mouse-only shortcut layer: the same actions are in the row's context menu.
         <Box
           aria-hidden
           className={styles.actions}
@@ -83,7 +74,6 @@ function SwipeSurface({ leading, trailing, children }: SwipeSurfaceProps): React
               tabIndex={-1}
               className={styles.cell}
               data-full={action.fullSwipe ? 'true' : undefined}
-              // dnd-kit's sortable listens for pointerdown on the row wrapper (flow rows).
               onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => {
                 e.stopPropagation();
@@ -102,7 +92,6 @@ function SwipeSurface({ leading, trailing, children }: SwipeSurfaceProps): React
         className={styles.content}
         style={{ transform: moved ? `translateX(${view.offset}px)` : undefined, transition }}
         onClickCapture={(e) => {
-          // A click on an open row closes it; it does not also open the row.
           if (!moved || view.tracking) return;
           e.preventDefault();
           e.stopPropagation();

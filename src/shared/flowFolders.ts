@@ -2,19 +2,10 @@ import type { FolderActionError, FolderActionResult } from './conversationFolder
 import { FOLDER_NAME_MAX, folderKey, normalizeFolderName } from './conversationFolders';
 import type { FlowDefinition } from './types';
 
-/*
- * Flow folders: one level of folders in the flow sidebar, like the chat sidebar's. They are not
- * folders on disk: which flow is in which folder is kept in `flow-folders.json` beside
- * `flows.json`, never in the flow itself (the editor's unsaved copy of a flow would carry a stale
- * folder back on Save). The order inside a folder is `flows.json`'s order. Pure.
- */
-
 export const FLOW_FOLDERS_FILE = 'flow-folders.json';
 
 export interface FlowFolder {
-  /** As the user typed it (trimmed, NFC). Unique ignoring case. */
   name: string;
-  /** The flows in it. Their order means nothing: the flows are drawn in `flows.json` order. */
   flowIds: string[];
 }
 
@@ -22,14 +13,12 @@ export type FlowFolderResult = FolderActionResult;
 
 export interface FlowFolderDeleteResult {
   ok: boolean;
-  /** The flows that were in it, now at the top level; filing exactly these back undoes the delete. */
   flowIds: string[];
   error?: 'missing' | 'failed';
 }
 
 export interface FlowFolderMoveResult {
   ok: boolean;
-  /** Every flow in its new order, when the move changed `flows.json`'s order. */
   flows?: FlowDefinition[];
   error?: FolderActionError;
 }
@@ -38,11 +27,6 @@ function isString(value: unknown): value is string {
   return typeof value === 'string';
 }
 
-/**
- * The folders in a parsed `flow-folders.json`, or null when it is not that file's shape. Entries
- * with an unusable name, a name already taken (any case) or no list are dropped; an id already
- * filed in an earlier folder stays there.
- */
 export function parseFlowFolders(raw: unknown): FlowFolder[] | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const list = (raw as { folders?: unknown }).folders;
@@ -67,13 +51,6 @@ export function parseFlowFolders(raw: unknown): FlowFolder[] | null {
   return folders;
 }
 
-/**
- * `order` (every flow id, `flows.json`'s order) with `moving` placed for its new home `target`
- * (a folder's name, `''` = the top level). `folderOf` answers for after the move. With `before`
- * (a flow not moving), they go right before it — a drop on that row. Otherwise they go after the
- * last flow already there; into an empty folder nothing needs to move, so `order` is returned as
- * it was. The moving flows keep their own order.
- */
 export function placeFlows(
   order: readonly string[],
   folderOf: (id: string) => string,

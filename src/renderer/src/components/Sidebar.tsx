@@ -14,6 +14,8 @@ import { SidebarActionRow } from './SidebarActionRow';
 import { SidebarTop } from './SidebarTop';
 import { SettingsFooter } from './ViewNav';
 import { SidebarRail } from './SidebarRail';
+import { SidebarResizeHandle } from './SidebarResizeHandle';
+import { sidebarWidthCss } from './sidebarWidth';
 import { EmptyState } from './EmptyState';
 import { WebDialog } from './WebDialog';
 import { GroupHeader } from './GroupHeader';
@@ -77,32 +79,18 @@ import { useShortcutAction } from '../shortcuts/useShortcutAction';
 interface SidebarProps {
   onNewConversation: () => void;
   onOpenSearch: () => void;
-  /** A click (not the keyboard) opened this file: the caret should follow to its input box. */
   onOpenedByClick?: (path: string) => void;
 }
 
-// One-line rows (32px and the 2px above and below), as ChatGPT's, Claude's and Perplexity's.
 const FILE_ROW_HEIGHT = 36;
 const HEADER_ROW_HEIGHT = 26;
 const SECTION_ROW_HEIGHT = 32;
-// Space above every section heading but the first, so the sections read as three blocks.
 const SECTION_GAP = 10;
 const FOLDER_ROW_HEIGHT = 36;
-// Group labels start in the same column as the rows' leading icons (provider marks, folder icons):
-// the row inset plus the `.fileItem` left border and left padding in Sidebar.module.css. That
-// column (15px in, 18px icons) is centred on the folded rail's buttons, so folding moves nothing.
 const ROW_INSET = 6;
 const HEADER_INSET = 15;
-// A conversation drawn inside a folder sits one step in: its mark starts under the folder's name
-// (the row inset, `.folderItem`'s left padding, FolderRow's 18px icon and 8px gap, less the
-// `.fileItem` left padding).
 const FOLDER_CHILD_INSET = 32;
 
-/**
- * Memoised: it reads its own stores, and its parent (ChatView) draws again several times while a
- * conversation opens (the selection, then the content, then the effects that follow it), each of
- * which redrew the whole list. Its props are stable callbacks.
- */
 export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSearch, onOpenedByClick }) => {
   const { files, selectedFile, selectFile, setFileContent, setFiles, unreadFilePaths, byokModels, byokGroupModels } = useAppStore(
     useShallow((s) => ({
@@ -117,12 +105,13 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
     })),
   );
   const {
-    collapsedSections, storedCollapsed, providerFilter: chosenProvider,
+    collapsedSections, storedCollapsed, providerFilter: chosenProvider, width,
     setSectionCollapsed, toggleSection, setStoredCollapsed, toggleStoredCollapsed, setProviderFilter,
   } = useSidebarLayoutStore(
     useShallow((s) => ({
       collapsedSections: s.collapsedSections,
       storedCollapsed: s.collapsed,
+      width: s.width,
       providerFilter: s.providerFilter,
       setSectionCollapsed: s.setSectionCollapsed,
       toggleSection: s.toggleSection,
@@ -131,15 +120,9 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
       setProviderFilter: s.setProviderFilter,
     })),
   );
-  // Conversations whose run waits for the user's OK, marked on their row (the request itself is in
-  // the conversation). A joined string, so a turn's progress (pendingTurns changes all the time)
-  // does not redraw the list.
   const confirmQueue = useAgentConfirmStore((s) => s.queue);
   const awaitingKey = useAppStore((s) => [...awaitingConversations(confirmQueue, s.pendingTurns)].sort().join('\n'));
   const awaitingPaths = useMemo(() => new Set(awaitingKey ? awaitingKey.split('\n') : []), [awaitingKey]);
-  // A narrow window has the sidebar as a drawer (`SidebarDrawer`), whole, never the rail: there
-  // showing it opens the drawer and folding it closes the drawer. The rail stays the user's choice
-  // for a wide window, kept as it was.
   const narrowWindow = useNarrowWindow();
   const { setDrawerOpen, toggleDrawer } = useSidebarDrawerStore(
     useShallow((s) => ({ setDrawerOpen: s.setOpen, toggleDrawer: s.toggle })),
@@ -152,10 +135,10 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
   const toggleSidebar = narrowWindow ? toggleDrawer : toggleStoredCollapsed;
   const { t, locale } = useI18nStore(useShallow((s) => ({ t: s.t, locale: s.locale })));
   const selection = useMultiSelect();
-  // Rows moved into a folder stay ticked.
   useConversationMoves((moves) => selection.rename((id) => movedPathFor(moves, id) ?? id));
   const fileItemRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const sidebarViewportRef = useRef<HTMLDivElement>(null);
+  const paneRef = useRef<HTMLDivElement>(null);
   const fadeClass = useScrollEdgeFade(sidebarViewportRef, sidebarCollapsed);
 
   const loadFiles = useCallback(async () => {
@@ -164,7 +147,6 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
     return latest;
   }, [setFiles]);
 
-  // `[]` looks like "no saved chats", and a cold first read can take a while, so track loading.
   const [filesLoaded, setFilesLoaded] = useState(false);
   useEffect(() => {
     void loadFiles().finally(() => setFilesLoaded(true));
@@ -181,7 +163,6 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
 
   const folderState = useConversationFolders(files, selectedFile?.path ?? null, t);
   const { folders, open: openFolders } = folderState;
-  // The ✨ in a category's rename box names it from the conversations in it.
   const renamingFolderAi = useMemo(() => {
     const name = folderState.renaming;
     if (!name) return null;
@@ -191,19 +172,12 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
   const view = useSidebarViewStore((s) => s.view);
   const compareTitles = useMemo(() => new Intl.Collator(locale, { numeric: true, sensitivity: 'base' }).compare, [locale]);
 
-  // Pinned first (latest activity), then the folders, then the top-level conversations in the
-  // chosen order (one model's, when filtered); a closed folder's or section's conversations are not
-  // drawn. Keys, ↑↓ and Shift ranges walk the same drawn order.
   const knowledge = useSidebarKnowledge(t);
   const { rows, rowIndexByFileIndex, visibleFiles, providers, providerFilter } = useMemo(() => buildSidebarRows(files, new Date(), {
     folders, expanded: openFolders, view, compareTitles, folderLabel: (folder) => folderLabel(folder.name, t),
     collapsed: collapsedSections, provider: chosenProvider, knowledge: knowledge.rows,
   }), [files, folders, openFolders, view, compareTitles, t, collapsedSections, chosenProvider, knowledge.rows]);
 
-  // The open conversation is never hidden in a closed section: opening it — or pinning it, filing
-  // it in a folder — opens the section it is drawn in. Closing the section afterwards is left alone.
-  // Opening one the model filter hides (from Ctrl+K, a new chat on another model) clears the filter
-  // the same way; filtering while it is open leaves it open and unlisted.
   const openFile = selectedFile ? files.find((file) => file.path === selectedFile.path) ?? null : null;
   const openSection: SidebarSectionKey | null = openFile ? sectionOfFile(openFile) : null;
   useEffect(() => {
@@ -211,7 +185,6 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
     if (openSection === 'conversations' && providerFilter && openFile?.provider !== providerFilter) setProviderFilter(null);
   }, [selectedFile?.path, openSection, setSectionCollapsed]);
 
-  // Whose answer each row holds: the model menu's own icons, matched by the name in the file.
   const flowLabel = t('chat.command.providerLabel');
   const providerIcon = useMemo(() => {
     const extra = [...byokModels, ...byokGroupModels];
@@ -227,14 +200,12 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
   }, [byokModels, byokGroupModels, flowLabel]);
   const selectableIds = useMemo(() => visibleFiles.map((f) => f.path), [visibleFiles]);
   const navKeys = useMemo(() => focusableRowKeys(rows), [rows]);
-  // The tree is one Tab stop (WCAG 2.4.3): the row last focused, else the open item, else the first.
   const rowKeyOf = useCallback((node: Element): string | null => {
     const item = node.closest('[role="treeitem"]');
     for (const [key, el] of fileItemRefs.current.entries()) if (el === item) return key;
     return null;
   }, []);
   const roving = useRovingRow(navKeys, knowledge.openId ? knowledgeRowKey(knowledge.openId) : selectedFile?.path ?? null, rowKeyOf);
-  // While selecting, every row stays a stop (the list's keys are off then; Space ticks the box).
   const isTabStop = (key: string): boolean => selection.selectMode || roving.tabKey === key;
 
   const rowVirtualizer = useVirtualizer({
@@ -266,9 +237,6 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
     if (index >= 0) rowVirtualizer.scrollToIndex(index, { align: 'auto' });
   }, [rows, rowVirtualizer]);
 
-  // A folder being renamed in place (a new one too) is shown — the sidebar unfolded, the folders
-  // section opened — and scrolled into view, or its field would be unseen. It runs again as the
-  // rows catch up with the opened section.
   useEffect(() => {
     if (!folderState.renaming) return;
     setSidebarCollapsed(false);
@@ -305,13 +273,11 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
       orderedIds: selectableIds,
     });
     if (result !== 'open') return;
-    // A click opens it ready to type into; Enter from the keyboard (onSelect) keeps focus in the list.
     onOpenedByClick?.(file.path);
     void handleSelect(file);
   }, [selection, selectableIds, handleSelect, onOpenedByClick]);
 
   const handleImportFiles = useConversationImport(handleSelect);
-  // A Notion import names its file; the list main broadcast has the row to open.
   const handleOpenImported = useCallback((path: string): void => {
     void fileApi.getList().then((list) => {
       const file = list.find((entry) => entry.path === path);
@@ -321,7 +287,6 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
 
   const handleDragOut = useCallback((file: OutputFile) => {
     const paths = pathsToDrag(file.path, selection.selectMode, selection.selectedIds, selectableIds);
-    // Remembered, so a drop back on a folder row of this list files them instead of importing them.
     markInternalFileDrag(paths);
     fileApi.startDrag(paths);
   }, [selection.selectMode, selection.selectedIds, selectableIds]);
@@ -336,7 +301,6 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
     viewportRef: sidebarViewportRef, fileItemRefs, getFocusedFile,
   });
 
-  // No confirmation: the batch goes to Recently Deleted and the notice can bring it back.
   const handleBulkDelete = useCallback(async () => {
     const paths = visibleFiles.filter((file) => selection.selectedIds.has(file.path)).map((file) => file.path);
     if (paths.length === 0) return;
@@ -358,12 +322,10 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
     selectedFile, setFileContent, loadFiles, deleteConversations: trash.deleteConversations,
   });
   const closeContextMenu = useCallback(() => setContextMenu(null), [setContextMenu]);
-  // The row's "⋯" opens the very menu a right-click does, under the button; again closes it.
   const handleOpenMenuAt = useCallback((file: OutputFile, at: MenuAnchor) => {
     setContextMenu((current) => (current?.file.path === file.path ? null : { ...at, file }));
   }, [setContextMenu]);
 
-  // Main writes the pin into each file and broadcasts the list; the rows follow that broadcast.
   const setPinned = useCallback((paths: string[], pinned: boolean) => {
     if (paths.length === 0) return;
     void fileApi.setPinned(paths, pinned);
@@ -388,16 +350,12 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
     onDelete: () => { void handleBulkDelete(); }, t,
   };
 
-  // macOS menu bar › Conversation: the same handlers as the context menu, on the open conversation.
-  // The whole list, not the drawn rows: the open conversation may sit in a folder closed since.
   useConversationMenuBridge({
     selectedFile, files, onNewConversation, onTogglePin: handleTogglePin,
     onEditTitle: startEditH1, onExportCards: exportOneCard, onDelete: startDelete,
     folders, onMoveToFolder: folderState.moveTo, onMoveToNewFolder: folderState.createFolder,
   });
 
-  // While selecting, a right-click acts on the selection. A row that is not checked yet joins
-  // it rather than replacing it — clearing a hand-picked set on a stray click would lose work.
   const handleOpenMenu = useCallback((e: React.MouseEvent<HTMLElement>, file: OutputFile) => {
     if (!selection.selectMode) {
       openContextMenu(e, file);
@@ -437,8 +395,6 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
     });
   }, [selectedFile?.path, permanentOpen, editingPath]);
 
-  // A title edit started from the menu bar may be on a row scrolled out of the virtual list, in a
-  // closed section, or in a folded sidebar: its field is shown either way.
   useEffect(() => {
     if (!editingPath) return;
     setSidebarCollapsed(false);
@@ -448,8 +404,6 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
     if (idx >= 0) scrollToFileIndex(idx);
   }, [editingPath, visibleFiles, sidebarCollapsed]);
 
-  // Folding the sidebar ends a selection (Delete would otherwise act on rows nobody can see) and
-  // closes a row's menu, which would otherwise come back at its old place on unfolding.
   useEffect(() => {
     if (!sidebarCollapsed) return;
     if (selection.selectMode) selection.exit();
@@ -465,8 +419,6 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
   const unreadLabel = t('sidebar.unread');
   const awaitingLabel = t('sidebar.awaitingConfirm');
   const turnsLabel = t('chat.turns');
-  // The hover card's second line: provider · time · turns. The time carries its own day ("Mon
-  // 09:04"), since the card is read away from the time-group heading.
   const rowDetail = (file: OutputFile, time: string): string => [
     file.provider,
     formatTime(time),
@@ -485,8 +437,6 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
   const folderKeys = useMemo(() => folderKeyActionsFor(rows, openFolders, {
     setOpen: folderState.setFolderOpen, renameFolder: folderState.startRename, deleteFolder: folderState.deleteFolder,
   }), [rows, openFolders, folderState.setFolderOpen, folderState.startRename, folderState.deleteFolder]);
-  // The folders heading drawn before the first folder has nothing to fold; its keys do nothing.
-  // Likewise the knowledge heading before the first base.
   const emptySections = useMemo(
     () => new Set(rows.flatMap((row) => (row.kind === 'section' && row.empty ? [row.key] : []))),
     [rows],
@@ -509,7 +459,6 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
       rename: (id: string) => { const base = byId(id); if (base) knowledge.startRename(base); },
     };
   }, [knowledge.rows, knowledge.open, knowledge.startRename]);
-  // What each heading carries at its right end: a new knowledge base, a new folder, the conversations' filter.
   const sectionActions = (key: SidebarSectionKey): React.ReactNode => {
     if (key === 'knowledge') return <SectionActionButton icon={Plus} label={newKnowledgeLabel} onClick={addKnowledge} />;
     if (key === 'folders') return <SectionActionButton icon={FolderPlus} label={newFolderLabel} onClick={startNewFolder} />;
@@ -553,8 +502,6 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
       if (file) handleOpenMenuAt(file, at);
     },
   });
-  // The Tab stop's row may be scrolled out of the virtual list: the tree itself takes the stop
-  // then and hands focus to that row once it is drawn.
   const drawnKeys = new Set(rowVirtualizer.getVirtualItems().map((item) => {
     const row = rows[item.index];
     return row ? sidebarRowKey(row) : '';
@@ -573,10 +520,9 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
 
   const sidebarStyle = { borderRight: '1px solid var(--mantine-color-default-border)', overflow: 'hidden', position: 'relative' } as const;
 
-  // Mounted whether or not the sidebar is folded: the menu bar can delete or restore from either.
   const dialogs = (
     <>
-      {/* Only when a file could not be moved to Recently Deleted: deleting it is then for good. */}
+      {}
       <WebDialog
         open={permanentOpen}
         title={t('trash.permanent.title')}
@@ -592,7 +538,10 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
     </>
   );
 
-  // Folded: the icon rail (`SidebarRail`), each button where the open sidebar has it.
+  const resizeHandle = narrowWindow ? null : (
+    <SidebarResizeHandle pane={paneRef} folded={sidebarCollapsed} onFold={setStoredCollapsed} label={t('a11y.c.chatSidebar')} />
+  );
+
   if (sidebarCollapsed) {
     return (
       <FileDropZone
@@ -605,7 +554,6 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
           expandLabel={withCombo(t('sidebar.expand'))}
           navLabel={t('a11y.c.chatSidebar')}
           onExpand={toggleSidebar}
-          otherView="flow"
           extra={dialogs}
           action={(
             <ToolbarIconButton
@@ -617,6 +565,7 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
         >
           <ToolbarSearchButton label={t('sidebar.search.tooltip')} onClick={onOpenSearch} />
         </SidebarRail>
+        {resizeHandle}
       </FileDropZone>
     );
   }
@@ -629,15 +578,13 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
       detail={t('sidebar.import.dropDetail')}
     >
     <Stack
-      // A navigation landmark and an F6 region (WCAG 1.3.1, 2.4.1); F6 lands on the list's current row.
       component="nav"
       aria-label={t('a11y.c.chatSidebar')}
       data-region="sidebar"
       data-region-focus={'[role="tree"] [tabindex="0"], [role="tree"][tabindex="0"]'}
       gap={0}
-      w={240}
-      miw={180}
-      maw={300}
+      ref={paneRef}
+      w={sidebarWidthCss(width)}
       bg="var(--panel-bg)"
       style={sidebarStyle}
     >
@@ -665,7 +612,7 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
         onKeyDown={selection.selectMode ? undefined : handleListKeyDown}
         {...drop.listDropProps}
       >
-        {/* The knowledge heading is drawn even before any conversation; the empty state goes under it. */}
+        {}
         {rows.length > 0 && (
           <Box
             role="tree"
@@ -849,6 +796,7 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
 
       {dialogs}
     </Stack>
+    {resizeHandle}
     </FileDropZone>
   );
 });

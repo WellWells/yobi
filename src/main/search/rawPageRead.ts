@@ -8,22 +8,14 @@ import { blockSignal, retryAfterMs } from '../net/hostPolicy';
 import { isVerificationWall } from '../net/verificationWall';
 import type { HostPolicy } from '../net/hostPolicy';
 
-/**
- * Markdown first, any HTML still welcome: a site that converts for agents (Cloudflare's Markdown
- * for Agents, Vercel, docs sites) answers with the article alone; every other site ignores it.
- * The trailing any-type entry keeps Rails-style servers treating it as a browser's Accept.
- */
 export const MARKDOWN_ACCEPT = 'text/markdown, text/html;q=0.9, */*;q=0.8';
 
 export interface RawPage {
   status: number;
   text: string;
-  /** The page's own title, or empty. */
   title: string;
   publishedAt: string;
-  /** The raw answer carried a script: a short 404 with one may be a single-page app's route. */
   scripted: boolean;
-  /** The answer was a verification wall (`net/verificationWall.ts`), not the page. */
   walled: boolean;
 }
 
@@ -35,7 +27,6 @@ function frontmatterValue(block: string, key: string): string {
   return match ? match[1].trim().replace(/^(['"])(.*)\1$/, '$2') : '';
 }
 
-/** A markdown answer as a page: its frontmatter gives the title and date, the rest is the text. */
 function markdownPage(markdown: string): Pick<RawPage, 'text' | 'title' | 'publishedAt'> {
   const front = FRONTMATTER.exec(markdown);
   const block = front?.[1] ?? '';
@@ -64,12 +55,6 @@ async function toPage(raw: RawFetchResponse, url: string): Promise<RawPage> {
   };
 }
 
-/**
- * One raw read of a page, paced and taught by `policy`: markdown first unless the host refused it
- * before; a markdown-first request its bot wall refuses is sent again at once as a plain one (a
- * wall that has started challenging after a burst still lets that through), and what the two
- * answers say is recorded for the host.
- */
 export async function readRawPage(
   url: string,
   host: string,
@@ -81,8 +66,6 @@ export async function readRawPage(
     headers: { 'User-Agent': userAgentForUrl(url), ...(markdown ? { Accept: MARKDOWN_ACCEPT } : {}) },
     validateRedirectHost,
     signal,
-    // The markdown answer must not be stored for the URL: react.dev sends it cacheable for an
-    // hour without `Vary: Accept`.
     ...(markdown ? { cache: 'no-store' as const } : {}),
   });
 

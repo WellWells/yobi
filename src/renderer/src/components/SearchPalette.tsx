@@ -9,17 +9,14 @@ import { isComposingKey } from '../utils/imeKeys';
 import { measureElementKeepLast, observeRectKeepLast } from '../utils/virtualKeepLast';
 import styles from './SearchPalette.module.css';
 
-// Two lines of text plus the row padding; rows are measured once drawn.
 const ROW_ESTIMATE = 52;
 const LIST_PAD = 6;
 const LIST_MAX_VH = 52;
 
-/** The id of the option at `index`: the input's `aria-activedescendant` points at it. */
 export function paletteOptionId(listId: string, index: number): string {
   return `${listId}-option-${index}`;
 }
 
-/** The list's height cap, used until the list is measured (the palette opens straight onto it). */
 function initialListHeight(): number {
   return Math.round(((typeof window === 'undefined' ? 0 : window.innerHeight) * LIST_MAX_VH) / 100);
 }
@@ -28,7 +25,6 @@ interface PaletteRowProps<T> {
   item: T;
   index: number;
   id: string;
-  /** The whole list's length: only a window of rows is in the DOM, so each says where it sits. */
   setSize: number;
   start: number;
   active: boolean;
@@ -38,7 +34,6 @@ interface PaletteRowProps<T> {
   renderRow: (item: T, active: boolean) => React.ReactNode;
 }
 
-// Memoised on `active` (not the active index), so a move re-renders only the two rows it touches.
 function PaletteRowImpl<T>({
   item, index, id, setSize, start, active, measureRef, onHover, onPick, renderRow,
 }: PaletteRowProps<T>): React.ReactElement {
@@ -74,10 +69,8 @@ interface SearchPaletteProps<T> {
   renderRow: (item: T, active: boolean) => React.ReactNode;
   onSelect: (item: T) => void;
   placeholder: string;
-  /** The dialog's and the result list's accessible name ("Search conversations"). */
   label: string;
   emptyLabel: string;
-  /** After the close animation, once focus has gone back to where it was before the palette. */
   onClosed?: () => void;
 }
 
@@ -87,8 +80,6 @@ export function SearchPalette<T>({
   const t = useI18nStore((s) => s.t);
   const [activeIndex, setActiveIndex] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
-  // Combobox pattern (WCAG 4.1.2): focus stays in the input, and `aria-activedescendant` names the
-  // highlighted option, so a screen reader announces each ↑ / ↓ move.
   const listId = `${useId()}-results`;
   const activeId = items.length > 0 ? paletteOptionId(listId, activeIndex) : undefined;
 
@@ -108,7 +99,6 @@ export function SearchPalette<T>({
     return item === undefined ? index : getKey(item);
   }, [items, getKey]);
 
-  // Only the rows in view are drawn: an empty query hands over every conversation.
   const rowVirtualizer = useVirtualizer({
     count: items.length,
     getScrollElement: () => listRef.current,
@@ -149,7 +139,6 @@ export function SearchPalette<T>({
       onClose={onClose}
       onExitTransitionEnd={onClosed}
       withCloseButton={false}
-      // The dialog's accessible name: Mantine labels the dialog by its title, kept out of sight here.
       title={label}
       padding={0}
       size={560}
@@ -180,7 +169,6 @@ export function SearchPalette<T>({
           leftSection={<Search size={17} />}
           classNames={{ input: styles.input }}
           styles={{
-            // No fontSize here: `size="md"` above already sets it.
             input: { color: 'var(--text-primary)', background: 'transparent', border: 'none' },
             section: { color: 'var(--text-muted)' },
           }}
@@ -217,7 +205,7 @@ export function SearchPalette<T>({
 
       <Group gap={16} justify="center" py={7} style={{ borderTop: '1px solid var(--border)' }}>
         <Group gap={5} wrap="nowrap">
-          {/* Two hints, not one "Up+Down" combo: `canonicalise` keeps only one non-modifier key. */}
+          {}
           <Group gap={3} wrap="nowrap">
             <ShortcutHint combo="Up" />
             <ShortcutHint combo="Down" />

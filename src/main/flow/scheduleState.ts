@@ -5,10 +5,8 @@ import { writeFileAtomicSync } from '../atomicWrite';
 import { getFlowDataDir } from './paths';
 
 export interface TriggerRunState {
-  /** When this trigger is next due. A value in the past means the machine was off for it. */
   nextRunAt?: string;
   lastRunAt?: string;
-  /** Set once a one-shot schedule has fired, so a restart never re-arms it for next year. */
   onceFiredAt?: string;
 }
 
@@ -19,7 +17,6 @@ const WRITE_DEBOUNCE_MS = 1_000;
 let state: ScheduleState = {};
 let writeTimer: NodeJS.Timeout | null = null;
 
-/** Kept out of flows.json: a cron tick must not rewrite the user's flow definitions. */
 function getStatePath(): string {
   return path.join(getFlowDataDir(), 'flow-schedule-state.json');
 }
@@ -42,10 +39,6 @@ export function getTriggerState(key: string): TriggerRunState | undefined {
   return state[key];
 }
 
-/**
- * The one writer, and synchronous so the flush on quit has finished before the app exits. Silent
- * on failure: a schedule that could not be saved still runs from memory this session.
- */
 function persistNow(): void {
   try {
     const target = getStatePath();
@@ -64,11 +57,6 @@ function scheduleWrite(): void {
   writeTimer.unref?.();
 }
 
-/**
- * Writes a pending patch now, for the quit path: the debounce timer is unref'd, so a fire recorded just
- * before quitting would otherwise be lost and caught up again. No-op when nothing is pending, so an
- * early quit cannot empty the file.
- */
 export function flushScheduleState(): void {
   if (!writeTimer) return;
   clearTimeout(writeTimer);
@@ -81,7 +69,6 @@ export function patchTriggerState(key: string, patch: TriggerRunState): void {
   scheduleWrite();
 }
 
-/** Drops entries for flows that no longer exist, so the file cannot grow without bound. */
 export function pruneScheduleState(liveFlowIds: Iterable<string>): void {
   const live = new Set(liveFlowIds);
   let changed = false;

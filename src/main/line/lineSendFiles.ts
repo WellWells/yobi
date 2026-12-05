@@ -1,19 +1,10 @@
-/**
- * Sending files, photos and videos as the user.
- *
- * Each file is its own message, in order, the way LINE for PC sends them. TypeScript decides what is
- * sent (checks, previews, album grouping, duplicate guard, verification); the native core encrypts,
- * uploads and posts each file (nativeSendFile). A file the core did not send (not_sent) does not stop
- * the rest; any other failure does. Once anything was sent, every error goes into the plan (what was
- * sent, what failed, what was not tried), so a caller never sends a file twice.
- */
 import { randomBytes } from 'node:crypto';
 import { LineError, isLineError } from './errors';
 import { checkFileTypes } from './lineFileTypes';
-import { claimSend, findSent, freshReader, nativeOutcomeError, sendText, verifySent, VERIFY_SKEW_MS, type SendDeps, type SentMatch } from './lineSend';
+import { claimSend, findSent, freshReader, isNativeSource, nativeOutcomeError, sendText, sourceOf, verifySent, VERIFY_SKEW_MS, type SendDeps, type SentMatch } from './lineSend';
 import type { FileSend, PreparedFile } from './lineSendFilePrep';
-import { appendSendLog, outcome, recentDuplicate, type SendLogEntry } from './lineSendLog';
-import { buildNativeFileRequest } from './lineSendNative';
+import { ACTION_FILE, appendSendOutcome, dryRunDuplicate, outcome, recentDuplicate, type SendLogEntry } from './lineSendLog';
+import { buildNativeFileRequest, nativeFileProbe } from './lineSendNative';
 import { replyTarget, type ReplyTarget } from './lineSendReply';
 import { CONTENT_FILE, CONTENT_IMAGE, readySendKeys, resolveSendTarget, type SendPlan } from './lineSendText';
 import { newClientMessageID } from './lineClientId';
@@ -23,51 +14,31 @@ import type { LineReader } from './reader';
 import { tsToIso } from './schema';
 import { rememberSentId } from './sentMessages';
 
-/** The native core (SendDeps.nativeSendFile) uploads and posts, so a file send needs nothing more. */
 export type SendFilesDeps = SendDeps;
 
 export interface SendFilesOptions {
-  /** From prepareFiles, which checks them before LINE is touched. */
   files: PreparedFile[];
   dryRun: boolean;
   allowDuplicate?: boolean;
-  /** Sent as a message before the files when not empty (raw: sendText normalizes it). */
   text?: string;
-  /** Quotes this stored message in the first message sent. */
   replyTo?: string;
-  /**
-   * The photos of this send go as one album, the way LINE for PC sends several picked together:
-   * two or more share a group id, each with its place and the count (videos and files never join).
-   * line-cli has no album.
-   */
   album?: boolean;
   notify?: (note: string) => void;
   random?: (len: number) => Buffer;
 }
 
-/**
- * LINE's message ids count 10 ms steps since this moment (2014-10-09T05:08:23.020Z) above their low
- * 24 bits, which tell apart ids of the same step; every stored id measured fits within a second.
- */
 const LINE_ID_EPOCH_MS = 1_412_831_303_020;
 
-/**
- * A new album's group id. Measured on stored albums, a GID is shaped like LINE's message ids and
- * within tens of milliseconds of its first photo's: the 10 ms step since LINE's epoch, then 24
- * random bits.
- */
 export function newAlbumId(nowMs: number, random: (len: number) => Buffer): string {
   const step = BigInt(Math.max(0, Math.floor((nowMs - LINE_ID_EPOCH_MS) / 10)));
   return ((step << 24n) | BigInt(random(3).readUIntBE(0, 3))).toString();
 }
 
-/** What a file send did or (dry run) would do; keys in line-cli's order. Never key material or the token. */
 export interface SendFilesPlan {
   to: string;
   to_name: string;
   chat_type: string;
   from: string;
-  /** The text sent before the files. */
   text_message?: SendPlan;
   reply_to?: ReplyTarget;
   files: FileSend[];
@@ -76,12 +47,10 @@ export interface SendFilesPlan {
   e2ee_version: number;
   dry_run: boolean;
   sent_count: number;
-  /** Set when the send stopped at a failed file; the files before it were sent. */
   error?: string;
   message?: string;
 }
 
-// A file's entry in line-cli's field order, leaving out the empty optional fields as Go's omitempty does.
 function fileJson(f: FileSend): FileSend {
   return {
     path: f.path,
@@ -126,26 +95,26 @@ function errorParts(err: unknown): { code: string; message: string } {
   return { code: 'SEND_FAILED', message: err instanceof Error ? err.message : String(err) };
 }
 
-/**
- * Sends each prepared file to a one-to-one chat or group as its own message (with dryRun, returns
- * the plan without sending). With `text`, that goes first; `replyTo` quotes a message in the first
- * message sent; `album` makes the photos one album. Notes line-cli prints on stderr go to opts.notify.
- */
 export async function sendFiles(reader: LineReader, to: string, opts: SendFilesOptions, deps: SendFilesDeps): Promise<SendFilesPlan> {
   const notify = opts.notify ?? (() => undefined);
   const random = opts.random ?? randomBytes;
   const jobs = opts.files;
   if (jobs.length === 0) throw new LineError('INVALID_ARGUMENT', 'no files to send');
-  const { chatId, toName, chatType, from, contactWarning } = resolveSendTarget(reader, to);
+  const { chatId, toName, chatType, from, contactWarning } = resolveSendTarget(reader, to, 'line_send with file');
   if (contactWarning) notify(`note: ${contactWarning}`);
   let replyTo = opts.replyTo ?? '';
-  // A fresh read: the shared handle sees the database as of when it opened, and the message to
-  // quote may have come since.
   const reply = replyTo ? replyTarget(freshReader(deps) ?? reader, chatId, replyTo) : undefined;
-  checkFileTypes(reader.serverSettings(), jobs.map((j) => j.file.name), notify);
-  // Check the key state now so a missing key fails before any upload; files and photos always
-  // seal with Letter Sealing v2 (in the native core).
+  const source = sourceOf(deps);
+  const native = isNativeSource(source);
+  checkFileTypes(reader.serverSettings(), jobs.map((j) => j.file.name), notify, native);
   const { keys } = await readySendKeys(reader, chatId, deps.nativeKeys);
+  if (native) {
+    if (!deps.nativeSendFile) throw new LineError('NATIVE_CORE_UNAVAILABLE', 'LINE native send core is not wired in');
+    const probe = await buildNativeFileRequest(reader, deps.nativeKeys, {
+      chatId, from, job: jobs[0], clientId: newClientMessageID(), createdTime: deps.now(), tokens: [], clientEnv: deps.clientEnv(), source,
+    });
+    await nativeFileProbe(probe, deps.nativeSendFile, opts.dryRun && !opts.text ? notify : undefined);
+  }
   const plan: SendFilesPlan = {
     to: chatId,
     to_name: toName,
@@ -159,9 +128,18 @@ export async function sendFiles(reader: LineReader, to: string, opts: SendFilesO
     dry_run: opts.dryRun,
     sent_count: 0,
   };
-  for (const j of jobs) {
-    const dup = await recentDuplicate(deps.storeDir, chatId, j.file.sha256, deps.now());
-    if (!dup || opts.allowDuplicate) continue;
+  const inBatch = new Map<string, string>();
+  for (const j of opts.allowDuplicate ? [] : jobs) {
+    const first = inBatch.get(j.file.sha256);
+    if (first !== undefined) {
+      const msg = `${j.file.name} is the same file as ${first} in this send`;
+      if (!opts.dryRun) throw new LineError('DUPLICATE_SEND', `${msg}; add allow_duplicate only if you really mean to send it twice`);
+      notify(`note: ${msg}; a real send will be refused with DUPLICATE_SEND unless allow_duplicate`);
+    }
+    inBatch.set(j.file.sha256, j.file.name);
+    const key = { account: from, to: chatId, action: ACTION_FILE, sha256: j.file.sha256 };
+    const dup = opts.dryRun ? await dryRunDuplicate(deps.storeDir, key, deps.now()) : await recentDuplicate(deps.storeDir, key, deps.now());
+    if (!dup) continue;
     if (opts.dryRun) {
       notify(`note: ${j.file.name} went to this chat at ${dup.time} (${outcome(dup)}); a real send will be refused with DUPLICATE_SEND unless allow_duplicate`);
     } else {
@@ -180,9 +158,6 @@ export async function sendFiles(reader: LineReader, to: string, opts: SendFilesO
     return planJson(plan);
   }
 
-  // From here on, once anything was sent every error goes into the plan: a caller that retries on
-  // an error must never send twice. With several files the plan also says which failed and which
-  // were not tried.
   const stop = (next: number, err: unknown): SendFilesPlan => {
     if (plan.sent_count === 0 && !plan.text_message && jobs.length === 1) throw err;
     const { code, message } = errorParts(err);
@@ -194,25 +169,28 @@ export async function sendFiles(reader: LineReader, to: string, opts: SendFilesO
 
   let tokens: string[];
   try {
-    tokens = await deps.tokens();
+    tokens = native ? [] : await deps.tokens();
   } catch (err) {
     return stop(0, err);
   }
+  const sealed = (res: NativeSendResult, resealed: boolean): void => {
+    if (!native && !resealed) return;
+    plan.sender_key_id = res.senderKeyId;
+    plan.receiver_key_id = res.receiverKeyId;
+  };
   const own = new Set([from, ...reader.ownIds()]);
-  // Counted after prepareFiles: only what goes as a photo joins (a large PNG goes as a file).
   const photos = opts.album ? jobs.filter((j) => j.contentType === CONTENT_IMAGE) : [];
   const albumId = photos.length > 1 ? newAlbumId(deps.now(), random) : '';
-  // A file the core reports as not sent (nothing uploaded or posted) does not stop the rest; the
-  // first such error is reported in the plan.
   let softError: unknown;
   for (const [i, j] of jobs.entries()) {
     const seq = albumId ? photos.indexOf(j) + 1 : 0;
     const album = seq > 0 ? { gid: albumId, seq, total: photos.length } : undefined;
     try {
-      plan.files.push(await sendOneFile({ reader, deps, j, chatId, from, relatedId: i === 0 ? replyTo : '', album, own, tokens, allowDuplicate: opts.allowDuplicate === true, notify }));
+      plan.files.push(await sendOneFile({ reader, deps, j, chatId, from, relatedId: i === 0 ? replyTo : '', album, own, tokens, allowDuplicate: opts.allowDuplicate === true, notify, source: native ? source : undefined, sealed }));
       plan.sent_count++;
     } catch (err) {
-      plan.files.push({ ...j.file, status: 'failed', error: errorParts(err).message });
+      const { code, message } = errorParts(err);
+      plan.files.push({ ...j.file, status: code === 'SEND_UNCERTAIN' ? 'uncertain' : 'failed', error: message });
       if (!isNotSent(err)) return stop(i + 1, err);
       softError ??= err;
     }
@@ -226,7 +204,6 @@ export async function sendFiles(reader: LineReader, to: string, opts: SendFilesO
   return planJson(plan);
 }
 
-// Errors of files the core reported as not sent (retryable, nothing went out).
 const NOT_SENT = new WeakSet<object>();
 function isNotSent(err: unknown): boolean {
   return typeof err === 'object' && err !== null && NOT_SENT.has(err);
@@ -244,22 +221,19 @@ interface OneFile {
   tokens: string[];
   allowDuplicate: boolean;
   notify: (note: string) => void;
+  source?: { source?: 'native'; account?: string };
+  sealed?: (res: NativeSendResult, resealed: boolean) => void;
 }
 
-/**
- * Sends one file through the native core (GPS clearing, encryption, upload, seal, POST) and verifies
- * it. The key state is checked and the attempt logged PENDING first; an error before the core
- * answers means nothing was sent.
- */
 async function sendOneFile(a: OneFile): Promise<FileSend> {
   const { reader, deps, j, chatId, from, relatedId } = a;
   if (!deps.nativeSendFile) throw new LineError('NATIVE_CORE_UNAVAILABLE', 'LINE native send core is not wired in');
   const id = newClientMessageID();
   const createdTime = deps.now();
-  const req = await buildNativeFileRequest(reader, deps.nativeKeys, { chatId, from, job: j, clientId: id, createdTime, relatedId, album: a.album, tokens: a.tokens, clientEnv: deps.clientEnv() });
+  const req = await buildNativeFileRequest(reader, deps.nativeKeys, { chatId, from, job: j, clientId: id, createdTime, relatedId, album: a.album, tokens: a.tokens, clientEnv: deps.clientEnv(), source: a.source });
   const match: SentMatch = { chatId, own: a.own, sinceMs: createdTime - VERIFY_SKEW_MS, serverID: '', text: '', relatedId, oid: '' };
-  const before = findSent(freshReader(deps) ?? reader, match);
-  const entry = { to: chatId, sha256: j.file.sha256, length: Math.min(j.file.bytes, 2 ** 31 - 1), result: '', client_message_id: id };
+  const before = a.source ? new Set<string>() : findSent(freshReader(deps) ?? reader, match);
+  const entry: SendLogEntry = { account: from, to: chatId, action: ACTION_FILE, sha256: j.file.sha256, length: Math.min(j.file.bytes, 2 ** 31 - 1), result: '', client_message_id: id };
   await claimSend(deps, entry, a.allowDuplicate);
 
   let res: NativeSendResult | undefined;
@@ -269,26 +243,33 @@ async function sendOneFile(a: OneFile): Promise<FileSend> {
     error = nativeOutcomeError(deps, res);
     if (error && res.outcome === 'not_sent') NOT_SENT.add(error);
   } catch (err) {
-    // The loader failed: a missing core or platform means nothing was posted; anything else may have been.
     error = isLineError(err) && (err.code === 'NATIVE_CORE_UNAVAILABLE' || err.code === 'UNSUPPORTED_PLATFORM')
       ? err
       : new LineError('SEND_UNCERTAIN', adaptMessage(`the send outcome is unknown (${errorParts(err).message}); check with line_get_history with chat_id ${chatId} before resending (client message id ${id})`));
   }
-  const logged: SendLogEntry = { ...entry, result: 'OK', server_message_id: res?.serverId && res.serverId !== id ? res.serverId : undefined };
+  for (const note of res?.notes ?? []) a.notify(adaptMessage(note));
+  const sentId = res?.clientId || id;
+  const logged: SendLogEntry = {
+    ...entry, result: 'OK', client_message_id: sentId, server_message_id: res?.serverId && res.serverId !== sentId ? res.serverId : undefined,
+  };
   if (error) {
     logged.result = error.code;
     logged.maybe_delivered = res?.outcome === 'server_error';
   }
   try {
-    await appendSendLog(deps.storeDir, logged, deps.now());
+    await appendSendOutcome(deps.storeDir, entry, logged, deps.now());
   } catch (err) {
     a.notify(`note: could not write the send log: ${errorParts(err).message}`);
   }
+  if (error?.code === 'SEND_UNCERTAIN') {
+    rememberSentId(sentId);
+    rememberSentId(logged.server_message_id);
+  }
   if (error || !res) throw error;
-  rememberSentId(id);
+  rememberSentId(sentId);
 
   const out: FileSend = { ...j.file, status: 'sent' };
-  const serverID = res.serverId && res.serverId !== id ? res.serverId : '';
+  const serverID = res.serverId && res.serverId !== sentId ? res.serverId : '';
   if (serverID) out.server_message_id = serverID;
   const sentAt = res.createdTimeMs ?? 0;
   if (sentAt > 0) {
@@ -297,7 +278,8 @@ async function sendOneFile(a: OneFile): Promise<FileSend> {
   }
   match.serverID = serverID;
   match.oid = res.oid ?? '';
-  out.verified = await verifySent(deps, match, before);
+  a.sealed?.(res, sentId !== id);
+  out.verified = a.source ? res.verified === true : await verifySent(deps, match, before);
   if (out.verified && j.contentType === CONTENT_FILE) {
     const expires = storedExpire(deps, chatId, res.oid ?? '');
     if (expires > 0) out.expires_at = tsToIso(expires) ?? undefined;
@@ -305,7 +287,6 @@ async function sendOneFile(a: OneFile): Promise<FileSend> {
   return out;
 }
 
-// A failed read only costs the expiry, never the send.
 function storedExpire(deps: SendDeps, chatId: string, oid: string): number {
   try {
     return freshReader(deps)?.storedFileExpire(chatId, oid) ?? 0;

@@ -10,10 +10,6 @@ import {
 } from './byokClient';
 import type { ByokEndpoint, ByokUsage } from './byokClient';
 
-/**
- * Reading a whole video is not a chat reply: it can take minutes. The youtube step as a whole
- * gets 300 s, and the caption attempt before this already spent up to ~45 s of it.
- */
 export const VIDEO_READ_TIMEOUT_MS = 180_000;
 
 export const NO_GEMINI_KEY_ERROR =
@@ -43,12 +39,10 @@ export interface VideoReading {
   usage: ByokUsage | null;
 }
 
-/** Gemini's OpenAI-compatible base is `<origin>/v1beta/openai`; interactions sit beside it. */
 export function interactionsUrl(baseUrl: string): string {
   return `${new URL(baseUrl.trim()).origin}/v1beta/interactions`;
 }
 
-/** A YouTube URL goes as it is; any other URL is a file Gemini fetches, and needs its type. */
 export function buildVideoInteraction(model: string, videoUrl: string, prompt: string, mimeType?: string): Record<string, unknown> {
   return {
     model: model.trim().replace(/^models\//, ''),
@@ -110,15 +104,10 @@ async function readVideoOnKey(endpoint: ByokEndpoint, video: VideoRequest, signa
   return { text, keyLabel: endpoint.label ?? 'key', usage };
 }
 
-/**
- * Has Gemini watch a public YouTube video and write down what is said. Gemini reads the audio
- * itself, so this works on a video YouTube has not captioned yet.
- */
 export function transcribeYoutubeVideo(targetUrl: string, videoUrl: string, signal?: AbortSignal): Promise<VideoReading> {
   return readVideo(targetUrl, { url: videoUrl, prompt: TRANSCRIBE_PROMPT }, signal);
 }
 
-/** Has Gemini fetch a public mp4 (up to 15 MB) and write down what it says and shows. */
 export function describeVideoFile(targetUrl: string, mp4Url: string, signal?: AbortSignal): Promise<VideoReading> {
   return readVideo(targetUrl, { url: mp4Url, prompt: DESCRIBE_PROMPT, mimeType: 'video/mp4' }, signal);
 }
@@ -128,8 +117,6 @@ function readVideo(targetUrl: string, video: VideoRequest, signal?: AbortSignal)
     signal,
     accept: (endpoint) => isGeminiApiBaseUrl(endpoint.baseUrl),
     noneAccepted: NO_GEMINI_KEY_ERROR,
-    // Only an HTTP refusal (quota, bad key) can go better on another key. A timeout or an
-    // empty answer would cost another key the same minutes on the same video.
     failOver: (err) => err instanceof ByokFailure,
     estimate: (result) => ({ input: 0, output: estimateTokens(result.text) }),
   });

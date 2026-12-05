@@ -13,7 +13,6 @@ import { fillTemplate } from '../../../../../shared/fillTemplate';
 import { parseQualityToken } from '../../../../../shared/ytdl';
 import { videoIsAudioOnly } from '../../../../../shared/linkSites/rows';
 
-/** The qualities offered as you type; any other word the menu reads, or a variable, can still be typed. */
 const QUALITY_PICKS = ['best', '1080', '720', '480', '360', 'mp3', 'srt'] as const;
 
 const QUALITY_INPUT_STYLES = {
@@ -39,7 +38,6 @@ export const YoutubeDownloadConfig: React.FC<SkillConfigProps> = ({ step, onChan
   const qualityError = !isValidDownloadQuality(quality);
   const site = videoSiteOf(url);
   const audioOnly = site !== null && videoIsAudioOnly(site);
-  // A subtitles file is written from the captions without yt-dlp or FFmpeg.
   const needsTools = parseQualityToken(quality) !== 'srt';
   const setQuality = (value: string) => onChange({ ...step.config, quality: value });
 

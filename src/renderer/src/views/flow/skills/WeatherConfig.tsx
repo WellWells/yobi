@@ -7,10 +7,6 @@ import { QuickValueButtons } from './QuickValueButtons';
 import { forecastRefusal, refusalText } from './lookupChecks';
 import type { SkillConfigProps } from './types';
 
-/**
- * The weather step: where, which day (blank = now; a day or a span = an hourly forecast), which
- * hours, and the units last since most people never change them.
- */
 export const WeatherConfig: React.FC<SkillConfigProps> = ({ step, onChange, t }) => {
   const date = step.config.date ?? '';
   const dated = Boolean(date.trim() || (step.config.hours ?? '').trim());

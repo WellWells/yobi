@@ -5,15 +5,6 @@ import { botStepTargets } from './botRecipients';
 import { fenceUntrusted } from './promptFencing';
 import type { FlowDefinition, TriggerConfig } from './types';
 
-/**
- * The saved flow as the model sees it when asked to change it.
- *
- * Step ids stay in: they are how the revision says which step is which, and what keeps a step's
- * seen-cache attached to it. Left out: the flow's own id and timestamps, config values that are
- * only the default, keys the generator has no field for (they are put back after), variable
- * values, and who may run a bot command (the mode and the user ids it is limited to) — none of
- * it helps the model and some of it names people. `mergeRevision` carries access over itself.
- */
 export function renderFlowForEdit(flow: FlowDefinition): string {
   const stripped = stripTriggerUserIds(flow);
   const withoutAccess = (trigger: TriggerConfig): TriggerConfig => {
@@ -27,7 +18,6 @@ export function renderFlowForEdit(flow: FlowDefinition): string {
     for (const [key, value] of Object.entries(step.config)) {
       if (key in defaults && value !== defaults[key]) config[key] = value;
     }
-    // A step saved before `chatIds` existed still has its recipients under `chatId`.
     if (step.type === 'bot' && !config.chatIds && botStepTargets(step.config)) config.chatIds = botStepTargets(step.config);
     return { id: step.id, type: step.type, label: step.label, config, outputKey: step.outputKey };
   });
@@ -65,7 +55,6 @@ export function buildFlowEditPrompt(flow: FlowDefinition, change: string, skills
   ].join('\n');
 }
 
-/** Same shape as `buildFlowRepairPrompt`: the rejection, the rejected reply, then the whole prompt again. */
 export function buildFlowEditRepairPrompt(
   flow: FlowDefinition,
   change: string,

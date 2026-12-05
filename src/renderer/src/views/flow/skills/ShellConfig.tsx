@@ -10,10 +10,8 @@ import type { SkillConfigProps } from './types';
 const IS_WINDOWS = hostPlatform === 'win32';
 const IS_MAC = hostPlatform === 'darwin';
 
-/** The login shell (`$SHELL`), which the runner uses when `shell` is blank or `auto`. */
 const SYSTEM_SHELL = 'auto';
 
-/** `current` is listed too when it is a shell path the list does not have (a hand-edited fish). */
 function shellOptions(t: (k: string) => string, current: string): { value: string; label: string }[] {
   if (IS_WINDOWS) {
     return [
@@ -32,14 +30,12 @@ function shellOptions(t: (k: string) => string, current: string): { value: strin
   return options.some((o) => o.value === current) ? options : [...options, { value: current, label: current }];
 }
 
-/** The shell the runner (`execShell`) picks, read the same way, older `windowsShell`/`unixShell` included. */
 function resolveShell(config: Record<string, string>): string {
   if (IS_WINDOWS) return (config.shell ?? config.windowsShell ?? 'cmd').toLowerCase() === 'powershell' ? 'powershell' : 'cmd';
   const selected = config.shell ?? config.unixShell;
   return selected && selected !== SYSTEM_SHELL ? selected : SYSTEM_SHELL;
 }
 
-/** The login shell is stored as a blank `shell`, without the older key it would fall back to. */
 function withShell(config: Record<string, string>, value: string): Record<string, string> {
   if (value !== SYSTEM_SHELL) return { ...config, shell: value };
   const next: Record<string, string> = { ...config, shell: '' };

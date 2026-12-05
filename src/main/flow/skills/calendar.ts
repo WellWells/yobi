@@ -15,7 +15,6 @@ import type { CalendarWindow } from '../../calendar/calendarFormat';
 import { DEFAULT_CALENDAR_MAX_EVENTS, MAX_CALENDAR_MAX_EVENTS } from '../../../shared/calendars';
 
 export interface CalendarStepDeps {
-  /** Reads the calendar lists that are due again; names the accounts whose list may be out of date. */
   freshen: () => Promise<string[]>;
   findCalendar: (ref: string) => CalendarLookup;
   readEvents: (calendars: ResolvedCalendar[], window: CalendarWindow, signal?: AbortSignal) => Promise<CalendarEventRead[]>;
@@ -37,19 +36,12 @@ function resolveOrThrow(lookup: CalendarLookup, ref: string): ResolvedCalendar[]
   }
 }
 
-/**
- * The calendar step: the events that overlap today, tomorrow or the next N days, of one calendar
- * or (field blank) all of them. {{key}} is a JSON array for a loop ("[]" on an empty day, so a stop
- * step ends the flow); .text is one readable line per event for an llm prompt; .count, .calendar,
- * .from, .to.
- */
 export async function runCalendarStep(
   config: Record<string, string>,
   deps: CalendarStepDeps,
   signal?: AbortSignal,
 ): Promise<string> {
   const ref = (config.calendar ?? '').trim();
-  // A calendar made on the phone joins "all calendars" without a trip to Settings.
   const outOfDate = await deps.freshen();
   if (outOfDate.length > 0) deps.log(`📅 [Flow] Calendar list not refreshed for ${outOfDate.length} account(s); using the last one`);
   const calendars = resolveOrThrow(deps.findCalendar(ref), ref);

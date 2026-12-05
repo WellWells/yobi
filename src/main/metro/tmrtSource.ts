@@ -1,23 +1,3 @@
-/**
- * Taichung MRT read from the JSON API behind its own site (`www.tmrt.com.tw/api/public/*`, plain
- * GET, no key, no throttling met):
- *
- * - `Site/AllSite` is every station with its first and last train per direction as minutes after
- *   midnight (fields without `U` = toward 高鐵臺中站, with `U` = toward 北屯總站; weekday / holiday
- *   pairs) and the headways (peak / off-peak / late night). A terminal's own direction is 0 / 0,
- *   and a last train past midnight is a small number (舊社 toward 北屯總站 = 47 → 00:47), so it is
- *   counted on past 24:00. `ServiceStopTimeStr` says 23:00 while the last trains run to ~00:50
- *   (`ServiceRemark` "末班車凌晨0時50分抵達北屯總站"), so only the per-station fields are used. The
- *   API's headways miss the 2026-04-01 northbound 17:20–17:50 4:45 tweak announced on the site.
- * - `FareTime/<id>?stop=<id>` is one pair: `GeneralFare` is the 單程票 (token) price,
- *   `ElectronicFare` the 電子票證 (card) price, `RespectFare` the 敬老卡、愛心卡、愛心陪伴卡 price —
- *   the column headings of the site's fare table — and `SpendTime` the ride in minutes (35.5).
- *   The two full fares were equal on every pair read (北屯總站 and 舊社 to all 17 others).
- * - `runstatus` is the banner: `{"RunStatus":"全線正常營運（目前班距9分鐘）","RunColor":"Green"}`.
- *
- * Taichung MRT publishes no station timetable and no arrival board, so there are no departures;
- * the headway goes in the notes.
- */
 import { browserHeaders, railJson } from '../rail/railHttp';
 import type { FetchFn } from '../rail/railHttp';
 import { DAY_MINUTES } from '../rail/railTime';
@@ -34,23 +14,19 @@ export const TMRT_FIRST_LAST_PAGE = 'https://www.tmrt.com.tw/metro-life/first-la
 const DAY_MS = 86_400_000;
 const SITES_TTL_MS = 12 * 3_600_000;
 const STATUS_TTL_MS = 60_000;
-/** A "last train" earlier than this is after midnight. */
 const SMALL_HOURS = 180;
 
 export const TMRT_CONCESSION_KIND = '敬老卡、愛心卡、愛心陪伴卡';
 
 export type TmrtDayType = 'weekday' | 'holiday';
-/** south = toward 高鐵臺中站, north = toward 北屯總站. */
 export type TmrtDirection = 'south' | 'north';
 
 export interface TmrtTimes {
   first: number;
-  /** Past midnight counted on (24:47 = 1487). */
   last?: number;
 }
 
 export interface TmrtHeadway {
-  /** Seconds between trains. */
   peak: number;
   offPeak: number;
   lateNight: number;
@@ -63,7 +39,6 @@ export interface TmrtSite {
   en: string;
   trains: Record<TmrtDayType, Partial<Record<TmrtDirection, TmrtTimes>>>;
   headway: Record<TmrtDayType, TmrtHeadway>;
-  /** The site's own peak-hour wording per day type ("平日(週一到週五)尖峰時段：07:00-09:00、17:00-19:00。"). */
   peakRemark: Partial<Record<TmrtDayType, string>>;
   serviceRemark?: string;
 }
@@ -85,7 +60,6 @@ function num(value: unknown): number | undefined {
 
 function times(row: Record<string, unknown>, first: string, last: string): TmrtTimes | undefined {
   const start = num(row[first]) ?? 0;
-  // A terminal has no train toward itself: both fields are 0.
   if (start <= 0) return undefined;
   const end = num(row[last]);
   if (end === undefined) return { first: start };
@@ -104,7 +78,6 @@ function peakRemarks(text: unknown): Partial<Record<TmrtDayType, string>> {
   return { ...(weekday ? { weekday } : {}), ...(holiday ? { holiday } : {}) };
 }
 
-/** `Site/AllSite` in line order; throws on anything that is not the station list. */
 export function parseTmrtSites(json: unknown): TmrtSite[] {
   if (!Array.isArray(json) || json.length === 0) throw new Error('Taichung MRT station list is empty');
   const rows = json.map(record).filter((row) => typeof row.ID === 'string' && typeof row.SiteCode === 'string');
@@ -130,7 +103,6 @@ export function parseTmrtSites(json: unknown): TmrtSite[] {
   });
 }
 
-/** One `FareTime/<id>?stop=<id>` answer (an object; a one-row array is accepted too). */
 export function parseTmrtFare(json: unknown): TmrtFare {
   const row = record(Array.isArray(json) ? json[0] : json);
   const card = num(row.ElectronicFare);
@@ -163,15 +135,10 @@ export async function fetchTmrtFare(fetchFn: FetchFn, fromId: string, toId: stri
   return parseTmrtFare(await getApi(fetchFn, `FareTime/${encodeURIComponent(fromId)}?stop=${encodeURIComponent(toId)}`, signal));
 }
 
-/**
- * The 假日 service runs on "週六、週日及國定假日" (the API's own `TimeRemarkWeb`: "假日(週六、週日及
- * 國定假日)尖峰時段", "平日(週一到週五)"), so on the official office calendar's days off.
- */
 export function tmrtDayType(date: string): TmrtDayType {
   return isOffDay(date) ? 'holiday' : 'weekday';
 }
 
-/** What the quote says about the day type: nothing on an ordinary day the calendar covers. */
 export function tmrtDayNote(date: string): string | undefined {
   if (!calendarKnown(date)) {
     return `Read as ${tmrtDayType(date) === 'weekday' ? '平日 (Mon–Fri)' : '假日'} from the weekday: the official holiday calendar for ${date.slice(0, 4)} is not bundled, so national holidays (which run the 假日 service) could not be checked.`;
@@ -189,7 +156,6 @@ function gap(seconds: number): string {
   return sec > 0 ? `${min} min ${sec} s` : `${min} min`;
 }
 
-/** The headway sentence: the only timing Taichung MRT publishes besides first and last trains. */
 export function tmrtHeadwayNote(site: TmrtSite, day: TmrtDayType): string {
   const { peak, offPeak, lateNight } = site.headway[day];
   const label = day === 'weekday' ? '平日' : '假日';

@@ -2,16 +2,11 @@ import type { WebContents } from 'electron';
 import { uploadViaTiles } from './tileUpload';
 import { CLAUDE_ATTACHMENT_TILE_SELECTOR, CLAUDE_INPUT_SELECTOR } from './claudeSendScript';
 
-/** The drop lands on the composer's fieldset, which is what claude.ai listens on. */
 const DROP_TARGET_SELECTORS = [
   `fieldset:has(${CLAUDE_INPUT_SELECTOR})`,
   CLAUDE_INPUT_SELECTOR,
 ];
 
-/**
- * One tile per file; a tile still uploading carries `data-state="pending"` or `aria-busy="true"`.
- * The `blob:` preview stays after completion, so it is not a signal.
- */
 export function buildClaudeTileStateScript(): string {
   return `(function () {
     var input = document.querySelector(${JSON.stringify(CLAUDE_INPUT_SELECTOR)});

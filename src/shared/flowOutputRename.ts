@@ -2,14 +2,6 @@ import { loopVarName } from './flowBlockStructure';
 import { escapeRegExp } from './regex';
 import type { SkillInstance } from './types';
 
-/*
- * Renaming a step's output (its outputKey) and every `{{reference}}` to it in one go, so the steps
- * downstream keep reading it. A reference is `{{key}}` or `{{key.field}}` in any config value;
- * outputKeys are unique in a flow, so the rewrite cannot reach another step's output. Inside a loop
- * whose variable has the same name, `{{key}}` means the loop's item, so that body is left alone.
- */
-
-/** `{{from…}}` to `{{to…}}` (`{{ from }}`, `{{from.field}}`), never `{{fromX}}`. */
 export function renameReferences(text: string, renames: ReadonlyMap<string, string>): string {
   let out = text;
   for (const [from, to] of renames) {
@@ -33,7 +25,6 @@ function stringConfig(step: StepShape): Record<string, string> {
   return Object.fromEntries(Object.entries(config).filter((entry): entry is [string, string] => typeof entry[1] === 'string'));
 }
 
-/** Which steps sit in a loop whose variable is `name` (there `{{name}}` is the loop's item). */
 function shadowedBy(steps: readonly StepShape[], name: string): boolean[] {
   const open: string[] = [];
   return steps.map((step) => {
@@ -44,7 +35,6 @@ function shadowedBy(steps: readonly StepShape[], name: string): boolean[] {
   });
 }
 
-/** How many `{{name…}}` references to a step's output the flow has (what a rename would rewrite). */
 export function countOutputReferences(steps: readonly SkillInstance[], name: string): number {
   if (!name) return 0;
   const shadowed = shadowedBy(steps, name);
@@ -56,10 +46,6 @@ export function countOutputReferences(steps: readonly SkillInstance[], name: str
   return count;
 }
 
-/**
- * The steps with every reference to output `from` pointing at `to` instead; a step with nothing to
- * rewrite is returned as it was (the same object), so callers can tell which ones changed.
- */
 export function renameOutputReferences<T extends StepShape>(steps: readonly T[], from: string, to: string): T[] {
   if (!from || !to || from === to) return [...steps];
   const shadowed = shadowedBy(steps, from);
@@ -87,12 +73,6 @@ function stepId(step: unknown): string {
   return typeof id === 'string' ? id.trim() : '';
 }
 
-/**
- * A revision (the model's whole flow again) that renamed a kept step's outputKey: the references it
- * left on the old name are carried to the new one before the reply is checked, so a rename never
- * breaks a step the model forgot to update. Only when no step of the revision still produces the
- * old name (then a reference to it is the renamed one, not another step's).
- */
 export function carryRenamedOutputKeys(original: readonly SkillInstance[], revised: readonly unknown[]): unknown[] {
   const before = new Map(original.map((step) => [step.id, step.outputKey?.trim() ?? '']));
   const produced = new Set(revised.map(trimmedKey).filter(Boolean));

@@ -4,14 +4,11 @@ import { GroupHeader } from '../GroupHeader';
 
 interface RecapBodyProps {
   title: string;
-  /** The recap's lines, or empty for "no recap yet". */
   lines: readonly string[];
   emptyText: string;
-  /** When the conversation was last at this point; '' when unknown. */
   timeLabel: string;
 }
 
-/** Title, time and lines: the `/recap` line and the floating icon's card show the same thing. */
 export function RecapBody({ title, lines, emptyText, timeLabel }: RecapBodyProps) {
   return (
     <Stack gap={4} style={{ minWidth: 0 }}>
@@ -35,10 +32,6 @@ interface RecapLineProps extends RecapBodyProps {
   onDismiss: () => void;
 }
 
-/**
- * Where the conversation stood, above the composer, when asked for with `/recap`. Not the
- * AgentResumeBanner's `RotateCcwClock` glyph: the two rows can stack in the same slot.
- */
 export function RecapLine({ dismissLabel, onDismiss, ...body }: RecapLineProps) {
   return (
     <Box style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border)', borderRadius: 10, padding: '8px 10px' }}>

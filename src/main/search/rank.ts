@@ -54,10 +54,6 @@ export function bm25Scores(texts: string[], query: string): number[] {
   });
 }
 
-/**
- * The engines' order stands — fused across engines and queries it carries far more than BM25 over a
- * two-line snippet can — except that a hit sharing no word with the query goes behind every hit that does.
- */
 export function rankHits(hits: SerpHit[], query: string): SerpHit[] {
   if (hits.length <= 1) return hits;
   const scores = bm25Scores(hits.map((hit) => `${hit.title}\n${hit.snippet ?? ''}`), query);

@@ -4,12 +4,6 @@ import { abortReason, untilAborted } from './abort';
 import { MtprotoUploadError, isAbortError, toMtprotoError } from './errors';
 import type { UploadSessionStore } from './sessionStore';
 
-/**
- * The MTProto side of big Telegram uploads, without the MTProto library itself (that is the
- * injected `openClient`): one bot session at a time, opened on the first upload, one upload at a
- * time, closed after a quiet spell, and its auth key kept across starts.
- */
-
 export interface MtprotoCredentials {
   apiId: number;
   apiHash: string;
@@ -22,9 +16,7 @@ export interface BotIdentity {
 }
 
 export interface MtprotoClient {
-  /** Signs in as the bot, reusing the session it was opened with while that is still valid. */
   signIn(signal?: AbortSignal): Promise<BotIdentity>;
-  /** Uploads without posting anything and returns the Bot API file_id. */
   upload(chatId: number, file: LargeUploadFile, signal?: AbortSignal): Promise<string>;
   exportSession(): Promise<string>;
   close(): Promise<void>;
@@ -37,7 +29,6 @@ export interface MtprotoUploaderDeps {
   openClient: OpenMtprotoClient;
   sessions: UploadSessionStore;
   log(message: string): void;
-  /** How long an unused session stays connected. */
   idleMs?: number;
 }
 
@@ -47,7 +38,6 @@ interface ActiveSession {
   fingerprint: string;
   client: MtprotoClient;
   identity: BotIdentity;
-  /** What is on disk for this fingerprint, so an unchanged session is not rewritten. */
   saved: string | null;
 }
 
@@ -94,7 +84,6 @@ export class MtprotoUploader implements LargeUploader {
       } catch (err: unknown) {
         const mapped = toMtprotoError(err);
         if (!isAbortError(mapped)) this.deps.log(`[telegram-upload] upload failed: ${mapped.message}`);
-        // The token was revoked while connected: this session is dead, the next upload signs in anew.
         if (mapped instanceof MtprotoUploadError && mapped.code === 'BOT_TOKEN_INVALID') {
           await this.closeActive(false);
           await this.deps.sessions.remove().catch(() => undefined);
@@ -104,10 +93,6 @@ export class MtprotoUploader implements LargeUploader {
     });
   }
 
-  /**
-   * Signs in and says who the bot is: the settings page's Test button. Values typed but not
-   * saved yet get a throwaway session; the saved ones use (and keep) the real one.
-   */
   async probe(override?: Partial<MtprotoCredentials>, signal?: AbortSignal): Promise<BotIdentity> {
     const saved = this.deps.getCredentials();
     const credentials: MtprotoCredentials = {
@@ -118,7 +103,6 @@ export class MtprotoUploader implements LargeUploader {
     if (!credentials.botToken) throw new MtprotoUploadError('NO_BOT_TOKEN', 'no bot token saved');
     if (!credentialsReady(credentials)) throw new MtprotoUploadError('NOT_CONFIGURED', 'API id or hash missing');
     if (credentialsReady(saved) && credentialsFingerprint(credentials) === credentialsFingerprint(saved)) {
-      // Already signed in (perhaps mid-upload): that is the answer, without queueing behind it.
       if (this.active?.fingerprint === credentialsFingerprint(saved)) return this.active.identity;
       return this.run(signal, async () => {
         await this.ensureClient(credentials, signal);
@@ -135,15 +119,10 @@ export class MtprotoUploader implements LargeUploader {
     }
   }
 
-  /** Disconnects, keeping the session on disk for the next start. */
   close(): Promise<void> {
     return this.run(undefined, () => this.closeActive(true));
   }
 
-  /**
-   * On quit: disconnects at once, without waiting for an upload in flight (the process is going
-   * anyway). The session was saved when it signed in, so nothing is lost.
-   */
   shutdown(): Promise<void> {
     this.clearIdle();
     const active = this.active;
@@ -151,7 +130,6 @@ export class MtprotoUploader implements LargeUploader {
     return active ? active.client.close().catch(() => undefined) : Promise.resolve();
   }
 
-  /** Disconnects and deletes the stored session: the credentials were cleared or replaced. */
   forget(): Promise<void> {
     return this.run(undefined, async () => {
       await this.closeActive(false);
@@ -169,8 +147,6 @@ export class MtprotoUploader implements LargeUploader {
     const turn = this.tail;
     let finish!: () => void;
     const mine = new Promise<void>((resolve) => { finish = resolve; });
-    // The next caller waits for the previous task as well as this one, even when this one is
-    // stopped while still waiting: a stopped caller must not let two uploads overlap.
     this.tail = turn.then(() => mine);
     this.pending += 1;
     this.clearIdle();
@@ -241,7 +217,6 @@ export class MtprotoUploader implements LargeUploader {
       this.deps.log(`[telegram-upload] sign-in failed: ${mapped.message}`);
       if (!session || isAbortError(mapped) || !(mapped instanceof MtprotoUploadError)) throw mapped;
       if (mapped.code === 'FLOOD_WAIT' || mapped.code === 'NETWORK') throw mapped;
-      // The stored session is what failed (or the token behind it is gone): never reuse it.
       await this.deps.sessions.remove().catch(() => undefined);
       if (mapped.code !== 'FAILED') throw mapped;
       try {

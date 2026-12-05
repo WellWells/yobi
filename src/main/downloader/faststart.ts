@@ -4,22 +4,11 @@ import { sendLog } from '../helpers';
 import { defaultMuxDeps, muxStreams } from './streamMux';
 import type { StreamMuxDeps } from './streamMux';
 
-/*
- * An MP4 whose index (`moov`) sits after the media (`mdat`) plays only once the whole file is
- * read: a player in a chat or a browser waits for the end, and seeking has nothing to go on. The
- * files saved as a site sent them (a post's mp4 from its CDN, a single file yt-dlp did not merge)
- * get the index moved to the front here with a stream copy (`muxStreams`, `+faststart`). A file
- * already in that order, a fragmented one, and anything that is not an MP4 are left alone; only
- * the top-level box headers are read to tell.
- */
-
-/** Enough for any real file's top level (ftyp, free, mdat, moov, udta…); a longer run is not an MP4 we know. */
 const MAX_TOP_BOXES = 64;
 const BOX_HEADER_BYTES = 16;
 
 export type Mp4Layout = 'faststart' | 'moov-at-end' | 'other';
 
-/** Where the file's `moov` sits: before every `mdat`, after one, or `other` (not an MP4, fragmented, unreadable). */
 export async function mp4Layout(file: string): Promise<Mp4Layout> {
   const handle = await fs.open(file, 'r');
   try {
@@ -39,7 +28,6 @@ export async function mp4Layout(file: string): Promise<Mp4Layout> {
         if (bytesRead < BOX_HEADER_BYTES) return 'other';
         length = Number(header.readBigUInt64BE(8));
       } else if (length === 0) {
-        // The box runs to the end of the file: nothing follows it.
         return 'other';
       }
       if (length < 8) return 'other';
@@ -51,11 +39,6 @@ export async function mp4Layout(file: string): Promise<Mp4Layout> {
   }
 }
 
-/**
- * Moves `file`'s index to the front when it sits at the end; true when the file was rewritten.
- * A missing or failing FFmpeg keeps the file as downloaded (it still plays once fully read); a
- * Stop throws the error named AbortError that `muxStreams` throws.
- */
 export async function ensureFaststart(
   file: string,
   signal?: AbortSignal,

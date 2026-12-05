@@ -13,15 +13,9 @@ export interface ThemeColors {
   error: string;
 }
 
-/**
- * A drawn page background: soft sheets of colour over `bgPrimary` and one band of sheen, flowing
- * slowly while the window is in use. Every colour the page can show is a mix of these and
- * `bgPrimary`, which is what lets text contrast be computed for it.
- */
 export interface ThemeBackdrop {
   sheets: readonly [string, string, string];
   sheen: string;
-  /** How fast it flows, against the usual pace (1): silk is unhurried, the aurora lively. */
   flow?: number;
 }
 

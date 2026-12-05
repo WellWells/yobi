@@ -1,9 +1,3 @@
-/**
- * `telegram_read` — the Telegram group talk the bot heard (kept three days by `groupChatArchive`)
- * as a flow data source: a daily summary is telegram_read -> stop -> llm -> bot.
- *
- * The orchestration takes an injected log, directory and clock; `execTelegramRead` wires the real ones.
- */
 import { DEFAULT_TELEGRAM_READ_RANGE, isTelegramReadRange, type TelegramReadRange } from '../../../shared/telegramReadRange';
 import { detectProvider, PROVIDER_PROMPT_POLICIES } from '../../providers';
 import { sendLog } from '../../helpers';
@@ -15,7 +9,6 @@ import type { GroupChatLog, LoggedMessage } from '../../telegram/groupChatLog';
 
 export interface TelegramReadDeps {
   log: Pick<GroupChatLog, 'ready' | 'groups' | 'messagesBetween'>;
-  /** Groups the bot knows by name, heard from or not: a quiet group is not a misspelled one. */
   knownGroups: () => Promise<Array<{ id: number; title: string }>>;
   maxChars: number;
   now: () => Date;
@@ -29,10 +22,6 @@ interface Section {
   dates: number[];
 }
 
-/**
- * Where a supergroup's messages open, `https://t.me/c/<id without -100>/` + message id: the form
- * Telegram gives every member, public group or private. A basic group has no message links ("").
- */
 export function telegramMessageLinkPrefix(chatId: number): string {
   const internal = /^-100(\d{5,})$/.exec(String(chatId))?.[1];
   return internal ? `https://t.me/c/${internal}/` : '';
@@ -55,7 +44,6 @@ function startOfDay(date: Date, offsetDays = 0): Date {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate() + offsetDays);
 }
 
-/** `[since, until)` in epoch seconds, on this computer's own calendar. */
 export function resolveTelegramRange(range: TelegramReadRange, now: Date): { since: number; until: number } {
   const seconds = (date: Date): number => Math.floor(date.getTime() / 1000);
   const nowSec = seconds(now) + 1;
@@ -67,10 +55,6 @@ export function resolveTelegramRange(range: TelegramReadRange, now: Date): { sin
   }
 }
 
-/**
- * One message per line under a date line, as `line_read` writes them: "HH:MM name：text", with
- * "#<message id>" after the time when the group has message links, so a summary can point back.
- */
 function renderLines(messages: readonly LoggedMessage[], linked: boolean): { lines: string[]; dates: number[] } {
   const lines: string[] = [];
   const dates: number[] = [];
@@ -80,7 +64,6 @@ function renderLines(messages: readonly LoggedMessage[], linked: boolean): { lin
     const day = dayOf(date);
     const flat = message.text.replace(/\s+/g, ' ').trim();
     const line = `${pad(date.getHours())}:${pad(date.getMinutes())} ${linked ? `#${message.id} ` : ''}${message.from || '?'}：${flat}`;
-    // The date line rides with the first message of its day, so trimming drops them together.
     lines.push(day !== currentDay ? `${day}\n${line}` : line);
     dates.push(message.date);
     currentDay = day;
@@ -88,12 +71,6 @@ function renderLines(messages: readonly LoggedMessage[], linked: boolean): { lin
   return { lines, dates };
 }
 
-/**
- * How many of each section's NEWEST lines fit: an even share each, a share a small section leaves
- * unused passed on to the others. The newest matter most, and the llm step downstream would cut
- * the tail — the newest — if this did not cut the head first. When no open section can take its
- * next line within its share, the last one gives up its place, as in `line_read`.
- */
 export function fitSections(sizes: readonly number[][], budget: number): number[] {
   const kept = sizes.map(() => 0);
   const nextCost = (index: number): number => sizes[index][sizes[index].length - 1 - kept[index]];
@@ -133,7 +110,6 @@ async function resolveGroups(raw: string, deps: TelegramReadDeps): Promise<Array
     const lowered = entry.toLowerCase();
     const exact = known.filter((group) => group.title.toLowerCase() === lowered);
     const matches = exact.length > 0 ? exact : known.filter((group) => group.title.toLowerCase().includes(lowered));
-    // A name that reaches no group would read as a quiet day, so a typo would never be noticed.
     if (matches.length === 0) {
       throw new FlowUserError('flow.skill.telegram_read.error.noGroup', { name: entry }, `no Telegram group the bot knows is called "${entry}"`);
     }
@@ -166,7 +142,6 @@ export async function runTelegramRead(config: Record<string, string>, deps: Tele
     throw new FlowUserError('flow.skill.telegram_read.error.starved', {}, 'not one message fits the AI provider\'s input limit');
   }
 
-  // A section trimmed mid-day starts without its date line; put it back so every time has a day.
   const text = shown.map((section) => {
     const first = section.lines[0];
     const lines = first.includes('\n') ? section.lines : [`${stampOf(section.dates[0]).slice(0, 10)}\n${first}`, ...section.lines.slice(1)];
@@ -201,7 +176,6 @@ export async function execTelegramRead(config: Record<string, string>, deps: Flo
     knownGroups: async () => (await listBotContacts({ platform: 'telegram', kind: 'chat' }))
       .filter((contact) => contact.chatType === 'group' || contact.chatType === 'supergroup')
       .map((contact) => ({ id: Number(contact.id), title: contact.title ?? '' })),
-    // Static on purpose: the step that reads this transcript may be another provider or signed out.
     maxChars: charBudgetFor(PROVIDER_PROMPT_POLICIES[detectProvider(deps.getTargetUrl())]),
     now: () => new Date(),
     report: sendLog,

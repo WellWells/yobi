@@ -5,36 +5,22 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import type { ComposerEditorEvent } from '../shared/types';
 
-/*
- * Ctrl+G in the message box: the draft goes to a temp file, the user's editor opens it, and what
- * they save comes back. Waiting for the editor to exit is not enough from a GUI app: `code` without
- * `--wait`, macOS `open` and `xdg-open` hand the file to a running app and return at once, and an
- * already-open Windows 11 Notepad takes it as a tab while the started process lingers. So the file
- * is also watched: every save reaches the composer as it lands, and the exit only says "done".
- */
-
 export const EDITOR_FILE_NAME = 'yobi-prompt.md';
-/** A launcher gone within this long handed the file to an app that was already running. */
 export const EDITOR_HANDOFF_MS = 1_500;
 export const EDITOR_SAVE_DEBOUNCE_MS = 150;
 
-// Programs that draw inside a terminal. A GUI app has no terminal to give them, except on
-// Windows, where a console window is created for them on demand.
 const TERMINAL_EDITORS = new Set([
   'vi', 'vim', 'nvim', 'nano', 'pico', 'micro', 'hx', 'helix', 'kak', 'ne', 'joe', 'jed', 'mg',
   'ed', 'ex', 'vis', 'mcedit',
 ]);
 
 export interface EditorLaunch {
-  /** The executable, or the whole command line when `shell` is set. */
   command: string;
   args: string[];
   shell: boolean;
-  /** Needs a console window to draw in. */
   terminal: boolean;
 }
 
-/** `"C:\Program Files\Vim\vim.exe" -f` → `vim`. */
 export function editorCommandName(commandLine: string): string {
   const trimmed = commandLine.trim();
   const first = trimmed.startsWith('"') ? trimmed.slice(1).split('"')[0] : trimmed.split(/\s+/)[0];
@@ -52,20 +38,12 @@ export function quoteShellArg(value: string, platform: NodeJS.Platform): string 
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
-/** What the setting resolved to. */
 export type EditorChoice =
-  /** `VISUAL`, then `EDITOR` — the variables Claude Code and git read — then the system editor. */
   | { kind: 'auto' }
   | { kind: 'system' }
-  /** The user's own command line. */
   | { kind: 'command'; command: string }
-  /** An editor found on this machine. */
   | { kind: 'program'; path: string; args: readonly string[] };
 
-/**
- * Command lines run through the shell so `code --wait` works as written. A terminal editor is only
- * used on Windows; elsewhere the platform's own text editor stands in.
- */
 export function resolveEditorLaunch(
   choice: EditorChoice,
   env: NodeJS.ProcessEnv,
@@ -73,7 +51,6 @@ export function resolveEditorLaunch(
   file: string,
 ): EditorLaunch {
   if (choice.kind === 'program') {
-    // A Windows batch launcher (code.cmd) only runs through the shell.
     if (platform === 'win32' && /\.(cmd|bat)$/i.test(choice.path)) {
       const command = [choice.path, ...choice.args, file].map((arg) => quoteShellArg(arg, platform)).join(' ');
       return { command, args: [], shell: true, terminal: false };
@@ -94,11 +71,6 @@ export function resolveEditorLaunch(
   return { command: 'xdg-open', args: [file], shell: false, terminal: false };
 }
 
-/**
- * An app opened from the Finder gets PATH=/usr/bin:/bin:/usr/sbin:/sbin — without the folders
- * where Homebrew and the editors' "install command" put `code`, `subl` and `zed`. A command that
- * works in Terminal would not be found from Yobi otherwise.
- */
 export const MAC_EXTRA_PATH = ['/opt/homebrew/bin', '/usr/local/bin'] as const;
 
 export function launchEnv(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): NodeJS.ProcessEnv {
@@ -108,7 +80,6 @@ export function launchEnv(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): No
   return missing.length > 0 ? { ...env, PATH: [...dirs, ...missing].join(':') } : env;
 }
 
-/** What the composer receives: no BOM, `\n` line ends, no trailing newline an editor appended. */
 export function normalizeEditedText(raw: string): string {
   return raw.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').replace(/\n+$/, '');
 }
@@ -118,7 +89,6 @@ export type EditorEvent = ComposerEditorEvent;
 export interface EditorSession {
   readonly file: string;
   isOpen(): boolean;
-  /** Stops listening, removes the file, and returns its text if the composer has not seen it yet. */
   finish(): Promise<string | null>;
 }
 
@@ -146,7 +116,6 @@ export async function openEditorSession(
   let ended = false;
   let watcher: FSWatcher | null = null;
   let debounce: ReturnType<typeof setTimeout> | null = null;
-  // Reads run one at a time, so the final read on exit cannot race a save's read for `last`.
   let queue: Promise<unknown> = Promise.resolve();
   const serial = <T>(job: () => Promise<T>): Promise<T> => {
     const run = queue.then(job);
@@ -185,8 +154,6 @@ export async function openEditorSession(
   };
 
   try {
-    // The folder is ours alone, so any event in it is worth a read; the text comparison
-    // decides. Editors that save by writing a sibling and renaming it never touch the name.
     watcher = watch(dir, () => {
       if (ended) return;
       if (debounce) clearTimeout(debounce);
@@ -199,7 +166,6 @@ export async function openEditorSession(
         });
       }, deps.debounceMs ?? EDITOR_SAVE_DEBOUNCE_MS);
     });
-    // Without the watcher, saves arrive on exit or "done" instead of as they land.
     watcher.on('error', () => { watcher?.close(); watcher = null; });
   } catch {
     watcher = null;
@@ -214,8 +180,6 @@ export async function openEditorSession(
     child = (deps.spawn ?? spawn)(launch.command, launch.args, {
       shell: launch.shell,
       env: launchEnv(env, platform),
-      // A terminal editor on Windows gets its own console window. Hide only the shell's console:
-      // Notepad obeys SW_HIDE, so launched directly with it, it would run with no window at all.
       detached: launch.terminal,
       windowsHide: launch.shell && !launch.terminal,
       stdio: 'ignore',
@@ -230,7 +194,6 @@ export async function openEditorSession(
     if (ended) return;
     if (now() - startedAt < EDITOR_HANDOFF_MS) {
       if (code !== 0) void fail(`${launch.command} exited with code ${code}`);
-      // Handed to an app that was already running: saves keep arriving, "done" ends it.
       return;
     }
     void end().then((changed) => onEvent({ kind: 'closed', text: changed }));

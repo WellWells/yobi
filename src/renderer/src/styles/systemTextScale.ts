@@ -4,7 +4,6 @@ import { normalizeSystemTextScale } from '../../../shared/systemTextScale';
 let currentPercent = 100;
 const listeners = new Set<() => void>();
 
-/** Only the text preference changes the root; Chromium already handles display DPI. */
 export function applySystemTextScale(value: unknown): void {
   const percent = normalizeSystemTextScale(value);
   document.documentElement.style.fontSize = `${percent}%`;
@@ -20,7 +19,6 @@ function subscribe(listener: () => void): () => void {
 
 function getScale(): number { return currentPercent / 100; }
 
-/** Layout breakpoints follow the space needed by larger text, never the screen's DPI. */
 export function useSystemTextScale(): number {
   return useSyncExternalStore(subscribe, getScale);
 }

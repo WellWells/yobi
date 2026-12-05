@@ -1,22 +1,14 @@
-/**
- * What changed between two versions of a text, line by line. The middle that differs is compared
- * with a longest-common-subsequence table, which grows with the product of the two line counts, so
- * past a cap there is no diff at all rather than a slow or wrong one.
- */
-
 export interface LineOp {
   kind: 'same' | 'removed' | 'added';
   text: string;
 }
 
-/** About 8 MB of table; a conversation rewritten end to end at a few thousand lines still fits. */
 export const LINE_DIFF_MAX_CELLS = 2_000_000;
 
 function splitLines(text: string): string[] {
   return text.replace(/\r\n?/g, '\n').split('\n');
 }
 
-/** Equal lines share a number, so the table compares integers rather than strings. */
 function numberLines(a: readonly string[], b: readonly string[]): [Int32Array, Int32Array] {
   const ids = new Map<string, number>();
   const idOf = (line: string): number => {
@@ -51,7 +43,6 @@ export function diffLines(before: string, after: string, maxCells: number = LINE
   const ops: LineOp[] = a.slice(0, start).map((text) => ({ kind: 'same', text }));
   const [x, y] = numberLines(midA, midB);
   const width = m + 1;
-  // lcs[i * width + j]: the longest common run of midA[i..] and midB[j..].
   const lcs = new Uint32Array((n + 1) * width);
   for (let i = n - 1; i >= 0; i--) {
     for (let j = m - 1; j >= 0; j--) {
@@ -81,20 +72,11 @@ export function diffLines(before: string, after: string, maxCells: number = LINE
   return ops;
 }
 
-/**
- * A row of the diff as it is shown: a kept line, a removed line and the added line that took its
- * place (so the two can be compared word by word), a lone removal or addition, or a run of kept
- * lines folded into a count.
- */
 export type DiffRow =
   | { kind: 'same'; text: string }
   | { kind: 'change'; before: string | null; after: string | null }
   | { kind: 'fold'; count: number };
 
-/**
- * The diff with only `context` kept lines around each change; each run of removals is paired, in
- * order, with the run of additions right after it.
- */
 export function diffRows(ops: readonly LineOp[], context = 2): DiffRow[] {
   const rows: DiffRow[] = [];
   let index = 0;

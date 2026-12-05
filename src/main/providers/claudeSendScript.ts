@@ -1,27 +1,12 @@
 import { CLAUDE_USAGE_LIMIT_JS } from './claudeUsageLimit';
 
-/*
- * claude.ai's composer, found by `data-testid` (labels are localized). `insertText` keeps long prompts
- * as text rather than a pasted-file attachment. While Claude answers the send button is replaced by
- * a stop button, so "the send button is gone" reads as "generating".
- */
 export const CLAUDE_INPUT_SELECTOR = '[data-testid="chat-input"]';
 export const CLAUDE_SEND_SELECTOR = '[data-testid="chat-input-send"]';
-/** Present only while Claude answers, where the send button was. */
 export const CLAUDE_STOP_SELECTOR = '[data-testid="chat-input-stop"]';
 export const CLAUDE_USER_TURN_SELECTOR = '[data-testid="user-message"]';
 export const CLAUDE_ASSISTANT_TURN_SELECTOR = '[data-testid="assistant-message"]';
 export const CLAUDE_ATTACHMENT_TILE_SELECTOR = '[data-testid="file-thumbnail"]';
 
-/**
- * Fills the composer, clicks send once, and waits for the page to confirm the message was taken.
- * Needs `sleep` and `waitFor` in scope. Confirmation is a NEW user-message node (not a count: the
- * transcript is virtualized) or an emptied composer with the send button gone; an unclear click is
- * never repeated (a second click is a second question). A rejected send next to a limit signal ends
- * with `CLAUDE_USAGE_LIMIT`.
- *
- * Returns the conversation id the message went into, so the read can tell its own reply apart.
- */
 export const CLAUDE_SUBMIT_JS = `async function claudeSubmit(promptText, opts) {
   opts = opts || {};
   var FILL_MS = opts.fillMs === undefined ? 30000 : opts.fillMs;
@@ -92,8 +77,6 @@ export const CLAUDE_SUBMIT_JS = `async function claudeSubmit(promptText, opts) {
     return !composerText() && !document.querySelector(${JSON.stringify(CLAUDE_SEND_SELECTOR)});
   }
 
-  // A rejected send still draws the turn for a moment, together with the upgrade dialog; only a
-  // dialog this click opened says so, since one left open from an earlier send proves nothing.
   var dialogBefore = claudeUsageLimit().dialog;
   function rejected() { return !dialogBefore && claudeUsageLimit().dialog; }
 
@@ -108,7 +91,6 @@ export const CLAUDE_SUBMIT_JS = `async function claudeSubmit(promptText, opts) {
   }
   if (rejected()) throw claudeLimitError();
 
-  // Without the id the read simply cannot tell a switched page apart.
   var conversation = conversationId();
   if (!conversation) {
     try { conversation = await waitFor(conversationId, 'Claude opened the conversation', CONVERSATION_MS, 100); } catch (e) { conversation = ''; }

@@ -6,11 +6,6 @@ import { fillTemplate } from '../../../../../shared/fillTemplate';
 import { parseTicketNumbers, ticketNumbersRefusal } from '../../../../../shared/invoiceNumbers';
 import type { SkillConfigProps } from './types';
 
-/**
- * The receipt-lottery step: numbers to check (blank = just the winning numbers) and which
- * period. Both are free text so a `{{variable}}` from an earlier step fits either. The numbers are
- * read as the run reads them, so a phone number or a date is flagged before the run refuses it.
- */
 export const TwInvoiceConfig: React.FC<SkillConfigProps> = ({ step, onChange, t }) => {
   const raw = step.config.numbers ?? '';
   const refusal = ticketNumbersRefusal(raw);

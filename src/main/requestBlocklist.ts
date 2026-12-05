@@ -1,10 +1,4 @@
-// Hosts that only ever serve ads, cookie syncing, analytics, session replay, or consent /
-// push / share overlays. Entries are registrable domains, or a specific subdomain when the
-// parent also serves content (google.com, wp.com, baidu.com …). Matching is exact-or-subdomain,
-// so a content CDN, a font host, or a bot-detection vendor must never appear here: the first
-// two strip the article itself, the last gets the loader challenged as a bot.
 export const BLOCKED_HOSTS: readonly string[] = [
-  // Google ad + analytics stack (google.com / googleapis.com themselves stay open)
   'doubleclick.net',
   'googlesyndication.com',
   'googleadservices.com',
@@ -18,7 +12,6 @@ export const BLOCKED_HOSTS: readonly string[] = [
   'fundingchoicesmessages.google.com',
   'imasdk.googleapis.com',
 
-  // Exchanges, SSPs, DSPs, header-bidding and cookie-sync partners
   'adnxs.com',
   'adnxs-simple.com',
   'appnexus.com',
@@ -249,7 +242,6 @@ export const BLOCKED_HOSTS: readonly string[] = [
   'tr.line.me',
   'wcs.naver.net',
 
-  // Audience measurement, analytics, session replay, tag managers, A/B testing, attribution
   'scorecardresearch.com',
   'comscore.com',
   'zqtk.net',
@@ -352,7 +344,6 @@ export const BLOCKED_HOSTS: readonly string[] = [
   'liveramp.com',
   'pippio.com',
 
-  // Consent banners, newsletter / push pop-ups, share bars, comment widgets
   'onetrust.com',
   'cookielaw.org',
   'cookiepro.com',
@@ -404,7 +395,6 @@ export const BLOCKED_HOSTS: readonly string[] = [
 
 const BLOCKED = new Set(BLOCKED_HOSTS);
 
-/** True when `host` equals a listed domain or sits anywhere below one. */
 export function isBlockedHost(host: string): boolean {
   let candidate = host.toLowerCase();
   while (candidate) {

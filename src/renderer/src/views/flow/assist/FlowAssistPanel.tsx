@@ -67,11 +67,6 @@ interface PanelProps {
   t: (key: string) => string;
 }
 
-/**
- * The right pane's Assistant tab: say what to change and see the changes before they count,
- * have the flow explained, have its steps named. Every result is a proposal; applying puts it in
- * the draft, and only the editor's Save writes it.
- */
 export const FlowAssistPanel: React.FC<PanelProps> = ({ flow, t }) => {
   const { job, result } = useFlowAssistStore(useShallow((s) => threadOf(s.threads, flow.id)));
   const { modelUrl, setModelUrl, patch, focusInput } = useFlowAssistStore(useShallow((s) => ({
@@ -82,7 +77,6 @@ export const FlowAssistPanel: React.FC<PanelProps> = ({ flow, t }) => {
   const [draft, setDraft] = useState('');
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
-  // AI flow building's model, read once: the config is what remembers it.
   useEffect(() => {
     if (modelUrl) return undefined;
     let cancelled = false;
@@ -245,8 +239,6 @@ const ProposalView: React.FC<{ flowId: string; result: Extract<AssistResult, { k
               <Text fz={ASSISTANT_TEXT.body} truncate td={change.kind === 'removed' ? 'line-through' : undefined}>{stepRowLabel(change, t)}</Text>
             </Group>
           );
-          // Only a changed step has a card to go to: an added one is not in the draft until the
-          // proposal is applied, and applying it replaces this list.
           return change.kind !== 'changed' ? (
             <Box key={`${change.kind}-${change.stepId}`} px={4} py={3}>{label}</Box>
           ) : (

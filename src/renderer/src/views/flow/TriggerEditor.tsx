@@ -37,11 +37,8 @@ interface TriggerConfigFormProps {
   allowManual?: boolean;
   showBotCompoundHint?: boolean;
   soleTrigger?: boolean;
-  /** The flow reads the owner's own data (decides how a bot command without a mode reads). */
   ownerData?: boolean;
-  /** The app cannot find the flow's watched folder right now. */
   folderMissing?: boolean;
-  /** The flow's settings, so a chat picker shows a `{{var.x}}` by its name. */
   variables?: readonly FlowVariable[];
 }
 
@@ -53,8 +50,6 @@ const TriggerConfigForm: React.FC<TriggerConfigFormProps> = ({
     const next = { ...value, ...p };
     onChange(next.type === 'cron' ? normalizeCronTrigger(next) : next);
   }, [value, onChange]);
-  // A system trigger picked here starts on signing in, the one people mean by "when I log in". An
-  // event already saved stays; a file saved without one still reads as startup.
   const selectType = useCallback((type: TriggerType) => {
     if (type === 'system' && !value.systemEvent) patch({ type, systemEvent: NEW_SYSTEM_EVENT });
     else if (type === 'message' && !value.messagePlatform) patch({ type, messagePlatform: DEFAULT_MESSAGE_PLATFORM });
@@ -74,8 +69,6 @@ const TriggerConfigForm: React.FC<TriggerConfigFormProps> = ({
     if (allowManual) opts.unshift({ value: 'manual', label: t('flow.trigger.manual') });
     return opts;
   }, [t, allowManual]);
-  // Eight segments outgrow a narrow editor (a 480px window, English, or a larger system text size)
-  // and every label would end in "…": there the same choice is a select.
   const [typeRef, typeNarrow] = useWidthBelow(segmentsMinWidth(triggerOptions.map((option) => option.label)));
 
   return (
@@ -171,7 +164,6 @@ export const TriggerEditor: React.FC<TriggerEditorProps> = ({ flow, t }) => {
   );
   const extraTriggers = flow.extraTriggers ?? [];
   const hasNonBotTrigger = [flow.trigger, ...extraTriggers].some((tr) => tr.type !== 'bot');
-  // Edits land in the store before they are saved, so this tracks the field live.
   const issues = useFlowIssues('draft').get(flow.id) ?? [];
   const ownerData = readsOwnerData(flow.steps);
   const folderMissing = issues.some((issue) => issue.kind === 'watchFolderMissing');

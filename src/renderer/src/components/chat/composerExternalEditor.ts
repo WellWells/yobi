@@ -4,32 +4,20 @@ import type { ComposerEditorEventPayload } from '../../../../shared/types';
 import { composerEditorApi } from '../../api/electronApi';
 import { matchesShortcut } from '../../store/shortcutStore';
 
-/** Ctrl+G in the message box, as in Claude Code: the draft opens in the user's own editor. */
 export function wantsExternalEditor(event: KeyboardEventLike): boolean {
   return matchesShortcut(event, 'chat.externalEditor');
 }
 
-/**
- * Puts the editor's text in the field through the browser's editing pipeline, so Ctrl+Z brings
- * back what was there before. Returns false when the browser refused, so the caller sets the
- * state itself. `execCommand` is marked deprecated, but no other API edits a field through its
- * undo stack.
- */
 export function replaceAllText(field: HTMLTextAreaElement, text: string): boolean {
   if (field.value === text) return true;
   if (typeof document.execCommand !== 'function') return false;
-  // The editing commands act on the focused field; Yobi is usually in the background here, and
-  // focusing an element does not raise the window.
   if (document.activeElement !== field) field.focus({ preventScroll: true });
-  // A hidden field (another view is showing) cannot take focus, and the command would then type
-  // into whatever has it.
   if (document.activeElement !== field) return false;
   field.select();
   return text ? document.execCommand('insertText', false, text) : document.execCommand('delete');
 }
 
 export interface ExternalEditorHandlers {
-  /** Text the editor saved; `closed` is true once the editor is done with it. */
   onText: (text: string | null, closed: boolean) => void;
   onFailed: () => void;
 }
@@ -37,11 +25,9 @@ export interface ExternalEditorHandlers {
 export interface ExternalEditor {
   editing: boolean;
   open: (text: string) => Promise<void>;
-  /** `apply` takes in what was saved since the last event — "done"; a send passes false. */
   finish: (apply: boolean) => Promise<void>;
 }
 
-/** Routes one session's events; anything for an earlier session is ignored. */
 export function routeEditorEvent(
   event: ComposerEditorEventPayload,
   currentId: string | null,
@@ -72,7 +58,6 @@ export function useExternalEditor(handlers: ExternalEditorHandlers): ExternalEdi
     if (routeEditorEvent(event, idRef.current, handlersRef.current) === 'ended') settle(null);
   }), [settle]);
 
-  // A session the composer no longer shows would keep its temp file until the app quits.
   useEffect(() => () => {
     if (idRef.current) void composerEditorApi.finish(idRef.current);
   }, []);

@@ -58,10 +58,6 @@ function migrateProviderCommandsIfNeeded(dir: string): void {
 const configDir = getConfigDir();
 migrateProviderCommandsIfNeeded(configDir);
 
-// electron-store writes its defaults into config.json as it opens it, which would hide that a
-// config from before the region hotkey lacks the field; normalizeConfig fills it in instead,
-// after checking the combo against the user's other hotkeys. The chat model is left out for the
-// same reason: a config.json without one is a new install, whose default depends on the system language.
 const { regionHotkey: _regionDefault, targetUrl: _targetDefault, ...storeDefaults } = defaultStored;
 const store = openStoreWithRecovery<StoredConfig>('config', configDir, storeDefaults as StoredConfig);
 
@@ -101,40 +97,30 @@ function buildConfigFromStore(): Config {
   });
 }
 
-// Read before anything saves: whether config.json lacked the region hotkey when the app started.
 let regionHotkeyFilled = typeof (store.store as Partial<StoredConfig>).regionHotkey !== 'string';
-// Read before anything saves: whether config.json had no chat model when the app started.
 let chatTargetFilled = typeof (store.store as Partial<StoredConfig>).targetUrl !== 'string';
 
 const config: Config = buildConfigFromStore();
 
-/**
- * Whether the region hotkey is a default filled in for a config from before it (config.json at
- * launch, or a restored backup) that has not yet been checked against the user's flows.
- */
 function regionHotkeyFilledIn(): boolean {
   return regionHotkeyFilled;
 }
 
-/** The checked region hotkey is saved, so the check is made once. */
 function settleRegionHotkey(regionHotkey: string): void {
   regionHotkeyFilled = false;
   saveConfig({ regionHotkey });
 }
 
-/** Whether the chat model is the built-in default of a new install (or a factory reset), not yet decided. */
 function chatTargetFilledIn(): boolean {
   return chatTargetFilled;
 }
 
-/** The decided chat model is saved, so the decision is made once. */
 function settleChatTarget(targetUrl: string): void {
   chatTargetFilled = false;
   config.targetUrl = targetUrl;
   saveConfig({ targetUrl });
 }
 
-/** A factory reset is a new install again: the next start decides the chat model afresh. */
 function unsettleChatTarget(): void {
   chatTargetFilled = true;
 }
@@ -146,12 +132,10 @@ function markTelegramTokenResolved(): void {
   telegramTokenUnavailable = false;
 }
 
-/** The API hash's twin of `markTelegramTokenResolved`: the user typed a new one or cleared it. */
 function markTelegramApiHashResolved(): void {
   telegramApiHashUnavailable = false;
 }
 
-/** Decrypts one stored secret and files a failure the UI can show instead of silently returning ''. */
 function readSecretChecked(stored: string, at: SecretFailure): { value: string; failed: boolean } {
   const suffix = at.label ? ` (${at.label})` : '';
   const result = decryptTokenChecked(stored, `${at.scope}.${at.field}${suffix}`);
@@ -164,11 +148,6 @@ function readSecret(stored: string, at: SecretFailure): string {
   return readSecretChecked(stored, at).value;
 }
 
-/*
- * Socket platforms (Discord, Slack) keep each secret field `x` (`SOCKET_BOT_SECRET_FIELDS`) as
- * `xEncrypted` in the store, so reading, saving, re-encrypting, wiping and restoring them is one
- * loop over the platforms and their fields rather than a branch per platform.
- */
 type SecretRecord = Record<string, string>;
 
 function socketSecrets(platform: SocketBotPlatform): readonly string[] {
@@ -193,7 +172,6 @@ function initSocketSecrets(stored: StoredConfig): void {
   }
 }
 
-/** One platform's section as stored: its secrets encrypted (or kept, see `writeSecret`), the rest as is. */
 function storedSocketConfig<P extends SocketBotPlatform>(platform: P, merged: Config[P], previous: StoredConfig | undefined): StoredConfig[P] {
   const plain = { ...(merged as unknown as Record<string, unknown>) };
   if (!hasSocketBotSecrets(platform)) return plain as unknown as StoredConfig[P];
@@ -251,12 +229,6 @@ async function initSensitiveConfig(): Promise<void> {
   }
 }
 
-/**
- * Throws away one unreadable ciphertext, leaving the field empty. This is the escape hatch for
- * a user who does not want to re-enter a secret they can no longer use; it writes the store
- * directly because `saveConfig` deliberately preserves ciphertext an empty plaintext would
- * otherwise wipe. Only the caller may decide it is safe — see `clearBrokenSecret` in ipc.
- */
 function clearStoredSecret(scope: SecretScope, id: string, field: string): void {
   const current = store.store;
 
@@ -307,11 +279,6 @@ function clearStoredSecret(scope: SecretScope, id: string, field: string): void 
   clearSecretFailures(scope, id, field);
 }
 
-/**
- * Every stored secret is re-encrypted under the current OS key. Triggered by the canary's
- * `shouldReEncrypt`, so it runs only when Electron says the old key provider is on its way
- * out — never on an ordinary boot, which would churn config.json for nothing.
- */
 async function reEncryptSensitiveConfig(): Promise<void> {
   const plaintexts = [
     config.telegram.botToken,
@@ -323,7 +290,6 @@ async function reEncryptSensitiveConfig(): Promise<void> {
     ...SOCKET_BOT_PLATFORMS.flatMap((platform) => socketSecrets(platform).map((field) => liveSocketSection(config, platform)[field] ?? '')),
   ];
   await Promise.all([...new Set(plaintexts.filter(Boolean))].map((plaintext) => encryptSecret(plaintext, { fresh: true })));
-  // Only the secret fields are rewritten, each with the ciphertext just made for its plaintext.
   const fresh = (plaintext: string | undefined, stored: string): string => (plaintext ? sealedToken(plaintext) ?? stored : stored);
   const current = store.store;
   store.store = {
@@ -346,7 +312,6 @@ async function reEncryptSensitiveConfig(): Promise<void> {
       ...entry,
       apiKeyEncrypted: fresh(config.byokInstances.find((instance) => instance.id === entry.id)?.apiKey, entry.apiKeyEncrypted),
     })),
-    // A platform the file has no section for has no secret to re-encrypt either.
     ...Object.fromEntries(SOCKET_BOT_PLATFORMS.filter((platform) => current[platform] !== undefined).map((platform) => {
       const section = { ...storedSocketSection(current, platform) };
       for (const field of socketSecrets(platform)) {
@@ -360,11 +325,6 @@ async function reEncryptSensitiveConfig(): Promise<void> {
 
 const sealingForSave = new Set<string>();
 
-/**
- * The ciphertext a save stores for `plaintext`. One not encrypted yet keeps `keep` (what the
- * field holds now) while it is encrypted, and the config is saved again once it is; the live
- * config holds the plaintext meanwhile, so only a crash in those few milliseconds loses it.
- */
 function sealOrKeep(plaintext: string, keep: string): string {
   const stored = sealedToken(plaintext);
   if (stored !== null) return stored;
@@ -378,10 +338,6 @@ function sealOrKeep(plaintext: string, keep: string): string {
   return keep;
 }
 
-/**
- * Keeps the previous ciphertext when there is no fresh plaintext — an unreadable secret must
- * survive a save of unrelated settings, or a keychain hiccup would turn into real data loss.
- */
 function writeSecret(plaintext: string, previousEncrypted: string, at: SecretFailure): string {
   if (!plaintext) return previousEncrypted;
   clearSecretFailures(at.scope, at.id, at.field);
@@ -404,7 +360,6 @@ function saveConfig(cfg: Partial<Config>): void {
     slack: config.slack,
     lineSelf: config.lineSelf,
     byokInstances: config.byokInstances,
-    // The default id is checked against the accounts being saved, not the ones being replaced.
     mailAccounts: mergedMail,
   });
   const {
@@ -449,8 +404,6 @@ function saveConfig(cfg: Partial<Config>): void {
     ),
   };
 
-  // A blank password keeps the account's saved one, but only while it is still the same sign-in;
-  // a removed account takes its ciphertext with it.
   const previousStoredMail = store.store.mailAccounts ?? [];
   const storedMail: StoredMailAccount[] = mergedMail.map(({ password, ...accountRest }) => ({
     ...accountRest,
@@ -474,8 +427,6 @@ function saveConfig(cfg: Partial<Config>): void {
     ),
   }));
 
-  // A deleted BYOK instance must take its alert with it, or the user is left staring at a
-  // warning about a key that no longer has a field to be re-entered into.
   for (const failure of getSecretHealth().failures) {
     if (failure.scope === 'byok' && !mergedByok.some((instance) => instance.id === failure.id)) clearSecretFailures('byok', failure.id);
     if (failure.scope === 'smtp' && !mergedMail.some((account) => account.id === failure.id)) clearSecretFailures('smtp', failure.id);
@@ -532,11 +483,9 @@ function wipeSensitiveConfig(): void {
   config.line.channelSecret = '';
   for (const account of config.mailAccounts) account.password = '';
   for (const instance of config.byokInstances) instance.apiKey = '';
-  // The ciphertext is gone, so there is nothing left to fail to decrypt.
   clearAllSecretFailures();
 }
 
-// `theme` stays at the shipped 'auto' so a factory reset keeps following the system theme.
 function getDefaultConfig(): Config {
   const { telegram: { botTokenEncrypted: _enc, apiHashEncrypted: _hashEnc, ...telegramRest }, ...rest } = defaultStored;
   return normalizeConfig({ ...rest, telegram: { ...telegramRest, botToken: '', apiHash: '' } });
@@ -555,7 +504,6 @@ async function importConfigFromJson(raw: unknown): Promise<Config | null> {
     'responseTimeout',
   ].some((key) => key in rawConfig);
   if (!hasKnownField) return null;
-  // Another machine's ciphertext fails here and reads as empty below, keeping the current secret.
   await openSecrets(rawConfig);
 
   const patched: Record<string, unknown> = { ...rawConfig };
@@ -583,7 +531,6 @@ async function importConfigFromJson(raw: unknown): Promise<Config | null> {
       return { ...entry, password: decryptToken(typeof entry.passwordEncrypted === 'string' ? entry.passwordEncrypted : '') };
     });
   } else if (rawSmtp && legacyAddress) {
-    // A backup from before multiple mailboxes: its one account becomes the default, as on upgrade.
     patched.mailAccounts = [{
       id: LEGACY_MAIL_ACCOUNT_ID,
       address: legacyAddress,
@@ -635,9 +582,6 @@ async function importConfigFromJson(raw: unknown): Promise<Config | null> {
     });
   }
 
-  // An old backup must not re-run an upgrade migration: the grants in force now are kept (from
-  // before the downloader grant, only that one), pruned to the restored pairing (the same rule as
-  // mcpServers below).
   const telegramGrants = carryCurrentGrantsIntoLegacyBackup(patched.telegram, config.telegram.permissions);
   const lineGrants = carryCurrentGrantsIntoLegacyBackup(patched.line, config.line.permissions);
   patched.telegram = telegramGrants.value;
@@ -653,9 +597,6 @@ async function importConfigFromJson(raw: unknown): Promise<Config | null> {
       normalized.telegram.pairing.pairedUsers.map((user) => user.userId),
     );
   }
-  // No mail in the backup means it predates the feature, not "delete every mailbox". A password the
-  // backup cannot give back (another machine's key) keeps the current one only for the same sign-in
-  // (address and servers): two installs both call their upgraded account `main`.
   if (!backupHasMail) {
     normalized.mailAccounts = config.mailAccounts;
     normalized.mailDefaultId = config.mailDefaultId;
@@ -665,8 +606,6 @@ async function importConfigFromJson(raw: unknown): Promise<Config | null> {
     account.password = config.mailAccounts.find((existing) => sameMailSignIn(existing, account))?.password ?? '';
   }
   if (!normalized.telegram.botToken) normalized.telegram.botToken = config.telegram.botToken;
-  // The API id and hash are one pair: a hash the backup cannot give back (another machine's key,
-  // or a backup from before big uploads) keeps the current pair rather than mixing the two.
   if (!normalized.telegram.apiHash) {
     normalized.telegram.apiHash = config.telegram.apiHash;
     normalized.telegram.apiId = config.telegram.apiId;
@@ -675,8 +614,6 @@ async function importConfigFromJson(raw: unknown): Promise<Config | null> {
   }
   if (!normalized.line.channelAccessToken) normalized.line.channelAccessToken = config.line.channelAccessToken;
   if (!normalized.line.channelSecret) normalized.line.channelSecret = config.line.channelSecret;
-  // A platform the backup predates keeps everything it has now; one it holds keeps only the
-  // secrets the backup cannot give back (another machine's key).
   for (const platform of SOCKET_BOT_PLATFORMS) {
     if (!(platform in rawConfig)) {
       Object.assign(normalized, { [platform]: config[platform] });
@@ -698,21 +635,15 @@ async function importConfigFromJson(raw: unknown): Promise<Config | null> {
   if (!Array.isArray(rawConfig.byokGroups)) {
     normalized.byokGroups = config.byokGroups;
   }
-  // Absent means the backup predates the feature, not "delete what is connected". An empty
-  // ARRAY is still honoured, so a backup can deliberately clear the list.
   if (!Array.isArray(rawConfig.mcpServers)) {
     normalized.mcpServers = config.mcpServers;
   }
-  // Same for the knowledge bases. Their indexes are not in the backup: each rebuilds from its folder.
   if (!Array.isArray(rawConfig.knowledgeBases)) {
     normalized.knowledgeBases = config.knowledgeBases;
   }
-  // Same for how long Downloads/Yobi keeps files: the default would let the next sweep delete
-  // downloads the person chose to keep.
   if (!('downloadsKeep' in rawConfig)) {
     normalized.downloadsKeep = config.downloadsKeep;
   }
-  // Same for the bot user's download cap: the default could be larger than the one chosen.
   if (!('botDownloadCap' in rawConfig)) {
     normalized.botDownloadCap = config.botDownloadCap;
   }
@@ -722,11 +653,10 @@ async function importConfigFromJson(raw: unknown): Promise<Config | null> {
   if (!('linkAnalysis' in rawConfig)) {
     normalized.linkAnalysis = { ...config.linkAnalysis };
   }
-  // Never from the backup, present or not: its paths are another computer's (or another install's),
-  // and a file someone hands over must not decide what runs without asking.
+  if (!('lineAccounts' in rawConfig)) {
+    normalized.lineAccounts = { ...config.lineAccounts, bot: { ...config.lineAccounts.bot } };
+  }
   normalized.agentTrustedCommands = config.agentTrustedCommands;
-  // Never from the backup either: the sign-in lives in a browser profile folder on this computer,
-  // which a backup does not carry, and the browser path is this computer's.
   normalized.netflixBrowser = config.netflixBrowser;
   const importedByokId = byokIdFromUrl(normalized.targetUrl);
   const importedGroupId = byokGroupIdFromUrl(normalized.targetUrl);

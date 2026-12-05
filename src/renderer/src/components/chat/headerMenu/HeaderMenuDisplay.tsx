@@ -14,22 +14,17 @@ type Translate = (key: string) => string;
 
 export interface HeaderMenuDisplayProps {
   t: Translate;
-  /** The layout switch only means something with content to lay out. */
   showLayout: boolean;
-  /** Something is typed in the search box: Font ▸ is drawn as flat rows. */
   searching: boolean;
-  /** Whether a row (by its search id) is drawn. */
   show: (id: string) => boolean;
   onClose: () => void;
 }
 
-/** Drops a hover preview when the font submenu closes some other way than the pointer leaving it. */
 const ClearPreviewOnClose: React.FC = () => {
   useEffect(() => () => previewReadingFont(null), []);
   return null;
 };
 
-/** The ⋮ menu's display settings, below the divider. They are global, and the last line says so. */
 export const HeaderMenuDisplay: React.FC<HeaderMenuDisplayProps> = ({ t, showLayout, searching, show, onClose }) => {
   const { markdownZoom, layoutMode, setLayoutMode, zoomIn, zoomOut, zoomReset } = useAppStore(
     useShallow((s) => ({
@@ -44,7 +39,6 @@ export const HeaderMenuDisplay: React.FC<HeaderMenuDisplayProps> = ({ t, showLay
   const prefs = useReadingStore((s) => s.prefs);
   const setReadingPrefs = useReadingStore((s) => s.setReadingPrefs);
 
-  // A hover preview never outlives the menu.
   useEffect(() => () => previewReadingFont(null), []);
 
   const fonts = searching ? READING_FONTS.filter((font) => show(`font.${font}`)) : READING_FONTS;
@@ -59,7 +53,6 @@ export const HeaderMenuDisplay: React.FC<HeaderMenuDisplayProps> = ({ t, showLay
           value={font}
           onMouseEnter={() => previewReadingFont(font)}
           onFocus={() => previewReadingFont(font)}
-          // Flat rows have no submenu whose mouse-leave ends the preview, so each row ends its own.
           {...(searching ? { onMouseLeave: () => previewReadingFont(null), onBlur: () => previewReadingFont(null) } : {})}
         >
           {searching ? searchRowLabel([t('reading.font')], t(`reading.font.${font}`)) : t(`reading.font.${font}`)}
@@ -155,7 +148,7 @@ export const HeaderMenuDisplay: React.FC<HeaderMenuDisplayProps> = ({ t, showLay
         </Box>
       )}
 
-      {/* Its own line at the end of the section it describes, not glued to the conversation's numbers. */}
+      {}
       <Text px={12} pt={2} pb={6} maw={280} fz="var(--font-size-sm)" c="var(--text-muted)">
         {t('header.menu.global')}
       </Text>

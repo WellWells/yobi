@@ -1,8 +1,3 @@
-/*
- * The built-in flows Yobi runs itself for a pasted link, and the routing to them. The link sites,
- * their ids and the routing live in `linkSites/`; the flows themselves in `builtin/`. This file
- * keeps every name its importers use.
- */
 export {
   X_ANALYZE_CHAT_FLOW_ID,
   X_ANALYZE_FLOW_ID,
@@ -20,7 +15,7 @@ export {
   isBuiltinFlowId,
   isDesktopBuiltinFlowId,
   linkCommandFor,
-  overheardLinkCommands,
+  overheardLinkCommand,
   postAudioInput,
   siteActionId,
   turnButtonCommands,

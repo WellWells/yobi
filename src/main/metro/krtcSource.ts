@@ -1,15 +1,3 @@
-/**
- * Kaohsiung MRT (krtc: Red + Orange, one fare system) and the Circular Light Rail (klrt), read
- * from KRTC's own pages (see `krtcParse.ts` for what each page holds). One quote is three pages
- * at most: the origin's fare map row (kept a day, it prices every trip from that station), its
- * first/last-train page and its station timetable for the day type (both kept a day). There is
- * no live countdown here: the arrival board is an ASP.NET postback with view state (easygo), and
- * the timetable already answers "next train" for any time.
- *
- * KRTC's 一卡通 普卡 pays the 單程票 price ("車資費率：單程票價"), so one number is both; 社福單程票
- * is half of it, rounded down ("單程票半價", "不足 1 元之數值採用無條件捨去"). The light rail lists
- * one price too ("依高雄輕軌公告票價") and no other ticket kinds.
- */
 import { browserHeaders, railJson, railText } from '../rail/railHttp';
 import type { FetchFn } from '../rail/railHttp';
 import { DAY_MINUTES, addDays } from '../rail/railTime';
@@ -28,14 +16,12 @@ export const KRTC_NOTICE_PAGE = `${WWW}/Information/notice`;
 
 const DAY_MS = 86_400_000;
 const STATUS_TTL_MS = 60_000;
-/** Asked before this, the previous service day's last trains may still be running. */
 const SMALL_HOURS = 180;
 const MAX_DEPARTURES = 5;
 
 type MrtLine = 'R' | 'O';
 
 const LINE_NAME: Readonly<Record<MrtLine, string>> = { R: '紅線', O: '橘線' };
-/** Each line's ends as the timetables sign them: 上行 runs up the code order. */
 const TOWARD: Readonly<Record<MrtLine, { up: string; down: string }>> = {
   R: { up: '岡山車站', down: '小港' },
   O: { up: '大寮', down: '哈瑪星' },
@@ -46,7 +32,6 @@ export function krtcFareApi(ref: string): string {
   return `${FARE_MAP}stationtime.ashx?stationId=${encodeURIComponent(ref)}`;
 }
 
-/** The fare map a rider opens, centred on the origin. */
 export function krtcFareMapPage(ref: string): string {
   return `${FARE_MAP}ticket.aspx?issearchtime=1&station=${encodeURIComponent(ref)}`;
 }
@@ -90,10 +75,6 @@ function value<T>(result: PromiseSettledResult<T>): T | undefined {
   return result.status === 'fulfilled' ? result.value : undefined;
 }
 
-/**
- * The next trains at or after the asked time, earliest first, as times of the asked date. Asked in
- * the small hours, the previous service day's tail ("24:11") comes first, as 00:11.
- */
 export async function nextTrains(
   tableFor: (date: string) => Promise<KrtcTimetable | undefined>,
   keep: (train: KrtcTimetableTrain) => boolean,
@@ -109,15 +90,12 @@ export async function nextTrains(
   return times.slice(0, MAX_DEPARTURES);
 }
 
-/** KRTC's own words on its timetable pages: 除夕, 跨年 and the like do not follow the timetable. */
 const SPECIAL_HOLIDAYS = 'KRTC adjusts headways on special holidays (除夕, 跨年…) and the timetable does not apply then.';
 
-/** Whether the official calendar covers the date and the day after (假日前一日 looks a day ahead). */
 function holidaysKnown(date: string): boolean {
   return calendarKnown(date) && calendarKnown(addDays(date, 1));
 }
 
-/** What the quote says about the day type: nothing on an ordinary day the calendar covers. */
 export function krtcDayNote(date: string, day: KrtcDayType): string | undefined {
   if (!holidaysKnown(date)) {
     return `Read as KRTC's ${day} timetable from the weekday: the official holiday calendar for ${date.slice(0, 4)} is not bundled, so national holidays could not be checked (a workday before a day off runs 假日前一日, holidays run holiday timetables); around holidays check the official page.`;
@@ -153,7 +131,6 @@ function ride(line: MrtLine, fromCode: string, toCode: string): MrtRide {
   return { line, code: fromCode, up: order.indexOf(toCode) > order.indexOf(fromCode) };
 }
 
-/** The first ride from `from` and, across the two lines, the second from 美麗島. */
 export function krtcPlan(from: MetroStation, to: MetroStation): { first: MrtRide; second?: MrtRide } {
   const shared = (['R', 'O'] as const).find((line) => codeOn(from, line) && codeOn(to, line));
   if (shared) return { first: ride(shared, codeOn(from, shared) ?? '', codeOn(to, shared) ?? '') };
@@ -166,7 +143,6 @@ function towardOf(r: MrtRide): string {
   return r.up ? TOWARD[r.line].up : TOWARD[r.line].down;
 }
 
-/** The last train from this station that still makes the change, for the day type. */
 export function connectionLast(page: KrtcFirstLastPage, second: MrtRide, day: string): number | undefined {
   const lineWord = `轉${LINE_NAME[second.line]}`;
   const toward = towardOf(second);
@@ -236,7 +212,6 @@ async function quoteKrtc(from: MetroStation, to: MetroStation, when: QuoteWhen, 
   };
 }
 
-/** Which way round the ring is shorter (順行 on a tie), and whether the ride passes C1, where trains start and end. */
 export function klrtPlan(fromCode: string, toCode: string): { direction: '順行' | '逆行'; stops: number; passesC1: boolean } {
   const n = KLRT_RING.length;
   const i = KLRT_RING.indexOf(fromCode);
@@ -258,7 +233,6 @@ async function quoteKlrt(from: MetroStation, to: MetroStation, when: QuoteWhen, 
     memo(`klrt-flt-${code}`, DAY_MS, async () => parseKrtcFirstLast(await page(fetchFn, klrtFirstLastPage(code), signal))),
   ]);
   const flt = value(fltResult);
-  // A ride through C1 needs a train that goes on round; after the last such train they end at C1.
   const roundLast = plan.passesC1 ? flt?.connections.find((c) => c.label === plan.direction)?.days[day] : undefined;
   const tableFor = async (date: string) => {
     const suffix = KLRT_TIMETABLE_SUFFIX[klrtDayType(date)];

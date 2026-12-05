@@ -12,9 +12,6 @@ export function collectPastedFiles(data: DataTransfer | null): File[] {
   const types = Array.from(data.types ?? []);
   if (types.includes('text/plain')) return [];
 
-  // `files` is the file items themselves, but a clipboard picture is a new File (stamped "now") on
-  // every getAsFile(), so merging the two lists attached one screenshot twice. Items only fill in
-  // when `files` came back empty.
   const files = Array.from(data.files ?? []);
   if (files.length > 0) return files;
   return Array.from(data.items ?? [])

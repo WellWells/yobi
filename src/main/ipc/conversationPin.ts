@@ -10,18 +10,15 @@ import { listOutputFiles } from '../files';
 import { sendToRenderer } from '../helpers';
 import { isAllowedFilePath } from './context';
 
-/** Far above any selection the sidebar can make; it only stops a runaway payload. */
 const PIN_MAX_PATHS = 10_000;
 
 export interface ConversationPinIo {
   isAllowed: (filePath: string) => Promise<boolean>;
-  /** One read-modify-write, queued behind every other write to the same file. */
   update: (filePath: string, change: (raw: string) => string | null) => Promise<boolean>;
   list: () => Promise<OutputFile[]>;
   broadcast: (files: OutputFile[]) => void;
 }
 
-/** The renderer's request, or null when any field is off. */
 export function parsePinRequest(value: unknown): ConversationPinRequest | null {
   if (!value || typeof value !== 'object') return null;
   const { paths, pinned } = value as Record<string, unknown>;
@@ -30,11 +27,6 @@ export function parsePinRequest(value: unknown): ConversationPinRequest | null {
   return { paths: [...new Set(paths)], pinned };
 }
 
-/**
- * Pins or unpins conversations in outputs. Paths outside outputs, files that are not Markdown and
- * files that are gone are skipped; a file already in the asked state is not rewritten. Answers with
- * the number of files changed, and broadcasts the list when there is one.
- */
 export async function setConversationsPinned(request: unknown, io: ConversationPinIo): Promise<number> {
   const parsed = parsePinRequest(request);
   if (!parsed) return 0;
@@ -44,7 +36,6 @@ export async function setConversationsPinned(request: unknown, io: ConversationP
     try {
       if (await io.update(filePath, (raw) => setConversationPinned(raw, parsed.pinned))) changed += 1;
     } catch {
-      // Gone or unreadable: nothing to pin.
     }
   }
   if (changed > 0) io.broadcast(await io.list());

@@ -1,31 +1,15 @@
-/**
- * Filling `{{variables}}` into the code of a js or browser_js step without letting a value become
- * code. A small lexer tracks where each `{{…}}` sits:
- * - inside a '…', "…" or `…` literal (template text, not `${…}`), or a regex literal: the value is
- *   written as escapes that read back as exactly the value (a regex matches it literally). Only
- *   [A-Za-z0-9_] stay as they are, so if the lexer were ever wrong about the spot, the escapes can
- *   at most spell one identifier and anything else is a SyntaxError.
- * - anywhere else (code, `${…}`, comments): a literal. A JSON number, boolean or null is that
- *   value and a JSON array or object becomes `JSON.parse("…")`, which is what splicing them used
- *   to give; any other text is a string literal. Every quote kind, `$`, `/` and line terminator in
- *   it is escaped, so it cannot end a comment, a regex or a string around it either.
- */
-
 const TOKEN = /\{\{([^}]+)\}\}/y;
 const WORD = /[A-Za-z0-9_$]+/y;
 const JSON_SCALAR = /^(?:-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)$/;
-/** After these words a `/` starts a regex; after any other word or number it divides. */
 const BEFORE_REGEX_WORDS = new Set([
   'return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void', 'throw', 'case', 'do', 'else', 'yield', 'await',
 ]);
-/** LF, CR and the line and paragraph separators, by code point (never raw in this file). */
 const LINE_ENDS = new Set([0x0a, 0x0d, 0x2028, 0x2029]);
 
 function isLineEnd(ch: string): boolean {
   return LINE_ENDS.has(ch.charCodeAt(0));
 }
 
-/** The value as string-literal content that every quote kind, a regex and a comment read the same. */
 function escapedText(value: string): string {
   return value.replace(/[^A-Za-z0-9_]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`);
 }
@@ -38,7 +22,6 @@ function codeLiteral(value: string): string {
       JSON.parse(text);
       return `JSON.parse("${escapedText(text)}")`;
     } catch {
-      // Not JSON: an ordinary string below.
     }
   }
   return `"${escapedText(value)}"`;
@@ -55,12 +38,10 @@ type Mode = 'code' | 'string' | 'template' | 'regex' | 'lineComment' | 'blockCom
 export function interpolateCode(code: string, context: Map<string, string>): string {
   if (!code.includes('{{')) return code;
   let out = '';
-  // The open template literals and the `${…}` inside them; a number is a code frame's open braces.
   const frames: Array<'template' | number> = [0];
   let mode: Mode = 'code';
   let quote = '';
   let inClass = false;
-  // The last thing in code: '' at the start, 'value', 'operator', or the word itself.
   let prev = '';
   let i = 0;
   const tokenAt = (at: number): RegExpExecArray | null => {

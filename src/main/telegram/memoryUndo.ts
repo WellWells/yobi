@@ -1,13 +1,3 @@
-/**
- * One-tap "undo" under a Telegram answer that changed the personal memory. The model may save a
- * fact on its own; on the phone the user needs a way to take it back without opening Yobi.
- *
- * `callback_data` carries only a random token: the note it undoes is kept here, bound to the chat
- * and the person it was shown to, for a day and only in memory (gone when the bot stops). A press
- * is checked again against the memory file and the pairing as they are at that moment — the same
- * rule a bot answer writes under — and the undo is applied inside the store's lock, only while it
- * would still do what it says (`canUndoMemoryNote`).
- */
 import { randomBytes } from 'node:crypto';
 import { canUndoMemoryNote } from '../../shared/userMemory';
 import type { MemoryNote } from '../../shared/userMemory';
@@ -22,12 +12,10 @@ import type { TelegramContext } from './commandHandlers';
 
 export const MEMORY_UNDO_CB_PREFIX = 'mu';
 
-/** The data of a button that stays once its note was undone; pressing it only says so. */
 const UNDONE_PAYLOAD = '-';
 
 const MEMORY_UNDO_TTL_MS = 24 * 60 * 60_000;
 
-/** The note's own line is in the message above; the button only needs enough to tell it apart. */
 const LABEL_MAX = 24;
 
 const UNDOABLE_OPS: ReadonlySet<MemoryNote['op']> = new Set(['add', 'update', 'forget']);
@@ -41,7 +29,6 @@ interface UndoItem {
   state: 'live' | 'undone' | 'gone';
 }
 
-/** The buttons of one answer, so a press can redraw its siblings as they stand. */
 interface UndoGroup {
   chatId: number;
   userId: number;
@@ -51,7 +38,6 @@ interface UndoGroup {
 
 const live = new Map<string, UndoGroup>();
 
-/** The notes a button could take back: a change that landed, with an id (never review or full). */
 export function undoableMemoryNotes(notes: readonly MemoryNote[]): MemoryNote[] {
   return notes.filter((note) => UNDOABLE_OPS.has(note.op) && Boolean(note.id)
     && (note.op !== 'update' || (typeof note.prev === 'string' && note.prev !== '')));
@@ -79,10 +65,6 @@ function keyboardOf(group: UndoGroup, strings: Record<string, string>): MemoryUn
   return { inline_keyboard: rows };
 }
 
-/**
- * The undo buttons for an answer's notes, minted for this person in this chat; undefined when no
- * note can be undone, or the chat is not the person's own private chat (memory never changes there).
- */
 export function memoryUndoKeyboard(
   owner: { chatId: number; userId: number },
   notes: readonly MemoryNote[] | undefined,
@@ -108,7 +90,6 @@ export function clearMemoryUndoButtons(): void {
 
 type UndoOutcome = 'done' | 'stale' | 'denied';
 
-/** Re-checks who is pressing against the memory file and pairing as they are now, then undoes. */
 async function applyUndo(note: MemoryNote, chatId: number, userId: number): Promise<UndoOutcome> {
   let outcome: UndoOutcome = 'stale';
   await updateUserMemory((state) => {
@@ -166,7 +147,6 @@ export async function handleMemoryUndoButton(ctx: TelegramContext, payload: stri
     await redraw(ctx, { inline_keyboard: [] });
     return;
   }
-  // Taken before anything is awaited, so a second press cannot undo twice.
   live.delete(item.token);
   item.state = 'gone';
   let outcome: UndoOutcome;

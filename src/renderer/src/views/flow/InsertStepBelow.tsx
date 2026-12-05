@@ -9,15 +9,10 @@ import { runSkillAddHook } from './skillAddHooks';
 
 interface InsertStepBelowProps {
   flowId: string;
-  /** Where the new step goes: right under this card (inside a loop or condition for its start). */
   at: number;
   t: (key: string) => string;
 }
 
-/**
- * A card's "insert a step below": the add-step menu, mounted on the first click (a long flow
- * would otherwise mount one menu per card), the new step placed under the card and scrolled to.
- */
 export const InsertStepBelow: React.FC<InsertStepBelowProps> = ({ flowId, at, t }) => {
   const [armed, setArmed] = useState(false);
   const label = t('flow.step.insertBelow');

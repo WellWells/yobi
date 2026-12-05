@@ -1,14 +1,8 @@
-/**
- * What changed between a passage and its rewrite, word by word (and character by character for
- * scripts written without spaces), so a reader can see at a glance whether the meaning moved.
- */
-
 export interface DiffPart {
   kind: 'same' | 'removed' | 'added';
   text: string;
 }
 
-/** Larger inputs skip the diff: the table it needs grows with the product of the two lengths. */
 const MAX_CELLS = 400_000;
 
 const TOKEN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]|[\p{L}\p{N}_]+|\s+|[^\s\p{L}\p{N}_]/gu;
@@ -23,16 +17,10 @@ function push(parts: DiffPart[], kind: DiffPart['kind'], text: string): void {
   else parts.push({ kind, text });
 }
 
-/** Short enough that, kept between two changes, it reads as noise rather than as text that stayed. */
 function isSliver(text: string): boolean {
   return !/\n/.test(text) && diffTokens(text).length <= 2;
 }
 
-/**
- * Each change as one removal then one addition. A sliver kept between two changes is folded into
- * them: a character-by-character comparison otherwise keeps stray single characters, and marks
- * that alternate every character or two cannot be read.
- */
 export function mergeChanges(parts: DiffPart[]): DiffPart[] {
   const merged: DiffPart[] = [];
   let removed = '';
@@ -58,13 +46,11 @@ export function mergeChanges(parts: DiffPart[]): DiffPart[] {
   return merged;
 }
 
-/** The two texts as runs of kept, removed and added text; null when they are too long to compare. */
 export function diffText(before: string, after: string): DiffPart[] | null {
   const a = diffTokens(before);
   const b = diffTokens(after);
   if ((a.length + 1) * (b.length + 1) > MAX_CELLS) return null;
 
-  // Longest common subsequence lengths, from the end, so the walk below reads front to back.
   const width = b.length + 1;
   const lcs = new Uint32Array((a.length + 1) * width);
   for (let i = a.length - 1; i >= 0; i--) {

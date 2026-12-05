@@ -135,8 +135,6 @@ export const PromptShell: React.FC<Props> = ({ title, onHeight, onEscape, onEnte
         outline: 'none',
       }}
       onKeyDown={(event) => {
-        // Enter confirms and Escape cancels an input method's candidate (the file name field
-        // bubbles up here); neither may export or close the panel.
         if (event.defaultPrevented || isComposingKey(event.nativeEvent)) return;
         if (event.key === 'Escape') { event.preventDefault(); onEscape(); }
         if (event.key === 'Enter' && onEnter) {

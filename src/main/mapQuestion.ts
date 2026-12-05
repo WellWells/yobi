@@ -47,10 +47,6 @@ function tidyQuestion(text: string): string {
     .trim();
 }
 
-/**
- * Exactly one link `accepts` takes, and a question of at most `MAX_QUESTION_CHARS` around it
- * (before, after or both); null for anything else.
- */
 export function splitUrlQuestion(text: string, accepts: (url: string) => boolean): MapsQuestion | null {
   const spans = findUrls(text);
   if (spans.length !== 1) return null;
@@ -63,7 +59,6 @@ export function splitUrlQuestion(text: string, accepts: (url: string) => boolean
   return { url: span.url, question };
 }
 
-/** A link the place analysis takes: Google Maps, or an Apple Maps place it finds on Google Maps. */
 export function isPlaceLink(url: string): boolean {
   return isMapsUrl(url) || isAppleMapsUrl(url);
 }

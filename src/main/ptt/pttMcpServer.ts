@@ -1,11 +1,5 @@
-/**
- * In-process MCP server for PTT (www.ptt.cc): find a board, list or search one board's posts, read
- * a post with its pushes. Takes the PTT service and the article reader as parameters, so the tool
- * surface is tested offline with fakes; the real ones are wired in pttConnection.ts.
- */
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
-import { fitPushes, pushLineText, taipeiTime } from '../flow/skills/pushThread';
-import { tallyPushes } from '../flow/skills/pttPosts';
+import { fitPushes, pushLineText, pushTotals, taipeiTime } from '../flow/skills/pushThread';
 import type { XThread } from '../flow/skills/xPosts';
 import type { XRead } from '../flow/skills/xReader';
 import { createToolServer, type ToolServer } from '../mcp/inProcessServer';
@@ -17,34 +11,16 @@ export const PTT_SERVER_NAME = 'PTT';
 
 export interface PttMcpDeps {
   service: Pick<PttService, 'listPosts' | 'findBoards' | 'resolveBoard'>;
-  /** `readPttThread`: the article and every push; `value` null when the page held none. */
   readThread: (url: string, signal?: AbortSignal) => Promise<XRead<XThread>>;
 }
 
 const BOARDS_MAX = 10;
 const PAGES_MAX = 3;
-/**
- * Closes every non-empty listing. Asked what people say about a topic, an agent may answer from
- * the titles alone; the hint sits where the next step is decided.
- */
 const PUSHES_HINT = " Titles and scores only: what people said is in each post's pushes, read with ptt_read_post.";
 const PUSHES_MAX = 1_000;
 const ARTICLE_MAX_CHARS = 5_000;
-/**
- * The whole `ptt_read_post` result, as the JSON the agent reads. Sized against the /agent
- * observation caps (agentEngine.ts): a BYOK observation is cut at 16,000 characters
- * (BYOK_OBSERVATION_LIMIT) and a browser run's newest one at 24,000
- * (BROWSER_DELTA_OBSERVATION_LIMIT, shared between up to three batched calls). 12,000 arrives
- * whole on both, and two reads batched arrive whole on a browser run as long as the 24,000 is split
- * evenly between them. When a browser run rebuilds its whole turn prompt, earlier observations are
- * kept to 3,500 each (BROWSER_OBSERVATION_LIMIT): the heading, the tally and the start of the text
- * survive that, the pushes do not. It also stays under the 14,000 the built-in push analysis gives
- * one thread.
- */
 export const READ_POST_MAX_CHARS = 12_000;
-/** Tries at fitting the pushes once the JSON is measured: each shrinks their room by the overflow. */
 const FIT_TRIES = 6;
-/** PTT's times are Taiwan's; the year a push without one belongs to is the article's, there. */
 const TAIPEI_OFFSET_MS = 8 * 3_600_000;
 
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true } as const;
@@ -105,7 +81,6 @@ function optionalString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
 }
 
-/** A number, or a numeric string the model wrote; undefined for anything else. */
 function numberArg(value: unknown): number | undefined {
   const n = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
   return typeof n === 'number' && Number.isFinite(n) ? Math.trunc(n) : undefined;
@@ -175,12 +150,7 @@ async function boardPosts(deps: PttMcpDeps, args: Record<string, unknown>, signa
     }
     url ||= result.url;
     read = page;
-    // A page can repeat posts of the one before when the board moved on in between.
     for (const post of result.posts) if (!seen.has(post.link)) seen.set(post.link, post);
-    // A short page is no end: a search page can be short with older pages after it (19 of 20 on
-    // page 1 is common), and the newest index page leaves its pinned posts out. The end is a page
-    // whose own 上頁 is disabled, or an empty page when the paging bar says nothing. An empty page
-    // whose 上頁 links on is no end either: its rows were all deleted posts, which have no link.
     if (result.hasOlder === false || (result.hasOlder === null && result.posts.length === 0)) {
       exhausted = true;
       break;
@@ -209,8 +179,8 @@ async function readPost(deps: PttMcpDeps, args: Record<string, unknown>, signal:
   if (status === 400) throw new Error(`Not a PTT post link: '${url}'. Expected https://www.ptt.cc/bbs/<board>/M.<id>.html — list a board with ptt_board_posts to get one.`);
   if (!value?.pushes) throw new Error(`Could not read the post at ${url}: it was deleted, never existed, or PTT changed its page (HTTP ${status}).`);
   const { focal, pushes } = value;
-  const lines = pushes.lines;
-  const tally = tallyPushes(lines);
+  const { lines, unread } = pushes;
+  const { tally, count } = pushTotals(pushes);
   const maxPushes = Math.min(PUSHES_MAX, Math.max(0, numberArg(args.max_pushes) ?? PUSHES_MAX));
   const articleYear = focal.createdAt ? new Date(focal.createdAt + TAIPEI_OFFSET_MS).getUTCFullYear() : 0;
   const rendered = lines.map((line) => pushLineText(line, articleYear));
@@ -220,13 +190,13 @@ async function readPost(deps: PttMcpDeps, args: Record<string, unknown>, signal:
     author: focal.name ? `${focal.author} (${focal.name})` : focal.author,
     posted: taipeiTime(focal.createdAt),
     link: focal.link,
-    push_tally: `推 ${tally.push} · 噓 ${tally.boo} · → ${tally.arrow} · ${lines.length} in all`,
+    push_tally: `推 ${tally.push} · 噓 ${tally.boo} · → ${tally.arrow} · ${count} in all`,
     text: clip(pushes.body, ARTICLE_MAX_CHARS) || '(no text)',
   };
   const shown = (picked: readonly number[]): string => {
-    if (picked.length === lines.length) return `all ${lines.length}`;
-    if (picked.length === 0) return `0 of ${lines.length}`;
-    return `${picked.length} of ${lines.length}: the opening ones, the 噓 and the latest ones; gaps are marked`;
+    if (picked.length === count) return `all ${count}`;
+    if (picked.length === 0) return `0 of ${count}`;
+    return `${picked.length} of ${count}:the opening ones, the 噓 and the latest ones; gaps are marked`;
   };
   const build = (picked: readonly number[], text: string): Record<string, unknown> => ({
     ...head,
@@ -236,7 +206,7 @@ async function readPost(deps: PttMcpDeps, args: Record<string, unknown>, signal:
   let room = Math.max(0, READ_POST_MAX_CHARS - chars(JSON.stringify(build([], ''))));
   let result = build([], '');
   for (let tries = 0; tries < FIT_TRIES; tries++) {
-    const { picked, text } = fitPushes(lines, rendered, maxPushes, room);
+    const { picked, text } = fitPushes(lines, rendered, maxPushes, room, unread);
     result = build(picked, text);
     const over = chars(JSON.stringify(result)) - READ_POST_MAX_CHARS;
     if (over <= 0) return result;

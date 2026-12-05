@@ -5,8 +5,11 @@ import { sendToRenderer, sendWebNotification } from './helpers';
 import { getLangCache, localizeUserFacingError, t } from './i18n';
 import { TaskHardTimeoutError, TaskSkippedError } from './queueManager';
 import { deleteTempAttachments } from './telegram/fileDownload';
+import { answersBeingWritten, isBeingAnswered, keepFailedQuestion, noteKeptFailure } from './chat/failedTurns';
+import type { KeptQuestion } from './chat/failedTurns';
 import { keepUnansweredShellTurn } from './chat/shellTurns';
 import { resolveTaskChatContext } from './chat/taskChatContext';
+import { taskPromptForOutput } from './chat/taskPrompt';
 import { isTempChatMode } from './tempChat';
 import { wasStopped } from './chat/taskStop';
 import { IPC } from '../shared/types';
@@ -43,10 +46,6 @@ export function claimLocalNotification(task: Task): boolean {
   return true;
 }
 
-/**
- * A `!` command whose output got no answer still keeps its turn: written first, then the error
- * says the file changed, so the chat reloads it rather than dropping the command.
- */
 async function reportUnansweredShellTurn(task: Task, message: string, stopped: boolean): Promise<void> {
   const kept = task.shell
     ? await keepUnansweredShellTurn({
@@ -66,47 +65,78 @@ async function reportUnansweredShellTurn(task: Task, message: string, stopped: b
     ...(stopped ? { stopped: true as const } : {}),
   } satisfies ChatTurnEvent);
   if (kept) sendToRenderer(IPC.FILE_LIST, await listOutputFiles());
-  else if (kept === null && task.conversationPath && await discardEmptyConversation(task.conversationPath)) {
+  else if (kept === null && task.conversationPath && await discardEmptyConversation(task.conversationPath, task.sendId)) {
     sendToRenderer(IPC.FILE_LIST, await listOutputFiles());
   }
 }
 
 export function reportChatTurnFailure(task: Task, message: string): void {
-  if (!claimChatTurnReport(task)) return;
-  // Stopped by the user: nothing to show, whichever path reports first (the queue or the worker).
-  const stopped = wasStopped(task);
-  if (task.shell) {
-    void reportUnansweredShellTurn(task, message, stopped);
-    return;
-  }
-  reportSendFailure(task.sendId ?? '', task.conversationPath ?? '', stopped ? '' : message, stopped);
+  void reportChatTurn(task, message);
 }
 
-/**
- * A chat send that ends without an answer: the one CHAT_TURN that clears its "sending" bubble.
- * Also used for a send refused before it became a task (reading the pasted link failed).
- */
-export function reportSendFailure(sendId: string, conversationPath: string, message: string, stopped = false): void {
+function reportChatTurn(task: Task, message: string): Promise<unknown> {
+  if (!claimChatTurnReport(task)) return Promise.resolve();
+  const stopped = wasStopped(task);
+  if (task.shell) return reportUnansweredShellTurn(task, message, stopped);
+  const send: UnansweredSend = {
+    sendId: task.sendId ?? '',
+    conversationPath: task.conversationPath ?? '',
+    prompt: taskPromptForOutput(task),
+    ...(task.attachments?.length && !task.ephemeralAttachments ? { attachments: task.attachments } : {}),
+    temporary: resolveTaskChatContext(task, isTempChatMode()).temporary,
+  };
+  const kept = reportUnanswered(send, stopped ? '' : message, stopped);
+  noteKeptFailure(task, kept);
+  return kept;
+}
+
+export function keepQueuedQuestions(tasks: readonly Task[], reason: string): Promise<unknown> | null {
+  const waiting = tasks.filter((task) => task.sendId && task.conversationPath && !isBeingAnswered(task));
+  if (waiting.length === 0) return answersBeingWritten();
+  return Promise.allSettled(waiting.map((task) => reportChatTurn(task, reason))).then(() => answersBeingWritten());
+}
+
+export interface UnansweredSend {
+  sendId: string;
+  conversationPath: string;
+  prompt?: string;
+  attachments?: readonly string[];
+  temporary?: boolean;
+}
+
+export async function reportSendFailure(send: UnansweredSend, message: string, stopped = false): Promise<string | null> {
+  return (await reportUnanswered(send, message, stopped))?.file ?? null;
+}
+
+async function reportUnanswered(send: UnansweredSend, message: string, stopped: boolean): Promise<KeptQuestion | null> {
+  const { sendId, conversationPath } = send;
+  const kept = stopped || send.temporary || !conversationPath || !send.prompt?.trim()
+    ? null
+    : await keepFailedQuestion({
+      conversationPath,
+      prompt: send.prompt,
+      error: message,
+      ...(send.attachments?.length ? { attachments: send.attachments } : {}),
+    });
   sendToRenderer(IPC.CHAT_TURN, {
     sendId,
-    conversationPath,
+    conversationPath: kept?.file ?? conversationPath,
     phase: 'error',
     error: message,
+    ...(kept ? { kept: true as const } : {}),
     ...(stopped ? { stopped: true as const } : {}),
   } satisfies ChatTurnEvent);
 
-  if (!conversationPath) return;
-  void discardEmptyConversation(conversationPath).then(async (removed) => {
-    if (removed) sendToRenderer(IPC.FILE_LIST, await listOutputFiles());
-  });
+  if (kept) {
+    sendToRenderer(IPC.FILE_LIST, await listOutputFiles());
+    return kept;
+  }
+  if (conversationPath && await discardEmptyConversation(conversationPath, sendId || undefined)) {
+    sendToRenderer(IPC.FILE_LIST, await listOutputFiles());
+  }
+  return null;
 }
 
-/**
- * A task removed from the queue before it ever ran.
- *
- * Only IPC.CHAT_TURN clears the renderer's "thinking" bubble, so a cancel must report one; bot
- * tasks have no sendId and report nothing. Either way the task still owns its staged temp files.
- */
 export function handleDiscardedTask(task: Task): void {
   reportChatTurnFailure(task, t(getLangCache(), 'main.error.taskCancelled'));
   if (task.ephemeralAttachments && task.attachments?.length) {
@@ -114,11 +144,6 @@ export function handleDiscardedTask(task: Task): void {
   }
 }
 
-/**
- * Every failure a bot hears about passes here. A picture or file read by a stand-in model is
- * answered with one fixed line, "could not process this file": the cause (often that model's
- * sign-in) is the owner's to fix, and the callers have logged it.
- */
 export async function replyRemoteError(
   task: Task,
   deps: TaskReportDeps,
@@ -132,10 +157,6 @@ export async function replyRemoteError(
   if (task.lineReplyTarget) await deps.lineRuntime.sendTaskError(task.lineReplyTarget.chatId, payload);
 }
 
-/**
- * Neither giving up on a task nor skipping it can actually stop the provider automation, so
- * both messages say what really happened rather than implying the work was cancelled.
- */
 function queueFailureMessage(err: unknown, strings: Record<string, string>): string {
   if (err instanceof TaskHardTimeoutError) {
     return t(strings, 'main.error.taskTimeout', { minutes: String(err.timeoutMinutes) });

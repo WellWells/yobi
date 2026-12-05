@@ -22,23 +22,12 @@ import { sendLog } from '../helpers';
 import { getLangCache, localizeUserFacingError, t } from '../i18n';
 import { ensureWorkerWindow, getWorkerWin } from '../windows';
 
-/**
- * Sorting unfiled flows into folders. The model proposes, the user ticks and renames, and only
- * what they kept is filed — nothing moves on the model's word alone.
- *
- * Main keeps the latest proposal itself; the window sends back only which groups and flows to file
- * and a new folder's name. A flow the user filed elsewhere while reading stays where they put it.
- */
-
 export interface FlowFolderSortDeps {
-  /** Every flow, in `flows.json` order. */
   flows: () => FlowDefinition[];
-  /** Saves the flows in this order (FlowManager.reorder): their content is left as it is. */
   reorder: (orderedIds: string[]) => Promise<FlowDefinition[]>;
   store: FlowFolderStore;
 }
 
-/** What "undo" puts back: where each flow was filed, the folders made for it, the order before. */
 interface SortUndo {
   placed: Array<{ id: string; folder: string }>;
   created: string[];
@@ -53,7 +42,6 @@ function sortModelUrl(): string {
   return config.flowSortUrl.trim() || config.targetUrl;
 }
 
-/** Remembered only when it differs from what would be used anyway, so "follow the chat model" survives picking it. */
 function rememberModel(providerUrl: string): void {
   if (providerUrl === sortModelUrl()) return;
   config.flowSortUrl = providerUrl;
@@ -131,7 +119,6 @@ async function propose(deps: FlowFolderSortDeps, request: FlowSortProposeRequest
     });
     if (controller.signal.aborted) return { ok: false, reason: 'cancelled' };
     if (!result.ok || !result.value) {
-      // The validator's text is the repair instruction written for the model; the log keeps it.
       sendLog(`⚠️ [Flow] folder sort failed: ${result.error ?? 'no usable proposal'}; reply: "${rejectedReplyPreview(result.raw)}"`);
       return { ok: false, reason: 'failed', error: t(getLangCache(), 'flow.folder.sort.invalidOutput') };
     }
@@ -157,7 +144,6 @@ async function propose(deps: FlowFolderSortDeps, request: FlowSortProposeRequest
 async function apply(deps: FlowFolderSortDeps, proposalId: unknown, rawPicks: unknown): Promise<FlowSortApplyResult> {
   const proposal = latest;
   if (!proposal || proposal.id !== proposalId) return { ok: false, reason: 'expired' };
-  // A proposal is applied once: it was made against the folders as they were then.
   latest = null;
   const picks = normalizePicks(rawPicks);
   const order = deps.flows().map((flow) => flow.id);
@@ -204,10 +190,6 @@ async function apply(deps: FlowFolderSortDeps, proposalId: unknown, rawPicks: un
   return { ok: true, ...tally, folders: filledFolders.size, ...(flows ? { flows } : {}), undoable: undo !== null };
 }
 
-/**
- * Takes back the last sort: flows still in the folder it put them in go back to the top level,
- * folders it made that are now empty go, and the order is put back when no flow came or went.
- */
 async function undoSort(deps: FlowFolderSortDeps): Promise<FlowSortUndoResult> {
   const slot = undo;
   undo = null;

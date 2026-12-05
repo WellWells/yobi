@@ -136,15 +136,8 @@ function panelHandle(win: BrowserWindow): ExportPanel {
   };
 }
 
-/**
- * The panel has no preload, so it cannot call main: main waits on `window.nextNameRequest()`
- * the way it waits on the panel's height, runs each request, and hands the answer back with
- * `window.deliverName()`. One at a time — the panel's button stays busy until its answer comes.
- */
 export interface ExportNamer {
-  /** The models the panel's menu lists, read again each time the panel is drawn. */
   offer: () => ExportNaming;
-  /** null: cancelled because the panel closed, nothing to hand back. */
   name: (providerUrl: string, signal: AbortSignal) => Promise<{ name: string } | { error: string } | null>;
 }
 
@@ -177,7 +170,6 @@ function serveNameRequests(win: BrowserWindow, namer: ExportNamer, signal: Abort
   })();
 }
 
-/** The "too tall for PNG/WebP" sentences with their placeholders still in, for whoever measured. */
 export function tooTallTemplates(strings: Record<string, string>): CaptureTooTallTemplates {
   return {
     over: t(strings, 'quickExport.tooTall.over'),
@@ -204,7 +196,6 @@ function buildPayload(defaults: ExportPromptDefaults, naming: ExportNaming | nul
     direction: capture.direction,
     pixelRatio: capture.pixelRatio,
     theme: effectiveTheme(config.theme, nativeTheme.shouldUseDarkColors),
-    // The same labels and face the capture window is given, so the preview prints what it prints.
     preview: defaults.preview
       ? {
         payload: defaults.preview,
@@ -271,11 +262,9 @@ interface ExportPromptDefaults {
   cardOpacity: number;
   palette?: string;
   backgroundStyle?: CaptureBackgroundStyle;
-  /** The card the panel previews; absent draws the schematic only. */
   preview?: MarkdownCapturePayload;
 }
 
-/** `'reopen'` keeps the panel up for another attempt; the object form also shows a reason above the controls. */
 export type PerformOutcome = 'done' | 'reopen' | { reopen: true; notice?: string };
 
 export function retryDefaults(choice: ExportPromptChoice, previous: ExportPromptDefaults): ExportPromptDefaults {
@@ -322,7 +311,6 @@ export async function runWithExportPrompt(
       backgroundThrottling: false,
     },
   });
-  // A zoomed panel would measure its height in zoomed pixels and size the window wrong.
   pinPageZoom(win.webContents);
   activePanel = win;
   win.on('closed', () => { if (activePanel === win) activePanel = null; });
@@ -336,7 +324,6 @@ export async function runWithExportPrompt(
 
   let attempt = defaults;
   let shown = false;
-  // A name still being written when the panel goes is dropped, not typed into a closed window.
   const naming = new AbortController();
   try {
     await loadPromptPage(win);

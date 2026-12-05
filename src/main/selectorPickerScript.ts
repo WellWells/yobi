@@ -17,7 +17,6 @@ export interface PickerStrings {
   cancel: string;
 }
 
-/** The attribute every counted match carries while the picker is open. */
 export const MARK_ATTR = 'data-yobi-pick-match';
 
 const PANEL_CSS = [
@@ -49,9 +48,6 @@ export function buildPickerScript(strings: PickerStrings, timeoutMs: number): st
       var hover = el('div', 'position:fixed;z-index:2147483645;pointer-events:none;border:2px solid #4c8dff;background:rgba(76,141,255,0.18);border-radius:2px;display:none;');
       document.documentElement.appendChild(hover);
 
-      // Every match is marked by one attribute rule rather than a per-node overlay: no cap, and an
-      // outline follows its element on scroll. The constructable sheet gets past a page CSP that
-      // blocks inline <style>; the <style> is only a fallback.
       var MARK_ATTR = ${JSON.stringify(MARK_ATTR)};
       var MARK_RULE = '[' + MARK_ATTR + ']{outline:2px solid #34c759 !important;outline-offset:-2px !important;}';
       var markSheet = null;

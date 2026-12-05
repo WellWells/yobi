@@ -14,13 +14,11 @@ const COMPACT_SINGLE_MAX_HEIGHT = 240;
 const COMPACT_TILE = 96;
 const GAP = 6;
 
-/** How many square tiles fit on one row; all of them while the width is not known yet. */
 export function stripFit(count: number, width: number): number {
   if (width <= 0) return count;
   return Math.max(1, Math.min(count, Math.floor((width + GAP) / (TILE + GAP))));
 }
 
-/** A video's first frame — `#t` makes Chromium paint one instead of a black box. */
 function posterUrl(file: string): string {
   return `${turnMediaUrl(file)}#t=0.1`;
 }
@@ -74,15 +72,6 @@ const MediaTile: React.FC<{
   );
 };
 
-/**
- * The photos and videos a turn saved on this computer (a forwarded post), shown under the
- * answer: one alone at a readable size, several as one row of square tiles whose last tile
- * says how many more there are. Any of them opens Yobi's viewer, which walks all of them.
- * Audio (a downloaded MP3) is a player of its own under them, not a tile.
- * A file that is gone since — moved or deleted — is left out rather than shown broken.
- * `compact` is the size for inside a prompt's bubble, which is as wide as what it holds: nothing
- * to measure a row against, so smaller tiles wrap and all of them show.
- */
 export const TurnMedia: React.FC<{
   files: readonly string[];
   compact?: boolean;

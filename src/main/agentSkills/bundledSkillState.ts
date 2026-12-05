@@ -5,16 +5,12 @@ import type { BundledSkillRevision } from '../../shared/agentSkills';
 import { writeFileAtomic } from '../atomicWrite';
 
 export interface BundledRevision extends BundledSkillRevision {
-  /** The shipped baseline of `version`: what "modified" is measured against once restored. */
   hash: string;
-  /** The archived files themselves; an identical copy is not archived twice. Absent in early records. */
   content?: string;
 }
 
-/** Archived copies kept per skill, newest first; older ones are deleted. */
 export const BUNDLED_REVISIONS_MAX = 5;
 
-/** `mkdtemp` folders of a replacement: a fixed prefix and six random characters, unlike `.bundled-history`. */
 export const BUNDLED_TEMP_PREFIX = '.bundled-';
 export const BUNDLED_TEMP_DIR = /^\.bundled-[A-Za-z0-9]{6}$/;
 
@@ -22,7 +18,6 @@ export interface BundledRecord {
   version: string;
   hash: string;
   revisions: BundledRevision[];
-  /** The user went back to an archived revision: a newer shipped copy waits for them to take it. */
   held?: boolean;
 }
 

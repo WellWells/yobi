@@ -8,12 +8,6 @@ export function isHeightLimitError(err: unknown): boolean {
   return message.toLowerCase().includes(HEIGHT_LIMIT_MARKER);
 }
 
-/**
- * Renders a card without losing it to the PNG/WebP height limit, which a long answer at the card
- * style's scale and width reaches with no change on the caller's side: retry at 1x first (same
- * format), then as a PDF, which has no height limit. Other errors are thrown as they come.
- * `label` names the caller in the log ("[Flow] LLM export").
- */
 export async function renderWithinHeightLimit<T>(
   format: CaptureFormat,
   pixelRatio: number,

@@ -29,33 +29,21 @@ import { carryRenamedOutputKeys } from '../../shared/flowOutputRename';
 
 const DEFAULT_GENERATION_TIMEOUT_MS = 120_000;
 
-/**
- * How many times a phase may ask before giving up, counting the first try. Browser-UI models often
- * wrap JSON in chatter, so one rejected reply is not proof the model cannot do it; but each attempt
- * is a full round trip, and a model shown its rejected output twice rarely recovers on a fourth.
- */
 export const MAX_ATTEMPTS = 3;
 
 const FALLBACK_PROVIDER_URL = PROVIDER_URLS.gemini;
 
-/** Shared by both phases: which model to ask, and how each attempt reports itself. */
 export interface FlowPhaseOptions {
   providerUrl?: string;
-  /**
-   * The model the request actually went to, once per phase. `pickProvider` may substitute one that
-   * can hold the prompt, and the panel must show the substitution.
-   */
   onProvider?: (resolvedUrl: string) => void;
   onAttempt?: (attempt: number, lastError?: string) => void;
 }
 
 export interface FlowGenerationOptions extends FlowPhaseOptions {
-  /** The skills the assessment picked; generation never assesses on its own. */
   preselected: readonly string[];
   triggerHint: TriggerType;
 }
 
-/** `overChars` is set when no model the phase can route to holds the prompt. */
 function pickProvider(prompt: string, preferred: string | undefined): { url: string; overChars?: number } {
   const candidate = preferred?.trim() ? preferred : FALLBACK_PROVIDER_URL;
   if (isByokTargetUrl(candidate)) return { url: candidate };
@@ -67,26 +55,14 @@ function pickProvider(prompt: string, preferred: string | undefined): { url: str
     sendLog(`↩️ [Flow] ${getProviderLabel(candidate)} cannot hold the prompt — generating with ${getProviderLabel(FALLBACK_PROVIDER_URL)}`);
     return { url: FALLBACK_PROVIDER_URL };
   }
-  // Said as what the user (or the agent that wrote the request) can do about it: losing the smaller
-  // overflow makes the prompt fit one of the two models it would go to. A byte cap's overflow is in
-  // bytes, which is never fewer than the characters to cut, so the promise holds across units.
   const overChars = Math.min(promptOverflow(prompt, candidate), promptOverflow(prompt, FALLBACK_PROVIDER_URL));
   return { url: FALLBACK_PROVIDER_URL, overChars };
 }
 
-/**
- * The entry check, for a caller that knows a lower bound of its first prompt before spending a
- * request on anything else: how many characters over every model it can route to the prompt is,
- * else null.
- */
 export function flowPromptOverflow(prompt: string, providerUrl: string | undefined): number | null {
   return pickProvider(prompt, providerUrl).overChars ?? null;
 }
 
-/**
- * A repair round: the whole rejected reply when it fits, else as much of it as the model can still
- * hold — first the one asked for, then the fallback. Null when not even an empty quote fits.
- */
 function pickRepairProvider(build: RepairPromptBuilder, preferred: string | undefined): { url: string; prompt: string } | null {
   const full = build(REPAIR_EXCERPT_MAX_CHARS);
   const picked = pickProvider(full, preferred);
@@ -124,8 +100,6 @@ async function askProvider(
     return response;
   }
   return llmLane.runExclusive(async () => {
-    // The build already fitted this prompt; a cut now could only come from the cap dropping while
-    // it was queued, and would lose the request at its end, so it is refused instead.
     const prepared = preparePromptForProvider(prompt, providerUrl, { refuseCut: true });
     const win = deps.ensureWorkerWin ? await deps.ensureWorkerWin() : deps.getWorkerWin();
     if (!win || win.isDestroyed()) throw workerWindowUnavailable();
@@ -195,8 +169,6 @@ export async function assessFlowSupport(
     {
       name: 'Assessment',
       start: (provider) => `🔎 [Flow] Assessing skill coverage via ${provider}…`,
-      // A reply with no JSON reaches the validator as null, and its own wording is what the
-      // repair prompt quotes back.
       validate: (json) => {
         const result = validateAssessment(json);
         return result.ok
@@ -208,7 +180,6 @@ export async function assessFlowSupport(
   return asked.ok ? { ok: true, assessment: asked.value } : asked;
 }
 
-/** Judges a reply as a flow; `prepare` reshapes the JSON before the check (a revision's unwrapping). */
 function judgeFlow(prepare: (json: unknown) => unknown = (json) => json): AttemptPhase<FlowDefinition>['validate'] {
   return (json) => {
     if (json === null) return { ok: false, error: 'No JSON found in the AI response' };
@@ -250,7 +221,6 @@ export type FlowRevisionResult =
   | {
     ok: true;
     flow: FlowDefinition;
-    /** The "id" the reply gave each step, in step order: an existing step's id, or nothing for a new one. */
     stepIds: Array<string | undefined>;
   }
   | { ok: false; error: string; reason?: FlowBuildFailureReason };
@@ -261,11 +231,6 @@ function unwrapCandidate(json: unknown): Record<string, unknown> | null {
   return obj.flow && typeof obj.flow === 'object' && !Array.isArray(obj.flow) ? obj.flow as Record<string, unknown> : obj;
 }
 
-/**
- * The whole flow again with one change made. The variables are put back into the reply before it
- * is validated rather than shown to the model: steps may reference `{{var.x}}`, the check rejects
- * a reference to an undeclared variable, and the declarations carry the values the user filled in.
- */
 export async function reviseFlowDefinition(
   flow: FlowDefinition,
   change: string,
@@ -295,7 +260,6 @@ export async function reviseFlowDefinition(
             return typeof id === 'string' && id.trim() ? id.trim() : undefined;
           })
           : [];
-        // A renamed outputKey takes its references along (the model often renames only the step).
         const carried = Array.isArray(inner.steps) ? { ...inner, steps: carryRenamedOutputKeys(flow.steps, inner.steps) } : inner;
         return flow.variables?.length ? { ...carried, variables: flow.variables } : carried;
       }),
@@ -304,30 +268,20 @@ export async function reviseFlowDefinition(
   return compiled.ok ? { ok: true, flow: compiled.value, stepIds } : compiled;
 }
 
-/** What differs between the phases that share `askUntilValid`. */
 interface AttemptPhase<T> {
-  /** Names the phase in the log lines after the first. */
   name: string;
-  /** The first attempt's log line, given the label of the model it goes to. */
   start: (provider: string) => string;
-  /** Judges one reply's JSON (null when it held none); `summary` is for the success log line. */
   validate: (json: unknown) => { ok: true; value: T; summary: string } | { ok: false; error: string };
-  /** The entry check's error, given how many characters over every model the first prompt is. */
   tooLong?: (overChars: number) => string;
 }
 
 type AttemptResult<T> = { ok: true; value: T } | { ok: false; error: string; reason?: FlowBuildFailureReason };
 
-/** A phase's prompts: the first attempt, and a retry quoting at most `excerptMax` chars of the rejected reply. */
 interface AttemptPrompts {
   first: () => string;
   repair: (lastResponse: string, lastError: string, excerptMax: number) => string;
 }
 
-/**
- * The attempt loop the assessment, a new flow and a revision all go through: pick a provider that
- * holds the prompt, ask, validate, and on a rejected reply ask again with the rejection quoted back.
- */
 async function askUntilValid<T>(
   prompts: AttemptPrompts,
   deps: FlowExecutorDeps,
@@ -341,8 +295,6 @@ async function askUntilValid<T>(
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     let picked: { url: string; prompt: string };
     if (attempt === 1) {
-      // The entry check: a request that cannot fit is stopped before anything is sent, with how
-      // much shorter it has to be.
       const first = prompts.first();
       const chosen = pickProvider(first, options.providerUrl);
       if (chosen.overChars !== undefined) {
@@ -353,8 +305,6 @@ async function askUntilValid<T>(
       picked = { url: chosen.url, prompt: first };
     } else {
       const repair = pickRepairProvider((excerptMax) => prompts.repair(lastResponse, lastError, excerptMax), options.providerUrl);
-      // The first prompt fitted, so stop with the reason the reply was rejected rather than with a
-      // size complaint about a prompt that was never sent.
       if (!repair) {
         sendLog(`⚠️ [Flow] Repair prompt exceeds the input limit even without the rejected reply — skipping the retry`);
         return { ok: false, error: lastError, reason: 'invalid_output' };
@@ -364,8 +314,6 @@ async function askUntilValid<T>(
     const notReady = await ensureProviderReady(picked.url, deps);
     if (notReady) return { ok: false, error: notReady };
 
-    // Reported only once the attempt is really going out: a retry that stops above is no retry,
-    // and the panel must not say it is asking again just before it says the build failed.
     if (attempt === 1) options.onProvider?.(picked.url);
     options.onAttempt?.(attempt, attempt > 1 ? lastError : undefined);
     sendLog(attempt === 1
@@ -375,8 +323,6 @@ async function askUntilValid<T>(
     try {
       lastResponse = await askProvider(picked.prompt, picked.url, deps, timeoutMs);
     } catch (err) {
-      // A request that never came back is not a model that answered badly. Retrying it would
-      // spend another full timeout on the same broken worker, so it ends the phase.
       const message = err instanceof Error ? err.message : String(err);
       sendLog(`❌ [Flow] ${phase.name} request failed: ${message}`);
       return { ok: false, error: message };
@@ -394,6 +340,5 @@ async function askUntilValid<T>(
     sendLog(`❌ [Flow] ${phase.name} rejected: ${lastError}${willRetry ? ' — asking again' : ` (gave up after ${MAX_ATTEMPTS} attempts)`}`);
   }
 
-  // `lastError` is the validator talking to the model; `reason` is what the user is told.
   return { ok: false, error: lastError, reason: 'invalid_output' };
 }

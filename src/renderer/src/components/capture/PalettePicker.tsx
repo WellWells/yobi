@@ -142,11 +142,6 @@ export const PaletteSwatchGrid: React.FC<PaletteSwatchGridProps> = ({
   </Stack>
 );
 
-/**
- * One lucide stroke per cell, so all nine share a size and weight (typed arrows mix fonts and
- * widths, and the diagonals render as emoji). The centre is a ring with a dot
- * ("from the centre"): plain Circle already means pending/unread elsewhere in the app.
- */
 const DIRECTION_ICONS: Record<CaptureDirection, LucideIcon> = {
   nw: ArrowUpLeft, n: ArrowUp, ne: ArrowUpRight,
   w: ArrowLeft, c: CircleDot, e: ArrowRight,

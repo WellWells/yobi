@@ -11,9 +11,7 @@ import { useZoomPan } from './useZoomPan';
 import { viewerKeyAction, wheelSteps, type Point, type Size } from './viewerMath';
 import styles from './MediaViewer.module.css';
 
-/** Telegram's viewer backdrop: dark grey, the conversation faintly behind it. */
 const BACKDROP = 'rgba(34, 34, 34, 0.92)';
-/** Controls fade after the pointer rests this long (Telegram: 1100 ms). */
 const IDLE_MS = 1_100;
 const WAKE_DISTANCE = 5;
 const MARGIN = 16;
@@ -32,7 +30,6 @@ const ViewerButton: React.FC<{ label: string; onClick: () => void; children: Rea
   </Tooltip>
 );
 
-/** Controls show while the pointer moves and fade once it rests; any key brings them back. */
 function useIdleChrome(): { idle: boolean; wake: () => void; onMouseMove: (event: React.MouseEvent) => void } {
   const [idle, setIdle] = useState(false);
   const timer = useRef<number | undefined>(undefined);
@@ -95,8 +92,6 @@ const ViewerBody: React.FC<BodyProps> = ({ files, index, onIndexChange, onClose 
     return () => observer.disconnect();
   }, []);
 
-  // The wheel walks the items, Ctrl+wheel (and a touchpad pinch) zooms at the pointer. React's
-  // wheel listener is passive, so it could not stop Chromium zooming the whole window.
   const latest = useRef({ go, view, wake });
   latest.current = { go, view, wake };
   useEffect(() => {
@@ -267,11 +262,6 @@ const ViewerBody: React.FC<BodyProps> = ({ files, index, onIndexChange, onClose 
   );
 };
 
-/**
- * Yobi's own viewer for the photos and videos of a turn, over the whole window and modelled on
- * Telegram Desktop's: each item opens at its best size, the wheel walks the items and Ctrl+wheel
- * zooms, videos play on open, and an album strip runs along the bottom.
- */
 export const MediaViewer: React.FC<{
   files: readonly string[];
   index: number | null;
@@ -279,7 +269,6 @@ export const MediaViewer: React.FC<{
   onClose: () => void;
 }> = ({ files, index, onIndexChange, onClose }) => {
   const opened = index !== null && files[index] !== undefined;
-  // Esc in a full-screen video leaves full screen first, as it does everywhere else.
   const close = (): void => {
     if (!document.fullscreenElement) onClose();
   };

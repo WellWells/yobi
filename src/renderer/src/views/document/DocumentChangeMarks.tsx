@@ -9,21 +9,17 @@ import { locateChanges, setHighlight, type ChangeSpot } from './documentMarks';
 import { fillTemplate } from '../../../../shared/fillTemplate';
 
 interface DocumentChangeMarksProps {
-  /** The document as written (the spaced body), which the page under the marks is drawn from. */
   body: string;
   changes: readonly NotionPendingChange[];
-  /** A sync is running: nothing is taken back meanwhile. */
   busy: boolean;
   onRevert: (id: string) => void;
   t: (key: string) => string;
 }
 
-/** What a change did, for its colour: the same three an editor's gutter uses, and one for what cannot be sent. */
 type MarkTone = 'changed' | 'added' | 'removed' | 'blocked';
 
 interface MarkBox {
   id: string;
-  /** From the top of the reading column; a removal is a point between two blocks (height 0). */
   top: number;
   height: number;
   tone: MarkTone;
@@ -37,11 +33,8 @@ const TONE_COLOR: Record<MarkTone, string> = {
 };
 
 const HOVER_HIGHLIGHT = 'yobi-change-hover';
-/** Resting on a change this long opens its card: passing over it on the way elsewhere does not. */
 const OPEN_DELAY_MS = 500;
-/** Time to move from the change to its card without it closing. */
 const CLOSE_DELAY_MS = 350;
-/** The card hangs this far from its change; the change's hover band reaches over the gap, either side. */
 const CARD_OFFSET = 6;
 const BAND_SLACK = CARD_OFFSET + 4;
 
@@ -65,7 +58,6 @@ function sameBoxes(a: readonly MarkBox[], b: readonly MarkBox[]): boolean {
   });
 }
 
-/** The card a change opens: what Notion has there and what the document has now, as both read. */
 const ChangeCard: React.FC<{ change: NotionPendingChange; busy: boolean; onRevert: () => void; t: (key: string) => string }> = ({
   change, busy, onRevert, t,
 }) => {
@@ -84,7 +76,7 @@ const ChangeCard: React.FC<{ change: NotionPendingChange; busy: boolean; onRever
         )}
       </Group>
       {reason && <Text fz="var(--font-size-xs)" c="var(--text-secondary)" mb={8} style={{ flexShrink: 0 }}>{reason}</Text>}
-      {/* The card is capped to the room on its side of the change; the comparison scrolls inside it. */}
+      {}
       <Box style={{ flex: 1, minHeight: 0, overflowY: 'auto' }} pr={4}>
         <RenderedDiff
           before={before}
@@ -105,12 +97,6 @@ const ChangeCard: React.FC<{ change: NotionPendingChange; busy: boolean; onRever
   );
 };
 
-/**
- * The document as its own sync preview: every place that differs from Notion has a bar in the
- * margin, the way an editor marks unsaved lines — whoever changed it (the writing assistant, the
- * editor, another app). Resting on the place (or clicking its bar) opens a card with Notion's text
- * and the document's, and a way back to Notion's. Sits in the reading column, over the page.
- */
 export const DocumentChangeMarks: React.FC<DocumentChangeMarksProps> = ({ body, changes, busy, onRevert, t }) => {
   const layerRef = useRef<HTMLDivElement>(null);
   const spotsRef = useRef<Map<string, ChangeSpot>>(new Map());
@@ -120,15 +106,9 @@ export const DocumentChangeMarks: React.FC<DocumentChangeMarksProps> = ({ body, 
   const [openId, setOpenId] = useState<string | null>(null);
   const hoveredRef = useRef<string | null>(null);
   const pinnedRef = useRef(false);
-  /**
-   * The pointer is on the card. Asked when the close timer fires, not when it is set: moving from
-   * the page onto the card, React's enter (built from `mouseout`) comes before the column's native
-   * `mouseleave`, which would schedule the close after the card had cancelled it.
-   */
   const overCardRef = useRef(false);
   const timers = useRef<{ open?: number; close?: number }>({});
 
-  // Where each change is on the page, again whenever the page is drawn again or changes size.
   useEffect(() => {
     const layer = layerRef.current;
     const column = layer?.parentElement;
@@ -149,7 +129,6 @@ export const DocumentChangeMarks: React.FC<DocumentChangeMarksProps> = ({ body, 
     schedule();
     const resize = new ResizeObserver(schedule);
     resize.observe(column);
-    // Code blocks, formulas and diagrams finish drawing after the text.
     const mutation = new MutationObserver(schedule);
     const scope = column.querySelector('[data-find-scope]');
     if (scope) mutation.observe(scope, { childList: true, subtree: true, characterData: true });
@@ -180,7 +159,6 @@ export const DocumentChangeMarks: React.FC<DocumentChangeMarksProps> = ({ body, 
     }, CLOSE_DELAY_MS);
   }, []);
 
-  /** The change under the pointer (null: none): its text is tinted, and after a rest its card opens. */
   const hover = useCallback((id: string | null): void => {
     if (hoveredRef.current === id) return;
     hoveredRef.current = id;
@@ -193,7 +171,6 @@ export const DocumentChangeMarks: React.FC<DocumentChangeMarksProps> = ({ body, 
     }
     window.clearTimeout(timers.current.close);
     timers.current.open = window.setTimeout(() => {
-      // Selecting text is reading, not asking about the change: the selection toolbar has the place.
       if (window.getSelection()?.toString().trim()) return;
       pinnedRef.current = false;
       setOpenId(id);
@@ -205,7 +182,6 @@ export const DocumentChangeMarks: React.FC<DocumentChangeMarksProps> = ({ body, 
     const layer = layerRef.current;
     if (!column || !layer) return undefined;
     const onMove = (event: MouseEvent): void => {
-      // A button held down is a selection being dragged.
       if (event.buttons !== 0) return;
       const y = event.clientY - layer.getBoundingClientRect().top;
       const hit = boxesRef.current.find((box) => y >= box.top - BAND_SLACK && y <= box.top + Math.max(box.height, 4) + BAND_SLACK);
@@ -220,7 +196,6 @@ export const DocumentChangeMarks: React.FC<DocumentChangeMarksProps> = ({ body, 
     };
   }, [hover]);
 
-  // Nothing of it stays behind: no tint, no timer about to open a card.
   useEffect(() => () => {
     clearTimers();
     setHighlight(HOVER_HIGHLIGHT, null);
@@ -270,12 +245,11 @@ export const DocumentChangeMarks: React.FC<DocumentChangeMarksProps> = ({ body, 
         offset={CARD_OFFSET}
         width={440}
         shadow="md"
-        // Capped to the room on its side (`size` sets the dropdown's max height), as the block editor's tools are.
         middlewares={{ flip: true, shift: { padding: 12 }, size: { padding: 12 } }}
         returnFocus={false}
       >
         <Popover.Target>
-          {/* Where the card hangs from: the change's own span of the column. */}
+          {}
           <Box pos="absolute" left={28} right={28} top={open?.top ?? 0} h={Math.max(open?.height ?? 0, 2)} style={{ pointerEvents: 'none' }} />
         </Popover.Target>
         <Popover.Dropdown

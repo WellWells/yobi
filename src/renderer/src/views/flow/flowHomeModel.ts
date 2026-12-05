@@ -6,32 +6,20 @@ import { MESSAGE_PLATFORM_NAMES, isMessageSourcePlatform } from '../../../../sha
 import { FLOW_TEMPLATES } from './examples';
 import type { FlowTemplate } from './examples';
 
-/**
- * The flow page with no flow open: the user's flows as cards (search, filter, sort, grouped by
- * category) and, before there are any, a few templates to start from. Pure, so the page stays a
- * layout over these.
- */
-
 export type FlowHomeStatus = 'all' | 'enabled' | 'disabled';
 
 export interface FlowHomeFilter {
   status: FlowHomeStatus;
-  /** Any of these ways to start; empty = every flow. */
   kinds: readonly TriggerType[];
 }
 
 export type FlowHomeSort = 'order' | 'name' | 'lastRun';
 
 export interface FlowHomeGroup {
-  /** The category; null = flows in none (or no grouping at all). */
   name: string | null;
   flows: FlowDefinition[];
 }
 
-/**
- * One per gallery rail, for someone with no flows yet: each needs little setup and no account a
- * new user may not have (the fewest-questions pick of some rails is a LINE or Taiwan-only one).
- */
 export const FEATURED_TEMPLATE_KEYS = [
   'sel_translate', 'file_summary', 'morning_brief', 'page_change', 'telegram_digest', 'cmd_ask',
 ] as const;
@@ -44,28 +32,23 @@ export function triggerKindsOf(flow: FlowDefinition): TriggerType[] {
   return [...new Set([flow.trigger.type, ...(flow.extraTriggers ?? []).map((trigger) => trigger.type)])];
 }
 
-/** Whether 「執行」 can start it here: a flow only a bot command starts runs only from the bot. */
 export function runsFromButton(flow: FlowDefinition): boolean {
   return triggerKindsOf(flow).some((kind) => kind !== 'bot');
 }
 
-function searchable(text: string): string {
-  return text.normalize('NFKC').toLowerCase();
-}
-
-export function filterFlows(flows: readonly FlowDefinition[], query: string, filter: FlowHomeFilter): FlowDefinition[] {
-  const terms = searchable(query).split(/\s+/).filter(Boolean);
+export function filterFlows(
+  flows: readonly FlowDefinition[],
+  filter: FlowHomeFilter,
+  hits: ReadonlyMap<string, unknown> | null,
+): FlowDefinition[] {
   return flows.filter((flow) => {
     if (filter.status === 'enabled' && !flow.enabled) return false;
     if (filter.status === 'disabled' && flow.enabled) return false;
     if (filter.kinds.length > 0 && !triggerKindsOf(flow).some((kind) => filter.kinds.includes(kind))) return false;
-    if (terms.length === 0) return true;
-    const text = searchable(`${flow.name} ${flow.description ?? ''}`);
-    return terms.every((term) => text.includes(term));
+    return !hits || hits.has(flow.id);
   });
 }
 
-/** `lastRunAt`: when a flow last ran (ms); flows that have not stay last, in their order. */
 export function sortFlows(
   flows: readonly FlowDefinition[],
   sort: FlowHomeSort,
@@ -79,7 +62,6 @@ export function sortFlows(
   return [...flows];
 }
 
-/** By category in the sidebar's order (by name), the uncategorized last; no grouping when nothing shown is in one. */
 export function groupByCategory(
   flows: readonly FlowDefinition[],
   folders: readonly FlowFolder[],
@@ -98,14 +80,12 @@ function folderName(path: string): string {
   return path.split(/[\\/]+/).filter(Boolean).pop() ?? '';
 }
 
-/** How the flow starts, in a few characters: the keys, the command, the folder, the schedule, or its kind. */
 export function triggerFact(trigger: TriggerConfig, t: (key: string) => string, mac: boolean): string {
   const kind = t(`flow.trigger.${trigger.type}`);
   if (trigger.type === 'hotkey') return trigger.keys ? comboLabel(trigger.keys, mac) : kind;
   if (trigger.type === 'chat') return trigger.chatCommand ? `/${trigger.chatCommand}` : kind;
   if (trigger.type === 'bot') return trigger.botCommand ? `/${trigger.botCommand}` : kind;
   if (trigger.type === 'file') return folderName(trigger.watchFolder ?? '') || kind;
-  // The chats are ids the card must not show; the app they are on is the fact.
   if (trigger.type === 'message' && isMessageSourcePlatform(trigger.messagePlatform)) return `${kind} · ${MESSAGE_PLATFORM_NAMES[trigger.messagePlatform]}`;
   if (trigger.type === 'cron') return describeSchedule(trigger, t) || kind;
   return kind;

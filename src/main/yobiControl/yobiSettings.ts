@@ -1,17 +1,7 @@
-/**
- * The Settings page as two tools of the Yobi connector: read every setting the user can change by
- * hand, and change several at once (one confirmation). Each setting is a row of a catalog
- * (`yobiSettingsCatalog.ts`) whose writer is the one the Settings page itself calls, so a change
- * made here re-binds the hotkey, rebuilds the tray menu and so on exactly like a click would.
- *
- * Secrets, sign-ins, bot pairing and permissions, connector accounts and MCP servers are not rows:
- * they either hand out access or need the user at the screen, and stay in Settings.
- */
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { ToolError } from '../mcp/inProcessServer';
 import { ALSO_NAMED } from '../mcp/schemaAliases';
 
-/** The Settings page's categories, in its order; `models` also covers the model pickers. */
 export const SETTING_SECTIONS = [
   'models', 'answers', 'connectors', 'bots', 'general', 'appearance', 'notifications', 'links', 'export', 'shortcuts', 'statistics',
 ] as const;
@@ -20,20 +10,15 @@ export type SettingSection = (typeof SETTING_SECTIONS)[number];
 export type SettingKind = 'boolean' | 'choice' | 'number' | 'text' | 'list';
 
 export interface SettingSpec {
-  /** Dotted and stable: `answers.tone`, `notify.flow_failure`. */
   id: string;
   section: SettingSection;
-  /** What it does, in a few English words. */
   about: string;
   kind: SettingKind;
-  /** For `choice` and `list`: the allowed values (read when asked: languages and sites vary). */
   choices?: () => readonly string[];
   min?: number;
   max?: number;
-  /** For `text`. */
   maxLength?: number;
   read: () => unknown;
-  /** Applies a value already checked against the kind; a returned string is why it was refused. */
   write: (value: never) => void | string | Promise<void | string>;
 }
 
@@ -62,7 +47,6 @@ export const YOBI_SETTINGS_TOOLS: Tool[] = [
   {
     name: 'yobi_set_settings',
     description: 'Change Yobi settings by id (from yobi_get_settings): changes = {"<id>": value, …}, or id + value for one. The user confirms; nothing changes if any id or value is wrong.',
-    // Not `required`: models send one setting as {id, value} and would lose a turn to the refusal.
     inputSchema: {
       type: 'object',
       properties: {
@@ -100,7 +84,6 @@ export function getSettings(catalog: readonly SettingSpec[], args: Record<string
   });
   const sections: Record<string, Array<Record<string, unknown>>> = {};
   for (const spec of rows) {
-    // A switch says true/false by its value; the full listing is long enough without it.
     (sections[spec.section] ??= []).push({
       id: spec.id, value: spec.read(), about: spec.about, ...(spec.kind === 'boolean' ? {} : { allowed: allowedOf(spec) }),
     });
@@ -108,7 +91,6 @@ export function getSettings(catalog: readonly SettingSpec[], args: Record<string
   return { sections, ...(rows.length === 0 ? { note: 'No setting matched; leave out query to see them all.' } : {}), not_here: SETTINGS_NOT_HERE };
 }
 
-/** The value as the setting takes it, or a sentence saying what is wrong. */
 export function coerceSetting(spec: SettingSpec, raw: unknown): { value: unknown } | { problem: string } {
   switch (spec.kind) {
     case 'boolean': {
@@ -135,7 +117,6 @@ export function coerceSetting(spec: SettingSpec, raw: unknown): { value: unknown
       const choices = spec.choices?.() ?? [];
       const typed = String(raw ?? '').trim().toLowerCase();
       const match = choices.find((choice) => choice.toLowerCase() === typed)
-        // "en" for en-US: a language without its region, taken when only one choice fits.
         ?? onlyOne(choices.filter((choice) => typed !== '' && choice.toLowerCase().startsWith(`${typed}-`)));
       return match !== undefined ? { value: match } : { problem: `must be one of: ${choices.join(', ')}` };
     }
@@ -163,13 +144,8 @@ function onlyOne<T>(items: readonly T[]): T | undefined {
   return items.length === 1 ? items[0] : undefined;
 }
 
-/** Arguments of yobi_set_settings that are not a setting written at the top level. */
 const CALL_KEYS = new Set(['changes', 'id', 'value', 'confirm', 'intent']);
 
-/**
- * Every way a model wrote the changes: `changes` as an object or `[{id, value}]`, one `id` + `value`,
- * or setting ids as the call's own keys (`{"general.language": "en-US"}`).
- */
 function changesOf(args: Record<string, unknown>): Array<[string, unknown]> {
   const raw = args.changes;
   const wanted: Array<[string, unknown]> = Array.isArray(raw)
@@ -184,7 +160,6 @@ function changesOf(args: Record<string, unknown>): Array<[string, unknown]> {
   return wanted;
 }
 
-/** The row an id names: exact, else the one row whose last part it is (`language` → `general.language`). */
 function findSpec(catalog: readonly SettingSpec[], id: string): SettingSpec | undefined {
   const wanted = id.trim().toLowerCase();
   return catalog.find((spec) => spec.id.toLowerCase() === wanted)
@@ -193,15 +168,9 @@ function findSpec(catalog: readonly SettingSpec[], id: string): SettingSpec | un
 
 export interface SettingsPlan {
   planned: Array<{ spec: SettingSpec; value: unknown }>;
-  /** Why the call would change nothing; null when every change is valid. */
   refusal: string | null;
 }
 
-/**
- * Checks every change without writing anything. Also run before the user is asked to approve, so a
- * wrong guess is sent back to the model instead of costing the user an approval
- * (four approvals for one language switch, otherwise).
- */
 export function planSettings(catalog: readonly SettingSpec[], args: Record<string, unknown>): SettingsPlan {
   const wanted = changesOf(args);
   if (wanted.length === 0) {
@@ -224,10 +193,6 @@ export function planSettings(catalog: readonly SettingSpec[], args: Record<strin
   return { planned: [], refusal: `Nothing was changed. ${problems.join('. ')}. Read yobi_get_settings for the ids and allowed values.` };
 }
 
-/**
- * Checks every change first and refuses the whole call on any problem, then applies them in order.
- * `changed` gets the ids that really changed (for the Settings page to read them again).
- */
 export async function setSettings(
   catalog: readonly SettingSpec[],
   args: Record<string, unknown>,
@@ -239,7 +204,6 @@ export async function setSettings(
   const results: Array<Record<string, unknown>> = [];
   const changedIds: string[] = [];
   for (const { spec, value } of planned) {
-    // Read before the write: some writers hand back the same object they change.
     const before = structuredClone(spec.read());
     if (sameValue(before, value)) {
       results.push({ id: spec.id, result: 'already set', value: before });

@@ -16,10 +16,8 @@ interface TranslateConversationMenuProps {
   t: (key: string) => string;
 }
 
-/** Enough of the conversation to tell which language it is in. */
 const SAMPLE_CHARS = 4_000;
 
-/** ⋮ › "Translate the whole conversation ▸": a searchable language list; the copy opens when it is done. */
 export const TranslateConversationMenu: React.FC<TranslateConversationMenuProps> = ({ path, conversation, onClose, t }) => {
   const locale = useI18nStore((s) => s.locale);
   const recent = useTranslateStore((s) => s.recent);

@@ -1,13 +1,3 @@
-/**
- * The passages one question reads from the knowledge bases, packed into what the answering model
- * can take, as the research pipeline's `SourceDoc`s — one per file, so a citation `[n]` names a
- * file the user can open.
- *
- * A base small enough to fit is sent whole (Anthropic's Contextual Retrieval guidance: under the
- * model's window, skip retrieval); otherwise the best-ranked chunks come first, each with the chunk
- * before and after it (a passage often names its subject one paragraph earlier), until the budget
- * is spent. Within a file the passages keep the file's order.
- */
 import { charsPlusBreaks, utf8Len } from '../../shared/textBudget';
 import { kbCitationUrl } from '../../shared/knowledgeBase';
 import type { KnowledgeBase } from '../../shared/knowledgeBase';
@@ -16,7 +6,6 @@ import type { SourceDoc } from '../search/types';
 import { KB_AI_ORD_BASE } from './kbIndex';
 import type { KbChunkRow, KbIndex } from './kbIndex';
 
-/** Chunks ranked per question before packing; more than any budget takes. */
 export const KB_SEARCH_LIMIT = 40;
 const NEIGHBOURS = 1;
 const GAP = '\n\n[…]\n\n';
@@ -24,7 +13,6 @@ const GAP = '\n\n[…]\n\n';
 export interface KbSource {
   kb: KnowledgeBase;
   index: KbIndex;
-  /** The question is limited to these files of the base (the user's pick); absent = every file. */
   only?: readonly string[];
 }
 
@@ -38,12 +26,6 @@ function cost(text: string): { bytes: number; cpb: number } {
   return { bytes: utf8Len(text) + 16, cpb: charsPlusBreaks(text) + 8 };
 }
 
-/**
- * One chunk as the model reads it: where it sits (headings, PDF page), then its text. The header
- * starts with the file's name, which the source's title already gives; only that is dropped — a PDF
- * without headings keeps its `p.N`, which must not be cut with the name. A passage from the
- * AI description says so: it is a model's reading of the file, not the file's words.
- */
 function passageText(chunk: KbChunkRow): string {
   const name = chunk.path.split('/').pop() ?? chunk.path;
   const head = chunk.head.startsWith(name) ? chunk.head.slice(name.length) : chunk.head;
@@ -75,11 +57,6 @@ function toDocs(chosen: readonly Passage[]): SourceDoc[] {
     });
 }
 
-/**
- * A quick bound before building the whole base: everything a question could be handed — AI
- * descriptions included (left out, a base of analysed scans counts 0 characters and
- * 361,606 bytes go out against a 240,000 budget).
- */
 function wholeBaseMayFit(sources: readonly KbSource[], budget: SynthesisBudget): boolean {
   let cpb = 0;
   for (const { index, only } of sources) {
@@ -89,7 +66,6 @@ function wholeBaseMayFit(sources: readonly KbSource[], budget: SynthesisBudget):
   return cpb <= budget.charsPlusBreaks;
 }
 
-/** The whole bases as sources, or null when what would really be sent is past the budget. */
 function wholeBase(sources: readonly KbSource[], hits: readonly Passage[], budget: SynthesisBudget): SourceDoc[] | null {
   if (!wholeBaseMayFit(sources, budget)) return null;
   const best = new Map(hits.map((hit) => [`${hit.kb.id}\n${hit.chunk.path}`, hit.score]));
@@ -106,10 +82,6 @@ function wholeBase(sources: readonly KbSource[], hits: readonly Passage[], budge
   return bytes <= budget.bytes && cpb <= budget.charsPlusBreaks ? docs : null;
 }
 
-/**
- * The cited material for `queries` (the person's words first, then any keywords written for them).
- * Empty when nothing in the bases matches.
- */
 export function retrieveKbDocs(sources: readonly KbSource[], queries: readonly string[], budget: SynthesisBudget): SourceDoc[] {
   if (sources.length === 0) return [];
   const hits: Passage[] = sources

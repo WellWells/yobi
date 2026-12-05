@@ -2,13 +2,6 @@ import type { Blockquote, Parent, Root } from 'mdast';
 import type {} from 'mdast-util-to-hast';
 import { ALERT_KINDS, type AlertKind, type MarkdownLabels } from '../../../shared/markdownLabels';
 
-/**
- * GitHub's callouts: a blockquote whose first line is only `[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`,
- * `[!WARNING]` or `[!CAUTION]`. The marker is replaced by a title in the app language and the
- * quote is tagged with its kind for colour. Runs before `remark-breaks`, while the marker and the
- * first line of the body are still one text node.
- */
-
 const MARKER = /^\[!([a-z]+)\][ \t]*(?:\n|$)/i;
 
 function alertKind(value: string): AlertKind | null {

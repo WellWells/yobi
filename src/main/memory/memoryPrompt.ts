@@ -2,14 +2,12 @@ import { memoryNearlyFull, memoryUsedChars } from '../../shared/userMemory';
 import type { UserMemoryEntry } from '../../shared/userMemory';
 import { MEMORY_LINE_SYNTAX, MEMORY_REVIEW_SYNTAX } from './memoryProtocol';
 
-/** The "changed since this chat began" list rides on every native turn; past this it only says so. */
 const NATIVE_CHANGES_MAX_CHARS = 600;
 
 export function memoryIsFull(entries: readonly UserMemoryEntry[]): boolean {
   return memoryNearlyFull(memoryUsedChars(entries));
 }
 
-/** The local calendar day an entry was last written, as `2026-11-21`; empty when the time is unreadable. */
 export function entryDay(entry: UserMemoryEntry): string {
   const at = new Date(entry.updatedAt || entry.createdAt);
   if (Number.isNaN(at.getTime())) return '';
@@ -17,10 +15,6 @@ export function entryDay(entry: UserMemoryEntry): string {
   return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`;
 }
 
-/**
- * Each entry with the day it was written: "Mother is in the ICU" or "moving next month" is read
- * against that day, so the model writes a situation as it stands and never has to know the date.
- */
 function entryLines(entries: readonly UserMemoryEntry[]): string[] {
   return entries.map((entry) => {
     const day = entryDay(entry);
@@ -28,17 +22,6 @@ function entryLines(entries: readonly UserMemoryEntry[]): string[] {
   });
 }
 
-/*
- * The write rule, shared in substance by chat and the agent. What decides is whether it still
- * matters a month from now, not whether it is about the user alone; the model reads the whole
- * exchange, so an answer to its question counts; when unsure and harmless it saves, because every
- * change is shown with an undo.
- */
-
-/**
- * For the chat instruction, which is written in the user's voice. No blank line anywhere: the
- * instruction block ends at the first one.
- */
 export function renderChatMemoryBlock(entries: readonly UserMemoryEntry[]): string {
   return [
     ...(entries.length > 0
@@ -55,12 +38,6 @@ export function renderChatMemoryBlock(entries: readonly UserMemoryEntry[]): stri
   ].join('\n');
 }
 
-/**
- * A native follow-up resends nothing, so the rule would live only in the thread's first message
- * and fade. This one line keeps it, and lists what changed after that first message — the id a
- * new entry was given, and an entry the user rewrote by hand — so a later update targets the text
- * as it is now.
- */
 export function renderNativeMemoryReminder(changed: readonly UserMemoryEntry[]): string {
   const base = `Memory lines still apply — you decide what to save, I will not say "remember" (${MEMORY_LINE_SYNTAX}; to tidy the whole memory: ${MEMORY_REVIEW_SYNTAX}).`;
   if (changed.length === 0) return base;
@@ -70,21 +47,14 @@ export function renderNativeMemoryReminder(changed: readonly UserMemoryEntry[]):
     : `${base} Memory changed since this chat began; use memory_add for anything new.`;
 }
 
-/** Entries created or changed after `sinceIso`; none when the thread's start is unknown. */
 export function entriesChangedSince(entries: readonly UserMemoryEntry[], sinceIso: string | undefined): UserMemoryEntry[] {
   const since = sinceIso ? Date.parse(sinceIso) : Number.NaN;
   if (!Number.isFinite(since)) return [];
   return entries.filter((entry) => Date.parse(entry.updatedAt) > since);
 }
 
-/** Opens the agent's write rule; `hasMemorySection` finds it to add the reminder where a finish is described. */
 export const AGENT_MEMORY_HEADING = 'MEMORY (you decide — the user will not say "remember"):';
 
-/**
- * For the agent's turn and finish prompts. The answer goes into "content", so that is where the lines go.
- * The header says what the facts are for: without it, a goal of just "1" gets turned into a
- * question whose choices are the facts, then into the task.
- */
 export function renderAgentMemoryBlock(entries: readonly UserMemoryEntry[]): string {
   return [
     ...(entries.length > 0
@@ -101,7 +71,6 @@ export function renderAgentMemoryBlock(entries: readonly UserMemoryEntry[]): str
   ].join('\n');
 }
 
-/** Read-only, for a flow step that opted in: no rules, because nothing a flow says is remembered. */
 export function renderFlowMemoryBlock(entries: readonly UserMemoryEntry[]): string {
   if (entries.length === 0) return '';
   return ['Saved memory about me (use it when relevant):', ...entries.map((entry) => `- ${entry.text}`)].join('\n');

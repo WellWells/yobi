@@ -1,12 +1,5 @@
 import { StreamFormatError } from './streamTypes';
 
-/*
- * DASH `SegmentTemplate` addressing (ISO/IEC 23009-1 §5.3.9.4): the `$…$` identifiers of a
- * template URL, and the segments a template stands for — numbered by `@duration`, or listed by a
- * `SegmentTimeline` of `<S t d r>` entries.
- */
-
-/** Far more than any real video (a 10-hour stream of 2-second segments is 18,000): a runaway manifest. */
 const MAX_SEGMENTS = 100_000;
 
 export interface TemplateVars {
@@ -16,7 +9,6 @@ export interface TemplateVars {
   Time?: number;
 }
 
-/** `$Number%05d$` → `00042`; `$$` → `$`. An identifier the template has but `vars` lacks is an error. */
 export function expandTemplate(template: string, vars: TemplateVars): string {
   return template.replace(/\$(RepresentationID|Number|Bandwidth|Time|)(?:%0(\d+)d)?\$/g, (_all, name: string, width?: string) => {
     if (name === '') return '$';
@@ -36,11 +28,6 @@ function checkCount(count: number): void {
   if (count > MAX_SEGMENTS) throw new StreamFormatError(`The manifest lists over ${MAX_SEGMENTS} segments`);
 }
 
-/**
- * The `$Number$` and `$Time$` of each media segment, in order. `attrs` are the template's (merged
- * with what it inherits); `timeline` its `<S>` entries' attributes; `durationS` the period's length,
- * which bounds `@duration` numbering and an `r="-1"` repeat.
- */
 export function templateSegments(
   attrs: Readonly<Record<string, string>>,
   timeline: ReadonlyArray<Readonly<Record<string, string>>> | undefined,
@@ -76,7 +63,6 @@ export function templateSegments(
   }
   const duration = int(attrs.duration, 0);
   if (duration <= 0 || durationS <= 0) throw new StreamFormatError('The segment template has neither a timeline nor a duration');
-  // A hair under a whole number of segments is that number, not one more.
   const count = Math.ceil((durationS * timescale) / duration - 1e-6);
   checkCount(count);
   for (let i = 0; i < count; i++) out.push({ Number: startNumber + i, Time: offset + i * duration });

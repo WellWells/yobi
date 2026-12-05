@@ -21,18 +21,10 @@ import { getOutputDir } from './files';
 import { busyReasonReader } from './conversationBusyCheck';
 import { sendLog } from './helpers';
 
-/*
- * Conversation folders are real folders directly inside outputs, one level (Apple's sidebars stop
- * at two levels: the folder and its notes). Renaming one moves every conversation in it at once, so
- * it is refused while any of them is busy, exactly like moving them one by one; deleting one moves
- * its conversations to Recently Deleted, and the folder goes only when nothing else is left in it.
- */
-
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** The folders directly inside outputs, by name; dot-named ones and anything not a folder are left out. */
 export async function listConversationFolders(): Promise<ConversationFolder[]> {
   const root = await getOutputDir();
   const entries = await fs.readdir(root, { withFileTypes: true }).catch(() => []);
@@ -42,7 +34,6 @@ export async function listConversationFolders(): Promise<ConversationFolder[]> {
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** The folder on disk called `name` (any case), or null. */
 async function findFolder(name: unknown): Promise<ConversationFolder | null> {
   if (typeof name !== 'string') return null;
   const key = folderKey(normalizeFolderName(name));
@@ -51,10 +42,6 @@ async function findFolder(name: unknown): Promise<ConversationFolder | null> {
 }
 
 export interface CreateFolderOptions {
-  /**
-   * Making a deleted folder again (the undo of deleting an empty one): a system folder's name is
-   * fine, and a folder already back under that name (Yobi wrote there meanwhile) is success.
-   */
   restoring?: boolean;
 }
 
@@ -66,7 +53,6 @@ export async function createConversationFolder(raw: unknown, options: CreateFold
     const back = existing.find((other) => folderKey(other) === folderKey(name));
     if (back) return { ok: true, name: back };
   }
-  // Restoring checks the name as its own: only a new folder is kept off the system names.
   const problem = folderNameProblem(name, existing, options.restoring ? name : undefined);
   if (problem) return { ok: false, error: problem };
   try {
@@ -79,13 +65,11 @@ export async function createConversationFolder(raw: unknown, options: CreateFold
   }
 }
 
-/** The conversations something is about to write to. */
 function busyConversations(files: readonly string[]): Set<string> {
   const busyReasonOf = busyReasonReader();
   return new Set(files.filter((file) => busyReasonOf(file) !== null));
 }
 
-/** Runs `work` holding every file's write queue, so nothing writes to them while the folder moves. */
 function holdingFiles<T>(files: readonly string[], work: () => Promise<T>): Promise<T> {
   const held = files.reduceRight<() => Promise<T>>((inner, file) => () => withConversationFile(file, inner), work);
   return held();
@@ -93,11 +77,6 @@ function holdingFiles<T>(files: readonly string[], work: () => Promise<T>): Prom
 
 class FolderBusyError extends Error {}
 
-/**
- * Renames a folder, carrying everything that pointed at its conversations along (the bot chats,
- * saved Agent runs, the renderer's open conversation). Yobi's own folders cannot be renamed: it
- * writes into them by name.
- */
 export async function renameConversationFolder(fromRaw: unknown, toRaw: unknown): Promise<FolderActionResult> {
   const folder = await findFolder(fromRaw);
   if (!folder) return { ok: false, error: 'missing' };
@@ -117,7 +96,6 @@ export async function renameConversationFolder(fromRaw: unknown, toRaw: unknown)
 
   try {
     await holdingFiles(files, async () => {
-      // A send may have started while this waited for the files' queues.
       if (files.some((file) => conversationBusyReason(file) !== null)) throw new FolderBusyError();
       await fs.rename(fromDir, toDir);
     });
@@ -137,7 +115,6 @@ export async function renameConversationFolder(fromRaw: unknown, toRaw: unknown)
   return { ok: true, name };
 }
 
-/** Removes the empty folders under `dir` and then `dir` itself when it is empty. True when it is gone. */
 async function removeIfEmpty(dir: string): Promise<boolean> {
   const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => null);
   if (!entries) return false;
@@ -147,12 +124,6 @@ async function removeIfEmpty(dir: string): Promise<boolean> {
   return fs.rmdir(dir).then(() => true, () => false);
 }
 
-/**
- * Deletes a folder the Apple Notes way: its conversations go to Recently Deleted (each remembers the
- * folder, so restoring one makes it again), then the folder goes unless something is still in it —
- * a conversation something is writing to, or files that are not conversations, which Yobi does not
- * own. A system folder can be deleted too; Yobi makes it again the next time it writes there.
- */
 export async function deleteConversationFolder(raw: unknown): Promise<FolderDeleteResult & { trashedPaths: string[] }> {
   const folder = await findFolder(raw);
   const empty = { trashIds: [], busy: 0, failed: 0, removed: false, trashedPaths: [] };
@@ -165,7 +136,6 @@ export async function deleteConversationFolder(raw: unknown): Promise<FolderDele
 
   let trashIds: string[] = [];
   let failed: string[] = [];
-  // Recently Deleted checks again under its lock: a send may have started since the check above.
   let lateBusy: string[] = [];
   if (free.length > 0) {
     try {

@@ -2,6 +2,7 @@ import type { TriggerConfig } from './types';
 import { BOT_COMMAND_RE, SYSTEM_EVENTS } from './types';
 import type { SystemEvent } from './types';
 import { parseCronToScheduleFields } from './flowSchedule';
+import { isSchedulableCron } from './cronSyntax';
 import { isUsableWatchFolder, parseWatchPatterns } from './flowFileTrigger';
 import { oneTimeTriggerFromRunAt } from './flowRunAt';
 import { MAX_MESSAGE_CHATS, isMessageSourcePlatform, messageKeywords, messageTriggerChats } from './flowMessageTrigger';
@@ -24,18 +25,6 @@ function isValidAccelerator(keys: string): boolean {
   return modifiers.length > 0 || ACCEL_BARE_KEY_RE.test(key);
 }
 
-function isPlausibleCronExpression(expression: string): boolean {
-  const parts = expression.split(/\s+/);
-  if (parts.length !== 5 && parts.length !== 6) return false;
-  const [minute, hour, dayOfMonth, month, dayOfWeek] = parts.slice(parts.length - 5);
-  const numeric = /^[\d*,/-]+$/;
-  const named = /^[\da-z*,/-]+$/i;
-  return (parts.length === 5 || numeric.test(parts[0]))
-    && numeric.test(minute) && numeric.test(hour) && numeric.test(dayOfMonth)
-    && named.test(month) && named.test(dayOfWeek);
-}
-
-/** The folder is required and must stand on its own; a blank pattern means any file. */
 function validateFileTrigger(tr: Record<string, unknown>): TriggerValidationResult {
   const watchFolder = typeof tr.watchFolder === 'string' ? tr.watchFolder.trim() : '';
   if (!watchFolder) return { ok: false, error: 'File trigger is missing "watchFolder"' };
@@ -55,10 +44,6 @@ function validateFileTrigger(tr: Record<string, unknown>): TriggerValidationResu
   };
 }
 
-/**
- * The app and at least one chat are required; chats come as a list or, written by hand, as one
- * line separated by commas or new lines. A blank keyword means every message.
- */
 function validateMessageTrigger(tr: Record<string, unknown>): TriggerValidationResult {
   const platform = typeof tr.messagePlatform === 'string' ? tr.messagePlatform.trim() : '';
   if (!isMessageSourcePlatform(platform)) {
@@ -96,12 +81,11 @@ export function validateTrigger(raw: unknown): TriggerValidationResult {
     return { ok: true, trigger: { type: 'hotkey', keys } };
   }
   if (tr.type === 'cron') {
-    // The flow compiler's one-time schedule; never stored, so a saved flow never comes back through here with it.
     if (typeof tr.runAt === 'string' && tr.runAt.trim()) return oneTimeTriggerFromRunAt(tr.runAt);
     const cronExpression = typeof tr.cronExpression === 'string' ? tr.cronExpression.trim() : '';
     if (!cronExpression) return { ok: false, error: 'Cron trigger is missing "cronExpression"' };
-    if (!isPlausibleCronExpression(cronExpression)) {
-      return { ok: false, error: `Invalid cronExpression "${cronExpression}" — use standard 5-field cron (minute hour day-of-month month day-of-week), e.g. "0 8 * * 1-5", or 6 fields with leading seconds` };
+    if (!isSchedulableCron(cronExpression)) {
+      return { ok: false, error: `Invalid cronExpression "${cronExpression}" — use standard 5-field cron (minute 0-59, hour 0-23, day-of-month 1-31 or L for the last day, month 1-12, day-of-week 0-7), e.g. "0 8 * * 1-5", or 6 fields with leading seconds` };
     }
     const scheduleFields = parseCronToScheduleFields(cronExpression);
     return { ok: true, trigger: scheduleFields ? { type: 'cron', cronExpression, ...scheduleFields } : { type: 'cron', cronExpression } };

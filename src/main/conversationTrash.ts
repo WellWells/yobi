@@ -10,18 +10,10 @@ import type { ConversationBusyReason } from '../shared/conversationMove';
 import { conversationBusyReason } from './conversationBusy';
 import { busyReasonReader } from './conversationBusyCheck';
 import { conversationTrashDir } from './conversationTrashPaths';
-import { getOutputDir, getUniquePath } from './files';
+import { buildSafeFileNameFromTitle, getOutputDir, getUniquePath } from './files';
 import { cancelAwaitingRunsIn } from './flow/agent/agentRunStore';
 import { Mutex } from './flow/lanes';
 import { deleteConversationFiles, forgetOrphanedConversations } from './history/conversationHistory';
-
-/*
- * Recently Deleted, like Apple Notes: deleting a conversation moves its file here for
- * TRASH_RETENTION_DAYS, and only then is it — with its versions and Notion sync state — gone for
- * good. The folder holds `<trashId>.md` files and `index.json`, which records where each came from.
- * Everything is addressed by a trash id found in the index, never by a path the renderer sent.
- * One lock covers every change, so the index is read, changed and written back in one piece.
- */
 
 export { TRASH_DIR_NAME, conversationTrashDir } from './conversationTrashPaths';
 export { TRASH_RETENTION_DAYS };
@@ -33,11 +25,9 @@ const FIRST_LINE_H1 = /^#\s+(.+)$/;
 
 interface TrashEntry {
   trashId: string;
-  /** Relative to outputs, `/`-separated: the file name, or one folder and the file name. */
   originalRelativePath: string;
   title: string;
   deletedAt: string;
-  /** The thread marker's id: what its versions and Notion sync state are filed under. */
   threadId?: string;
 }
 
@@ -74,10 +64,6 @@ function parseEntry(value: unknown): TrashEntry | null {
   };
 }
 
-/**
- * The index. Only a missing index is an empty trash: one that cannot be read or makes no sense
- * throws, so nothing writes a fresh index over entries it could not see, and nothing is swept.
- */
 async function readIndex(): Promise<TrashEntry[]> {
   let raw: string;
   try {
@@ -96,7 +82,6 @@ async function writeIndex(entries: readonly TrashEntry[]): Promise<void> {
   await writeFileAtomic(indexPath(), `${JSON.stringify({ v: 1, items: entries }, null, 2)}\n`);
 }
 
-/** Rename, or copy then delete when the two folders are on different volumes. */
 async function moveFile(from: string, to: string): Promise<void> {
   try {
     await fs.rename(from, to);
@@ -126,11 +111,6 @@ function isPlainSegment(segment: string): boolean {
   return segment !== '.' && segment !== '..' && !segment.includes(':');
 }
 
-/**
- * Where a conversation goes back to: its folder (one level, as the sidebar has; a deeper file goes
- * back to its top folder) and its name. A folder that climbs out or names a drive is dropped; a
- * name that does, or is not a `.md`, becomes `untitled.md`. The index is a file on disk, not proof.
- */
 export function restoreTarget(outputDir: string, originalRelativePath: string): string {
   const segments = originalRelativePath.split(/[\\/]+/).filter(Boolean);
   const name = segments.at(-1) ?? '';
@@ -149,7 +129,6 @@ function toListing(entry: TrashEntry): TrashedConversation {
   };
 }
 
-/** What is in Recently Deleted, newest first. An unreadable index lists nothing. */
 export async function listTrash(): Promise<TrashedConversation[]> {
   return lock.runExclusive(async () => {
     const entries = await readIndex().catch((err: unknown) => {
@@ -163,7 +142,6 @@ export async function listTrash(): Promise<TrashedConversation[]> {
   });
 }
 
-/** Splits off the files something is writing to right now; those stay where they are. */
 function withoutBusy(
   filePaths: readonly string[],
   busy: TrashBusyFile[],
@@ -176,15 +154,6 @@ function withoutBusy(
   });
 }
 
-/**
- * Moves conversations into Recently Deleted. Their versions and Notion sync state stay: the
- * conversation may come back. The index is written before the files move, so a crash between the
- * two leaves an entry without a file (dropped by the sweep), never a file nobody can find.
- * `failed` lists the files that could not be moved; a file already gone is in neither list.
- * A file something is writing to (`conversationBusyReason`) is left and listed in `busy`: the
- * answer on its way would otherwise land in a new file at the top of the list. A question an Agent
- * run left waiting does not hold its conversation: the run is cancelled once the file has gone.
- */
 export async function trashConversations(filePaths: readonly string[], outputDir: string, now = new Date()): Promise<TrashResult> {
   return lock.runExclusive(async () => {
     const busy: TrashBusyFile[] = [];
@@ -219,7 +188,6 @@ export async function trashConversations(filePaths: readonly string[], outputDir
     const failed: string[] = [];
     let skipped = 0;
     for (const { filePath, entry } of planned) {
-      // A send may have started while the index was being read and written.
       const reason = conversationBusyReason(filePath);
       if (reason) {
         busy.push({ path: filePath, reason });
@@ -240,10 +208,6 @@ export async function trashConversations(filePaths: readonly string[], outputDir
   });
 }
 
-/**
- * Puts conversations back where they were: the folder is made again when it is gone, and a name
- * taken in the meantime gets a number. Ids not in the index are ignored. Returns the restored paths.
- */
 export async function restoreFromTrash(trashIds: readonly unknown[], outputDir: string): Promise<string[]> {
   const wanted = new Set(trashIds.filter(isTrashId));
   if (wanted.size === 0) return [];
@@ -255,7 +219,6 @@ export async function restoreFromTrash(trashIds: readonly unknown[], outputDir: 
     for (const entry of entries) {
       if (!wanted.has(entry.trashId)) continue;
       let target = restoreTarget(outputDir, entry.originalRelativePath);
-      // A file now sits where the folder was: back to the top level.
       if (!await fs.mkdir(path.dirname(target), { recursive: true }).then(() => true, () => false)) {
         target = path.join(outputDir, path.basename(target));
       }
@@ -275,44 +238,81 @@ export async function restoreFromTrash(trashIds: readonly unknown[], outputDir: 
   });
 }
 
-/**
- * Deletes for good, then forgets the versions and Notion sync state of every id no conversation in
- * outputs or still in the trash names. Runs inside the lock: a file moving between the two folders
- * while they are read could be missed by both, and its history wrongly deleted.
- */
+async function unindexedFiles(entries: readonly TrashEntry[]): Promise<string[]> {
+  const known = new Set(entries.map((entry) => entry.trashId));
+  const names = await fs.readdir(conversationTrashDir()).catch((): string[] => []);
+  return names
+    .filter((name) => name.endsWith('.md'))
+    .map((name) => name.slice(0, -'.md'.length))
+    .filter((id) => isTrashId(id) && !known.has(id));
+}
+
+async function adoptUnindexedFiles(now: Date): Promise<void> {
+  const entries = await readIndex().catch(() => null);
+  if (!entries) return;
+  const adopted = await Promise.all((await unindexedFiles(entries)).map(async (trashId): Promise<TrashEntry> => {
+    const raw = await fs.readFile(storedPath(trashId), 'utf-8').catch(() => null);
+    const threadId: unknown = raw === null ? null : threadOf(raw).id;
+    const title = titleOf(raw, `${trashId}.md`);
+    return {
+      trashId,
+      originalRelativePath: `${buildSafeFileNameFromTitle(title)}.md`,
+      title,
+      deletedAt: now.toISOString(),
+      ...(isConversationId(threadId) ? { threadId } : {}),
+    };
+  }));
+  if (adopted.length === 0) return;
+  await writeIndex([...entries, ...adopted]);
+  console.warn(`[trash] ${adopted.length} file(s) the index did not name are listed again`);
+}
+
 async function purgeEntries(pick: (entry: TrashEntry) => boolean, outputDir: string): Promise<number> {
   const entries = await readIndex().catch(() => null);
   if (!entries) return 0;
   const doomed = entries.filter(pick);
-  if (doomed.length === 0) return 0;
-  // Files first: if the index write then fails, its entries point at nothing and are dropped later.
-  for (const entry of doomed) await fs.rm(storedPath(entry.trashId), { force: true }).catch(() => undefined);
-  const gone = new Set(doomed.map((entry) => entry.trashId));
-  await writeIndex(entries.filter((entry) => !gone.has(entry.trashId)));
-  const ids = new Set(doomed.flatMap((entry) => (entry.threadId ? [entry.threadId] : [])));
-  await forgetOrphanedConversations(ids, [outputDir, conversationTrashDir()]);
-  return doomed.length;
+  const deleted: TrashEntry[] = [];
+  for (const entry of doomed) {
+    try {
+      await fs.rm(storedPath(entry.trashId), { force: true });
+      deleted.push(entry);
+    } catch {
+    }
+  }
+  const ids = new Set(deleted.flatMap((entry) => (entry.threadId ? [entry.threadId] : [])));
+  if (deleted.length > 0) {
+    const gone = new Set(deleted.map((entry) => entry.trashId));
+    await writeIndex(entries.filter((entry) => !gone.has(entry.trashId)));
+  }
+  if (ids.size > 0) await forgetOrphanedConversations(ids, [outputDir, conversationTrashDir()]);
+  return deleted.length;
 }
 
-/** Deletes the given conversations in the trash for good, or all of them. Returns how many. */
 export async function purgeTrash(trashIds: readonly unknown[] | 'all', outputDir: string): Promise<number> {
   const wanted = trashIds === 'all' ? null : new Set(trashIds.filter(isTrashId));
   if (wanted?.size === 0) return 0;
-  return lock.runExclusive(() => purgeEntries((entry) => wanted === null || wanted.has(entry.trashId), outputDir));
+  return lock.runExclusive(async () => {
+    if (wanted === null) {
+      await adoptUnindexedFiles(new Date()).catch((err: unknown) => {
+        console.warn(`[trash] could not list the files the index did not name: ${err instanceof Error ? err.message : String(err)}`);
+      });
+    }
+    return purgeEntries((entry) => wanted === null || wanted.has(entry.trashId), outputDir);
+  });
 }
 
-/** Deletes what has been in the trash for TRASH_RETENTION_DAYS, and entries whose file is gone. */
 export async function sweepExpiredTrash(outputDir: string, now = new Date()): Promise<number> {
-  return lock.runExclusive(() => purgeEntries(
-    (entry) => expiresAt(entry) <= now.getTime() || !existsSync(storedPath(entry.trashId)),
-    outputDir,
-  ));
+  return lock.runExclusive(async () => {
+    await adoptUnindexedFiles(now).catch((err: unknown) => {
+      console.warn(`[trash] could not list the files the index did not name: ${err instanceof Error ? err.message : String(err)}`);
+    });
+    return purgeEntries(
+      (entry) => expiresAt(entry) <= now.getTime() || !existsSync(storedPath(entry.trashId)),
+      outputDir,
+    );
+  });
 }
 
-/**
- * Deletes outright, for files that could not go to the trash, after the user agreed. A history a
- * conversation in the trash still names stays.
- */
 export async function deleteConversationsPermanently(filePaths: readonly string[], outputDir: string): Promise<number> {
   return lock.runExclusive(async () => {
     await fs.mkdir(conversationTrashDir(), { recursive: true }).catch(() => undefined);
@@ -324,7 +324,6 @@ export async function deleteConversationsPermanently(filePaths: readonly string[
 
 let sweepTimer: ReturnType<typeof setInterval> | null = null;
 
-/** Sweeps now, then once a day while the app runs; `onSwept` hears when something was deleted. */
 export function startTrashSweep(onSwept: () => void): void {
   if (sweepTimer) return;
   const sweep = (): void => {

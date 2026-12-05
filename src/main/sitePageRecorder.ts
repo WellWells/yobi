@@ -1,25 +1,13 @@
 import type { WebContents } from 'electron';
 
-/*
- * What a site page's own scripts receive, kept for the read (`sitePage.ts`, a site's `records`):
- * some answers a site gives its own page it refuses to an address fetched by anything else. Read
- * through the DevTools protocol; nothing is asked of the site that the page did not ask itself.
- */
-
 export interface RecordedResponse {
   url: string;
   status: number;
   body: string;
 }
 
-/** Enough for a page's own requests of one kind; a page that polls does not grow it without end. */
 const MAX_RECORDED = 20;
 
-/**
- * Records, from now on, the page's answers whose address `matches`. `contents` must be on a page
- * already (a blank one): one that never loaded a page has nothing to answer the protocol. A window
- * that cannot be watched records nothing; the read goes on without.
- */
 export async function recordResponses(contents: WebContents, matches: (url: string) => boolean): Promise<readonly RecordedResponse[]> {
   const recorded: RecordedResponse[] = [];
   const pending = new Map<string, { url: string; status: number }>();
@@ -44,7 +32,6 @@ export async function recordResponses(contents: WebContents, matches: (url: stri
     });
     await dbg.sendCommand('Network.enable');
   } catch {
-    // Nothing recorded: what needs it does without.
   }
   return recorded;
 }

@@ -30,16 +30,10 @@ interface MonthDayGridProps {
   selected: number[];
   onToggle: (day: number) => void;
   t: (key: string) => string;
-  /** Yearly clamps to the chosen month's length; monthly always shows all 31. */
   maxDay?: number;
   showLastDay?: boolean;
 }
 
-/**
- * Deliberately NOT weekday-aligned. A real calendar has to pick a reference month to lay out, which
- * would imply that "the 15th" lands on the same weekday every month. The grid is 7 wide because
- * that reads as a calendar, not because the columns mean weekdays.
- */
 export const MonthDayGrid: React.FC<MonthDayGridProps> = ({
   selected, onToggle, t, maxDay = 31, showLastDay = false,
 }) => {
@@ -95,7 +89,6 @@ function startOfDay(date: Date): Date {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate());
 }
 
-/** The only weekday-aligned grid here: picking one specific date is the case where weekday matters. */
 export const CalendarGrid: React.FC<CalendarGridProps> = ({ value, onChange, t }) => {
   const selectedDate = useMemo(() => {
     const parsed = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);

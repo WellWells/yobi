@@ -10,31 +10,18 @@ import { getByokContextTokensForUrl } from '../providers/byokModelLimits';
 import type { AgentSkillEntry } from './skillStore';
 import { stageSkillDraft } from './skillTextFiles';
 
-/*
- * "Try it": one request the user types, run the way a real request would be — the agent on the
- * model the user picked, the draft (a staged copy, not the installed skill) offered beside the
- * other installed skills, read-only tools, no connectors (their catalog is tokens on every turn).
- * What comes back is what the user needs to judge it: which skill the agent loaded, which scripts
- * it ran and the answer. One click is one run; nothing grades the answer with another model call,
- * and nothing is saved, remembered or changed.
- */
-
-/** Room to load the skill, read a file, run its script twice and answer. */
 export const TRY_MAX_TURNS = 8;
 
 export interface SkillTryRun {
   files: SkillTextFiles;
-  /** The installed skill the files belong to: its other files are staged with them, and its copy is not offered. */
   base?: string;
   request: string;
-  /** The other enabled skills, offered beside the draft as a real request would see them. */
   installed: readonly AgentSkillEntry[];
   providerUrl: string;
   deps: FlowExecutorDeps;
   signal?: AbortSignal;
 }
 
-/** The skills the run loaded and the scripts it ran through `use_skill`, from the run itself. */
 function skillWatcher(names: readonly string[]): { onTrace: (event: AgentTraceEvent) => void; loaded: string[]; scripts: SkillTryScript[] } {
   const loaded: string[] = [];
   const scripts: SkillTryScript[] = [];
@@ -67,7 +54,6 @@ export async function runSkillTry(run: SkillTryRun): Promise<SkillTryResult> {
   if (!parsed.name || hasFatalIssue(parsed.issues)) return { ok: false, reason: 'invalid' };
   const draft: AgentSkillEntry = { name: parsed.name, trigger: skillTriggerText(parsed), modelInvocable: parsed.modelInvocable };
   const entries = [...run.installed.filter((entry) => entry.name !== run.base && entry.name !== draft.name), draft];
-  // Only named, it would not be offered for this request at all: no model call can say otherwise.
   if (!offeredSkills(entries, run.request).some((entry) => entry.name === draft.name)) return { ok: false, reason: 'onlyNamed' };
   const staged = await stageSkillDraft(run.files, run.base);
   const watcher = skillWatcher(entries.map((entry) => entry.name));
@@ -79,7 +65,6 @@ export async function runSkillTry(run: SkillTryRun): Promise<SkillTryResult> {
       skillEntries: entries,
       skillDirOf: (name) => (name === draft.name ? staged.dir : null),
       maxTurns: TRY_MAX_TURNS,
-      // A try on a BYOK key is held to the sizes the real run would get.
       getContextTokens: getByokContextTokensForUrl,
       onTrace: watcher.onTrace,
       ...(run.signal ? { signal: run.signal } : {}),

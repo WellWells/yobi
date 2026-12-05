@@ -1,7 +1,3 @@
-/**
- * What the Taiwan rail connector's tool descriptions cannot say on their own. Its tools need no
- * contract table: all are read-only and say so in their annotations.
- */
 export const RAIL_NOTES = [
   'TAIWAN RAIL NOTES:',
   '- Train times, delays and fares come only from these tools, never from memory.',

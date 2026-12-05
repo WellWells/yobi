@@ -9,10 +9,6 @@ interface WebDialogProps {
   confirmText: string;
   cancelText: string;
   danger?: boolean;
-  /**
-   * Above the default only when it opens over another dialog. The default is a dialog's layer: a
-   * confirm asked from inside Settings (its dialog is Z_SETTINGS) must open over it, not behind.
-   */
   zIndex?: number;
   onConfirm: () => void;
   onCancel: () => void;
@@ -57,8 +53,7 @@ export const WebDialog: React.FC<WebDialogProps> = ({
       {description}
     </Text>
     <Group justify="flex-end" gap={8}>
-      {/* A destructive confirm opens on Cancel (WCAG 3.3.4 spirit): an Enter
-          pressed by habit must not delete. Any other confirm opens on its action. */}
+      {}
       <Button
         variant="default"
         onClick={onCancel}

@@ -16,7 +16,6 @@ interface Props {
   t: (key: string) => string;
 }
 
-/** The model that answers a bot message naming none; a model command such as `/gemini` picks its own. */
 export const BotDefaultModelSetting: React.FC<Props> = ({ value, busy, hint, onUpdate, t }) => {
   const hidden = useAppStore(useShallow(selectHiddenSources));
   const targetHidden = value.targetUrl !== '' && isModelUrlHidden(value.targetUrl, hidden);

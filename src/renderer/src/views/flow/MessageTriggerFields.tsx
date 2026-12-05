@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { Box, Stack, Text } from '@mantine/core';
 import type { FlowVariable, MessageSourcePlatform, TriggerConfig } from '../../../../shared/types';
 import { MAX_MESSAGE_CHATS, isMessageSourcePlatform, messageTriggerChats } from '../../../../shared/flowMessageTrigger';
@@ -8,9 +8,9 @@ import { LineChatPicker } from '../../components/LineChatPicker';
 import { SelectDropdown } from '../../components/SelectDropdown';
 import { StatusLine } from '../../components/StatusLine';
 import { TelegramGroupPicker } from '../../components/TelegramGroupPicker';
+import { followLinePc, useLinePcStore } from '../../store/useLinePcStore';
 import { hostPlatform } from '../../utils/hostPlatform';
 
-/** LINE is read from LINE for Windows; elsewhere a new trigger starts on Telegram. */
 export const DEFAULT_MESSAGE_PLATFORM: MessageSourcePlatform = hostPlatform === 'win32' ? 'lineSelf' : 'telegram';
 
 interface MessageTriggerFieldsProps {
@@ -26,16 +26,13 @@ interface MessageChatsFieldProps {
   chats: readonly string[];
   onChange: (chats: string[]) => void;
   t: (k: string) => string;
-  /** The field's name: "Chats" in the trigger, the setup question in the template wizard. */
   label: string;
   variables?: readonly FlowVariable[];
 }
 
-/**
- * The chats a message trigger hears: the platform's own chat picker, then what is wrong with the
- * pick. The trigger form and the template wizard both draw this one, so the two never differ.
- */
 export const MessageChatsField: React.FC<MessageChatsFieldProps> = ({ platform, chats, onChange, t, label, variables }) => {
+  const linePcOff = useLinePcStore((s) => s.off);
+  useEffect(followLinePc, []);
   const chatsError = chats.length === 0
     ? t('flow.trigger.message.chatsRequired')
     : chats.length > MAX_MESSAGE_CHATS
@@ -51,6 +48,7 @@ export const MessageChatsField: React.FC<MessageChatsFieldProps> = ({ platform, 
           placeholder={t('flow.trigger.message.chats.placeholder')}
           hint={t('flow.trigger.message.chats.lineHint')}
           {...(variables ? { variables } : {})}
+          {...(linePcOff ? { unavailable: t('flow.trigger.message.linePcOff') } : {})}
         />
       ) : (
         <TelegramGroupPicker
@@ -66,16 +64,10 @@ export const MessageChatsField: React.FC<MessageChatsFieldProps> = ({ platform, 
   );
 };
 
-/** The trigger's source, read as the runtime reads it: anything unknown is the default. */
 export function messageSourcePlatform(trigger: Pick<TriggerConfig, 'messagePlatform'>): MessageSourcePlatform {
   return isMessageSourcePlatform(trigger.messagePlatform) ? trigger.messagePlatform : DEFAULT_MESSAGE_PLATFORM;
 }
 
-/**
- * The "message" trigger: which app, which chats, which words. Each field: label → field → error →
- * hint, as in the rest of the flow settings. Switching the app clears the chats: a LINE chat is
- * not a Telegram group.
- */
 export const MessageTriggerFields: React.FC<MessageTriggerFieldsProps> = ({ value, patch, t, variables, cardStyle }) => {
   const platform = messageSourcePlatform(value);
   const chats = useMemo(() => messageTriggerChats(value), [value]);

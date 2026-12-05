@@ -18,32 +18,13 @@ import { retrieveKbDocs } from '../../knowledge/kbRetrieve';
 import { FlowAbortError } from '../runtime';
 import type { ResearchSource } from './agentCitations';
 
-/*
- * `kb_search`: answers from the user's own document folders, with citations, the way `research`
- * answers from the web — the passages that match are packed into one cited prompt for the run's
- * model, and the cited answer comes back with its files as the run's sources. A base small enough
- * to fit is read whole. The model's `query` and the user's own words are both searched, which is
- * query rewriting at no extra model call: the agent has
- * already read the goal and written keywords for it.
- *
- * A built-in tool and not a connector: a connector's catalog is the first thing a tight provider
- * drops, and a connector's results never join the citation pool.
- */
-
-/** A base this run may search, as the catalog names it. */
 export interface KnowledgeScopeEntry {
   id: string;
   name: string;
-  /** The user attached it to this conversation or named it in the message: searched first. */
   picked?: boolean;
-  /**
-   * The user limited the question to these documents of the base (relative paths, the index's
-   * own): searched, listed and read whole only among them. Absent = the whole base.
-   */
   files?: readonly string[];
 }
 
-/** A lister that sees only the documents `files` leaves in each base (all of a base it does not name). */
 function scopedLister(list: KbDocumentLister, files: KnowledgeFileScope | undefined): KbDocumentLister {
   if (!files) return list;
   return (kb) => {
@@ -57,11 +38,6 @@ function scopeOf(entries: readonly KnowledgeScopeEntry[]): KnowledgeFileScope | 
   return limited.length > 0 ? Object.fromEntries(limited.map((entry) => [entry.id, entry.files ?? []])) : undefined;
 }
 
-/**
- * The bases a run may search: every one on the desktop (`'all'`), a bot account's granted ones
- * otherwise. Picked = attached to the conversation or named in the user's words; a hint, never a
- * limit — the model may still search another base in scope.
- */
 export function knowledgeEntriesFor(allowed: readonly string[] | 'all', picked: readonly string[], words: string): KnowledgeScopeEntry[] {
   if (allowed !== 'all' && allowed.length === 0) return [];
   const bases = (config.knowledgeBases ?? []).filter((kb) => allowed === 'all' || allowed.includes(kb.id));
@@ -73,7 +49,6 @@ function names(entries: readonly KnowledgeScopeEntry[]): string {
   return entries.map((entry) => `"${entry.name}"`).join(', ');
 }
 
-/** The base names one catalog line carries; past it the rest are counted, and an omitted "base" still searches them. */
 export const KB_BRIEF_NAMES_MAX = 120;
 
 function listedNames(entries: readonly KnowledgeScopeEntry[]): string {
@@ -90,10 +65,6 @@ function listedNames(entries: readonly KnowledgeScopeEntry[]): string {
   return rest > 0 ? `${shown.join(', ')} +${rest} more` : shown.join(', ');
 }
 
-/**
- * Tier 1, built per run. The names are the user's content, like a connector entry, so the line is
- * bounded (`KB_BRIEF_NAMES_MAX`) and charged against the connectors' room, not the built-ins'.
- */
 export function knowledgeBrief(entries: readonly KnowledgeScopeEntry[]): string {
   const picked = entries.some((entry) => entry.picked);
   return `- "kb_search": Cited answers from the user's own files: ${listedNames(entries)}. For their work or files, first: before connectors or research. config: "query" (REQUIRED), "base" (name; omit = ${picked ? 'picked' : 'all'}), "files" ("true" lists them).`;
@@ -116,7 +87,6 @@ export interface KnowledgeToolOutcome {
 }
 
 const FILE_LIST_MAX = 200;
-/** BYOK has no page window, but a cited answer need not read a whole library either. */
 const BYOK_KB_BUDGET: SynthesisBudget = { bytes: 240_000, charsPlusBreaks: 80_000 };
 
 function fold(text: string): string {
@@ -129,7 +99,6 @@ function budgetFor(providerUrl: string): SynthesisBudget {
   return { bytes: Math.min(window.bytes, BYOK_KB_BUDGET.bytes), charsPlusBreaks: Math.min(window.charsPlusBreaks, BYOK_KB_BUDGET.charsPlusBreaks) };
 }
 
-/** The bases a call means: the one it names, else the picked ones, else every one in scope. */
 function chosenBases(raw: string, entries: readonly KnowledgeScopeEntry[], all: readonly KnowledgeBase[]): KnowledgeBase[] | string {
   const allowed = all.filter((kb) => entries.some((entry) => entry.id === kb.id));
   const wanted = fold(raw);
@@ -142,11 +111,6 @@ function chosenBases(raw: string, entries: readonly KnowledgeScopeEntry[], all: 
   return picked.length > 0 ? picked : allowed;
 }
 
-/**
- * The documents, `FILE_LIST_MAX` at a time from #`from` (1-based, across the bases in order): a base
- * of 643 files can be walked page by page, each file once. Headers are not counted, so the
- * remainder is a count of files.
- */
 export function fileList(bases: readonly KnowledgeBase[], from = 1, list: KbDocumentLister = (kb) => knowledgeBaseIndex(kb).files()): string {
   const start = Math.max(1, Math.floor(from));
   const end = start + FILE_LIST_MAX - 1;
@@ -169,11 +133,6 @@ export function fileList(bases: readonly KnowledgeBase[], from = 1, list: KbDocu
   return lines.join('\n');
 }
 
-/**
- * The bases a "knowledge base only" run is limited to — the ones attached to it, as picked entries —
- * or null for a run without the limit. Bases removed since leave an empty limit, never a lifted one:
- * a run the user narrowed must not come back with the full kit.
- */
 export function knowledgeOnlyBases(
   state: { knowledgeOnly?: true; knowledgeIds?: readonly string[]; knowledgeFiles?: KnowledgeFileScope },
   entries: readonly KnowledgeScopeEntry[],
@@ -181,7 +140,6 @@ export function knowledgeOnlyBases(
 ): { entries: KnowledgeScopeEntry[]; bases: KnowledgeBase[] } | null {
   if (!state.knowledgeOnly) return null;
   const attached = new Set(state.knowledgeIds ?? []);
-  // The documents the user picked ride on their base's entry, so every read of it honours them.
   const kept = entries.filter((entry) => attached.has(entry.id)).map((entry) => {
     const files = state.knowledgeFiles?.[entry.id];
     return { ...entry, picked: true, ...(files ? { files } : {}) };
@@ -189,15 +147,9 @@ export function knowledgeOnlyBases(
   return { entries: kept, bases: all.filter((kb) => kept.some((entry) => entry.id === kb.id)) };
 }
 
-/**
- * A knowledge-only run names its bases' documents in the prompt, so "what files are there?" is
- * answered on the first turn without a call — at most this many, in at most this many characters;
- * past either, the model lists the rest with `"files": "true"`.
- */
 export const KB_ONLY_LIST_MAX = 200;
 export const KB_ONLY_LIST_CHARS = 4_000;
 
-/** What a base holds, as the index has it: relative paths, and whether any text was read. */
 export type KbDocumentLister = (kb: KnowledgeBase) => ReadonlyArray<{ path: string; error: string }>;
 
 function documentList(bases: readonly KnowledgeBase[], list: KbDocumentLister): string {
@@ -223,14 +175,6 @@ function documentList(bases: readonly KnowledgeBase[], list: KbDocumentLister): 
   return lines.join('\n');
 }
 
-/**
- * The approach of a run the user limited to their knowledge bases (a chat opened from a base's
- * page, or the composer's "knowledge base only"): `kb_search` is its only tool, so the usual rules
- * — use every tool, go online, never answer from memory "because a tool can" — do not apply, and
- * "files" and "documents" have to mean the base's, not the computer's (asked "what files
- * are there?" in such a chat, the full agent lists the user's Documents folder). The document list
- * is the user's own names, fenced like any text the prompt did not write.
- */
 export function knowledgeOnlyRules(
   bases: readonly KnowledgeBase[],
   list: KbDocumentLister = (kb) => knowledgeBaseIndex(kb).files(),
@@ -274,11 +218,6 @@ async function freshen(bases: readonly KnowledgeBase[], ctx: KnowledgeToolContex
   return missing;
 }
 
-/**
- * A cited file the index read only part of says so: the model is told (so "not in the
- * documents" can be "not in the part that was read"), and the source's title carries it for the
- * user. Files read whole are left as they are.
- */
 export function withReadLimits(docs: readonly SourceDoc[], bases: readonly KnowledgeBase[], label: (cut: KnowledgeCut) => string): SourceDoc[] {
   return docs.map((doc) => {
     const at = parseKbCitationUrl(doc.url);
@@ -339,7 +278,6 @@ export async function runKnowledgeSearch(cfg: Record<string, string>, ctx: Knowl
   const answer = (await synthesize(prompt, ctx.providerUrl)).trim();
   if (ctx.signal?.aborted) throw new FlowAbortError();
   if (!answer) return { observation: 'ERROR: the answer from the knowledge base came back empty.', status: 'error' };
-  // Masked before the citations become links: a mask must never cut a link the pool reads.
   return {
     observation: `Answer from the knowledge base ${where} — cite its [n] as given:\n${linkifyCitations(maskSecrets(answer, false), docs)}${missingNote}`,
     status: 'ok',

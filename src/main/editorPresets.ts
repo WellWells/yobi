@@ -3,21 +3,11 @@ import * as path from 'node:path';
 import type { ExternalEditorChoice, ExternalEditorSettings } from '../shared/types';
 import { editorCommandName, isTerminalEditor, launchEnv, type EditorChoice } from './externalEditor';
 
-/*
- * Editors Yobi can find on its own, so picking VS Code is a menu choice rather than an
- * environment variable. Each carries the flag that makes its launcher wait for the file to be
- * closed; without one the session still works (saves sync, "done" ends it), it just cannot end
- * on its own. Install paths are looked up first, then PATH: a GUI app on macOS does not get the
- * shell's PATH, and on Windows the installers put the CLI in a folder the user may not have on it.
- */
-
 export interface EditorPreset {
   id: string;
   label: string;
   args: readonly string[];
-  /** Install locations, built from the environment. */
   paths: (env: NodeJS.ProcessEnv, platform: NodeJS.Platform) => string[];
-  /** Launcher names to look for on PATH, per platform. */
   pathNames: Partial<Record<NodeJS.Platform, readonly string[]>>;
 }
 
@@ -72,7 +62,6 @@ export const EDITOR_PRESETS: readonly EditorPreset[] = [
     pathNames: { win32: ['subl.exe'], linux: ['subl'], darwin: ['subl'] },
   },
   {
-    // A separate instance with no restored session exits when its window closes.
     id: 'notepadpp',
     label: 'Notepad++',
     args: ['-multiInst', '-nosession'],
@@ -103,7 +92,6 @@ type Exists = (file: string) => boolean;
 
 function searchPath(names: readonly string[], env: NodeJS.ProcessEnv, platform: NodeJS.Platform, exists: Exists): string | null {
   const join = platform === 'win32' ? path.win32.join : path.posix.join;
-  // The same PATH the launch gets, so what is listed is what can be started.
   const dirs = (launchEnv(env, platform).PATH ?? env.Path ?? '').split(platform === 'win32' ? ';' : ':').filter(Boolean);
   for (const dir of dirs) {
     for (const name of names) {
@@ -141,10 +129,6 @@ export function presetLabel(id: string): string | null {
   return EDITOR_PRESETS.find((p) => p.id === id)?.label ?? null;
 }
 
-/**
- * The stored setting as something to launch. A chosen editor that is no longer installed, or a
- * custom choice with no command, falls back to the automatic choice rather than to nothing.
- */
 export function editorChoiceFor(
   choice: ExternalEditorChoice,
   command: string,
@@ -169,21 +153,14 @@ export function editorSettingsSnapshot(
   return { choice, command, editors, autoName: autoEditorName(env, platform) };
 }
 
-// What the platform's own editor is called when VISUAL/EDITOR names it.
 const SYSTEM_EDITOR_NAMES: Partial<Record<NodeJS.Platform, readonly string[]>> = {
   win32: ['notepad'],
   darwin: ['textedit', 'open'],
   linux: ['xdg-open'],
 };
 
-/**
- * What the automatic choice opens, as people call it: null for the system editor (the renderer
- * names it in the app's language), a known editor by its own name, anything else by its program
- * name — never the command line, which is a path as often as not.
- */
 export function autoEditorName(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string | null {
   const configured = env.VISUAL?.trim() || env.EDITOR?.trim();
-  // The same rule the launch follows: outside Windows a terminal editor gives way to the system one.
   if (!configured || (platform !== 'win32' && isTerminalEditor(configured))) return null;
   const name = editorCommandName(configured);
   if (SYSTEM_EDITOR_NAMES[platform]?.includes(name)) return null;
@@ -192,7 +169,6 @@ export function autoEditorName(env: NodeJS.ProcessEnv, platform: NodeJS.Platform
   return preset?.label ?? name;
 }
 
-/** A stored choice, or '' for anything this version does not know. */
 export function normalizeEditorChoice(value: unknown): ExternalEditorChoice {
   if (value === 'system' || value === 'custom') return value;
   if (typeof value === 'string' && EDITOR_PRESET_IDS.includes(value)) return value;

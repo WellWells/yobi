@@ -1,7 +1,3 @@
-/**
- * The slice of the WebSocket API the socket platforms use (Node's global `WebSocket`), so tests
- * can hand in a fake one.
- */
 export interface BotWebSocket {
   send(data: string): void;
   close(code?: number, reason?: string): void;

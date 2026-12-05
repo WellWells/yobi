@@ -31,7 +31,6 @@ interface Props {
   builtinCommands: BuiltinCommandsConfig;
   busy: boolean;
   onUpdate: (key: BotBuiltinCommandKey, patch: Partial<BotBuiltinCommand>) => void;
-  /** Paired accounts and their grants, for the read-only "who can use" caption. */
   roster: BotRoster;
   t: (key: string) => string;
 }

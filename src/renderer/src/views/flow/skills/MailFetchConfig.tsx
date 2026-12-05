@@ -11,22 +11,16 @@ import { fillTemplate } from '../../../../../shared/fillTemplate';
 import { MAIL_FETCH_MAX_SEARCHES, mailFetchSearchCount, splitTerms } from '../../../../../shared/flowListTerms';
 import type { SkillConfigProps } from './types';
 
-/** The advanced options start open when any of them is not its default, so nothing set is hidden. */
 export function mailFetchAdvancedSet(config: Record<string, string>): boolean {
   return Boolean(config.folder?.trim()) || config.withBody === 'false' || config.emitFailFlag === 'true';
 }
 
-/**
- * The sentence under the sender and keyword fields: with more than one search it says how many
- * (the run makes one per sender × keyword pair, at most `MAIL_FETCH_MAX_SEARCHES`).
- */
 export function mailFetchSearchLine(config: Record<string, string>): { senders: number; keywords: number; total: number } {
   const senders = splitTerms(config.from ?? '').length;
   const keywords = splitTerms(config.keywords ?? '').length;
   return { senders, keywords, total: mailFetchSearchCount(config) };
 }
 
-/** The "read new mail" step: who from, which words, how far back; the account is the Mail connector's. */
 export const MailFetchConfig: React.FC<SkillConfigProps> = ({ step, onChange, t }) => {
   const [advancedOpen, setAdvancedOpen] = useState(() => mailFetchAdvancedSet(step.config));
   const set = (key: string, value: string): void => onChange({ ...step.config, [key]: value });

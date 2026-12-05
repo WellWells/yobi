@@ -17,7 +17,6 @@ export interface PlaceStats {
   positive: string;
 }
 
-/** What the place page gives: the overall rating, its photos (addresses without a size suffix) and basic info. */
 export interface PlacePage {
   stats: PlaceStats | null;
   photos: string[];
@@ -76,11 +75,6 @@ export function parsePlaceStats(raw: string | null): PlaceStats | null {
   }
 }
 
-/**
- * The place page in English: the reading parses aria-labels such as "4.5 stars" and "1,234
- * reviews", which other languages write as "4,5" and "1.234". An existing `hl` is replaced; the
- * path, the other parameters and the fragment are kept as written.
- */
 export function statsPageUrl(placeUrl: string): string {
   try {
     new URL(placeUrl);
@@ -104,11 +98,6 @@ export async function fetchPlaceStats(
   return (await fetchPlacePage(placeUrl, opts)).stats;
 }
 
-/**
- * Loads the place page once, hidden, and reads its overall rating, its photos and its basic info.
- * The rating comes from aria-labels; the request filter may drop the page's photos, map tiles,
- * fonts and frames (`readHiddenMapsPage`).
- */
 export async function fetchPlacePage(
   placeUrl: string,
   opts: { onLog?: (message: string) => void } = {},
@@ -119,8 +108,6 @@ export async function fetchPlacePage(
   return readHiddenMapsPage(statsPageUrl(placeUrl), NOTHING_READ, async (evaluate) => {
     const stats = parsePlaceStats(await evaluate(STATS_EXTRACTION_SCRIPT));
     if (stats) log(`Maps Reviews: overall ${stats.rating}★ from ${stats.total} reviews`);
-    // By the time the rating is on screen the page has fetched its place JSON, where the photos
-    // and the basic info are.
     const preview = await evaluate(PLACE_PREVIEW_SCRIPT);
     const photos = placePhotosFromPreview(preview);
     const facts = placeFactsFromPreview(preview);

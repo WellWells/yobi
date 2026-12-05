@@ -25,6 +25,7 @@ import {
 import { MailAccountSetup } from './MailAccountSetup';
 import { CalendarAccountSetup } from './CalendarAccountSetup';
 import { RailKeySetup } from './RailKeySetup';
+import { LineAccountsPanel } from './LineAccountsPanel';
 import { ManagedToolSetup } from '../../../../components/managedTools/ManagedToolSetup';
 import { SITE_CONNECTOR_ROWS, siteConnectorServerId } from '../../../../../../shared/siteConnectors';
 import { BUILTIN_LINE_SERVER_ID } from '../../../../../../shared/types';
@@ -37,7 +38,6 @@ import { fillTemplate } from '../../../../../../shared/fillTemplate';
 
 type McpServers = ReturnType<typeof useMcpServers>;
 
-/** Two tiles of ~300px or more, the width the big apps give one; narrower falls back to one column. */
 const TWO_TILES_FROM = '600px';
 const FULL_ROW: React.CSSProperties = { gridColumn: '1 / -1' };
 
@@ -61,11 +61,9 @@ interface BuiltinSpec {
   waitingError?: string;
   setup?: React.ReactNode;
   footer?: React.ReactNode;
-  /** Shown under the card while the connector is on, connected or not (the program it runs). */
   whenOn?: React.ReactNode;
 }
 
-/** One row of the list: a built-in card or a gallery tile, already rendered. */
 interface ListItem {
   key: string;
   added: boolean;
@@ -78,16 +76,13 @@ export const ConnectorGallery: React.FC<Props> = ({ mcp, roster, t, sectionGap }
   const [query, setQuery] = useState('');
   const [confirmDelete, setConfirmDelete] = useState<McpServerView | null>(null);
   const [toolsFor, setToolsFor] = useState<string | null>(null);
-  // A CalDAV account can sign in as a mailbox, so the calendar card re-reads them when they change.
   const [mailboxesVersion, setMailboxesVersion] = useState(0);
 
   const tiles = useMemo(() => buildTiles(mcp.servers, t), [mcp.servers, t]);
-  // Read-only: who may use each connector through the bots. Shown only while a bot is on.
   const botAccess = useMemo(
     () => connectorBotAccess(roster, mcp.servers.map((server) => server.id), t),
     [roster, mcp.servers, t],
   );
-  // The same assignment the chat's slash menu is built from, so a card never contradicts the menu.
   const commandAssignment = useMcpCommandAssignment();
   const commandNoticeFor = (serverId: string): string[] => commandClashLines(serverId, commandAssignment, t);
   const toolsServer = mcp.servers.find((s) => s.id === toolsFor) ?? null;
@@ -99,6 +94,7 @@ export const ConnectorGallery: React.FC<Props> = ({ mcp, roster, t, sectionGap }
       title: t('settings.mcp.line.title'),
       description: t('settings.mcp.line.desc'),
       toggleLabel: t('settings.mcp.line.toggle'),
+      whenOn: <LineAccountsPanel t={t} />,
     },
     {
       id: BUILTIN_THUNDERBIRD_SERVER_ID,
@@ -192,16 +188,12 @@ export const ConnectorGallery: React.FC<Props> = ({ mcp, roster, t, sectionGap }
       title: t(row.keys.title),
       description: t(row.keys.desc),
       toggleLabel: t(row.keys.toggle),
-      // A site signed in to in the user's own browser (Netflix) names which browser first.
       footer: 'signIn' in row
         ? <Stack gap={10}><NetflixBrowserRow t={t} /><SiteSignInRow site={row.site} t={t} /></Stack>
         : <SiteSignInRow site={row.site} t={t} />,
     })),
   ];
 
-  // Built-in cards stay mounted and are hidden with `display`, as before; gallery tiles that do
-  // not match are left out. Both kinds share one keyed list, so a card that moves between the
-  // two parts keeps its state.
   const builtinItems: ListItem[] = builtins.map((spec) => {
     const tile = builtinTile(spec.id, mcp.servers, spec.title, spec.description);
     return {
@@ -256,18 +248,13 @@ export const ConnectorGallery: React.FC<Props> = ({ mcp, roster, t, sectionGap }
   const { added, rest } = addedFirst([...builtinItems, ...tileItems], (item) => item.added);
   const addedShown = added.some((item) => item.shown);
   const restShown = rest.some((item) => item.shown);
-  // Headers only when both parts are on screen; a single part needs no label.
   const withHeaders = addedShown && restShown;
-  // The user's own connectors carry settings (keys, mailboxes, sign-in) and span the full width;
-  // the catalog below them is tiles, two to a row once the column is wide enough. Both live in
-  // one grid so a card that moves between the parts keeps its state.
   const row = (item: ListItem, wide: boolean): React.ReactNode => (
     <Box key={item.key} display={item.shown ? 'block' : 'none'} style={wide ? FULL_ROW : undefined}>{item.node}</Box>
   );
   const header = (key: string, label: string): React.ReactNode => (
     <Box key={key} style={FULL_ROW}><GroupHeader label={label} mb={0} /></Box>
   );
-  // One flat array: React matches keys only within the same array.
   const listChildren = [
     ...(withHeaders ? [header('header-added', t('settings.mcp.group.added'))] : []),
     ...added.map((item) => row(item, true)),
@@ -277,7 +264,7 @@ export const ConnectorGallery: React.FC<Props> = ({ mcp, roster, t, sectionGap }
 
   return (
     <Box>
-      {/* The page title already says Connectors, so the card opens with its description. */}
+      {}
       <SectionCard style={{ marginBottom: sectionGap }}>
         <Text fz="var(--font-size-sm)" c="dimmed" lh={1.6} mb={botAccess.summary ? 6 : 12}>
           {t('settings.mcp.hint')}
@@ -299,8 +286,7 @@ export const ConnectorGallery: React.FC<Props> = ({ mcp, roster, t, sectionGap }
           </AppButton>
         </Group>
 
-        {/* The tinted fill already marks the picked filter, so the chips drop Mantine's check mark and
-            its extra padding: the whole row fits on one line instead of leaving one chip stranded. */}
+        {}
         <Chip.Group value={filter} onChange={(next) => setFilter(typeof next === 'string' ? next : 'all')}>
           <Group gap={4} wrap="wrap" mb={14}>
             <Chip value="all" size="xs" variant="light" styles={FILTER_CHIP_STYLES}>{t('settings.mcp.filter.all')}</Chip>
@@ -320,7 +306,7 @@ export const ConnectorGallery: React.FC<Props> = ({ mcp, roster, t, sectionGap }
           <Text fz="var(--font-size-sm)" c="var(--error-text)" mb={10}>{mcp.error}</Text>
         )}
 
-        {/* Columns follow the card's own width (a container query), never the window's. */}
+        {}
         <SimpleGrid type="container" cols={{ base: 1, [TWO_TILES_FROM]: 2 }} spacing={10} verticalSpacing={10}>
           {listChildren}
         </SimpleGrid>

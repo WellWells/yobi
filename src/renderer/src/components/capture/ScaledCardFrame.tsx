@@ -19,7 +19,6 @@ export const ScaledCardFrame: React.FC<ScaledCardFrameProps> = ({ request, onMea
   const [scale, setScale] = useState(1);
   const [scaledHeight, setScaledHeight] = useState(0);
   const width = request?.options.width ?? DEFAULT_CAPTURE_WIDTH;
-  // The preview is drawn in the app, where main has not filled the font in: use the app's own.
   const appFont = useReadingStore((s) => s.prefs.font);
   const previewRequest = useMemo(
     () => (request ? { ...request, readingFont: request.readingFont ?? exportReadingFont(appFont) } : null),

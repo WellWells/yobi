@@ -7,22 +7,17 @@ import { within } from '../../promiseRace';
 import { readGraphqlResponse, readSsrGraphql, type XGraphqlResult } from './xSsr';
 
 const LOAD_TIMEOUT_MS = 25_000;
-/** Opening the window and attaching to it; either one stalling would otherwise hold the step to its own timeout. */
 const SETUP_TIMEOUT_MS = 10_000;
-/** How long to keep collecting after `ready` first holds, for results still arriving. */
 const SETTLE_MS = 1_500;
 const POLL_MS = 250;
 
-/** The timeline and post GraphQL operations kept by default, whatever the deploy's query ids are. */
 const GRAPHQL_RE = /\/i\/api\/graphql\/[^/]+\/(?:UserOriginalsTimeline|UserTweets|TweetDetail|SearchTimeline)(?:\?|$)/;
 
-/** One signed-in X page at a time: every one of them is a request on the user's own account. */
 const signedInGate = new Semaphore(1);
 
 export interface XCapturedPage {
   status: number;
   results: XGraphqlResult[];
-  /** Every GraphQL operation the page called, kept or not — what to look at when X renames one. */
   operations: string[];
 }
 
@@ -35,17 +30,9 @@ interface Pending {
   postData?: string;
 }
 
-/**
- * Loads an x.com page in a hidden window on the signed-in X session and returns the GraphQL
- * results the page received, whether streamed into the HTML or fetched by the page itself.
- *
- * `ready` says when enough has arrived; without it the load runs to its timeout. `signal` (a
- * flow's Stop) ends the wait and closes the window, rejecting with the signal's reason.
- */
 export async function readSignedInXPage(
   url: string,
   ready: (results: XGraphqlResult[]) => boolean,
-  /** Which GraphQL operations to keep; the timeline and post queries unless a page needs others. */
   keep: RegExp = GRAPHQL_RE,
   signal?: AbortSignal,
 ): Promise<XCapturedPage> {
@@ -58,7 +45,6 @@ async function capture(
   keep: RegExp,
   signal: AbortSignal | undefined,
 ): Promise<XCapturedPage> {
-  // Stopped while another read held the gate: no window is opened at all.
   signal?.throwIfAborted();
   const win = new BrowserWindow({
     width: 1_280,
@@ -90,16 +76,11 @@ async function capture(
   const dbg = win.webContents.debugger;
 
   try {
-    // Mapped, not merely created: a window that has never been shown stalls rendering, and with
-    // it the page's own fetches. Transparent before it is mapped, so it never flashes before parking.
     hideBeforeMapping(win);
     win.showInactive();
     parkWindowOffscreen(win);
-    // A webContents that has never navigated gives the debugger no page, and `Network.enable`
-    // then never answers; a blank page first gives it one.
     await within(win.loadURL('about:blank'), SETUP_TIMEOUT_MS, 'Opening the hidden X window');
     dbg.attach('1.3');
-    // A POST names its query in the body, which only the request event carries.
     const posted = new Map<string, string>();
     dbg.on('message', (_event, method: string, params: Record<string, unknown>) => {
       if (method === 'Network.requestWillBeSent') {
@@ -113,7 +94,6 @@ async function capture(
         const operation = ANY_GRAPHQL_RE.exec(response.url)?.[1];
         if (operation) operations.add(`${operation}:${response.status}`);
         const requestId = params.requestId as string;
-        // The page itself: the first document, before any frame the page embeds.
         if (type === 'Document' && !documentSeen) {
           documentSeen = true;
           pending.set(requestId, { url: response.url, kind: 'document', status: response.status });
@@ -146,7 +126,6 @@ async function capture(
     let readyAt = 0;
     while (Date.now() - started < LOAD_TIMEOUT_MS) {
       await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-      // The window closes in `finally` either way.
       signal?.throwIfAborted();
       if (win.isDestroyed()) break;
       if (!readyAt && ready(results)) readyAt = Date.now();

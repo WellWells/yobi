@@ -1,21 +1,13 @@
 import type { ToolFetcher } from './toolFetch';
 
-/*
- * A program's releases as GitHub's REST API lists them, and the one Yobi takes: the newest stable
- * release that has been out long enough and carries both this machine's file and the checksums.
- * The API (not the `latest` redirect) because only it says when a release was published.
- */
-
 export interface ReleaseAsset {
   name: string;
   size: number;
-  /** GitHub's own `sha256:<hex>` of the uploaded file, lower-case hex; absent on older releases. */
   sha256?: string;
 }
 
 export interface GithubRelease {
   tag: string;
-  /** The tag without a leading `v`. */
   version: string;
   publishedAt: string;
   assets: ReleaseAsset[];
@@ -36,7 +28,6 @@ function readAsset(raw: unknown): ReleaseAsset | null {
   return { name: raw.name, size: raw.size, ...(digest ? { sha256: digest } : {}) };
 }
 
-/** The stable releases in the API's answer; drafts, pre-releases and odd tags are left out. */
 export function parseReleases(json: unknown): GithubRelease[] {
   if (!Array.isArray(json)) return [];
   const releases: GithubRelease[] = [];
@@ -51,10 +42,6 @@ export function parseReleases(json: unknown): GithubRelease[] {
   return releases;
 }
 
-/**
- * The newest release published at least `minAgeMs` ago that has every file in `needs`. A release
- * younger than that is skipped, not waited for: the one before it is taken meanwhile.
- */
 export function pickRelease(
   releases: readonly GithubRelease[],
   needs: readonly string[],
@@ -73,7 +60,6 @@ export function releasesUrl(repo: string): string {
   return `https://api.github.com/repos/${repo}/releases?per_page=${RELEASES_PER_PAGE}`;
 }
 
-/** The download URL of one file of a release; the tag and name are checked, never taken as given. */
 export function releaseAssetUrl(repo: string, tag: string, name: string): string {
   if (!REPO.test(repo) || !TAG.test(tag) || !/^[A-Za-z0-9._-]{1,128}$/.test(name)) throw new Error(`not a release file: ${repo} ${tag} ${name}`);
   return `https://github.com/${repo}/releases/download/${tag}/${name}`;

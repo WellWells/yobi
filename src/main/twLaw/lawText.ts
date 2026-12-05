@@ -1,22 +1,10 @@
-/**
- * Pure text helpers for the Taiwan law connector: article numbers ("第 184-1 條", "184之1",
- * "第二十四條"), article lists and ranges, law names and the short names people use for them.
- * No I/O, so the index builder (as source, in its worker) and the tests share one copy.
- */
-
-/** A law the index knows, as name lookups see it. */
 export interface LawNameEntry {
   id: number;
   name: string;
-  /** 憲法, 法律 or 命令 as the database labels it. */
   level: string;
   abolished: boolean;
 }
 
-/**
- * Short names people use that no in-order reading of the letters finds, or finds ambiguously
- * (刑法 is in 陸海空軍刑法 too). Every target is a law's full name in the database.
- */
 export const LAW_ALIASES: Readonly<Record<string, string>> = {
   勞基法: '勞動基準法',
   刑法: '中華民國刑法',
@@ -74,7 +62,6 @@ const CN_DIGITS: Readonly<Record<string, number>> = {
 };
 const CN_UNITS: Readonly<Record<string, number>> = { 十: 10, 百: 100, 千: 1_000 };
 
-/** 二十四 → 24, 一百八十四 → 184, 十 → 10; null when the text is not a Chinese numeral. */
 export function chineseNumber(text: string): number | null {
   if (!text || ![...text].every((ch) => ch in CN_DIGITS || ch in CN_UNITS)) return null;
   let total = 0;
@@ -90,23 +77,19 @@ export function chineseNumber(text: string): number | null {
   return total + (digit < 0 ? 0 : digit);
 }
 
-/** Taiwan's laws write 臺; people write 台 just as often. Compared with 臺 everywhere. */
 export function foldLawText(text: string): string {
   return text.normalize('NFKC').replace(/台/g, '臺').replace(/\s+/g, '');
 }
 
-/** One article number as two integers: 184-1 → { main: 184, sub: 1 }. */
 export interface ArticleRef {
   main: number;
   sub: number;
 }
 
-/** "184-1" for { 184, 1 }, "24" for { 24, 0 }: the form the index stores and links use. */
 export function articleKey(ref: ArticleRef): string {
   return ref.sub > 0 ? `${ref.main}-${ref.sub}` : String(ref.main);
 }
 
-/** Sorts articles in the law's own order: 184 < 184-1 < 185. */
 export function articleOrder(ref: ArticleRef): number {
   return ref.main * 1_000 + ref.sub;
 }
@@ -116,10 +99,6 @@ function numberPart(text: string): number | null {
   return chineseNumber(text);
 }
 
-/**
- * Reads one article number as a person or the database writes it: "第 184-1 條", "184之1",
- * "第一百八十四條之一", "24". Null for anything else.
- */
 export function parseArticleRef(text: string): ArticleRef | null {
   const cleaned = text.normalize('NFKC').replace(/\s+/g, '').replace(/^第/, '').replace(/[條条]/g, '').replace(/之/g, '-');
   const match = /^([\d零〇一二三四五六七八九兩十百千]+)(?:-([\d零〇一二三四五六七八九兩十百千]+))?$/.exec(cleaned);
@@ -130,14 +109,8 @@ export function parseArticleRef(text: string): ArticleRef | null {
   return { main, sub };
 }
 
-/** One item of an article list: a single article or an inclusive range. */
 export type ArticleSpecItem = { from: ArticleRef; to: ArticleRef };
 
-/**
- * Reads the articles asked for: "24", "184-1", "第184條之1", "1~5", "第24條至第26條", "24、32",
- * "1-5" is article 1-5 (articles have sub-numbers), so ranges use ~, 至 or 到. Returns the items it
- * understood and the pieces it did not.
- */
 export function parseArticleSpec(spec: string): { items: ArticleSpecItem[]; unreadable: string[] } {
   const items: ArticleSpecItem[] = [];
   const unreadable: string[] = [];
@@ -159,10 +132,6 @@ export function parseArticleSpec(spec: string): { items: ArticleSpecItem[]; unre
   return { items, unreadable };
 }
 
-/**
- * Splits "勞基法第24條" into the law and the article part; a name with no article stays whole.
- * Only a 第…條 (or a trailing number) at the end counts, so names are never cut inside.
- */
 export function splitLawAndArticles(text: string): { law: string; articles: string } {
   const folded = text.normalize('NFKC').trim();
   const match = /^(.+?)\s*(第\s*[\d零〇一二三四五六七八九兩十百千]+\s*[條条].*)$/.exec(folded);
@@ -180,12 +149,6 @@ function inOrder(needle: string, hay: string): boolean {
   return true;
 }
 
-/**
- * How well a law's name answers what was typed; 0 = not at all. An alias or the exact name wins,
- * then a name that starts with it, contains it, or holds its letters in order from the same first
- * letter (勞基法 → 勞動基準法). Laws beat orders, a law in force beats an abolished one, shorter
- * names win ties.
- */
 export function lawNameScore(query: string, entry: LawNameEntry): number {
   const q = foldLawText(query);
   if (!q) return 0;
@@ -204,7 +167,6 @@ export function lawNameScore(query: string, entry: LawNameEntry): number {
   return Math.max(1, score - lengthPenalty + levelBonus - abolishedPenalty);
 }
 
-/** The laws that best match a typed name, best first. */
 export function rankLawNames<T extends LawNameEntry>(query: string, entries: readonly T[], limit: number): T[] {
   return entries
     .map((entry) => ({ entry, score: lawNameScore(query, entry) }))
@@ -214,19 +176,16 @@ export function rankLawNames<T extends LawNameEntry>(query: string, entries: rea
     .map((row) => row.entry);
 }
 
-/** "2026/11/6 上午 12:00:00" (the files' UpdateDate) → "2026-11-06"; "" when unreadable. */
 export function datasetDate(updateDate: string): string {
   const match = /(\d{4})\/(\d{1,2})\/(\d{1,2})/.exec(updateDate);
   if (!match) return '';
   return `${match[1]}-${match[2].padStart(2, '0')}-${match[3].padStart(2, '0')}`;
 }
 
-/** "20260817" → "2026-08-17"; anything else as it came. */
 export function ymd(compact: string): string {
   return /^\d{8}$/.test(compact) ? `${compact.slice(0, 4)}-${compact.slice(4, 6)}-${compact.slice(6)}` : compact;
 }
 
-/** The official page of one law, or of one article in it. */
 export function lawUrl(pcode: string, article?: string): string {
   const base = 'https://law.moj.gov.tw/LawClass/';
   return article

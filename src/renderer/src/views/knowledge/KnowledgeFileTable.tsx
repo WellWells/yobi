@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Box, Group, Loader, Table, Text, Tooltip, UnstyledButton } from '@mantine/core';
 import { ChevronDown, ChevronUp, FileText, ScanText, TriangleExclamationPoint } from 'lucide-react';
 import { useVirtualizer } from '@tanstack/react-virtual';
+import type { MenuAnchor } from '../../components/ContextMenuPortal';
 import { formatByteSize } from '../../utils/byteSize';
 import { measureElementKeepLast, observeRectKeepLast } from '../../utils/virtualKeepLast';
 import type { KnowledgeFile } from '../../../../shared/knowledgeStatus';
@@ -24,7 +25,6 @@ const TONE_COLOR: Record<KnowledgeRowTone, string> = {
 };
 
 const EXTRACT_ICON = { text: FileText, ocr: ScanText, ocrPartial: ScanText, none: TriangleExclamationPoint } as const;
-/** A row's height before it is measured (one line of name; a folder line makes it taller). */
 const ROW_ESTIMATE = 37;
 const CHECK_WIDTH = 32;
 const CELL_CLIP: React.CSSProperties = { overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' };
@@ -59,7 +59,6 @@ interface HeaderCellProps {
   resizeLabel: string;
 }
 
-/** A header: click sorts (again = the other way); its right edge drags the column's width. */
 function HeaderCell({ column, label, width, sort, onSort, onResize, resizeLabel }: HeaderCellProps): React.ReactElement {
   const drag = useRef<{ x: number; width: number } | null>(null);
   const sorted = sort.column === column;
@@ -120,21 +119,18 @@ interface FileRowProps {
   measure: (element: Element | null) => void;
   file: KnowledgeFile;
   analysis: KnowledgeRowAnalysis | undefined;
-  /** Drawn as selected: in the selection, or the row the preview shows. */
   active: boolean;
   checked: boolean;
-  /** The list's one Tab stop (the keyboard's row). */
   focusable: boolean;
   onToggle: (rel: string) => void;
   onRowClick: (rel: string, mods: SelectMods) => void;
   onRowOpen: (rel: string) => void;
   onRowKey: (rel: string, event: React.KeyboardEvent<HTMLTableRowElement>) => void;
-  onMenu: (rel: string, at: { x: number; y: number }) => void;
+  onMenu: (rel: string, at: MenuAnchor) => void;
   formatDate: (ms: number) => string;
   t: (key: string) => string;
 }
 
-/** Ctrl on Windows/Linux, ⌘ on macOS: the modifier that adds one row to a file manager's selection. */
 function selectMods(event: React.MouseEvent | React.KeyboardEvent): SelectMods {
   return { toggle: isMac ? event.metaKey : event.ctrlKey, range: event.shiftKey };
 }
@@ -144,7 +140,6 @@ function drawsSame(a: KnowledgeFile, b: KnowledgeFile): boolean {
     && a.created === b.created && a.error === b.error && a.ai?.at === b.ai?.at && a.ai?.stale === b.ai?.stale);
 }
 
-/** Memoised: a re-read list hands every row a new `file` object, so it compares what it draws. */
 const FileRow = React.memo(FileRowView, (a, b) => a.kbId === b.kbId
   && a.index === b.index
   && a.active === b.active
@@ -167,7 +162,6 @@ function FileRowView({
   const { name, folder } = splitKnowledgePath(file.path);
   const summary = knowledgeSummaryStatus(file, analysis);
   const extractIcon = file.read === 'pending' ? null : EXTRACT_ICON[file.read];
-  // A written summary shows itself on hover (read on the first hover); a failure shows why.
   const summaryDetail: React.ReactNode = summary === 'failed'
     ? analysis?.error ?? ''
     : (summary === 'ready' || summary === 'stale') && file.ai
@@ -227,18 +221,18 @@ function FileRowView({
       }}
       onKeyDown={(event) => {
         if (event.target !== event.currentTarget) return;
-        // Shift+F10 and the menu key open the row's menu, under its name, as a file manager does.
         if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
           event.preventDefault();
           const rect = event.currentTarget.getBoundingClientRect();
-          onMenu(file.path, { x: Math.round(rect.left + CHECK_WIDTH), y: Math.round(rect.bottom) });
+          const bottom = Math.round(rect.bottom);
+          onMenu(file.path, { x: Math.round(rect.left + CHECK_WIDTH), y: bottom, height: bottom - Math.round(rect.top) });
           return;
         }
         if (!rowKeyReachesList(event.key)) return;
         onRowKey(file.path, event);
       }}
     >
-      {/* The box ticks like Ctrl+click; it is not a Tab stop of its own (Space on the row does it). */}
+      {}
       <KnowledgeCheckCell checked={checked} onToggle={() => onToggle(file.path)} label={name} />
       {KB_COLUMNS.map((column) => (
         <Table.Td
@@ -267,11 +261,6 @@ interface TableHeaderProps {
   t: (key: string) => string;
 }
 
-/**
- * The header row. Memoised: the virtual list redraws the table on every scroll step, and the
- * header (seven cells with buttons and handles) would go with it each time (91 header
- * cells per scroll gesture).
- */
 const TableHeader = React.memo(({
   count, allSelected, someSelected, onSelectAll, sort, onSort, widths, onResize, t,
 }: TableHeaderProps) => (
@@ -308,19 +297,16 @@ export interface KnowledgeFileTableProps {
   files: readonly KnowledgeFile[];
   analysis: Readonly<Record<string, KnowledgeRowAnalysis>>;
   selected: ReadonlySet<string>;
-  /** The keyboard's row; `focusTick` changing moves DOM focus to it (scrolled into view). */
   focusPath: string | null;
   focusTick: number;
   onToggle: (rel: string) => void;
   onSelectAll: (all: boolean) => void;
-  /** A click on the list below its rows. */
   onClearSelection: () => void;
   detailPath: string | null;
   onRowClick: (rel: string, mods: SelectMods) => void;
   onRowOpen: (rel: string) => void;
-  /** A key on a row; `page` is how many rows a Page key moves. */
   onRowKey: (rel: string, event: React.KeyboardEvent<HTMLTableRowElement>, page: number) => void;
-  onMenu: (rel: string, at: { x: number; y: number }) => void;
+  onMenu: (rel: string, at: MenuAnchor) => void;
   sort: KbSort;
   onSort: (column: KbColumn) => void;
   widths: Readonly<Record<KbColumn, number>>;
@@ -329,11 +315,6 @@ export interface KnowledgeFileTableProps {
   t: (key: string) => string;
 }
 
-/**
- * The files as a file manager lists them. Only the rows in view are drawn (a base can hold hundreds
- * of files, re-read while a folder is indexed: drawing every row held the window's main thread,
- * 643 rows ≈ 0.6 s per redraw); the spacer rows keep the scroll height.
- */
 export const KnowledgeFileTable: React.FC<KnowledgeFileTableProps> = ({
   kbId, files, analysis, selected, focusPath, focusTick, onToggle, onSelectAll, onClearSelection, detailPath,
   onRowClick, onRowOpen, onRowKey, onMenu, sort, onSort, widths, onResize, locale, t,
@@ -362,7 +343,6 @@ export const KnowledgeFileTable: React.FC<KnowledgeFileTableProps> = ({
     onRowKey(rel, event, Math.max(1, Math.floor(height / ROW_ESTIMATE) - 1));
   }, [onRowKey]);
 
-  // The keyboard moved to a row: scroll it into view (it may not be drawn yet) and focus it.
   const focusIndex = focusPath === null ? -1 : files.findIndex((file) => file.path === focusPath);
   const focusIndexRef = useRef(focusIndex);
   focusIndexRef.current = focusIndex;
@@ -374,9 +354,7 @@ export const KnowledgeFileTable: React.FC<KnowledgeFileTableProps> = ({
       scrollRef.current?.querySelector<HTMLElement>(`tr[data-index="${index}"]`)?.focus({ preventScroll: true });
     });
     return () => window.cancelAnimationFrame(frame);
-    // Only a keyboard move asks for focus (not a click or a re-read list); the index comes from the ref.
   }, [focusTick, rowVirtualizer]);
-  // The one Tab stop: the keyboard's row, or the first row before there is one.
   const tabPath = focusIndex >= 0 ? focusPath : files[0]?.path ?? null;
 
   const selectedCount = files.reduce((count, file) => count + (selected.has(file.path) ? 1 : 0), 0);
@@ -390,7 +368,6 @@ export const KnowledgeFileTable: React.FC<KnowledgeFileTableProps> = ({
       flex={1}
       miw={0}
       style={{ overflow: 'auto' }}
-      // A click on the empty list below the rows clears the selection, as a file manager does.
       onClick={(event) => { if (event.target === event.currentTarget) onClearSelection(); }}
     >
       <Table
@@ -399,7 +376,6 @@ export const KnowledgeFileTable: React.FC<KnowledgeFileTableProps> = ({
         verticalSpacing={6}
         horizontalSpacing={8}
         fz="var(--font-size-sm)"
-        // Shift+click selects rows, not the text in them.
         style={{ tableLayout: 'fixed', width: total, minWidth: total, userSelect: 'none' }}
       >
         <TableHeader

@@ -7,7 +7,6 @@ import { sendLog } from '../helpers';
 import { deleteFlowVersion, deleteFlowVersions } from '../flow/flowVersions';
 import type { IpcContext } from './context';
 
-/** The flow editor's ⋮ "Version history": list, restore, delete one, delete all. */
 export function registerFlowVersionHandlers(ctx: IpcContext): void {
   ipcMain.handle(IPC.FLOW_VERSIONS_LIST, async (_event, flowId: unknown): Promise<FlowVersionList> => {
     if (!ctx.flowManager || !isHistoryFlowId(flowId)) return { ok: false };

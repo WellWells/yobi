@@ -13,12 +13,6 @@ import { convertToTraditional } from '../../../utils/openccRuntime';
 import { showSavedContent, writeAnswer } from '../answerEditActions';
 import { ensureWritingModel } from '../writingToolsActions';
 
-/**
- * Translating answers and selections. Main runs one translation at a time and a new one would
- * replace the one before, so requests line up here instead: translating three answers in a row
- * translates all three, one after another.
- */
-
 let sequence = 0;
 let tail: Promise<void> = Promise.resolve();
 const phaseListeners = new Map<string, (phase: 'waiting' | 'running') => void>();
@@ -28,7 +22,6 @@ function nextId(prefix: string): string {
   return `${prefix}${Date.now().toString(36)}${(sequence++).toString(36)}`;
 }
 
-/** Progress from main, to whichever request it names. */
 function ensureSubscribed(): void {
   if (subscribed) return;
   subscribed = true;
@@ -38,7 +31,6 @@ function ensureSubscribed(): void {
   });
 }
 
-/** Runs one request after every earlier one; `skip` is checked when its turn comes. */
 function enqueue<T>(work: () => Promise<T>): Promise<T> {
   const run = tail.then(work);
   tail = run.then(() => undefined, () => undefined);
@@ -62,11 +54,6 @@ export interface QueuedTranslation {
   result: Promise<TranslateResult>;
 }
 
-/**
- * One translation request, in line behind the others. `onPhase` follows it from queued to
- * running. A request cancelled before its turn never reaches main. `filePath` names the saved
- * conversation an answer belongs to: main keeps it from being moved or deleted while it runs.
- */
 export function queueTranslation(
   text: string,
   to: TranslateLanguage,
@@ -84,7 +71,6 @@ export function queueTranslation(
   return { id, result };
 }
 
-/** Stops a request: one still in line is dropped; one already sent has its late answer dropped. */
 export function cancelTranslation(id: string): void {
   phaseListeners.delete(id);
   void translateApi.cancel(id).catch(() => false);
@@ -94,10 +80,6 @@ function isTemp(path: string): boolean {
   return !path || path === NEW_CONVERSATION_KEY;
 }
 
-/**
- * Keeps a translation: in the turn's marker for a saved conversation, in memory for the temporary
- * chat. Null when it was kept, else why not.
- */
 async function keepTranslation(path: string, turnIndex: number, response: string, tr: TurnTranslation | null): Promise<string | null> {
   const key = turnKey(path, turnIndex);
   if (isTemp(path)) {
@@ -133,14 +115,12 @@ async function settle(key: string, id: string, path: string, turnIndex: number, 
   store.setJob(key, null);
 }
 
-/** Translates one answer whole with the quick-action model, and keeps the result under it. */
 export async function translateTurn(args: {
   path: string;
   turnIndex: number;
   response: string;
   to: TranslateLanguage;
   lyrics?: boolean;
-  /** The provider's name as the UI shows it, for "translated by". */
   providerLabel: (url: string) => string;
 }): Promise<void> {
   const key = turnKey(args.path, args.turnIndex);
@@ -170,7 +150,6 @@ export async function translateTurn(args: {
   await settle(key, id, args.path, args.turnIndex, args.response, tr);
 }
 
-/** Simplified to Taiwan Traditional on this computer: no request, nothing leaves the app. */
 export async function convertTurnToTraditional(args: { path: string; turnIndex: number; response: string }): Promise<void> {
   const key = turnKey(args.path, args.turnIndex);
   cancelTurnTranslation(args.path, args.turnIndex);
@@ -204,10 +183,6 @@ export function cancelTurnTranslation(path: string, turnIndex: number): void {
   useTranslateStore.getState().setJob(key, null);
 }
 
-/**
- * Puts the translation in place of the answer: an edit like any other, with undo. The translation
- * stays in the marker, so undo shows it again under the original.
- */
 export async function replaceAnswerWithTranslation(args: {
   path: string;
   turnIndex: number;
@@ -217,7 +192,6 @@ export async function replaceAnswerWithTranslation(args: {
   text: string;
 }): Promise<void> {
   const { t } = useI18nStore.getState();
-  // The button already says so; this covers a translation started after it was drawn.
   if (translateBusy(useTranslateStore.getState().jobs[turnKey(args.path, args.turnIndex)])) {
     showAppNotice({ message: t('chat.edit.lockedTranslating'), level: 'error' });
     return;
@@ -239,7 +213,6 @@ export async function replaceAnswerWithTranslation(args: {
   showAppNotice({ message: t('chat.edit.failed'), level: 'error' });
 }
 
-/** Takes the translation away (the answer itself is never touched). */
 export async function removeTurnTranslation(path: string, turnIndex: number, response: string): Promise<void> {
   const error = await keepTranslation(path, turnIndex, response, null);
   if (error) showAppNotice({ message: error, level: 'error' });

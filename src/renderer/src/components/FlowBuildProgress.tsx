@@ -6,8 +6,6 @@ import type { FlowBuildState } from '../store/useFlowBuildStore';
 import { LABEL_OFFSET, PROGRESS_ROW_STYLE, ProgressMark } from './ProgressMark';
 import { fillTemplate } from '../../../shared/fillTemplate';
 
-/** The five phases of a build, drawn the same way in the Flow Builder and in a chat turn. */
-
 const SUB_STYLE = {
   fontSize: 'var(--font-size-xs)',
   color: 'var(--mantine-color-dimmed)',
@@ -18,7 +16,6 @@ const SUB_STYLE = {
 
 const MAX_OUTLINE_ROWS = 6;
 
-/** The skills the request resolved to, named the way the step list names them. */
 export function toolNames(skills: readonly SkillType[], t: (key: string) => string): string[] {
   return skills.map((skill) => t(`flow.skill.${skill}`));
 }
@@ -53,7 +50,6 @@ export function FlowBuildProgressView({ state }: { state: FlowBuildState }) {
             </Box>
 
             {phase === 'understand' && state.provider && (
-              // Named because a large prompt may go to a different provider than the one picked.
               <Text component="span" pl={LABEL_OFFSET} style={SUB_STYLE}>
                 {fillTemplate(t('flow.build.provider'), { name: state.provider })}
               </Text>
@@ -69,7 +65,6 @@ export function FlowBuildProgressView({ state }: { state: FlowBuildState }) {
               </Text>
             )}
             {phase === 'plan' && outline.length > 0 && outline.map((line, index) => (
-              // Keyed by position: an outline may legitimately repeat a line.
               <Text key={`${index}-${line}`} component="span" pl={LABEL_OFFSET} style={SUB_STYLE}>
                 {`${index + 1}. ${line}`}
               </Text>

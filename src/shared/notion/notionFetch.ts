@@ -1,20 +1,10 @@
-/*
- * Reading what the Notion MCP server returns. `notion-fetch` answers with JSON whose `text` wraps
- * the page in `<page><properties>{json}</properties>…<content>…</content></page>`; errors come back
- * as the Notion API's error JSON.
- */
-
 export interface NotionPage {
-  /** 32 lowercase hex digits. */
   page: string;
   url: string;
   title: string;
   icon?: string;
-  /** The page content, Notion-flavored Markdown, exactly as Notion matches `update_content` against it. */
   body: string;
-  /** `page_last_edited_at`, changes on every edit. */
   editedAt: string;
-  /** Notion left blocks out (truncated, or block types the API cannot express). */
   partial: boolean;
 }
 
@@ -27,11 +17,9 @@ export interface NotionSearchHit {
   url: string;
   title: string;
   icon?: string;
-  /** Already kept as a document in Yobi: choosing it opens that one. */
   kept?: boolean;
 }
 
-/** One stretch of a sidebar list (`notion-list-*-pages`); `next` asks for the stretch after it. */
 export interface NotionPageList {
   hits: NotionSearchHit[];
   next: string | null;
@@ -40,7 +28,6 @@ export interface NotionPageList {
 const HEX32_RE = /([0-9a-f]{32})(?![0-9a-f])/i;
 const UUID_RE = /([0-9a-f]{8})-([0-9a-f]{4})-([0-9a-f]{4})-([0-9a-f]{4})-([0-9a-f]{12})/i;
 
-/** A page id from a Notion URL, a dashed UUID or 32 hex digits; null for anything else. */
 export function parseNotionPageId(input: string): string | null {
   const text = input.trim();
   if (!text) return null;
@@ -52,7 +39,6 @@ export function parseNotionPageId(input: string): string | null {
       const notion = host === 'notion.so' || host.endsWith('.notion.so') || host === 'notion.site'
         || host.endsWith('.notion.site') || host === 'notion.com' || host.endsWith('.notion.com');
       if (!notion) return null;
-      // The page is the last id in the path; `?p=` (a page opened as a peek) wins over it.
       target = url.searchParams.get('p') ?? url.pathname;
     } catch {
       return null;
@@ -96,8 +82,6 @@ export function parseFetchResult(raw: string): NotionPage | { error: NotionFetch
   const text = typeof data.text === 'string' ? data.text : '';
   const url = typeof data.url === 'string' ? data.url.replace(/\?pvs=\d+$/, '') : '';
   const page = parseNotionPageId(url);
-  // The properties come first and the content last: the content is looked for after the
-  // properties end, and runs to the last closing tag (a page may mention either tag in its text).
   const propsStart = text.indexOf('<properties>');
   const propsEnd = propsStart < 0 ? -1 : text.indexOf('</properties>', propsStart);
   const content = between(text.slice(propsEnd < 0 ? 0 : propsEnd), '<content>', '</content>');
@@ -111,7 +95,6 @@ export function parseFetchResult(raw: string): NotionPage | { error: NotionFetch
       const value = (JSON.parse(properties) as { title?: unknown }).title;
       if (typeof value === 'string') title = value;
     } catch {
-      // Fall back to the top-level title below.
     }
   }
   const icon = iconOf(data.icon);
@@ -130,7 +113,6 @@ export function parseFetchResult(raw: string): NotionPage | { error: NotionFetch
   };
 }
 
-/** What went wrong with a call, from the error text the server sent back. */
 export function classifyNotionError(text: string): NotionCallError {
   if (/No matches found/i.test(text)) return 'noMatch';
   if (/Multiple matches found/i.test(text)) return 'ambiguous';
@@ -139,7 +121,6 @@ export function classifyNotionError(text: string): NotionCallError {
   return 'failed';
 }
 
-/** Pages from a `notion-search` answer; databases and anything without a page id are left out. */
 export function parseSearchResult(raw: string): NotionSearchHit[] {
   let results: unknown;
   try {
@@ -158,7 +139,6 @@ export function parseSearchResult(raw: string): NotionSearchHit[] {
     const page = parseNotionPageId(typeof entry.id === 'string' ? entry.id : url);
     if (!page || seen.has(page)) continue;
     seen.add(page);
-    // Only an emoji is shown (as text); an image URL or a Notion icon id is not.
     const icon = typeof entry.icon === 'string' && entry.icon && !/^(?:https?:|icons\/|\/)/.test(entry.icon) && entry.icon.length <= 16
       ? entry.icon
       : iconOf(entry.icon);
@@ -172,7 +152,6 @@ export function parseSearchResult(raw: string): NotionSearchHit[] {
   return hits;
 }
 
-/** A `notion-list-*-pages` answer: the same entries as a search, plus the cursor to the next stretch. */
 export function parsePageList(raw: string): NotionPageList {
   let next: unknown;
   try {

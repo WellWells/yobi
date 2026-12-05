@@ -1,22 +1,3 @@
-/**
- * Promotes single-dollar inline math to `$$…$$` before the markdown is parsed.
- *
- * remark-math runs with `singleDollarTextMath: false`, because with `$` as syntax four prices in
- * one bullet pair up into two math spans that swallow the prose and links between them. The cost
- * is that `$x + y$` renders as raw text, so a span is promoted here only if it clears every rule
- * below; everything else stays literal text.
- *
- *  1. Neither delimiter hugs whitespace (the Pandoc rule). Kills `$500 … $9`.
- *  2. The closing `$` is not followed by a digit. Kills `$123~$456`.
- *  3. The opening `$` is not glued to a letter or digit, so `NT$…` stays a price and a `$` in a
- *     URL never opens a formula.
- *  4. The body holds no CJK text, no markdown link, no line break and no code span. KaTeX sets
- *     CJK in an italic math font, and the rest is markdown structure that math would destroy.
- *
- * Code spans and fenced blocks are masked out first, so `$PATH` in a shell snippet is never a
- * delimiter.
- */
-
 import { MAX_FENCE_INDENT, closesFence, parseFenceOpen } from './markdownFences';
 import type { FenceOpen } from './markdownFences';
 
@@ -26,15 +7,8 @@ const ALNUM = /[0-9A-Za-z]/;
 const DIGIT = /[0-9]/;
 const SPACE = /\s/;
 
-/**
- * What a formula may not contain: CJK ranges (symbols and punctuation, kana, the
- * unified ideographs and their compatibility and fullwidth forms), a line break,
- * a markdown link, or a masked code span. Greek letters and math operators are
- * deliberately absent — `$\alpha \le \beta$` is exactly what this is for.
- */
 const BODY_VETO = /[\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef\u0000\n]|\]\(/;
 
-/** Finds the run of exactly `length` backticks that closes a code span. */
 function findCodeSpanEnd(line: string, from: number, length: number): number {
   let index = from;
   while (index < line.length) {
@@ -80,10 +54,6 @@ function maskInlineCode(line: string): string {
   return out;
 }
 
-/**
- * A copy of the source with every code region replaced by an opaque character of
- * the same length, so positions found in it index straight back into the original.
- */
 function maskCode(markdown: string): string {
   let fence: FenceOpen | null = null;
   return markdown
@@ -115,14 +85,6 @@ function nextDollar(text: string, from: number): number {
   return index;
 }
 
-/**
- * The index of the `$` that closes a formula opened at `open`, or -1.
- *
- * Only the first dollar after the opener is ever considered. The body can only
- * grow, so once it holds a second dollar no later candidate can produce a span
- * worth rendering — abandoning here is what keeps `$549 … HK$4,282 … TOPS/$`
- * from pairing its outermost two dollars around the whole sentence.
- */
 function closerFor(masked: string, open: number): number {
   const before = masked[open - 1];
   if (before !== undefined && ALNUM.test(before)) return -1;
@@ -138,13 +100,6 @@ function closerFor(masked: string, open: number): number {
   return close;
 }
 
-/**
- * The body of a line that is nothing but one `$$…$$` pair, or null if it is not one.
- *
- * Runs against the code-masked copy, so a `$$` inside a code span or fence can never
- * qualify. `MASK` in the body means a code span sits inside the delimiters, which is
- * never a formula; a `$` in it means the line holds more than one pair.
- */
 function displayBody(masked: string): string | null {
   const indent = masked.length - masked.trimStart().length;
   if (indent > MAX_FENCE_INDENT) return null;
@@ -155,19 +110,8 @@ function displayBody(masked: string): string | null {
   return body;
 }
 
-/** A line that closes an open math fence: dollars and nothing else. */
 const FENCE_ONLY = /^\$\$+$/;
 
-/**
- * Splits a one-line `$$…$$` into a real math fence, so it renders as display math.
- *
- * micromark's math-flow tokenizer rejects a `$` in the fence's info string, so `$$x$$` on one line
- * falls through to inline math glued to the preceding sentence. A fence interrupts a paragraph on
- * its own, so no blank line is needed; the indent is carried onto all three lines to keep a
- * formula inside its list item. Prefixed lines (`>`, `|`) never start with `$$` and stay as is.
- *
- * Runs before `promoteInlineMath`, so only what the model wrote as `$$…$$` becomes a block.
- */
 export function promoteDisplayMath(markdown: string): string {
   if (!markdown.includes('$$')) return markdown;
   const lines = markdown.split('\n');
@@ -186,8 +130,6 @@ export function promoteDisplayMath(markdown: string): string {
 
     const body = displayBody(probe);
     if (body === null) {
-      // `$$` with no closer on the same line is a real fence: everything until it closes
-      // is literal TeX, where a `$$a$$` line is content rather than a candidate.
       if (trimmed.startsWith('$$')) inFence = true;
       return line;
     }
@@ -206,7 +148,6 @@ export interface TextSpan {
   end: number;
 }
 
-/** Each run of code (a code span, or a fenced line) as a span of the source, in order. */
 export function codeSpans(markdown: string): TextSpan[] {
   const masked = maskCode(markdown);
   const spans: TextSpan[] = [];
@@ -222,10 +163,6 @@ export function codeSpans(markdown: string): TextSpan[] {
   return spans;
 }
 
-/**
- * Every formula the renderer would draw, as spans of the source: `$$…$$` (on one line or across
- * lines) and the single-`$` spans `promoteInlineMath` would promote. Code is never math.
- */
 export function mathSpans(markdown: string): TextSpan[] {
   if (!markdown.includes('$')) return [];
   const masked = maskCode(markdown);
@@ -268,7 +205,6 @@ export function promoteInlineMath(markdown: string): string {
     const open = nextDollar(masked, index);
     if (open < 0) break;
 
-    // A display span is already correct, and its contents must not be re-scanned.
     if (masked[open + 1] === '$') {
       const end = masked.indexOf('$$', open + 2);
       index = end < 0 ? open + 2 : end + 2;

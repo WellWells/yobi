@@ -20,24 +20,9 @@ import type { XRead } from './xReader';
 
 export { defaultStorefrontFor, storefrontOf } from './storeRegion';
 
-/*
- * The app store step (`app_store`): one app's card in one store and country — what it is, who makes
- * it, the download price and its in-app purchases — from a link or from the app's name. Apple's
- * card lists every in-app purchase with its price; Google Play's shows only their range (no source
- * has the items, see playPosts.ts), with ads and installs. A name is looked up with the store's own
- * public search (Apple: `itunes.apple.com/search`, no key; Google Play: the search page) and the
- * first hit's page is read, as a pasted link is.
- *
- * It is also an /agent tool, where the user asks in their own words ("surge 5 內購多少", "那個測網速
- * 的 app"): a search can land on another app with a similar name, so the step's text always carries
- * the app's link, and when the found name does not hold the asked words it opens by saying so and
- * asks the user to check it is the app they meant.
- */
-
 const ITUNES_HOST = 'itunes.apple.com';
 const PLAY_HOST = 'play.google.com';
 const SEARCH_LIMIT = 5;
-/** The description in the step's text: the opening, enough to say what the app does. */
 const DESCRIPTION_MAX_CHARS = 1_500;
 const stayOnItunes = stayOnHosts('App Store search', (host) => host === ITUNES_HOST);
 const stayOnPlay = stayOnHosts('Google Play search', (host) => host === PLAY_HOST);
@@ -48,7 +33,6 @@ export interface AppSearchHit {
   id: string;
   name: string;
   developer: string;
-  /** The app's page in the searched country, without tracking parameters. */
   link: string;
 }
 
@@ -58,15 +42,12 @@ export interface AppStoreStepDeps {
   searchPlay(term: string, region: string, signal?: AbortSignal): Promise<AppSearchHit[]>;
   readPlay(id: string, region: string, signal?: AbortSignal): Promise<XRead<PlayApp>>;
   playLabels: PlayLabels;
-  /** The country when neither the field nor the link names one. */
   defaultStorefront(): string;
   others: (count: number) => string;
-  /** The note that opens the text when the found app's name does not hold the asked words. */
   unsure: (vars: { query: string; name: string; link: string }) => string;
   log(line: string): void;
 }
 
-/** Apple's search results as hits; anything that is not an app with a page is left out. */
 export function searchHits(body: unknown): AppSearchHit[] {
   return arr(obj(body)?.results).flatMap((value) => {
     const item = obj(value);
@@ -77,16 +58,10 @@ export function searchHits(body: unknown): AppSearchHit[] {
   });
 }
 
-/** Letters and digits only, lower case, for comparing names across punctuation and spacing. */
 function fold(text: string): string {
   return text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 }
 
-/**
- * Whether a found app's name holds what was asked: the whole query, or every word of it (Latin
- * words, numbers, and CJK runs alike). "surge 5" ↔ "Surge 5", "notion" ↔ "Notion: Notes, Docs",
- * "速度測試" ↔ "Speedtest - 速度測試" hold; "surge" ↔ "Surfshark VPN" does not.
- */
 export function nameHolds(query: string, name: string): boolean {
   const whole = fold(query);
   const found = fold(name);
@@ -109,7 +84,6 @@ function stepText(parts: { unsure: string; card: string; link: string; facts: st
   return [parts.unsure, parts.card, parts.link, parts.facts, opening(parts.description), alsoFound].filter(Boolean).join('\n\n');
 }
 
-/** Which store a step reads: a link names its own; else the field; else the App Store. */
 function storeOf(config: Record<string, string>, query: string): AppStoreName {
   if (parsePlayUrl(query)) return 'googleplay';
   if (parseAppStoreUrl(query)) return 'appstore';
@@ -209,11 +183,6 @@ async function runPlay(query: string, chosen: string, deps: AppStoreStepDeps, si
   });
 }
 
-/**
- * What `/agent` reads under each `app_store` result (a flow's text stays as it is). Without it a
- * live BYOK run answered "Android Minecraft" with the App Store read it got (no store field) as if
- * it were Google Play's, and two of two answers dropped the link the user needs to confirm the app.
- */
 export function appStoreAgentRules(fields: Record<string, string>): string {
   if (!fields.link) return '';
   const play = fields.store === 'googleplay';

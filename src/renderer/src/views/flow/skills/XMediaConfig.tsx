@@ -9,10 +9,6 @@ import { fillTemplate } from '../../../../../shared/fillTemplate';
 import { useGeminiChoices } from './useGeminiChoices';
 import type { SkillConfigProps } from './types';
 
-/**
- * A destination the four fixed choices cannot show: a `{{variable}}` (the PTT template's
- * `{{var.botPlatform}}`). The select would show it blank and the first pick would overwrite it.
- */
 export function isVariableDestination(destination: string | undefined): boolean {
   return (destination ?? '').includes('{{');
 }

@@ -23,25 +23,15 @@ interface CaptureDocumentResult {
   mode: CaptureMode;
 }
 
-/** What the capture window takes on just before printToPDF: one page exactly the card's size. */
 export function pdfPrintCss(logicalWidth: number, pdfHeight: number): string {
   return `@page { size: ${logicalWidth}px ${pdfHeight}px; margin: 0; }` +
     `html, body { margin: 0 !important; padding: 0 !important; width: ${logicalWidth}px !important; height: ${pdfHeight}px !important; overflow: hidden !important; box-sizing: border-box !important; }` +
-    // Stretch the backdrop to the whole page so its border stays exactly the configured
-    // margin on all four sides, and let the last card swallow the slack as interior
-    // space — :last-child rather than .capture-card so bubble layouts, which stack
-    // several cards, only stretch the bottom one.
     `.capture-scene { min-height: ${pdfHeight}px !important; box-sizing: border-box !important; display: flex !important; flex-direction: column !important; }` +
     `.capture-scene > :last-child { flex: 1 1 auto !important; }` +
-    // Plain underlines. Chromium prints a skip-ink underline as an even-odd clip of the whole page
-    // minus each descender, and PDF viewers built on PDFium (Edge, Chrome) rasterise a page-sized
-    // mask per clip: a card with many links took seconds per screenful to draw and stuttered when
-    // scrolled. Images keep skip-ink, where it costs nothing.
     '*, *::before, *::after { text-decoration-skip-ink: none !important; }';
 }
 
 export function normalizeCaptureRequest(request: MarkdownCaptureRequest): MarkdownCaptureRequest {
-  // No title means no heading on the card — never a stock English one.
   const fallback = {
     title: '',
     prompt: '',
@@ -94,8 +84,6 @@ export function normalizeCaptureRequest(request: MarkdownCaptureRequest): Markdo
       width,
       margin: request?.options?.margin === undefined ? undefined : clampCaptureMargin(request.options.margin),
       cardOpacity: request?.options?.cardOpacity === undefined ? undefined : clampCardOpacity(request.options.cardOpacity),
-      // Stripped before the page renders, so a PDF whose backdrop flattening fails falls back to
-      // the gradients alone, not to an SVG filter printed into the document.
       background: format === 'pdf' ? withoutCaptureGrain(safeBackground) : safeBackground,
       cardTheme,
       cardLayout,
@@ -116,7 +104,6 @@ async function loadCapturePage(win: BrowserWindow): Promise<void> {
 }
 
 function attachCaptureConsoleForwarder(win: BrowserWindow): void {
-  // The details object only: the positional level/message/line/sourceId are deprecated.
   win.webContents.on('console-message', ({ level, message, lineNumber, sourceId }) => {
     const text = (message ?? '').trim();
     if (!text) return;
@@ -128,20 +115,13 @@ function attachCaptureConsoleForwarder(win: BrowserWindow): void {
   });
 }
 
-/**
- * Thrown before encoding when the capture is too tall for the format; carries the height verdict
- * so the quick export panel can suggest a width that fits.
- */
 export class CaptureTooTallError extends Error {
   constructor(readonly format: CaptureFormat, readonly verdict: CaptureHeightVerdict) {
-    // PNG and WebP share the ceiling, so PDF is the only way out — never suggest the
-    // other raster format, which would fail at exactly the same height.
     super('Image height exceeds limits. Please use PDF format.');
     this.name = 'CaptureTooTallError';
   }
 }
 
-/** Rejection when a batch is stopped: the window is torn down mid-render, not finished first. */
 export class CaptureStoppedError extends Error {
   constructor() {
     super('Capture stopped');
@@ -157,7 +137,6 @@ export async function captureMarkdownDocument(
   const request: MarkdownCaptureRequest = {
     ...normalizeCaptureRequest(rawRequest),
     markdownLabels: buildMarkdownLabels((key) => t(getLangCache(), key)),
-    // One place for every export entry point (chat, quick export, Telegram, flows, batch).
     readingFont: exportReadingFont(config.readingFont),
   };
   const logicalWidth = request.options.width;
@@ -167,9 +146,6 @@ export async function captureMarkdownDocument(
     skipTaskbar: true,
     focusable: false,
     hasShadow: false,
-    // macOS constrains a window's frame to the screen in both directions: back onto a
-    // display, and down to that display's height. Quick export needs the opposite of
-    // both — parked offscreen, and free to grow past the screen for a tall PDF page.
     enableLargerThanScreen: true,
     hiddenInMissionControl: process.platform === 'darwin',
     width: logicalWidth,
@@ -184,12 +160,8 @@ export async function captureMarkdownDocument(
     },
   });
   muteWindow(captureWin);
-  // A zoomed page would lay the card out wider than the window and leave black bands in the export.
   pinPageZoom(captureWin.webContents);
   attachCaptureConsoleForwarder(captureWin);
-  // A never-shown window stalls Chromium's rendering, so map it invisibly: transparent, shown
-  // inactive, then parked offscreen (macOS pulls a window shown at an offscreen origin back
-  // on screen).
   hideBeforeMapping(captureWin);
   captureWin.showInactive();
   parkWindowOffscreen(captureWin);

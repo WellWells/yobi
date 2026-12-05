@@ -53,7 +53,7 @@ export const BotCommandsSection: React.FC<Props> = ({
         />
       )}
 
-      {/* Shared by every bot, so it is shown once here rather than in each platform's card. */}
+      {}
       <SettingDivider my={16} />
       <BotAskTtlSetting botCommands={botCommands} t={t} />
     </SectionCard>

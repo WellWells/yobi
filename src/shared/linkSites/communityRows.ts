@@ -9,6 +9,15 @@ import { parseOkRuUrl } from './okRuLinks';
 import { parsePinterestUrl } from './pinterestLinks';
 import { parsePx500Url } from './px500Links';
 import { parseSnapchatUrl } from './snapchatLinks';
+import { parsePixnetUrl } from './pixnetLinks';
+import { parseVocusUrl } from './vocusLinks';
+import { parseMattersUrl } from './mattersLinks';
+import { parseUdnBlogUrl } from './udnBlogLinks';
+import { parseWalkerLandUrl } from './walkerlandLinks';
+import { parseGamerHomeUrl } from './gamerHomeLinks';
+import { parseIthelpUrl } from './ithelpLinks';
+import { parseHackmdUrl } from './hackmdLinks';
+import { parseIfoodieUrl } from './ifoodieLinks';
 import { parseTumblrUrl } from './tumblrLinks';
 import { parseZhihuUrl } from './zhihuLinks';
 import type { PostRow, PostSiteId } from './types';
@@ -20,22 +29,14 @@ interface ParsedLink {
   kind?: string;
 }
 
-interface RowSpec extends Pick<PostRow, 'analysisReplies'> {
+interface RowSpec extends Pick<PostRow, 'analysisReplies' | 'region'> {
   id: PostSiteId;
   label: string;
   parse(token: string): ParsedLink | null;
 }
 
-/**
- * What a link begins with, its scheme left out or not. Every word of a pasted text is matched
- * against every row, and parsing a long one without spaces as a host name takes a long time.
- */
 const LINK_START = /^(?:https?:\/\/)?[a-z0-9.-]{1,255}\//i;
 
-/**
- * A post row whose link parser alone decides which links are its own. All of them also read as
- * plain pages.
- */
 function postRow({ id, label, parse, ...abilities }: RowSpec): PostRow {
   return {
     id,
@@ -52,14 +53,8 @@ function postRow({ id, label, parse, ...abilities }: RowSpec): PostRow {
   };
 }
 
-/*
- * Social, forum and picture sites read through their own public pages or APIs: text, pictures or
- * video forwarded, the comments a visitor is shown analyzed. Each reader's file says what its site
- * shows.
- */
 export const COMMUNITY_ROWS: readonly PostRow[] = [
   postRow({ id: 'bluesky', label: 'Bluesky', parse: parseBlueskyUrl, analysisReplies: 100 }),
-  // A fixed table of servers: an unknown one is never asked.
   postRow({ id: 'mastodon', label: 'Mastodon', parse: parseMastodonUrl, analysisReplies: 60 }),
   postRow({ id: 'linkedin', label: 'LinkedIn', parse: parseLinkedInUrl }),
   postRow({ id: 'pinterest', label: 'Pinterest', parse: parsePinterestUrl }),
@@ -71,6 +66,14 @@ export const COMMUNITY_ROWS: readonly PostRow[] = [
   postRow({ id: 'snapchat', label: 'Snapchat', parse: parseSnapchatUrl, analysisReplies: 105 }),
   postRow({ id: 'odysee', label: 'Odysee', parse: parseOdyseeUrl }),
   postRow({ id: 'okru', label: 'OK.ru', parse: parseOkRuUrl }),
-  // Worksafe boards only (`fourChanLinks.ts`).
   postRow({ id: 'fourchan', label: '4chan', parse: parseFourChanUrl, analysisReplies: 100 }),
+  postRow({ id: 'pixnet', label: 'PIXNET', parse: parsePixnetUrl, region: 'tw' }),
+  postRow({ id: 'vocus', label: 'vocus', parse: parseVocusUrl, region: 'tw' }),
+  postRow({ id: 'matters', label: 'Matters', parse: parseMattersUrl }),
+  postRow({ id: 'udnblog', label: 'udn blog', parse: parseUdnBlogUrl, region: 'tw' }),
+  postRow({ id: 'walkerland', label: 'WalkerLand', parse: parseWalkerLandUrl, region: 'tw' }),
+  postRow({ id: 'gamerhome', label: '巴哈姆特小屋', parse: parseGamerHomeUrl, region: 'tw' }),
+  postRow({ id: 'ithelp', label: 'iT 邦幫忙', parse: parseIthelpUrl, region: 'tw' }),
+  postRow({ id: 'hackmd', label: 'HackMD', parse: parseHackmdUrl }),
+  postRow({ id: 'ifoodie', label: 'iFoodie', parse: parseIfoodieUrl, region: 'tw' }),
 ];

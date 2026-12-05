@@ -1,8 +1,3 @@
-/**
- * Builds the live, in-process Instagram MCP connection: the instagram.com reader behind an
- * McpServer, linked to an SDK Client over InMemoryTransport (no network, no port). Loaded lazily by
- * the registry.
- */
 import { readInstagramLink } from '../flow/skills/instagramYtdlp';
 import type { XThread } from '../flow/skills/xPosts';
 import { createInstagramMcpServer, type InstagramServiceLike } from './instagramMcpServer';

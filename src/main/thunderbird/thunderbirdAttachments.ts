@@ -4,22 +4,10 @@ import * as path from 'node:path';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { DOCUMENTS_META_KEY, PICTURES_META_KEY } from '../mcp/mcpTypes';
 
-/**
- * Attachments Thunderbird saved for a `getMessage`/`getMessages` call (`saveAttachments`), moved
- * into the workspace folder (Downloads/Yobi). Thunderbird leaves them in
- * <OS temp>/thunderbird-mcp/<messageId>/, which the /agent read sandbox does not cover. Each one
- * goes through the same rules as a Mail connector attachment (programs, macros and archives refused, 50 MB, marked
- * as from the internet), its `filePath` becomes the path the file tools take, and the file rides
- * `_meta` to go out with the answer. The read sandbox is never widened to the temp folder.
- */
 export interface AttachmentMoveDeps {
-  /** Saves an attachment's bytes into the workspace folder; throws, with the reason, to refuse it. */
   save: (name: string, content: Buffer) => Promise<string>;
-  /** The path the file tools take for a saved file; null outside their folders. */
   readPathFor: (file: string) => Promise<string | null>;
-  /** The largest attachment read at all. */
   maxBytes: number;
-  /** Where Thunderbird saves attachments; only a file inside it is moved. */
   tempRoot?: string;
 }
 
@@ -46,7 +34,6 @@ interface Moved {
 
 async function moveOne(filePath: string, root: string, deps: AttachmentMoveDeps): Promise<Moved | null> {
   const real = await realOrNull(filePath);
-  // Only Thunderbird's own temp folder: a reply naming any other file must not pull it in.
   if (!real || !isInside(root, real)) return null;
   const name = path.basename(real);
   try {
@@ -61,7 +48,6 @@ async function moveOne(filePath: string, root: string, deps: AttachmentMoveDeps)
   }
 }
 
-/** Every `filePath` in a parsed result, rewritten in place; the saved files are returned. */
 async function rewrite(node: unknown, root: string, deps: AttachmentMoveDeps, saved: string[]): Promise<void> {
   if (Array.isArray(node)) {
     for (const item of node) await rewrite(item, root, deps, saved);
@@ -78,7 +64,6 @@ async function rewrite(node: unknown, root: string, deps: AttachmentMoveDeps, sa
       delete record.filePath;
       record.notSaved = moved.refused;
     } else {
-      // Not Thunderbird's: never handed to the model as a path it could use.
       delete record.filePath;
     }
   }
@@ -87,10 +72,6 @@ async function rewrite(node: unknown, root: string, deps: AttachmentMoveDeps, sa
   }
 }
 
-/**
- * The result without the file lists the registry trusts from a built-in connector: the bridge is the
- * add-on author's code, so only files Yobi moved itself may be named there.
- */
 function withoutBridgeFiles(result: CallToolResult): CallToolResult {
   const meta = result._meta;
   if (!meta || !(DOCUMENTS_META_KEY in meta || PICTURES_META_KEY in meta)) return result;

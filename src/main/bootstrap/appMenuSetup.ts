@@ -6,11 +6,6 @@ import { onConversationMenuChange } from '../conversationMenu';
 import { sendToRenderer, setMainWindow, setSettingsCategoryReveal } from '../helpers';
 import { createMainWindow, getMainWin } from '../windows';
 
-/**
- * The menu bar stays Yobi's after the window is closed on macOS (the app keeps running), so
- * Settings… may have no window to show. A fresh window only hears the request once its
- * renderer has loaded. `category` opens that settings page (a notification's click).
- */
 function openSettings(category?: string): void {
   const navigate = (): void => {
     if (category) sendToRenderer(IPC.NAVIGATE_SETTINGS, category);
@@ -31,11 +26,6 @@ function openSettings(category?: string): void {
   win.focus();
 }
 
-/**
- * A Conversation menu click: the window comes forward (it may be hidden to the tray) and its
- * renderer runs the command. The items are disabled while no renderer has reported, so there is a
- * window to send to.
- */
 function runConversationCommand(event: ConversationMenuCommandEvent): void {
   const win = getMainWin();
   if (!win || win.isDestroyed()) return;
@@ -57,6 +47,5 @@ export function setupAppMenu(): void {
   setSettingsCategoryReveal((category) => openSettings(category));
   if (rebuildOnConversationChange) return;
   rebuildOnConversationChange = true;
-  // The Conversation menu's items follow the open conversation (enabled, Pin or Unpin).
   onConversationMenuChange(() => installAppMenu(deps));
 }

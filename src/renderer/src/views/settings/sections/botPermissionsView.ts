@@ -1,11 +1,3 @@
-/**
- * What the settings page shows about per-account bot grants, derived from the same pure module
- * main decides with (`shared/botPermissions.ts`), so a chip, a menu item and a "who can use"
- * caption can never disagree with what the bot actually allows.
- *
- * Pure: no React, no IPC. The chips component, the paired lists, the built-in command rows,
- * the connector cards and the memory page all read it.
- */
 import {
   ALL_CONNECTORS_GRANT,
   CONNECTOR_GRANT_PREFIX,
@@ -53,7 +45,6 @@ import { fillTemplate } from '../../../../../shared/fillTemplate';
 
 type Translate = (key: string) => string;
 
-/** A connector an account can be granted, named the way the connector page names it. */
 export interface BotConnectorOption {
   id: string;
   name: string;
@@ -65,10 +56,6 @@ const BUILTIN_ORDER: readonly string[] = [
   ...SITE_CONNECTOR_ROWS.map((row) => siteConnectorServerId(row.site)),
 ];
 
-/**
- * The connectors that exist right now: the built-ins that are switched on (in the connector
- * page's order), then every added server by its own name.
- */
 export function botConnectorOptions(
   servers: readonly { id: string; name: string }[],
   t: Translate,
@@ -84,7 +71,6 @@ export function botConnectorOptions(
 
 export type GrantGroupKey = 'commands' | 'links' | 'agent' | 'connectors' | 'knowledge' | 'manage';
 
-/** A boundary main enforces on a grant, shown as a tag instead of a parenthetical. */
 export type GrantLimit = 'dmOnly' | 'readOnly';
 
 export const GRANT_LIMIT_KEYS: Record<GrantLimit, string> = {
@@ -95,7 +81,6 @@ export const GRANT_LIMIT_KEYS: Record<GrantLimit, string> = {
 export interface GrantItem {
   grant: BotGrant;
   label: string;
-  /** Empty when the menu row says nothing its group's tags do not already say. */
   description: string;
   limits: GrantLimit[];
 }
@@ -103,7 +88,6 @@ export interface GrantItem {
 export interface GrantMenuGroup {
   key: GrantGroupKey;
   label: string;
-  /** The limits every item in the group shares, tagged once on the group label. */
   limits: GrantLimit[];
   items: GrantItem[];
 }
@@ -113,7 +97,6 @@ function connectorIdOf(grant: BotGrant): string | null {
   return grant.slice(CONNECTOR_GRANT_PREFIX.length);
 }
 
-/** The chip text of one grant. A connector or knowledge base removed since keeps a chip, so it can be taken off. */
 export function grantLabel(grant: BotGrant, connectors: readonly BotConnectorOption[], t: Translate, knowledge: readonly BotConnectorOption[] = []): string {
   if (isKnowledgeGrant(grant)) {
     const id = grant.slice(KNOWLEDGE_GRANT_PREFIX.length);
@@ -138,7 +121,6 @@ export function grantLabel(grant: BotGrant, connectors: readonly BotConnectorOpt
   }
 }
 
-/** The one-line explanation under a menu item and in a chip's tooltip. */
 export function grantDescription(grant: BotGrant, t: Translate): string {
   if (isKnowledgeGrant(grant)) return t('settings.bot.perm.grant.knowledge.desc');
   switch (grant) {
@@ -156,10 +138,6 @@ export function grantDescription(grant: BotGrant, t: Translate): string {
   }
 }
 
-/**
- * Local tools, shell, Yobi control and knowledge bases only reach private chats; an account's
- * connectors follow it into groups. Bots never write to a connector.
- */
 export function grantLimits(grant: BotGrant): GrantLimit[] {
   if (grant === 'local' || grant === 'shell' || grant === 'manage' || isKnowledgeGrant(grant)) return ['dmOnly'];
   if (grant.startsWith(CONNECTOR_GRANT_PREFIX)) return ['readOnly'];
@@ -170,7 +148,6 @@ export interface GrantViewInput {
   platform: BotPlatform;
   isOwner: boolean;
   connectors: readonly BotConnectorOption[];
-  /** The knowledge bases that exist now (`kb:<id>` grants). */
   knowledge?: readonly BotConnectorOption[];
   t: Translate;
 }
@@ -184,7 +161,6 @@ function item(grant: BotGrant, input: GrantViewInput): GrantItem {
   };
 }
 
-/** A single connector's sentence is the same on every row; in the menu its name is enough. */
 function menuItem(grant: BotGrant, input: GrantViewInput): GrantItem {
   const entry = item(grant, input);
   return connectorIdOf(grant) === null && !isKnowledgeGrant(grant) ? entry : { ...entry, description: '' };
@@ -195,23 +171,12 @@ function sharedLimits(items: readonly GrantItem[]): GrantLimit[] {
   return (first?.limits ?? []).filter((limit) => rest.every((entry) => entry.limits.includes(limit)));
 }
 
-/**
- * The removable chips of one account. The owner already has everything but shell, admin and the
- * video preview (`ownerImpliesGrant`), so only those show as chips for them; the row says
- * "everything" in words instead.
- */
 export function grantChips(grants: readonly BotGrant[], input: GrantViewInput): GrantItem[] {
   return normalizeGrantList(grants, input.platform)
     .filter((grant) => !input.isOwner || !ownerImpliesGrant(grant))
     .map((grant) => item(grant, input));
 }
 
-/**
- * What the "+ Permission" menu offers: only grants the account does not have yet, grouped.
- * Single connectors are hidden once all connectors are granted (they would change nothing),
- * admin only where the platform has admins (Telegram, LINE, LINE PC), and the owner is only
- * offered what "me" does not imply.
- */
 export function grantMenuGroups(grants: readonly BotGrant[], input: GrantViewInput): GrantMenuGroup[] {
   const has = new Set<BotGrant>(grants);
   const offer = (grant: BotGrant): boolean => !has.has(grant) && isGrantAvailableOn(grant, input.platform);
@@ -223,29 +188,20 @@ export function grantMenuGroups(grants: readonly BotGrant[], input: GrantViewInp
   if (!input.isOwner) {
     push('commands', 'settings.bot.perm.group.commands', ['web']);
     push('links', 'settings.bot.perm.group.links', ['download', 'preview', 'analyze']);
-    // Agent is not a command: it widens what an account's ordinary messages may use.
     push('agent', 'settings.bot.perm.group.agent', ['agent', 'local', 'shell']);
     const singles = has.has(ALL_CONNECTORS_GRANT)
       ? []
       : input.connectors.map((option) => connectorGrant(option.id));
     push('connectors', 'settings.bot.perm.group.connectors', [ALL_CONNECTORS_GRANT, ...singles]);
-    // An admin already holds every base; "me" too (`ownerImpliesGrant`).
     if (!has.has('admin')) push('knowledge', 'settings.bot.perm.group.knowledge', (input.knowledge ?? []).map((option) => knowledgeGrant(option.id)));
   } else {
     push('links', 'settings.bot.perm.group.links', ['preview']);
     push('agent', 'settings.bot.perm.group.agent', ['shell']);
   }
-  // "Me" already controls Yobi (`ownerImpliesGrant`); anyone else only by this grant.
   push('manage', 'settings.bot.perm.group.manage', input.isOwner ? ['admin'] : ['admin', 'manage']);
   return groups;
 }
 
-/**
- * The "+ Permission" menu of a platform's defaults for new pairings: an account's menu with only
- * what a default may be (`isDefaultableGrant`) — what an admin who is not the owner may hand out,
- * since whoever an admin lets in gets the defaults: never shell, admin, reading this computer, all
- * connectors or a private one.
- */
 export function defaultGrantMenuGroups(grants: readonly BotGrant[], input: GrantViewInput): GrantMenuGroup[] {
   return grantMenuGroups(grants, { ...input, isOwner: false })
     .map((group) => {
@@ -255,19 +211,12 @@ export function defaultGrantMenuGroups(grants: readonly BotGrant[], input: Grant
     .filter((group) => group.items.length > 0);
 }
 
-/** A grant that does nothing without another: added with it, taken away with it. */
 const GRANT_NEEDS: Partial<Record<BotGrant, BotGrant>> = { shell: 'agent', manage: 'agent', preview: 'download' };
 
-/** What a grant needs; a knowledge base only exists on the agent kit. */
 function grantNeeds(grant: BotGrant): BotGrant | undefined {
   return isKnowledgeGrant(grant) ? 'agent' : GRANT_NEEDS[grant];
 }
 
-/**
- * Adds one grant. All connectors replaces the single ones it already covers; shell brings agent
- * with it, because it only exists on the agent kit — a shell chip that did nothing would lie —
- * and the preview brings the downloader it comes before.
- */
 export function addGrant(grants: readonly BotGrant[], grant: BotGrant): BotGrant[] {
   const kept = grant === ALL_CONNECTORS_GRANT
     ? grants.filter((existing) => connectorIdOf(existing) === null)
@@ -277,7 +226,6 @@ export function addGrant(grants: readonly BotGrant[], grant: BotGrant): BotGrant
   return sortBotGrants([...new Set<BotGrant>([...kept, ...added])]);
 }
 
-/** Removes one grant; taking agent (or the downloader) away takes shell (or the preview) with it, for the same reason. */
 export function removeGrant(grants: readonly BotGrant[], grant: BotGrant): BotGrant[] {
   return grants.filter((existing) => existing !== grant && grantNeeds(existing) !== grant);
 }
@@ -289,10 +237,6 @@ export function sameGrants(a: readonly BotGrant[], b: readonly BotGrant[]): bool
   return sortedA.every((grant, index) => grant === sortedB[index]);
 }
 
-/**
- * Optimistic edits the saved snapshot has caught up with are dropped; the rest stay until their
- * save answers. Returns the same object when nothing settled, so React can skip a render.
- */
 export function pruneSettledGrants(
   pending: Readonly<Record<string, BotGrant[]>>,
   saved: Readonly<Record<string, BotGrant[]>> | undefined,
@@ -304,7 +248,6 @@ export function pruneSettledGrants(
   return next;
 }
 
-/** One paired account as every read-only "who can use" view sees it. */
 export interface BotRosterAccount {
   platform: BotPlatform;
   userId: string;
@@ -321,13 +264,11 @@ export interface BotRoster {
 export interface BotRosterInput {
   telegram: TelegramSettingsSnapshot | null | undefined;
   line: LineSettingsSnapshot | null | undefined;
-  /** Discord's and Slack's snapshots; absent = not loaded (or a caller that does not show them). */
   socket?: Partial<Record<SocketBotPlatform, SocketBotSettingsSnapshot | null | undefined>>;
   botSelf: UserMemoryBotSelf | null | undefined;
   t: Translate;
 }
 
-/** Every paired account on every platform with its saved grants and its owner mark. */
 export function buildBotRoster({ telegram, line, socket, botSelf, t }: BotRosterInput): BotRoster {
   const accounts: BotRosterAccount[] = [];
   for (const user of telegram?.pairing.pairedUsers ?? []) {
@@ -374,16 +315,10 @@ export function buildBotRoster({ telegram, line, socket, botSelf, t }: BotRoster
 }
 
 export interface WhoCanUse {
-  /** At least one owner account is on a running bot. */
   owner: boolean;
-  /** The other accounts holding the grant, deduplicated by label. */
   labels: string[];
 }
 
-/**
- * Who on a switched-on bot can use one capability in a private chat: the owner (for what "me"
- * implies) and the accounts granted it. `connector:<id>` counts `connector:*` holders.
- */
 export function whoCanUse(roster: BotRoster, grant: BotGrant): WhoCanUse {
   let owner = false;
   const labels: string[] = [];
@@ -402,7 +337,6 @@ export function whoCanUseBuiltin(roster: BotRoster, key: BotBuiltinCommandKey): 
   return whoCanUse(roster, builtinCommandGrant(key));
 }
 
-/** Names listed before the rest is summarised as "and N more". */
 export const WHO_MAX_NAMES = 3;
 
 export type WhoCaptionKind = 'command' | 'connector' | 'downloader';
@@ -425,7 +359,6 @@ const CAPTION_KEYS: Record<WhoCaptionKind, { list: string; ownerOnly: string; no
   },
 };
 
-/** The caption text: "Owner, Ann, Bob and 2 more", or the owner-only / nobody sentence. */
 export function whoCanUseText(who: WhoCanUse, kind: WhoCaptionKind, t: Translate): string {
   const keys = CAPTION_KEYS[kind];
   const names = [...(who.owner ? [t('settings.bot.perm.who.owner')] : []), ...who.labels];
@@ -439,14 +372,12 @@ export function whoCanUseText(who: WhoCanUse, kind: WhoCaptionKind, t: Translate
   return fillTemplate(t(keys.list), { names: list });
 }
 
-/** The owner accounts, for the memory page's read-only line: "Ann (Telegram)". */
 export function ownerAccountLabels(roster: BotRoster, t: Translate): string[] {
   return roster.accounts
     .filter((account) => account.isOwner)
     .map((account) => fillTemplate(t('settings.bot.perm.ownerAccount'), { name: account.label, platform: BOT_PLATFORM_NAMES[account.platform] }));
 }
 
-/** Whether any bot is switched on; connector captions only appear then. */
 export function anyBotEnabled(roster: BotRoster): boolean {
   return Object.values(roster.enabled).some(Boolean);
 }

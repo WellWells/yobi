@@ -16,12 +16,10 @@ import type { CalendarSummary, CalendarTestResult } from '../../../../../../shar
 
 interface Props {
   t: (key: string) => string;
-  /** Bumped when the mailboxes change: a CalDAV account can sign in as one of them. */
   mailboxesVersion: number;
 }
 
 interface FormState {
-  /** null while adding a new calendar. */
   id: string | null;
   name: string;
   url: string;
@@ -39,12 +37,6 @@ function testLine(state: TestState | null, key: string, t: (k: string) => string
   return <StatusLine tone="error">{result.error}</StatusLine>;
 }
 
-/**
- * The one place calendars are entered, on the Calendar connector's card: the calendar step and
- * the connector both use them. CalDAV accounts (read and write) and .ics subscriptions (read
- * only: a name and the calendar's .ics address). The address is a secret, so it is only ever
- * typed here; the list shows each feed's host.
- */
 export const CalendarAccountSetup: React.FC<Props> = ({ t, mailboxesVersion }) => {
   const [calendars, setCalendars] = useState<CalendarSummary[]>([]);
   const [form, setForm] = useState<FormState | null>(null);

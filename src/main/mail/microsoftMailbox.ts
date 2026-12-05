@@ -1,8 +1,3 @@
-/**
- * Adding (or signing in again to) a mailbox through Microsoft: the browser sign-in, then both
- * servers tried with the new token, the same rule as a password mailbox — nothing is saved until
- * IMAP and SMTP both take it. Errors come back as translated keys for the card.
- */
 import type { MailAccountSaveResult } from '../../shared/types';
 import { MICROSOFT_IMAP, MICROSOFT_SMTP_PERSONAL, MICROSOFT_SMTP_WORK } from '../../shared/microsoftMail';
 import type { MailAccountConfig, SmtpConfig } from '../configTypes';
@@ -22,7 +17,6 @@ export interface MicrosoftMailboxDeps {
   newAccountId: () => string;
 }
 
-/** The sign-in errors, as whole keys (the i18n check only sees keys written out in full). */
 const SIGN_IN_ERROR_KEYS = {
   cancelled: 'settings.mail.error.msCancelled',
   incomplete: 'settings.mail.error.msIncomplete',
@@ -34,10 +28,6 @@ const SIGN_IN_ERROR_KEYS = {
   imapRefused: 'settings.mail.error.msImapRefused',
 } as const;
 
-/**
- * The card shows only the translated key; the raw text (Microsoft's AADSTS codes, the callback
- * server's English constants) rides along in `detail` for the log alone.
- */
 function signInFailure(err: unknown): Failure {
   const message = err instanceof Error ? err.message : String(err);
   const fail = (errorKey: string): Failure => ({ ok: false, stage: 'input', errorKey, vars: { detail: message } });
@@ -48,11 +38,6 @@ function signInFailure(err: unknown): Failure {
   return fail(SIGN_IN_ERROR_KEYS.failed);
 }
 
-/**
- * Signs in and tries both servers. `existing` is the mailbox being signed in to again; otherwise a
- * mailbox already listed under the picked address is taken over (it becomes a Microsoft one), so a
- * second copy of the same address never appears.
- */
 export async function connectMicrosoftMailbox(
   existing: MailAccountConfig | undefined,
   accounts: readonly MailAccountConfig[],
@@ -87,8 +72,6 @@ export async function connectMicrosoftMailbox(
     },
   );
   if (!result.ok) {
-    // "Wrong password" makes no sense here: the token was refused, which on a work account usually
-    // means the organisation switched that protocol off.
     if (result.errorKey === 'settings.mail.error.auth') {
       return { ...result, errorKey: result.stage === 'smtp' ? SIGN_IN_ERROR_KEYS.smtpRefused : SIGN_IN_ERROR_KEYS.imapRefused };
     }

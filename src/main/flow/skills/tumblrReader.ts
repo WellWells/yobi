@@ -10,18 +10,8 @@ import { readTumblrPage, tumblrPost, tumblrPostBlog } from './tumblrPosts';
 import type { XThread } from './xPosts';
 import type { XRead } from './xReader';
 
-/*
- * Reads a Tumblr post as a visitor, from the post's own page on www: one request, no window. A
- * blog's subdomain answers with a browser check instead, so it is never asked (`tumblrLinks.ts`).
- * The replies are not on that page: the analysis takes them from a hidden window (`tumblrComments.ts`).
- */
-
 const stayOnTumblr = stayOnHosts('Tumblr', isTumblrHost);
 
-/**
- * The post, with its replies when they are wanted; `value` null when there is none (404 for one
- * the site says does not exist, or a blog that does not). `signal` (a flow's Stop) ends the read.
- */
 export async function readTumblrThread(link: PostLink, { comments, signal }: SiteReadOptions): Promise<XRead<XThread>> {
   const { status, text } = await fetchRawResponse(link.url, {
     headers: { 'User-Agent': userAgentForUrl(link.url), ...NAVIGATION_HEADERS },

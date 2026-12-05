@@ -19,7 +19,6 @@ export async function handleFeedPreview(event: unknown, raw: unknown): Promise<F
   return slots.run(event, request.slot, (signal) => previewFeed(url, signal, getLangCache()));
 }
 
-/** Skip-rule setup requests: their own slots, so a feed preview never stops an analysis. */
 const skipSlots = createPreviewSlots();
 
 function fields(raw: unknown): Record<string, unknown> {
@@ -30,7 +29,6 @@ function text(value: unknown): string {
   return typeof value === 'string' ? value : '';
 }
 
-/** The real model call: a one-off request on the step's model (`runOneShot`). */
 const setupAsk: SetupAsk = (providerUrl, prompt, signal) => runOneShot(providerUrl, prompt, oneShotIo(signal, () => {}));
 
 export async function handleAnalyzeKinds(event: unknown, raw: unknown, ask: SetupAsk = setupAsk): Promise<FeedKindsResult> {
@@ -54,7 +52,6 @@ export function registerFeedPreviewHandlers(): void {
   ipcMain.handle(IPC.RSS_ANALYZE_KINDS, (event, request: unknown) => handleAnalyzeKinds(event, request));
   ipcMain.handle(IPC.RSS_TRY_SKIP, (event, request: unknown) => handleTrySkip(event, request));
   ipcMain.handle(IPC.RSS_SKIPPED_LIST, (_event, stepId: unknown) =>
-    // The id names a file: only a step id's own characters.
     (typeof stepId === 'string' && /^[\w-]+$/.test(stepId) ? readSkipped(stepId) : []));
   ipcMain.handle(IPC.RSS_CANCEL_SKIP_SETUP, (event, slot: unknown) => {
     skipSlots.cancel(event, slot);

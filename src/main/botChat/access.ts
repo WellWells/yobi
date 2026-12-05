@@ -3,11 +3,6 @@ import type { BotCommandAccess } from '../../shared/botCommandAccess';
 import type { BuiltinFlowRight } from '../../shared/builtinFlowRight';
 import type { BotBuiltinCommandKey } from '../../shared/types';
 
-/**
- * The questions every platform's handlers ask before anything runs, each failing closed: an error
- * reading the grants refuses, and is logged once with the platform's tag. Ids are strings here;
- * a platform with numeric ids (Telegram) converts at its edge.
- */
 export interface BotChatAccessDeps {
   logTag: string;
   onLog: (message: string) => void;
@@ -20,25 +15,17 @@ export interface BotChatAccessDeps {
 }
 
 export interface BotChatAccess {
-  /** Whether this person may talk to the bot here. Without the check, pairing alone decides. */
   mayChat: (chatId: string, userId: string) => Promise<boolean>;
-  /** Whether this account may type this built-in command here. Without the check, anyone may. */
   mayUseBuiltin: (key: BotBuiltinCommandKey, chatId: string, userId: string) => Promise<boolean>;
-  /** Whether this account may run the downloader here. Without the check, `fallback` decides. */
   mayDownload: (chatId: string, userId: string) => Promise<boolean>;
-  /** Whether the analysis buttons work for this account here. Without the check, `fallback` decides. */
   mayAnalyze: (chatId: string, userId: string) => Promise<boolean>;
-  /** The right one built-in line asks for (`builtinFlowRight`), checked for this account here. */
   mayRunBuiltin: (right: BuiltinFlowRight, chatId: string, userId: string) => Promise<boolean>;
-  /** The owner (or an admin) in their own private chat. Without the check, nobody. */
   isFlowAdmin: (chatId: string, userId: string) => Promise<boolean>;
-  /** A flow command's own allow list, or for one limited to admins who is asking and where. */
   mayRunFlowCommand: (command: BotCommandAccess, chatId: string, userId: string) => Promise<boolean>;
 }
 
 export function createBotChatAccess(
   deps: BotChatAccessDeps,
-  /** Who may download when the platform gives no check: LINE lets anyone, Telegram paired accounts. */
   downloadFallback: (userId: string) => boolean = () => true,
 ): BotChatAccess {
   async function failClosed(userId: string, what: 'rights' | 'grants', ask: () => Promise<boolean>): Promise<boolean> {

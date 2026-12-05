@@ -1,13 +1,9 @@
-/** Cross-platform location and inspection of the local LINE PC data directory. */
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-// Main DB files are named "qw"+hex; media/keep/stats DBs carry these prefixes and
-// must not be mistaken for the message DB.
 const EXCLUDE_PREFIXES = ['album_', 'keep_', 'chatStats_'] as const;
 const DB_EXTENSIONS = ['.db', '.edb'] as const;
-// Message DBs live one level down, in Data\db; Data itself is scanned too in case the layout changes.
 const DB_SUBDIR = 'db';
 
 export interface DbFileInfo {
@@ -25,7 +21,6 @@ export interface InspectResult {
 
 export interface LocateResult {
   platform: NodeJS.Platform;
-  /** Whether the DB key can be extracted on this platform (Windows only). */
   keyExtractionSupported: boolean;
   candidates: string[];
   dataDir: string | null;
@@ -137,7 +132,6 @@ async function firstExistingDir(candidates: string[]): Promise<string | null> {
     try {
       if ((await fs.stat(dir)).isDirectory()) return dir;
     } catch {
-      // not present; try next
     }
   }
   return null;
@@ -151,9 +145,13 @@ async function accountHintsFor(dataDir: string): Promise<string[]> {
       if (conn) hints.add(conn[1]);
     }
   } catch {
-    // directory unreadable; return whatever we have
   }
   return [...hints];
+}
+
+export async function linePcFound(): Promise<boolean> {
+  const loc = await locateLinePaths();
+  return loc.keyExtractionSupported && Boolean(loc.mainEdb);
 }
 
 export async function locateLinePaths(deps?: {
@@ -173,7 +171,7 @@ export async function locateLinePaths(deps?: {
   if (dataDir) {
     const entries = await collectDbEntries(dataDir);
     dbFiles = entries.map((e) => e.name);
-    mainEdb = pickMainEdb(entries); // returns the full path (entries carry one)
+    mainEdb = pickMainEdb(entries);
     accountHints = await accountHintsFor(dataDir);
   }
 

@@ -8,18 +8,11 @@ import { isByokTargetUrl } from '../../../../../shared/types';
 
 export interface StepProviderOptions {
   options: (ProviderSelectGroup | ProviderSelectOption)[];
-  /** A BYOK key the step names that Settings no longer has. */
   missingKey: boolean;
-  /** The line under an empty field: which model "the current model" is right now. */
   currentHint: string;
   maxDropdownHeight: number;
 }
 
-/**
- * The model picker of a step that asks a model (`llm`, the rss step's skip rules): "the current
- * model" first, then every model, and a model the step names that is gone shown by name. A deleted
- * BYOK key stays in the list so the field is never blank over a step that still asks for it.
- */
 export function useStepProviderOptions(provider: string, t: (key: string) => string): StepProviderOptions {
   const { sections, hiddenSuffix } = useProviderModels(provider);
   const namedModels = useNamedModels();

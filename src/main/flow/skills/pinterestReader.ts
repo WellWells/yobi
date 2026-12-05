@@ -12,28 +12,17 @@ import { resolveShortLink, stayOnHosts } from './siteFetch';
 import type { XPost, XThread } from './xPosts';
 import type { XRead } from './xReader';
 
-/*
- * Reads a pin signed out, from the data addresses its page's own script asks: the pin (some twenty
- * kilobytes, where the page is over a megabyte), and for the analysis its comments and their replies.
- * The page itself is not read: to a visitor it carries the pin in one of several shapes by
- * experiment, or a wall in its place, at random from one request to the next.
- */
-
 const SITE = 'https://www.pinterest.com';
 const stayOnPinterest = stayOnHosts('Pinterest', isPinterestHost);
-/** Required: without the page it is asked for, the comments are refused (403). */
 const PAGE_HANDLER = 'www/pin/[id].js';
 const COMMENTS_PAGE = 50;
-/** Comments whose replies are read, one request each. */
 const MAX_REPLY_READS = 6;
-/** pin.it, then Pinterest's own shortener; one to spare. */
 const MAX_HOPS = 3;
 
 function reasonOf(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** The pin a share link names: its own errors when it expired or leads elsewhere. */
 async function resolveShare(shareUrl: string, signal: AbortSignal | undefined): Promise<string> {
   const site = siteLabel('pinterest');
   const expired = (): FlowUserError => new FlowUserError('flow.error.shortLinkExpired', { site }, `${site} share link expired or unknown: ${shareUrl}`);
@@ -60,11 +49,9 @@ async function resolveShare(shareUrl: string, signal: AbortSignal | undefined): 
 
 interface ResourceAnswer {
   status: number;
-  /** Undefined when the answer is not JSON. */
   body: unknown;
 }
 
-/** One of the page's own data requests, sent once: a refusal is the answer. */
 async function getResource(name: string, id: string, options: Json, signal: AbortSignal | undefined): Promise<ResourceAnswer> {
   const source = encodeURIComponent(`/pin/${id}/`);
   const data = encodeURIComponent(JSON.stringify({ options, context: {} }));
@@ -81,7 +68,6 @@ async function getResource(name: string, id: string, options: Json, signal: Abor
   }
 }
 
-/** A list of comments; none when it cannot be read (a Stop ends the read). */
 async function getComments(name: string, id: string, options: Json, link: string, signal: AbortSignal | undefined, parent?: XPost): Promise<PinComment[]> {
   try {
     const { status, body } = await getResource(name, id, options, signal);
@@ -95,7 +81,6 @@ async function getComments(name: string, id: string, options: Json, link: string
   return [];
 }
 
-/** The first page of comments, each followed by its replies. */
 async function readComments({ post, commentsId }: PinRead, signal: AbortSignal | undefined): Promise<XPost[]> {
   if (post.replyCount === 0 || !commentsId) return [];
   const comments = await getComments('UnifiedCommentsResource', post.id, {
@@ -118,7 +103,6 @@ async function readComments({ post, commentsId }: PinRead, signal: AbortSignal |
   return out;
 }
 
-/** Finds the files a forward sends; a video that has none is shown by its poster. */
 async function findVideos({ post, videos }: PinRead, signal: AbortSignal | undefined): Promise<void> {
   for (const video of videos) {
     await findPinVideo(video, signal);
@@ -130,11 +114,6 @@ async function findVideos({ post, videos }: PinRead, signal: AbortSignal | undef
   }
 }
 
-/**
- * The pin and, when `comments`, what people said under it; `value` null when there is none (404 for
- * a pin that does not exist or was deleted, 403 for a visitor Pinterest holds back, which it does to
- * some requests whatever is asked for). `signal` (a flow's Stop) aborts the request in flight.
- */
 export async function readPinterestThread(target: PostLink, { comments, signal }: SiteReadOptions): Promise<XRead<XThread>> {
   const link = parsePinterestUrl(target.url);
   if (!link) return { status: 400, value: null };
@@ -146,7 +125,6 @@ export async function readPinterestThread(target: PostLink, { comments, signal }
     sendLog(`📌 [Pinterest] Pin ${id} not shown (HTTP ${status})`);
     return { status, value: null };
   }
-  // The analysis is told a video is there, never shown it: its file is not asked for.
   if (!comments) await findVideos(read, signal);
   const replies = comments ? await readComments(read, signal) : [];
   sendLog(`📌 [Pinterest] Read ${id} — ${read.post.media.length} media, ${replies.length} comment(s)`);

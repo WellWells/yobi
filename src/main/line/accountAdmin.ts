@@ -1,20 +1,3 @@
-/**
- * Managing who may use the bot from LINE itself, the port of Telegram's `/users`: an unpaired
- * person writing in private is a pairing request, and the managers get its card ("Allow" /
- * "Block"); `/users` in a manager's private chat lists the paired accounts and the waiting
- * requests, each a card with its grants as toggles, the admin toggle (the owner only) and
- * "Unpair" — the same writes as the settings page.
- *
- * The managers are the owner ("me") and the admin-grant holders, paired, in their own private
- * chat, checked on every command and every tap (`isLineManager`). Postback data comes back from
- * the client as it likes, so it only names an account and a grant index; what a tap may do is
- * worked out again from the account and the one tapping as they are now (`applyAccountPress`).
- *
- * LINE quota: every answer goes through the reply token (free). The only pushes are a new
- * request's card to the managers (at most `PAIRING_REQUEST_DAILY_CARDS.line` requests a day,
- * decided by `noteBotPairingRequest`, and at most `LINE_MANAGER_PUSHES_DAILY` pushes a day across
- * managers, owner first) and, when an invite is used, the new account's card to its issuer.
- */
 import type { messagingApi } from '@line/bot-sdk';
 import { t } from '../i18n';
 import { BOT_PLATFORM_NAMES } from '../../shared/types';
@@ -28,15 +11,10 @@ import type { LineManagerCheck } from './manager';
 import { lineAccountCardMessage, lineAccountListMessage, lineUnpairConfirmMessage, parseLineAccountAction } from './accountCards';
 import type { LineAccountCardEnv } from './accountCards';
 
-/** What the owner's account cards read and write; the writes are the settings page's. */
 export interface LineAccountAdminSource extends AccountWrites {
-  /** Paired accounts, then waiting requests. */
   listAccounts: () => Promise<ManagedAccount[]>;
-  /** One account as it is now; null = an id the bot knows nothing of. */
   getAccount: (userId: string) => Promise<ManagedAccount | null>;
-  /** The private chats a new request's card goes to: the managers, paired, owner first. */
   getManagerIds: () => Promise<string[]>;
-  /** Records a request; true = the owner should get its card now. */
   noteRequest: (profile: { userId: string; displayName?: string }) => Promise<boolean>;
 }
 
@@ -44,18 +22,13 @@ export interface LineAccountAdminDeps extends LineManagerCheck {
   source: LineAccountAdminSource;
   getClient: () => LineClient | null;
   getStrings: () => Record<string, string>;
-  /** Takes one push to a manager from today's allowance (`takeLineManagerPush` unless a test gives its own). */
   takePush?: () => boolean;
 }
 
 export interface LineAccountAdmin {
-  /** `/users` typed in a paired account's private chat. */
   handleCommand: (event: LineTextEvent) => Promise<void>;
-  /** A tap on one of this module's buttons; `payload` is the data after `ua:`. */
   handlePostback: (event: LinePostbackEvent, payload: string) => Promise<void>;
-  /** An unpaired person wrote in their private chat: a request (the reply is free, the card a push). */
   handlePairingRequest: (event: LineTextEvent) => Promise<void>;
-  /** Someone paired with a code the owner issued from LINE: the issuer gets their card (one push). */
   tellInviteIssuer: (issuerId: string, userId: string) => Promise<void>;
 }
 
@@ -89,7 +62,6 @@ export function createLineAccountAdmin(deps: LineAccountAdminDeps): LineAccountA
   }
 
   async function handlePostback(event: LinePostbackEvent, payload: string): Promise<void> {
-    // A card only ever goes to the owner's private chat; a tap anywhere else is not one of ours.
     if (event.chatKind !== 'user') {
       onLog(`[line] account-management tap in ${event.chatKind} ${event.chatId} — ignored`);
       return;
@@ -127,10 +99,6 @@ export function createLineAccountAdmin(deps: LineAccountAdminDeps): LineAccountA
       : lineAccountCardMessage(fresh, env, notice ? { notice } : {}));
   }
 
-  /**
-   * Pushes one account's card to each of these managers, in order (owner first), while today's
-   * push allowance lasts; returns how many got it.
-   */
   async function pushCards(account: ManagedAccount, managerIds: readonly string[], heading?: string): Promise<number> {
     const client = deps.getClient();
     if (!client) return 0;
@@ -160,7 +128,6 @@ export function createLineAccountAdmin(deps: LineAccountAdminDeps): LineAccountA
       onLog(`[line] could not read the owner's accounts: ${errorText(err)}`);
     }
     const displayName = await deps.getClient()?.getDisplayName(event.userId).catch(() => undefined);
-    // Recorded even with nobody to message: the settings page lists it and can allow it.
     const announce = await source.noteRequest({ userId: event.userId, ...(displayName ? { displayName } : {}) }).catch((err: unknown) => {
       onLog(`[line] could not record ${event.userId}'s request: ${errorText(err)}`);
       return false;

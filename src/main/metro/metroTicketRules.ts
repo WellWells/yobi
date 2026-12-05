@@ -1,11 +1,3 @@
-/**
- * Who pays what on each metro operator: discounts by card and age, passes, and transfer rules,
- * as each operator's own ticket pages state them. These change a few times a year at most, so they
- * are baked here with their sources and the day they were read; `checkPhrases` are the sentences
- * the release self-test still expects to find on those pages, so a
- * changed rule fails the release instead of reaching a rider. Per-trip prices are never here —
- * the trip tools quote those live. Nothing is filled in that the pages do not say.
- */
 import type { MetroOperator } from './metroTypes';
 
 export interface TicketRule {
@@ -234,7 +226,6 @@ export const TICKET_RULES: Readonly<Record<MetroOperator, TicketRuleSet>> = {
   },
 };
 
-/** What the model reads: the rules without the self-test's phrases. */
 export function ticketRulesView(operator: MetroOperator): Omit<TicketRuleSet, 'checkPhrases'> {
   const { checkPhrases: _unused, ...view } = TICKET_RULES[operator];
   return view;

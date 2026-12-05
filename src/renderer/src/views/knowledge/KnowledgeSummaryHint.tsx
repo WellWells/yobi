@@ -3,7 +3,6 @@ import { Loader, Stack, Text } from '@mantine/core';
 import { knowledgeApi } from '../../api/electronApi';
 import { summaryPreview } from './knowledgeFileRows';
 
-/** Read summaries, per base, file and summary version; a new summary (`ai.at`) is a new key. */
 const previews = new Map<string, string>();
 const PREVIEWS_KEPT = 200;
 
@@ -15,17 +14,11 @@ function remember(key: string, text: string): void {
 interface KnowledgeSummaryHintProps {
   kbId: string;
   path: string;
-  /** The summary's version (`file.ai.at`). */
   at: number;
-  /** Shown under the summary: it was written before the file last changed. */
   staleNote?: string;
   emptyLabel: string;
 }
 
-/**
- * A summary row's tooltip: the summary itself. Mounted only while the tooltip is open, so the
- * summary is read from the index on the first hover, not for every row in the list.
- */
 export function KnowledgeSummaryHint({ kbId, path, at, staleNote, emptyLabel }: KnowledgeSummaryHintProps): React.ReactElement {
   const key = `${kbId}\n${path}\n${at}`;
   const [text, setText] = useState(() => previews.get(key));
@@ -46,7 +39,7 @@ export function KnowledgeSummaryHint({ kbId, path, at, staleNote, emptyLabel }: 
   return (
     <Stack gap={6}>
       {text === undefined ? <Loader size={12} color="currentColor" /> : <Text fz="inherit">{text || emptyLabel}</Text>}
-      {/* Same colour as the summary: the tooltip's inverted background has no contrast for the status tokens. */}
+      {}
       {staleNote && <Text fz="inherit" fw={600}>{staleNote}</Text>}
     </Stack>
   );

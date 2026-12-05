@@ -1,7 +1,3 @@
-/**
- * Microsoft's keyless translation endpoint. It is not a published API, so an answer of any other
- * shape is a failure, never a guess.
- */
 import type { EngineLanguage } from './engineLanguages';
 
 export type TranslateFetch = (url: string, init: RequestInit) => Promise<Response>;
@@ -9,12 +5,10 @@ export type TranslateFetch = (url: string, init: RequestInit) => Promise<Respons
 const MICROSOFT_URL = 'https://edge.microsoft.com/translate/translatetext';
 const REQUEST_TIMEOUT_MS = 30_000;
 
-// Well inside what one request accepts (200 lines of 40 characters went through).
 export const MAX_BATCH_LINES = 100;
 export const MAX_BATCH_CHARS = 5_000;
 
 export class EngineFailure extends Error {
-  /** `retry` is set when the same request may work a moment later. */
   constructor(message: string, readonly retry: { afterMs?: number } | null = null) {
     super(message);
     this.name = 'EngineFailure';
@@ -56,7 +50,6 @@ async function postLines(fetchFn: TranslateFetch, url: string, lines: readonly s
   }
 }
 
-/** One request. The lines go as an array and come back as one, so no separator can be lost. */
 export async function translateBatch(fetchFn: TranslateFetch, lines: readonly string[], to: EngineLanguage, from: EngineLanguage | null, signal?: AbortSignal): Promise<string[]> {
   const query = new URLSearchParams({ from: from?.code ?? '', to: to.code, isEnterpriseClient: 'false' });
   const body = await postLines(fetchFn, `${MICROSOFT_URL}?${query}`, lines, signal);

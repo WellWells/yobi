@@ -23,7 +23,7 @@ import { stepLogsById } from './flowRunExport';
 import { useStepExpansion } from './useStepExpansion';
 import { useFlowStore } from '../../store/useFlowStore';
 import { useFlowOutlineStore } from '../../store/useFlowOutlineStore';
-import { setStepExpander } from './outline/locateStep';
+import { locateSection, locateStep, setStepExpander } from './outline/locateStep';
 import { collectStepIssues, withEndOfRunWarnings } from './outline/stepIssues';
 import { noteScopeChange } from './moveNotice';
 import { guardBlocks, hiddenByFold, hiddenByGuards, outlineRows } from './outline/outlineModel';
@@ -35,15 +35,9 @@ import type { FlowDefinition, FlowVariable, SkillInstance, SkillType, TriggerCon
 import { nestingDepths } from '../../../../shared/flowBlockStructure';
 
 const NO_VARIABLES: FlowVariable[] = [];
-/**
- * A block's bracket: one solid line from under its card down to the corner of its end. Solid and
- * unbroken (each row draws its part over its whole height, the gap between cards included), so a
- * nested step reads as inside; the dashed 0.6-opacity line it replaced was lost on dark themes.
- */
 const GUIDE_COLOR = 'color-mix(in srgb, var(--text-muted) 55%, transparent)';
 const GUIDE_WIDTH = 2;
 const INDENT = 24;
-/** Space above an end's slim row, which has no arrow over it: the line runs down through it. */
 const END_GAP = 6;
 const ENDERS: SkillType[] = ['end_loop', 'end_if'];
 
@@ -61,10 +55,6 @@ function Guide({ level }: { level: number }) {
   );
 }
 
-/**
- * Where a block's line ends: down to the middle of its end's row, then right into it. Placed in the
- * end card's wrapper, so the turn follows the row's real height at any text size.
- */
 function GuideCorner({ level }: { level: number }) {
   return (
     <Box
@@ -90,11 +80,6 @@ export interface FlowStepsCardProps {
   onAddStep: (type: SkillType) => void;
 }
 
-/*
- * Every prop of a row is a primitive or stays the same object while another step is edited: a
- * keystroke in one card draws that card alone (`flowEditorRenderCost`). What a card takes from the
- * steps before it is read through `varInput` when a menu opens, not handed down as arrays.
- */
 interface RowProps {
   step: SkillInstance;
   index: number;
@@ -111,24 +96,17 @@ interface RowProps {
   runState?: ProgressState;
   runError?: string;
   runNote?: string;
-  /** The block an end marker closes, the loop a break/continue leaves (`outlineRows`' owner). */
   ownerId?: string;
   selected: boolean;
   issue?: string;
   issueTone?: 'error' | 'warning';
-  /** Inside a block folded in the editor: kept mounted (its form keeps its state), not drawn. */
   hidden: boolean;
-  /** For a loop or condition: whether its steps are folded under it, and how many there are. */
   blockFolded?: boolean;
   blockSize?: number;
   onToggleBlock: (stepId: string) => void;
-  /** The loops and conditions it is inside, by name, for the open card's header. */
   path?: string;
-  /** For an end marker: the name of the block it closes. */
   ownerName?: string;
-  /** For a closed skip-only condition: what it does when it holds ("略過這一輪「…」"). */
   guardText?: string;
-  /** Where its ＋ puts a new step: after a closed guard's hidden end, not inside it. */
   insertAt?: number;
   t: (k: string) => string;
 }
@@ -145,11 +123,8 @@ const SortableStepRow: React.FC<RowProps> = React.memo(({
     attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging,
   } = useSortable({ id: step.id });
   const indentPx = level * INDENT;
-  // An end at the top level closes nothing (an unpaired end): it stays a plain row.
   const closes = locked && level > 0;
 
-  // The sortable hook draws this row again whenever the list's drag context does (every edit of
-  // the flow); the handle stays the same element while its inputs do, so the card skips that pass.
   const handle = useMemo(() => (locked
     ? <DragHandle label={t('flow.dragHandle')} locked />
     : <DragHandle ref={setActivatorNodeRef} label={t('flow.dragHandle')} {...attributes} {...listeners} />
@@ -246,14 +221,12 @@ export const FlowStepsCard: React.FC<FlowStepsCardProps> = ({ flow, t, onAddStep
 
   const flowVariables = useMemo(() => flow.variables ?? NO_VARIABLES, [flow.variables]);
 
-  // Read at call time: a menu that opens sees the flow as it is then.
   const flowRef = useRef(flow);
   flowRef.current = flow;
   const varInputFor = useCallback((stepId: string): AvailableVarsInput => {
     const current = flowRef.current;
     return stepVarInput(current, current.steps.findIndex((s) => s.id === stepId));
   }, []);
-  // Drag announcements name the step as its card does (its own name, else the step type's).
   const dragNameOf = useCallback((id: string): string | null => {
     const step = flowRef.current.steps.find((s) => s.id === id);
     if (!step) return null;
@@ -261,8 +234,6 @@ export const FlowStepsCard: React.FC<FlowStepsCardProps> = ({ flow, t, onAddStep
   }, [t]);
   const dndAccessibility = useDndAccessibility(dragNameOf, t);
 
-  // Checked here, against the steps before each: a renamed output redraws only the cards whose
-  // verdict changes.
   const outputKeyErrors = useMemo(() => {
     const before: string[] = [];
     return flow.steps.map((step): OutputKeyError => {
@@ -273,12 +244,10 @@ export const FlowStepsCard: React.FC<FlowStepsCardProps> = ({ flow, t, onAddStep
     });
   }, [flow.steps]);
 
-  // Joined, so the list (and dnd-kit's context under it) stays the same array while steps are edited.
   const stepIdsKey = flow.steps.map((s) => s.id).join('\n');
   const stepIds = useMemo(() => (stepIdsKey ? stepIdsKey.split('\n') : []), [stepIdsKey]);
   const activeStep = activeId ? flow.steps.find((s) => s.id === activeId) ?? null : null;
 
-  // The last run of this flow, on the card of each step it reached.
   const executionLogs = useFlowStore((s) => s.executionLogs);
   const flowRunning = useFlowStore((s) => s.runningFlowIds.includes(flow.id));
   const runByStep = useMemo(
@@ -296,14 +265,12 @@ export const FlowStepsCard: React.FC<FlowStepsCardProps> = ({ flow, t, onAddStep
   );
   const allOpen = foldableIds.length > 0 && foldableIds.every((id) => expanded.has(id));
 
-  // A step behind while typing (the checks walk every reference): the keystroke's card draws first.
   const checkedFlow = useDeferredValue(flow);
   const stepIssues = useMemo(
     () => withEndOfRunWarnings(checkedFlow.steps, collectStepIssues(checkedFlow, t), t),
     [checkedFlow, t],
   );
 
-  // The outline's pick: which card it landed on, and opening that card's form.
   const selectedId = useFlowOutlineStore((s) => s.selected[flow.id]);
   const { editorFolded, openGuardIds, toggleEditorFold, unfoldEditor, toggleGuard, openGuardsOf } = useFlowOutlineStore(useShallow((s) => ({
     editorFolded: s.editorFolded[flow.id],
@@ -316,8 +283,6 @@ export const FlowStepsCard: React.FC<FlowStepsCardProps> = ({ flow, t, onAddStep
   const rows = useMemo(() => outlineRows(flow.steps), [flow.steps]);
   useEffect(() => {
     setStepExpander((stepId, expand) => {
-      // A jump into a folded block opens it first, or there is no card to land on. Read from the
-      // store, not the last render: a step added or applied a moment ago is not drawn yet.
       const steps = useFlowStore.getState().flows.find((f) => f.id === flow.id)?.steps ?? [];
       const ancestors = outlineRows(steps).find((row) => row.step.id === stepId)?.ancestors ?? [];
       unfoldEditor(flow.id, ancestors);
@@ -326,8 +291,22 @@ export const FlowStepsCard: React.FC<FlowStepsCardProps> = ({ flow, t, onAddStep
     });
     return () => setStepExpander(null);
   }, [setAll, unfoldEditor, openGuardsOf, flow.id]);
+  const find = useFlowOutlineStore((s) => (s.find?.flowId === flow.id ? s.find : null));
+  useEffect(() => {
+    if (!find) return;
+    const outline = useFlowOutlineStore.getState();
+    outline.clearFind();
+    const { section, stepId } = find.target;
+    if (section) {
+      locateSection(section, { focus: true, find: find.query });
+      return;
+    }
+    const step = flowRef.current.steps.find((s) => s.id === stepId);
+    if (!step) return;
+    outline.select(flow.id, step.id);
+    locateStep(step.id, { expand: !ATOMIC_STEPS.includes(step.type), focus: true, find: find.query });
+  }, [find, flow.id]);
   const foldedBlocks = useMemo(() => new Set(editorFolded ?? []), [editorFolded]);
-  // A guard whose skip or end has a problem stays open: the problem is written on those cards.
   const guards = useMemo(() => {
     const all = guardBlocks(rows);
     for (const [id, guard] of all) {
@@ -347,7 +326,6 @@ export const FlowStepsCard: React.FC<FlowStepsCardProps> = ({ flow, t, onAddStep
     if (guardsRef.current.has(stepId)) toggleGuard(flow.id, stepId);
     else toggleEditorFold(flow.id, stepId);
   }, [toggleEditorFold, toggleGuard, flow.id]);
-  // Names, joined per row as strings: an end says which block it closes, a closed guard what it skips.
   const ownerNames = useMemo(() => {
     const byId = new Map(flow.steps.map((step) => [step.id, step]));
     return rows.map((row) => {
@@ -356,7 +334,6 @@ export const FlowStepsCard: React.FC<FlowStepsCardProps> = ({ flow, t, onAddStep
     });
   }, [rows, flow.steps, t]);
   const guardLines = useMemo(() => guardTexts(rows, guards, flow.steps, t), [rows, guards, flow.steps, t]);
-  // Joined to a string per row: a card redraws only when the names of its blocks change.
   const paths = useMemo(() => {
     const byId = new Map(flow.steps.map((step) => [step.id, step]));
     return rows.map((row) => row.ancestors

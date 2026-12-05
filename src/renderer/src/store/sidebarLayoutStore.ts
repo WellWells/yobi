@@ -1,19 +1,11 @@
 import { create } from 'zustand';
 import { isSidebarSectionKey } from '../utils/timeGroups';
 import type { SidebarSectionKey } from '../utils/timeGroups';
-
-/*
- * How the sidebars are laid out in this window: which of the conversation sidebar's sections are
- * closed, and whether each sidebar (chat, flow) is folded down to its icon rail. View state like
- * the open folders (`folderStore`), kept in localStorage; everything starts open. The two folds
- * are each the user's own: folding the conversations to read wide says nothing about the flow
- * list. The model the 「對話」 section is narrowed to is not kept: a restart shows every
- * conversation, so none looks lost to a filter set days ago.
- */
+import { clampSidebarWidth, parseSidebarWidth } from '../components/sidebarWidth';
 
 export const SECTIONS_COLLAPSED_STORAGE_KEY = 'yobi-sidebar-sections-collapsed';
 export const SIDEBAR_COLLAPSED_STORAGE_KEY = 'yobi-sidebar-collapsed';
-export const FLOW_SIDEBAR_COLLAPSED_STORAGE_KEY = 'yobi-flow-sidebar-collapsed';
+export const SIDEBAR_WIDTH_STORAGE_KEY = 'yobi-sidebar-width';
 
 export function parseStoredSections(raw: string | null): Set<SidebarSectionKey> {
   if (!raw) return new Set();
@@ -42,25 +34,21 @@ function write(key: string, value: string): void {
 
 interface SidebarLayoutState {
   collapsedSections: ReadonlySet<SidebarSectionKey>;
-  /** The conversation sidebar is folded to its icon rail. */
   collapsed: boolean;
-  /** The flow sidebar is folded to its icon rail. */
-  flowCollapsed: boolean;
-  /** Only this model's conversations in the 「對話」 section; null shows them all. */
+  width: number;
   providerFilter: string | null;
   setSectionCollapsed: (key: SidebarSectionKey, collapsed: boolean) => void;
   toggleSection: (key: SidebarSectionKey) => void;
   setCollapsed: (collapsed: boolean) => void;
   toggleCollapsed: () => void;
-  setFlowCollapsed: (collapsed: boolean) => void;
-  toggleFlowCollapsed: () => void;
+  setWidth: (width: number) => void;
   setProviderFilter: (provider: string | null) => void;
 }
 
 export const useSidebarLayoutStore = create<SidebarLayoutState>((set, get) => ({
   collapsedSections: parseStoredSections(read(SECTIONS_COLLAPSED_STORAGE_KEY)),
   collapsed: read(SIDEBAR_COLLAPSED_STORAGE_KEY) === 'true',
-  flowCollapsed: read(FLOW_SIDEBAR_COLLAPSED_STORAGE_KEY) === 'true',
+  width: parseSidebarWidth(read(SIDEBAR_WIDTH_STORAGE_KEY)),
   providerFilter: null,
   setSectionCollapsed: (key, collapsed) => {
     if (get().collapsedSections.has(key) === collapsed) return;
@@ -77,11 +65,11 @@ export const useSidebarLayoutStore = create<SidebarLayoutState>((set, get) => ({
     set({ collapsed });
   },
   toggleCollapsed: () => get().setCollapsed(!get().collapsed),
-  setFlowCollapsed: (collapsed) => {
-    if (get().flowCollapsed === collapsed) return;
-    write(FLOW_SIDEBAR_COLLAPSED_STORAGE_KEY, String(collapsed));
-    set({ flowCollapsed: collapsed });
+  setWidth: (width) => {
+    const next = clampSidebarWidth(width);
+    if (get().width === next) return;
+    write(SIDEBAR_WIDTH_STORAGE_KEY, String(next));
+    set({ width: next });
   },
-  toggleFlowCollapsed: () => get().setFlowCollapsed(!get().flowCollapsed),
   setProviderFilter: (provider) => set({ providerFilter: provider }),
 }));

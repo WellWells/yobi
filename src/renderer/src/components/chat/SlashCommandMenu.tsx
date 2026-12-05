@@ -14,7 +14,6 @@ interface SlashCommandMenuProps {
   onSelect: (command: ChatCommand) => void;
   onHover: (index: number) => void;
   emptyLabel: string;
-  /** Flow ids already disclosed to this conversation. Picking one again is idempotent. */
   activeFlowIds: ReadonlySet<string>;
   direction: MenuDirection;
 }

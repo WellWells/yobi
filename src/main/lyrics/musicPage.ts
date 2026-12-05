@@ -12,21 +12,14 @@ export async function waitFor<T>(contents: WebContents, script: string, done: (v
       const value = await contents.executeJavaScript(script, false) as T;
       if (done(value)) return value;
     } catch {
-      // The page is between navigations; try again.
     }
     await new Promise((resolve) => setTimeout(resolve, POLL_MS));
   }
   return undefined;
 }
 
-/** Polls of the same result list that count as the search having finished drawing. */
 const SETTLED_POLLS = 3;
 
-/**
- * A `waitFor` check for search results: done once a wanted row is there, or once the rows have
- * stopped changing. The page draws its results in parts; on a busy machine the first part, without
- * the song, was taken for the whole answer and the read found nothing.
- */
 export function resultsSettled(wanted: (row: MusicResult) => boolean): (rows: MusicResult[]) => boolean {
   let last = '';
   let same = 0;

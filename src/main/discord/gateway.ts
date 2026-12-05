@@ -1,24 +1,10 @@
-/**
- * Discord's gateway (v10, JSON) over the WebSocket Node ships: this computer opens the connection,
- * so the bot needs no public address. Heartbeats at the interval Discord names (a missed ack drops
- * the connection), resumes a dropped session where it can, identifies afresh where it cannot, and
- * stops for good on the close codes Discord says never to retry (a wrong token, intents not
- * allowed) so a bad setting does not loop forever.
- *
- * Intents: guilds, guild messages and direct messages — no privileged one. Discord hands a bot the
- * text of DMs and of messages that mention it without the Message Content intent, and those are
- * the only messages this bot answers.
- */
 import { openBotWebSocket, type BotWebSocket, type BotWebSocketFactory } from '../botChat/webSocket';
 
 export const DISCORD_GATEWAY_URL = 'wss://gateway.discord.gg/?v=10&encoding=json';
 export const DISCORD_INTENTS = (1 << 0) | (1 << 9) | (1 << 12);
 
-/** Close codes Discord documents as "do not reconnect". */
 export const DISCORD_FATAL_CLOSE_CODES: ReadonlySet<number> = new Set([4004, 4010, 4011, 4012, 4013, 4014]);
-/** The session cannot be resumed after these: identify again. */
 const SESSION_LOST_CLOSE_CODES: ReadonlySet<number> = new Set([4007, 4009]);
-/** Any code but 1000/1001 keeps the session resumable on Discord's side. */
 const RECONNECT_CLOSE_CODE = 4000;
 const MAX_BACKOFF_MS = 60_000;
 
@@ -34,11 +20,8 @@ interface GatewayPayload {
 
 export interface DiscordGatewayOptions {
   token: string;
-  /** Every dispatch (op 0) by its event name. */
   onDispatch: (type: string, data: unknown) => void;
-  /** Connected and identified (READY), or resumed (RESUMED). */
   onConnected: (user?: { id: string; username: string; global_name?: string | null }) => void;
-  /** A close Discord says never to retry: the gateway is stopped. */
   onFatal: (code: number, reason: string) => void;
   onLog: (message: string) => void;
   socketFactory?: GatewaySocketFactory;
@@ -68,11 +51,9 @@ export class DiscordGateway {
     this.clearTimers();
     const socket = this.socket;
     this.socket = null;
-    // 1000 ends the session on Discord's side too: nothing to resume after an intended stop.
     try {
       socket?.close(1000, 'stopped');
     } catch {
-      // Already closed.
     }
   }
 
@@ -101,7 +82,6 @@ export class DiscordGateway {
       this.handleClose(event.code, event.reason ?? '');
     };
     socket.onerror = () => {
-      // The close that follows decides what happens next.
     };
   }
 
@@ -182,7 +162,6 @@ export class DiscordGateway {
     if (this.heartbeat) clearInterval(this.heartbeat);
     if (this.firstBeat) clearTimeout(this.firstBeat);
     this.acked = true;
-    // Discord asks for the first beat after a random part of the interval, so reconnecting bots do not beat in step.
     this.firstBeat = setTimeout(() => {
       this.beat();
       this.heartbeat = setInterval(() => {
@@ -207,14 +186,12 @@ export class DiscordGateway {
     this.seq = null;
   }
 
-  /** Closes this connection in a way that keeps the session resumable; the close reconnects. */
   private dropConnection(): void {
     const socket = this.socket;
     this.socket = null;
     try {
       socket?.close(RECONNECT_CLOSE_CODE, 'reconnect');
     } catch {
-      // Already closed.
     }
     this.handleClose(RECONNECT_CLOSE_CODE, 'reconnect');
   }

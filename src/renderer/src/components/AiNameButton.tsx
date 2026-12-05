@@ -8,11 +8,6 @@ import { AiModelMenu } from './AiModelMenu';
 import { AI_NAME_BUTTON_ATTR } from './renameKeys';
 import { MIN_TARGET_PX } from './a11y';
 
-/**
- * One naming request at a time per box: a newer pick, typing, Escape or the box closing drops the
- * one running (main also drops it when another box starts one). A late answer for a dropped
- * request is ignored.
- */
 export function useAiName(onName: (name: string) => void, onError: (message: string) => void) {
   const [busy, setBusy] = useState(false);
   const runningRef = useRef<string | null>(null);
@@ -56,22 +51,14 @@ export function useAiName(onName: (name: string) => void, onError: (message: str
 
 interface AiNameButtonProps {
   busy: boolean;
-  /** Nothing to name it from yet: the button stays, greyed, and says so. */
   disabled: boolean;
   onPick: (providerUrl: string) => void;
   onCancel: () => void;
   onMenuClose?: () => void;
 }
 
-/**
- * The ✨ at the end of every rename box. Hovering or clicking opens the model menu; picking a model
- * names it. While it runs the button is a spinner that cancels. A press never takes focus from the
- * box (a box that saves on blur would close under the user).
- */
 export const AiNameButton: React.FC<AiNameButtonProps> = ({ busy, disabled, onPick, onCancel, onMenuClose }) => {
   const t = useI18nStore((s) => s.t);
-  // A press is the button's alone: it keeps focus in the box (mousedown's default would move it)
-  // and never reaches the row around the box (open, select, drag).
   const attrs = {
     [AI_NAME_BUTTON_ATTR]: '',
     onPointerDown: (event: React.PointerEvent) => event.stopPropagation(),
@@ -113,7 +100,6 @@ export const AiNameButton: React.FC<AiNameButtonProps> = ({ busy, disabled, onPi
       aria-label={t('aiName.button')}
       aria-haspopup={disabled ? undefined : 'menu'}
       aria-disabled={disabled || undefined}
-      // data-disabled keeps pointer events, so the tooltip saying why can still show.
       data-disabled={disabled || undefined}
       onMouseDown={keepFocus}
     >

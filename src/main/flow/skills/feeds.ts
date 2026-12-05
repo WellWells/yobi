@@ -18,7 +18,6 @@ export { buildYoutubeEnvelope, execYoutube } from './youtube';
 
 const rssCheckpoints = makeCheckpointStore<SeenCheckpoint>('rss');
 
-/** Legacy link forms (resolved against the configured URL's origin), keyed by the current form. */
 interface LegacyLinks {
   origin: string;
   byLink: Map<string, string>;
@@ -43,10 +42,6 @@ function pushResolved(
   }
 }
 
-/**
- * The step's read of its feed, bounded by the step's timeout and stopped with the run; an error
- * status reaches the run panel in the user's language.
- */
 async function readStepFeed(url: string, timeoutMs: number, signal?: AbortSignal): ReturnType<typeof readFeed> {
   const read = new AbortController();
   try {
@@ -58,10 +53,6 @@ async function readStepFeed(url: string, timeoutMs: number, signal?: AbortSignal
   }
 }
 
-/**
- * The keys the skip rules let through, in order. No rules, nothing new, or no model to ask: all of
- * them. Each skipped article is logged with the rule it matched; a failed judgement keeps its items.
- */
 async function keptBySkipRules(
   keys: string[],
   byKey: Map<string, RssFeedItem>,
@@ -91,7 +82,6 @@ async function keptBySkipRules(
     return false;
   });
   sendLog(`📡 [Flow] RSS: skip rules kept ${kept.length} of ${keys.length}`);
-  // The record is for looking back; failing to write it must not cost the run its articles.
   await recordSkipped(stepId, skipped).catch((err: unknown) => {
     sendLog(`⚠️ [Flow] RSS: could not record the skipped articles (${err instanceof Error ? err.message : String(err)})`);
   });
@@ -128,35 +118,24 @@ export async function execRss(
     return '[]';
   }
 
-  // An article is its feed id (<guid>, <id>), else its link, as feed readers key it: a feed that
-  // rewrites its links (tracking parameters, a new host) does not re-send what it already sent.
   const byKey = new Map<string, RssFeedItem>();
   for (const item of allItems) {
     const key = feedItemKey(item);
     if (key && !byKey.has(key)) byKey.set(key, item);
   }
   const keys = [...byKey.keys()];
-  // The address is a seen key of its own (as ptt_board's query): another feed in the same step
-  // seeds like a first run instead of handing on five of its old articles. A record from before
-  // the address was kept, already holding this feed's articles, is the same feed.
   const feedKey = `rss-feed:${url}`;
   const cache = await openSeenCache(rssCheckpoints, stepId);
-  // A record from before ids were kept holds links: an article seen there by its link is seen.
   const isFresh = (key: string): boolean => !cache.isKnown(key) && !cache.isKnown(byKey.get(key)?.link ?? key);
   const freshSet = new Set(keys.filter(isFresh));
-  // A record that only expired (a weekly schedule, the app closed for a week) is the same feed:
-  // its recent articles are new, and the window check below drops the older ones.
   const newFeed = !cache.lapsed && !cache.isKnown(feedKey) && keys.every((key) => freshSet.has(key));
 
   let newKeys = keys.filter((key) => freshSet.has(key));
-  // Over the burst cap: left new, so the next run hands them on instead of losing them.
   let deferred: string[] = [];
   if (cache.isFirstRun || newFeed) {
     sendLog(`📡 [Flow] RSS: ${cache.isFirstRun ? 'first run' : 'new feed address'} — seeding the checkpoint, returning the latest ${FIRST_RUN_COUNT} item`);
     newKeys = keys.slice(0, FIRST_RUN_COUNT);
   } else {
-    // An article published before the seen window may be unseen only because its entry expired
-    // (a weekly schedule): it is not new.
     const oldest = Date.now() - cacheWindowMs(undefined);
     const recent = newKeys.filter((key) => {
       const published = Date.parse(byKey.get(key)?.pubDate ?? '');
@@ -174,7 +153,6 @@ export async function execRss(
       sendLog(`📡 [Flow] RSS: found ${newKeys.length} new items since checkpoint`);
     }
   }
-  // Skipped ones stay observed but are not handed on: seen, as if a run had gone through them.
   newKeys = await keptBySkipRules(newKeys, byKey, parseSkipRules(config.skip), judge, stepId);
   const linkOf = new Map(newKeys.map((key) => [key, byKey.get(key)?.link ?? key]));
   await cache.commit({ observed: [feedKey, ...keys], handed: newKeys, deferred, linkOf });
@@ -192,9 +170,6 @@ const scraperCheckpoints = makeCheckpointStore<SeenCheckpoint>('scraper');
 
 const SCRAPER_MAX_HTML_CHARS = 2_000_000;
 
-// Relative hrefs resolve like a browser: against the page's <base href> when it is a
-// usable http(s) URL, otherwise against the full page URL (not its origin, which would
-// turn `post.html` under /news/ into /post.html and drop the path from `?id=3`).
 function documentBase(baseHref: string | undefined, pageUrl: string): string {
   if (!baseHref) return pageUrl;
   try {
@@ -213,8 +188,6 @@ function originOf(url: string): string {
   }
 }
 
-// Legacy checkpoints hold links resolved against the configured URL's origin; an item seen in that
-// form was already delivered and must not be sent again (reconciling rewrites it in the current form).
 async function legacySeenLinks(stepId: string, byLink: Map<string, string>): Promise<Set<string>> {
   if (byLink.size === 0) return new Set();
   const prev = readSeenEntries(await scraperCheckpoints.load(stepId), new Date().toISOString());
@@ -234,8 +207,6 @@ export async function execScraper(
   const html = result.cleanedText;
 
   const $ = load(`<html>${html}</html>`);
-  // The fetch reports the address the page was served from (after redirects such as
-  // /news -> /news/); relative links belong to that document, not the configured URL.
   const docBase = documentBase($('base[href]').first().attr('href'), result.url || url);
   const legacy: LegacyLinks = { origin: originOf(url), byLink: new Map() };
 
@@ -318,7 +289,6 @@ export async function execScraper(
   const parsedMax = parseInt(config.maxItems ?? '', 10);
   const INITIAL_FETCH_COUNT = Number.isFinite(parsedMax) && parsedMax > 0 ? parsedMax : 5;
   const itemsToReturn = newItems.slice(0, INITIAL_FETCH_COUNT);
-  // A first run seeds the page: what it does not return is old. Later, over maxItems waits for the next run.
   const deferred = cache.isFirstRun ? [] : newItems.slice(INITIAL_FETCH_COUNT).map((item) => item.link);
   await cache.commit({ observed: pageLinks, handed: itemsToReturn.map((item) => item.link), deferred });
 
@@ -344,10 +314,6 @@ interface ChannelFeedCheckpoint {
 
 const ytChannelCheckpoints = makeCheckpointStore<ChannelFeedCheckpoint>('youtube_channels');
 
-/**
- * How long a resolved handle is trusted. A handle can be reassigned to another channel, and
- * a cache with no end date would follow the old one forever without ever saying so.
- */
 const CHANNEL_FEED_TTL_MS = 30 * 86_400_000;
 
 function readChannelFeeds(raw: unknown, nowMs: number): Record<string, string> {
@@ -394,7 +360,6 @@ function isYoutubeShort(link: string): boolean {
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
 
-/** `"Title" (id, published 2026-09-19 10:31, 3 h ago)` — publish time in local time, like the log's own stamps. */
 function describeVideo(v: RssFeedItem, nowMs: number): string {
   const id = extractYoutubeVideoId(v.link) ?? v.link;
   const published = v.pubDate ? Date.parse(v.pubDate) : Number.NaN;
@@ -415,7 +380,6 @@ function sortByPubDateDesc(items: RssFeedItem[]): RssFeedItem[] {
   });
 }
 
-/** The feed URL an entry already spells out — no network needed. */
 function feedUrlFromEntry(raw: string): string | null {
   if (/feeds\/videos\.xml/i.test(raw)) return raw;
 
@@ -427,10 +391,6 @@ function feedUrlFromEntry(raw: string): string | null {
   return null;
 }
 
-/**
- * The id of the channel a page belongs to. Pattern order matters: a @handle page also carries
- * the ids of channels it links to.
- */
 function channelIdFromPage(html: string): string | null {
   const patterns = [
     /<link\s+rel="canonical"\s+href="https:\/\/www\.youtube\.com\/channel\/(UC[\w-]+)"/i,
@@ -444,10 +404,6 @@ function channelIdFromPage(html: string): string | null {
   return null;
 }
 
-/**
- * Resolves a @handle by reading its channel page. The page is large, so the answer is cached;
- * the id is fixed for the life of the handle.
- */
 async function resolveFeedFromChannelPage(
   entry: string,
   onLog: (message: string) => void,
@@ -511,7 +467,6 @@ export async function execYoutubeSubs(
   const cachedFeeds = readChannelFeeds(await ytChannelCheckpoints.load(stepId), now);
   const learnedFeeds: Record<string, string> = {};
 
-  // Fetched concurrently, reported in the order the user listed the channels so the log stays readable.
   const gate = new Semaphore(YT_SUBS_CONCURRENCY);
   const fetched = await Promise.all(channels.map((entry) => gate.runExclusive(
     async (): Promise<ChannelFetch> => {
@@ -555,7 +510,6 @@ export async function execYoutubeSubs(
       const fresh = unseen.filter(isFresh);
       sendLog(`📺 [Flow] YT Subs: ${entry} — ${fresh.length} new video(s)`);
       for (const v of fresh) sendLog(`📺 [Flow] YT Subs: ${entry} — new: ${describeVideo(v, now)}`);
-      // Log never-seen uploads kept out only by their age, so a missing old video can be traced.
       for (const v of unseen.filter((u) => !isFresh(u))) {
         sendLog(`📺 [Flow] YT Subs: ${entry} — skipped ${describeVideo(v, now)}: older than ${windowDays} days`);
       }
@@ -568,7 +522,6 @@ export async function execYoutubeSubs(
     if (!byLink.has(v.link)) byLink.set(v.link, v);
   }
   let out = [...byLink.values()];
-  // Over the cap: left new, so the next run hands them on.
   let deferred: RssFeedItem[] = [];
   if (out.length > MAX_NEW_PER_RUN) {
     sendLog(`📺 [Flow] YT Subs: capping to the latest ${MAX_NEW_PER_RUN} new video(s)`);

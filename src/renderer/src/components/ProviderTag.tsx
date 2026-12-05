@@ -6,7 +6,6 @@ interface ProviderTagProps {
   selected?: boolean;
 }
 
-/** The provider name on a conversation ("Gemini", "Claude"…): the one badge that stays a pill. */
 export function ProviderTag({ provider, selected = false }: ProviderTagProps) {
   return (
     <Badge

@@ -13,11 +13,6 @@ import {
 } from '../chat/conversationVersions';
 import { isAllowedFilePath } from './context';
 
-/**
- * The ⋮ "Version history" of a conversation. The renderer names the conversation by its file
- * (checked to be in the outputs folder) and a version by its id; a version is never addressed by a
- * path the renderer sent.
- */
 export function registerConversationHistoryHandlers(): void {
   ipcMain.handle(IPC.CONVERSATION_HISTORY_LIST, async (_event, filePath: unknown): Promise<ConversationHistoryList> => {
     if (typeof filePath !== 'string' || !await isAllowedFilePath(filePath)) return { status: 'failed' };

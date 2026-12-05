@@ -13,7 +13,6 @@ import { AppSegmentedControl } from '../../../components/AppSegmentedControl';
 import type { SkillConfigProps } from './types';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
 
-/** What a field costs beyond reading this computer: a request to the internet, or a slower probe. */
 export function sysinfoFieldCost(key: string): 'online' | 'slow' | null {
   if (key === 'publicIp') return 'online';
   return SYSINFO_PROBE_FIELDS.has(key) ? 'slow' : null;

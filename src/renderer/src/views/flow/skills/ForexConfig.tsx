@@ -8,13 +8,8 @@ import { marketPeriodPresets } from './StockConfig';
 import { QuickValueButtons } from './QuickValueButtons';
 import type { SkillConfigProps } from './types';
 
-/** The executor clamps `precision` to 0-12 (`clampIntField`). */
 const MAX_PRECISION = 12;
 
-/**
- * The forex step: a currency pair (always side by side, with a swap), an optional amount, an
- * optional history window, and the decimals last since they only shape the output.
- */
 export const ForexConfig: React.FC<SkillConfigProps> = ({ step, onChange, t }) => {
   const base = step.config.base ?? '';
   const target = step.config.target ?? '';

@@ -26,26 +26,14 @@ import { chatSendLimitBytes, downloadLimitBytes, overCap, ytdlAccessFor } from '
 import type { XMedia, XPost } from './xPosts';
 import { formatPostTime } from './xReader';
 
-/*
- * A post's videos as MP3s (the "MP3" button under a forwarded X, Threads, Instagram, Facebook or
- * TikTok post): FFmpeg takes the sound out of the mp4 Yobi already fetches for
- * the forward — no yt-dlp. The mp4 the forward left in Downloads/Yobi is used again while it is
- * there; otherwise the site's own reader gives it anew. The MP3 goes out as a video row's does
- * (the bitrate a Telegram chat or this computer gets, Telegram's music player, the limit a bot
- * user may download), one per video in the post.
- */
-
-/** A video with sound to take: an X GIF is a silent mp4, never offered. */
 function isSoundVideo(item: XMedia): boolean {
   return item.kind === 'video';
 }
 
-/** Whether a post has a video whose sound can become an MP3: the forward offers "MP3" only then. */
 export function postHasSound(media: readonly XMedia[]): boolean {
   return media.some(isSoundVideo);
 }
 
-/** FFmpeg comes with the download tools; without them, the same notice as a video's download. */
 function requireFfmpeg(): void {
   const { status } = getYtdlToolsState();
   if (status === 'ready' || status === 'custom') return;
@@ -62,7 +50,6 @@ function overCapError(sizeBytes: number, limitBytes: SizeLimit): FlowUserError {
   return new FlowUserError('flow.error.mp3OverCap', { size, limit }, `The MP3 is about ${size}, over the ${limit} this bot user may download`);
 }
 
-/** What the player shows: the post's first line (or its file name) by whoever posted it. */
 export function postMp3Tags(post: Pick<XPost, 'text' | 'name' | 'author'>, site: string, stem: string): Mp3Tags {
   const firstLine = post.text.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? '';
   return { title: firstLine || stem, artist: post.name || (post.author ? `@${post.author}` : site) };
@@ -71,10 +58,8 @@ export function postMp3Tags(post: Pick<XPost, 'text' | 'name' | 'author'>, site:
 interface Mp3Job {
   site: string;
   stem: string;
-  /** The item's place among the post's media, and how many there are: what its file is named by. */
   index: number;
   count: number;
-  /** Where the forward saved the post's files, and where the MP3s go. */
   folder: string;
   jobDir: string;
   bitrateKbps: number;
@@ -84,11 +69,9 @@ interface Mp3Job {
 interface MadeMp3 {
   file: string;
   sizeBytes: number;
-  /** Already in Downloads/Yobi from an earlier press: used as it is. */
   reused: boolean;
 }
 
-/** The video's mp4: the forward's copy in Downloads/Yobi while it is there, else its best version fetched now. */
 async function videoFile(item: XMedia, job: Mp3Job, signal: AbortSignal | undefined): Promise<string> {
   const name = mediaFileName(job.stem, job.index, job.count, '.mp4');
   const cached = path.join(job.folder, name);
@@ -96,7 +79,6 @@ async function videoFile(item: XMedia, job: Mp3Job, signal: AbortSignal | undefi
     sendLog(`♻️ [${job.site}] Using the downloaded ${cached} for the MP3`);
     return cached;
   }
-  // Only the sound is kept, so the best version: its sound is the best the site has.
   const best = await chooseVariant(item, 'local', signal);
   const file = path.join(job.jobDir, name);
   const bytes = await fetchVariantTo(best, file, null, signal);
@@ -104,7 +86,6 @@ async function videoFile(item: XMedia, job: Mp3Job, signal: AbortSignal | undefi
   return file;
 }
 
-/** The cover for the MP3, best effort: the video's poster, or nothing. */
 async function coverFile(item: XMedia, job: Mp3Job, signal: AbortSignal | undefined): Promise<string> {
   const url = item.image ? photoUrl(item, 'medium') : '';
   if (!url.startsWith('https://')) return '';
@@ -119,7 +100,6 @@ async function coverFile(item: XMedia, job: Mp3Job, signal: AbortSignal | undefi
   }
 }
 
-/** One video's MP3 in the job folder (or the one already saved); null when the video has no sound. */
 async function mp3Of(item: XMedia, job: Mp3Job, signal: AbortSignal | undefined): Promise<MadeMp3 | null> {
   const name = mediaFileName(job.stem, job.index, job.count, '.mp3');
   const saved = path.join(job.folder, name);
@@ -144,19 +124,12 @@ async function mp3Of(item: XMedia, job: Mp3Job, signal: AbortSignal | undefined)
   return { file: out, sizeBytes, reused: false };
 }
 
-/** Where the MP3s went, when they were not handed to a bot step: the computer, or too large for the chat. */
 function savedSummary(files: readonly string[], sizes: readonly number[], destination: YtdlDestination, showPath: boolean): string {
   const tooLarge = isChatDestination(destination);
   const sizeBytes = tooLarge ? Math.max(...sizes) : sizes.reduce((sum, n) => sum + n, 0);
   return savedFileSummary({ filePath: files.length === 1 ? files[0] : path.dirname(files[0]), sizeBytes }, destination, showPath);
 }
 
-/**
- * The post's videos as MP3s in Downloads/Yobi, enveloped as `x_media`'s output: the files one per
- * line, `kind` audio, the caption (who and the link — the post itself was just forwarded) and,
- * when they stay on this computer, `savedLocally` with where. A capped bot user gets nothing over
- * their limit, told before anything is fetched when the length already says so.
- */
 export async function postAudio(input: XMediaInput, config: Record<string, string>, signal: AbortSignal | undefined): Promise<string> {
   requireFfmpeg();
   const site = siteName(input.source);
@@ -164,7 +137,6 @@ export async function postAudio(input: XMediaInput, config: Record<string, strin
   const access = await ytdlAccessFor(config);
   const limit = downloadLimitBytes(access, destination);
   const { focal: post } = await readLinkedThread(input, 'media', signal, readAccessOf(config));
-  // A post that only quotes a video: the video it quotes is what the person wants.
   const media = post.media.length > 0 ? post.media : post.quoteMedia;
   const videos = media.flatMap((item, index) => (isSoundVideo(item) ? [{ item, index }] : []));
   if (videos.length === 0) throw noSound();
@@ -195,7 +167,6 @@ export async function postAudio(input: XMediaInput, config: Record<string, strin
     const files: string[] = [];
     for (const one of made) {
       if (one.reused) {
-        // Used again: its time in Downloads/Yobi starts over, as a reused video download's does.
         await recordDownloads([one.file]).catch(() => {});
         files.push(one.file);
       } else {
@@ -206,7 +177,6 @@ export async function postAudio(input: XMediaInput, config: Record<string, strin
     const handedOver = isChatDestination(destination) && largest <= chatSendLimitBytes(destination);
     const caption = xPostMessage({ name: post.name, author: post.author, text: '', link: post.link });
     return JSON.stringify({
-      // One per line: a bot step sends several as one album of audio files.
       output: files.join('\n'),
       previews: '',
       count: String(files.length),

@@ -1,12 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 
-/*
- * yt-dlp starts ffmpeg and Node children of its own, so stopping it means stopping the whole
- * tree: taskkill /T on Windows, and on macOS/Linux a process group of its own (detached) that a
- * negative pid signals at once.
- */
-
 const KILL_GRACE_MS = 3_000;
 const DEFAULT_MAX_OUTPUT_BYTES = 1_000_000;
 
@@ -24,7 +18,6 @@ export function killProcessTree(pid: number, platform: NodeJS.Platform = process
     try {
       process.kill(-pid, 'SIGKILL');
     } catch {
-      // Already gone.
     }
   }, KILL_GRACE_MS);
   timer.unref?.();
@@ -35,10 +28,6 @@ const ENV_WHITELIST = new Set([
   'LANG', 'LC_ALL', 'LC_CTYPE', 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY',
 ]);
 
-/**
- * The environment a tool gets: a short whitelist of the app's variables (case-insensitive, keeping
- * each name's own spelling) plus `extra`. Never the full environment, which may hold bot tokens.
- */
 export function toolEnv(extra: Record<string, string> = {}, source: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(source)) {
@@ -53,9 +42,7 @@ export interface SpawnToolOptions {
   cwd?: string;
   signal?: AbortSignal;
   timeoutMs?: number;
-  /** Per stream; the TAIL is kept. */
   maxOutputBytes?: number;
-  /** Every complete line, from either stream, as it arrives. */
   onLine?: (line: string, stream: 'stdout' | 'stderr') => void;
   platform?: NodeJS.Platform;
 }
@@ -102,7 +89,6 @@ let runningTools = 0;
 let idleWaiters: Array<() => void> = [];
 let swapping: Promise<void> | null = null;
 
-/** How many tools started through `spawnTool` have not exited yet. */
 export function runningToolCount(): number {
   return runningTools;
 }
@@ -115,12 +101,6 @@ function toolExited(): void {
   for (const wake of waiters) wake();
 }
 
-/**
- * Runs `fn` while no tool runs: waits until every tool started through `spawnTool` has exited, then
- * holds new starts until `fn` settles. Replacing a managed tool's folder needs it — Windows cannot
- * rename a folder whose program is running, and elsewhere a running program would lose files it
- * still loads. `fn` must not start a tool itself.
- */
 export async function withToolsIdle<T>(fn: () => Promise<T>): Promise<T> {
   while (swapping || runningTools > 0) {
     await (swapping ?? new Promise<void>((resolve) => idleWaiters.push(resolve)));
@@ -137,11 +117,6 @@ export async function withToolsIdle<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-/**
- * Runs a tool without a shell. Resolves when it exits — also after a timeout or an abort, which
- * kill the whole tree and set `timedOut` / `aborted`; rejects only when it cannot start at all.
- * Waits first while `withToolsIdle` is swapping a tool's folder.
- */
 export function spawnTool(cmd: string, args: readonly string[], options: SpawnToolOptions = {}): Promise<ToolResult> {
   if (swapping) return swapping.then(() => spawnTool(cmd, args, options));
   runningTools++;

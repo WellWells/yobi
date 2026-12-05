@@ -11,7 +11,10 @@ import { GEMINI_SIGNED_OUT_PROMPT_CAP } from './providers/geminiSignInState';
 import { WORKER_WINDOW_UNAVAILABLE } from './workerWindowError';
 import { ATTACHMENT_HAS_NUL, ATTACHMENT_NETWORK_PATH, ATTACHMENT_OUTSIDE_OUTPUT } from './attachmentGuard';
 import { NATIVE_CORE_UNAVAILABLE_TEXT } from './line/nativeContract';
-import { LINE_ALBUMS_TOKEN_TEXT, LINE_NOTES_TOKEN_TEXT } from './line/errors';
+import {
+  LINE_ALBUMS_TOKEN_TEXT, LINE_FIREWALL_BLOCKED_TEXT, LINE_LOGIN_ENDED_TEXT, LINE_LOGIN_TOO_SOON_TEXT, LINE_NOTES_TOKEN_TEXT, LINE_PC_OFF_TEXT, LINE_UNAVAILABLE_TEXT,
+} from './line/errors';
+import { lineCoreShipped } from './line/linePlatform';
 import { LINE_CHAT_KEY_MISSING_TEXT, LINE_GROUP_KEY_MISSING_TEXT, LINE_SEALING_OFF_TEXT } from './line/sendKeyErrors';
 import { QUEUE_CANCELLED } from './flow/flowQueue';
 import { parseFlowRequestTooLong, parseFlowTooLongToRevise } from './flow/flowBuildTooLong';
@@ -48,7 +51,6 @@ export function setLangCache(data: Record<string, string>): void {
   langCache = data;
 }
 
-/** The en-US pack, for text that goes to a model rather than to the user. */
 export function getEnCache(): Record<string, string> {
   return enCache;
 }
@@ -62,13 +64,6 @@ interface CachedPack {
   data: Record<string, string>;
 }
 
-/**
- * Parsed packs keyed by absolute path. The renderer asks for every installed
- * locale on startup and again whenever the language picker opens, and a pack is
- * ~110 KB of JSON — re-reading and re-parsing all of them blocks the main
- * process at exactly the wrong moment. Validated by mtime so dropping a file
- * into the user language folder (or editing one in dev) still takes effect.
- */
 const packCache = new Map<string, CachedPack>();
 
 export async function loadLanguageData(lang: string): Promise<Record<string, string> | null> {
@@ -102,9 +97,7 @@ export function t(
 }
 
 const LOGIN_REQUIRED_RE = /\b(GEMINI|CHATGPT|CLAUDE|PERPLEXITY|DEEPSEEK)_LOGIN_REQUIRED\b/;
-/** `siteVerification.ts`'s two English diagnostics: `<site> needs a one-time verification…` / `<site> verification was not completed…`. */
 const SITE_VERIFICATION_RE = /^(\S+) (needs) a one-time verification in Yobi on this computer|^(\S+) verification was not completed/;
-/** `verificationWallMessage`'s English: `<site> shows a human-verification check…`. */
 const VERIFICATION_WALL_RE = /^(\S+) shows a human-verification check that cannot be answered unattended/;
 const LOGIN_REQUIRED_PROVIDERS: Record<string, string> = {
   GEMINI: 'Gemini',
@@ -114,12 +107,6 @@ const LOGIN_REQUIRED_PROVIDERS: Record<string, string> = {
   DEEPSEEK: 'DeepSeek',
 };
 
-/**
- * Provider diagnostics that keep coming back in different words, mapped to what the user can
- * do about them. Group 1 is always the provider's display name. The raw text still goes to the
- * log first; only what the user reads changes, so classifiers that read the raw message
- * (flowErrorReason, metrics) are unaffected.
- */
 const PROVIDER_ERROR_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
   [/^(ChatGPT|Claude|Gemini|Perplexity|DeepSeek) automation timed out\b/, 'main.error.answerTimeout'],
   [/^Timeout: (Perplexity|DeepSeek) response stopped updating/, 'main.error.answerTimeout'],
@@ -130,11 +117,6 @@ const PROVIDER_ERROR_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
   [/^(Gemini) accepted the prompt but never started generating/, 'main.error.answerNotStarted'],
 ];
 
-/**
- * Step failures the statistics page would show in raw English: Telegram's answer to a
- * send whose chat id the bot cannot reach (grammY wraps it as `Call to 'sendMessage' failed!
- * (400: Bad Request: chat not found)`), and the page reader giving up on a page (`pageLoader.ts`).
- */
 const TELEGRAM_CHAT_NOT_FOUND_RE = /\bBad Request: chat not found\b/i;
 const PAGE_READ_TIMEOUT_RE = /^DOM serialization timed out after \d+s$/;
 
@@ -158,10 +140,6 @@ const MCP_EXACT_KEYS: Record<string, string> = {
   [MCP_AUTH_TIMED_OUT]: 'main.error.mcpAuthTimeout',
 };
 
-/**
- * The address check's reason stays visible — the host name and the https rule are what the
- * user fixes — only the wording around it is translated.
- */
 function localizeMcpError(raw: string, strings: Record<string, string>): string | null {
   const exact = MCP_EXACT_KEYS[raw];
   if (exact) return t(strings, exact);
@@ -222,34 +200,32 @@ function localizeKnownError(raw: string, strings: Record<string, string>): strin
 
   const mcp = localizeMcpError(raw, strings);
   if (mcp) return mcp;
-  // A big Telegram upload over MTProto (`telegram/mtproto/errors.ts`): only the code is read.
   const upload = mtprotoErrorKey(raw);
   if (upload) return t(strings, upload.key, upload.vars);
   if (raw.startsWith(WORKER_WINDOW_UNAVAILABLE)) return t(strings, 'main.error.workerWindowUnavailable');
-  if (raw.startsWith(NATIVE_CORE_UNAVAILABLE_TEXT)) return t(strings, 'main.error.lineCoreUnavailable');
-  // A LINE send refused for its keys (E2EE_KEY_MISSING / E2EE_DISABLED), on any send path.
+  if (raw.startsWith(NATIVE_CORE_UNAVAILABLE_TEXT)) return t(strings, lineCoreShipped() ? 'main.error.lineCoreUnavailable' : 'main.error.lineUnsupportedPlatform');
+  if (raw.includes(LINE_UNAVAILABLE_TEXT)) return t(strings, 'main.error.lineUnsupportedPlatform');
   if (raw.includes(LINE_GROUP_KEY_MISSING_TEXT) || raw.includes(LINE_CHAT_KEY_MISSING_TEXT)) return t(strings, 'main.error.lineKeyMissing');
   if (raw.includes(LINE_SEALING_OFF_TEXT)) return t(strings, 'main.error.lineSealingOff');
-  // A group's notes or albums with no usable token on LINE PC yet (CHANNEL_TOKEN_MISSING).
   if (raw.includes(LINE_NOTES_TOKEN_TEXT)) return t(strings, 'main.error.lineNotesTokenMissing');
   if (raw.includes(LINE_ALBUMS_TOKEN_TEXT)) return t(strings, 'main.error.lineAlbumsTokenMissing');
+  if (raw.includes(LINE_LOGIN_ENDED_TEXT)) return t(strings, 'main.error.lineLoginEnded');
+  if (raw.includes(LINE_LOGIN_TOO_SOON_TEXT)) return t(strings, 'main.error.lineLoginTooSoon');
+  if (raw.includes(LINE_PC_OFF_TEXT)) return t(strings, 'main.error.linePcOff');
+  if (raw.includes(LINE_FIREWALL_BLOCKED_TEXT)) return t(strings, 'main.error.lineFirewallBlocked');
   const overChars = parseFlowRequestTooLong(raw);
   if (overChars !== null) return t(strings, 'main.error.flowRequestTooLong', { chars: overChars.toLocaleString('en-US') });
   const flowOverChars = parseFlowTooLongToRevise(raw);
   if (flowOverChars !== null) return t(strings, 'main.error.flowTooLongToRevise', { chars: flowOverChars.toLocaleString('en-US') });
   if (TELEGRAM_CHAT_NOT_FOUND_RE.test(raw)) return t(strings, 'main.error.telegramChatNotFound');
   if (PAGE_READ_TIMEOUT_RE.test(raw)) return t(strings, 'main.error.pageReadTimeout');
-  // A link site's click-to-verify check that a bot message or a schedule could not answer
-  // (`siteVerification.ts`), and a verification window the person left unfinished.
   const verify = SITE_VERIFICATION_RE.exec(raw);
   if (verify) {
     const key = verify[2] ? 'flow.error.siteVerificationNeeded' : 'flow.error.siteVerificationIncomplete';
     return t(strings, key, { site: verify[1] ?? verify[3] });
   }
-  // A page that was a human-verification wall on an unattended read (`net/verificationWall.ts`).
   const wall = VERIFICATION_WALL_RE.exec(raw);
   if (wall) return t(strings, 'flow.error.verificationWall', { site: wall[1] });
-  // A limit above the signed-out cap only happens signed in, so only the smaller one hints at signing in.
   const tooLong = parseGeminiPromptTooLong(raw);
   if (tooLong) {
     const key = tooLong.limit > GEMINI_SIGNED_OUT_PROMPT_CAP ? 'main.error.geminiPromptTooLongSignedIn' : 'main.error.geminiPromptTooLong';
@@ -257,7 +233,6 @@ function localizeKnownError(raw: string, strings: Record<string, string>): strin
   }
   const login = LOGIN_REQUIRED_RE.exec(raw);
   if (login) return t(strings, 'main.error.loginRequired', { provider: LOGIN_REQUIRED_PROVIDERS[login[1]] });
-  // Only reaches the user once the bounce retries in gemini.ts have run out.
   if (raw.startsWith('GEMINI_BOUNCED')) return t(strings, 'main.error.answerNotStarted', { provider: 'Gemini' });
   if (raw.startsWith(CLAUDE_BUSY)) return t(strings, 'main.error.claudeBusy');
   if (raw.startsWith(CLAUDE_LEFT_CONVERSATION)) return t(strings, 'main.error.claudeLeftConversation');
@@ -283,8 +258,6 @@ export function localizeUserFacingError(raw: string, strings: Record<string, str
   const known = localizeKnownError(raw, strings);
   if (known) return known;
 
-  // What the page script threw rides inside this wrapper, so it is looked up on its own first;
-  // only a message nobody has mapped yet is shown as-is, after the provider's name.
   const wrapped = AUTOMATION_FAILED_RE.exec(raw);
   if (wrapped) {
     const inner = wrapped[2].replace(/^(?:Uncaught )?Error: /, '').trim();

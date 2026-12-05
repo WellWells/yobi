@@ -16,19 +16,12 @@ function resolveVars(raw: string, vars: FlowVariable[] | undefined): string {
     vars?.find((v) => v.key === name)?.value ?? '');
 }
 
-/** What the runner takes when the field is blank (`feeds.ts`), on every run, not only the first. */
 const SCRAPER_DEFAULT_MAX = '5';
 
-/** Title and link side by side once the card is this wide; the 560px column keeps them stacked. */
 const SELECTOR_PAIR_FROM = '640px';
 
-/**
- * What the pick's match count still says: the number it found, or that a selector or the address
- * changed since, so the number no longer describes these selectors.
- */
 type PickCount = { count: number } | 'stale' | null;
 
-/** What the checkpoint row shows: one is stored, it was just reset, or there is none (no row). */
 type CheckpointRow = 'stored' | 'cleared' | null;
 
 export const ScraperConfig: React.FC<SkillConfigProps> = ({ step, onChange, t, flowVariables }) => {
@@ -84,7 +77,6 @@ export const ScraperConfig: React.FC<SkillConfigProps> = ({ step, onChange, t, f
     }
   }, [onChange]);
 
-  /** A hand edit of the address or a selector leaves the count describing something else. */
   const edit = (field: 'url' | 'itemSelector' | 'titleSelector' | 'linkSelector', value: string): void => {
     onChange({ ...step.config, [field]: value });
     setPickCount((current) => (current === null ? null : 'stale'));
@@ -102,7 +94,7 @@ export const ScraperConfig: React.FC<SkillConfigProps> = ({ step, onChange, t, f
         error={urlError ? t('flow.skill.scraper.url.error') : undefined}
       />
 
-      {/* Picking on the page fills all three selectors at once: the main way to set this step up. */}
+      {}
       <Stack gap={4}>
         <Group gap="sm" wrap="wrap" align="center">
           <AppButton

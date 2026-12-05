@@ -6,7 +6,6 @@ import { ExternalLink } from '../../utils/markdownConfig';
 import { CITATION_RUN_CLASS } from '../../utils/citationChips';
 import { SiteMonogram } from '../SiteMonogram';
 
-/** The answer's own source list, by URL: what a chip's card titles each source with. */
 export const CitationTitlesContext = createContext<ReadonlyMap<string, string>>(new Map());
 
 export interface ChipSource {
@@ -15,10 +14,6 @@ export interface ChipSource {
   site: string;
 }
 
-/**
- * A rendered link's address is percent-encoded (`台灣` → `%E5%8F%B0%E7%81%A3`, `[0]` → `%5B0%5D`)
- * while the source list is read as written, so both are looked up decoded.
- */
 function sourceKey(url: string): string {
   try {
     return decodeURI(url);
@@ -27,12 +22,10 @@ function sourceKey(url: string): string {
   }
 }
 
-/** The answer's own source list: title by address. */
 export function citationTitles(markdown: string): ReadonlyMap<string, string> {
   return new Map(parseCitationSources(markdown).map((source) => [sourceKey(source.url), source.title]));
 }
 
-/** One entry per distinct source of a run, titled from the source list, or by its host. */
 export function chipSources(urls: readonly string[], titles: ReadonlyMap<string, string>): ChipSource[] {
   return [...new Set(urls)].map((url) => ({ url, title: titles.get(sourceKey(url))?.trim() || citationHost(url), site: citationSite(url) }));
 }
@@ -40,7 +33,6 @@ export function chipSources(urls: readonly string[], titles: ReadonlyMap<string,
 const OPEN_DELAY_MS = 150;
 const CLOSE_DELAY_MS = 120;
 const CARD_WIDTH = 280;
-/** The chip is laid out as text (so a full stop after it stays on its line): CSS cannot cut it short. */
 const MAX_LABEL_SITE_CHARS = 20;
 
 function chipLabel(sources: ChipSource[]): string {
@@ -55,8 +47,7 @@ function CitationChip({ sources, text }: { sources: ChipSource[]; text: string }
   return (
     <HoverCard openDelay={OPEN_DELAY_MS} closeDelay={CLOSE_DELAY_MS} position="top" width={CARD_WIDTH} shadow="md">
       <HoverCard.Target>
-        {/* The visible name is drawn from data-label; the DOM text stays the marker, so a selection
-            still reads `[1]` and maps onto the Markdown. */}
+        {}
         <ExternalLink href={first.url} className="md-cite" data-label={label} aria-label={sources.map((source) => `${source.site}: ${source.title}`).join(' · ')}>
           <Text span inherit className="md-cite-text">{text}</Text>
         </ExternalLink>
@@ -82,7 +73,6 @@ function hastString(value: unknown): string {
   return typeof value === 'string' ? value : '';
 }
 
-/** `rehypeCitationChips`' element: a chip for its run of citations; any other `cite` stays one. */
 export const CitationRun: React.FC<React.ComponentPropsWithoutRef<'cite'> & ExtraProps> = ({ node, children, ...props }) => {
   const titles = useContext(CitationTitlesContext);
   const classes = node?.properties.className;

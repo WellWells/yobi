@@ -5,30 +5,13 @@ import { extractJsonFromLlmResponse } from '../../shared/llmJsonExtract';
 import { fenceUntrusted } from '../../shared/promptFencing';
 import { fitToSide } from './convert';
 
-/*
- * Neither shop says which emoji a sticker stands for, and Telegram files each sticker under the
- * emoji given for it: the one a person types to be offered the sticker, and the group it shows in.
- * So the model is shown the pack once and names them: the stickers are laid out numbered on a few
- * contact sheets and sent in one request (one prompt, one answer for the whole pack). A sheet, not
- * one picture per sticker: a provider that counts every picture alike (Gemini) costs the same for
- * a sheet as for one sticker, and a web page takes ten files at most.
- *
- * At most 20 stickers to a sheet keeps each one large enough to read, even for a small model. The
- * stickers an answer leaves without an emoji are asked once more; what is still wrong after that
- * keeps the default emoji, and nothing here fails making the set.
- */
-
-/** Cells across a sheet; 4 rows of 5 make the 20 a sheet holds. */
 const COLUMNS = 5;
 export const SHEET_MAX_CELLS = 20;
-/** One sticker's square on a sheet, and the white strip above it its number is written in. */
 const CELL = 192;
 const LABEL = 40;
 const PADDING = 10;
-/** The most emoji one sticker is filed under: the first is the one it shows in. */
 export const STICKER_EMOJI_MAX = 3;
 
-/* 5 × 7 digits, a row per string, written at 4× in the label strip. */
 const DIGITS: readonly (readonly string[])[] = [
   ['01110', '10001', '10011', '10101', '11001', '10001', '01110'],
   ['00100', '01100', '00100', '00100', '00100', '00100', '01110'],
@@ -43,7 +26,6 @@ const DIGITS: readonly (readonly string[])[] = [
 ];
 const GLYPH_SCALE = 4;
 
-/** A BGRA sheet being drawn: white, then each cell. */
 class Canvas {
   readonly pixels: Buffer;
   constructor(readonly width: number, readonly height: number) {
@@ -58,7 +40,6 @@ class Canvas {
     }
   }
 
-  /** A premultiplied BGRA bitmap laid over white: what shows through transparency is the sheet. */
   over(bitmap: Buffer, width: number, height: number, left: number, top: number): void {
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
@@ -85,16 +66,11 @@ class Canvas {
   }
 }
 
-/** One sticker to show: its number in the pack (from 1) and a still picture of it (PNG, JPEG or a still APNG frame). */
 export interface SheetCell {
   number: number;
   still: Buffer;
 }
 
-/**
- * The stickers laid out 5 across, each under a white strip with its number, as one PNG; a picture
- * that cannot be read leaves its cell empty, still numbered. Null when none of them could be read.
- */
 export function contactSheet(cells: readonly SheetCell[]): Buffer | null {
   if (cells.length === 0 || cells.length > SHEET_MAX_CELLS) throw new Error(`A sheet holds 1 to ${SHEET_MAX_CELLS} stickers, not ${cells.length}`);
   const rows = Math.ceil(cells.length / COLUMNS);
@@ -113,17 +89,12 @@ export function contactSheet(cells: readonly SheetCell[]): Buffer | null {
     canvas.over(fitted.toBitmap(), width, height, left + Math.floor((CELL - width) / 2), top + LABEL + Math.floor((CELL - height) / 2));
     drawn++;
   });
-  // Grey rules between the cells, so a sticker is never read as part of its neighbour.
   for (let column = 1; column < columns; column++) canvas.fill(column * CELL - 1, 0, 2, canvas.height, 190);
   for (let row = 1; row < rows; row++) canvas.fill(0, row * (CELL + LABEL) - 1, canvas.width, 2, 190);
   if (drawn === 0) return null;
   return nativeImage.createFromBitmap(canvas.pixels, { width: canvas.width, height: canvas.height }).toPNG();
 }
 
-/**
- * The request for the whole pack: which numbers are on the sheets, and the answer's one shape. A
- * second asking (`retry`) says what was wrong with the first answer and lists the numbers wanted.
- */
 export function buildStickerEmojiPrompt(title: string, numbers: readonly number[], sheets: number, retry?: string): string {
   const first = numbers[0] ?? 1;
   const last = numbers[numbers.length - 1] ?? first;
@@ -151,7 +122,6 @@ export function buildStickerEmojiPrompt(title: string, numbers: readonly number[
 const RGI_EMOJI = new RegExp('^\\p{RGI_Emoji}$', 'v');
 const segmenter = new Intl.Segmenter('en', { granularity: 'grapheme' });
 
-/** The emoji in one value, as Telegram takes them: whole emoji only (a bare ❤ gets its emoji form), at most three, no repeats. */
 export function emojiIn(value: string): string[] {
   const found: string[] = [];
   for (const { segment } of segmenter.segment(value)) {
@@ -162,7 +132,6 @@ export function emojiIn(value: string): string[] {
   return found;
 }
 
-/** Each asked-for sticker's emoji from the model's answer, by number; a number it got wrong or left out is absent. */
 export function parseStickerEmoji(answer: string, numbers: readonly number[]): Map<number, string[]> {
   const picked = new Map<number, string[]>();
   const json = extractJsonFromLlmResponse(answer);
@@ -176,46 +145,31 @@ export function parseStickerEmoji(answer: string, numbers: readonly number[]): M
   return picked;
 }
 
-/** Asks the model the prompt with these pictures; null when it cannot be shown pictures at all. */
 export type AskWithPictures = (prompt: string, files: readonly string[], signal?: AbortSignal) => Promise<string | null>;
 
-/**
- * The most requests for one pack: the first, then one more for every sticker it left without an
- * emoji (an answer that was no JSON object, named too few, or a request that failed).
- */
 export const STICKER_EMOJI_MAX_ASKS = 2;
 
 export interface PickStickerEmojiInput {
-  /** Each sticker's still picture in the pack's order; null for one there is none of. */
   stills: ReadonlyArray<Buffer | null>;
   title: string;
-  /** A folder of the run's own: the sheets are written into it. */
   dir: string;
   ask: AskWithPictures;
-  /** A Stop: thrown. */
   signal?: AbortSignal;
-  /** Time is up: what was named so far is kept and nothing more is asked. */
   deadline?: AbortSignal;
 }
 
 export interface PickedStickerEmoji {
-  /** Each sticker's emoji in the pack's order; null keeps the default. */
   emoji: Array<string[] | null>;
-  /** The sheets as sent, for a log or a review. */
   sheets: string[];
-  /** How many requests were sent. */
   asks: number;
-  /** Why the last request named nothing, for the log: its error, or the deadline. */
   failure?: string;
 }
 
 interface SheetCellGroup {
   sheets: string[];
-  /** The numbers drawn on them; a sticker whose picture cannot be read is not. */
   shown: number[];
 }
 
-/** The cells on sheets of at most `SHEET_MAX_CELLS`, as evenly filled as that allows (40 = two of 20, not 20 + 20 + 0). */
 async function writeSheets(cells: readonly SheetCell[], dir: string, firstIndex: number): Promise<SheetCellGroup> {
   const count = Math.ceil(cells.length / SHEET_MAX_CELLS);
   const per = Math.ceil(cells.length / count);
@@ -233,7 +187,6 @@ async function writeSheets(cells: readonly SheetCell[], dir: string, firstIndex:
   return { sheets, shown };
 }
 
-/** The ask, given up on (rejected) the moment the Stop or the deadline comes, whether or not the model has stopped. */
 function askUntil(input: PickStickerEmojiInput, prompt: string, files: readonly string[]): Promise<string | null> {
   const stops = [input.signal, input.deadline].filter((signal): signal is AbortSignal => Boolean(signal));
   const stop = stops.length > 0 ? AbortSignal.any(stops) : undefined;
@@ -250,18 +203,12 @@ function askUntil(input: PickStickerEmojiInput, prompt: string, files: readonly 
   });
 }
 
-/** What was wrong with an answer that left some of the stickers asked for without an emoji. */
 function rejection(answer: string, named: number, asked: number): string {
   const json = extractJsonFromLlmResponse(answer);
   if (!json || typeof json !== 'object' || Array.isArray(json)) return 'It was not one JSON object keyed by sticker number.';
   return `It gave a real emoji for ${named} of the ${asked} stickers; every value must be 1 to ${STICKER_EMOJI_MAX} emoji, no words.`;
 }
 
-/**
- * Every sticker's emoji, one request for the pack and at most one more for the stickers the first
- * left without one: only those are drawn again, on sheets of their own, with what was wrong. A
- * failed request is sent again as it was; a model that cannot be shown pictures is not asked twice.
- */
 export async function pickStickerEmoji(input: PickStickerEmojiInput): Promise<PickedStickerEmoji> {
   const emoji: Array<string[] | null> = input.stills.map(() => null);
   const sheets: string[] = [];
@@ -273,7 +220,6 @@ export async function pickStickerEmoji(input: PickStickerEmojiInput): Promise<Pi
   let asks = 0;
   let failure: string | undefined;
   while (asks < STICKER_EMOJI_MAX_ASKS && wanted.length > 0) {
-    // After a failed request the same stickers go out again on the same sheets.
     if (!round || round.shown.length !== wanted.length) {
       round = await writeSheets(wanted, input.dir, sheets.length + 1);
       sheets.push(...round.sheets);

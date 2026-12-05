@@ -1,10 +1,5 @@
 import type { ChatgptPickerSnapshot, ChatgptPickerTarget } from '../../shared/chatgptModels';
 
-/*
- * Model and reasoning-effort controls in chatgpt.com's composer (a toggle on Free, a menu on paid
- * plans): a `__composer-pill` button, or in the redesigned composer form a button with `aria-pressed`
- * or `aria-haspopup="menu"`.
- */
 const PILL_SCOPES = ['form button.__composer-pill', 'form[data-chatgpt-composer] button'];
 function pillSelector(attr: string): string {
   return PILL_SCOPES.map((scope) => `${scope}[${attr}]`).join(', ');
@@ -15,12 +10,10 @@ export type ChatgptPickerResult =
   | { ok: true; changed: boolean; snapshot: ChatgptPickerSnapshot }
   | { ok: false; reason: 'no-picker' | 'menu-did-not-open' | 'no-catalog' };
 
-/** Reads the controls, switches to `target` when asked, and leaves the menu closed. `null` only reads. */
 export function buildChatgptModelPickerScript(target: ChatgptPickerTarget | null): string {
   return `
 (async function chatgptModelPicker() {
   var TARGET = ${JSON.stringify(target)};
-  // A slider is what tells the picker's menu from a tool's.
   var SLIDER_SEL = '[role="menuitem"] [role="slider"]';
   var VIEW_SEL = '[data-model-picker-view], [data-view]';
   var VIEW_TOGGLE_SEL = '[data-model-picker-view-toggle], [role="menuitem"][aria-expanded]';
@@ -60,7 +53,6 @@ export function buildChatgptModelPickerScript(target: ChatgptPickerTarget | null
       clearTimeout(timer);
     }
   }
-  // A step's place on the slider is its place in this list, locked ones included, not its id.
   function readPresets(list) {
     var presets = [];
     list.forEach(function(p, position) {
@@ -74,7 +66,6 @@ export function buildChatgptModelPickerScript(target: ChatgptPickerTarget | null
     });
     return presets;
   }
-  // Versions don't change within a document, so one fetch serves every send on a kept page.
   async function loadVersions() {
     if (window.__yobiChatgptVersions) return window.__yobiChatgptVersions;
     var session = await getJson('/api/auth/session');
@@ -106,7 +97,6 @@ export function buildChatgptModelPickerScript(target: ChatgptPickerTarget | null
     button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerType: 'mouse' }));
   }
   function gone(button) { return !button.isConnected || !button.matches(MENU_PILLS); }
-  // A freshly loaded page shows the button before it reacts, and may be about to replace it.
   async function openMenu(button) {
     trigger = button;
     if (menu()) return true;
@@ -121,7 +111,6 @@ export function buildChatgptModelPickerScript(target: ChatgptPickerTarget | null
     press(trigger);
     await waitUntil(function() { return trigger.getAttribute('aria-expanded') !== 'true'; }, 2000);
   }
-  // A tool the user picked can add a menu pill of its own; only the one opening the picker counts.
   async function openPicker() {
     var candidates = pills(MENU_PILLS);
     for (var i = 0; i < candidates.length; i++) {
@@ -148,7 +137,6 @@ export function buildChatgptModelPickerScript(target: ChatgptPickerTarget | null
     return el ? (el.textContent || '').replace(/\\s+/g, ' ').trim() : null;
   }
 
-  // Versions without a row are not on offer here; a picker without rows has one version.
   function offered(versions) {
     if (rows().length === 0) return versions.slice(0, 1).map(function(v) { return { version: v, row: null }; });
     return versions.map(function(v) { return { version: v, row: rowFor(v) }; })
@@ -168,8 +156,6 @@ export function buildChatgptModelPickerScript(target: ChatgptPickerTarget | null
         label: entry.version.label,
         sublabel: text[1] || '',
         selected: selected,
-        // The step is only trusted when the slider has room for the list and, on the menu that
-        // names it in the list's own language, the names agree.
         efforts: entry.version.presets.map(function(p) {
           var here = selected && fits && p.step === now && (label === null || label === p.shown || label === p.label);
           return { id: p.id, label: p.label, sublabel: '', selected: here };
@@ -192,7 +178,6 @@ export function buildChatgptModelPickerScript(target: ChatgptPickerTarget | null
     await waitUntil(function() { var r = rowFor(version); return !!r && r.getAttribute('aria-checked') === 'true'; }, 2000);
     return true;
   }
-  // One key press per step, never past the target, so a locked step is never landed on.
   async function moveTo(target) {
     for (var guard = 0; guard < 8 && step() !== target; guard++) {
       var s = slider();
@@ -224,16 +209,16 @@ export function buildChatgptModelPickerScript(target: ChatgptPickerTarget | null
     }
     return { ok: true, changed: changed, snapshot: { models: readSlider(versions), thinking: null } };
   }
-  // The menu is modal: left open it would hold focus and the prompt could not be typed, so it is
-  // closed on every way out, a throw included.
-  async function runSlider() {
+  async function runSlider(versions) {
     if (!(await openPicker())) return { ok: false, reason: 'menu-did-not-open' };
     try {
-      var versions = await loadVersions();
       return versions ? await applyAndRead(versions) : { ok: false, reason: 'no-catalog' };
     } finally {
       await closeMenu();
     }
+  }
+  function offersChoice(versions) {
+    return versions.length > 1 || versions.some(function(v) { return v.presets.length > 1; });
   }
 
   async function runToggle(toggle) {
@@ -248,7 +233,6 @@ export function buildChatgptModelPickerScript(target: ChatgptPickerTarget | null
     return { ok: true, changed: changed, snapshot: { models: [], thinking: { label: text[0] || '', sublabel: '', selected: on() } } };
   }
 
-  // A page that showed no control once will not grow one; pay the wait once per document.
   function found() { return pills(MENU_PILLS).length > 0 || pills(TOGGLE_PILLS).length > 0; }
   if (!found() && window.__yobiChatgptNoPicker) return { ok: false, reason: 'no-picker' };
   if (!(await waitUntil(found, 2000))) {
@@ -257,15 +241,15 @@ export function buildChatgptModelPickerScript(target: ChatgptPickerTarget | null
   }
   var slid = { ok: false, reason: 'no-picker' };
   if (pills(MENU_PILLS).length > 0) {
-    slid = await runSlider();
-    // 'no-catalog' means the Plus menu opened but its model list could not be read: falling back
-    // to a lone toggle would report a Free page and wipe the cached Plus list.
-    if (slid.ok || slid.reason === 'no-catalog') return slid;
-    // A fresh Free page shows a model button first and swaps it for the toggle.
-    await waitUntil(function() { return pills(TOGGLE_PILLS).length > 0; }, 1000);
+    var versions = await loadVersions();
+    if (versions && !offersChoice(versions)) {
+      await waitUntil(function() { return pills(TOGGLE_PILLS).length > 0; }, 3000);
+    } else {
+      slid = await runSlider(versions);
+      if (slid.ok || slid.reason === 'no-catalog') return slid;
+      await waitUntil(function() { return pills(TOGGLE_PILLS).length > 0; }, 1000);
+    }
   }
-  // More than one toggle means the page grew something new; flipping the wrong one would change
-  // an unrelated setting, so none is touched.
   var toggles = pills(TOGGLE_PILLS);
   return toggles.length === 1 ? runToggle(toggles[0]) : slid;
 })()`;

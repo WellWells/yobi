@@ -133,8 +133,6 @@ async function shareAsFile(
   const palette = (config.palette ?? '').trim() || DEFAULT_CAPTURE_PALETTE;
   const backgroundStyle = resolveBackgroundStyle(config.backgroundStyle);
   const width = resolveDocWidth(config.width);
-  // The document's opening heading becomes the card title and leaves the body, so a /md card never
-  // prints it twice. No heading and no title typed in = no title, not a stock "Document".
   const { title, body } = resolveCardTitle(config.title ?? '', content);
   const rawFileName = (config.filename ?? '').trim();
 
@@ -206,7 +204,6 @@ export async function execShare(
   const raw = config.content ?? '';
   if (!raw.trim()) throw new FlowUserError('flow.error.requiredShareContent', {}, 'share: content is empty');
   // SECURITY: conversation markers are machine state. Nothing handed to someone else —
-  // a rendered card or an uploaded paste — may carry them.
   const content = stripConversationMarkers(raw);
 
   const requested = parseShareFormat(config.format);

@@ -1,18 +1,3 @@
-/**
- * Managing the LINE PC bot from LINE itself: `Yobi /users` and `Yobi /groups` as numbered menus —
- * a personal account cannot send buttons or cards, so every choice is a line (`/users t:<id>:<n>`)
- * that a typed number picks (`numberedMenu`, `dispatchButtonLine`). A pairing request is posted the
- * same way into the owner's one-person group, with "allow" and "block" as its numbers.
- *
- * Where: the owner in their one-person group (the runtime gives it the owner's id as its chat id),
- * an admin's `/users` in their own 1:1 chat with the owner (its chat id is their id) — nowhere others read
- * the roster's names, ids and grants. Every line is checked again when it comes in, numbered or
- * typed: who sent it, where, and the account or group as it is now (`applyAccountPress`,
- * `planGroupChange`), so a stale or forged number writes nothing it should not. LINE PC's groups
- * never wait for approval, so `/groups` only toggles what a group grants everyone in it — and it is
- * the owner's alone: it lists every chat Yobi was used in, and every answer in a group goes from
- * the owner's own account, so only they choose which groups it answers.
- */
 import { t } from '../i18n';
 import { CONNECTOR_GRANT_PREFIX } from '../../shared/botPermissions';
 import type { BotGroupGrant } from '../../shared/botPermissions';
@@ -37,32 +22,24 @@ import type { BotChatEvent } from '../botChat/types';
 import { CHECKED, UNCHECKED } from '../line/flexParts';
 import { isLineDirectChat } from './chats';
 
-/** What the menus read and write: the settings page's own writes. */
 export interface LineSelfAdminSource extends AccountWrites {
-  /** Paired accounts, then waiting requests. */
   listAccounts: () => Promise<ManagedAccount[]>;
-  /** One account as it is now; null = an id the bot knows nothing of. */
   getAccount: (userId: string) => Promise<ManagedAccount | null>;
-  /** The groups Yobi was used in (the settings page's list). */
   listGroups: () => Promise<ManagedGroup[]>;
-  /** What a group grants everyone in it (`setBotGroupPermissions`); false = not saved. */
   setGroupGrants: (chatId: string, grants: BotGroupGrant[]) => boolean;
 }
 
-/** A menu: its words, then one numbered choice per line it stands for. */
 export interface LineSelfAdminMessage {
   text: string;
   buttons: Array<{ label: string; line: string }>;
 }
 
 export interface LineSelfAdminDeps {
-  /** Absent = the setup gave none: nobody manages from LINE. Read each time. */
   source: () => LineSelfAdminSource | undefined;
   ownMid: () => string;
-  /** An admin (the owner or the admin grant, paired) where they count as one (`botFlowAdminAllowed`). */
+  isOwner?: (mid: string) => boolean;
   isFlowAdmin: (chatId: string, userId: string) => Promise<boolean>;
   getStrings: () => Record<string, string>;
-  /** A menu, answering (quoting) the line that asked. */
   send: (event: BotChatEvent, message: LineSelfAdminMessage) => Promise<void>;
   reply: (event: BotChatEvent, text: string) => Promise<void>;
   onLog: (message: string) => void;
@@ -71,28 +48,16 @@ export interface LineSelfAdminDeps {
 export interface LineSelfAdmin {
   users: (event: BotChatEvent) => Promise<void>;
   groups: (event: BotChatEvent) => Promise<void>;
-  /**
-   * The message a new pairing request posts into the owner's one-person group: "allow" and "block"
-   * as its numbers, or — `numbered` false, when another menu there is still open — no numbers and
-   * a line saying to send `Yobi /users`.
-   */
   requestNotice: (user: { userId: string; displayName?: string }, group?: { title: string }, numbered?: boolean) => LineSelfAdminMessage;
 }
 
-/** LINE PC's people are `u` and 32 hex digits; its groups `c` and 32. */
-/**
- * The management commands no admin but the owner may use (`/help` lists them to the owner only):
- * `/groups` lists every chat Yobi was used in and decides where the owner's own account answers.
- */
 export const LINE_SELF_OWNER_ONLY_COMMANDS: ReadonlySet<string> = new Set(['groups']);
 
 const USER_ID = /^u[0-9a-f]{32}$/u;
 const GROUP_PAYLOAD = /^(?:v:(c[0-9a-f]{32})|t:(c[0-9a-f]{32}):(\d{1,2}))$/u;
 
-/** How many of each kind one message lists; the rest are left to the settings page. */
 const LISTED = { paired: 20, requests: 10 } as const;
 const LISTED_GROUPS = 30;
-/** A group's name on one line; a person's is `accountName`'s (one line, long enough for "ID u…"). */
 const MAX_NAME_CHARS = 30;
 
 type Choices = LineSelfAdminMessage['buttons'];
@@ -193,7 +158,6 @@ function groupCard(group: ManagedGroup, isConnectorOn: (id: string) => boolean, 
 export function createLineSelfAdmin(deps: LineSelfAdminDeps): LineSelfAdmin {
   const { onLog } = deps;
 
-  /** The source, when this person may manage from this chat; otherwise says why and gives none. */
   async function managing(event: BotChatEvent, command: 'users' | 'groups'): Promise<LineSelfAdminSource | null> {
     const s = deps.getStrings();
     const source = deps.source();
@@ -204,7 +168,7 @@ export function createLineSelfAdmin(deps: LineSelfAdminDeps): LineSelfAdmin {
       await deps.reply(event, t(s, 'bot.lineSelf.admin.notAllowed'));
       return null;
     }
-    const owner = event.userId === own;
+    const owner = deps.isOwner ? deps.isOwner(event.userId) : event.userId === own;
     if (LINE_SELF_OWNER_ONLY_COMMANDS.has(command) && !owner) {
       onLog(`[lineSelf] /groups refused for ${event.userId} — the owner's alone`);
       await deps.reply(event, t(s, 'bot.lineSelf.admin.groupsOwnerOnly'));
@@ -266,7 +230,6 @@ export function createLineSelfAdmin(deps: LineSelfAdminDeps): LineSelfAdmin {
     }
     let notice: string | undefined;
     if (match[3] !== undefined) {
-      // LINE PC's groups never wait for approval: a toggle is the only change.
       const change = planGroupChange({ op: 'toggle', chatId, index: Number(match[3]) }, { ...group, pending: false });
       if (change.grants) {
         const saved = source.setGroupGrants(chatId, change.grants);

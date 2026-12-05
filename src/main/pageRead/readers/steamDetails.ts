@@ -1,11 +1,5 @@
 import { htmlText } from './readerPage';
 
-/**
- * What the store's own `api/appdetails` says of a game: the facts a buyer looks for (price and any
- * discount, release date, who made it, the genres, which languages have text or voice) and the
- * publisher's own description, which is where the game's selling points are. The store page draws
- * none of this in a form a reader can tell apart from its menus, and the review widget has none.
- */
 const ABOUT_MAX_CHARS = 3_000;
 
 export interface SteamDetails {
@@ -39,7 +33,6 @@ function platformsOf(data: Record<string, unknown>): string {
   return [['windows', 'Windows'], ['mac', 'macOS'], ['linux', 'Linux']].filter(([key]) => platforms[key] === true).map(([, name]) => name).join(', ');
 }
 
-/** The store's language list, its starred full-audio languages and footnote kept as written. */
 function languagesOf(data: Record<string, unknown>): string {
   return typeof data.supported_languages === 'string' ? htmlText(data.supported_languages.replace(/<br\s*\/?>/gi, ' — ')).replace(/\s+/g, ' ').trim() : '';
 }
@@ -55,7 +48,6 @@ function aboutOf(data: Record<string, unknown>): string {
   return text.length > ABOUT_MAX_CHARS ? `${text.slice(0, ABOUT_MAX_CHARS)}…` : text;
 }
 
-/** The labelled lines for a model: only those the answer has. */
 function factLines(data: Record<string, unknown>): string[] {
   const achievements = Number((data.achievements as Record<string, unknown> | undefined)?.total);
   const dlc = Array.isArray(data.dlc) ? data.dlc.length : 0;
@@ -76,7 +68,6 @@ function factLines(data: Record<string, unknown>): string[] {
   return rows.filter(([, value]) => value).map(([label, value]) => `${label}: ${value}`);
 }
 
-/** What `api/appdetails?appids=<id>` answered of the game; null for anything else (a failure, a changed shape). */
 export function steamDetailsOf(body: string): SteamDetails | null {
   let parsed: Record<string, unknown>;
   try {
@@ -98,7 +89,6 @@ export function steamDetailsOf(body: string): SteamDetails | null {
   };
 }
 
-/** The store's own details request, its text in `language` (Steam's name for it); the price is the asker's region's. */
 export function detailsAddress(appId: string, language: string): string {
   return `https://store.steampowered.com/api/appdetails?${new URLSearchParams({ appids: appId, l: language })}`;
 }

@@ -21,10 +21,6 @@ function hotReloadLanguageFiles(): Plugin {
 const KATEX_STYLESHEET = /\/node_modules\/katex\/dist\/katex(?:\.min)?\.css$/;
 const NON_WOFF2_FONT_SOURCE = /,\s*url\([^)]*\.(?:woff|ttf)\)\s*format\(["'](?:woff|truetype)["']\)/g;
 
-/**
- * KaTeX's stylesheet lists every font as woff2, woff and ttf, and Vite emits whatever it lists.
- * Chromium always takes the woff2, so the other two only add size to the bundle.
- */
 export function katexWoff2Only(): Plugin {
   return {
     name: 'katex-woff2-only',
@@ -52,8 +48,6 @@ export default defineConfig({
       },
       output: {
         manualChunks(id: string) {
-          // KaTeX is loaded only via the dynamic import in utils/katexBundle; naming a chunk here
-          // (rehype-katex would match `rehype-` below) would pull it into the preloaded vendor graph.
           if (id.includes('node_modules/katex') || id.includes('node_modules/rehype-katex')) return;
           if (
             id.includes('node_modules/react-markdown') ||

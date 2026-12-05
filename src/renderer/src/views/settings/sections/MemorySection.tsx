@@ -24,7 +24,6 @@ type UserMemory = ReturnType<typeof useUserMemory>;
 
 interface Props {
   memory: UserMemory;
-  /** Paired bot accounts; the owner ("me") mark is shown here and edited in the paired lists. */
   roster: BotRoster;
   t: (key: string) => string;
   locale: string;
@@ -65,7 +64,7 @@ const EntryRow: React.FC<{
             </ActionIcon>
           </Tooltip>
           <Tooltip label={t('settings.memory.delete')} position="top">
-            {/* Confirmed first: forgetting is final, no backup is kept. */}
+            {}
             <ActionIcon variant="subtle" size={26} aria-label={t('settings.memory.delete')} onClick={() => onRequestDelete(entry)}>
               <Trash size={13} />
             </ActionIcon>
@@ -97,7 +96,6 @@ export const MemorySection: React.FC<Props> = ({
   const curateRequest = useUserMemoryStore((s) => s.curateRequest);
   const snapshot = memory.snapshot;
 
-  // A chat reply asked for a tidy: take the request once, so reopening Settings does not repeat it.
   useEffect(() => {
     if (!curateRequest) return;
     setCurate({ focus: curateRequest.focus });
@@ -105,7 +103,6 @@ export const MemorySection: React.FC<Props> = ({
   }, [curateRequest]);
   const ownerLabels = useMemo(() => ownerAccountLabels(roster, t), [roster, t]);
 
-  // Show a busy placeholder while the snapshot loads, so the nav entry never lands on an empty page.
   if (!snapshot) {
     return (
       <Box display={showSection(TAG_SETS.memory, 'memory') ? 'block' : 'none'}>
@@ -115,7 +112,6 @@ export const MemorySection: React.FC<Props> = ({
   }
   const visible = showSection(TAG_SETS.memory, 'memory');
   const full = memoryNearlyFull(snapshot.usedChars);
-  // Entries are stored oldest first, so the buckets of when Yobi learned them already run in order.
   const groupHeads = buildTimeGroupHeads(snapshot.entries.map((entry) => entry.createdAt), new Date());
 
   return (
@@ -177,7 +173,6 @@ export const MemorySection: React.FC<Props> = ({
             {snapshot.entries.map((entry, index) => (
               <React.Fragment key={entry.id}>
                 {groupHeads[index] && (
-                  // Same time buckets as the conversation sidebar, so they share its labels.
                   <GroupHeader label={t(`sidebar.group.${groupHeads[index]}`)} />
                 )}
                 <EntryRow entry={entry} memory={memory} maxChars={snapshot.entryMaxChars} t={t} onRequestDelete={setConfirmDelete} />
@@ -213,7 +208,7 @@ export const MemorySection: React.FC<Props> = ({
           label={t('settings.memory.bots')}
           hint={t('settings.memory.bots.hint')}
         >
-          {/* Read-only: the owner mark has one editor, the "Me" chip in the bots' paired lists. */}
+          {}
           <Group justify="space-between" align="center" gap={8} wrap="nowrap">
             <Text
               fz="var(--font-size-sm)"

@@ -9,15 +9,10 @@ interface Props {
   questions: readonly string[];
   busy: boolean;
   onAnswer: (answers: string[]) => void;
-  /** "Write it with your assumptions": the AI decides every question itself. */
   onAssume: () => void;
   t: (key: string) => string;
 }
 
-/**
- * The draft's questions, asked once: only what the skill cannot be written right without. A
- * question left blank is decided by the AI.
- */
 export const SkillQuestions: React.FC<Props> = ({ questions, busy, onAnswer, onAssume, t }) => {
   const [answers, setAnswers] = useState<string[]>(() => questions.map(() => ''));
   const answered = answers.some((answer) => answer.trim());

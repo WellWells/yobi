@@ -7,14 +7,12 @@ import {
 } from '../utils/rowSwipe';
 import type { RowSwipeView, SwipeCommit, SwipeLayout, SwipeMachine, SwipeStep } from '../utils/rowSwipe';
 
-/** One action behind a row. Keyboard and screen-reader users reach the same actions through the row's context menu. */
 export interface SwipeAction {
   id: string;
   label: string;
   icon: ComponentType<{ size?: number | string }>;
   tone: 'destructive' | 'accent' | 'neutral';
   onTrigger: () => void;
-  /** Swiping all the way across runs it (Mail's trash). At most one per side. */
   fullSwipe?: boolean;
 }
 
@@ -24,7 +22,6 @@ interface RowEntry {
   trailing: readonly SwipeAction[];
 }
 
-// One machine for the whole window: one gesture at a time, one row open at a time.
 let machine: SwipeMachine = initialSwipeMachine();
 const listeners = new Set<() => void>();
 const rows = new Map<string, RowEntry>();
@@ -61,7 +58,6 @@ function runCommit(commit: SwipeCommit): void {
   const entry = rows.get(commit.row);
   const actions = commit.side === 'leading' ? entry?.leading : entry?.trailing;
   actions?.find((action) => action.fullSwipe)?.onTrigger();
-  // The row stays flown out for one snap, then comes back (the action may have kept it, e.g. a confirm).
   setTimeout(() => {
     if (machine.row === commit.row) setMachine(swipeClose(machine));
   }, SWIPE.SNAP_MS);
@@ -80,7 +76,6 @@ function isOpenAndResting(): boolean {
   return machine.row !== null && !(machine.phase === 'tracking' && machine.axis === 'x');
 }
 
-/** Window-level wiring, attached once: main's gesture signal and the ways an open row closes. */
 function attachGlobals(): void {
   if (globalsAttached) return;
   globalsAttached = true;
@@ -97,7 +92,6 @@ function attachGlobals(): void {
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && isOpenAndResting()) closeOpenRow();
   }, true);
-  // Scrolls this machine caused are cancelled; any other scroll (keyboard, scrollbar) closes.
   document.addEventListener('scroll', () => {
     if (machine.phase === 'idle' && machine.row !== null) closeOpenRow();
   }, true);
@@ -116,7 +110,6 @@ function measure(entry: RowEntry, el: HTMLElement): SwipeLayout {
   };
 }
 
-/** Wheel events a swipe ignores: pinch-zoom (ctrl), a held button (dnd-kit drag, text selection), a native drag. */
 export function wheelIgnored(e: Pick<WheelEvent, 'ctrlKey' | 'buttons'>, dragging: boolean): boolean {
   return e.ctrlKey || e.buttons !== 0 || dragging;
 }
@@ -149,21 +142,14 @@ function cachedView(id: string): RowSwipeView {
 export interface RowSwipe {
   rootRef: RefObject<HTMLDivElement | null>;
   view: RowSwipeView;
-  /** Close this row if it is open. */
   close: () => void;
-  /** Run an action from its button: the row closes first. */
   trigger: (action: SwipeAction) => void;
 }
 
-/**
- * Swipe wiring for one row. Mount it only where a swipe is wanted (macOS, enabled): unmounting
- * forgets the row, so a row that becomes disabled while open closes.
- */
 export function useRowSwipe(leading: readonly SwipeAction[], trailing: readonly SwipeAction[]): RowSwipe {
   const id = useId();
   const rootRef = useRef<HTMLDivElement | null>(null);
 
-  // Latest actions every render, so a commit runs the handler the row has now.
   useLayoutEffect(() => {
     const entry = rows.get(id);
     if (entry) {
@@ -178,7 +164,6 @@ export function useRowSwipe(leading: readonly SwipeAction[], trailing: readonly 
     const entry: RowEntry = { el, leading, trailing };
     rows.set(id, entry);
     if (!el) return () => { rows.delete(id); };
-    // Native and non-passive: React's onWheel is passive and could not keep the list from scrolling.
     const handler = (e: WheelEvent): void => onRowWheel(id, e);
     el.addEventListener('wheel', handler, { passive: false });
     return () => {
@@ -187,7 +172,6 @@ export function useRowSwipe(leading: readonly SwipeAction[], trailing: readonly 
       viewCache.delete(id);
       setMachine(swipeForget(machine, id));
     };
-    // The actions are refreshed by the layout effect above; re-registering would forget an open row.
   }, [id]);
 
   const view = useSyncExternalStore(subscribe, () => cachedView(id), () => CLOSED_VIEW);

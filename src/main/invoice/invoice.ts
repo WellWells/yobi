@@ -2,29 +2,22 @@ import { claimWindowOf, drawDateOf, periodCode, periodFromCode, ROC_OFFSET, taip
 import type { PeriodRef } from './invoicePeriods';
 import { MAX_TICKET_NUMBERS, parseTicketNumbers, type TicketNumber } from '../../shared/invoiceNumbers';
 
-/** One drawn period as the Ministry of Finance's feed lists it. */
 export interface InvoiceDraw extends PeriodRef {
-  /** The ministry's code, "11507". */
   period: string;
-  /** The official name, "115年07~08月". */
   label: string;
-  /** Taiwan date of the draw (the feed's publish time), "YYYY-MM-DD". */
   drawnAt: string;
   claimFrom: string;
   claimUntil: string;
   special: string;
   grand: string;
   first: string[];
-  /** 增開六獎 (last three digits). Not drawn since 111年01~02月, but still read if a period lists one. */
   extraSixth: string[];
-  /** Prize names the feed lists that this checker does not know; reported, never silently skipped. */
   otherPrizes: string[];
   link: string;
 }
 
 export type PrizeId = 'special' | 'grand' | 'first' | 'second' | 'third' | 'fourth' | 'fifth' | 'sixth' | 'extraSixth';
 
-/** 統一發票給獎辦法: every prize, its official name and its amount in NT$. */
 export const PRIZES: Readonly<Record<PrizeId, { name: string; amount: number }>> = {
   special: { name: '特別獎', amount: 10_000_000 },
   grand: { name: '特獎', amount: 2_000_000 },
@@ -37,7 +30,6 @@ export const PRIZES: Readonly<Record<PrizeId, { name: string; amount: number }>>
   extraSixth: { name: '增開六獎', amount: 200 },
 };
 
-/** How many trailing digits of a 頭獎 number each lower prize needs. */
 const TAIL_PRIZES: readonly (readonly [number, PrizeId])[] = [
   [8, 'first'], [7, 'second'], [6, 'third'], [5, 'fourth'], [4, 'fifth'], [3, 'sixth'],
 ];
@@ -47,7 +39,6 @@ function tagText(block: string, tag: string): string {
   return m?.[1].trim() ?? '';
 }
 
-/** "<p>特別獎：89996565</p><p>頭獎：54348835、44991397</p>" → label → digit runs. */
 function prizeRows(description: string): [string, string[]][] {
   const rows: [string, string[]][] = [];
   for (const m of description.matchAll(/<p>\s*([^：:<]+?)\s*[：:]\s*([^<]*)<\/p>/g)) {
@@ -58,7 +49,6 @@ function prizeRows(description: string): [string, string[]][] {
 
 const isFull = (n: string): boolean => /^\d{8}$/.test(n);
 
-/** The period an item is about: the code at the end of its link, else its title. */
 function itemPeriod(link: string, title: string): PeriodRef | null {
   const fromLink = /_(\d{5})\/?$/.exec(link);
   if (fromLink) return periodFromCode(fromLink[1]);
@@ -66,11 +56,6 @@ function itemPeriod(link: string, title: string): PeriodRef | null {
   return fromTitle ? periodFromCode(`${fromTitle[1]}${fromTitle[2].padStart(2, '0')}`) : null;
 }
 
-/**
- * Every complete period in the feed (https://invoice.etax.nat.gov.tw/invoice.xml), newest first.
- * An item without a full 特別獎, 特獎 and 頭獎 is left out rather than half-read: checking a
- * number against half a period would report "no prize" for a winner.
- */
 export function parseInvoiceFeed(xml: string): InvoiceDraw[] {
   const draws: InvoiceDraw[] = [];
   for (const item of xml.matchAll(/<item>([\s\S]*?)<\/item>/g)) {
@@ -119,14 +104,10 @@ export function parseInvoiceFeed(xml: string): InvoiceDraw[] {
 export { MAX_TICKET_NUMBERS, parseTicketNumbers, type TicketNumber };
 
 export interface TicketMatch {
-  /** won = a prize for certain (with `atLeast`, possibly a bigger one); maybe = only the full number can tell. */
   status: 'won' | 'maybe' | 'none';
   prize?: PrizeId;
-  /** The winning number it matched. */
   matched?: string;
-  /** A tail matched: this prize at least, the full number may win more. */
   atLeast?: boolean;
-  /** For `maybe` (and alongside an `atLeast` win): the 8-digit prizes whose tail it shares. */
   checkFull?: PrizeId[];
 }
 
@@ -136,10 +117,6 @@ function sharedTail(a: string, b: string): number {
   return n;
 }
 
-/**
- * One number against one period. An invoice wins one prize only (給獎辦法: 同時對中多數獎項，以兌領
- * 一個獎項為限), so the highest one is reported: 特別獎 over a 頭獎 tail it also shares.
- */
 export function matchTicket(ticket: TicketNumber, draw: InvoiceDraw): TicketMatch {
   const { digits } = ticket;
   const full = digits.length === 8;
@@ -156,12 +133,8 @@ export function matchTicket(ticket: TicketNumber, draw: InvoiceDraw): TicketMatc
     if (extra) best = { prize: 'extraSixth', matched: extra, tail: 3 };
   }
   if (full) return best ? { status: 'won', prize: best.prize, matched: best.matched } : { status: 'none' };
-  // A tail: a bigger prize stays possible when every known digit matched, and the 8-digit
-  // prizes can never be ruled in or out.
   const checkFull = (['special', 'grand'] as const).filter((p) => draw[p].endsWith(digits));
   if (best) {
-    // An 增開六獎 tail can only grow into 特別獎/特獎; a 頭獎 tail that used every known digit
-    // can grow up to 頭獎.
     const atLeast = (best.prize !== 'extraSixth' && best.tail === digits.length) || checkFull.length > 0;
     return { status: 'won', prize: best.prize, matched: best.matched, atLeast, ...(checkFull.length ? { checkFull } : {}) };
   }

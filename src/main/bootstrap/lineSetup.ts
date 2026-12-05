@@ -50,7 +50,6 @@ export function createLineRuntime(deps: {
         pending,
         grants,
       })),
-      // The same write as the settings page; the page refetches on the runtime broadcast.
       setGrants: (chatId, grants) => {
         const result = setBotGroupPermissions({ platform: 'line', chatId, grants });
         if (!result.ok) {
@@ -63,14 +62,12 @@ export function createLineRuntime(deps: {
       isConnectorOn: isBuiltinConnectorOn,
       getManagerIds: lineManagerIds,
     },
-    // The flows' LINE message source drops what this bot posts (`lineSelf/messageSource.ts`).
     onBotUserId: setLineBotUserId,
     onRuntime: (snapshot) => {
       setLineRuntimeSnapshot(snapshot);
       sendToRenderer(IPC.LINE_RUNTIME, snapshot);
     },
   });
-  // The settings page's "Allow" on a LINE pairing request pairs through this runtime.
   registerLinePairer(runtime);
   return runtime;
 }

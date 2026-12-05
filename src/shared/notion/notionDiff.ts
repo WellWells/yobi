@@ -1,13 +1,6 @@
 import { fnv1a } from '../fnv1a';
 import { isLockedNotionText, joinNotionBlocks, notionBlockSeparator } from './notionBlocks';
 
-/*
- * Block-level changes between versions of a Notion page, the three-way merge that brings someone
- * else's edits in beside the user's, and the search-and-replace pair `update_content` takes for one
- * change. Blocks are the strings `splitNotionBlocks` returns.
- */
-
-/** `base[start, end)` becomes `next`. */
 export interface BlockHunk {
   id: string;
   start: number;
@@ -15,7 +8,6 @@ export interface BlockHunk {
   next: string[];
 }
 
-/** Above this many LCS cells the changed middle is treated as one change rather than diffed. */
 const MAX_CELLS = 2_000_000;
 
 function hunkId(base: readonly string[], start: number, end: number, next: readonly string[]): string {
@@ -26,7 +18,6 @@ function makeHunk(base: readonly string[], start: number, end: number, next: str
   return { id: hunkId(base, start, end, next), start, end, next };
 }
 
-/** The changes that turn `base` into `next`, in order, never overlapping. */
 export function diffBlocks(base: readonly string[], next: readonly string[]): BlockHunk[] {
   let head = 0;
   while (head < base.length && head < next.length && base[head] === next[head]) head += 1;
@@ -43,7 +34,6 @@ export function diffBlocks(base: readonly string[], next: readonly string[]): Bl
     return [makeHunk(base, head, head + a.length, [...b])];
   }
 
-  // lcs[i][j]: length of the longest common subsequence of a[i..] and b[j..].
   const width = b.length + 1;
   const lcs = new Uint32Array((a.length + 1) * width);
   for (let i = a.length - 1; i >= 0; i -= 1) {
@@ -80,7 +70,6 @@ export function diffBlocks(base: readonly string[], next: readonly string[]): Bl
   return hunks;
 }
 
-/** Applies non-overlapping hunks (in order) to `base`. */
 export function applyHunks(base: readonly string[], hunks: readonly BlockHunk[]): string[] {
   const out: string[] = [];
   let at = 0;
@@ -107,7 +96,6 @@ function occurrences(haystack: string, needle: string): number {
   return count;
 }
 
-/** Where each block starts and ends in `joinNotionBlocks(blocks)`. */
 function blockSpans(blocks: readonly string[]): Array<{ start: number; end: number }> {
   const spans: Array<{ start: number; end: number }> = [];
   let at = 0;
@@ -119,23 +107,12 @@ function blockSpans(blocks: readonly string[]): Array<{ start: number; end: numb
   return spans;
 }
 
-/**
- * The `update_content` pair for one change. The old text is whole lines (a newline on each side
- * where there is a neighbour), widened with unchanged neighbours until it occurs once on the page as
- * `base` has it; `extra` widens it further, for a page someone else has since given a duplicate.
- * Both strings are cut from the page text before and after the change, so the blank lines between
- * blocks are exactly the ones Notion writes there. A pure insertion anchors on the block before it
- * (the one after, at the top of the page). Null for a page with no blocks at all, which takes
- * `insert_content` instead.
- */
 export function buildUpdate(base: readonly string[], hunk: BlockHunk, extra = 0): NotionUpdate | null {
   if (base.length === 0) return null;
   const page = joinNotionBlocks(base);
   const nextPage = joinNotionBlocks(applyHunks(base, [hunk]));
   const spans = blockSpans(base);
   const old = base.slice(hunk.start, hunk.end);
-  // A table or child page is never part of what is sent, not even as an anchor: Notion would
-  // rebuild it from the Markdown. Neighbours on that side are not used.
   const usable = (index: number): boolean => index >= 0 && index < base.length && !isLockedNotionText(base[index] ?? '');
   let left = 0;
   let right = 0;
@@ -145,8 +122,6 @@ export function buildUpdate(base: readonly string[], hunk: BlockHunk, extra = 0)
     else if (hunk.start > 0) left = 1;
     else right = 1;
   }
-  // Null when the text kept on both sides would overlap in the new page (a block removed between
-  // two items that then join into one list): the old text needs a neighbour.
   const build = (): NotionUpdate | null => {
     const from = hunk.start - left;
     const to = hunk.end + right;
@@ -169,9 +144,8 @@ export function buildUpdate(base: readonly string[], hunk: BlockHunk, extra = 0)
     const update = build();
     return update !== null && occurrences(page, update.old_str) === 1;
   };
-  while (!unique() && grow()) { /* widen until unique */ }
-  for (let n = 0; n < extra && grow(); n += 1) { /* widen past unique on request */ }
-  // Only locked neighbours left to widen with: the whole page, which callers refuse to send.
+  while (!unique() && grow()) { }
+  for (let n = 0; n < extra && grow(); n += 1) { }
   if (build() === null) {
     left = hunk.start;
     right = base.length - hunk.end;
@@ -183,18 +157,14 @@ export interface MergeConflict {
   base: string[];
   local: string[];
   remote: string[];
-  /** Where `remote` starts in Notion's text (the new base): conflicts are told apart by place, not by text. */
   at: number;
-  /** Where `local` starts in the local text. */
   localAt: number;
 }
 
 export interface MergeResult {
   merged: string[];
   conflicts: MergeConflict[];
-  /** Places where only the remote side changed and its change was taken. */
   remoteChanged: number;
-  /** Those places as `base` ranges with Notion's text there, so a caller can tell Notion's rewrite of its own push apart. */
   remoteSpans: Array<{ start: number; end: number; next: string[] }>;
 }
 
@@ -215,11 +185,6 @@ function sameBlocks(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((block, index) => block === b[index]);
 }
 
-/**
- * Three-way merge at block level. What only one side changed is taken from that side; the same
- * change on both sides is taken once; different changes to the same blocks are a conflict, and
- * the merged text keeps the local version there until the user decides.
- */
 export function mergeBlocks(base: readonly string[], local: readonly string[], remote: readonly string[]): MergeResult {
   const hunks: SidedHunk[] = [
     ...diffBlocks(base, local).map((hunk) => ({ ...hunk, side: 'local' as const })),
@@ -237,7 +202,6 @@ export function mergeBlocks(base: readonly string[], local: readonly string[], r
   const conflicts: MergeConflict[] = [];
   const remoteSpans: Array<{ start: number; end: number; next: string[] }> = [];
   let at = 0;
-  // How far the remote text has moved from the base by the start of the current cluster.
   let remoteShift = 0;
   for (const cluster of clusters) {
     const start = Math.min(...cluster.map((hunk) => hunk.start));
@@ -269,10 +233,6 @@ export function mergeBlocks(base: readonly string[], local: readonly string[], r
   return { merged, conflicts, remoteChanged: remoteSpans.length, remoteSpans };
 }
 
-/**
- * When there is no common ancestor (the sync state was lost, or the file is a copy), nothing can
- * be said about who changed what: every place the two texts differ is a conflict for the user.
- */
 export function conflictsWithoutBase(local: readonly string[], remote: readonly string[]): MergeConflict[] {
   let shift = 0;
   return diffBlocks(local, remote).map((hunk) => {
@@ -288,13 +248,11 @@ export function conflictsWithoutBase(local: readonly string[], remote: readonly 
   });
 }
 
-/** Whether two block ranges touch: overlap, or an empty one inside (or at the edge of) the other. */
 export function rangesTouch(a: { start: number; end: number }, b: { start: number; end: number }): boolean {
   if (a.start === a.end || b.start === b.end) return a.start <= b.end && b.start <= a.end;
   return a.start < b.end && b.start < a.end;
 }
 
-/** Where `needle` sits in `blocks` as a contiguous run, the occurrence nearest `near`; -1 if none. */
 export function nearestRun(blocks: readonly string[], needle: readonly string[], near: number): number {
   if (needle.length === 0) return -1;
   let best = -1;
@@ -305,21 +263,15 @@ export function nearestRun(blocks: readonly string[], needle: readonly string[],
   return best;
 }
 
-/** Whether `blocks` holds `run` starting exactly at `at` (an empty run fits anywhere in range). */
 export function runAt(blocks: readonly string[], run: readonly string[], at: number): boolean {
   if (at < 0 || at + run.length > blocks.length) return false;
   return run.every((block, k) => blocks[at + k] === block);
 }
 
-/**
- * Where index `at` of `before` lands in `after`, given the changes between them; null when a
- * change touches it (the place itself was edited).
- */
 export function mapIndex(at: number, length: number, hunks: readonly BlockHunk[]): number | null {
   let shift = 0;
   for (const hunk of hunks) {
     const insertion = hunk.start === hunk.end;
-    // Blocks inserted right at either edge of a non-empty place leave the place itself alone.
     const atEdge = insertion && length > 0 && (hunk.start === at || hunk.start === at + length);
     if (!atEdge && rangesTouch({ start: at, end: at + length }, hunk)) return null;
     if (hunk.end <= at) shift += hunk.next.length - (hunk.end - hunk.start);

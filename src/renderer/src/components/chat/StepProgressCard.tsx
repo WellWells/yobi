@@ -7,11 +7,6 @@ const PHASE_ICON = { working: Hourglass, preview: Hourglass, reading: Globe, ana
 
 const NUMERIC = { fontVariantNumeric: 'tabular-nums' } as const;
 
-/**
- * A flow step's progress while the chat waits for its answer: a live bar with the counts under
- * it. Without a percent (getting ready, merging, an unknown size) the bar runs striped instead of
- * pretending to know how far it is.
- */
 export function StepProgressCard({ progress, t }: { progress: StepProgress; t: (key: string) => string }) {
   const { title, detail } = stepProgressText(progress, t);
   const Icon = PHASE_ICON[progress.phase];

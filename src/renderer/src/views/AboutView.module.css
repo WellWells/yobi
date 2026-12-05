@@ -1,5 +1,3 @@
-/* Static on purpose: no glow, frame or entrance animation. `spin` is the update check's only
-   progress signal, so it keeps running even with reduced motion. */
 @keyframes spin {
   from { transform: rotate(0deg); }
   to   { transform: rotate(360deg); }
@@ -26,11 +24,8 @@
 }
 
 .heroTitle {
-  /* Dedicated hero size — the shared scale tops out at 17px (tuned for dense
-     inline UI), which is too small for the app-name title under the 88px icon. */
   font-size: 1.875rem;
   font-weight: 800;
-  /* Near-neutral tracking: tighter tracking cramps a short wordmark. */
   letter-spacing: -0.01em;
   line-height: 1.2;
   color: var(--mantine-color-text);

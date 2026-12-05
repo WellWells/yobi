@@ -1,5 +1,3 @@
-/* Hover lightens on every theme: Mantine's subtle variants darken, which reads as
-   "disabled" on Yobi's dark themes. */
 .legendAction:hover {
   background: var(--mantine-color-bg-tertiary);
 }

@@ -10,23 +10,10 @@ import { revisionTooLong } from './flowBuildTooLong';
 import { lintGeneratedFlow, recipientBuildIssues } from './flowLint';
 import { SENSITIVE_STEP_TYPES, diffFlows, isEmptyDiff, mergeRevision, sameStep } from './flowRevision';
 import type { FlowDiff } from './flowRevision';
-import { probeReadiness, snapshotIntegrations } from './flowReadiness';
+import { lineIntegrations, probeReadiness, snapshotIntegrations } from './flowReadiness';
 import type { IntegrationSnapshot } from './flowReadiness';
 import type { FlowExecutorDeps } from './types';
 import { sendLog } from '../helpers';
-
-/**
- * Changing a flow the user already has: `/agent`'s `edit_flow`.
- *
- * The same two model calls a build makes — an assessment, to learn which skills the changed flow
- * needs, then the compiler, shown the saved flow and asked for the whole of it back with the
- * change made. Everything around them is local: which flow is meant, which step is which, what
- * changed, and who a bot step sends to.
- *
- * Step ids are the part that must survive. A feed's seen-cache and checkpoints are keyed by the
- * step id and pruned when the id disappears, so a revision that renumbered every step would make
- * the next run treat every old article as new.
- */
 
 export { diffFlows, isEmptyDiff, mergeRevision } from './flowRevision';
 export type { FlowDiff, StepRef } from './flowRevision';
@@ -46,7 +33,6 @@ export type EditTarget =
 
 const MAX_CANDIDATES = 8;
 
-/** Most recently touched first: the flows this conversation made, then everything by last save. */
 function candidatesFrom(flows: readonly FlowDefinition[], recent: readonly FlowRef[], pool?: readonly FlowDefinition[]): FlowDefinition[] {
   const recentIds = [...recent].reverse().map((ref) => ref.id);
   const rank = (flow: FlowDefinition): number => {
@@ -58,7 +44,6 @@ function candidatesFrom(flows: readonly FlowDefinition[], recent: readonly FlowR
     .slice(0, MAX_CANDIDATES);
 }
 
-/** Among several matches, the one this conversation touched last; otherwise no guess. */
 function preferRecent(matches: readonly FlowDefinition[], recent: readonly FlowRef[]): FlowDefinition | null {
   for (const ref of [...recent].reverse()) {
     const hit = matches.find((flow) => flow.id === ref.id);
@@ -67,11 +52,6 @@ function preferRecent(matches: readonly FlowDefinition[], recent: readonly FlowR
   return null;
 }
 
-/**
- * Which flow "change it" is about. Blank means the one this conversation made or changed last;
- * a name is matched exactly first and then as a fragment, and a fragment that fits several flows
- * is a question for the user, never a pick.
- */
 export function resolveEditTarget(
   query: string,
   flows: readonly FlowDefinition[],
@@ -102,11 +82,6 @@ export function resolveEditTarget(
 
 const SAVED_FLOW_RE = /Saved the flow "(.+?)"/;
 
-/**
- * The flows earlier runs of this conversation made or changed, oldest first. Runs written before
- * `flows` was recorded only have the build's observation, which names the flow — enough to find
- * it again when exactly that name is still in the list.
- */
 export function conversationFlowRefs(
   runs: ReadonlyArray<{ flows?: readonly FlowRef[]; turns?: ReadonlyArray<{ tool: string; status: string; observation: string }> }>,
   listFlows: () => readonly FlowDefinition[],
@@ -122,11 +97,9 @@ export function conversationFlowRefs(
       if (turn.tool !== 'build_flow' || turn.status !== 'ok') continue;
       const name = SAVED_FLOW_RE.exec(turn.observation)?.[1];
       if (name) legacyNames.push({ at: recorded.length, name });
-      // A placeholder keeps the order; it is filled in below once the flow list has been read.
       if (name) recorded.push({ id: '', name });
     }
   }
-  // Nothing to look up: most conversations never built a flow, and they never pay for the list.
   if (recorded.length === 0) return [];
   const flows = listFlows();
   for (const { at, name } of legacyNames) {
@@ -143,7 +116,6 @@ function workingSkills(types: readonly string[]): SkillType[] {
   return [...new Set(types.filter((type): type is SkillType => KNOWN.has(type) && !CONTROL.has(type)))];
 }
 
-/** The request the assessor reads: the flow as it stands, then the user's change in their words. */
 export function describeFlowForEdit(flow: FlowDefinition, change: string): string {
   const steps = flow.steps.map((step, index) => `${index + 1}. ${step.label} [${step.type}]`).join('\n');
   return [
@@ -162,12 +134,7 @@ export interface FlowEditRequest {
   deps: FlowExecutorDeps;
   save: (flow: FlowDefinition) => Promise<FlowDefinition>;
   providerUrl?: string;
-  /** The user's own words, read for "send it to me"; defaults to `change`. See `FlowBuildRequest.words`. */
   words?: string;
-  /**
-   * Returns false when the user declines. `recipients`: who the bot steps this change wrote send to.
-   * `paused`: the flow was on and will be saved off, because the change adds a step that acts on the computer.
-   */
   confirm?: (flow: FlowDefinition, diff: FlowDiff, recipients: AgentFlowRecipient[], paused: boolean) => Promise<boolean>;
   onPhase?: (phase: 'understand' | 'build' | 'verify') => void;
   recipients?: RecipientDirectory;
@@ -190,9 +157,6 @@ export async function runFlowEdit(request: FlowEditRequest): Promise<FlowEditOut
   if (existing.length > MAX_SELECTED_SKILLS) {
     return { status: 'failed', error: `This flow uses ${existing.length} kinds of step, more than can be revised in one go — the user has to change it in the flow editor.` };
   }
-  // The revision prompt carries the whole saved flow, which the assessment does not: measured with
-  // only the skills the flow already uses, it is the smallest the revision can be, so a flow too big
-  // to revise is told before the assessment is paid for.
   const overChars = flowPromptOverflow(buildFlowEditPrompt(original, change, existing), request.providerUrl);
   if (overChars !== null) return { status: 'failed', error: revisionTooLong(overChars, change) };
   const words = request.words ?? change;
@@ -212,7 +176,6 @@ export async function runFlowEdit(request: FlowEditRequest): Promise<FlowEditOut
   }
   if (assessment.questions.length > 0) return { status: 'questions', questions: assessment.questions };
 
-  // What the flow has now comes first, so a change that adds a skill can never push one it keeps out of the selection.
   const skills = [...new Set([...existing, ...workingSkills(assessment.skills)])];
   request.onPhase?.('build');
   const revised = await reviseFlowDefinition(original, change, skills, deps, {
@@ -225,9 +188,9 @@ export async function runFlowEdit(request: FlowEditRequest): Promise<FlowEditOut
   const diff = diffFlows(original, next);
   if (isEmptyDiff(diff)) return { status: 'unchanged' };
 
-  const { blocked } = probeReadiness(workingSkills(next.steps.map((step) => step.type)), request.snapshot ?? snapshotIntegrations());
-  const issues = lintGeneratedFlow(next, blocked);
-  // Only the bot steps this change wrote. One the user left blank on purpose is theirs.
+  const snapshot = request.snapshot ?? { ...snapshotIntegrations(), ...(await lineIntegrations()) };
+  const { blocked } = probeReadiness(workingSkills(next.steps.map((step) => step.type)), snapshot);
+  const issues = lintGeneratedFlow(next, blocked, snapshot);
   const touched = new Set(next.steps
     .map((step, index) => ({ step, index }))
     .filter(({ step }) => step.type === 'bot' && !original.steps.some((before) => before.id === step.id && sameStep(before, step)))
@@ -241,7 +204,6 @@ export async function runFlowEdit(request: FlowEditRequest): Promise<FlowEditOut
     sendsTo = flowRecipients(next, directory, touched);
   }
 
-  // A new flow is saved off so the user reads its computer-acting steps first; so is a change that adds one.
   const paused = next.enabled && [...diff.added, ...diff.changed].some((ref) => SENSITIVE_STEP_TYPES.has(ref.type));
   if (paused) next = { ...next, enabled: false };
 

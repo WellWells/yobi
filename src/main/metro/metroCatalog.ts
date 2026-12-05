@@ -1,8 +1,3 @@
-/**
- * Every network's stations, sources and status pages in one place, plus the everyday names riders
- * use that are not station names. The landmark list is short on purpose: the model knows that 士林
- * 夜市 is at 劍潭 and passes the station; these are the names it might pass as they are.
- */
 import { KLRT_STATIONS, KRTC_KLRT_TRANSFERS, KRTC_STATIONS } from './krtcStations';
 import { klrtSource, krtcSource, krtcStatus } from './krtcSource';
 import type { MetroCatalog } from './metroService';
@@ -28,10 +23,7 @@ export const METRO_ALIASES: readonly MetroAlias[] = [
   { words: ['桃園高鐵', '高鐵桃園站'], stations: [{ network: 'tymc', zh: '高鐵桃園' }] },
   { words: ['北車'], stations: [{ network: 'trtc', zh: '台北車站' }, { network: 'tymc', zh: '台北車站' }] },
   { words: ['101', '台北101', '世貿中心'], stations: [{ network: 'trtc', zh: '台北101/世貿' }] },
-  // The official 淡海 map prints 淡金北新 with (北投子) under it.
   { words: ['北投子'], stations: [{ network: 'danhai', zh: '淡金北新' }] },
-  // Landmarks whose nearest station is not the one their name contains (士林夜市 is not by 士林):
-  // Taipei Metro: 劍潭站「士林夜市，步行約6分鐘」; 三鶯線 LB09's exit 1 is signed 鶯歌陶瓷老街.
   { words: ['士林夜市'], stations: [{ network: 'trtc', zh: '劍潭' }] },
   { words: ['鶯歌老街', '陶瓷老街'], stations: [{ network: 'sanying', zh: '陶瓷老街' }] },
   { words: ['小巨蛋'], stations: [{ network: 'trtc', zh: '台北小巨蛋' }] },

@@ -37,7 +37,7 @@ export const BrowserOpenConfig: React.FC<SkillConfigProps> = ({ step, onChange, 
         }
       />
 
-      {/* The steps that work on this tab, each a jump to its card: a tab is named only by text. */}
+      {}
       <Group gap={6} wrap="wrap" data-tab-users="">
         <Text fz="xs" c="var(--text-muted)">{t('flow.skill.browser_open.usedBy')}</Text>
         {users.length === 0

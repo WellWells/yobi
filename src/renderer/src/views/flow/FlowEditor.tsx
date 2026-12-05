@@ -14,8 +14,8 @@ import { useFlowAssistStore } from '../../store/useFlowAssistStore';
 import { useWidthBelow } from '../../hooks/useWidthBelow';
 import { useElementWidth } from '../../hooks/useElementWidth';
 import { useSystemTextScale } from '../../styles/systemTextScale';
-import { locateStep } from './outline/locateStep';
-import { FLOW_SECTION_IDS, noteEditorFocus } from './outline/FlowOutline';
+import { FLOW_SECTION_IDS, locateStep } from './outline/locateStep';
+import { noteEditorFocus } from './outline/FlowOutline';
 import { OUTLINE_BESIDE_MIN_WIDTH, OutlinePane } from './outline/OutlinePane';
 import { outlineWidthLimits } from './outline/outlineWidth';
 import { EDITOR_WIDE_MIN_WIDTH, editorColumnWidth } from './editorColumn';
@@ -42,12 +42,9 @@ import type { FlowDefinition, FlowVariable, SkillType } from '../../../../shared
 import { useShortcutAction } from '../../shortcuts/useShortcutAction';
 import { fillTemplate } from '../../../../shared/fillTemplate';
 
-/** Below this the top band's buttons drop their words (`FlowBandButton`). */
 const BAND_WORDS_MIN_WIDTH = 400;
-/** The same while the band also says which step failed or runs (about 100px more in English). */
 const BAND_WORDS_WITH_SPOT_MIN_WIDTH = 500;
 
-/** "Failed at step 3" / "Running step 3" / "Ended early at step 3" in the band; a click scrolls to that step's card. */
 const RunSpotButton: React.FC<{ spot: RunSpot; compact: boolean; t: (k: string) => string }> = ({ spot, compact, t }) => {
   const failed = spot.kind === 'failed';
   const label = fillTemplate(t(RUN_SPOT_LABEL_KEY[spot.kind]), { step: String(spot.position) });
@@ -100,7 +97,6 @@ export const FlowEditor: React.FC<FlowEditorProps> = ({
   );
   const hasExecutionLogs = useFlowStore((s) => s.executionLogs.length > 0);
   const isThisRunning = runningFlowIds.includes(flow.id);
-  // Shallow-compared, so a new log line redraws the editor only when the step it points at changes.
   const spot = useFlowStore(useShallow((s) => runSpot(
     flow.steps,
     stepLogsById(s.executionLogs.filter((log) => log.flowId === flow.id)),
@@ -113,7 +109,8 @@ export const FlowEditor: React.FC<FlowEditorProps> = ({
   const rootRef = useMergedRef(outlineRef, columnRef, sizeRef);
   const column = editorColumnWidth(!columnNarrow);
   const preferredOutlineWidth = useFlowOutlineStore((s) => s.width);
-  const widthLimits = outlineWidthLimits(editorWidth, outlineNarrow);
+  const textScale = useSystemTextScale();
+  const widthLimits = outlineWidthLimits(editorWidth, outlineNarrow, textScale);
   const outlineWidth = Math.min(widthLimits.max, Math.max(widthLimits.min, preferredOutlineWidth));
   const { outlineOpen, setOutlineOpen, drawerOpen, setDrawerOpen } = useFlowOutlineStore(useShallow((s) => ({
     outlineOpen: s.open, setOutlineOpen: s.setOpen, drawerOpen: s.drawerOpen, setDrawerOpen: s.setDrawerOpen,
@@ -133,8 +130,6 @@ export const FlowEditor: React.FC<FlowEditorProps> = ({
   const savedFlow = savedFlows[flow.id];
   const isDirty = useMemo(() => flowDiffersFromSaved(flow, savedFlow), [flow, savedFlow]);
 
-  // Back to the top when a different flow is opened: the editor stays mounted across the switch.
-  // useLayoutEffect, or the old offset flashes for a frame.
   useLayoutEffect(() => {
     viewportRef.current?.scrollTo({ top: 0 });
   }, [flow.id]);
@@ -151,7 +146,6 @@ export const FlowEditor: React.FC<FlowEditorProps> = ({
     return () => observer.disconnect();
   }, []);
 
-  // The editor's own Save (button or shortcut) is the owner's review of the flow they have open.
   const handleSave = useCallback(async () => { await saveFlow(flow, undefined, true); }, [flow, saveFlow]);
   const handleRestore = useCallback(() => { restoreFlow(flow.id); }, [flow.id, restoreFlow]);
   const handleRun = useCallback(async () => {
@@ -159,11 +153,8 @@ export const FlowEditor: React.FC<FlowEditorProps> = ({
     await executeFlow(flow.id);
   }, [flow, saveFlow, executeFlow]);
   const handleStop = useCallback(() => { void abortFlow(flow.id); }, [abortFlow, flow.id]);
-  // Words need about 400px (the badge, three labelled buttons and ⋮); at the window's narrowest the
-  // band, beside the caption controls, has half that.
   const [bandRef, bandWidth] = useElementWidth();
   const narrowWindow = useNarrowWindow();
-  const textScale = useSystemTextScale();
   const splitBand = narrowWindow && editorWidth > 0 && editorWidth < 600 * textScale;
   const compact = splitBand || (bandWidth > 0 && bandWidth < (spot ? BAND_WORDS_WITH_SPOT_MIN_WIDTH : BAND_WORDS_MIN_WIDTH) * textScale);
 
@@ -174,20 +165,16 @@ export const FlowEditor: React.FC<FlowEditorProps> = ({
   const handleAddStep = useCallback((type: SkillType) => {
     const id = addStep(flow.id, type);
     runSkillAddHook(type);
-    // It may land inside a folded block: open that and bring the new card into view.
     if (id) locateStep(id);
   }, [addStep, flow.id]);
   const handleVariablesChange = useCallback((variables: FlowVariable[]) => {
     updateFlow({ ...flow, variables });
   }, [flow, updateFlow]);
 
-  // The band's column (560px, 720px in a wide editor) sits over the editor's column, which the
-  // outline beside it moves left.
   const aside = outlineBeside ? `${outlineWidth}px` : '0px';
   const columnPx = rem(column);
   const assistShown = outlineShown && assistTab === 'assist';
   const outlineLabel = t(outlineShown && !assistShown ? 'flow.outline.hide' : 'flow.outline.show');
-  // The assistant is the right pane's other tab: this opens the pane on it, or closes it.
   const toggleAssist = (): void => {
     if (assistShown) {
       toggleOutline();
@@ -200,7 +187,7 @@ export const FlowEditor: React.FC<FlowEditorProps> = ({
 
   return (
     <Flex ref={rootRef} direction="column" h="100%" style={{ overflow: 'hidden' }}>
-      {/* The editor's top band is the window's title bar over it. */}
+      {}
       <Box
         {...CAPTION_ROW}
         bg="var(--mantine-color-default)"
@@ -214,18 +201,14 @@ export const FlowEditor: React.FC<FlowEditorProps> = ({
           flexDirection: splitBand ? 'column' : 'row',
         }}
       >
-        {/* A narrow window has the flow list in a drawer; the way to it starts the row, at the
-            window's edge (after macOS's traffic lights), outside the band's own column. */}
+        {}
         {narrowWindow && (
           <Box py={PANEL_TOOLBAR_PY} pl={captionPad('left', 'left', 8)} style={{ flexShrink: 0 }}>
             <SidebarDrawerButton />
           </Box>
         )}
         <Box flex={1} miw={0}>
-        {/* Over the column below while there is room. Once the caption controls floating at
-            the row's end would reach it, it stops short of them and moves left, keeping its width:
-            its controls sit at its end, so its left part is empty and gives way first. Only with
-            no left margin left does it narrow. */}
+        {}
         <Box
           maw={column}
           px="20px"
@@ -275,7 +258,6 @@ export const FlowEditor: React.FC<FlowEditorProps> = ({
                 aria-label={outlineLabel}
                 aria-pressed={outlineShown && !assistShown}
                 onClick={() => {
-                  // Open on the assistant's tab: this button shows the steps rather than closing the pane.
                   if (assistShown) setAssistTab('steps');
                   else toggleOutline();
                 }}
@@ -322,7 +304,7 @@ export const FlowEditor: React.FC<FlowEditorProps> = ({
 
               <SectionCard id={FLOW_SECTION_IDS.name}>
                 <Stack gap="xs">
-                  {/* One box per flow: a name asked for this flow goes with it when another opens. */}
+                  {}
                   <RenameInput
                     key={flow.id}
                     label={t('flow.flowName')}

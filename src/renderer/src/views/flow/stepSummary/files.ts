@@ -3,12 +3,10 @@ import { describeRef, sourceOf } from './refs';
 import { named } from './web';
 import type { StepSummaryContext, Summarizer } from './types';
 
-/** A path cut in the middle: the drive and the file name (or last folder) are what tell two apart. */
 function path(raw: string, max = 40): string {
   return wholeRef(raw) ? raw : middle(raw, max);
 }
 
-/** A whole-field reference with what it is: "{{file}}（#5 分享的檔案）". */
 function pathOrRef(ctx: StepSummaryContext, raw: string): string {
   const ref = wholeRef(raw);
   if (!ref) return path(raw);
@@ -38,7 +36,6 @@ const fileList: Summarizer = (step, ctx) => {
   return named(step, ctx, t(ctx, 'flow.summary.file.list', { path: pathOrRef(ctx, directory) }), outputPart(ctx, step));
 };
 
-/** What a delete reaches: this run's own file, one fixed file, or every item of a loop. */
 function deleteScope(ctx: StepSummaryContext, raw: string): string {
   const ref = wholeRef(raw);
   if (!ref) return t(ctx, 'flow.summary.delete.fixed');
@@ -53,7 +50,6 @@ const fileDelete: Summarizer = (step, ctx) => {
   return named(step, ctx, t(ctx, 'flow.summary.file.delete', { path: pathOrRef(ctx, file) }), deleteScope(ctx, file));
 };
 
-/** A download by its host and file name, the parts that tell two downloads apart. */
 function downloadTarget(raw: string): string {
   if (raw.includes('{{')) return raw;
   const host = hostOf(raw);
@@ -71,7 +67,6 @@ const fileDownload: Summarizer = (step, ctx) => {
   const summary = named(step, ctx, t(ctx, 'flow.summary.file.download', { url: downloadTarget(url) }), parts(
     dest, cap && cap !== '100' ? t(ctx, 'flow.summary.file.cap', { count: num(ctx, Number(cap)) }) : undefined,
   ));
-  // The runner fetches https only.
   return !url.includes('{{') && !/^https:\/\//i.test(url)
     ? flagged(summary, 'error', t(ctx, isHttpUrl(url) ? 'flow.summary.file.httpsOnly' : 'flow.summary.issue.badUrl'))
     : summary;

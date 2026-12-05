@@ -19,8 +19,6 @@ export const ResearchConfig: React.FC<SkillConfigProps> = ({ step, onChange, t }
   const depth: Depth = DEPTH_OPTIONS.includes(rawDepth as Depth) ? rawDepth as Depth : 'standard';
   const sources = step.config.sources ?? '';
   const depthLabelId = useId();
-  // The runner reads given pages whatever the depth, and a deep run picks its own page count; both
-  // fields keep their values for when that changes back.
   const givenUrls = urls.trim() !== '';
   const deep = depth === 'deep';
   const badLine = givenUrls ? firstUnreadableUrlLine(urls) : null;
@@ -33,7 +31,6 @@ export const ResearchConfig: React.FC<SkillConfigProps> = ({ step, onChange, t }
         placeholder={t('flow.skill.research.query.placeholder')}
         value={query}
         onChange={(e) => onChange({ ...step.config, query: e.currentTarget.value })}
-        // Given pages without a question do nothing at run time.
         error={givenUrls && !query.trim() ? t('flow.skill.research.query.requiredWithUrls') : undefined}
         withAsterisk
         autosize

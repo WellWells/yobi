@@ -1,7 +1,3 @@
-/**
- * A response's body, read only up to `cap` bytes: null (and the rest cancelled) when its declared
- * length or the bytes actually streamed pass the cap, so a server cannot make Yobi hold more.
- */
 export async function readCappedBody(res: Response, cap: number): Promise<Buffer | null> {
   const declared = Number(res.headers.get('content-length'));
   if (Number.isFinite(declared) && declared > cap) {

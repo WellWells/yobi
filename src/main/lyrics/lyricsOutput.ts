@@ -38,7 +38,6 @@ export interface LyricsAnswer {
 const VIDEO_LABEL = /\s*[([]\s*(?:official\s+)?(?:music\s+video|video|audio|lyric(?:s|\s+video)?|mv|hd|4k)\s*[)\]]\s*$/i;
 const VERSION = /\b(?:live|cover|remix|medley|karaoke|acoustic)\b|現場|现场|翻唱|串燒|串烧/i;
 
-/** Official uploads often put both scripts in each credit, e.g. the artist and title on a Jay Chou MV. */
 function creditNames(raw: string): string[] {
   const name = raw.trim();
   const parallel = /^([\p{Script=Han}]+)\s+([a-z][a-z .'-]+)$/iu.exec(name)
@@ -65,7 +64,6 @@ export function songFromVideo(title: string, channel: string): LyricsQuery {
   };
 }
 
-/** An unavailable source can fall through. Stopping the call never starts the next source. */
 async function attempt<T>(read: () => Promise<T>, signal: AbortSignal): Promise<T | undefined> {
   signal.throwIfAborted();
   try {
@@ -99,13 +97,10 @@ export async function resolveLyrics(input: LyricsRequest, sources: LyricsSources
   }
   if (input.captionsOnly) return { query, document: await captionDocument() };
 
-  // A cover, concert or medley can have different words from the album recording.
   if (query.title) {
     answer.found = await attempt(() => sources.catalog.find(query, signal), signal);
     if (!query.artist && !id) return { ...answer, unavailable: !answer.found };
     const song = answer.found?.matches[0];
-    // The catalogue folds edition suffixes for discovery. To deliver a specific performance,
-    // the selected raw record must still have that edition and the requested artist.
     const exactEdition = song && song.record.title.normalize('NFKC').toLowerCase() === query.title.normalize('NFKC').toLowerCase()
       && song.record.artist.normalize('NFKC').toLowerCase() === query.artist?.normalize('NFKC').toLowerCase()
       && VERSION.test(song.record.title);
@@ -118,7 +113,6 @@ export async function resolveLyrics(input: LyricsRequest, sources: LyricsSources
       } };
     }
   }
-  // In unquoted requests the Chinese possessive particle may be part of the song title instead of separating artist and song.
   const unsplitTitle = input.unsplitTitle;
   if (unsplitTitle && identify && !answer.found?.matches.length) {
     const whole = await attempt(() => identify({ title: unsplitTitle }, signal), signal);
@@ -137,14 +131,12 @@ export async function resolveLyrics(input: LyricsRequest, sources: LyricsSources
   return answer;
 }
 
-/** Only metadata is needed to ask which recording the listener meant. */
 export function lyricsLookupMessage(answer: LyricsAnswer): string {
   const artists = !answer.query.artist ? answer.found?.matches.map((song) => song.artist) : undefined;
   if (artists?.length) return t(getLangCache(), 'lyrics.whichArtist', { title: answer.query.title, artists: [...new Set(artists)].join(' / ') });
   return t(getLangCache(), answer.instrumental ? 'lyrics.instrumental' : 'lyrics.unavailable');
 }
 
-/** Literal display text for the chat and bots. The model only receives recording metadata. */
 export function lyricsReply(doc: LyricsDocument): string {
   const title = [doc.artist, doc.title].filter(Boolean).join(' — ').replace(/[\r\n]+/g, ' ');
   const caption = doc.source === 'YouTube'

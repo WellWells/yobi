@@ -12,23 +12,17 @@ const LIST_WIDTH = 340;
 
 interface ComposerSuggestListProps {
   highlightedIndex: number;
-  /** Shown instead of the rows when there are none. */
   emptyLabel: string;
   isEmpty: boolean;
-  /** Above the composer when it is docked at the bottom, below it on an empty chat. */
   direction: MenuDirection;
-  /** Rows, each carrying `data-suggest-index` so the highlighted one can be kept in view. */
   children: React.ReactNode;
 }
 
-/** The panel beside the composer that the slash-command and `/model` lists both open in. */
 export const ComposerSuggestList: React.FC<ComposerSuggestListProps> = ({
   highlightedIndex, emptyLabel, isEmpty, direction, children,
 }) => {
   const listRef = useRef<HTMLDivElement>(null);
   const [maxHeight, setMaxHeight] = useState(SUGGEST_MAX_HEIGHT);
-  // Measured against the composer box it hangs from (the list's positioned parent), before paint,
-  // and again whenever the window is resized while the list is open.
   useLayoutEffect(() => {
     const anchor = listRef.current?.parentElement;
     if (!anchor) return undefined;
@@ -39,7 +33,6 @@ export const ComposerSuggestList: React.FC<ComposerSuggestListProps> = ({
     window.addEventListener('resize', fit);
     return () => window.removeEventListener('resize', fit);
   }, [direction]);
-  // Arrow keys move the highlight, not the scroll, so keep the highlighted row in view.
   useEffect(() => {
     listRef.current
       ?.querySelector(`[data-suggest-index="${highlightedIndex}"]`)

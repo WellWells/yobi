@@ -10,12 +10,10 @@ interface FileTriggerFieldsProps {
   value: TriggerConfig;
   patch: (p: Partial<TriggerConfig>) => void;
   t: (k: string) => string;
-  /** The app cannot find the folder right now (it waits for it to come back). */
   folderMissing?: boolean;
   cardStyle?: React.CSSProperties;
 }
 
-/** Each field: label → field → error → hint, as in the rest of the flow settings. */
 export const FileTriggerFields: React.FC<FileTriggerFieldsProps> = ({ value, patch, t, folderMissing = false, cardStyle }) => {
   const folder = value.watchFolder ?? '';
   const folderError = folder.trim() && !isUsableWatchFolder(folder)

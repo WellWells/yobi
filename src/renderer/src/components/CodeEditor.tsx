@@ -11,7 +11,6 @@ interface CodeEditorProps {
   onChange: (value: string) => void;
   placeholder?: string;
   ariaLabel?: string;
-  /** The textarea's id, so a field label above the editor can name it (`htmlFor`). */
   id?: string;
   lang?: string;
   parser?: string;
@@ -32,8 +31,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   lang = 'javascript',
   parser = 'babel',
   minHeight = 132,
-  // No cap by default: the step card is already inside a scroll container, and a nested one makes
-  // the wheel behave differently over the code.
   maxHeight,
 }) => {
   const theme = useThemeStore((s) => s.theme);
@@ -115,7 +112,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       onKeyDown={handleKeyDown}
       style={{
         background: bg,
-        // The editor's boundary identifies a text field (WCAG 1.4.11), as Mantine inputs' does.
         border: '1px solid var(--border-control)',
         borderRadius: 'var(--mantine-radius-sm)',
         overflow: 'auto',

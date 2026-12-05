@@ -3,23 +3,15 @@ import { folderKey } from '../../../../shared/conversationFolders';
 import type { FlowFolder } from '../../../../shared/flowFolders';
 import type { FlowDefinition } from '../../../../shared/types';
 
-/*
- * The rows of the flow sidebar, as the chat sidebar draws its folders: the 「資料夾」 heading, the
- * folders by name with the open ones' flows under them, the 「流程」 heading and the flows in no
- * folder. Every list of flows keeps the flows' own order. Pure.
- */
-
 export const FLOW_SECTIONS = ['folders', 'flows'] as const;
 export type FlowSectionKey = typeof FLOW_SECTIONS[number];
 
 export type FlowSidebarRow =
-  /** `flowIds`: every flow under the heading; `empty`: nothing to open or close. */
   | { kind: 'section'; key: FlowSectionKey; collapsed: boolean; empty?: true; flowIds: string[] }
   | { kind: 'folder'; folder: FlowFolder; flowIds: string[]; expanded: boolean }
   | { kind: 'flow'; flow: FlowDefinition; inFolder?: string };
 
 export interface FlowSidebarRowOptions {
-  /** `folderKey`s of the open folders. */
   open: ReadonlySet<string>;
   collapsed: ReadonlySet<FlowSectionKey>;
   compareNames?: (a: string, b: string) => number;
@@ -27,7 +19,6 @@ export interface FlowSidebarRowOptions {
 
 const defaultCompare = (a: string, b: string): number => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
 
-/** The folder a flow is in, or '' at the top level. */
 export function folderOfFlow(folders: readonly FlowFolder[], flowId: string): string {
   return folders.find((folder) => folder.flowIds.includes(flowId))?.name ?? '';
 }
@@ -62,29 +53,24 @@ export function buildFlowSidebarRows(
   return rows;
 }
 
-/** The flows drawn, in drawn order: what a Shift-click range runs over. */
 export function visibleFlowIds(rows: readonly FlowSidebarRow[]): string[] {
   return rows.flatMap((row) => (row.kind === 'flow' ? [row.flow.id] : []));
 }
 
-/** The flows that share a list with `flowId` (its folder, or the top level), in order. */
 export function flowSiblings(flows: readonly FlowDefinition[], folders: readonly FlowFolder[], flowId: string): string[] {
   const key = folderKey(folderOfFlow(folders, flowId));
   return flows.filter((flow) => folderKey(folderOfFlow(folders, flow.id)) === key).map((flow) => flow.id);
 }
 
-/** `order` with `a` and `b` trading places: moving one up or down past its neighbour. */
 export function swapInOrder(order: readonly string[], a: string, b: string): string[] {
   return order.map((id) => (id === a ? b : id === b ? a : id));
 }
 
 export interface FlowAttention {
-  /** Flows with a problem, or whose last run failed. */
   attention: FlowDefinition[];
   running: FlowDefinition[];
 }
 
-/** What a closed folder or section has to show for the flows inside it. */
 export function attentionOf(
   flowIds: readonly string[],
   flows: readonly FlowDefinition[],
@@ -100,7 +86,6 @@ export function attentionOf(
 }
 
 const FOLDER_DROP_PREFIX = 'folder:';
-/** The drop id of the 「流程」 heading: dropping there moves a flow out of its folder. */
 export const FLOWS_SECTION_DROP_ID = 'section:flows';
 
 export function flowFolderDropId(name: string): string {
@@ -111,7 +96,6 @@ export function isFlowDropTargetId(id: string): boolean {
   return id.startsWith(FOLDER_DROP_PREFIX) || id === FLOWS_SECTION_DROP_ID;
 }
 
-/** The folder a drop id names, or null for any other drop target. */
 export function folderOfDropId(id: string): string | null {
   return id.startsWith(FOLDER_DROP_PREFIX) ? id.slice(FOLDER_DROP_PREFIX.length) : null;
 }
@@ -120,11 +104,6 @@ export type DragOutcome =
   | { kind: 'reorder'; order: string[] }
   | { kind: 'move'; folder: string; before?: string };
 
-/**
- * What dropping the dragged flow on `overId` does: on a folder row, into that folder (at its end);
- * on the 「流程」 heading, out to the top level, first; on a flow in another list, into that list
- * before it; on a flow in its own list, the old reorder. Null when nothing would change.
- */
 export function dragOutcome(
   activeId: string,
   overId: string,

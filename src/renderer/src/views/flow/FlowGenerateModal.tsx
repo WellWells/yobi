@@ -15,7 +15,6 @@ import { PROVIDER_URLS } from '../../../../shared/types';
 import { Z_MODAL, Z_POPOVER } from '../../config/zLayers';
 import { fillTemplate } from '../../../../shared/fillTemplate';
 
-/** What `pickProvider` falls back to, so an unset picker shows the model that will really run. */
 const DEFAULT_GENERATE_MODEL: string = PROVIDER_URLS.gemini;
 
 interface FlowGenerateModalProps {
@@ -28,11 +27,9 @@ interface FlowGenerateModalProps {
     answers?: FlowClarification[],
     providerUrl?: string,
   ) => Promise<FlowBuildOutcome>;
-  /** Put in the box when the window opens: what the gallery's search held when nothing matched. */
   initialDescription?: string;
 }
 
-/** Local to one modal session; the main process only uses it to address its event stream. */
 function newBuildId(): string {
   return `build-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -44,15 +41,9 @@ export const FlowGenerateModal: React.FC<FlowGenerateModalProps> = ({
 }) => {
   const [description, setDescription] = useState('');
 
-  // Keyed on `open` only: the seed must not overwrite what the user has typed since.
   useEffect(() => {
     if (open && initialDescription) setDescription(initialDescription);
   }, [open]);
-  /**
-   * Which model generates the flow. Kept apart from the chat model on purpose: this one only
-   * ever has to return a large JSON object, and the provider that converses best is often not
-   * the one that does that best. Remembered in config, so it is picked once, not every time.
-   */
   const [modelUrl, setModelUrl] = useState(DEFAULT_GENERATE_MODEL);
   const [screen, setScreen] = useState<Screen>('compose');
   const [buildId, setBuildId] = useState('');
@@ -60,8 +51,6 @@ export const FlowGenerateModal: React.FC<FlowGenerateModalProps> = ({
   const clearBuild = useFlowBuildStore((state) => state.clearBuild);
   const build = useFlowBuildStore(useShallow((state) => (buildId ? state.builds[buildId] : undefined)));
   const state = build ?? EMPTY_BUILD;
-  // The description the build actually started from, so a retry after questions sends the same
-  // request rather than whatever is in the box by then.
   const submitted = useRef('');
 
   const reset = useCallback(() => {
@@ -72,15 +61,11 @@ export const FlowGenerateModal: React.FC<FlowGenerateModalProps> = ({
   }, [buildId, clearBuild]);
 
   const handleClose = useCallback(() => {
-    // A build in flight is left running: it is queued work in the main process, and the flow
-    // still arrives in the list. Only the panel goes away.
     reset();
     setDescription('');
     onClose();
   }, [reset, onClose]);
 
-  // Loaded when the window opens rather than held in a store: it is read once per build and the
-  // config is the thing that actually remembers it.
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
@@ -123,8 +108,6 @@ export const FlowGenerateModal: React.FC<FlowGenerateModalProps> = ({
 
   useEffect(() => {
     if (!open) reset();
-    // `reset` changes with buildId; re-running it on a closed modal is harmless and keeps the
-    // panel from reopening on stale state.
   }, [open, reset]);
 
   const issueRows = useMemo(() => (state.report?.issues ?? []).slice(0, 6), [state.report]);
@@ -192,7 +175,6 @@ export const FlowGenerateModal: React.FC<FlowGenerateModalProps> = ({
                       aria-label={`${index + 1}. ${question}`}
                       value={answers[index] ?? ''}
                       onChange={(e) => {
-                        // Read before the updater: React may run it after currentTarget is cleared.
                         const value = e.currentTarget.value;
                         setAnswers((prev) => {
                           const next = [...prev];

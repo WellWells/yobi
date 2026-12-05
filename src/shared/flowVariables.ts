@@ -105,16 +105,11 @@ function sanitizeVariable(raw: unknown): FlowVariable | null {
   return variable;
 }
 
-/** Which bot's chats a recipient variable offers: the one its linked variable names, else "auto". */
 export function recipientPlatform(variable: FlowVariable, all: readonly FlowVariable[]): BotPlatform | 'auto' {
   if (!variable.platformKey) return 'auto';
   return parseBotPlatform(all.find((v) => v.key === variable.platformKey)?.value) ?? 'auto';
 }
 
-/**
- * The values to write when one variable changes. Switching the bot also blanks every recipient
- * linked to it: a Telegram chat id means nothing to LINE, and the other way round.
- */
 export function variableValuePatch(all: readonly FlowVariable[], key: string, value: string): Record<string, string> {
   const patch: Record<string, string> = { [key]: value };
   const current = all.find((v) => v.key === key)?.value ?? '';

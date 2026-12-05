@@ -1,14 +1,13 @@
 import type { SkillInstance, SkillType } from '../../../../../shared/types';
 import type { StepSearchEntry, StepSearchField } from '../stepSummary';
+import { foldForSearch, searchTerms, termRanges, termsIn } from '../../../utils/searchTerms';
 
 const OPENERS: ReadonlySet<SkillType> = new Set<SkillType>(['loop', 'if']);
 const CLOSERS: ReadonlySet<SkillType> = new Set<SkillType>(['end_loop', 'end_if']);
 
-/** What a row says about its step: the outline's two lines and how sure it is of them. */
 export interface RowText {
   primary: string;
   secondary?: string;
-  /** `unset`: required settings missing; `error`/`warning`: `issue` says why. */
   state?: 'ok' | 'unset' | 'error' | 'warning';
   issue?: string;
 }
@@ -17,20 +16,12 @@ export interface OutlineRow {
   step: SkillInstance;
   index: number;
   depth: number;
-  /** The loops and conditions it is inside, outermost first. */
   ancestors: string[];
-  /** For an end marker, a break or a continue: the loop or condition it belongs to. */
   owner?: string;
-  /** For a loop or condition: how many steps are inside it, its end excluded. */
   childCount?: number;
-  /** A comment's section: the steps up to the next comment at its level. */
   sectionCount?: number;
 }
 
-/**
- * The flow as a tree, in step order: depth and ancestors by the same stack the executor checks
- * blocks with, so an unmatched or crossed end still gets a row (at the depth it was written).
- */
 export function outlineRows(steps: readonly SkillInstance[]): OutlineRow[] {
   const rows: OutlineRow[] = [];
   const stack: { id: string; type: SkillType; row: OutlineRow }[] = [];
@@ -53,7 +44,6 @@ export function outlineRows(steps: readonly SkillInstance[]): OutlineRow[] {
     rows.push(row);
     if (OPENERS.has(step.type)) stack.push({ id: step.id, type: step.type, row });
   });
-  // A comment heads the steps after it, until the next comment at its level or the end of its block.
   rows.forEach((row, i) => {
     if (row.step.type !== 'comment') return;
     let count = 0;
@@ -68,7 +58,6 @@ export function outlineRows(steps: readonly SkillInstance[]): OutlineRow[] {
   return rows;
 }
 
-/** Rows hidden because an ancestor (or the comment heading their section) is folded. */
 export function hiddenByFold(rows: readonly OutlineRow[], folded: ReadonlySet<string>): Set<string> {
   const hidden = new Set<string>();
   rows.forEach((row, i) => {
@@ -79,18 +68,11 @@ export function hiddenByFold(rows: readonly OutlineRow[], folded: ReadonlySet<st
   return hidden;
 }
 
-/** A condition whose only step is a skip or an exit: "if X, skip this item". */
 export interface GuardBlock {
-  /** The `continue` or `break` inside it. */
   action: SkillInstance;
-  /** Its `end_if`. */
   endId: string;
 }
 
-/**
- * The conditions that only skip or leave a loop, by the condition's id. Their three steps read as
- * one ("抓不到內文則略過 → 略過這一輪") until the user opens one; the steps are not merged in the flow.
- */
 export function guardBlocks(rows: readonly OutlineRow[]): Map<string, GuardBlock> {
   const guards = new Map<string, GuardBlock>();
   rows.forEach((row, i) => {
@@ -105,7 +87,6 @@ export function guardBlocks(rows: readonly OutlineRow[]): Map<string, GuardBlock
   return guards;
 }
 
-/** The steps a closed guard draws on its condition's row: its skip and its end. */
 export function hiddenByGuards(
   guards: ReadonlyMap<string, GuardBlock>,
   open: ReadonlySet<string>,
@@ -121,7 +102,6 @@ export function hiddenByGuards(
 
 export interface RowMatch {
   field: StepSearchField;
-  /** The text around the hit, the hit itself separately so it can be drawn bold; all empty for code. */
   before: string;
   hit: string;
   after: string;
@@ -129,37 +109,54 @@ export interface RowMatch {
 
 const CONTEXT_CHARS = 12;
 
-function excerpt(text: string, at: number, length: number): Omit<RowMatch, 'field'> {
-  const flat = text.replace(/\s+/g, ' ');
-  // Offsets move when whitespace collapses: find the hit again in the flattened text.
-  const needle = text.slice(at, at + length).replace(/\s+/g, ' ');
-  const pos = Math.max(0, flat.toLowerCase().indexOf(needle.toLowerCase()));
-  const start = Math.max(0, pos - CONTEXT_CHARS);
-  const end = Math.min(flat.length, pos + needle.length + CONTEXT_CHARS);
+function excerpt(text: string, at: number, end: number): Omit<RowMatch, 'field'> {
+  const flat = (part: string): string => part.replace(/\s+/g, ' ');
+  const before = flat(text.slice(0, at)).trimStart();
+  const after = flat(text.slice(end)).trimEnd();
+  const from = Math.max(0, before.length - CONTEXT_CHARS);
+  const to = Math.min(after.length, CONTEXT_CHARS);
   return {
-    before: `${start > 0 ? '…' : ''}${flat.slice(start, pos)}`,
-    hit: flat.slice(pos, pos + needle.length),
-    after: `${flat.slice(pos + needle.length, end)}${end < flat.length ? '…' : ''}`,
+    before: `${from > 0 ? '…' : ''}${before.slice(from)}`,
+    hit: flat(text.slice(at, end)),
+    after: `${after.slice(0, to)}${to < after.length ? '…' : ''}`,
   };
 }
 
-/**
- * Why a step is a result for `query` (case-insensitive): the first of its searchable texts
- * (`stepSearchText`, in the order the user most likely meant: name, kind, output, summary, then its
- * settings) that has it. Code still matches, without an excerpt: it holds tokens and passwords.
- */
-export function matchRow(entries: readonly StepSearchEntry[], query: string): RowMatch | null {
-  const q = query.trim().toLowerCase();
-  if (!q) return null;
-  for (const entry of entries) {
-    const at = entry.text.toLowerCase().indexOf(q);
-    if (at < 0) continue;
-    return entry.excerpt ? { field: entry.field, ...excerpt(entry.text, at, q.length) } : { field: entry.field, before: '', hit: '', after: '' };
-  }
-  return null;
+export type FoldedEntry = StepSearchEntry & { folded: string };
+
+export function foldEntries(entries: readonly StepSearchEntry[]): FoldedEntry[] {
+  return entries.map((entry) => ({ ...entry, folded: foldForSearch(entry.text) }));
 }
 
-/** A search's rows: the hits, and their ancestors drawn faint so a hit shows where it sits. */
+export function matchRow(entries: readonly (StepSearchEntry | FoldedEntry)[], query: string | readonly string[]): RowMatch | null {
+  const terms = typeof query === 'string' ? searchTerms(query) : query;
+  if (terms.length === 0) return null;
+  const folded = foldedOf(entries);
+  if (!terms.every((term) => folded.some((text) => text.includes(term)))) return null;
+  return quoteHit(entries, terms, folded);
+}
+
+function foldedOf(entries: readonly (StepSearchEntry | FoldedEntry)[]): string[] {
+  return entries.map((entry) => ('folded' in entry ? entry.folded : foldForSearch(entry.text)));
+}
+
+export function quoteHit(entries: readonly (StepSearchEntry | FoldedEntry)[], terms: readonly string[], folded = foldedOf(entries)): RowMatch | null {
+  let best = -1;
+  let bestCount = 0;
+  folded.forEach((text, i) => {
+    const count = termsIn(text, terms);
+    if (count > bestCount) {
+      best = i;
+      bestCount = count;
+    }
+  });
+  if (best < 0) return null;
+  const entry = entries[best];
+  if (!entry.excerpt) return { field: entry.field, before: '', hit: '', after: '' };
+  const [first] = termRanges(entry.text, terms, folded[best]);
+  return { field: entry.field, ...excerpt(entry.text, first[0], first[1]) };
+}
+
 export function searchRows(
   rows: readonly OutlineRow[],
   matches: ReadonlyMap<string, RowMatch>,
@@ -173,7 +170,6 @@ export function searchRows(
   return rows.filter((row) => keep.has(row.step.id)).map((row) => ({ row, context: !matches.has(row.step.id) }));
 }
 
-/** Where the selection goes when its step is deleted: next at its level, else previous, else its block. */
 export function selectionAfterDelete(rows: readonly OutlineRow[], deletedId: string): string | undefined {
   const at = rows.findIndex((row) => row.step.id === deletedId);
   if (at < 0) return undefined;
@@ -189,10 +185,6 @@ export function selectionAfterDelete(rows: readonly OutlineRow[], deletedId: str
 
 const REF_HEAD = /\{\{\s*([A-Za-z_][\w-]*)/g;
 
-/**
- * Which later steps read each step's output (`{{key}}`, `{{key.field}}`), by step number, for the
- * outline's tooltip: what breaks if this step is deleted or renamed.
- */
 export function usedBy(steps: readonly SkillInstance[]): Map<string, number[]> {
   const producer = new Map<string, string>();
   const users = new Map<string, number[]>();

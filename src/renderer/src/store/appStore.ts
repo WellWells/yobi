@@ -17,10 +17,8 @@ import { DEFAULT_MODEL_URL } from '../config/models';
 import type { ModelOption } from '../config/models';
 import type { LogLevel } from '../components/logFormat';
 
-/** What another view asks the log panel to open on: levels, and optionally one flow's lines. */
 export interface LogFilterRequest {
   levels: LogLevel[];
-  /** A log `[scope]` root, e.g. a flow's trace name. */
   scope?: string;
 }
 
@@ -42,25 +40,18 @@ export interface PendingTurn {
   sendId: string;
   prompt: string;
   runId?: string;
-  /** When it was sent; a run's view older than this belongs to an earlier attempt. */
   beganAt?: number;
   attachments?: string[];
-  /** Where each of them is, so the bubble shows the pictures from the moment it is sent. */
   attachmentFiles?: string[];
-  /** A flow command: no model is thinking, so the bubble says it is running. */
   command?: boolean;
-  /** Where a step of that flow is, as it last reported (a download's percentage). */
   progress?: StepProgress;
-  /** A `!` command: its output as it runs, then the model reading it. */
   shell?: PendingShell;
 }
 
 export interface PendingShell {
   command: string;
-  /** The latest lines while it runs. */
   output: string;
   running: boolean;
-  /** Known once main has picked them. */
   shellLabel?: string;
   folder?: string;
   exitCode?: number | null;
@@ -71,17 +62,12 @@ export type View = 'chat' | 'settings' | 'about' | 'logs' | 'flow';
 
 export const NAV_ORDER: View[] = ['chat', 'flow', 'logs', 'settings', 'about'];
 
-/** The two views with a sidebar, switched between at its top; Settings, Logs and About open from its foot. */
 export type MainView = 'chat' | 'flow';
 
 export function isMainView(view: View): view is MainView {
   return view === 'chat' || view === 'flow';
 }
 
-/**
- * The view on screen: Settings (with its Logs and About pages) is a dialog over the chat or flow
- * view it was opened from, which stays drawn behind it.
- */
 export function drawnView(state: { currentView: View; lastMainView: MainView }): MainView {
   return isMainView(state.currentView) ? state.currentView : state.lastMainView;
 }
@@ -137,30 +123,19 @@ interface AppState {
   tempChatConversation: ConversationDoc | null;
 
   currentView: View;
-  /** The chat or flow view last shown: where Settings' back button returns. */
   lastMainView: MainView;
-  /** One-shot: a filter another view asked the log panel to open with. */
   logLevelRequest: LogFilterRequest | null;
-  /** One-shot: the settings category another view asked Settings to open on. */
   settingsCategoryRequest: string | null;
-  /** One-shot: a knowledge base Settings asked the chat to start a new conversation with. */
   knowledgeChatRequest: string | null;
-  /** The knowledge base whose page is open in the chat (in a new chat's place, over its composer); null = none. */
   openKnowledgeId: string | null;
-  /**
-   * One-shot: the knowledge base page asked the composer to answer from these of its documents only
-   * (`kbFiles` in the conversation marker); an empty list = the whole base again.
-   */
   knowledgeAskRequest: { kbId: string; files: string[] } | null;
 
   layoutMode: LayoutMode;
   markdownZoom: number;
   showTokenUsage: boolean;
-  /** The recap icon above the composer. */
   showRecap: boolean;
 
   hotkey: string;
-  /** The screen-region hotkey; empty = off. */
   regionHotkey: string;
   userNickname: string;
   aiUrl: string;
@@ -168,11 +143,8 @@ interface AppState {
   byokModels: ModelOption[];
   byokGroupModels: ModelOption[];
   byokModelsLoaded: boolean;
-  /** Gemini's cached model list and the one Gemini setting; `null` until main answers. */
   geminiModels: GeminiModelState | null;
-  /** The models this Claude account can select, and the one Claude setting; `null` until main answers. */
   claudeModels: ClaudeModelState | null;
-  /** What this ChatGPT account offers (models and effort steps, or the thinking toggle) and the one ChatGPT setting. */
   chatgptModels: ChatgptModelState | null;
   perplexityModels: PerplexityModelState | null;
   hiddenProviders: Provider[];
@@ -188,6 +160,7 @@ interface AppState {
   clearLogs: () => void;
   setFiles: (files: OutputFile[], options?: FileUpdateOptions) => void;
   selectFile: (file: OutputFile | null) => void;
+  markFileUnread: (filePath: string) => void;
   setFileContent: (content: string | null) => void;
   addPendingTurn: (conversationPath: string, turn: PendingTurn) => void;
   clearPendingTurn: (sendId: string) => void;
@@ -196,11 +169,8 @@ interface AppState {
   setTempChatMode: (enabled: boolean) => void;
   setTempChatResult: (content: string) => void;
   setView: (view: View) => void;
-  /** Closes the Settings dialog (with its Logs and About pages) back to the view behind it. */
   closeSettings: () => void;
-  /** Opens a new chat with this knowledge base attached (the chat view reads the request). */
   startKnowledgeChat: (kbId: string) => void;
-  /** Opens the knowledge base's page in the chat's main area; opening a conversation or a new chat closes it. */
   openKnowledge: (kbId: string | null) => void;
   clearKnowledgeChatRequest: () => void;
   askKnowledgeFiles: (kbId: string, files: string[]) => void;
@@ -213,7 +183,6 @@ interface AppState {
   zoomInMarkdown: () => void;
   zoomOutMarkdown: () => void;
   resetMarkdownZoom: () => void;
-  /** The macOS View menu's reading-size items, sent over from main. */
   applyReadingZoomCommand: (command: ReadingZoomCommand) => void;
   setShowTokenUsage: (show: boolean) => void;
   setShowRecap: (show: boolean) => void;
@@ -254,7 +223,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   knowledgeChatRequest: null,
   openKnowledgeId: null,
   knowledgeAskRequest: null,
-  // Empty until bootstrap reads it: empty also means "off", so nothing advertises a combo early.
   hotkey: '',
   regionHotkey: '',
   userNickname: '',
@@ -309,7 +277,6 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (options?.markUnread) {
         for (const file of files) {
           const isNewPath = !existingPaths.has(file.path);
-          // A bot chat's file carries its chat ahead of the stamp (`tg-Alice-2026-…`).
           const isGeneratedOutput = /(?:^|-)\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2}\.md$/i.test(file.name);
           if (isNewPath && isGeneratedOutput && file.path !== state.selectedFile?.path) {
             nextUnread[file.path] = true;
@@ -317,8 +284,6 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
       }
 
-      // A selected file no longer listed was deleted (e.g. the placeholder main unlinks when a first turn
-      // fails); drop it so rename, share and show-in-folder don't target a missing path.
       const selectionGone = Boolean(state.selectedFile) && !incomingPaths.has(state.selectedFile!.path);
       const cleared = selectionGone
         ? { selectedFile: null, fileContent: null, parsedBlocks: null, conversation: null }
@@ -337,7 +302,6 @@ export const useAppStore = create<AppState>((set, get) => ({
     const content = samePath
       ? { fileContent: state.fileContent, parsedBlocks: state.parsedBlocks, conversation: state.conversation }
       : { fileContent: null, parsedBlocks: null, conversation: null };
-    // Opening a conversation (or a new chat) leaves a knowledge base's page.
     if (!selectedFile?.path || !state.unreadFilePaths[selectedFile.path]) {
       return { selectedFile, ...content, openKnowledgeId: null };
     }
@@ -345,6 +309,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     delete nextUnread[selectedFile.path];
     return { selectedFile, ...content, unreadFilePaths: nextUnread, openKnowledgeId: null };
   }),
+  markFileUnread: (filePath) => set((state) => (
+    !filePath || state.unreadFilePaths[filePath] || state.selectedFile?.path === filePath
+      ? state
+      : { unreadFilePaths: { ...state.unreadFilePaths, [filePath]: true } }
+  )),
   setFileContent: (fileContent) => set((state) => (fileContent === state.fileContent ? state : {
     fileContent,
     parsedBlocks: fileContent !== null ? parseMarkdownBlocks(fileContent) : null,
@@ -408,8 +377,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   })),
   closeSettings: () => set((state) => ({ currentView: state.lastMainView })),
   startKnowledgeChat: (knowledgeChatRequest) => set({ currentView: 'chat', lastMainView: 'chat', openKnowledgeId: null, knowledgeChatRequest }),
-  // The page takes a new chat's place, over the same composer: the sidebar marks the base, and
-  // what is sent there starts a saved conversation with it (so not a temporary chat).
   openKnowledge: (openKnowledgeId) => set(openKnowledgeId
     ? {
       currentView: 'chat',

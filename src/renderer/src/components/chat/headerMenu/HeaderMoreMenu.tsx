@@ -7,7 +7,6 @@ interface HeaderMoreMenuProps {
   onToggle: () => void;
   onClose: () => void;
   t: (key: string) => string;
-  /** The dropdown's content: `HeaderMenuDropdown`. */
   children: React.ReactNode;
 }
 
@@ -22,7 +21,6 @@ const MENU_STYLES = {
   },
 } as const;
 
-/** The header's ⋮ button and its menu: a conversation's and a Notion document's are the same one. */
 export const HeaderMoreMenu: React.FC<HeaderMoreMenuProps> = ({ opened, onToggle, onClose, t, children }) => (
   <MMenu
     opened={opened}
@@ -34,7 +32,7 @@ export const HeaderMoreMenu: React.FC<HeaderMoreMenuProps> = ({ opened, onToggle
     styles={MENU_STYLES}
   >
     <MMenu.Target>
-      {/* No tooltip over the open menu: it would sit on top of the menu's search box. */}
+      {}
       <Tooltip label={t('common.moreActions')} position="bottom" disabled={opened}>
         <ActionIcon onClick={onToggle} aria-label={t('common.moreActions')} variant="subtle" size="md" radius="xl" c="dimmed">
           <EllipsisVertical size={16} />

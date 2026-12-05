@@ -1,9 +1,3 @@
-/**
- * In-process MCP server for Yahoo! JAPAN Realtime Search: what Japanese posters on X are saying
- * (search, newest or most popular), what is trending in Japan with Yahoo's topic summaries, and one
- * post's replies. Read as a visitor, no X sign-in. Takes the service as a parameter; the real one
- * is wired in yahooRealtimeConnection.ts.
- */
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { localIsoString } from '../../shared/localTime';
 import { parseXPostUrl } from '../../shared/xHandles';
@@ -16,13 +10,7 @@ export const YAHOO_REALTIME_SERVER_NAME = 'Yahoo Realtime';
 const POSTS_MAX = 40;
 const TRENDS_MAX = 30;
 const TOPICS_MAX = 30;
-/**
- * The whole result, as the JSON the agent reads: whole on a BYOK observation (16,000) and on a
- * browser run's newest one (24,000), like `ptt_read_post`. Posts past it are left off the end and
- * the result says how many were shown.
- */
 export const RESULT_MAX_CHARS = 12_000;
-/** A post's text past this is cut: one long post must not push the others out. */
 const TEXT_MAX_CHARS = 600;
 
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true } as const;
@@ -94,7 +82,6 @@ function postView(post: YahooRealtimePost): Record<string, unknown> {
   };
 }
 
-/** Drops items off the end of `items` until the whole result fits RESULT_MAX_CHARS. */
 function fitted<T>(items: readonly T[], build: (shown: readonly T[]) => Record<string, unknown>): Record<string, unknown> {
   let count = items.length;
   let result = build(items);
@@ -115,7 +102,6 @@ function requireString(value: unknown, field: string): string {
   return value.trim();
 }
 
-/** A post id from an x.com / twitter.com post URL, a Yahoo post page URL, or the bare id. */
 export function postIdOf(raw: string): string | null {
   if (/^\d{5,25}$/.test(raw)) return raw;
   const yahoo = /search\.yahoo\.co\.jp\/realtime\/search\/tweet\/(\d{5,25})/.exec(raw);

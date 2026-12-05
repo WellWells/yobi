@@ -7,15 +7,10 @@ import { sendLog } from '../helpers';
 import { getLangCache, localizeUserFacingError, t } from '../i18n';
 import { getTelegramLargeUploader } from '../telegram/mtproto';
 
-/** Long enough for a first sign-in from far away; short enough that a blocked network says so. */
 const TEST_TIMEOUT_MS = 45_000;
 
 type Parsed = { ok: true; apiId: number; apiHash: string } | { ok: false; message: string };
 
-/**
- * What the form typed, against what is saved: an empty hash keeps the saved one (the field is
- * emptied after saving), an empty id keeps the saved id. Each value typed must be well formed.
- */
 export function parseLargeUploadInput(raw: unknown, saved: { apiId: number; apiHash: string }): Parsed {
   const input = (raw && typeof raw === 'object' ? raw : {}) as Partial<TelegramLargeUploadInput>;
   const idText = typeof input.apiId === 'string' ? input.apiId.trim() : String(input.apiId ?? '').trim();
@@ -45,7 +40,6 @@ export function registerTelegramLargeUploadHandlers(): void {
     config.telegram.apiId = parsed.apiId;
     config.telegram.apiHash = parsed.apiHash;
     saveConfig({ telegram: config.telegram });
-    // Another app's credentials sign in as a new session; the old one must not be reused.
     if (changed) await getTelegramLargeUploader()?.forget();
     sendLog('Telegram large-upload credentials saved');
     return { ok: true };

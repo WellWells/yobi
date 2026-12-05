@@ -2,22 +2,18 @@ import * as fs from 'node:fs/promises';
 import { LOG_STAMP_PATTERN, logMatcher } from '../shared/logLine';
 import type { LogHistoryRequest, LogHistoryResult } from '../shared/logLine';
 
-/** What the Logs page holds of earlier sessions; the same size as its buffer for this one. */
 export const LOG_HISTORY_LIMIT = 5_000;
 
-/** Lines handled between two yields, so searching the archive never holds up the main process. */
 const YIELD_EVERY = 4_000;
 
 const STAMP_HEAD = /^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\] /;
 
-/** Splits a log file into entries: a line without a stamp belongs to the entry above it. */
 function toEntries(content: string): string[] {
   const entries: string[] = [];
   for (const line of content.split(/\r?\n/)) {
     if (STAMP_HEAD.test(line) || entries.length === 0) entries.push(line);
     else entries[entries.length - 1] += `\n${line}`;
   }
-  // The file ends with a newline, which leaves one empty continuation behind.
   return entries.map((entry) => entry.trimEnd()).filter((entry) => STAMP_HEAD.test(entry));
 }
 
@@ -26,11 +22,6 @@ function stampOf(entry: string): string {
   return match ? `${match[1] ?? ''} ${match[2]}` : '';
 }
 
-/**
- * Index of the first entry that is not older than `before`, the oldest line the page holds. Within
- * the same second the line itself marks the spot; not found there, the whole second counts as the
- * page's, so a line is never listed twice.
- */
 function cutAt(entries: string[], before: string): number {
   const stamp = stampOf(before);
   let end = entries.length;
@@ -52,7 +43,6 @@ async function readIfPresent(file: string): Promise<string> {
 
 const STAMP_TO_MINUTE = 'YYYY-MM-DD HH:MM'.length;
 
-/** The stamp a file starts with, without reading the rest of it. */
 async function firstStamp(file: string): Promise<string> {
   let handle: fs.FileHandle;
   try {
@@ -73,10 +63,6 @@ function yieldToEventLoop(): Promise<void> {
   return new Promise((resolve) => { setImmediate(resolve); });
 }
 
-/**
- * Searches the log files for what the Logs page is filtered to, newest first, stopping once the
- * limit is reached. `files` go newest to oldest, the order the rotation names them.
- */
 export async function readLogHistory(
   files: readonly string[],
   request: LogHistoryRequest,

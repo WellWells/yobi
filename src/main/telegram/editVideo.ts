@@ -14,13 +14,8 @@ import {
   type TelegramMessagingContext,
 } from './messaging';
 
-/**
- * Telegram's answer when the message itself cannot take the new video (gone, too old, not the
- * bot's, not a media message): nothing to do with the file, so its saved file_id is kept.
- */
 const UNEDITABLE_RE = /message (?:can't be edited|to edit not found|is not modified)|MESSAGE_ID_INVALID|there is no media in the message/i;
 
-/** The edit was refused for the message, not the file: the caller sends the video as a new message instead. */
 export class TelegramMessageUneditable extends Error {
   constructor(reason: string) {
     super(`Telegram message cannot be edited: ${reason}`);
@@ -28,12 +23,6 @@ export class TelegramMessageUneditable extends Error {
   }
 }
 
-/**
- * Puts a local MP4 in place of the video of the bot's own message `messageId` (`editMessageMedia`),
- * with a new caption and buttons — a preview's low quality replaced by the one the person picked
- * on it. Goes by the saved file_id when there is one, a file over the Bot API's upload limit by the
- * large upload's; throws on anything refused, and the caller then sends a new message.
- */
 export async function editProactiveVideo(
   mctx: TelegramMessagingContext,
   chatId: number,

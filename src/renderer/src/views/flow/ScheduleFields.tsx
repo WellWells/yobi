@@ -32,14 +32,12 @@ const DAY_OPTIONS = [
   { value: '6', key: 'sat' },
 ] as const;
 
-/** Catch-up is meaningless for a schedule that comes round again within the hour. */
 const CATCH_UP_MODES: readonly ScheduleMode[] = ['daily', 'weekly', 'monthly', 'yearly', 'once'];
 
 export interface ScheduleFieldsProps {
   value: TriggerConfig;
   patch: (next: Partial<TriggerConfig>) => void;
   t: (key: string) => string;
-  /** The flow has no other trigger, so deleting it after a one-time run takes nothing else with it. */
   soleTrigger?: boolean;
 }
 
@@ -58,7 +56,6 @@ export const ScheduleFields: React.FC<ScheduleFieldsProps> = ({ value, patch, t,
   const [cronDraft, setCronDraft] = useState<string | null>(null);
   const [cronError, setCronError] = useState(false);
 
-  // A rejected draft stays on screen until the schedule itself moves on.
   useEffect(() => {
     setCronDraft(null);
     setCronError(false);

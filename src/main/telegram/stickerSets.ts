@@ -5,7 +5,6 @@ import type { TelegramStickerApi } from '../stickerStore/telegramSet';
 import { isBotSelfAccount } from '../memory/memoryContext';
 import { loadUserMemory } from '../memory/memoryStore';
 
-/** The three Bot API calls a sticker set needs. */
 export type StickerRawApi = Pick<Api, 'getStickerSet' | 'createNewStickerSet' | 'deleteStickerSet'>;
 
 function errorCode(err: unknown): number | null {
@@ -18,10 +17,6 @@ function retryAfter(err: unknown): number | null {
   return typeof seconds === 'number' && seconds >= 0 ? seconds : null;
 }
 
-/**
- * The running Telegram bot as what making a sticker set needs. Telegram answers 400 for a set
- * name it does not know: that alone is "does not exist"; any other failure is a failure.
- */
 export function stickerApiOf(raw: StickerRawApi | null, username: string, ownerId: () => Promise<number | null>): TelegramStickerApi {
   const api = (): StickerRawApi => {
     if (!raw) throw new Error('No Telegram bot is running');
@@ -50,10 +45,6 @@ export function stickerApiOf(raw: StickerRawApi | null, username: string, ownerI
   };
 }
 
-/**
- * The Telegram account a sticker set is made for: the first one marked as the owner ("me") that
- * is still paired with the bot. Null when there is none, or the memory file cannot be read.
- */
 export async function telegramOwnerId(): Promise<number | null> {
   const state = await loadUserMemory().catch(() => null);
   if (!state) return null;

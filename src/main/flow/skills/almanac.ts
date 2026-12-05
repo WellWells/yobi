@@ -19,7 +19,6 @@ export interface AlmanacStepDeps {
   log: (line: string) => void;
 }
 
-/** Simplified for a Simplified-Chinese UI; everyone else — Taiwan, Hong Kong, English — reads Traditional. */
 export function almanacScriptFor(locale: string): AlmanacScript {
   return /^zh-(CN|SG|Hans)/i.test(locale.trim()) ? 'hans' : 'hant';
 }
@@ -39,18 +38,12 @@ interface Span {
   days: number;
 }
 
-/** How a lunar request reads its dates; null = Gregorian. */
 type LunarReading = { leap: boolean } | null;
 
 const dayNumber: (d: YmdDate) => number = ymdDayNumber;
 const DAY_COUNT = ALMANAC_DAY_COUNT;
 const BARE_YEAR = ALMANAC_BARE_YEAR;
 
-/**
- * A lunar range's ends as Gregorian days. With `leap`, an end in that year's leap month reads as
- * the leap month and one in any other month as the regular one; a range with no end in a leap
- * month throws, so the flag is never dropped without a word.
- */
 async function solarRangeFromLunar(from: YmdDate, to: YmdDate, leap: boolean): Promise<[YmdDate, YmdDate]> {
   const regular = (d: YmdDate) => solarFromLunar(d, false);
   if (!leap) return [await regular(from), await regular(to)];
@@ -60,10 +53,6 @@ async function solarRangeFromLunar(from: YmdDate, to: YmdDate, leap: boolean): P
   return [leapFrom ?? await regular(from), leapTo ?? await regular(to)];
 }
 
-/**
- * A month ("2026-11"), a year ("2027") or a range ("2027-01-01 to 2027-06-30") as start + length;
- * with `lunar` the same spellings name the lunar month (閏 when leap), lunar year or lunar dates.
- */
 async function parseSpan(raw: string, lunar: LunarReading): Promise<Span | null> {
   const shape = almanacSpanShape(raw);
   if (!shape) return null;
@@ -80,13 +69,6 @@ async function parseSpan(raw: string, lunar: LunarReading): Promise<Span | null>
   return gregorianSpan({ kind: 'range', from, to });
 }
 
-/**
- * Where the lookup starts and, when the request names a span, how long it is. Models write the
- * span wherever it fits their sentence — "date": "2026-11", or "days": "2027" / "2027-01-01 to
- * 2027-06-30" — so a span is read from either field rather than refused.
- * With a day in "date" as well, the span holds: a day before it is where the model stood, a day
- * inside it starts the span there, a day after it contradicts it. "lunar" reads every form.
- */
 async function resolveSpan(config: Record<string, string>, now: Date): Promise<{ start: YmdDate; days: number | null }> {
   const lunar: LunarReading = config.lunar === 'true' ? { leap: config.leap === 'true' } : null;
   const raw = (config.date ?? '').trim();
@@ -130,7 +112,6 @@ function dayTypeLabel(day: AlmanacDay, strings: Record<string, string>): string 
   return t(strings, good ? 'almanac.dayType.good' : 'almanac.dayType.bad', { god: day.dutyGod });
 }
 
-/** The piliapp day card as text lines, for a bot message or an llm prompt. */
 export function formatAlmanacDay(day: AlmanacDay, strings: Record<string, string>): string {
   const L = (key: string, value: string): string => `${t(strings, `almanac.label.${key}`)}：${value}`;
   const term = t(strings, 'almanac.termDay', { term: day.solarTerm, n: String(day.solarTermDay) });
@@ -176,7 +157,6 @@ export async function resolveActivity(raw: string, script: AlmanacScript): Promi
   if (!wanted) return '';
   const names = await almanacActivityNames(script);
   const key = toHant(wanted.replace(/[「」『』"'\s]/g, ''));
-  // Traditional input against a Simplified list (or the reverse) still finds its name.
   const byName = (name: string): string | undefined => names.find((n) => toHant(n) === name);
   const everyday = ACTIVITY_WORDS[key] ?? ACTIVITY_WORDS[everydayHant(key)];
   const hit = byName(key) ?? (everyday ? byName(everyday) : undefined) ?? oneSlipFrom(key, names);
@@ -191,10 +171,6 @@ export async function resolveActivity(raw: string, script: AlmanacScript): Promi
   return hit;
 }
 
-/**
- * What people call an activity, mapped to the almanac's name for it. Models pass the user's own
- * word (結婚, 搬家, 開店) often, and each miss would cost a call.
- */
 export const ACTIVITY_WORDS: Readonly<Record<string, string>> = {
   結婚: '嫁娶', 婚禮: '嫁娶', 成婚: '嫁娶', 娶親: '嫁娶', 出嫁: '嫁娶', 辦婚禮: '嫁娶', 婚嫁: '嫁娶',
   訂婚: '納采', 提親: '納采', 文定: '納采', 下聘: '納采',
@@ -207,22 +183,16 @@ export const ACTIVITY_WORDS: Readonly<Record<string, string>> = {
   看病: '求醫', 就醫: '求醫', 動手術: '求醫',
 };
 
-/*
- * The Simplified characters of the words above that the almanac table (`toHant`, limited to what
- * tyme4ts prints) leaves alone, and 发 where it is hair: 头發 / 剪發 after that table.
- */
 const EVERYDAY_SIMPLIFIED = '礼办迁业装签约殡术';
 const EVERYDAY_TRADITIONAL = '禮辦遷業裝簽約殯術';
 const EVERYDAY_CHARS: ReadonlyMap<string, string> = new Map(
   [...EVERYDAY_SIMPLIFIED].map((ch, i) => [ch, [...EVERYDAY_TRADITIONAL][i]] as const),
 );
 
-/** An everyday word after `toHant`, in the Traditional spelling ACTIVITY_WORDS is keyed by. */
 function everydayHant(key: string): string {
   return [...key.replace(/頭發/g, '頭髮').replace(/剪發/g, '剪髮')].map((ch) => EVERYDAY_CHARS.get(ch) ?? ch).join('');
 }
 
-/** A name one character off from the input (嫁婶 → 嫁娶), when exactly one name is that close. */
 function oneSlipFrom(key: string, names: string[]): string | undefined {
   const chars = [...key];
   const close = names.filter((n) => {
@@ -237,7 +207,6 @@ const ZODIAC_SIGNS: Readonly<Record<string, string>> = {
   羊: '羊', 猴: '猴', 雞: '雞', 鸡: '雞', 狗: '狗', 豬: '豬', 猪: '豬',
 };
 
-/** The signs named in a free-form field — 「屬虎」「龍、狗」「虎,狗」 — in Traditional form. */
 function resolveZodiac(raw: string): string[] {
   const wanted = raw.trim();
   if (!wanted) return [];
@@ -260,7 +229,6 @@ function resolveTime(raw: string): { hour: number; minute: number } | null {
   return { hour, minute };
 }
 
-/** A filtered day: enough to name it and say why it was kept, so a year of matches stays short. */
 function brief(day: AlmanacDay): Record<string, unknown> {
   const { date, weekday, lunar, dayType, clash, festival } = day;
   return { date, weekday, lunar, dayType, clash, festival };
@@ -280,11 +248,6 @@ function hourLines(hour: AlmanacHour, strings: Record<string, string>): string {
 
 const isWeekend = (day: AlmanacDay): boolean => /[六日]$/.test(day.weekday);
 
-/**
- * What a filtered list already accounts for, in English for the model. `clash` is the sign the
- * day is bad FOR, not the day's own; without this the model warns against days the filter has
- * already judged.
- */
 function describeFilters(from: string, to: string, activity: string, zodiac: string[], weekends: boolean): string {
   return [
     `${from} to ${to}`,
@@ -294,12 +257,6 @@ function describeFilters(from: string, to: string, activity: string, zodiac: str
   ].filter(Boolean).join('; ');
 }
 
-/**
- * The almanac step. One day (the default): {{key}} = the whole day as JSON, .text = the day card;
- * a `time` adds that 時辰 and the eight characters. Several days: a JSON array of shorter days.
- * Any filter — an activity (宜 and not 忌), signs whose clash rules a day out, weekends only —
- * allows a span of a year and returns only the matching days, each as a short entry.
- */
 export async function runAlmanacStep(config: Record<string, string>, deps: AlmanacStepDeps): Promise<string> {
   const span = await resolveSpan(config, deps.now());
   const start = span.start;
@@ -343,7 +300,6 @@ export async function runAlmanacStep(config: Record<string, string>, deps: Alman
     });
   }
 
-  // A clash is told by the zodiac in "亥（豬）"; signs were normalised to the Traditional form.
   const clashes = (d: AlmanacDay): boolean => zodiac.some((sign) => toHant(d.clash).includes(sign));
   const picked = list.filter((d) => (!activity || (d.yi.includes(activity) && !d.ji.includes(activity)))
     && !clashes(d) && (!weekends || isWeekend(d)));

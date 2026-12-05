@@ -1,36 +1,8 @@
-/**
- * The KRTC pages the Kaohsiung sources read, as server-rendered on 2026-10-22:
- *
- * - The fare map's `stationtime.ashx?stationId=r11` (activity.krtc.com.tw): one origin to every
- *   station of the same network, `{"StationEnd":"R4","Time":"18","Fara":"35"}`. MRT times are
- *   minutes, light-rail times read "約22分鐘"; there are no MRT↔light-rail rows; a bad id is `[]`.
- * - Station timetables (`/Guide/train_times?n=R11`, `/KLRT/train_timesLRT?n=C1`): a tab per
- *   direction ("上行（往岡山車站）", "順行方向"), a row per hour ("6時" … "24時"), the minutes as
- *   spans. 美麗島's page carries both lines' tables. A span classed `noUplink` / `noDownlink` is
- *   a train whose riders cannot change at 美麗島 to the other line's 上行 (往岡山車站／往大寮) /
- *   下行 (往小港／往哈瑪星) train — the page's own legend.
- * - First/last trains (`/Guide/first_and_last_train`, `/KLRT/first_and_last_train`): per direction
- *   and day type, then the last train that still connects to the other line ("轉橘線(往 OT1 大寮方向)")
- *   or, on the light rail, the last that goes all the way round back to this stop. Past midnight
- *   the pages count on ("24:23").
- * - Every www page's header banner `#RtStatus`: a g/y/r dot and the words, one for the MRT and one
- *   for the light rail ("捷運全線正常營運", "輕軌營運異常").
- */
 import { addDays, clockMinutes } from '../rail/railTime';
 import type { LineStatus } from './metroTypes';
 import { isDayBeforeOffDay, isOffDay } from './taiwanCalendar';
 
-/**
- * KRTC's MRT day types, in KRTC's own words on every first/last-train page: "「平日」：為一般上班日且
- * 隔日非休假日之日型(如週一~週四)，「假日前一日」：當日為一般上班日且隔日為休假日之日型(如週五)".
- * Workdays and days off come from the official office calendar (`taiwanCalendar.ts`), so the day
- * before a weekday holiday is 假日前一日 and a make-up Saturday a workday. KRTC does not say which
- * of 週六 / 週日 a weekday holiday runs (its timetable, first/last, 營運服務規約 and FAQ pages read
- * 2026-10-22); `krtcDayType` reads it as 週六 when the next day is off too and 週日 when work
- * follows, as in an ordinary weekend, and the quote says so.
- */
 export type KrtcDayType = '平日' | '假日前一日' | '週六' | '週日';
-/** The light rail's pages list only 平日 and 假日. */
 export type KlrtDayType = '平日' | '假日';
 
 export function krtcDayType(date: string): KrtcDayType {
@@ -45,7 +17,6 @@ export function klrtDayType(date: string): KlrtDayType {
   return isOffDay(date) ? '假日' : '平日';
 }
 
-/** The timetable page for a day type: 週六 is KRTC's `_holiday` page. */
 export const KRTC_TIMETABLE_SUFFIX: Readonly<Record<KrtcDayType, string>> = {
   平日: '', 假日前一日: '_before_holiday', 週六: '_holiday', 週日: '_sunday',
 };
@@ -57,7 +28,6 @@ export interface KrtcFareRow {
   fare: number;
 }
 
-/** The fare map's rows by destination id in upper case ("R4", "O5R10", "C21A"). */
 export function parseKrtcFareMap(json: unknown): Map<string, KrtcFareRow> {
   if (!Array.isArray(json)) throw new Error('KRTC fare map answer is not a list');
   const rows = new Map<string, KrtcFareRow>();
@@ -77,7 +47,6 @@ function text(html: string): string {
   return html.replace(/<[^>]*>/gu, ' ').replace(/&nbsp;/gu, ' ').replace(/\s+/gu, ' ').trim();
 }
 
-/** "上行（往岡山車站）" → 上行 + 岡山車站; "順行方向" → 順行. */
 function directionLabel(raw: string): { label: string; toward?: string } {
   const words = text(raw).replace(/\s+/gu, '');
   const toward = /[（(]往([^）)]+)[）)]/u.exec(words)?.[1];
@@ -88,9 +57,7 @@ function directionLabel(raw: string): { label: string; toward?: string } {
 const DIRECTION_WORD = /^(上行|下行|順行|逆行)/u;
 
 export interface KrtcTimetableTrain {
-  /** Minutes after the service day's midnight; past midnight runs on (24:11 = 1451). */
   minutes: number;
-  /** The page's span classes (`noUplink`, `noDownlink`). */
   flags: readonly string[];
 }
 
@@ -100,7 +67,6 @@ export interface KrtcTimetable {
   trains: readonly KrtcTimetableTrain[];
 }
 
-/** Every direction table on a station timetable page, in page order. */
 export function parseKrtcTimetable(html: string): KrtcTimetable[] {
   const tabs = [...html.matchAll(/<a href="#([\w-]+)"><strong>([\s\S]*?)<\/strong><\/a>/gu)];
   const out: KrtcTimetable[] = [];
@@ -125,13 +91,11 @@ export function parseKrtcTimetable(html: string): KrtcTimetable[] {
 export interface KrtcFirstLast {
   label: string;
   toward?: string;
-  /** By day type: first and last train, minutes, past midnight counted on. */
   days: Record<string, { first?: number; last?: number }>;
 }
 
 export interface KrtcFirstLastPage {
   directions: KrtcFirstLast[];
-  /** The last train that still connects ("轉橘線(往 OT1 大寮方向)") or, on the light rail, goes round ("順行"), by day type. */
   connections: { label: string; days: Record<string, number> }[];
 }
 
@@ -170,7 +134,6 @@ export function parseKrtcFirstLast(html: string): KrtcFirstLastPage {
   return { directions, connections };
 }
 
-/** The header banner's lines: 捷運 and 輕軌. */
 export function parseKrtcStatus(html: string, source: string): LineStatus[] {
   const start = html.indexOf('id="RtStatus"');
   if (start < 0) throw new Error('KRTC page has no status banner');

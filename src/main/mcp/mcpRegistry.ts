@@ -34,7 +34,6 @@ export type { BuiltinConnection, BuiltinRuntime } from './builtinRuntimes';
 const CLIENT_NAME = 'Yobi';
 const AUTH_TIMEOUT_MS = 5 * 60_000;
 const CALL_TIMEOUT_MS = 120_000;
-/** Each poll reads one small file, so waiting for an app that is not running yet costs nothing. */
 const BUILTIN_RETRY_MS = 10_000;
 
 export interface McpRegistryDeps {
@@ -42,10 +41,8 @@ export interface McpRegistryDeps {
   broadcast: (servers: McpServerView[]) => void;
   openExternal: (url: string) => Promise<void>;
   log: (message: string) => void;
-  /** Text of the page the browser shows after the provider's sign-in, in the app's language. */
   authPageText?: McpAuthPageText;
   fetchImpl?: FetchLike;
-  // Defaults to BUILTIN_RUNTIMES, which loads each connection lazily.
   builtins?: Readonly<Record<string, BuiltinRuntime>>;
   builtinRetryMs?: number;
 }
@@ -59,38 +56,24 @@ interface ServerRuntime {
   error?: string;
   interactive: boolean;
   needsAuth: boolean;
-  // 'builtin' servers are hosted in-process (LINE, Thunderbird) over an in-memory transport;
-  // they skip URL validation and OAuth and are never persisted in config.mcpServers.
   kind: 'http' | 'builtin';
   close?: () => Promise<void>;
-  /** Times the user ended this connection (disconnected it, gave it a new URL); a renewal that sees it move stands down. */
   cuts: number;
 }
 
 export interface ConnectedServerTools {
   serverId: string;
   serverName: string;
-  /** Carried so the agent catalog can tell a server holding the user's own data from a public one. */
   url: string;
   tools: McpTool[];
 }
 
-/**
- * A 404 to a request that carried a session id: the server no longer knows that session (it was
- * redeployed or swept idle sessions) and never ran the request. A 404 without one — a stateless
- * server, a URL that moved — is an ordinary failure, and so is everything else: a timeout or a
- * reset leaves open whether the call ran.
- */
 function isSessionLost(rt: ServerRuntime, transport: Transport | null, err: unknown): boolean {
   return rt.kind === 'http'
     && err instanceof StreamableHTTPError && err.code === 404
     && transport instanceof StreamableHTTPClientTransport && Boolean(transport.sessionId);
 }
 
-/**
- * A call refused because its server is not connected: nothing reached the server. Read by shape
- * (`notConnected`), like `McpCallNotSentError`, so callers need no runtime import of the registry.
- */
 export class McpNotConnectedError extends Error {
   readonly notConnected = true;
 }
@@ -99,32 +82,19 @@ function notConnectedError(serverId: string): Error {
   return new McpNotConnectedError(`MCP server "${serverId}" is not connected`);
 }
 
-/**
- * A call held back after its server's lost session was renewed: nothing reached the server. Callers
- * read `notSent` rather than the class, so they need no runtime import of the registry.
- */
 export class McpCallNotSentError extends Error {
   readonly notSent = true;
 }
 
-/**
- * The pictures or documents a built-in connector saved for the answer. Only a built-in's `_meta` is
- * read: a remote server could name any file on the computer, and a bot sends these.
- */
 function builtinFiles(result: CallToolResult, key: string): string[] {
   const files = result._meta?.[key];
   return Array.isArray(files) ? files.filter((file): file is string => typeof file === 'string' && file.length > 0) : [];
 }
 
-/** A built-in's own last look at a result (`finishCall`); any other server's result is read as sent. */
 async function finished(builtin: BuiltinRuntime | undefined, name: string, result: CallToolResult): Promise<CallToolResult> {
   return builtin?.finishCall ? builtin.finishCall(name, result) : result;
 }
 
-/**
- * A tool's answer as one text: its text parts joined, a placeholder for media, and the structured
- * result as JSON when there is no text at all. `builtin` lets a built-in connector's pictures through.
- */
 export function flattenResult(result: CallToolResult, builtin = false, allowDisplayText = false): McpToolResult {
   const parts: string[] = [];
   for (const item of result.content ?? []) {
@@ -152,10 +122,6 @@ export function flattenResult(result: CallToolResult, builtin = false, allowDisp
   };
 }
 
-/**
- * A tool as Settings lists it. MCP's display name is `title`, with `annotations.title` from older
- * servers; `description` is a hint for the model and stays here.
- */
 export function toolInfo(tool: McpTool): McpToolInfo {
   const title = (tool.title ?? tool.annotations?.title)?.trim();
   return title ? { name: tool.name, title } : { name: tool.name };
@@ -163,13 +129,9 @@ export function toolInfo(tool: McpTool): McpToolInfo {
 
 export class McpRegistry {
   private readonly runtimes = new Map<string, ServerRuntime>();
-  /** Poll timers for built-ins waiting on the app they relay to. */
   private readonly watchers = new Map<string, ReturnType<typeof setInterval>>();
-  /** The availability value the last failed attempt saw; the next attempt waits for a different one. */
   private readonly failedAvailability = new Map<string, string | null>();
-  /** One session renewal per server at a time; calls that fail or arrive meanwhile share it. */
   private readonly renewing = new Map<string, Promise<void>>();
-  /** The connection attempt in flight for each server. */
   private readonly attempts = new Map<string, Promise<McpServerView>>();
 
   constructor(private readonly deps: McpRegistryDeps) {
@@ -239,7 +201,6 @@ export class McpRegistry {
     return tools;
   }
 
-  /** One attempt per server at a time: a second caller (a use, a click, a renewal) shares the first. */
   private connect(id: string, interactive: boolean): Promise<McpServerView> {
     const pending = this.attempts.get(id);
     if (pending) return pending;
@@ -342,7 +303,6 @@ export class McpRegistry {
     return this.viewFor(rt);
   }
 
-  // In-process connectors: no URL, no OAuth, no port of their own.
   private async connectBuiltin(rt: ServerRuntime): Promise<McpServerView> {
     const id = rt.config.id;
     const runtime = this.builtinRuntime(id);
@@ -353,7 +313,6 @@ export class McpRegistry {
     }
     const availability = runtime.availability?.() ?? null;
     if (runtime.availability && availability === null) {
-      // The app it relays to is not running. That is a state to wait out, not an attempt to log.
       rt.error = runtime.unavailableError;
       this.failedAvailability.set(id, null);
       this.setStatus(rt, 'error');
@@ -391,11 +350,6 @@ export class McpRegistry {
     return this.viewFor(rt);
   }
 
-  /**
-   * Retries a built-in that relays to another app once that app's availability value changes — it
-   * started, restarted, or went away. Waiting for a change instead of retrying on a clock keeps a
-   * connection file left behind by a crash from becoming a failed attempt every few seconds.
-   */
   private watchBuiltin(id: string, runtime: BuiltinRuntime): void {
     if (!runtime.availability || this.watchers.has(id)) return;
     const timer = setInterval(() => {
@@ -425,20 +379,11 @@ export class McpRegistry {
     return { ok: view.status === 'connected', servers: this.listServers(), error: view.error };
   }
 
-  /**
-   * Connects, never interactively, the servers a use is about to reach that are not connected yet:
-   * among `ids` (every server when undefined), those an agent run could be offered. `named` says
-   * the user named them; servers nobody named leave out one the user disconnected this session and
-   * one whose last attempt failed (every run would wait on it again). A use arriving while an
-   * attempt runs joins it. `names` is empty when there is nothing to wait for; `settled` never
-   * rejects, and what came of each attempt is read off the server's status afterwards.
-   */
   connectForUse(ids: readonly string[] | undefined, named: boolean): { names: string[]; settled: Promise<void> } {
     const wanted = ids ? new Set(ids) : null;
     const targets = [...this.runtimes.values()].filter((rt) => {
       if (wanted && !wanted.has(rt.config.id)) return false;
       if (!named && (rt.status === 'error' || (rt.cuts > 0 && rt.status === 'disconnected'))) return false;
-      // A sign-in the user is going through in the browser is theirs to finish, not a use's to wait on.
       if (rt.interactive) return false;
       return (rt.kind === 'builtin' || rt.config.agentEnabled !== false) && this.wouldConnectOnUse(rt);
     });
@@ -453,7 +398,6 @@ export class McpRegistry {
     return { names: targets.map((rt) => rt.config.name), settled };
   }
 
-  /** Switches a built-in connector on or off. Its opt-in is a config flag, not a `config.mcpServers` entry. */
   async setBuiltinEnabled(id: string, enabled: boolean): Promise<McpServerActionResult> {
     const builtin = findBuiltinConnector(id);
     if (!builtin) return { ok: false, servers: this.listServers(), error: MCP_UNKNOWN_BUILTIN };
@@ -464,8 +408,6 @@ export class McpRegistry {
 
     const existing = this.runtimes.get(id);
     if (enabled) {
-      // Reconnecting a live built-in would orphan its connection, and for LINE throw away the
-      // extracted database key with it.
       if (existing?.status === 'connected') return { ok: true, servers: this.listServers() };
       if (!existing) this.runtimes.set(id, newBuiltinRuntime(builtin.descriptor()));
       const view = await this.connect(id, false);
@@ -558,15 +500,10 @@ export class McpRegistry {
     return { ok: true, servers: this.listServers() };
   }
 
-  /**
-   * Rebuilds the runtime table from `config.mcpServers` after the config was replaced wholesale
-   * (a backup import). A server whose id and URL both survived keeps its runtime and connection;
-   * only its config object is refreshed.
-   */
   syncWithConfig(): void {
     const wanted = new Set(config.mcpServers.map((server) => server.id));
     for (const [id, rt] of [...this.runtimes]) {
-      if (rt.kind === 'builtin') continue; // not config-backed; managed via setBuiltinEnabled
+      if (rt.kind === 'builtin') continue;
       if (wanted.has(id)) continue;
       void rt.client?.close();
       this.runtimes.delete(id);
@@ -609,7 +546,6 @@ export class McpRegistry {
   getAgentTools(): ConnectedServerTools[] {
     const connected = this.getConnectedTools();
     const httpTools = filterAgentServers(connected, config.mcpServers);
-    // Built-in connectors are not in config.mcpServers, so include them explicitly.
     const builtinTools = connected.filter((entry) => findBuiltinConnector(entry.serverId));
     return [...httpTools, ...builtinTools];
   }
@@ -625,11 +561,6 @@ export class McpRegistry {
     return true;
   }
 
-  /**
-   * Opens a new session for a server that dropped the one `failed` holds. Never interactive, so a
-   * run never opens a browser. Does nothing when `failed` is no longer the server's client: another
-   * call already renewed it, or the user disconnected, removed or re-pointed the server.
-   */
   private renewSession(id: string, failed: Client): Promise<void> {
     const pending = this.renewing.get(id);
     if (pending) return pending;
@@ -643,7 +574,6 @@ export class McpRegistry {
       } catch (err) {
         this.deps.log(`[mcp] session renewal failed ${rt.config.name}: ${errorText(err)}`);
       } finally {
-        // connect() swaps its new client in without closing the one it replaces.
         void failed.close().catch(() => {});
       }
       this.standDownIfOverruled(id, rt, cuts);
@@ -652,14 +582,8 @@ export class McpRegistry {
     return task;
   }
 
-  /**
-   * connect() installs what it opened whatever happened while it waited on the server. A renewal
-   * runs with no one asking for it, so if the user removed, re-pointed or disconnected the server
-   * meanwhile, the session it opened is closed and the user's choice stands.
-   */
   private standDownIfOverruled(id: string, rt: ServerRuntime, cuts: number): void {
     if (this.runtimes.get(id) !== rt) {
-      // Removed or replaced: nothing can reach this runtime any more, so its session would never close.
       void rt.client?.close().catch(() => {});
       rt.client = null;
       rt.transport = null;
@@ -671,12 +595,6 @@ export class McpRegistry {
     this.disconnectServer(id);
   }
 
-  /**
-   * `replayable` marks a call that is safe to send twice (a read). When the server has dropped
-   * its session, such a call is sent once more on a new one; any other call is not resent, since
-   * whether a change should go out again is for the user to decide. `access` is what the run
-   * behind the call may read on this computer; a built-in connector's path checks read it.
-   */
   async callTool(
     serverId: string,
     name: string,
@@ -685,7 +603,6 @@ export class McpRegistry {
     replayable = false,
     access: McpCallAccess = {},
   ): Promise<McpToolResult> {
-    // A renewal in flight shows the server as 'connecting'; wait for it instead of failing on that.
     await this.renewing.get(serverId);
     const rt = this.runtimes.get(serverId);
     if (!rt?.client || rt.status !== 'connected') throw notConnectedError(serverId);
@@ -707,7 +624,6 @@ export class McpRegistry {
     const fresh = this.runtimes.get(serverId);
     if (!fresh?.client || fresh.status !== 'connected') throw notConnectedError(serverId);
     if (!replayable) {
-      // Worded so the action gate does not read it as a final failure of this exact call.
       throw new McpCallNotSentError(`MCP server "${serverId}" had dropped its session and has been reconnected; this call was not sent. Send it again if it is still wanted.`);
     }
     const result = await fresh.client.callTool({ name, arguments: verdict.args }, undefined, { signal, timeout });
@@ -717,7 +633,7 @@ export class McpRegistry {
   async syncOnBoot(): Promise<void> {
     const reconnectable = [...this.runtimes.values()].filter((rt) => {
       if (!rt.config.enabled) return false;
-      if (rt.kind === 'builtin') return true; // in-process, no auth needed
+      if (rt.kind === 'builtin') return true;
       const record = getAuthRecord(rt.config.id);
       return Boolean(record?.tokens || record?.manualToken);
     });

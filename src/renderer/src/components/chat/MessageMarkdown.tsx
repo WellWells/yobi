@@ -7,7 +7,6 @@ import { CitationRun, CitationTitlesContext, citationTitles } from './CitationCh
 const mdComponents = { a: ExternalLink, img: MarkdownImage, pre: SharedPreBlock, code: SharedCodeBlock, table: ScrollableTable } as const;
 const mdChipComponents = { ...mdComponents, cite: CitationRun } as const;
 
-/** A Notion document's text is shown through `notionToDisplay`; the text itself stays Notion's. */
 const NotionMarkdown: React.FC<{ children: string }> = ({ children }) => {
   const t = useI18nStore((s) => s.t);
   const unsupported = t('notion.block.unsupported');
@@ -15,7 +14,6 @@ const NotionMarkdown: React.FC<{ children: string }> = ({ children }) => {
   return <BaseMarkdown components={mdComponents}>{shown}</BaseMarkdown>;
 };
 
-/** A chat answer: its `[1]` markers show as site chips titled from its own source list. */
 const ChipMarkdown: React.FC<{ children: string }> = ({ children }) => {
   const titles = useMemo(() => citationTitles(children), [children]);
   return (

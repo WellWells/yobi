@@ -53,9 +53,6 @@ export const ConversationSearchOverlay: React.FC<ConversationSearchOverlayProps>
     return () => clearTimeout(timer);
   }, [query]);
 
-  // Opened from a search: find the same words in it, so the match is on screen rather than
-  // "somewhere". Handed over once the palette has closed, or its focus return would pull focus
-  // out of the find field.
   const findOnCloseRef = useRef('');
   const handleClosed = useCallback((): void => {
     const keyword = findOnCloseRef.current;
@@ -74,7 +71,6 @@ export const ConversationSearchOverlay: React.FC<ConversationSearchOverlayProps>
 
   const selectFileRow = useCallback((file: OutputFile) => { void openFile(file); }, [openFile]);
 
-  // Stable between renders, so the palette's memoised rows re-render only when their highlight changes.
   const renderRow = useCallback((file: OutputFile, active: boolean) => (
     <Stack gap={3}>
       <Flex align="center" gap={6}>
@@ -87,11 +83,11 @@ export const ConversationSearchOverlay: React.FC<ConversationSearchOverlayProps>
             {fillTemplate(turnsLabel, { count: String(file.turns) })}
           </Text>
         )}
-        {/* Results keep their own order; a pinned one only says so. */}
+        {}
         {file.pinned && (
           <Pin size={11} role="img" aria-label={pinnedLabel} color="var(--mantine-color-dimmed)" style={{ flexShrink: 0 }} />
         )}
-        {/* Which folder it is in, small and dimmed like the time. */}
+        {}
         {file.folder && (
           <Text component="span" fz="var(--font-size-xs)" data-selected={String(active)} className={sb.timestamp} truncate>
             {folderLabel(file.folder, t)}

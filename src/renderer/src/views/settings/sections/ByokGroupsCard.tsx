@@ -30,8 +30,6 @@ export const ByokGroupsCard: React.FC<Props> = ({ byokGroups, t, sectionGap }) =
   const hiddenNow = (id: string): boolean => sources.hidden.byokGroupIds.includes(id);
   const noKeys = availableKeys.length === 0;
 
-  // Nothing to show or build before the first key. Groups left behind by deleting the last key
-  // still render, so they can be removed.
   if (noKeys && groups.length === 0) return null;
 
   return (

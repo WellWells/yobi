@@ -2,7 +2,6 @@ import type { KnowledgeBase } from '../../../../shared/knowledgeBase';
 import { KB_NAME_MAX } from '../../../../shared/knowledgeBase';
 import type { KnowledgeSaveError, KnowledgeSaveRequest } from '../../../../shared/knowledgeStatus';
 
-/** The folder's own name, as the base's name: the last part of the path, cut to the name limit. */
 export function folderBaseName(folder: string): string {
   const parts = folder.replace(/[\\/]+$/, '').split(/[\\/]/);
   const name = (parts[parts.length - 1] ?? '').trim() || folder.trim();
@@ -25,10 +24,6 @@ export type AddFromFolderResult =
   | { kind: 'added' | 'existing'; id: string }
   | { kind: 'error'; error: KnowledgeSaveError };
 
-/**
- * The sidebar's 「＋」: pick a folder and it is a knowledge base — named after the folder, no form.
- * A folder that already is one opens that one; a name another base uses gets " 2", " 3"….
- */
 export async function addKnowledgeFromFolder({ bases, pickFolder, save }: AddFromFolderDeps): Promise<AddFromFolderResult> {
   const folder = await pickFolder();
   if (!folder) return { kind: 'cancelled' };

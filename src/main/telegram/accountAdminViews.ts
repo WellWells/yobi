@@ -1,8 +1,3 @@
-/**
- * What `/users` and a pairing request's card show on Telegram: the button data and the text, pure.
- * Who may press what is decided in `botPermissions/accountAdminPlan.ts`, which the views and the
- * handler both read, so a card never offers a button the press would then refuse.
- */
 import { t } from '../i18n';
 import { telegramCallbackData } from './callbackRouter';
 import { accountGrantLabel as grantLabel, accountListItemKey, accountListMoreLines } from '../botPermissions/accountAdminLabels';
@@ -26,7 +21,6 @@ export {
 } from '../botPermissions/accountAdminPlan';
 export type { AccountActor, AccountAdminAction, ManagedAccount } from '../botPermissions/accountAdminPlan';
 
-/** Prefix of an account-management button's `callback_data`; groups use `gm`. */
 export const ACCOUNT_ADMIN_CB_PREFIX = 'ua';
 
 const CHECKED = '☑';
@@ -43,7 +37,6 @@ export function parseAccountAdminCallback(data: string | undefined): AccountAdmi
   return parseAccountActionPayload(data.slice(ACCOUNT_ADMIN_CB_PREFIX.length + 1), { userIdPattern: TELEGRAM_USER_ID, adminGrant: true });
 }
 
-/** The line that identifies someone whatever they named themselves: @username and id. */
 function identityLine(account: ManagedAccount, strings: Record<string, string>): string {
   return [account.username ? `@${account.username}` : t(strings, 'telegram.users.card.noUsername'), `ID ${account.id}`].join(' · ');
 }
@@ -67,16 +60,9 @@ export function accountListView(accounts: readonly ManagedAccount[], strings: Re
 export interface AccountCardEnv {
   strings: Record<string, string>;
   actor: AccountActor;
-  /** Whether a built-in connector is switched on; an off one is offered only to take it away. */
   isConnectorOn: (serverId: string) => boolean;
 }
 
-/**
- * One account's card. A request: who it is, where they were seen, "Allow" / "Block". Blocked:
- * "Unblock". Paired: the grants the actor may toggle (and admin for the owner), "Unpair" — or,
- * when the actor may not edit it, why. `heading` replaces the first line (a request just sent, a
- * pairing made with the actor's invite).
- */
 export function accountCardView(account: ManagedAccount, env: AccountCardEnv, options: { heading?: string } = {}): GroupAdminView {
   const { strings } = env;
   const name = accountName(account);
@@ -126,7 +112,6 @@ export function accountCardView(account: ManagedAccount, env: AccountCardEnv, op
   return { text: lines.join('\n\n'), keyboard: { inline_keyboard: rows } };
 }
 
-/** The second step of "Unpair": nothing is removed until "Unpair" is pressed here. */
 export function unpairConfirmView(account: ManagedAccount, strings: Record<string, string>): GroupAdminView {
   return {
     text: t(strings, 'telegram.users.confirm.unpair', { name: accountName(account) }),

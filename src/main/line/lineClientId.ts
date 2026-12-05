@@ -1,6 +1,5 @@
 import { randomBytes } from 'node:crypto';
 
-/** A fresh client message id: 'l' + a random UUIDv4, as the LINE client formats it. */
 export function newClientMessageID(): string {
   const b = randomBytes(16);
   b[6] = (b[6] & 0x0f) | 0x40;

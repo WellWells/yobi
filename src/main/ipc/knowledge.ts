@@ -1,9 +1,3 @@
-/**
- * The knowledge bases' settings: list with index status, add or edit (name, folder, aliases),
- * remove, re-index, and opening a cited file. Every path comes from config or the folder picker,
- * never from the renderer as a path to open: a citation link names a base and a path inside it,
- * and is opened only when that resolves to a document inside the base's folder.
- */
 import { ipcMain, shell, app } from 'electron';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -34,11 +28,9 @@ function isDirectory(folder: string): boolean {
   }
 }
 
-/** Reads what changed; the status events report it. Never rejects. */
 function syncLogged(kb: KnowledgeBase): Promise<void> {
   return syncKnowledgeBase(kb, { uiLanguage: config.locale }).then(
     (result) => {
-      // A watched folder's quiet re-check (nothing changed) is not worth a log line.
       if (result.added + result.updated + result.removed === 0) return;
       sendLog(`📚 Knowledge base "${kb.name}": +${result.added} ~${result.updated} -${result.removed}${result.failed ? `, ${result.failed} unreadable` : ''}`);
     },
@@ -91,7 +83,6 @@ export function removeKnowledgeBase(id: unknown): KnowledgeBase[] {
   return config.knowledgeBases;
 }
 
-/** The cited file, when the link resolves to a document inside its base's folder. */
 export function resolveKbCitation(url: unknown): string | null {
   const parsed = typeof url === 'string' ? parseKbCitationUrl(url) : null;
   if (!parsed) return null;

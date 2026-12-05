@@ -8,12 +8,10 @@ import type { MenuAnchor } from '../../components/RowMoreButton';
 import { menuAnchorUnderRow } from '../../utils/rowSwipe';
 import { isComposingKey } from '../../utils/imeKeys';
 
-/** A flow row's key in the flow tree (section and folder rows use the chat list's keys). */
 export function flowRowKey(flowId: string): string {
   return `flow:${flowId}`;
 }
 
-/** Every row's key in drawn order: what ↑ ↓ Home End walk. */
 export function flowTreeKeys(rows: readonly FlowSidebarRow[]): string[] {
   return rows.map((row) => {
     if (row.kind === 'section') return sectionRowKey(row.key);
@@ -25,7 +23,6 @@ export function flowTreeKeys(rows: readonly FlowSidebarRow[]): string[] {
 export interface FlowTreeKeyDeps {
   rows: readonly FlowSidebarRow[];
   refs: ReadonlyMap<string, HTMLElement>;
-  /** A row is being dragged with the keyboard: the arrows move it, not the focus. */
   dragging: boolean;
   openFlow: (flowId: string) => void;
   openFlowMenu: (flowId: string, at: MenuAnchor) => void;
@@ -37,13 +34,6 @@ function keyOfFocused(refs: ReadonlyMap<string, HTMLElement>): string | null {
   return null;
 }
 
-/**
- * The flow tree's keys (WCAG 2.1.1, 2.4.3; ARIA APG tree view): ↑ ↓ Home End move focus through
- * headings, categories and flows; Enter opens the focused flow (Space still picks it up for keyboard
- * sorting); ← on a flow in a category goes to the category; Shift+F10 / the menu key opens the
- * row's "⋯" menu. Headings and categories fold through their own keys (they handle → ← Enter
- * Space first and mark the event handled).
- */
 export function handleFlowTreeKey(e: React.KeyboardEvent<HTMLElement>, deps: FlowTreeKeyDeps): void {
   if (e.defaultPrevented || deps.dragging || isComposingKey(e.nativeEvent)) return;
   const key = keyOfFocused(deps.refs);

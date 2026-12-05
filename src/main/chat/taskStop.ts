@@ -1,10 +1,5 @@
 import type { Task } from '../../shared/types';
 
-/**
- * The user pressed Stop on a chat send. Unlike the queue's skip, a stopped task really ends: a BYOK
- * request is aborted, a web provider's page is told to stop generating, and whatever answer still
- * arrives is dropped instead of written into the conversation.
- */
 export class TaskStoppedError extends Error {
   constructor(taskId: string) {
     super(`Task ${taskId} was stopped by the user`);
@@ -23,7 +18,6 @@ function controllerFor(task: Task): AbortController {
   return controller;
 }
 
-/** Aborted once the user stops this task; shared by every attempt, fallback providers included. */
 export function taskStopSignal(task: Task): AbortSignal {
   return controllerFor(task).signal;
 }
@@ -42,13 +36,6 @@ export function throwIfStopped(task: Task): void {
 
 const STOP_RETRY_MS = 1_000;
 
-/**
- * Clicks the site's own stop once the send is stopped, and keeps trying while the page has none
- * to click: Stop pressed while the page still loads or the prompt is still being typed finds no
- * control yet, and a single try would leave the whole answer generating behind a dropped turn.
- * Also fires for a signal already aborted, which a listener added now would never hear.
- * Returns the release to call when the send ends; nothing is clicked after it.
- */
 export function stopPageOnAbort(
   signal: AbortSignal,
   click: () => Promise<boolean>,

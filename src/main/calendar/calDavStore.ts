@@ -5,11 +5,6 @@ import { calendarFile } from './calendarFile';
 import type { StoredDavAccount, StoredDavCalendar, StoredDavHome } from './calendarFile';
 import type { CalDavAccountSummary, CalDavProviderId } from '../../shared/calDav';
 
-/**
- * CalDAV accounts in `calendars.json`. The password is encrypted with the OS key and only ever
- * decrypted here, for a request; Settings sees the user name, the server's host and the calendars.
- */
-
 const ACCOUNT_PREFIX = 'dava_';
 const CALENDAR_PREFIX = 'davc_';
 
@@ -17,7 +12,6 @@ export function isDavAccountId(id: string): boolean {
   return id.startsWith(ACCOUNT_PREFIX);
 }
 
-/** Stable across refreshes: the same collection of the same account keeps the id a flow stored. */
 export function davCalendarId(accountId: string, url: string): string {
   return `${CALENDAR_PREFIX}${createHash('sha256').update(`${accountId}\n${url}`).digest('hex').slice(0, 10)}`;
 }
@@ -27,13 +21,11 @@ function isCalendar(entry: unknown): entry is StoredDavCalendar {
   return item !== null && typeof item === 'object' && typeof item.id === 'string' && typeof item.name === 'string' && typeof item.url === 'string';
 }
 
-/** A mailbox's sign-in as config holds it (password already decrypted), or null when it is gone. */
 export interface MailboxSignIn {
   address: string;
   password: string;
 }
 
-/** Set once at startup (`ipc/calendars.ts`): config is not this module's to import. */
 let mailboxSignIn: (mailAccountId: string) => MailboxSignIn | null = () => null;
 
 export function setMailboxSignInSource(read: (mailAccountId: string) => MailboxSignIn | null): void {
@@ -85,7 +77,6 @@ function hostOf(url: string): string {
   }
 }
 
-/** The user name and password a request signs in with, from the account itself or its mailbox. */
 function signInOf(entry: StoredDavAccount): { username: string; password: string } | null {
   if (entry.mailAccountId) {
     const mailbox = mailboxSignIn(entry.mailAccountId);
@@ -95,7 +86,6 @@ function signInOf(entry: StoredDavAccount): { username: string; password: string
   return failed || !password ? null : { username: entry.username, password };
 }
 
-/** Whether the account can sign in at all, without decrypting anything (lists and step pickers). */
 export function davAccountUsable(entry: StoredDavAccount): boolean {
   return entry.mailAccountId ? Boolean(mailboxSignIn(entry.mailAccountId)?.password) : Boolean(entry.passwordEncrypted);
 }
@@ -119,7 +109,6 @@ export function listDavAccounts(): CalDavAccountSummary[] {
   return stored().map(summaryOf);
 }
 
-/** The account and calendar behind each CalDAV calendar, in Settings order (no secret decrypted). */
 export function davCalendarEntries(): { account: StoredDavAccount; calendar: StoredDavCalendar }[] {
   return stored().flatMap((account) => account.calendars.map((calendar) => ({ account, calendar })));
 }
@@ -135,7 +124,6 @@ export interface DavCredentials {
   password: string;
 }
 
-/** What a request signs in with; null when the account is gone or cannot sign in any more. */
 export function davCredentials(accountId: string): DavCredentials | null {
   const entry = findDavAccount(accountId);
   const signIn = entry ? signInOf(entry) : null;
@@ -143,7 +131,6 @@ export function davCredentials(accountId: string): DavCredentials | null {
   return { accountId: entry.id, server: entry.server, ...signIn };
 }
 
-/** Same user on the same server: the only case a blank password field keeps the stored one. */
 export function sameDavSignIn(a: { server: string; username: string }, b: { server: string; username: string }): boolean {
   return a.server === b.server && a.username.trim().toLowerCase() === b.username.trim().toLowerCase();
 }
@@ -157,20 +144,14 @@ export interface DavAccountWrite {
   provider: CalDavProviderId;
   server: string;
   username: string;
-  /** Plaintext; undefined keeps the stored one (the caller checked `sameDavSignIn`). */
   password?: string;
-  /** Signs in as this mailbox; the account then stores no password of its own. */
   mailAccountId?: string;
-  /** Where this sign-in's discovery led; always from the discovery that just signed it in. */
   home: StoredDavHome;
-  /** Discovered collections (no ids yet); the store gives each its stable id. */
   calendars: Omit<StoredDavCalendar, 'id'>[];
 }
 
-/** Writes an account after discovery succeeded; returns its id. */
 export async function putDavAccount(input: DavAccountWrite): Promise<string> {
   const newPassword = !input.mailAccountId && input.password !== undefined ? await encryptSecret(input.password) : undefined;
-  // Read after the await: an account written meanwhile stays.
   const list = stored();
   const existing = input.id ? list.find((entry) => entry.id === input.id) : undefined;
   const id = existing?.id ?? `${ACCOUNT_PREFIX}${randomUUID().slice(0, 8)}`;
@@ -192,10 +173,6 @@ export async function putDavAccount(input: DavAccountWrite): Promise<string> {
   return id;
 }
 
-/**
- * A refresh found these collections (and the home it listed them from); ids stay what they were for
- * the same addresses. Nothing is written when nothing changed: a refresh runs before most reads.
- */
 export function setDavCalendars(accountId: string, calendars: Omit<StoredDavCalendar, 'id'>[], home: StoredDavHome): void {
   const list = stored();
   const entry = list.find((item) => item.id === accountId);
@@ -210,7 +187,6 @@ export function removeDavAccount(id: string): void {
   write(stored().filter((entry) => entry.id !== id));
 }
 
-/** Drops a password that can no longer be decrypted; the account and its calendars stay. */
 export function clearDavPassword(id: string): void {
   write(stored().map((entry) => (entry.id === id ? { ...entry, passwordEncrypted: '' } : entry)));
   clearSecretFailures('calendar', id);
@@ -221,7 +197,6 @@ export function clearAllDavAccounts(): void {
   write([]);
 }
 
-/** A mailbox-linked account holds no secret of its own; the mail card reports its password. */
 export function probeDavAccounts(): void {
   for (const entry of stored()) if (!entry.mailAccountId) decryptPassword(entry);
 }

@@ -1,11 +1,3 @@
-/**
- * Each metro operator's latest announcements, read from its own list. The status banners lag:
- * a banner can say 正常營運 while operators have already posted a typhoon's service changes, so the
- * status tool shows recent notices beside the banner — and, for one operator, the start of each
- * notice's text: a title that says only "營運模式" would be answered "依颱風動態滾動式調整"
- * instead of 直達車 cancelled.
- * Which list per operator and how it reads: `metroNoticeParse.ts`. Operators' sites only (no TDX).
- */
 import { addDays } from '../rail/railTime';
 import { browserHeaders, railJson, railText } from '../rail/railHttp';
 import type { MetroDeps, MetroOperator } from './metroTypes';
@@ -32,7 +24,6 @@ export function tmrtNoticeApi(list: TmrtNoticeList): string {
   return `${TMRT_SITE}api/public/Article/${list === 'news' ? 'News' : 'Draft'}?culture=tw&page=1&limit=${MAX_NOTICES}`;
 }
 
-/** The pages a rider can open to read each operator's list. */
 export const NOTICE_LIST_PAGES: Record<MetroOperator, readonly string[]> = {
   trtc: [TRTC_NEWS_URL],
   tymc: [TYMC_NEWS_URL],
@@ -50,7 +41,6 @@ async function tmrtList(list: TmrtNoticeList, deps: MetroDeps): Promise<MetroNot
   return parseTmrtNotices(await railJson(deps.fetchFn, url, { headers: browserHeaders(url, { Accept: 'application/json' }) }, deps.signal), list);
 }
 
-/** Every list the operator's notices come from, most rider-relevant first (it wins same-day ties). */
 async function readLists(operator: MetroOperator, deps: MetroDeps): Promise<MetroNotice[][]> {
   switch (operator) {
     case 'trtc':
@@ -60,17 +50,14 @@ async function readLists(operator: MetroOperator, deps: MetroDeps): Promise<Metr
     case 'ntmetro':
       return [parseNtmetroNotices(await page(NTMETRO_NEWS_URL, deps), NTMETRO_NEWS_URL)];
     case 'tmrt':
-      // 新聞稿 carries the service changes (typhoon headway), 最新消息 the station notices.
       return Promise.all([tmrtList('draft', deps), tmrtList('news', deps)]);
     case 'krtc': {
-      // 重要公告 is only what is in force today (often nothing); 新聞稿 fills in the recent past.
       const [notice, news] = await Promise.all([page(KRTC_NOTICE_URL, deps), page(KRTC_NEWS_URL, deps)]);
       return [parseKrtcNotices(notice, KRTC_NOTICE_URL, true), parseKrtcNotices(news, KRTC_NEWS_URL)];
     }
   }
 }
 
-/** Lists joined newest first, a notice on two lists once, at most `MAX_NOTICES`. */
 export function mergeNotices(lists: readonly (readonly MetroNotice[])[]): MetroNotice[] {
   const seen = new Set<string>();
   const joined = lists.flat().filter((notice) => {
@@ -82,31 +69,25 @@ export function mergeNotices(lists: readonly (readonly MetroNotice[])[]): MetroN
   return newestFirst(joined).slice(0, MAX_NOTICES);
 }
 
-/** The operator's latest announcements, newest first, ≤ 10; throws when a list cannot be read. */
 export async function fetchNotices(operator: MetroOperator, deps: MetroDeps): Promise<MetroNotice[]> {
   return deps.memo(`notices-${operator}`, NOTICES_TTL_MS, async () => mergeNotices(await readLists(operator, deps)));
 }
 
-/** Enough for a typhoon notice to say what changes (TYMC's 直達車 line is in its first 60). */
 export const NOTICE_EXCERPT_MAX = 400;
 const NOTICE_BODY_TTL_MS = 30 * 60_000;
 
-/** The body without the title many pages repeat as its first line, cut at `NOTICE_EXCERPT_MAX`. */
 export function noticeExcerpt(body: string, title: string): string {
   const text = body.startsWith(title) ? body.slice(title.length).trim() : body;
   return text.length > NOTICE_EXCERPT_MAX ? `${text.slice(0, NOTICE_EXCERPT_MAX - 1)}…` : text;
 }
 
-/** The start of one notice's text: Taichung's from its list, the others' from the notice's own page. */
 export async function fetchNoticeExcerpt(notice: MetroNotice, deps: MetroDeps): Promise<string> {
-  // A link that fell back to the list page has no body of its own to read.
   if (Object.values(NOTICE_LIST_PAGES).some((pages) => pages.includes(notice.url))) throw new Error('the notice has no page of its own');
   const body = notice.body ?? await deps.memo(`notice-body-${notice.url}`, NOTICE_BODY_TTL_MS,
     async () => parseNoticeBody(notice.operator, await page(notice.url, deps)));
   return noticeExcerpt(body, notice.title);
 }
 
-/** Notices dated today, the `days - 1` days before it, or later (a notice dated ahead). */
 export function recentNotices(list: readonly MetroNotice[], today: string, days = 3): MetroNotice[] {
   const from = addDays(today, 1 - days);
   return list.filter((notice) => notice.date >= from);

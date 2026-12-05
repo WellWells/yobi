@@ -1,8 +1,3 @@
-/**
- * What the model reads from the metro tools: compact JSON (a browser provider keeps about 3,500
- * characters of one observation), station names the way the operator prints them, fares already
- * added up, and the rule behind every total, so the answer never has to do arithmetic.
- */
 import { concessionTotals } from './metroConcessions';
 import { NETWORK_INFO, NTMETRO_TRANSFER_DISCOUNT_NTD, TRANSFER_ALLOWANCE_MIN, networkName } from './metroNetworks';
 import type { PlannedLeg, PlannedOption } from './metroPlanner';
@@ -12,7 +7,6 @@ export function stationText(station: MetroStation): string {
   return `${station.codes.join('/')} ${station.zh}`;
 }
 
-/** Sources count past midnight on (24:28) so lists stay in order; the model reads "00:28 (+1)". */
 export function clockText(time: string): string {
   const match = /^(\d{2}):(\d{2})$/u.exec(time);
   if (!match || Number(match[1]) < 24) return time;
@@ -29,7 +23,6 @@ function departureText(d: MetroDeparture): string {
 
 const MAX_DEPARTURES_SHOWN = 3;
 
-/** `full` = the first option's legs: every ticket kind and note; later options keep fares and times only. */
 export function formatLeg(leg: PlannedLeg, full = true): Record<string, unknown> {
   const head = { network: networkName(leg.network), from: stationText(leg.from), to: stationText(leg.to) };
   if (!leg.quote) return { ...head, error: leg.error ?? 'no answer' };
@@ -48,10 +41,6 @@ export function formatLeg(leg: PlannedLeg, full = true): Record<string, unknown>
   };
 }
 
-/**
- * One way to ride. Only the first option (`full`) lists every ticket kind and note: the airport
- * line alone lists 11 ticket kinds, and a browser provider keeps about 3,500 characters.
- */
 export function formatOption(option: PlannedOption, full = true): Record<string, unknown> {
   const changes = option.legs.slice(1).map((leg) => stationText(leg.from));
   const concessions = option.legs.length > 1 && option.legs.every((leg) => leg.quote)
@@ -70,7 +59,6 @@ export function formatOption(option: PlannedOption, full = true): Record<string,
   };
 }
 
-/** The fare rules behind the totals, only those that apply to these options. */
 export function fareNotes(options: readonly PlannedOption[]): string[] {
   const notes: string[] = [];
   const multi = options.some((option) => new Set(option.legs.map((leg) => leg.network)).size > 1);
@@ -90,7 +78,6 @@ export function fareNotes(options: readonly PlannedOption[]): string[] {
   return notes;
 }
 
-/** The operators' pages the legs came from, one per page. */
 export function officialLinks(options: readonly PlannedOption[]): string[] {
   return [...new Set(options.flatMap((option) => option.legs.flatMap((leg) => leg.quote?.sources ?? [])))].slice(0, 6);
 }

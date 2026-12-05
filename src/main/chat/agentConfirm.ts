@@ -30,21 +30,15 @@ async function confirmMcpWrite(
   strings: Strings,
   origin: CommandOrigin,
 ): Promise<boolean> {
-  // A bot run has nobody at the desk to ask, so it can only refuse — before "always allow" is even
-  // read. That grant was the desktop user skipping their own dialog; it was never a write permission
-  // for whoever is paired with the bot.
   if (origin === 'bot') {
     sendLog(`🔒 [Agent] ${req.serverName}: ${req.toolName} — ${t(strings, 'agent.mcp.confirm.botDenied')}`);
     return false;
   }
-  // Sending and deleting are asked every time. "Always allow" was granted for edits; it was never a
-  // standing permission to mail other people or throw the user's things away.
   if (!req.forceAsk && isWriteAutoApproved(config.mcpServers, req.serverId)) {
     sendLog(`🔓 [Agent] ${req.serverName}: ${req.toolName} — ${t(strings, 'agent.mcp.confirm.autoApproved')}`);
     return true;
   }
 
-  // A built-in connector is not in config.mcpServers, so "always allow" has nowhere to be saved: hide it.
   const allowAlways = !req.forceAsk && !findBuiltinConnector(req.serverId);
   const choice = await ask({
     kind: 'mcp',
@@ -86,17 +80,6 @@ async function confirmFlowWrite(
   return choice !== 'deny';
 }
 
-/**
- * A command longer than `SHELL_COMMAND_MAX` is refused, not clipped: the string the user approves
- * must be exactly the string that runs, or a harmless-looking prefix could hide an appended payload.
- */
-/*
- * There is deliberately no "allow for the rest of this run": the agent reads untrusted pages into
- * the same prompt that picks the next command, so a blanket approval could be spent by the very run
- * that earned it. "Always allow" records only this command's programs and actions, and only when
- * the check could vouch for them (`req.trust`, see shellTrust.ts); without it a stray
- * `approveAlways` counts as a one-time approve.
- */
 async function confirmShell(
   req: ShellConfirmRequest,
   ask: Ask,
@@ -114,7 +97,6 @@ async function confirmShell(
   const rows = shellRows(req.facts, req.skill);
   const choice = await ask({
     kind: 'shell',
-    // WHOLE, never clipped. The dialog scrolls it; what is shown is what runs.
     command: req.command,
     interpreter: req.interpreter,
     cwd: req.cwd,
@@ -128,10 +110,6 @@ async function confirmShell(
   return choice !== 'deny';
 }
 
-/**
- * The program, its actions, the files named and the skill, one row each; a row with nothing in it
- * is left out. A command that is not plain has no facts, only its skill.
- */
 export function shellRows(facts: PlainCommandFacts | undefined, skill: string | undefined): AgentConfirmRow[] {
   return [
     { key: 'program', value: facts?.programs.join(' · ') ?? '' },
@@ -141,29 +119,17 @@ export function shellRows(facts: PlainCommandFacts | undefined, skill: string | 
   ].filter((row) => row.value !== '');
 }
 
-/**
- * The shell as a user knows it. A path is shown whole: on macOS/Linux it is the program that will
- * be started, and `/tmp/x/bash` is not the user's bash.
- */
 function interpreterLabel(interpreter: string): string {
   if (/^powershell(\.exe)?$/i.test(interpreter)) return 'PowerShell';
   if (/^cmd(\.exe)?$/i.test(interpreter)) return 'cmd';
   return interpreter;
 }
 
-/**
- * The chat question that stands in for the shell dialog on a bot run: the whole command in a code
- * block whose fence outlasts any backtick run inside it, so no command can close the block early
- * and dress its tail up as prose.
- */
 export function shellApprovalText(req: ShellConfirmRequest, strings: Strings): ShellApprovalText {
   const lead = t(strings, 'agent.shell.approve.question', { shell: interpreterLabel(req.interpreter) });
   const run = t(strings, 'agent.shell.approve.run');
   const cancel = t(strings, 'agent.shell.approve.cancel');
   const question = `${lead}\n\n${fencedCommand(req.command)}`;
-  // Offered only when the run passed what the grant would cover (the owner's chat, a command the
-  // check can vouch for); the hint names it the way the desktop dialog does.
-  // A delete, a send or an install is asked every time; the question says so, so the missing button reads as a rule.
   if (req.oneTimeAction) {
     return { question: `${question}\n\n${t(strings, 'agent.shell.oneTimeHint', { action: req.oneTimeAction })}`, choices: [run, cancel] };
   }
@@ -175,10 +141,6 @@ export function shellApprovalText(req: ShellConfirmRequest, strings: Strings): S
   };
 }
 
-/**
- * One `name: value` line. Both parts are written out (`writeOutUnseen`): a break in either becomes
- * `\n`, a direction override its code, and a name cannot open with `>` — the mark a fold starts with.
- */
 function argLine(key: string, value: string): string {
   return `${writeOutUnseen(key).replace(/^>/, '\\>')}: ${writeOutUnseen(value)}`;
 }
@@ -198,11 +160,6 @@ function flattenArg(value: unknown, key: string, out: string[]): void {
   out.push(argLine(key, String(value)));
 }
 
-/**
- * A call's arguments as a person reads them: one `name: value` line each, nested ones dotted
- * (`transition.id: 31`), instead of a JSON block. Every argument is there — it is what runs —
- * clipped at the dialog's length.
- */
 export function readableArgs(args: Record<string, unknown>): string {
   const lines: string[] = [];
   flattenArg(args, '', lines);
@@ -210,22 +167,10 @@ export function readableArgs(args: Record<string, unknown>): string {
   return text.length > ARGS_PREVIEW_LIMIT ? `${text.slice(0, ARGS_PREVIEW_LIMIT)}…` : text;
 }
 
-/**
- * A contract row's value as the chat shows it. It comes from the call's arguments or from what a
- * connector read (a mail's subject), so it is written out like an argument: it cannot draw a line
- * of its own or read differently from what runs. An `items` row is a list, one item per line.
- */
 function rowValue(key: string, value: string): string {
-  return key === 'items' ? value.split('\n').map(writeOutUnseen).join('\n') : writeOutUnseen(value);
+  return key === 'items' || key === 'photos' ? value.split('\n').map(writeOutUnseen).join('\n') : writeOutUnseen(value);
 }
 
-/**
- * The chat question that stands in for the change dialog on the owner's bot chat. It opens with the model's own sentence saying
- * what will change, by name — only the model knows that transition "31" is "Done" — and under it
- * what the program read off the call itself (connector, operation, the contract's rows, a warning
- * when it sends or deletes), so a sentence that does not match is visible. Every argument follows,
- * folded when there is something readable above it; what it shows is what is stored to run.
- */
 export function connectorApprovalText(req: McpConfirmRequest, strings: Strings): ShellApprovalText {
   const translate = (key: string, vars: Record<string, string>) => t(strings, key, vars);
   const action = toolDisplayName({ serverId: req.serverId, tool: req.toolName, title: req.toolTitle }, translate);
@@ -250,7 +195,6 @@ export function buildAgentConfirm(
   getMainWin: GetWin,
   strings: Strings,
   origin: CommandOrigin,
-  /** The run asking, so the chat can show the request inside its turn (see `AgentConfirmPayload`). */
   runId?: string,
 ): (req: AgentConfirmRequest) => Promise<boolean> {
   const ask: Ask = (request) => askRenderer(getMainWin(), request, runId);

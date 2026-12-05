@@ -1,8 +1,3 @@
-/**
- * Builds the live, in-process bilibili MCP connection: the video reader (the site's hidden window
- * on its sign-in partition, where the connector's sign-in lives) behind an McpServer, linked to an SDK
- * Client over InMemoryTransport (no network, no port). Loaded lazily by the registry.
- */
 import { readBilibiliWords } from '../flow/skills/bilibiliVideo';
 import { bilibiliVideoRef } from '../../shared/linkSites/rows';
 import { bilibiliVideoUrl } from '../../shared/linkSites/bilibiliLinks';

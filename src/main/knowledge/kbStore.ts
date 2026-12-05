@@ -1,9 +1,3 @@
-/**
- * The knowledge bases' indexes: one SQLite file per base under `<userData>/knowledge/`, opened on
- * first use and kept open. One sync at a time per base — a second caller waits for the running one
- * rather than reading the folder twice. An index made for another folder (the user pointed the base
- * somewhere else) is thrown away and rebuilt.
- */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { KnowledgeBase } from '../../shared/knowledgeBase';
@@ -13,14 +7,8 @@ import type { KbHit } from './kbIndex';
 import { syncKbFolder } from './kbSync';
 import type { KbSyncResult } from './kbSync';
 
-/**
- * `done`/`total`: while indexing, files read so far of those that changed. `failed`: files with no
- * text (scanned PDFs, passwords, damaged files). `syncedAt`: epoch ms of the last finished sync, 0 =
- * never. `error`: English, for the log; the settings page has its own words for a missing folder.
- */
 export type KbStatus = KnowledgeStatus;
 
-/** A sync newer than this is fresh enough for a question; a folder is not listed on every question. */
 export const KB_FRESH_MS = 60_000;
 
 let baseDir = '';
@@ -29,7 +17,6 @@ const running = new Map<string, Promise<KbSyncResult>>();
 const statuses = new Map<string, KbStatus>();
 const listeners = new Set<(status: KbStatus) => void>();
 
-/** Set once at start-up (`<userData>/knowledge`); tests point it at a temporary folder. */
 export function setKnowledgeDirectory(dir: string): void {
   baseDir = dir;
 }
@@ -49,7 +36,6 @@ function removeIndexFiles(id: string): void {
     try {
       fs.rmSync(`${indexFile(id)}${suffix}`, { force: true });
     } catch {
-      // A file still held is overwritten on the next build.
     }
   }
 }
@@ -65,9 +51,6 @@ function openIndex(kb: KnowledgeBase): KbIndex {
   let index = new KbIndex(indexFile(kb.id));
   const madeFor = index.meta('folder');
   if ((madeFor && madeFor !== kb.folder) || index.meta('schema') !== KB_INDEX_SCHEMA_VERSION) {
-    // The text is rebuilt from the folder; the summaries cannot be, so they move to the new index
-    // and rejoin their files as the sync reads them (a schema bump must never cost the
-    // user the analyses they ran).
     const carried = index.summariesToCarry();
     index.close();
     removeIndexFiles(kb.id);
@@ -88,12 +71,10 @@ function publish(status: KbStatus): void {
   for (const listener of listeners) listener(status);
 }
 
-/** Files nothing can be searched in: no text of their own and no AI description either. */
 function countFailed(index: KbIndex): number {
   return index.files().filter((file) => file.error && file.aiChars === 0).length;
 }
 
-/** Republishes a base's status after its index changed outside a sync (an AI description). */
 export function refreshKbStatus(kb: KnowledgeBase): void {
   if (running.has(kb.id)) return;
   const index = openIndex(kb);
@@ -101,7 +82,6 @@ export function refreshKbStatus(kb: KnowledgeBase): void {
   publish({ ...known, ...index.totals(), failed: countFailed(index) });
 }
 
-/** What the settings page shows for a base, before or without a sync. */
 export function kbStatus(kb: KnowledgeBase): KbStatus {
   const known = statuses.get(kb.id);
   if (known) return known;
@@ -121,7 +101,6 @@ export interface KbSyncCallOptions {
   signal?: AbortSignal;
 }
 
-/** Reads what changed in the base's folder; a sync already running is awaited, not repeated. */
 export function syncKnowledgeBase(kb: KnowledgeBase, opts: KbSyncCallOptions): Promise<KbSyncResult> {
   const pending = running.get(kb.id);
   if (pending) return pending;
@@ -152,7 +131,6 @@ export function syncKnowledgeBase(kb: KnowledgeBase, opts: KbSyncCallOptions): P
   return job;
 }
 
-/** Syncs first when the last sync is older than `KB_FRESH_MS` (or never ran). */
 export async function ensureKnowledgeBaseFresh(kb: KnowledgeBase, opts: KbSyncCallOptions): Promise<void> {
   const status = kbStatus(kb);
   if (running.has(kb.id) || Date.now() - status.syncedAt > KB_FRESH_MS) await syncKnowledgeBase(kb, opts);
@@ -166,7 +144,6 @@ export function knowledgeBaseIndex(kb: KnowledgeBase): KbIndex {
   return openIndex(kb);
 }
 
-/** A base the user removed: its index goes with it. */
 export function dropKnowledgeBase(id: string): void {
   const open = indexes.get(id);
   if (open) {
@@ -177,7 +154,6 @@ export function dropKnowledgeBase(id: string): void {
   if (baseDir) removeIndexFiles(id);
 }
 
-/** Closes every index (quit, factory reset). */
 export function closeKnowledgeBases(): void {
   for (const { index } of indexes.values()) index.close();
   indexes.clear();

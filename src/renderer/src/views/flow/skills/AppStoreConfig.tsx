@@ -10,11 +10,6 @@ import type { SkillConfigProps } from './types';
 const STOREFRONT = /^[a-z]{2}$/i;
 const STORES = ['appstore', 'googleplay'] as const;
 
-/**
- * The app store step: an app's name or link, which store (App Store or Google Play; a link picks
- * its own, so the choice is left out then), and which country (prices and in-app purchases differ
- * by country). Name and country are free text so a `{{variable}}` from an earlier step fits either.
- */
 export const AppStoreConfig: React.FC<SkillConfigProps> = ({ step, onChange, t }) => {
   const query = step.config.query ?? '';
   const country = step.config.country ?? '';

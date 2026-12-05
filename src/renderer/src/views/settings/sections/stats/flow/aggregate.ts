@@ -25,23 +25,16 @@ export interface StepRow {
   reason: FlowErrorReason | null;
   avgMs: number;
   latest: FlowErrorSample | null;
-  /** Days of the range the step ran on, newest first. */
   days: StepDay[];
-  /** What it said, newest first, each message once. */
   messages: FlowErrorSample[];
-  /** Whether it is still failing; null when the stored days cannot tell. */
   status: FailureStatus | null;
-  /** When it last worked, empty when the stored days do not say. */
   lastOkAt: string;
-  /** Failures no incident accounts for, and the reason most of them share. */
   ownFailures: number;
   ownReason: FlowErrorReason | null;
 }
 
-/** An incident as the page shows it: several flows failing together, as one row. */
 export interface IncidentRow extends Incident {
   flows: { flowId: string; name: string; failures: number }[];
-  /** Every flow in it works again, or at least one is still failing. */
   status: FailureStatus | null;
 }
 
@@ -57,9 +50,7 @@ export interface FlowRow {
 
 export interface FlowStatsAggregate {
   flows: FlowRow[];
-  /** Several flows failing together, newest first. */
   incidents: IncidentRow[];
-  /** Every step that failed on its own, still failing first — the answer to "what is breaking". */
   issues: StepRow[];
   totalRuns: number;
   totalFailures: number;
@@ -105,7 +96,6 @@ function stepKeyOf(flowId: string, stepId: string): string {
   return `${flowId}:${stepId}`;
 }
 
-/** Newest first, each message once: the same timeout 34 times over says one thing. */
 function distinctMessages(samples: readonly FlowErrorSample[]): FlowErrorSample[] {
   const seen = new Set<string>();
   return samples.filter((sample) => {
@@ -122,7 +112,6 @@ function statusRank(status: FailureStatus | null): number {
   return status ? STATUS_RANK[status] : UNKNOWN_RANK;
 }
 
-/** Takes what the incidents account for out of each step's own figures. */
 function separateIncidents(rows: Map<string, StepRow>, incidents: readonly Incident[]): void {
   const taken = new Map<string, Partial<Record<FlowErrorReason, number>>>();
   for (const incident of incidents) {
@@ -145,12 +134,6 @@ function separateIncidents(rows: Map<string, StepRow>, incidents: readonly Incid
   }
 }
 
-/**
- * The step's own last failure inside the incident. Its later runs in the incident's last hour can
- * have worked already, so the end of that hour is only the fallback when the capped samples never
- * held one. Null when they did but later failures that day pushed it out: a full day of samples
- * with none inside says nothing about when inside the incident it last failed.
- */
 function lastFailureIn(incident: Incident, samples: readonly FlowErrorSample[]): string | null {
   const from = incident.from.toISOString();
   const to = incident.to.toISOString();
@@ -161,10 +144,6 @@ function lastFailureIn(incident: Incident, samples: readonly FlowErrorSample[]):
   return thatDay >= MAX_ERROR_SAMPLES ? null : to;
 }
 
-/**
- * Whether a step worked again after its last failure in the incident. Its later failures of its
- * own are its own row's story, so they never hold an incident that is over open.
- */
 function statusAfter(row: StepRow, incident: Incident, samples: readonly FlowErrorSample[]): FailureStatus | null {
   if (row.lastOkAt) {
     if (row.lastOkAt >= incident.to.toISOString()) return 'recovered';
@@ -177,7 +156,6 @@ function statusAfter(row: StepRow, incident: Incident, samples: readonly FlowErr
   return row.days.some((day) => day.ok > 0) ? null : 'ongoing';
 }
 
-/** `samples` are each step's stored error samples, newest first. */
 function incidentRow(
   incident: Incident,
   rows: Map<string, StepRow>,
@@ -193,16 +171,10 @@ function incidentRow(
     flow.failures += count;
     flows.set(row.flowId, flow);
   }
-  // Only a step that has not worked since its last failure in the incident keeps it open.
   const status = statuses.includes('ongoing') ? 'ongoing' : statuses.includes(null) ? null : 'recovered';
   return { ...incident, flows: [...flows.values()].sort((a, b) => b.failures - a.failures), status };
 }
 
-/**
- * Labels come from the live flow definitions, never from the store, so a renamed step reads
- * correctly and a deleted one simply stops being listed — the same contract the key stats have
- * with deleted BYOK keys.
- */
 export function aggregateFlowStats(
   snapshot: FlowMetricsSnapshot | null,
   flows: FlowDefinition[],
@@ -316,7 +288,6 @@ export function flowSuccessRate(row: FlowRow): number {
   return row.runTotal > 0 ? row.runs.success / row.runTotal : 0;
 }
 
-/** Seconds once past a second: a step that averages 47 s is the story, not 47,231 ms. */
 export function formatDuration(ms: number): string {
   if (ms <= 0) return '—';
   if (ms < 1_000) return `${ms} ms`;

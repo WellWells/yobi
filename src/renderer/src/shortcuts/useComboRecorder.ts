@@ -17,10 +17,6 @@ export interface ComboRecorderOptions {
   onCommit: (combo: string) => void;
   onAbort?: () => void;
   allowBareKeys?: boolean;
-  /**
-   * Backspace or Delete pressed alone commits an empty combo: the shortcut is switched off.
-   * Settings has no on/off switch beside a shortcut, so this is how one is turned off.
-   */
   clearable?: boolean;
 }
 
@@ -58,7 +54,6 @@ export function useComboRecorder({
   const [rejected, setRejected] = useState(false);
 
   useEffect(() => {
-    // Only a field that is actually recording pauses the global hotkeys; the cleanup unpauses.
     if (!recording) return undefined;
     void settingsApi.setHotkeyPaused(true).catch(() => {});
     return () => { void settingsApi.setHotkeyPaused(false).catch(() => {}); };

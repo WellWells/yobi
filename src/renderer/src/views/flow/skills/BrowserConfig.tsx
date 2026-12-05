@@ -12,10 +12,6 @@ import { parseBrowserUrlRows, pasteBrowserUrlRows, serializeBrowserUrlRows } fro
 
 interface UrlRow { id: number; value: string }
 
-/**
- * From this many rows the form counts them and says the step has five minutes for all of them
- * (`runtime.ts`): the pages are read one after another.
- */
 export const LONG_URL_LIST = 20;
 
 export const BrowserConfig: React.FC<SkillConfigProps> = ({ step, onChange, t }) => {
@@ -128,8 +124,7 @@ export const BrowserConfig: React.FC<SkillConfigProps> = ({ step, onChange, t })
         />
       )}
 
-      {/* The cover is single-page only: with more rows the runner skips it, so a cover turned on
-          before the second row stays in view, marked, until it is turned off. */}
+      {}
       {(rows.length === 1 || includeImage) && (
         <SettingRow
           label={t('flow.skill.includeImage')}

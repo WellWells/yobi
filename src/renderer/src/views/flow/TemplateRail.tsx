@@ -13,19 +13,12 @@ import classes from './FlowTemplatesModal.module.css';
 
 interface TemplateRailProps {
   label: string;
-  /** One line on what the whole category does, so a tile can carry nothing but its name. */
   blurb: string;
   templates: FlowTemplate[];
   t: (key: string) => string;
   onPick: (template: FlowTemplate) => void;
 }
 
-/**
- * One category of the gallery: its heading, then a sideways rail of tiles. The rail hides its
- * scrollbar, so while it holds more than fits, a pair of chevrons sits at the end of the heading
- * (beside it rather than over the tiles, so neither the first tile nor the edge tile moves when
- * one turns on), each disabled once its end is in view.
- */
 export const TemplateRail: React.FC<TemplateRailProps> = ({ label, blurb, templates, t, onPick }) => {
   const { ref, ends, measure, page } = useScrollEnds<HTMLDivElement>();
   const dragScroll = useDragScroll();
@@ -56,9 +49,6 @@ export const TemplateRail: React.FC<TemplateRailProps> = ({ label, blurb, templa
             : tpl.setupCount > 0
               ? fillTemplate(t('flow.templates.setup'), { count: String(tpl.setupCount) })
               : t('flow.templates.ready');
-          // The description lives in the tooltip to keep tiles short; a tooltip is mouse-only,
-          // so it also goes into the accessible name, after the tile's own text (WCAG 2.5.3:
-          // the name starts with what is shown, so speech input can say it).
           return (
             <Tooltip
               key={tpl.key}
@@ -79,7 +69,7 @@ export const TemplateRail: React.FC<TemplateRailProps> = ({ label, blurb, templa
                   {t(tpl.titleKey)}
                 </Text>
 
-                {/* One fact per tile: how you invoke it, or how much it wants from you. */}
+                {}
                 <Box className={classes.meta}>
                   {tpl.command || tpl.hotkey ? (
                     <Code fz={11} fw={600}>{fact}</Code>

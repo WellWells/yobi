@@ -7,7 +7,6 @@ import { FieldPair } from './FieldPair';
 import { isValidDownloadUrlOrVar } from './validation';
 import type { SkillConfigProps } from './types';
 
-/** Why the URL will not download, as the runner would refuse it; null when it will. */
 export function downloadUrlError(url: string): 'httpsOnly' | 'invalid' | null {
   if (isValidDownloadUrlOrVar(url)) return null;
   return /^[a-z][a-z\d+.-]*:\/\//i.test(url.trim()) ? 'httpsOnly' : 'invalid';

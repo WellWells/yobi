@@ -8,7 +8,6 @@ export interface EmptyStateProps {
   label: React.ReactNode;
   fill?: boolean;
   children?: React.ReactNode;
-  /** Still fetching: shows a loader, so a slow read never claims the user's saved data is gone. */
   busy?: boolean;
 }
 

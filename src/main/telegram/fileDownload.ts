@@ -15,8 +15,6 @@ const FETCH_TIMEOUT_MS = 60_000;
 const TELEGRAM_FILE_ORIGIN = 'https://api.telegram.org';
 
 // SECURITY: filePath is remote input interpolated into a URL — check it, never assume it.
-// Reject traversal segments and scheme smuggling, and require the assembled URL to still
-// point at the intended host.
 export function buildTelegramFileUrl(token: string, filePath: string): string {
   const clean = filePath.trim();
   if (!clean || !/^[A-Za-z0-9_\-./]+$/.test(clean)) {

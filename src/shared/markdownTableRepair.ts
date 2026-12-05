@@ -1,18 +1,3 @@
-/**
- * Rejoins GFM table rows that a provider split across physical lines.
- *
- * Every AI web UI serialises a multi-line table cell as `<br>`, and some of them
- * also wrap the row itself — occasionally with a blank line in the middle. GFM
- * parses one row per physical line, so the row ends at the wrap and every later
- * row falls out of the table and renders as a paragraph of pipes. Rejoining the
- * row before the parser sees it is the only place that damage can be undone.
- *
- * The repair only engages on the closed-pipe style, where the delimiter row ends
- * with `|`. That is the signal that every row is meant to end with `|` too, so a
- * row that does not is provably truncated. Tables written in the open style
- * (`| --- | ---`) are legal without trailing pipes and are left untouched.
- */
-
 import { closesFence, parseFenceOpen } from './markdownFences';
 import type { FenceOpen } from './markdownFences';
 
@@ -21,7 +6,6 @@ const HEADING_RE = /^ {0,3}#{1,6}(\s|$)/;
 const TRAILING_BR_RE = /<br\s*\/?>$/i;
 const LEADING_BR_RE = /^<br\s*\/?>/i;
 
-/** Splits on pipes that are not escaped, so a `\|` inside a cell never ends it. */
 function splitCells(row: string): string[] {
   const cells: string[] = [];
   let current = '';
@@ -62,12 +46,6 @@ function isDelimiterRow(line: string): boolean {
   return inner.length > 0 && inner.every((cell) => /^:?-+:?$/.test(cell.trim()));
 }
 
-/**
- * Joins a wrapped row back onto its head. A seam between two `<br>` tags keeps
- * one of them — that pair is the wrap artifact, not a blank line the author
- * asked for — and any other seam gets the single space a soft break would have
- * rendered as.
- */
 function mergeSeam(head: string, tail: string): string {
   if (!TRAILING_BR_RE.test(head)) return `${head} ${tail}`;
   return head + tail.replace(LEADING_BR_RE, '');
@@ -78,12 +56,6 @@ interface JoinedRow {
   next: number;
 }
 
-/**
- * `stopBeforeNewTable` separates the two callers. A body row must never absorb
- * the header of the next table — it also ends with `|`, so it looks exactly like
- * the missing tail. A wrapped header, on the other hand, is only ever confirmed
- * BY the delimiter row that follows it, so that same shape is its proof.
- */
 function joinSplitRow(lines: string[], start: number, stopBeforeNewTable: boolean): JoinedRow | null {
   let text = lines[start].trimEnd();
   let index = start + 1;
@@ -93,8 +65,6 @@ function joinSplitRow(lines: string[], start: number, stopBeforeNewTable: boolea
     scanned += 1;
     index += 1;
     if (candidate.trim() === '') continue;
-    // A fence, a heading or a delimiter row opens a block of its own: the row was
-    // never going to close, so leave the whole run exactly as the author wrote it.
     if (parseFenceOpen(candidate) || isDelimiterRow(candidate) || HEADING_RE.test(candidate)) return null;
     if (stopBeforeNewTable && index < lines.length && isDelimiterRow(lines[index]) && endsWithPipe(lines[index])) {
       return null;
@@ -110,7 +80,6 @@ interface TableHead {
   delimiter: number;
 }
 
-/** Cells between the optional outer pipes, the count GFM compares a header against its delimiter row with. */
 function innerCellCount(row: string): number {
   const cells = splitCells(row.trim());
   const from = cells[0].trim() === '' ? 1 : 0;
@@ -129,9 +98,6 @@ function tableHeadAt(lines: string[], index: number): TableHead | null {
     return closedDelimiter(index + 1) ? { text: line, delimiter: index + 1 } : null;
   }
 
-  // A wrapped header only counts once the delimiter row confirms a table follows, and only with
-  // as many cells as that row: prose holding a pipe (a link title such as "News | Site") would
-  // otherwise swallow the paragraphs after it up to the real header.
   const joined = joinSplitRow(lines, index, false);
   if (!joined || !closedDelimiter(joined.next)) return null;
   if (innerCellCount(joined.text) !== innerCellCount(lines[joined.next])) return null;

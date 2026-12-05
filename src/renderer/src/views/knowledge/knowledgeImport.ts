@@ -3,11 +3,6 @@ import { showAppNotice } from '../../hooks/useUiNotifications';
 import { useKnowledgeStore } from '../../store/useKnowledgeStore';
 import { fillTemplate } from '../../../../shared/fillTemplate';
 
-/**
- * Adds files to a base — dropped on its page or its sidebar row, or picked — by copying them into
- * its folder (main skips folders and types a base does not read); the folder watcher reads them.
- * Says how many went in and how many did not.
- */
 export async function importPathsIntoKnowledgeBase(kbId: string, paths: string[], t: (key: string) => string): Promise<boolean> {
   if (paths.length === 0) return false;
   const result = await knowledgeApi.importFiles(kbId, paths).catch(() => null);

@@ -4,20 +4,10 @@ import { parseIsoDuration } from '../../downloader/dashManifest';
 import { arr, num, obj, str, type Json } from './jsonPick';
 import type { XMedia, XPost } from './xPosts';
 
-/*
- * Parsing a Spotlight page. Its JSON-LD has the video (`VideoObject`), who posted it and the first
- * comments (`SocialMediaPosting`); the stream the page is built from (`self.__next_f`) has the
- * creator's own caption. JSON-LD's `headline` is that caption when there is one and Snapchat's own
- * words otherwise; its description of the footage is always Snapchat's. The same page carries other
- * people's videos ("up next"), so only what names this video's id is read.
- */
-
-/** Snapchat's media hosts (`cf-st.sc-cdn.net`, `bolt-gcdn.sc-cdn.net`). */
 export function isSnapchatMediaHost(host: string): boolean {
   return /(?:^|\.)sc-cdn\.net$/i.test(host);
 }
 
-/** An https URL on Snapchat's media hosts; "" for anything else. */
 function mediaUrl(value: unknown): string {
   try {
     const url = new URL(str(value).trim());
@@ -43,7 +33,6 @@ function jsonLd(html: string): Json[] {
   });
 }
 
-/** What the page's script stream says, its chunks joined: an object may start in one and end in the next. */
 function flightText(html: string): string {
   return [...html.matchAll(/self\.__next_f\.push\((\[1,"[\s\S]*?"\])\)<\/script>/g)].map((match) => {
     try {
@@ -54,7 +43,6 @@ function flightText(html: string): string {
   }).join('');
 }
 
-/** The JSON object that starts at `start`, braces inside its strings not counted; undefined when it is cut off. */
 function objectAt(text: string, start: number): Json | undefined {
   let depth = 0;
   let quoted = false;
@@ -76,10 +64,8 @@ function objectAt(text: string, start: number): Json | undefined {
   return undefined;
 }
 
-/** How the stream writes a value that is not there. */
 const UNDEFINED = '$undefined';
 
-/** A string of the stream: `$undefined` and a `$<hex>` reference to another row are not text, `$$` is a "$". */
 function flightString(value: unknown): string {
   const text = str(value);
   if (!text.startsWith('$')) return text;
@@ -87,14 +73,10 @@ function flightString(value: unknown): string {
 }
 
 export interface SnapchatPage {
-  /** JSON-LD's `SocialMediaPosting` and `VideoObject` of this video. */
   posting?: Json;
   video?: Json;
-  /** The stream's own record of this video: caption, counts, addresses. */
   flight?: Json;
-  /** What the stream says the video shows, before JSON-LD fills in for a missing one; undefined when the stream was not read. */
   shows?: unknown;
-  /** The page knows the id and has no video for it: the Spotlight does not exist (it still answers 200). */
   missing: boolean;
 }
 
@@ -102,17 +84,14 @@ function handleOf(person: unknown): string {
   return str(obj(person)?.alternateName);
 }
 
-/** What a Spotlight page holds about the video `id`, and about no other. */
 export function readSnapchatPage(html: string, id: string): SnapchatPage {
   const stream = flightText(html);
-  // The page's own video comes first in the stream, its props from `videoId` on.
   const marker = `"videoId":${JSON.stringify(id)}`;
   const at = stream.indexOf(marker);
   const props = at >= 0 ? objectAt(`{${stream.slice(at)}`, 0) : undefined;
   const flight = obj(props?.video);
   const nodes = jsonLd(html);
   const video = nodes.find((node) => node['@type'] === 'VideoObject' && str(node.url).split(/[/?#]/).includes(id));
-  // The posting names its author, not its id.
   const account = handleOf(video?.creator) || flightString(flight?.postingUsername);
   const posting = account
     ? nodes.find((node) => node['@type'] === 'SocialMediaPosting' && handleOf(node.author) === account)
@@ -126,7 +105,6 @@ function counted(video: Json | undefined, action: string): number {
   return num(entry?.userInteractionCount);
 }
 
-/** Epoch ms of an ISO date; 0 when it is not one. */
 function time(value: unknown): number {
   const at = Date.parse(str(value));
   return Number.isFinite(at) ? at : 0;
@@ -148,24 +126,16 @@ function pageMedia({ video, flight }: SnapchatPage): XMedia[] {
 }
 
 export interface SnapchatLabels {
-  /** Snapchat's words about the footage, marked as not the creator's. */
   description(text: string): string;
   transcript(text: string): string;
 }
 
-/** The same text but for its spaces and line breaks (a headline is one line). */
 function sameWords(a: string, b: string): boolean {
   return a.replace(/\s+/g, ' ') === b.replace(/\s+/g, ' ');
 }
 
-/**
- * The creator's caption, then what Snapchat says the video shows. `transcript`: what is said in it
- * too, which only an analysis reads. A video Snapchat has no words for gets the same translated
- * stand-in as its JSON-LD headline and description ("Spotlight Snap"), which says nothing.
- */
 function postText({ posting, video, flight, shows }: SnapchatPage, labels: SnapchatLabels, transcript: boolean): string {
   const headline = str(posting?.headline).trim();
-  // A caption kept in another row of the stream is there, and the headline is then that caption.
   const elsewhere = /^\$[0-9a-f]+$/.test(str(flight?.caption));
   const caption = flightString(flight?.caption).trim() || (elsewhere ? headline : '');
   const described = (str(posting?.text) || str(video?.description) || flightString(shows)).trim();
@@ -179,7 +149,6 @@ function postText({ posting, video, flight, shows }: SnapchatPage, labels: Snapc
   ].filter(Boolean).join('\n\n');
 }
 
-/** The Spotlight as a post; null when the page holds neither its JSON-LD video nor its own record. */
 export function snapchatPost(page: SnapchatPage, id: string, labels: SnapchatLabels, options: { transcript: boolean }): XPost | null {
   const { posting, video, flight } = page;
   if (!video && !flight) return null;

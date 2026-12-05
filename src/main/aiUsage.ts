@@ -14,7 +14,6 @@ export interface AiUsageReport {
 }
 
 export interface AiUsageOptions {
-  /** Host-owned settings only, never fields from the model's tool call. */
   env?: NodeJS.ProcessEnv;
   writeRoots: readonly string[];
   signal?: AbortSignal;
@@ -59,7 +58,6 @@ function pathDirs(env: NodeJS.ProcessEnv): string[] {
     .map((dir) => dir.trim().replace(/^"(.*)"$/, '$1')).filter(localAbsolute);
 }
 
-/** Child discovery cannot pick up a script the agent wrote, or an inherited loader hook. */
 export async function aiUsageEnvironment(env: NodeJS.ProcessEnv, writeRoots: readonly string[]): Promise<NodeJS.ProcessEnv> {
   const clean: NodeJS.ProcessEnv = {};
   for (const key of CHILD_ENV) {
@@ -103,7 +101,6 @@ async function nativeBinary(file: string): Promise<boolean> {
   }
 }
 
-/** Resolve a native installation, never a shell alias, wrapper, current-directory file or model path. */
 async function locate(env: NodeJS.ProcessEnv, roots: readonly string[]): Promise<{ file?: string; error?: string }> {
   for (const dir of [...new Set(installDirs(env))]) {
     const candidate = path.join(dir, BINARY);
@@ -137,7 +134,6 @@ function safeOutput(value: string, env: NodeJS.ProcessEnv): string {
   return maskSecrets(text, true).trim();
 }
 
-/** Supply the local wall clock and offset together so the model never converts UTC itself. */
 function localTimestamp(now: Date): string {
   const pad = (value: number): string => String(value).padStart(2, '0');
   const offset = -now.getTimezoneOffset();
@@ -145,7 +141,6 @@ function localTimestamp(now: Date): string {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}${zone}`;
 }
 
-/** One immutable operation. Neither its executable, arguments, environment nor cwd comes from an LLM. */
 export async function readAiUsage(options: AiUsageOptions): Promise<AiUsageReport> {
   options.signal?.throwIfAborted();
   const env = options.env ?? process.env;

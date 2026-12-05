@@ -1,8 +1,3 @@
-/**
- * Electron wiring for the Mail connector: the account from config, the shared IMAP connection, the
- * MIME parser, SMTP through the email step's composer, and attachments saved into Downloads/Yobi.
- * Loaded lazily by the registry, so imapflow and mailparser never load at startup.
- */
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
@@ -27,7 +22,6 @@ import { createMailMcpServer, normalizeAttachmentArgs } from './mailMcpServer';
 import type { AddressLike } from './mailMessage';
 import { createMailService, MailToolError, type MailAccountRef, type MailService, type ParsedMail } from './mailService';
 
-/** Larger attachments are left in the mailbox: most mail services cap a message at 25 MB anyway. */
 export const ATTACHMENT_SAVE_MAX_BYTES = 50 * 1024 * 1024;
 
 function mailSource(): MailAccountsSource {
@@ -38,14 +32,12 @@ function accountById(id: string): MailAccount | null {
   return usableMailAccounts(mailSource()).find((account) => account.id === id) ?? null;
 }
 
-/** Microsoft's own SMTP hosts (Outlook.com, Microsoft 365) save every sent message in Sent. */
 const MICROSOFT_SMTP_HOSTS = /(^|\.)(outlook\.com|office365\.com)$/i;
 
 export function serverFilesSent(account: MailAccount): boolean {
   return account.auth === 'microsoft' || MICROSOFT_SMTP_HOSTS.test(account.smtp.host.trim());
 }
 
-/** Every usable account, the default first: what the service picks when nothing is named. */
 export function mailAccountRefs(): MailAccountRef[] {
   const usable = usableMailAccounts(mailSource());
   const first = defaultMailAccount(mailSource());
@@ -58,13 +50,11 @@ export function mailAccountRefs(): MailAccountRef[] {
 const connectors = new Map<string, MailConnector>();
 let service: MailService | null = null;
 
-// The confirmation dialog names the account a draft or a mail goes out from when nothing else does.
 setMailAccountAddress(
   () => defaultMailAccount(mailSource())?.address ?? '',
   (id) => accountById(id)?.address ?? '',
 );
 
-/** One IMAP connection per account, made on first use. */
 function connectorFor(accountId: string): MailConnector {
   let connector = connectors.get(accountId);
   if (!connector) {
@@ -98,18 +88,10 @@ export async function parseMail(raw: Buffer): Promise<ParsedMail> {
   };
 }
 
-/**
- * Mail-borne types beyond the shared download list: macro-enabled Office files, OneNote and the
- * script containers phishing mail favours. Opening one is the attack, so they stay in the mailbox.
- */
 const MAIL_BLOCKED_EXTENSIONS: ReadonlySet<string> = new Set([
   'docm', 'dotm', 'xlsm', 'xltm', 'xlam', 'pptm', 'potm', 'ppam', 'one', 'onepkg', 'hta', 'wsc', 'sct',
 ]);
 
-/**
- * Same rules as `file_download` — no programs, scripts or archives, judged by the name it will be
- * saved under and by its first bytes — plus the mail-borne types above.
- */
 export async function saveMailAttachment(name: string, content: Buffer): Promise<string> {
   const safeName = sanitizeDownloadName(name) || 'attachment';
   if (isRunnableName(safeName) || MAIL_BLOCKED_EXTENSIONS.has(declaredExtension(safeName))
@@ -153,7 +135,6 @@ function mailService(): MailService {
   return service;
 }
 
-/** The flow step reads through the same service, connection and parser as the connector. */
 export function sharedMailService(): MailService {
   return mailService();
 }
@@ -167,10 +148,6 @@ export function prepareMailCall(args: Record<string, unknown>, access: McpCallAc
   return 'denied' in normalized ? Promise.resolve(normalized) : prepareAttachmentCall(normalized.args, 'attachments', access);
 }
 
-/**
- * Drops IMAP connections: one account's (it was removed or signed in again), or all (the connector
- * was switched off). A removed or re-signed Microsoft mailbox also drops its cached access token.
- */
 export async function closeMailConnection(accountId?: string): Promise<void> {
   const ids = accountId ? [accountId] : [...connectors.keys()];
   if (accountId) microsoftTokens.forget(accountId);

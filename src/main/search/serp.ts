@@ -19,19 +19,16 @@ interface Engine {
   search: EngineSearch;
 }
 
-/** Both asked for a plan's first query; the rest go to one of them in turn. */
 const PRIMARY_ENGINES: readonly Engine[] = [
   { name: 'Brave', search: searchBrave },
   { name: 'Bing', search: (query, _temporal, locale) => searchBing(query, locale) },
 ];
 
-/** Asked only when the primary engines came back empty-handed. */
 const BACKUP_ENGINE: Engine = { name: 'DuckDuckGo', search: searchDdg };
 
 interface EngineAnswer {
   name: string;
   hits: SerpHit[];
-  /** Refused us, is cooling down from a refusal, or was too busy pacing to take the query. */
   unavailable: boolean;
   note: string;
 }
@@ -48,15 +45,9 @@ async function ask(engine: Engine, query: string, temporal: TemporalFilter, loca
 }
 
 function describe(answers: readonly EngineAnswer[]): string {
-  // A refusal's message already names its engine.
   return answers.map((answer) => (answer.unavailable ? answer.note : `${answer.name} ${answer.note}`)).join(', ');
 }
 
-/**
- * The primary engines' answers for one query. The plan's first query (`slot` 0) is the one worth
- * two indexes agreeing on, so it goes to both at once; every later query goes to one engine in turn
- * — Brave, then Bing — and to the other only when that one had nothing to give.
- */
 async function askPrimaries(query: string, temporal: TemporalFilter, locale: string, slot: number): Promise<EngineAnswer[]> {
   if (slot === 0) return Promise.all(PRIMARY_ENGINES.map((engine) => ask(engine, query, temporal, locale)));
   const first = PRIMARY_ENGINES[(slot - 1) % PRIMARY_ENGINES.length];
@@ -66,12 +57,6 @@ async function askPrimaries(query: string, temporal: TemporalFilter, locale: str
   return [firstAnswer, await ask(other, query, temporal, locale)];
 }
 
-/**
- * One query across the engines (`slot`: its place in the plan, see `askPrimaries`); DuckDuckGo only
- * when the primary engines came back empty-handed. The same query within `SERP_CACHE_TTL_MS` is
- * answered from memory. Throws `SerpChallengeError` when every engine asked was unavailable, so a
- * blocked search is never mistaken for one with no results.
- */
 export async function searchWeb(query: string, temporal: TemporalFilter, locale: string, slot = 0): Promise<SerpHit[]> {
   const key = serpCacheKey(query, temporal, locale);
   const recalled = recalledSerp(key);

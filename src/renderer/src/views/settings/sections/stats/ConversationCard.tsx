@@ -11,10 +11,6 @@ interface Props {
   t: (key: string) => string;
 }
 
-/**
- * Read back from the saved conversation files rather than the counters, so it covers every
- * conversation on disk and deliberately ignores the date range above. Says so in its hint.
- */
 export const ConversationCard: React.FC<Props> = ({ stats, t }) => {
   if (!stats || stats.conversations === 0) return null;
   const total = stats.input + stats.output;

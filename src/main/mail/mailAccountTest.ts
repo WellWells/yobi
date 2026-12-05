@@ -1,9 +1,3 @@
-/**
- * "Test and save" for the Mail card: the account is saved only after the SMTP server accepts the
- * sign-in and, when there is an IMAP server, IMAP does too. A failure is sorted into what the user
- * can fix — the password, the server name, a TLS problem — with the server's own words kept for
- * the rest.
- */
 import type { ImapConfig, SmtpConfig } from '../configTypes';
 import type { MailAccountSaveResult } from '../../shared/types';
 import { canReadMail, mailAccountFrom, type MailAccount } from './mailAccount';
@@ -35,8 +29,6 @@ export interface MailAccountTestDeps {
   loginImap: (account: MailAccount & { imap: { host: string; port: number } }) => Promise<void>;
 }
 
-// Whole keys, not `settings.mail.error.${kind}`: i18n:check deletes a key it never sees written out
-// (a template literal outside a `t(` call is invisible to it), and the renderer translates these.
 const SIGN_IN_ERROR_KEYS: Readonly<Record<MailSignInFailure, string>> = {
   auth: 'settings.mail.error.auth',
   unreachable: 'settings.mail.error.unreachable',
@@ -50,10 +42,6 @@ function failure(stage: 'smtp' | 'imap', host: string, err: unknown): MailAccoun
   return { ok: false, stage, errorKey: SIGN_IN_ERROR_KEYS[kind], vars: { host, detail } };
 }
 
-/**
- * A blank password keeps the saved one — but only for the same account on the same servers.
- * Otherwise a new address would send the old account's password to another company's server.
- */
 export function passwordMustBeRetyped(
   saved: { smtp: SmtpConfig; imap: ImapConfig },
   next: { smtp: Pick<SmtpConfig, 'host' | 'user'>; imap: ImapConfig },

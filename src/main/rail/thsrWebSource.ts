@@ -1,8 +1,3 @@
-/**
- * THSR's own timetable search (its timetable and fare page posts to `/TimeTable/Search`). Not a
- * published API — the page's own request — so it is used for what TDX lacks (fares and the
- * early-bird / student discounts per train) and as the THSR timetable when TDX cannot be reached.
- */
 import { browserHeaders, railJson } from './railHttp';
 import type { FetchFn } from './railHttp';
 import { clockMinutes, rollStops } from './railTime';
@@ -12,7 +7,6 @@ import { thsrNodeByName } from './stations';
 export const THSR_SEARCH_PAGE = 'https://www.thsrc.com.tw/ArticleContent/a3b630bb-1066-4352-a1ef-58c7b4e8ef7c';
 const THSR_SEARCH_URL = 'https://www.thsrc.com.tw/TimeTable/Search';
 
-/** Adult and child/senior fares, in NT$. */
 export interface ThsrFares {
   standard: [number, number];
   business: [number, number];
@@ -22,7 +16,6 @@ export interface ThsrFares {
 export interface ThsrSearchResult {
   trains: RailTrain[];
   fares: ThsrFares | null;
-  /** Per train number: the discounts a rider can buy (early-bird, university student); group fares left out. */
   discounts: Record<string, string[]>;
 }
 
@@ -66,7 +59,6 @@ function parseFares(table: unknown): ThsrFares | null {
   return standard && business && unreserved ? { standard, business, unreserved } : null;
 }
 
-/** The train as the page lists it; `to` is the destination asked for, whose time is the arrival. */
 function parseWebTrain(item: WebTrain, to: RailNode): RailTrain | null {
   const no = text(item.TrainNumber);
   if (!no || !Array.isArray(item.StationInfo)) return null;
@@ -110,7 +102,6 @@ export function parseThsrSearch(json: unknown, to: RailNode): ThsrSearchResult {
   return { trains, fares: parseFares(body.data.PriceTable), discounts };
 }
 
-/** The form the page posts: one-way, Chinese, any discount; dates as YYYY/MM/DD. */
 export function thsrSearchBody(fromWeb: string, toWeb: string, date: string, time: string): URLSearchParams {
   const day = date.replaceAll('-', '/');
   return new URLSearchParams({

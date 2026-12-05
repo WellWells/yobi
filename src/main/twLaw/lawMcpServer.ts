@@ -1,9 +1,3 @@
-/**
- * In-process MCP server for Taiwan's laws and regulations (全國法規資料庫): find a law by name or
- * short name, read its articles or outline, search article text, list recent amendments. Answers
- * come from the local index (lawStore.ts), quoted as the ministry publishes them, each with its
- * official link and the date of the data. The index is a parameter, so tests use a small one.
- */
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { createToolServer, type ToolServer } from '../mcp/inProcessServer';
 import type { ArticleRow, LawIndex, LawRow } from './lawIndex';
@@ -12,7 +6,6 @@ import { datasetDate, lawUrl, parseArticleSpec, splitLawAndArticles, ymd } from 
 export const LAW_SERVER_NAME = 'Taiwan Law';
 
 export interface LawMcpDeps {
-  /** The open index; the first call may wait for the download and build. */
   index: () => Promise<LawIndex>;
   now?: () => number;
 }
@@ -27,11 +20,6 @@ const RECENT_MAX = 50;
 const OUTLINE_MAX = 120;
 const HISTORY_MAX_CHARS = 1_500;
 const SNIPPET_CHARS = 240;
-/**
- * The whole result as the JSON the agent reads, sized like the PTT reader's (pttMcpServer.ts):
- * a BYOK observation is cut at 16,000 characters, a browser run's newest one at 24,000 shared by
- * up to three batched calls.
- */
 export const LAW_RESULT_MAX_CHARS = 12_000;
 const DAY_MS = 86_400_000;
 const TAIPEI_OFFSET_MS = 8 * 3_600_000;
@@ -132,7 +120,6 @@ function clip(text: string, max: number): string {
   return all.length > max ? `${all.slice(0, max).join('')}…` : text;
 }
 
-/** The end of the text: a history lists the newest amendment last. */
 function clipStart(text: string, max: number): string {
   const all = Array.from(text);
   return all.length > max ? `…${all.slice(all.length - max).join('')}` : text;
@@ -142,7 +129,6 @@ function tidy(text: string): string {
   return text.replace(/\r\n?/g, '\n').replace(/[ \t　]+\n/g, '\n').trim();
 }
 
-/** The data's date, from the newest export the index was built from. */
 function dataAsOf(index: LawIndex): string {
   const dates = Object.values(index.meta.updates).map(datasetDate).filter(Boolean).sort();
   return dates[dates.length - 1] ?? '';
@@ -177,7 +163,6 @@ function articleOut(law: LawRow, row: ArticleRow): Record<string, unknown> {
   };
 }
 
-/** The window of an article's text around the first word found, for a search hit. */
 function snippet(body: string, terms: readonly string[]): string {
   const text = tidy(body);
   const all = Array.from(text);
@@ -189,7 +174,6 @@ function snippet(body: string, terms: readonly string[]): string {
   return `${start > 0 ? '…' : ''}${all.slice(start, end).join('')}${end < all.length ? '…' : ''}`;
 }
 
-/** Drops list items from the end until the JSON fits, saying how many were left out. */
 function fitList(build: (count: number) => Record<string, unknown>, total: number, noun: string): Record<string, unknown> {
   let count = total;
   let result = build(count);
@@ -306,7 +290,6 @@ async function search(deps: LawMcpDeps, args: Record<string, unknown>): Promise<
   const rows = index.search({
     terms,
     lawIds: only ? [only.id] : undefined,
-    // A named regulation is searched even when orders are left out.
     includeOrders: includeOrders || only?.source === 'order',
     includeAbolished: includeAbolished || Boolean(only?.abolished),
     limit,

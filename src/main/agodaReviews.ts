@@ -1,22 +1,8 @@
 import { withSitePage, type SitePage } from './sitePage';
 
-/*
- * An Agoda hotel's reviews, read the way its own page reads them: the hotel page opens in the
- * reader's hidden window (it runs the site's scripts and holds the session), the hotel id comes
- * from the page itself, and the review pages are asked for from inside that page with the same
- * request its paginator and sort control send (`ReviewComments`).
- *
- * The endpoint echoes whatever hotel id it is given and answers with some other hotel's reviews
- * for a wrong one, so the id is never derived from the link: only `initParams.propertyId`, read
- * on the page that was opened.
- */
-
-/** Agoda's own reviews; a page also carries Booking.com's for the same hotel, labelled by source. */
 const AGODA_PROVIDER = 332;
 const PAGE_SIZE = 20;
-/** Pages read per sort at most, whatever they bring. */
 export const MAX_PAGES_PER_SORT = 6;
-/** Long enough for the page's scripts to set the hotel's data, short enough for a chat send. */
 const HOTEL_PAGE_WAIT_MS = 25_000;
 const REVIEW_PAGE_PATH = '/api/cronos/property/review/ReviewComments';
 const SUMMARY_PATH = '/api/cronos/property/review/HotelReviews';
@@ -24,7 +10,6 @@ const SUMMARY_PATH = '/api/cronos/property/review/HotelReviews';
 export const AGODA_SORTS = { newest: 1, lowest: 3 } as const;
 export type AgodaSort = keyof typeof AGODA_SORTS;
 
-/** The candidate budget, about 100 reviews: the most recent, then the lowest-rated on top of them. */
 export const AGODA_SAMPLE_PLAN: readonly { sort: AgodaSort; want: number }[] = [
   { sort: 'newest', want: 75 },
   { sort: 'lowest', want: 25 },
@@ -32,25 +17,19 @@ export const AGODA_SAMPLE_PLAN: readonly { sort: AgodaSort; want: number }[] = [
 
 export interface AgodaReview {
   id: string;
-  /** Where the review was written: "Agoda", "Booking.com". */
   source: string;
-  /** On Agoda's 10-point scale. */
   rating: number;
   title: string;
   text: string;
   positives: string;
   negatives: string;
-  /** YYYY-MM-DD the review was posted. */
   date: string;
-  /** YYYY-MM the guest checked in, '' when not given. */
   stayed: string;
   traveller: string;
   room: string;
   nights: number;
   country: string;
-  /** The language the review was written in, as the site tags it. */
   language: string;
-  /** The hotel's response, '' when none. */
   reply: string;
 }
 
@@ -61,16 +40,13 @@ export interface AgodaSample {
   reviews: AgodaReview[];
   pages: number;
   stop: AgodaStop;
-  /** Why the read stopped early, English, when `stop` is 'failed'. */
   error?: string;
 }
 
 export interface AgodaHotelReviews {
   hotelId: number;
   hotel: string;
-  /** The hotel's page without its query (session and tracking parameters). */
   url: string;
-  /** Agoda's overall score as the site states it, '' when it could not be read. */
   score: string;
   scoreMax: string;
   total: string;
@@ -79,7 +55,6 @@ export interface AgodaHotelReviews {
 
 const HOTEL_PATH = /^\/(?:[a-z]{2}-[a-z]{2}\/)?[\w.%-]+\/(?:hotel|reviews)\/[\w.%-]+\.html$/i;
 
-/** An Agoda hotel page or its reviews page, in any of the site's languages. */
 export function isAgodaHotelUrl(raw: string): boolean {
   let url: URL;
   try {
@@ -93,11 +68,6 @@ export function isAgodaHotelUrl(raw: string): boolean {
   return HOTEL_PATH.test(url.pathname);
 }
 
-/**
- * The link the read opens and the record keeps: the hotel page, without its query. A reviews page
- * (what a web search usually finds) sets no `initParams.propertyId`, so it is read as the hotel
- * page of the same name, which does.
- */
 export function agodaCanonicalUrl(raw: string): string {
   const path = new URL(raw.trim()).pathname.replace(/\/reviews\/([^/]+\.html)$/i, '/hotel/$1');
   return `https://www.agoda.com${path}`;
@@ -132,7 +102,6 @@ interface RawComment {
   reviewerInfo?: RawReviewerInfo;
 }
 
-/** The text a feed puts in place of a review that has none. */
 const NO_COMMENT = /^this guest did not leave comments/i;
 
 function clean(value: unknown): string {
@@ -166,7 +135,6 @@ function reviewOf(raw: RawComment): AgodaReview | null {
   };
 }
 
-/** What a `fetch` from inside the page answered. */
 export interface InPageResponse {
   status: number;
   type: string;
@@ -187,7 +155,6 @@ function parseJson(response: InPageResponse, what: string): unknown {
   }
 }
 
-/** One page of `ReviewComments`: the reviews that carry any text, in the site's order. */
 export function parseReviewPage(response: InPageResponse): AgodaReview[] {
   const json = parseJson(response, 'a review page') as { comments?: unknown } | null;
   if (!Array.isArray(json?.comments)) throw new AgodaReadError('Agoda\'s review page has no comment list');
@@ -206,7 +173,6 @@ interface RawSummary {
   score?: { demographics?: { id?: number; score?: number; maxScore?: number; count?: number }[] };
 }
 
-/** `HotelReviews`'s overall score (the "all guests" entry); blanks for what is missing. */
 export function parseHotelSummary(response: InPageResponse): HotelSummary {
   const json = parseJson(response, 'the hotel summary') as RawSummary | null;
   const all = json?.score?.demographics?.find((entry) => entry.id === 0);
@@ -218,11 +184,6 @@ export function parseHotelSummary(response: InPageResponse): HotelSummary {
   };
 }
 
-/**
- * Reads one sort's pages until it has `want` reviews not in `seen`, a page comes back empty or
- * with nothing new (the same page again), or `MAX_PAGES_PER_SORT` is reached. A page that fails
- * keeps what came before it; anything other than `AgodaReadError` (a Stop) is thrown as is.
- */
 export async function collectSample(
   sort: AgodaSort,
   want: number,
@@ -271,7 +232,6 @@ function postScript(path: string, body: unknown): string {
 })`;
 }
 
-/** The body the page's own paginator sends, for another page or sort. */
 export function reviewPageBody(hotelId: number, sort: AgodaSort, page: number): Record<string, unknown> {
   return {
     hotelId,
@@ -309,11 +269,6 @@ async function inPage(page: SitePage, path: string, body: unknown): Promise<InPa
   return { status: Number(value?.status ?? 0), type: String(value?.type ?? ''), text: String(value?.text ?? '') };
 }
 
-/**
- * Reads up to `AGODA_SAMPLE_PLAN`'s reviews of the hotel `url` shows. Stop rejects with the
- * signal's reason; a page that never sets the hotel's data rejects with `SitePageTimeout`; a
- * page failing later keeps what was read before it (its sample says why it stopped).
- */
 export async function loadAgodaReviews(
   url: string,
   options: { signal?: AbortSignal; onLog?: (message: string) => void } = {},

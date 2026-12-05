@@ -5,7 +5,6 @@ import { youtubeClearanceCookie } from './youtubeClearance';
 import { youtubeWatchUrl } from '../shared/youtubeUrl';
 import type { YtFormat } from '../shared/ytdl';
 
-/** `botCheck`: YouTube asked this request to sign in ("confirm you're not a bot"), not the video. */
 export type YoutubePlayability = 'ok' | 'live' | 'upcoming' | 'unplayable' | 'botCheck';
 
 export interface YoutubeVideoInfo {
@@ -15,32 +14,17 @@ export interface YoutubeVideoInfo {
   durationSec: number;
   image: string;
   playability: YoutubePlayability;
-  /** YouTube's own reason when the video cannot play (private, members-only, age gate…). */
   reason: string;
   formats: YtFormat[];
-  /** The caption tracks the player offers, in its order. */
   captionTracks: YoutubeCaptionTrack[];
-  /** The track YouTube itself picks for the video's default audio (an index into `captionTracks`); -1 when none. */
   defaultCaptionTrack: number;
-  /**
-   * The language spoken in the video: the prefix of its default audio track's id (`zh-TW.4`, the
-   * original sound of a dubbed video); "" when the player names none.
-   */
   spokenLanguage: string;
-  /**
-   * The visitor session YouTube gave this read (`VISITOR_DATA` of the page's config, already
-   * URL-encoded as the page writes it); absent when the page named none. A yt-dlp that was refused
-   * retries with it (`youtubePageSession.ts`).
-   */
   visitorData?: string;
-  /** The page's player script as yt-dlp names it, `signature_timestamp@hash` (`20774@6b3d0364`). */
   playerJsVersion?: string;
 }
 
 export interface YoutubeCaptionTrack {
-  /** `en`, `zh-TW`, `pt-BR`…; "" when the player gave none (such a track is never picked). */
   languageCode: string;
-  /** YouTube's automatic (speech-recognised) captions, `kind: "asr"`. */
   asr: boolean;
 }
 
@@ -65,11 +49,6 @@ interface PlayerResponse {
   };
 }
 
-/**
- * The caption tracks and YouTube's own pick among them: the default audio track's
- * `defaultCaptionTrackIndex` (which follows the viewer's language when a track is in it), and the
- * spoken language that audio track's id names.
- */
 function captionsOf(pr: PlayerResponse): Pick<YoutubeVideoInfo, 'captionTracks' | 'defaultCaptionTrack' | 'spokenLanguage'> {
   const list = pr.captions?.playerCaptionsTracklistRenderer;
   const captionTracks = (list?.captionTracks ?? [])
@@ -83,10 +62,6 @@ function captionsOf(pr: PlayerResponse): Pick<YoutubeVideoInfo, 'captionTracks' 
 
 const MARKER = 'ytInitialPlayerResponse';
 
-/**
- * The JSON object that starts at `start`, found by matching braces outside strings. A regex up
- * to the next `;` would stop inside a title that contains `};var`.
- */
 export function readJsonObject(text: string, start: number): string | null {
   if (text[start] !== '{') return null;
   let depth = 0;
@@ -108,7 +83,6 @@ export function readJsonObject(text: string, start: number): string | null {
   return null;
 }
 
-/** The player response embedded in a watch page, or `null` when the page has none. */
 export function extractPlayerResponse(html: string): PlayerResponse | null {
   let from = 0;
   while (from < html.length) {
@@ -129,12 +103,6 @@ export function extractPlayerResponse(html: string): PlayerResponse | null {
   return null;
 }
 
-/**
- * YouTube's bot check: a sign-in interstitial in the video's place and nothing about the video. It
- * is about the request, not the video — the same read a second later often plays. An age gate
- * shows the same interstitial but still carries the video's details; a private or removed video
- * shows an error message instead. Read from the shape, not the wording, which follows the language.
- */
 function isBotCheck(pr: PlayerResponse): boolean {
   const status = pr.playabilityStatus;
   return status?.status === 'LOGIN_REQUIRED' && !pr.videoDetails && status.errorScreen?.playerInterstitialRenderer !== undefined;
@@ -176,9 +144,7 @@ function stayOnYoutube(host: string): void {
   if (!isYoutubeHost(host)) throw new Error(`YouTube redirected to ${host}`);
 }
 
-/** How many times the watch page is read while YouTube answers with its bot check. */
 export const BOT_CHECK_READS = 3;
-/** The pause before reading again after a bot check. */
 export const BOT_CHECK_PAUSE_MS = 800;
 
 function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
@@ -201,7 +167,6 @@ function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
 
 async function readWatchPage(videoId: string, signal: AbortSignal | undefined): Promise<YoutubeVideoInfo> {
   const url = youtubeWatchUrl(videoId);
-  // Google's pass for this address, when a person answered its check (`youtubeClearance.ts`).
   const pass = await youtubeClearanceCookie();
   const { status, text } = await fetchRawResponse(url, {
     headers: {
@@ -218,14 +183,8 @@ async function readWatchPage(videoId: string, signal: AbortSignal | undefined): 
   return { ...videoInfoFromPlayerResponse(pr, videoId), ...pageSessionOf(text) };
 }
 
-/** A visitor session as the page writes it: base64url with its `=` padding URL-encoded. */
 const VISITOR_DATA = /^[\w%-]{16,1024}$/;
 
-/**
- * The page's own visitor session and player script version, read from its config by their JSON
- * keys (`VISITOR_DATA`, `STS`, `jsUrl`); each left out when the page has none or it has an
- * unexpected shape, since both go to yt-dlp as arguments.
- */
 export function pageSessionOf(html: string): Pick<YoutubeVideoInfo, 'visitorData' | 'playerJsVersion'> {
   const visitorData = /"VISITOR_DATA":"([^"]+)"/.exec(html)?.[1] ?? '';
   const sts = /"STS":(\d{4,7})[,}]/.exec(html)?.[1];
@@ -236,12 +195,6 @@ export function pageSessionOf(html: string): Pick<YoutubeVideoInfo, 'visitorData
   };
 }
 
-/**
- * Reads a video's details and formats from its watch page with one plain request: the page lists
- * every format with its size (no stream URLs; the download is yt-dlp's job). `SOCS=CAI` skips the
- * EU consent page. A bot check is read again, up to `BOT_CHECK_READS` times; the last one is
- * returned as `botCheck` when every read got it.
- */
 export async function fetchYoutubeVideoInfo(videoId: string, signal?: AbortSignal): Promise<YoutubeVideoInfo> {
   let info = await readWatchPage(videoId, signal);
   for (let read = 1; read < BOT_CHECK_READS && info.playability === 'botCheck'; read++) {
@@ -251,7 +204,6 @@ export async function fetchYoutubeVideoInfo(videoId: string, signal?: AbortSigna
   return info;
 }
 
-/** What a link preview shows of a video: no length, formats or captions. */
 export interface YoutubeLinkCard {
   title: string;
   channel: string;
@@ -267,11 +219,6 @@ function isYtimgUrl(value: string): boolean {
   }
 }
 
-/**
- * A video's title, channel and cover from YouTube's oEmbed endpoint, which answers while the watch
- * page is held behind the bot check. Throws when the video has none (removed, private) or the
- * answer is not one.
- */
 export async function fetchYoutubeLinkCard(videoId: string, signal?: AbortSignal): Promise<YoutubeLinkCard> {
   const url = `https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(youtubeWatchUrl(videoId))}`;
   const { status, text } = await fetchRawResponse(url, {

@@ -17,11 +17,8 @@ export interface SkillState {
   enabled: boolean;
   source?: string;
   installedAt?: string;
-  /** Set for a skill imported from GitHub: where an update check looks. */
   origin?: SkillOrigin;
-  /** The source folder's git tree hash when the installed copy matched it (the first check after install). */
   tree?: string;
-  /** The hash the latest check saw; differing from `tree` means the source changed. */
   latest?: string;
 }
 
@@ -63,7 +60,6 @@ export async function readState(): Promise<StateFile> {
   }
 }
 
-/** Read-modify-write of the state file, one at a time (Windows refuses two renames onto one file). */
 export function updateState(change: (state: StateFile) => void): Promise<void> {
   const next = stateQueue.then(async () => {
     const state = await readState();
@@ -75,7 +71,6 @@ export function updateState(change: (state: StateFile) => void): Promise<void> {
   return next;
 }
 
-/** The folder of an installed skill, or null: a name that is not valid never reaches the file system. */
 export async function installedSkillDir(name: string): Promise<string | null> {
   if (!isValidSkillName(name)) return null;
   const dir = path.join(skillsRoot(), name);
@@ -90,7 +85,6 @@ async function skillFolders(): Promise<string[]> {
     .sort((a, b) => a.localeCompare(b));
 }
 
-/** Every installed skill, for the settings page. */
 export async function listSkills(): Promise<AgentSkillView[]> {
   await ensureBundledSkills();
   const state = await readState();
@@ -105,7 +99,6 @@ export async function listSkills(): Promise<AgentSkillView[]> {
     const bundle = bundles.find(({ bundle }) => bundle.name === folder);
     views.push({
       ...read.view,
-      // The folder is the identity: it is what `use_skill` and the state file are keyed by.
       name: folder,
       enabled: entry?.enabled ?? bundle?.bundle.defaultEnabled ?? true,
       source: entry?.source ?? '',
@@ -121,14 +114,12 @@ export async function listSkills(): Promise<AgentSkillView[]> {
   return views;
 }
 
-/** What one agent run is offered: an enabled, usable skill's name and when to use it. */
 export interface AgentSkillEntry {
   name: string;
   trigger: string;
   modelInvocable: boolean;
 }
 
-/** Reads only each SKILL.md, not the whole folder: this runs at the start of every agent run. */
 export async function listAgentSkills(): Promise<AgentSkillEntry[]> {
   await ensureBundledSkills();
   const state = await readState();
@@ -145,7 +136,6 @@ export async function listAgentSkills(): Promise<AgentSkillEntry[]> {
       if (hasFatalIssue(parsed.issues)) continue;
       entries.push({ name: folder, trigger: skillTriggerText(parsed), modelInvocable: parsed.modelInvocable });
     } catch {
-      // An unreadable skill is left out of this run; the settings page shows why.
     }
   }
   return entries;
@@ -163,12 +153,6 @@ function asideName(name: string): string {
   return path.join(skillsRoot(), `.${name}.${randomBytes(6).toString('hex')}`);
 }
 
-/**
- * Saves an edited SKILL.md. A changed `name` renames the folder, refused when the name is taken;
- * the state entry follows the folder. A file with a fatal issue is not saved. A built-in skill
- * keeps its folder (renamed, its card would show "missing" and the copy turn personal), and no
- * skill can take a built-in skill's name.
- */
 export async function saveSkillDoc(name: string, text: string): Promise<SkillSaveResult> {
   const dir = await installedSkillDir(name);
   if (!dir) return { ok: false, issue: { code: 'notFound', detail: name } };
@@ -185,14 +169,11 @@ export async function saveSkillDoc(name: string, text: string): Promise<SkillSav
   const next = withSkillIdentity(text, target, null);
   const before = file ? await fs.readFile(file, 'utf8').catch(() => '') : '';
   if (target === name && before === next) return { ok: true, name };
-  // `skill.md` (Claude Code's spelling) is renamed, never written beside and then deleted: on a
-  // case-blind disk (Windows, macOS) the two are one file, and the delete took the new text with it.
   if (file && path.basename(file) !== SKILL_FILE) await fs.rename(file, path.join(dir, SKILL_FILE));
   await writeFileAtomic(path.join(dir, SKILL_FILE), next);
   if (target !== name) await fs.rename(dir, path.join(skillsRoot(), target));
   const enabled = !(await defaultDisabledBundledSkills()).has(name);
   await updateState((state) => {
-    // Edited here, it is the user's own version now: an update from its source would undo the edit.
     const { origin: _origin, tree: _tree, latest: _latest, ...kept } = state[name] ?? { enabled };
     delete state[name];
     state[target] = kept;
@@ -201,7 +182,6 @@ export async function saveSkillDoc(name: string, text: string): Promise<SkillSav
   return { ok: true, name: target };
 }
 
-/** A file of the skill changed here: it is the user's own version now, so its source no longer updates it. */
 export async function markSkillEdited(name: string): Promise<void> {
   const enabled = !(await defaultDisabledBundledSkills()).has(name);
   return updateState((state) => {
@@ -214,7 +194,6 @@ export async function deleteSkill(name: string): Promise<boolean> {
   if (await isBundledSkill(name)) return false;
   const dir = await installedSkillDir(name);
   if (!dir) return false;
-  // Moved aside first: a folder held open by an editor fails here rather than half-deleted.
   const aside = asideName(name);
   await fs.rename(dir, aside);
   await fs.rm(aside, { recursive: true, force: true });
@@ -225,24 +204,17 @@ export async function deleteSkill(name: string): Promise<boolean> {
   return true;
 }
 
-/**
- * Installs a checked skill folder under `name`, replacing one of that name only once the copy is
- * complete: a failed copy leaves the installed skill as it was. `description` is written into the
- * frontmatter when the file had to borrow it from its body.
- */
 export async function installSkillFiles(
   scan: SkillFileScan,
   name: string,
   options: { source: string; description: string | null; skillFile: string; origin?: SkillOrigin },
 ): Promise<void> {
-  // Callers refuse it with `bundledName` first; replacing a built-in copy here would skip its version history.
   if (await isBundledSkill(name)) throw new Error(`"${name}" is a built-in skill`);
   const root = skillsRoot();
   await fs.mkdir(root, { recursive: true });
   const incoming = asideName(`install-${name}`);
   try {
     await copySkillFiles(scan, incoming);
-    // The spec's file name and a name that matches the folder, whatever the source had.
     const copied = path.join(incoming, ...options.skillFile.split('/'));
     const text = await fs.readFile(copied, 'utf8');
     if (options.skillFile !== SKILL_FILE) await fs.rm(copied, { force: true });
@@ -262,7 +234,6 @@ export async function installSkillFiles(
     throw err;
   }
   await updateState((state) => {
-    // A fresh copy: the next update check takes its source's tree as the new baseline.
     state[name] = {
       enabled: state[name]?.enabled !== false,
       source: options.source,

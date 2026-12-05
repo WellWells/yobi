@@ -30,34 +30,17 @@ import {
 } from './commands';
 import type { BotAgentContext, BotAgentMedia, BotChatEvent, BotChatRouterDeps, BotFlowCommandDef, BotRunExtras } from './types';
 
-/**
- * When a message was sent at the latest, to tell whether it can answer a question: the earlier of
- * its batch's arrival here (a later message of the same batch is never the answer) and the
- * platform's own timestamp (a "1" delivered late must not approve a question asked after the user
- * sent it). A redelivered message is old by definition: never an answer.
- */
 function answerSent(event: BotChatEvent, received: BotMessageSent): BotMessageSent {
   if (event.redelivered) return { sentAt: 0 };
   const arrived = received.sentAt ?? Date.now();
   return { sentAt: Math.min(arrived, event.sentAt ?? arrived) };
 }
 
-/**
- * What every bot platform does with a typed line, decided once: blocked people and pending groups
- * first, then pairing, commands, an answer to the agent's question, a pasted link, and otherwise an
- * agent run — each start paced, each grant failing closed. A platform hands in its events and an
- * output (`BotChatOutput`) that writes the answers its own way; what differs between platforms
- * (buttons, quoting, formatting) lives there, not here.
- */
 export class BotChatRouter<E extends BotChatEvent> {
   private readonly pairAttempts = createAttemptLimiter();
-  /** Groups registered this run, so a busy group is looked up once, not on every mention. */
   private readonly seenGroups = new Set<string>();
-  /** Pending groups already logged this run: some platforms deliver every group message, not just mentions. */
   private readonly pendingLogged = new Set<string>();
-  /** Names looked up this run, by user id. */
   private readonly names = new Map<string, string>();
-  /** The media of runs paused on a question, until the answer's run ends. */
   private readonly heldMedia = new HeldMediaStore();
   protected readonly access: BotChatAccess;
   protected readonly tag: string;
@@ -76,7 +59,6 @@ export class BotChatRouter<E extends BotChatEvent> {
     });
   }
 
-  /** The bot was added to (`join`) or removed from (`leave`) a group. */
   async groupJoined(chatId: string, chatKind: 'group' | 'room'): Promise<void> {
     this.deps.onLog(`${this.tag} added to ${chatKind} ${chatId}`);
     this.seenGroups.delete(chatId);
@@ -90,7 +72,6 @@ export class BotChatRouter<E extends BotChatEvent> {
     this.deps.onGroupLeft?.(chatId);
   }
 
-  /** Registers a group the bot is in, with its name, once per run; returns the name it looked up. */
   protected async noteGroup(chatId: string, chatKind: 'group' | 'room'): Promise<string | undefined> {
     if (this.seenGroups.has(chatId) || !this.deps.onGroupSeen) return undefined;
     this.seenGroups.add(chatId);
@@ -99,12 +80,10 @@ export class BotChatRouter<E extends BotChatEvent> {
     return title;
   }
 
-  /** A group's name as the platform shows it, for notices about it; undefined when it has none. */
   async groupTitle(chatId: string): Promise<string | undefined> {
     return this.deps.output.groupName?.(chatId, 'group');
   }
 
-  /** Records an unpaired person addressing the bot, with the name the platform shows for them there. */
   private noteUse(event: E): void {
     if (!this.deps.onUse || this.deps.isPairedUser(event.userId)) return;
     const known = this.names.get(event.userId);
@@ -119,15 +98,8 @@ export class BotChatRouter<E extends BotChatEvent> {
     })();
   }
 
-  /**
-   * A tap on a button the bot sent (a menu's choice): its line, as if the person had typed it to
-   * the bot here — every check and the routing of a typed line. Only a line a menu sends (a link
-   * the downloader takes, a command) is taken; anything else is logged and dropped. A downloader
-   * button whose grant was taken away is refused rather than read by the agent.
-   */
   async dispatchButtonLine(event: E): Promise<void> {
     const text = event.text.trim();
-    // "Analyze" under a page takes the right to talk here, not the downloader's.
     const analyzes = pageAnalyzeLink(text) !== null;
     const isLink = !text.startsWith('/') && linkCommandFor(text) !== null;
     if (!text || (!isLink && !analyzes && !text.startsWith('/'))) {
@@ -136,10 +108,7 @@ export class BotChatRouter<E extends BotChatEvent> {
     }
     const typed: E = { ...event, text, mentionsBot: true, fromMenu: true };
     const pending = event.chatKind !== 'user' && this.deps.isGroupPending?.(event.chatId) === true;
-    // Someone not let in who may not talk here: their pick goes the way their typing would (a
-    // request told once, or nothing), never a refusal per pick from the owner's own account (LINE PC).
     const stranger = !this.deps.isPairedUser(event.userId) && !(await this.access.mayChat(event.chatId, event.userId));
-    // The right the line asks for: the analysis for one that sums up (a page's too), else the downloader.
     const right = analyzes ? 'analyze' : isLink ? builtinFlowRight(linkCommandFor(text)?.flowId ?? '', text) : null;
     if (right && !pending && !stranger && this.deps.canUseDownloader && !(await this.access.mayRunBuiltin(right, event.chatId, event.userId))) {
       this.deps.onLog(`${this.tag} ${right} button refused for ${event.userId} — no ${right} grant`);
@@ -149,21 +118,14 @@ export class BotChatRouter<E extends BotChatEvent> {
     await this.dispatch([typed]);
   }
 
-  /**
-   * One delivery's messages, in order. They all reached this computer now, before any of them ran:
-   * a question asked while one of them runs is answered only by a later delivery's message, never
-   * by the next one in this batch (`answerSent`).
-   */
   async dispatch(events: E[]): Promise<void> {
     const received: BotMessageSent = { sentAt: Date.now() };
     for (const event of events) {
       try {
-        // Someone the owner blocked gets nothing at all — no reply, no pairing tip.
         if (this.deps.isBlocked?.(event.userId)) {
           this.deps.onLog(`${this.tag} message from blocked user ${event.userId} — ignored`);
           continue;
         }
-        // A group the owner has not allowed yet: registered for settings, nothing else, for anyone.
         if (event.chatKind !== 'user' && this.deps.isGroupPending?.(event.chatId)) {
           await this.noteGroup(event.chatId, event.chatKind);
           if (!this.pendingLogged.has(event.chatId)) {
@@ -185,8 +147,6 @@ export class BotChatRouter<E extends BotChatEvent> {
   }
 
   private async dispatchPrivateMessage(event: E, received: BotMessageSent): Promise<void> {
-    // No codes to check: someone not let in asks the owner like any other line, told once, instead
-    // of hearing "invalid code" (then "too many attempts") on every line.
     const takesCodes = this.deps.output.pairingCodes !== false || this.deps.isPairedUser(event.userId);
     const pairCode = takesCodes ? parsePairCommand(event.text) : null;
     if (pairCode !== null) {
@@ -194,7 +154,6 @@ export class BotChatRouter<E extends BotChatEvent> {
       return;
     }
     if (!this.deps.isPairedUser(event.userId)) {
-      // A private chat stays paired accounts only; the attempt still shows in "used the bot".
       this.noteUse(event);
       this.deps.onLog(`${this.tag} message from unpaired user ${event.userId} — not answered by the AI`);
       if (this.deps.onPairingRequest) {
@@ -212,11 +171,6 @@ export class BotChatRouter<E extends BotChatEvent> {
     await this.answerOrRun(event, received);
   }
 
-  /**
-   * The command a line types, or null. The full-width slash and a name run into CJK count for
-   * this bot's own names only; a file path ("/tmp what is this folder") whose first word no command has
-   * is a question, not an unknown command.
-   */
   private commandIn(text: string): BotCommand | null {
     const command = parseBotCommand(text, (name) => this.knowsCommand(name));
     if (!command) return null;
@@ -224,7 +178,6 @@ export class BotChatRouter<E extends BotChatEvent> {
     return command;
   }
 
-  /** A name `handleCommand` answers with something other than "unknown command". */
   private knowsCommand(name: string): boolean {
     if (name === BOT_HELP_COMMAND || name === BUILTIN_NEW_COMMAND) return true;
     if (this.ownerCommands().some((entry) => entry.name === name)) return true;
@@ -239,7 +192,6 @@ export class BotChatRouter<E extends BotChatEvent> {
   }
 
   private async dispatchGroupMessage(event: E, chatKind: 'group' | 'room', received: BotMessageSent): Promise<void> {
-    // A group the bot was already in sends no join event: its messages register it.
     await this.noteGroup(event.chatId, chatKind);
     if (!event.mentionsBot) return;
     this.noteUse(event);
@@ -255,29 +207,23 @@ export class BotChatRouter<E extends BotChatEvent> {
       await this.handleCommand(event, command);
       return;
     }
-    // A command attempt here gets "how to ask"; a line opening with a path is a question.
     if (!event.text || (event.text.startsWith('/') && !looksLikePath(event.text))) {
       await this.reply(event, t(this.deps.getStrings(), 'bot.chat.mentionUsage'));
       return;
     }
-    // "@bot <link>": the mention is already gone from the text, so it is the link alone.
     await this.answerOrRun(event, received);
   }
 
-  /** The answer to a waiting question, else a link's own flow, else an agent run. */
   private async answerOrRun(event: E, received: BotMessageSent): Promise<void> {
     if (!event.fromMenu && this.deps.hasPendingAgentAsk(event.chatId, event.userId, answerSent(event, received))) {
       await this.runAgentAnswer(event, event.text);
       return;
     }
-    // Only a post or a video link: Yobi's own flow for it, not the agent — given the download grant.
     const linkFlow = await this.downloaderFlowFor(event);
     if (linkFlow) {
       await this.runFlowCommand(event, linkFlow, linkRequestText(event.text));
       return;
     }
-    // A plain message is an agent turn — working out whether a question needs a tool is the
-    // agent's job. How much it may use is the account's agent grant, decided where the run starts.
     await this.runBuiltin(event, 'agent', event.text, this.deps.getLlmDirect().targetUrl, 'direct');
   }
 
@@ -317,8 +263,6 @@ export class BotChatRouter<E extends BotChatEvent> {
 
     const flow = this.deps.getFlowCommands?.().find((fc) => fc.command === command.name);
     if (flow && this.deps.onFlowCommand) {
-      // Narrower than pairing: a command over a private data source stays registered on the bot
-      // but only answers the ids its author listed, or the owner.
       if (!(await this.access.mayRunFlowCommand(flow, event.chatId, event.userId))) {
         this.deps.onLog(`${this.tag} /${command.name} refused for ${event.userId} — not on the command's allow list`);
         await this.reply(event, t(s, 'bot.chat.flowNotAllowed'));
@@ -346,7 +290,6 @@ export class BotChatRouter<E extends BotChatEvent> {
     }));
   }
 
-  /** A model command is a message with its model chosen: the same agent run, on that model. */
   private async enqueueProviderTask(event: E, command: BotCommand, targetUrl: string): Promise<void> {
     if (!command.argument) {
       await this.reply(event, t(this.deps.getStrings(), 'bot.chat.usage', { command: command.name }));
@@ -372,8 +315,6 @@ export class BotChatRouter<E extends BotChatEvent> {
   private async runBuiltin(event: E, key: BotRunKind, input: string, targetUrl: string, label: string, modelNamed?: { modelNamed: true }): Promise<void> {
     const s = this.deps.getStrings();
     if (key === 'agent' && !(await this.afterRunningOne(event, input))) return;
-    // Registered in the same tick the wait ended: a second message waiting on the same run finds
-    // this one going, never starts beside it.
     const tracked = key === 'agent' ? this.trackRun(event, input) : null;
     const ticket = await this.admitPaced(event);
     if (!ticket) {
@@ -383,7 +324,6 @@ export class BotChatRouter<E extends BotChatEvent> {
     let media: BotAgentMedia | null = null;
     try {
       await this.acknowledge(event);
-      // A new request replaces a question still waiting: its run's media is no longer needed.
       await this.heldMedia.release(event.chatId, event.userId);
       media = key === 'agent' ? await this.agentMedia(event, targetUrl) : null;
       if (media?.refusal) {
@@ -411,13 +351,6 @@ export class BotChatRouter<E extends BotChatEvent> {
     }
   }
 
-  /**
-   * Waits out this person's agent run still working in this chat, telling them so at once — never
-   * a second run of the same request beside it (a long run looks hung, and people send the request
-   * again). False = dropped: the message only repeats that request, or the sender
-   * is not paired and holds a pace ticket still running (the pace would refuse this one once the
-   * run ends, after it was told it would run).
-   */
   private async afterRunningOne(event: E, input: string): Promise<boolean> {
     const key = botRunKey(this.deps.platform, event.chatId, event.userId);
     let told = false;
@@ -441,16 +374,10 @@ export class BotChatRouter<E extends BotChatEvent> {
     return true;
   }
 
-  /** The request pace would turn this sender's next request down: unpaired, a taken one still running. */
   private paceRefusesNow(userId: string): boolean {
     return !this.deps.isPairedUser(userId) && (this.deps.pace?.holdsTurn(userId) ?? false);
   }
 
-  /**
-   * The run's entry among the runs going (its wiring reads the board from there, `botRunWatch`),
-   * and the platform's status while it works. `end` (safe to call twice) closes both; it runs
-   * before the answer goes out, so a status never follows it.
-   */
   private trackRun(event: E, input: string): { end: () => void } {
     const board = createRunProgressBoard();
     const status = this.deps.output.runStatus?.(event, board) ?? null;
@@ -471,7 +398,6 @@ export class BotChatRouter<E extends BotChatEvent> {
     };
   }
 
-  /** A run's media once it returns: kept while its question waits for an answer, else deleted. */
   private async keepOrDispose(event: E, media: HeldMedia & { refusal?: string }): Promise<void> {
     if (!media.refusal && this.deps.hasPendingAgentAsk(event.chatId, event.userId)) {
       this.heldMedia.hold(event.chatId, event.userId, media);
@@ -480,10 +406,6 @@ export class BotChatRouter<E extends BotChatEvent> {
     await media.dispose().catch(() => undefined);
   }
 
-  /**
-   * The request's pictures and files for its run's model, fetched now that it is taken. One that
-   * cannot be prepared costs the run its media, never the run.
-   */
   private async agentMedia(event: E, targetUrl: string): Promise<BotAgentMedia | null> {
     const prepare = this.deps.output.agentMedia;
     if (!prepare) return null;
@@ -495,10 +417,6 @@ export class BotChatRouter<E extends BotChatEvent> {
     }
   }
 
-  /**
-   * The chat's part of an agent run, only what it holds. One that cannot be read costs the run its
-   * context, never the run: it is logged and the request is answered on its own words.
-   */
   private async agentContext(event: E, input: string): Promise<BotAgentContext> {
     const read = this.deps.output.agentContext;
     if (!read) return {};
@@ -515,13 +433,6 @@ export class BotChatRouter<E extends BotChatEvent> {
     }
   }
 
-  /**
-   * The pace check of a request that starts work (an agent run, a flow): null = not taken, the
-   * sender told once why (`botRequestPace.ts`). Deliveries run side by side, so a burst would
-   * otherwise be that many runs at once. A button's line and an answer to the agent's question
-   * follow the bot's own message and are never paced, except "analyze" under a page: behind it is
-   * a model call, and in a group anyone can press it.
-   */
   private async admitPaced(event: E): Promise<BotPaceTicket | null> {
     if (!this.deps.pace || (event.fromMenu && !pageAnalyzeLink(event.text))) return UNPACED;
     const verdict = this.deps.pace.admit(event.userId, {
@@ -534,7 +445,6 @@ export class BotChatRouter<E extends BotChatEvent> {
     return null;
   }
 
-  /** The "queued" line before a run starts, unless the platform's answer is its only message. */
   private async acknowledge(event: E): Promise<void> {
     if (this.deps.output.quietStart) return;
     await this.reply(event, t(this.deps.getStrings(), 'bot.chat.queued'));
@@ -543,7 +453,6 @@ export class BotChatRouter<E extends BotChatEvent> {
   private async runAgentAnswer(event: E, answer: string): Promise<void> {
     const s = this.deps.getStrings();
     await this.acknowledge(event);
-    // The paused run's pictures and files: the resumed run uploads them again.
     const media = this.heldMedia.take(event.chatId, event.userId);
     const tracked = this.trackRun(event, answer);
     try {
@@ -569,7 +478,6 @@ export class BotChatRouter<E extends BotChatEvent> {
       return;
     }
     if (await this.deps.output.pushResult(event, result)) return;
-    // Never clipped: a question the user cannot read whole is withdrawn, so no "1" can approve it.
     const s = this.deps.getStrings();
     this.deps.onLog(`${this.tag} a ${result.text.length}-character question does not fit one message — withdrawn`);
     this.deps.onDropAgentAsk(event.chatId, event.userId);
@@ -641,42 +549,28 @@ export class BotChatRouter<E extends BotChatEvent> {
     await this.reply(event, `${t(s, 'bot.chat.pair.completed')}\n\n${await this.usageText(userId)}`);
   }
 
-  /** What an unpaired person is told in their private chat: where the owner makes a pairing code. */
   pairingTip(): string {
     return t(this.deps.getStrings(), 'bot.chat.pair.tip', { platform: BOT_PLATFORM_NAMES[this.deps.platform] });
   }
 
-  /** The owner's management commands this bot has; each handler checks it is the owner. */
   private ownerCommands(): Array<{ name: string; run: (event: E) => Promise<void> }> {
     return Object.entries(this.deps.ownerCommands ?? {})
       .flatMap(([name, run]) => (run ? [{ name, run }] : []));
   }
 
-  /**
-   * Names a model command or alias never takes besides pairing and help: every owner command the
-   * platform has, whether or not it is wired this run.
-   */
   private reservedCommands(): ReadonlySet<string> {
     return new Set(Object.keys(this.deps.ownerCommands ?? {}));
   }
 
-  /** `/help` for this account: what it may use, as a paired account sees it. */
   helpText(userId: string): Promise<string> {
     return this.usageText(userId);
   }
 
-  /**
-   * Listing a command someone is not allowed to run only invites them to try it, so the
-   * requester is required: no caller can ask for an unfiltered list.
-   */
   private async commandList(userId: string): Promise<string> {
     const builtins: string[] = [];
     for (const bc of this.deps.getBuiltinCommands()) {
-      // Lists are only shown in a private chat, whose chat id is the account's own id.
       if (await this.access.mayUseBuiltin(bc.key, userId, userId)) builtins.push(`/${bc.command}`);
     }
-    // Managing groups, accounts and invites is for admins (some only the owner's, `listsOwnerCommand`);
-    // the handler checks again when typed.
     const ownerCommands = this.ownerCommands();
     if (ownerCommands.length > 0 && (await this.access.isFlowAdmin(userId, userId))) {
       const listed = this.deps.output.listsOwnerCommand;
@@ -702,10 +596,6 @@ export class BotChatRouter<E extends BotChatEvent> {
     return t(this.deps.getStrings(), 'bot.chat.help', { commands: await this.commandList(userId) });
   }
 
-  /**
-   * The downloader's built-in for a message that is only a link ("Yobi <link>" too), or null — also
-   * when the account lacks the download grant, so the link is answered like any other message.
-   */
   private async downloaderFlowFor(event: E): Promise<ReturnType<typeof linkCommandFor>> {
     const allows = event.fromMenu ? undefined : this.deps.linkSites?.();
     const linkFlow = this.deps.onFlowCommand ? linkCommandFor(linkRequestText(event.text), allows) : null;

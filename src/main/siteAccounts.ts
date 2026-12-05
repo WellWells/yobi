@@ -14,16 +14,10 @@ interface SiteSpec {
   partition: string;
   loginUrl: string;
   cookieUrl: string;
-  /** The cookie that exists only while signed in — or, with `signedInProbe`, the one whose value changes at sign-in. */
   sessionCookie: string;
-  /** An address answering 401 to a visitor: asked when the session cookie alone cannot tell (`SiteConnectorRow.signedInProbe`). */
   signedInProbe?: string;
 }
 
-/*
- * X is hand-wired; every other sign-in site is a row of the connector table. A row signed in to in
- * the user's own browser (Netflix) has no partition here: `netflixBrowser.ts` owns its status.
- */
 const SITES: Partial<Record<SiteAccount, SiteSpec>> = {
   x: {
     partition: 'persist:x',
@@ -46,7 +40,6 @@ function specOf(site: SiteAccount): SiteSpec {
   return spec;
 }
 
-/** For factory reset and session setup; one partition per site, never shared with the AI worker. */
 export const SITE_PARTITIONS: readonly string[] = SITE_ACCOUNTS.flatMap((site) => SITES[site]?.partition ?? []);
 
 export function siteSession(site: SiteAccount): Electron.Session {
@@ -62,14 +55,8 @@ export async function getSiteAccountStatus(site: SiteAccount): Promise<boolean> 
   return probeSignedIn(site, signedInProbe, held.value);
 }
 
-/** What the probe said for the session a site last held, by a digest of its cookie: the site is asked once per session, not per poll. */
 const probed = new Map<SiteAccount, { session: string; signedIn: boolean }>();
 
-/**
- * Whether the session is an account's, by the site's own answer: 401 = a visitor, 200 or 404 = an
- * account. Any other answer (the network down, the site failing) settles nothing: the last answer
- * for this session stands, and a session never asked about counts as signed out.
- */
 async function probeSignedIn(site: SiteAccount, url: string, cookieValue: string): Promise<boolean> {
   const session = createHash('sha256').update(cookieValue).digest('hex');
   const last = probed.get(site);
@@ -94,10 +81,6 @@ export async function getAllSiteAccountStatuses(): Promise<SiteAccountStatus[]> 
     : { site, loggedIn: await getSiteAccountStatus(site) })));
 }
 
-/*
- * The sign-in window, and any hidden window Yobi reads the signed-in site in (an Instagram
- * profile), get the Chrome identity first; it lives in `siteWindowIdentity.ts`.
- */
 export { prepareSiteWindow };
 
 function broadcast(site: SiteAccount, loggedIn: boolean): void {
@@ -129,7 +112,6 @@ export async function openSiteAccountLogin(site: SiteAccount): Promise<boolean> 
   });
 }
 
-/** Signs out by wiping the site's own partition — it holds nothing else. */
 export async function logoutSiteAccount(site: SiteAccount): Promise<boolean> {
   const label = SITE_ACCOUNT_LABELS[site];
   if (isBrowserSite(site)) {

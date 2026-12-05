@@ -5,13 +5,8 @@ import { isByokTargetUrl } from '../../shared/types';
 import type { SearchMode } from '../../shared/types';
 import type { ConversationDoc } from '../../shared/conversationDoc';
 
-/*
- * A follow-up only makes sense next to the question before it, so the thread comes along, capped:
- * every character spent here is one the sources (the only citable material) do not get.
- */
 const HISTORY_BUDGET: Record<SearchMode, number> = { standard: 4_000, quick: 2_000, deep: 4_000 };
 
-/** Share of a browser provider's whole input cap that history may take. */
 const CAP_SHARE = 0.2;
 
 export function historyBudget(targetUrl: string, mode: SearchMode): number {
@@ -30,15 +25,6 @@ async function conversationDocFor(
   return (await loadConversation(conversationPath))?.doc ?? null;
 }
 
-/**
- * The earlier turns of the chat the search was typed into, packed newest-first into `budget`.
- * Empty when the search did not come from a conversation, or when it is the first question in
- * one — both mean there is no context to resolve against.
- *
- * `tempChat` is decided by the caller, never read from the global here: temp-chat mode is a
- * desktop setting, and a search arriving from a bot must not be answered out of the thread
- * sitting on the user's screen.
- */
 export async function buildSearchHistory(args: {
   conversationPath?: string;
   targetUrl: string;

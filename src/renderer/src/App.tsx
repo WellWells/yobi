@@ -21,19 +21,12 @@ import { ipcEvents, settingsApi, windowApi } from './api/electronApi';
 import { MarkdownLabelsContext } from './utils/markdownConfig';
 import { buildMarkdownLabels } from '../../shared/markdownLabels';
 
-// Only the chat view is on the first-paint path. The other views are lazy chunks prefetched on idle
-// once i18n is ready, and stay mounted once resolved, as the display-toggle lifecycle below needs.
-// Logs and About are pages of Settings and ride in its chunk; Settings is a dialog, kept mounted.
 const importSettingsView = () => import('./views/SettingsView');
 const importFlowView = () => import('./views/FlowView');
 
 const MemoSettingsView = React.memo(React.lazy(() => importSettingsView().then((m) => ({ default: m.SettingsView }))));
 const MemoFlowView = React.memo(React.lazy(() => importFlowView().then((m) => ({ default: m.FlowView }))));
 
-/**
- * Settings over the view. Its own component, the one place that follows whether it is open: were
- * App to read that, opening and closing Settings would redraw App and the whole chat view under it.
- */
 const SettingsHost = React.memo(({ settingsEpoch }: { settingsEpoch: number }) => {
   const { settingsOpen, closeSettings } = useAppStore(useShallow((s) => ({
     settingsOpen: !isMainView(s.currentView),
@@ -71,8 +64,6 @@ export const App: React.FC = () => {
     });
   }, [isReady]);
 
-  // Settings changed by the Yobi connector: the page is drawn again from scratch, since each of its
-  // sections keeps what it read when it mounted. Rare (an /agent or bot change), so the cost is fine.
   const [settingsEpoch, setSettingsEpoch] = useState(0);
   useEffect(() => settingsApi.onSettingsChanged(() => {
     void reloadSettingsFromConfig();
@@ -89,7 +80,6 @@ export const App: React.FC = () => {
 
   const markdownLabels = useMemo(() => buildMarkdownLabels(t), [t]);
 
-  // No words here: the language packs are what this gate is waiting for.
   if (!isReady) {
     return (
       <Flex direction="column" h="100vh" bg="var(--mantine-color-body)" align="center" justify="center" style={{ overflow: 'hidden' }}>
@@ -101,7 +91,7 @@ export const App: React.FC = () => {
   return (
     <MarkdownLabelsContext.Provider value={markdownLabels}>
     <Flex direction="column" h="100vh" bg="var(--mantine-color-body)" pos="relative" style={{ overflow: 'hidden', isolation: 'isolate' }}>
-      {/* Behind the views (z-index -1 inside this stacking context), over the page colour. */}
+      {}
       <AppBackdrop />
       <Flex flex={1} style={{ overflow: 'hidden' }}>
         <Box display={shown === 'chat' ? 'flex' : 'none'} flex={1} style={{ overflow: 'hidden' }}>
@@ -114,16 +104,15 @@ export const App: React.FC = () => {
 
       <TitleBar />
 
-      {/* Settings, Logs and About: a dialog over the view above, which stays drawn behind it. */}
+      {}
       <SettingsHost settingsEpoch={settingsEpoch} />
 
       <AgentConfirmDialog />
 
-      {/* Cut / Copy / Paste in every text field: Electron draws no context menu of its own. */}
+      {}
       <TextContextMenu />
 
-      {/* Asked when the window's ✕ is clicked, which stays clickable over the Settings dialog
-          (and Alt+F4 reaches it over any dialog): over every dialog, never behind one. */}
+      {}
       <Modal
         opened={showCloseDialog}
         onClose={() => { }}

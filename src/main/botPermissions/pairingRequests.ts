@@ -1,13 +1,3 @@
-/**
- * Someone who is not paired writes to the bot in a private chat: that is a request to use it. It is
- * kept on their contact-directory entry (`pairingRequestedAt`), so it survives a restart and the
- * settings page can list it, and a manager may pair them without a code. Groups make one only on
- * LINE PC, where nobody else has a private chat with the bot: someone there addressing it in an
- * allowed group that lets them do nothing. Elsewhere a group's own grants decide.
- *
- * Platform-neutral on purpose: each platform registers how it pairs an id (`registerBotPairer`,
- * from its setup), and asks here whether its managers should hear about a request.
- */
 import { clearBotPairingRequest, findBotContact, markBotPairingCardSent, recordBotPairingRequest } from '../botDirectory';
 import { config } from '../config';
 import { sendWebNotification } from '../helpers';
@@ -19,18 +9,10 @@ import { isBotUserBlocked, isBotUserPaired } from './rights';
 import { setBotUserBlocked } from './mutate';
 import { dailyAllowance } from './dailyAllowance';
 
-/** A request older than this is news again: the managers hear about it once more. */
 export const PAIRING_REQUEST_RENEW_MS = 7 * 24 * 60 * 60 * 1_000;
 
-/**
- * How many request cards a platform sends its managers per local calendar day. Over it, a request
- * is still recorded (settings lists it) but nobody is messaged — a LINE push costs quota. Discord
- * and Slack send no card, only the desktop notification under the same count; LINE PC also posts
- * the request into the owner's one-person group (the owner's own message, no quota).
- */
 export const PAIRING_REQUEST_DAILY_CARDS: Readonly<Record<BotPlatform, number>> = { telegram: 20, line: 5, discord: 20, slack: 20, lineSelf: 20 } as const;
 
-/** Who asked, as the platform names them; the names can be anything the person typed. */
 export interface BotPairingProfile {
   userId: string;
   username?: string;
@@ -38,14 +20,8 @@ export interface BotPairingProfile {
   lastName?: string;
 }
 
-/** `alreadyPaired`: nothing to do (another manager was quicker); `failed`: nothing was paired. */
 export type BotPairingOutcome = 'paired' | 'alreadyPaired' | 'failed';
 
-/**
- * Pairs one id without a code, with every effect a code pairing has (default grants for an id not
- * paired before, the directory's `pairedAt`, the saved pairing, the broadcast, menus). Must be
- * idempotent: two managers may press at once.
- */
 export type BotPairer = (profile: BotPairingProfile) => BotPairingOutcome | Promise<BotPairingOutcome>;
 
 const pairers = new Map<BotPlatform, BotPairer>();
@@ -54,13 +30,11 @@ const cards = Object.fromEntries(
 ) as Record<BotPlatform, ReturnType<typeof dailyAllowance>>;
 let queue: Promise<unknown> = Promise.resolve();
 
-/** A platform's setup says how it pairs an id; `null` takes it back (the bot is gone). */
 export function registerBotPairer(platform: BotPlatform, pairer: BotPairer | null): void {
   if (pairer) pairers.set(platform, pairer);
   else pairers.delete(platform);
 }
 
-/** Whether a directory entry is a request still waiting for an answer. */
 export function isPairingRequestWaiting(contact: Pick<BotContact, 'pairingRequestedAt'> | undefined, state: { paired: boolean; blocked: boolean }): boolean {
   return Boolean(contact?.pairingRequestedAt) && !state.paired && !state.blocked;
 }
@@ -72,7 +46,6 @@ function displayName(profile: BotPairingProfile): string {
 }
 
 function notifyDesktop(platform: BotPlatform, profile: BotPairingProfile, group?: { title: string }): void {
-  // Only the desktop notice: the cards managers get in chat do not depend on this switch.
   if (!config.notifyEvents.botRequests) return;
   const strings = getLangCache();
   const vars = { platform: BOT_PLATFORM_NAMES[platform], name: displayName(profile) };
@@ -86,21 +59,12 @@ function notifyDesktop(platform: BotPlatform, profile: BotPairingProfile, group?
   );
 }
 
-/** One at a time, so a burst of messages from one person is one request, not several. */
 function serial<T>(work: () => Promise<T>): Promise<T> {
   const run = queue.then(work, work);
   queue = run.catch(() => undefined);
   return run;
 }
 
-/**
- * An unpaired person wrote in a private chat (or, on LINE PC, in `group`). Records the request
- * (once, or again when the stored one is older than a week) and returns whether the managers
- * should get its card: never for someone blocked or paired, at most `PAIRING_REQUEST_DAILY_CARDS`
- * a day, and once per request — one recorded while the day's allowance was used up (no
- * `pairingCardAt`) gets its card on that person's next message once there is allowance again. A
- * card comes with one desktop notification.
- */
 export function noteBotPairingRequest(
   platform: BotPlatform,
   profile: BotPairingProfile,
@@ -130,7 +94,6 @@ export function noteBotPairingRequest(
   });
 }
 
-/** The request still waiting from this person, or null (none, answered, paired, blocked). */
 export async function waitingBotPairingRequest(platform: BotPlatform, userId: string): Promise<BotContact | null> {
   const id = String(userId ?? '').trim();
   if (!id) return null;
@@ -152,15 +115,6 @@ function readRequest(request: unknown): { platform: BotPlatform; userId: string 
   return { platform, userId };
 }
 
-/**
- * Pairs, without a code, someone whose request is waiting — the settings page's "Allow" and a
- * manager's button. Strict like the other bot requests. Already paired = done (two managers
- * pressed at once); blocked, or no request on file = refused.
- *
- * `anyoneOnFile` is the settings page's alone: there the owner may also let in someone who only
- * ever used the bot in a group and so never asked — still someone the directory knows, never an
- * id out of nowhere. A manager's button in a chat stays an answer to a request.
- */
 export async function approveBotPairingRequest(request: unknown, options: { anyoneOnFile?: boolean } = {}): Promise<BotApprovePairingResult> {
   const target = readRequest(request);
   if (!target) return { ok: false, reason: 'invalidRequest' };
@@ -188,10 +142,6 @@ export async function approveBotPairingRequest(request: unknown, options: { anyo
   return { ok: true, newlyPaired: outcome === 'paired' };
 }
 
-/**
- * Blocks or unblocks one person (`setBotUserBlocked`); blocking also answers their request, so
- * unblocking later and writing again is a new one.
- */
 export async function setBotUserBlockedAnsweringRequest(request: unknown): Promise<BotSetBlockedResult> {
   const result = setBotUserBlocked(request);
   if (!result.ok || !result.blocked) return result;

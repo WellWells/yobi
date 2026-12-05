@@ -14,13 +14,11 @@ interface OpenMenu {
   y: number;
   target: TextMenuTarget;
   extra: TextMenuExtra | null;
-  /** Opened with Shift+F10 or the Menu key: focus goes into the menu, as there is no pointer. */
   fromKeyboard: boolean;
 }
 
 const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'AltGraph']);
 
-/** A keyboard-opened menu (Shift+F10, the Menu key) has no pointer: open it under the field. */
 function menuPoint(e: MouseEvent, target: TextMenuTarget): { x: number; y: number } {
   if (e.clientX !== 0 || e.clientY !== 0 || target.kind !== 'field') return { x: e.clientX, y: e.clientY };
   const rect = target.el.getBoundingClientRect();
@@ -31,12 +29,6 @@ function selectedSlice(target: FieldTarget): string {
   return target.el.value.slice(target.start, target.end);
 }
 
-/**
- * The app's right-click menu for text: Cut / Copy / Paste / Select All in any field, Copy on
- * selected text, plus what the area around a field adds (`useTextMenuExtra`). Electron shows no
- * menu of its own; rows and attachments with their own menu call preventDefault and are left alone.
- * Paste reads with the async Clipboard API (granted by default; `execCommand('paste')` is not).
- */
 export const TextContextMenu: React.FC = () => {
   const t = useI18nStore((s) => s.t);
   const [menu, setMenu] = useState<OpenMenu | null>(null);
@@ -46,7 +38,6 @@ export const TextContextMenu: React.FC = () => {
   const dropdownRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    // Before Chromium moves the caret to the press point and drops the selection.
     const onPress = (e: MouseEvent) => {
       if (keepsSelectionOnPress(e, isMac)) e.preventDefault();
     };
@@ -67,9 +58,6 @@ export const TextContextMenu: React.FC = () => {
     };
   }, []);
 
-  // Focus stays in the field while the menu is open, so its selection stays drawn: ↑↓ move into
-  // the menu, Esc closes only this menu (not the dialog the field is in), and any other key goes to
-  // the field and closes the menu, whose remembered selection it may change.
   useEffect(() => {
     if (!menu) return;
     const onKey = (e: KeyboardEvent) => {

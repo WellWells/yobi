@@ -1,4 +1,3 @@
-/** Any review with a score: Maps' 1-5 stars, Agoda's 10-point rating. */
 interface Rated {
   rating: number;
 }
@@ -22,10 +21,6 @@ function nextToDrop(reviews: readonly Rated[], kept: readonly boolean[]): number
   return -1;
 }
 
-/**
- * The reviews whose JSON array fits `limit` under the provider's own `measure`. Whole reviews go,
- * from the most common star level, oldest first (the sample is newest-first).
- */
 export function fitReviews<T extends Rated>(
   reviews: readonly T[],
   limit: number,

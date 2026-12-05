@@ -19,16 +19,9 @@ import styles from './TitleBar.module.css';
 import { fillTemplate } from '../../../shared/fillTemplate';
 import { useSystemTextScale } from '../styles/systemTextScale';
 
-/**
- * The window width from which 「瀏覽器視窗」 shows its name (the default window is 1100). From here
- * the rows under the wider controls keep what they show, with the longest built-in name (English):
- * the flow editor's band its words, the chat header its title.
- */
 export const WORKER_LABEL_MIN_WINDOW = 1_050;
 
-/** Publishes an element's width as a CSS variable on the root, for the top rows to leave room. */
 function usePublishedWidth(ref: React.RefObject<HTMLElement | null>, variable: string): void {
-  // Before the first paint, so no row is ever drawn under the controls and then moves.
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return undefined;
@@ -44,26 +37,12 @@ function usePublishedWidth(ref: React.RefObject<HTMLElement | null>, variable: s
   }, [ref, variable]);
 }
 
-/**
- * The window's caption controls, floating over the end of whichever view's top row is showing:
- * there is no title bar band, each view's top row is the title bar (`CAPTION_ROW`). At the top
- * right the queue while something is queued or running, the browser window and the window buttons;
- * on macOS the traffic lights at the top left instead. Their widths are published as
- * `--caption-right` / `--caption-left`, the room the row at that edge leaves. Mounted after the
- * views: Electron applies drag regions in document order, so these buttons cut their holes last.
- *
- * The views are not listed here: Chat and Flow switch at the top of their sidebar, Settings is its
- * foot, and Logs and About are pages of Settings (see `ViewNav`). Settings is a dialog under these
- * controls (`Z_SETTINGS`): they stay clickable over its backdrop, and the view they float over is
- * the one drawn behind it.
- */
 export const TitleBar: React.FC = () => {
   const { status, queue, currentView, overBackdrop } = useAppStore(
     useShallow((s) => ({
       status: s.status,
       queue: s.queue,
       currentView: drawnView(s),
-      // The Settings dialog is open, and its backdrop dims the row under the controls.
       overBackdrop: !isMainView(s.currentView),
     })),
   );
@@ -75,8 +54,6 @@ export const TitleBar: React.FC = () => {
   const agentTraces = useAgentRunStore((state) => state.traces);
 
   useEffect(() => agentApi.onTrace((payload) => useAgentRunStore.getState().applyTrace(payload)), []);
-  // Subscribed next to the trace because it is the other half of the same picture: an `/agent`
-  // run can start building a flow from any view, including one that has no panel open.
   useEffect(() => flowApi.onBuildProgress((payload) => useFlowBuildStore.getState().applyBuild(payload)), []);
   const handleCancelAgent = useCallback((runId: string): void => { void agentApi.cancel(runId); }, []);
   const [queuePopoverOpen, setQueuePopoverOpen] = useState(false);
@@ -163,7 +140,6 @@ export const TitleBar: React.FC = () => {
     }
   }, []);
 
-  // The pill exists only while something is queued or running; an idle state tells the user nothing.
   const statusLabel = isProcessing
     ? fillTemplate(t('status.processing'), { count: String(queue.total) })
     : fillTemplate(t('status.queuePending'), { count: String(queuePending) });
@@ -175,9 +151,9 @@ export const TitleBar: React.FC = () => {
           <MacWindowControls t={t} focused={windowFocused} />
         </Flex>
       )}
-      {/* The window buttons end it at the window's edge; without them (macOS) it keeps a toolbar's inset. */}
+      {}
       <Flex ref={clusterRef} {...CAPTION_ROW} h={TOP_ROW_HEIGHT} pr={isMac ? 10 : 0} align="center" gap={6} className={`${styles.caption} ${styles.cluster}`} data-over-backdrop={overBackdrop || undefined}>
-        {/* Left of the browser-window button, so appearing and disappearing pushes nothing else. */}
+        {}
         {hasQueueItems && (
           <Box
             pos="relative"
@@ -216,8 +192,7 @@ export const TitleBar: React.FC = () => {
           </Box>
         )}
 
-        {/* Named while the window has the room; narrower, an icon like the toolbar buttons beside
-            it, named by its tooltip, so the rows under the controls keep theirs. */}
+        {}
         {workerLabelled ? (
           <AppButton
             variant="subtle"

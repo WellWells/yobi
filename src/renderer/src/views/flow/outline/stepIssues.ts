@@ -13,11 +13,6 @@ export interface StepIssue {
   tone: 'error' | 'warning';
 }
 
-/**
- * What is wrong with each step, one sentence per step (the first that applies: its output name,
- * then the flow's structure, then a reference that will not resolve), by the same checks a run and
- * an AI build use. Shown on the outline's row and on the folded card; a warning never stops a run.
- */
 export function collectStepIssues(flow: FlowDefinition, t: (key: string) => string): Map<string, StepIssue> {
   const issues = new Map<string, StepIssue>();
   const before: string[] = [];
@@ -49,11 +44,6 @@ export function collectStepIssues(flow: FlowDefinition, t: (key: string) => stri
 const DIFF_FIELDS: ReadonlySet<string> = new Set(ON_CHANGE_DIFF_FIELDS);
 const REF_RE = /\{\{\s*([^{}]+?)\s*\}\}/g;
 
-/**
- * Steps reading `{{changed_1.diff}}` (or another of the fields "Include what changed" adds) of
- * an on_change step that has it off: the run gives them "" there. A warning, not a reference
- * error: the runner and the AI build take such a reference as it is.
- */
 function diffFieldsWithoutDiff(flow: FlowDefinition): Map<string, string> {
   const off = new Set(flow.steps.filter((step) => step.type === 'on_change' && step.config.withDiff !== 'true' && step.outputKey?.trim())
     .map((step) => step.outputKey.trim()));
@@ -75,14 +65,8 @@ function diffFieldsWithoutDiff(flow: FlowDefinition): Map<string, string> {
   return found;
 }
 
-/** Steps that end the run where they stand (power off the computer, restart Yobi). */
 const ENDS_THE_RUN: ReadonlySet<SkillType> = new Set<SkillType>(['power', 'restart_app']);
 
-/**
- * The cards' issues: the checks', plus the outline's "N steps after this will not run" on a step
- * that ends the run with steps after it. Worded by the same `stepSummary` the outline row reads,
- * so the card and the row never disagree; a check's issue on the same step comes first.
- */
 export function withEndOfRunWarnings(
   steps: readonly SkillInstance[],
   issues: Map<string, StepIssue>,

@@ -1,14 +1,3 @@
-// The code of the templates' js steps that need no AI. It imports nothing, so the release
-// self-test runs exactly this code through the js step's runner without the gallery's UI.
-// A js step's code is interpolated before it runs: none of it may contain "{{".
-
-/**
- * `/cur <amount> <currency> [currency]`: the amount and the two currency codes in whatever way a
- * group writes them ("580 cny", "usd119.99=twd", "3600 NGN TWD", "459rm", "100美金換日圓"), with
- * no AI. Each js step returns one part (a js step has no sub-variables); a missing target is the
- * home currency, and a lone home currency converts to USD (TWD for a USD home). "" = not a
- * conversion, so the template answers with how to ask instead of failing in the forex step.
- */
 export function currencyPartCode(part: 'amount' | 'base' | 'target'): string {
   return [
     String.raw`const raw = String(vars['input'] || '').replace(/,/g, '').replace(/NT\$/gi, ' TWD ').trim();`,
@@ -40,23 +29,9 @@ export function currencyPartCode(part: 'amount' | 'base' | 'target'): string {
   ].join('\n');
 }
 
-/** How many join links one TestFlight watch reads per run. */
 export const TESTFLIGHT_MAX_LINKS = 20;
 
-/**
- * The TestFlight watch reads each join page itself, without a browser, and answers with the links
- * that have a place open, one per line. "none" = every link was read and none has a place; ""
- * = nothing could be read this run (the next run tries again). A dead link (a 404, or no join
- * button at all) counts as "no place" and is not reported.
- *
- * It reads structure only, never Apple's sentences: the page's wording follows a language Apple
- * picks, and matching it would work for one language's users and silently fail for the rest.
- * The signal is the "open in TestFlight" button (`.st-button` > the `itms-beta://` link): it
- * carries a label only while the beta has places, and is an empty element when the beta is full
- * or closed.
- */
 export const TESTFLIGHT_STATUS_CODE = [
-  // Full-width comma and ideographic comma count as separators too (written as char codes: ASCII only).
   String.raw`const text = String(vars['var.tfUrl'] || '').split(String.fromCharCode(65292)).join(',').split(String.fromCharCode(12289)).join(',');`,
   String.raw`const links = text.split(/\s+|,/).map((u) => u.trim().split('?')[0]).filter(Boolean);`,
   String.raw`const urls = [...new Set(links)].slice(0, ${TESTFLIGHT_MAX_LINKS});`,
@@ -79,11 +54,6 @@ export const TESTFLIGHT_STATUS_CODE = [
   String.raw`return open.length ? open.join('\n') : 'none';`,
 ].join('\n');
 
-/**
- * The App watch's verdict: "first" when there is nothing to compare with (the first run, or no
- * earlier text kept), "version" when the version line changed, otherwise "price" — price and
- * in-app purchases are the rest of the watched text.
- */
 export const APP_WATCH_KIND_CODE = [
   "const previous = String(vars['changed_1.previous'] || '');",
   "if (String(vars['changed_1.isFirstRun'] || '') === '1' || !previous) return 'first';",

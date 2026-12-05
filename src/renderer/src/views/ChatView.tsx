@@ -14,7 +14,7 @@ import { headerTitleFor } from '../components/chat/headerMenu/headerMenuModel';
 import { useHeaderTitleEdit } from '../components/chat/headerMenu/useHeaderTitleEdit';
 import { ConversationInfoDialog } from '../components/chat/ConversationInfoDialog';
 import { ConversationHistoryDialog } from '../components/chat/ConversationHistoryDialog';
-import { CENTERED_MAX_WIDTH, PromptInputArea, type PromptInputAreaHandle } from '../components/chat/PromptInputArea';
+import { PromptInputArea, type PromptInputAreaHandle } from '../components/chat/PromptInputArea';
 import { WelcomeHints, WelcomeScreen } from '../components/chat/WelcomeScreen';
 import { IncognitoHints, IncognitoWelcome } from '../components/chat/IncognitoWelcome';
 import { ChatHeaderRow, NewConversationContext } from '../components/chat/ChatHeaderRow';
@@ -22,7 +22,7 @@ import { TempChatToggle } from '../components/chat/TempChatToggle';
 import { FileDragArea, FileDropZone } from '../components/chat/FileDropZone';
 import { LoginRequiredDialog } from '../components/chat/LoginRequiredDialog';
 import { ShareLinkDialog } from '../components/chat/ShareLinkDialog';
-import { buildShareMarkdown } from '../../../shared/conversationDoc';
+import { buildShareMarkdown, isFailedTurn } from '../../../shared/conversationDoc';
 import { kbConnectorId } from '../../../shared/knowledgeBase';
 import { conversationPlainMarkdown } from '../../../shared/conversationPlain';
 import { isNotionDoc } from '../../../shared/notion/notionDoc';
@@ -43,10 +43,11 @@ import {
 } from '../hooks/useCaptureExport';
 import { hideAppNotices, showAppNotice } from '../hooks/useUiNotifications';
 import { useExportSettingsStore } from '../store/exportSettingsStore';
-import type { AgentRunSummary, CaptureFormat, CaptureTurn, PromptRewindResult } from '../../../shared/types';
+import type { CaptureFormat, CaptureTurn, FailedTurnDropResult, PromptRewindResult } from '../../../shared/types';
 import type { PromptEditSubmit } from '../components/chat/UserBubble';
+import { retryRouteFor, retryUsesComposerModel, type FailedTurnRetry } from '../utils/failedTurnRetry';
 import { useRewriteTask } from '../hooks/useRewriteTask';
-import { builtinChatCommand, commandGroup, useChatCommands, type ChatCommand } from '../hooks/useChatCommands';
+import { builtinChatCommand, turnCommandLine, useChatCommands, type ChatCommand } from '../hooks/useChatCommands';
 import { useChatCommandRunner } from '../hooks/useChatCommandRunner';
 import { useAgentRunner } from '../hooks/useAgentRunner';
 import { useMcpCommands } from '../hooks/useMcpCommands';
@@ -68,7 +69,6 @@ import { openFocusTarget } from '../utils/openFocus';
 import type { PendingOpenFocus } from '../utils/openFocus';
 import { plainNotionTitle } from '../../../shared/notion/notionDisplay';
 import { shouldShowConversationView } from './chat/conversationViewRouting';
-import { AgentResumeBanner } from '../components/chat/AgentResumeBanner';
 import { RecapLine } from '../components/chat/RecapLine';
 import { RecapButton } from '../components/chat/RecapButton';
 import { useConversationRecap } from '../hooks/useConversationRecap';
@@ -106,10 +106,9 @@ import {
 } from '../../../shared/types';
 import type { LoginRequiredProvider } from '../../../shared/types';
 import type { ConversationDoc } from '../../../shared/conversationDoc';
-import { desktopAnalyzeIdFor, isDesktopBuiltinFlowId, xAnalyzeInput } from '../../../shared/builtinFlows';
+import { desktopAnalyzeIdFor, xAnalyzeInput } from '../../../shared/builtinFlows';
 import { fillTemplate } from '../../../shared/fillTemplate';
 
-/** A selection longer than this is a passage, not something to search for. */
 const FIND_PREFILL_MAX = 200;
 
 const EMPTY_CONVERSATION: ConversationDoc = {
@@ -144,7 +143,6 @@ export const ChatView: React.FC = React.memo(() => {
   const pendingNewTurns = useAppStore((s) => (s.pendingTurns[NEW_CONVERSATION_KEY] ?? []).length);
   const pendingSelectedTurns = useAppStore((s) => (s.pendingTurns[s.selectedFile?.path ?? ''] ?? []).length);
 
-  // The conversation the recap is about: the open file, or the temporary chat when no file is open.
   const recapConversation = selectedFile ? conversation : (tempChatMode ? tempChatConversation : null);
   const conversationRecap = useConversationRecap({
     path: selectedFile?.path ?? NEW_CONVERSATION_KEY,
@@ -156,8 +154,6 @@ export const ChatView: React.FC = React.memo(() => {
   const formatTime = useFormatTime();
 
   const activeModelUrl = useAppStore((s) => s.aiUrl);
-  // Reopening a conversation restores its capabilities; the mode follows from them, so nothing
-  // has to be told about it separately.
   const noop = useCallback((): void => {}, []);
   const {
     connectors,
@@ -179,8 +175,6 @@ export const ChatView: React.FC = React.memo(() => {
     clear: clearConnectors,
     replace: replaceConnectors,
   } = useConversationConnectors(noop);
-  // Agent is on when switched on by itself or implied by a capability; with none of them a send is
-  // an ordinary chat turn — the only shape that can continue the provider's own thread natively.
   const chatMode = useMemo<ChatMode>(
     () => chatModeForCapabilities(agent, web, activeConnectorIds),
     [agent, web, activeConnectorIds],
@@ -192,7 +186,6 @@ export const ChatView: React.FC = React.memo(() => {
   const [infoDialogOpen, setInfoDialogOpen] = useState(false);
   const [historyDialogOpen, setHistoryDialogOpen] = useState(false);
   const translatingConversation = useTranslateStore((s) => s.conversation !== null);
-  // A Notion document is shared as the page reads, not as questions and answers.
   const sharingDocument = Boolean(fileContent && isNotionDoc(fileContent));
   const shareMarkdown = useMemo(
     () => (sharingDocument ? conversationPlainMarkdown(fileContent ?? '', { unsupported: t('notion.block.unsupported') }) : buildShareMarkdown(fileContent ?? '', conversationAliases(), {
@@ -208,7 +201,6 @@ export const ChatView: React.FC = React.memo(() => {
     [fileContent, sharingDocument, t],
   );
 
-  /* Everything this view has to say goes to the app's one notice surface, never a card of its own. */
   const setExportToast = useCallback((toast: ExportToast): void => {
     if (!toast) {
       hideAppNotices();
@@ -237,7 +229,6 @@ export const ChatView: React.FC = React.memo(() => {
       : t('chat.command.mcp.disconnected')),
     [t],
   );
-  // Flow commands and built-ins are reserved against connector commands inside the hook.
   const mcpCommands = useMcpCommands(describeMcpCommand);
   const chatCommands = useMemo<ChatCommand[]>(() => {
     return [
@@ -253,7 +244,6 @@ export const ChatView: React.FC = React.memo(() => {
         command: BUILTIN_MODEL_COMMAND,
         description: t('chat.command.model.description'),
       },
-      // Only where there is a conversation to recap; on a blank chat a typed `/recap` is unknown.
       ...(hasRecapTarget ? [{
         flowId: BUILTIN_RECAP_FLOW_ID,
         command: BUILTIN_RECAP_COMMAND,
@@ -275,19 +265,14 @@ export const ChatView: React.FC = React.memo(() => {
     ];
   }, [flowCommands, mcpCommands, hasRecapTarget, t]);
   const { runCommand } = useChatCommandRunner(setExportToast);
-  // Read through refs: a run reports back after it finishes, long after the callback was created.
   const webRef = useRef({ web, webOff });
   webRef.current = { web, webOff };
   const [autoWebSignal, setAutoWebSignal] = useState(0);
-  // The agent went online with the web only off by default: the switch follows, with the same
-  // undo notice a typed search request gets. Never against an "off" the user chose.
   const handleAgentUsedWeb = useCallback((): void => {
     if (webRef.current.web || webRef.current.webOff) return;
     setWeb(true);
     setAutoWebSignal((n) => n + 1);
   }, [setWeb]);
-  // The composer turns the web on for a send that asked for a search, and off only from its notice's
-  // undo — which is the user saying no, so it sticks to the conversation.
   const handleComposerSetWeb = useCallback((on: boolean): void => {
     if (on) setWeb(true);
     else optOutWeb();
@@ -298,16 +283,10 @@ export const ChatView: React.FC = React.memo(() => {
     answer: answerAgentQuestion,
     discard: discardAgentRun,
   } = useAgentRunner(handleTurnError, handleAgentUsedWeb);
-  const resumableAgentRuns = useAgentRunStore((s) => s.resumable);
 
   useEffect(() => {
     void agentApi.listResumable().then((list) => useAgentRunStore.getState().setResumable(list));
   }, []);
-
-  const handleAgentBannerDiscard = useCallback((runId: string): void => {
-    useAgentRunStore.getState().removeResumable(runId);
-    void discardAgentRun(runId);
-  }, [discardAgentRun]);
 
   const handleUnknownCommand = useCallback((command: string): void => {
     setExportToast({ message: fillTemplate(t('chat.command.notFound'), { command }), level: 'warning' });
@@ -328,14 +307,9 @@ export const ChatView: React.FC = React.memo(() => {
 
   const promptAreaRef = useRef<PromptInputAreaHandle>(null);
   const composerStop = useComposerStop(promptAreaRef);
-  /**
-   * Set only while an edited question is being sent: its own attachments go with it, and the
-   * composer's — meant for the next message — stay where they are.
-   */
   const attachmentOverrideRef = useRef<string[] | null>(null);
   const headerInputRef = useRef<HTMLInputElement>(null);
   const contentAreaRef = useRef<HTMLDivElement>(null);
-  /** The document view's scroll area, when a Notion document is open. */
   const documentAreaRef = useRef<HTMLDivElement>(null);
   const viewMenuRef = useRef<HTMLDivElement>(null);
 
@@ -346,19 +320,13 @@ export const ChatView: React.FC = React.memo(() => {
   const handleNewConversation = useCallback((): void => {
     selectFile(null);
     setFileContent(null);
-    // Disclosure is scoped to one conversation: a new one starts with nothing on the table —
-    // web included, which is off by default and turned on per conversation. Agent is the one
-    // exception: it starts as the user last picked it, so working in Agent is not a click per chat.
     clearConnectors();
     setWeb(false);
     setAgent(loadAgentDefault());
-    // From the narrow window's drawer: the new chat is what is wanted in front.
     closeSidebarDrawer();
     focusPromptInput();
   }, [selectFile, setFileContent, clearConnectors, setWeb, setAgent, focusPromptInput]);
 
-  // "New chat" on a knowledge base in Settings: a new conversation with that base attached, so
-  // every question searches it first. Waits for the base to reach the composer's candidates.
   const knowledgeChatRequest = useAppStore((s) => s.knowledgeChatRequest);
   useEffect(() => {
     if (!knowledgeChatRequest) return;
@@ -370,9 +338,6 @@ export const ChatView: React.FC = React.memo(() => {
     setKnowledgeOnly(true);
   }, [knowledgeChatRequest, connectors, handleNewConversation, replaceConnectors, setKnowledgeOnly]);
 
-  // A base's page sits in a new chat's place, over the same composer: the composer starts as a new
-  // conversation's with the base attached, answering from its documents alone ("knowledge base
-  // only", like NotebookLM) until the user widens it on the mode menu.
   const openKnowledgeId = useAppStore((s) => s.openKnowledgeId);
   const knowledgeAttached = useRef<string | null>(null);
   useEffect(() => {
@@ -391,8 +356,6 @@ export const ChatView: React.FC = React.memo(() => {
     setKnowledgeOnly(true);
   }, [openKnowledgeId, connectors, clearConnectors, setWeb, setAgent, replaceConnectors, setKnowledgeOnly]);
 
-  // "Ask the ticked files" on a base's page: the composer answers from those documents alone. Waits
-  // until the page's own reset (above) has attached the base, so it is not undone by it.
   const knowledgeAskRequest = useAppStore((s) => s.knowledgeAskRequest);
   useEffect(() => {
     if (!knowledgeAskRequest || knowledgeAttached.current !== knowledgeAskRequest.kbId) return;
@@ -408,14 +371,10 @@ export const ChatView: React.FC = React.memo(() => {
   );
   const wholeKnowledge = useCallback(() => setKnowledgeFiles(undefined), [setKnowledgeFiles]);
 
-  // The blank chat the app opens on is a new conversation too.
   useEffect(() => {
     if (!useAppStore.getState().selectedFile) setAgent(loadAgentDefault());
   }, [setAgent]);
 
-  // `/agent` and the menu's Agent row switch Agent on by itself — the web stays as it was, since an
-  // agent needs no web. `/chat` and switching Agent off clear everything, capabilities included:
-  // that is what makes an ordinary, natively-threaded turn reachable at all.
   const handleChangeMode = useCallback((mode: ChatMode): void => {
     if (mode === 'agent') {
       setAgent(true);
@@ -426,7 +385,6 @@ export const ChatView: React.FC = React.memo(() => {
     clearConnectors();
   }, [clearConnectors, setWeb, setAgent]);
 
-  // The user's own pick is also what the next new chat starts in; an automatic switch is not.
   const handlePickMode = useCallback((mode: ChatMode): void => {
     handleChangeMode(mode);
     saveAgentDefault(mode === 'agent');
@@ -452,17 +410,6 @@ export const ChatView: React.FC = React.memo(() => {
     void settingsApi.updateAiUrl(url);
   }, [setAiUrl]);
 
-  // The banner's model menu shows the run's own model; Continue goes on with exactly that, and a
-  // model picked there replaces it. The composer follows, so an answer typed next uses it too.
-  const handleAgentResume = useCallback((entry: AgentRunSummary, providerUrl?: string): void => {
-    const target = providerUrl ?? entry.providerUrl;
-    selectModel(target);
-    useAgentRunStore.getState().removeResumable(entry.runId);
-    void resumeAgentRun(entry, target);
-  }, [resumeAgentRun, selectModel]);
-
-  // Steps through each provider's own models too, not just the providers: stopping on one is the
-  // same as picking its row in the model menu.
   const handleCycleModel = useCallback((): void => {
     const state = useAppStore.getState();
     const sources = modelStopSources(state);
@@ -520,8 +467,6 @@ export const ChatView: React.FC = React.memo(() => {
     selectModel(next.url);
   }, [activeModelUrl, hidden, hiddenSourcesLoaded, aiUrlLoaded, selectModel]);
 
-  // The notices this window raised describe the conversation that was open; drop them when
-  // the user moves to another one. Mantine owns the timers, so there is no interval to clear.
   useEffect(() => {
     hideAppNotices();
   }, [selectedFile?.path]);
@@ -543,7 +488,6 @@ export const ChatView: React.FC = React.memo(() => {
     return true;
   }, [activeModelUrl, attachments, clearAttachments, sendTurn]);
 
-  // No sign-in gate: the command runs regardless, and its turn stays if the model cannot answer.
   const handleRunShell = useCallback((command: string): boolean => {
     runShell({ command, targetUrl: activeModelUrl });
     return true;
@@ -579,16 +523,10 @@ export const ChatView: React.FC = React.memo(() => {
         setExportToast({ message: t('agent.error.empty'), level: 'warning' });
         return false;
       }
-      // `connectorIds` wins when the caller has just disclosed one: React has not flushed the
-      // state update yet, so reading `activeConnectorIds` here would miss the connector the user
-      // named in this very keystroke.
       const scope = connectorIds
         ?? (directConnector ? handleDiscloseConnector(directConnector) : activeConnectorIds);
-      // Attachments ride along even with a connector disclosed: a connector run keeps the built-in file tools.
       const override = attachmentOverrideRef.current;
       const attachmentPaths = override ?? attachments.map((a) => a.path).filter(Boolean);
-      // Web too: a send that has just turned it on has not flushed that into `web` either.
-      // "Knowledge base only" holds while the send names no connector of its own (that is a wider ask).
       const onlyKnowledge = knowledgeOnly && !directConnector;
       void runAgentCommand(input, activeModelUrl, attachmentPaths, onlyLyrics ? [BUILTIN_LYRICS_SERVER_ID] : scope, webOverride ?? webForRun(web, webOff), onlyKnowledge, onlyKnowledge ? knowledgeFiles : undefined);
       if (!override && attachmentPaths.length > 0) clearAttachments();
@@ -601,13 +539,9 @@ export const ChatView: React.FC = React.memo(() => {
     handleNewConversation, showRecapNow, runCommand, runAgentCommand, web, webOff, knowledgeOnly, knowledgeFiles, t,
   ]);
 
-  // An edited question, as Gemini, ChatGPT and Claude treat one: the conversation goes back to just
-  // before it (the turns after it stay in the version history) and the new text goes out through
-  // the composer's own routing, with the attachments the question had.
   const handleEditPrompt = useCallback(async (edit: PromptEditSubmit): Promise<boolean> => {
     const filePath = useAppStore.getState().selectedFile?.path;
     if (!filePath) return false;
-    // Before anything is cut: a send the sign-in prompt stops would leave the conversation shortened.
     const gated = loginRequiredProviderForUrl(activeModelUrl);
     if (gated && useAppStore.getState().accountStatuses[gated] === false) {
       setPendingLoginModel({ provider: gated, url: activeModelUrl });
@@ -630,34 +564,62 @@ export const ChatView: React.FC = React.memo(() => {
     return true;
   }, [activeModelUrl, setFileContent, t]);
 
-  // "Analyze" under a forwarded post: the post's site's built-in analysis — the post and its
-  // replies read and summed up in one model call, no agent. The link was rebuilt from the post
-  // id, so a hand-edited file can at most analyze a different post.
   const handleAnalyzeXPost = useCallback((link: string): void => {
     const flowId = desktopAnalyzeIdFor(link);
     if (flowId) void runCommand(builtinChatCommand(flowId), xAnalyzeInput(link));
   }, [runCommand]);
 
-  // A flow's button carries its whole command line and runs that flow command again. Only a flow
-  // command or a pasted link's built-in (a YouTube menu's choice, an X post's download): the line
-  // comes from a file that may have been imported or edited, so it never starts the agent or a
-  // connector, and never picks up the composer's attachments.
   const handleTurnButton = useCallback((commandLine: string): void => {
-    const match = /^\/(\S+)\s*([\s\S]*)$/.exec(commandLine.trim());
-    if (!match) return;
-    if (isDesktopBuiltinFlowId(match[1])) {
-      void runCommand(builtinChatCommand(match[1]), match[2].trim());
-      return;
-    }
-    const name = match[1].toLowerCase();
-    const command = chatCommands.find((c) => c.command.toLowerCase() === name || c.aliases?.some((a) => a.toLowerCase() === name));
-    if (!command) {
-      handleUnknownCommand(name);
-      return;
-    }
-    if (commandGroup(command) !== 'flow') return;
-    void runCommand(command, match[2].trim());
+    const line = turnCommandLine(commandLine, chatCommands);
+    if (line.kind === 'unknown') handleUnknownCommand(line.name);
+    if (line.kind === 'run') void runCommand(line.command, line.input);
   }, [chatCommands, runCommand, handleUnknownCommand]);
+
+  const handleRetryFailed = useCallback(async (retry: FailedTurnRetry): Promise<void> => {
+    const filePath = useAppStore.getState().selectedFile?.path;
+    if (!filePath) return;
+    const route = retryRouteFor(retry, useAgentRunStore.getState().resumable);
+    if (retryUsesComposerModel(route)) {
+      const gated = loginRequiredProviderForUrl(activeModelUrl);
+      if (gated && useAppStore.getState().accountStatuses[gated] === false) {
+        setPendingLoginModel({ provider: gated, url: activeModelUrl });
+        return;
+      }
+    }
+    if (route.kind === 'resume') {
+      void resumeAgentRun(route.run, activeModelUrl, retry.prompt);
+      return;
+    }
+    const line = route.kind === 'commandLine' ? turnCommandLine(retry.prompt, chatCommands) : null;
+    if (line && line.kind !== 'run') {
+      if (line.kind === 'unknown') handleUnknownCommand(line.name);
+      else setExportToast({ message: t('chat.failed.retryFailed'), level: 'error' });
+      return;
+    }
+    const result = await fileApi.dropFailedTurn({ filePath, turnIndex: retry.turnIndex, expected: retry.prompt })
+      .catch((): FailedTurnDropResult => ({ ok: false, reason: 'failed' }));
+    if (!result.ok) {
+      setExportToast({ message: t(result.reason === 'conflict' ? 'chat.failed.conflict' : 'chat.failed.retryFailed'), level: 'error' });
+      return;
+    }
+    if (retry.runId) void discardAgentRun(retry.runId);
+    if (useAppStore.getState().selectedFile?.path !== filePath) return;
+    setFileContent(result.content);
+    if (route.kind === 'builtin') {
+      void runCommand(builtinChatCommand(route.flowId), retry.prompt);
+      return;
+    }
+    if (line) {
+      void runCommand(line.command, line.input);
+      return;
+    }
+    attachmentOverrideRef.current = retry.attachments;
+    try {
+      promptAreaRef.current?.sendText(retry.prompt, retry.attachments.length > 0);
+    } finally {
+      attachmentOverrideRef.current = null;
+    }
+  }, [activeModelUrl, chatCommands, discardAgentRun, handleUnknownCommand, resumeAgentRun, runCommand, setFileContent, t]);
 
   const handleAiUrlChange = useCallback((nextUrl: string): void => {
     const provider = loginRequiredProviderForUrl(nextUrl);
@@ -683,25 +645,18 @@ export const ChatView: React.FC = React.memo(() => {
     void accountApi.openLogin(provider);
   }, [pendingLoginModel, selectModel]);
 
-  // The title a rename starts from: the file's H1, or the sidebar row's while the content loads.
-  // A conversation renames it at its own H1 in the reading column; a Notion document, whose page
-  // draws no H1, shows and renames it in its header. Notion's title is rich text ("**…**"): its words.
   const headerTitle = selectedFile
     ? (selectedFile.notion ? plainNotionTitle(headerTitleFor(fileContent, selectedFile)) : headerTitleFor(fileContent, selectedFile))
     : '';
 
   const writeHeaderTitle = useCallback(async (path: string, title: string): Promise<void> => {
     if (!await fileApi.updateH1(path, title)) return;
-    // Main broadcasts the new file list, which updates the sidebar row; the open conversation is
-    // re-read here, unless the user has moved to another one meanwhile.
     if (useAppStore.getState().selectedFile?.path !== path) return;
     const updated = await fileApi.getContent(path);
     if (useAppStore.getState().selectedFile?.path !== path) return;
     startTransition(() => setFileContent(updated));
   }, [setFileContent]);
 
-  // Unchanged is no edit (a file without an H1 would otherwise gain one named after the file), and
-  // the edit is dropped when another conversation opens: see useHeaderTitleEdit.
   const headerEdit = useHeaderTitleEdit({
     path: selectedFile?.path ?? null,
     title: headerTitle,
@@ -714,14 +669,11 @@ export const ChatView: React.FC = React.memo(() => {
     }
   }, [headerEdit.editing]);
 
-  // The ✨ in the title box names it from the open file: a Notion document's outline, or the
-  // conversation's first prompts and the answers' headings.
   const titlePath = selectedFile?.path ?? null;
   const titleAiSource = useMemo((): AiNameSource | null => (
     titlePath ? { kind: sharingDocument ? 'document' : 'conversation', path: titlePath } : null
   ), [titlePath, sharingDocument]);
 
-  // One object for the edit, kept while nothing about it changes: ConversationView is memoized.
   const titleEdit = useMemo((): HeaderTitleEditProps => ({
     title: headerTitle,
     titleEditing: headerEdit.editing,
@@ -734,7 +686,6 @@ export const ChatView: React.FC = React.memo(() => {
     aiSource: titleAiSource,
   }), [headerTitle, headerEdit.editing, headerEdit.value, headerEdit.setValue, headerEdit.commit, headerEdit.cancel, headerEdit.start, titleAiSource]);
 
-  // Closing the info dialog returns focus to the ⋮ it was opened from; the menu row it came from is gone.
   const focusMoreButton = useCallback(() => {
     viewMenuRef.current?.querySelector<HTMLButtonElement>('button')?.focus();
   }, []);
@@ -744,12 +695,10 @@ export const ChatView: React.FC = React.memo(() => {
     turnCount: conversation?.turns.length ?? 0,
     pendingTurnCount: pendingSelectedTurns,
     hasContent: Boolean(fileContent) && Boolean(conversation),
+    hasFailedTurn: conversation?.turns.some(isFailedTurn) ?? false,
   });
-  // A knowledge base's page fills the content area of a new chat until its first question is sent.
   const knowledgeOpen = openKnowledgeId !== null && !selectedFile && pendingNewTurns === 0;
   const knowledgeName = useKnowledgeStore((s) => (openKnowledgeId ? s.bases.find((kb) => kb.id === openKnowledgeId)?.name : undefined));
-  // True exactly when the content area below falls through to one of the two welcome screens.
-  // The composer then rises to sit under the greeting, as on the providers' own home pages.
   const blankChat = !(showConversationView && conversation)
     && !(fileContent && parsedBlocks)
     && !selectedFile
@@ -757,9 +706,6 @@ export const ChatView: React.FC = React.memo(() => {
     && !(tempChatMode && tempChatConversation && tempChatConversation.turns.length > 0)
     && pendingNewTurns === 0
     && !(tempChatMode && tempChatContent && tempChatBlocks);
-  // A narrow window keeps it at the foot even then, the greeting centred in the room above, as
-  // Gemini and Perplexity do on a narrow window: under the greeting it would sit mid-window with
-  // the menus opening over the greeting.
   const narrowWindow = useNarrowWindow();
   const composerCentered = blankChat && !narrowWindow;
 
@@ -772,12 +718,9 @@ export const ChatView: React.FC = React.memo(() => {
     void startRewrite(url);
   }, [startRewrite]);
 
-  // A Notion document (`notionConversation`) is shown by the document view, as one answer.
   const documentConversation = selectedFile && fileContent && conversation?.thread.notion && conversation.provider === 'Notion'
     ? conversation
     : null;
-  // A click in the sidebar opened a file: the caret follows to its input box once it has loaded —
-  // the composer for a conversation, the writing assistant's box for a Notion document.
   const [pendingOpenFocus, setPendingOpenFocus] = useState<PendingOpenFocus | null>(null);
   const handleOpenedByClick = useCallback((path: string): void => {
     focusPromptInput();
@@ -811,9 +754,6 @@ export const ChatView: React.FC = React.memo(() => {
     ? conversation
     : (tempChatMode && (tempChatConversation?.turns.length ?? 0) > 0 ? tempChatConversation : null));
 
-  // Ctrl+F finds in the conversation on screen; with none open there is nothing to search in, so
-  // it opens the conversation search instead.
-  // A selected file counts while it loads, or a search opened from Ctrl+K would close as it lands.
   const hasConversationOnScreen = activeConversation !== null || Boolean(selectedFile);
   useShortcutAction('nav.find', () => {
     if (!hasConversationOnScreen) {
@@ -828,13 +768,10 @@ export const ChatView: React.FC = React.memo(() => {
     if (!hasConversationOnScreen) useConversationFindStore.getState().close();
   }, [hasConversationOnScreen]);
 
-  // "Verify this" hands the claim to the agent, which decides whether to research it.
   const verifyChatCommand = useMemo(
     () => chatCommands.find((command) => command.flowId === BUILTIN_AGENT_FLOW_ID) ?? null,
     [chatCommands],
   );
-  // The passage goes out quoted under an ask to check it, with the web on: sent bare, the agent
-  // would read it as a request and carry it out.
   const handleVerifySelection = useMemo(
     () => (verifyChatCommand
       ? (text: string) => handleRunChatCommand(verifyChatCommand, withQuotedContext([text], t('chat.selection.verifyAsk')), undefined, true)
@@ -875,9 +812,9 @@ export const ChatView: React.FC = React.memo(() => {
           t={t}
         />
       )}
-      {/* Under a document the chat column stays mounted, only hidden: the composer keeps what was typed. */}
+      {}
       <Box display={documentConversation ? 'none' : 'flex'} flex={1} miw={0}>
-      {/* On a knowledge base's page a dropped file is added to the base, not attached to the question. */}
+      {}
       <FileDropZone
         grow
         onFiles={knowledgeOpen && openKnowledgeId ? (files) => importIntoKnowledgeBase(openKnowledgeId, files, t) : addFiles}
@@ -885,7 +822,7 @@ export const ChatView: React.FC = React.memo(() => {
         title={knowledgeOpen && knowledgeName ? fillTemplate(t('kb.page.drop.title'), { name: knowledgeName }) : t('attach.drop.title')}
         detail={knowledgeOpen ? t('kb.page.drop.detail') : attachUnsupportedReason ?? attachRestriction ?? t('attach.drop.detail')}
       >
-      {/* The main landmark and an F6 region (WCAG 1.3.1, 2.4.1); the composer is a region inside it. */}
+      {}
       <Stack component="main" data-region="main" data-region-focus={knowledgeOpen ? KB_REGION_FOCUS : undefined} gap={0} flex={1} pos="relative" bg="var(--page-bg)" style={{ overflow: 'hidden' }}>
         {knowledgeOpen && openKnowledgeId && <KnowledgeHeader kbId={openKnowledgeId} />}
         {!selectedFile && !knowledgeOpen && (
@@ -925,13 +862,12 @@ export const ChatView: React.FC = React.memo(() => {
           />
         )}
 
-        {/* Always rendered, so the composer below keeps its place in the tree and never remounts. */}
+        {}
         <Box flex={composerCentered ? 1 : 0} />
         <Box
           ref={contentAreaRef}
           flex={composerCentered ? '0 0 auto' : 1}
           style={{
-            // Let the welcome mark's halo extend above the greeting; conversations still scroll.
             overflowY: blankChat && !tempChatMode ? 'visible' : 'auto',
             ...(blankChat && narrowWindow
               ? { display: 'flex', flexDirection: 'column', justifyContent: 'center' }
@@ -944,7 +880,7 @@ export const ChatView: React.FC = React.memo(() => {
             onClosed={focusPromptInput}
             t={t}
           />
-          {/* A document is drawn by DocumentView; drawing it here too would leave a second rewrite slot in the page. */}
+          {}
           {documentConversation ? null : knowledgeOpen && openKnowledgeId ? (
             <KnowledgePage key={openKnowledgeId} kbId={openKnowledgeId} />
           ) : showConversationView && conversation ? (
@@ -956,6 +892,7 @@ export const ChatView: React.FC = React.memo(() => {
               onTurnButton={handleTurnButton}
               onAnalyzeXPost={handleAnalyzeXPost}
               {...(selectedFile ? { titleEdit, onEditPrompt: handleEditPrompt } : {})}
+              {...(selectedFile ? { onRetryFailed: handleRetryFailed } : {})}
             />
           ) : fileContent && parsedBlocks ? (
             <MarkdownView content={fileContent} blocks={parsedBlocks} />
@@ -976,7 +913,7 @@ export const ChatView: React.FC = React.memo(() => {
           )}
         </Box>
 
-        {/* Zero height, so the icon floats over the conversation's corner without moving the composer. */}
+        {}
         {conversationRecap.icon && (
           <Box pos="relative" h={0} style={{ zIndex: 1 }}>
             <Box pos="absolute" bottom={10} right={24}>
@@ -1007,17 +944,6 @@ export const ChatView: React.FC = React.memo(() => {
                 : ''}
               dismissLabel={t('chat.recap.dismiss')}
               onDismiss={conversationRecap.dismiss}
-            />
-          </Box>
-        )}
-
-        {resumableAgentRuns.length > 0 && (
-          // Lined up with the composer's own box: same 12px inset, same width when it is centred.
-          <Box px={12} pb={4} w="100%" maw={composerCentered ? CENTERED_MAX_WIDTH : undefined} mx={composerCentered ? 'auto' : undefined}>
-            <AgentResumeBanner
-              runs={resumableAgentRuns}
-              onResume={handleAgentResume}
-              onDiscard={handleAgentBannerDiscard}
             />
           </Box>
         )}
@@ -1083,7 +1009,6 @@ export const ChatView: React.FC = React.memo(() => {
         path={selectedFile?.path ?? NEW_CONVERSATION_KEY}
         canEdit={Boolean(selectedFile) && pendingSelectedTurns === 0}
         notion={Boolean(documentConversation)}
-        // A document quotes into its assistant panel; it has no agent run to verify with.
         onQuote={documentConversation ? handleQuoteIntoAssistant : handleQuoteSelection}
         onVerify={documentConversation ? null : handleVerifySelection}
         onOpenSource={handleOpenSource}

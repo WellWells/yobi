@@ -1,5 +1,3 @@
-/* A menu item drawn as its picture (one of a person's stories): portrait, the label over its foot. */
-
 .tile {
   position: relative;
   width: 96px;
@@ -24,7 +22,6 @@
   object-fit: cover;
 }
 
-/* The label sits on the picture, not the theme: a dark fade keeps white text readable on any photo. */
 .label {
   position: absolute;
   inset: auto 0 0 0;

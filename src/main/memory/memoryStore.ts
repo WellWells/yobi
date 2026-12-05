@@ -7,12 +7,6 @@ import { sendLog } from '../helpers';
 import { emptyMemoryState, normalizeMemoryState } from './memoryState';
 import type { UserMemoryState } from './memoryState';
 
-/**
- * A folder with one file rather than a bare file: backups restore folders as a whole, so this rides
- * the existing restore path instead of needing its own. Kept out of config.json for the same reason
- * as the bot directory — restoring an older backup rewrites config.json, and exporting settings to
- * show someone a problem must not carry the user's personal facts along.
- */
 export const USER_MEMORY_DIR = 'user-memory';
 const USER_MEMORY_FILE = 'memory.json';
 
@@ -34,9 +28,7 @@ export function onUserMemoryChanged(listener: Listener): () => void {
 
 interface Loaded {
   state: UserMemoryState;
-  /** The file exists but could not be read as memory; it must be moved aside before anything is written. */
   corrupt: boolean;
-  /** The file exists but reading it failed (not "there is none"): the empty state stands in for it. */
   unreadable?: boolean;
 }
 
@@ -56,20 +48,11 @@ async function readState(): Promise<Loaded> {
   }
 }
 
-/**
- * The memory plus whether it is the real file: `trusted: false` when the file exists but could
- * not be read or parsed, so the empty state is a stand-in. A decision that must not fail open on
- * the "me" mark (who the owner is) refuses then instead of treating everyone as not the owner.
- */
 export async function loadUserMemoryChecked(): Promise<{ state: UserMemoryState; trusted: boolean }> {
   const loaded = await readState();
   return { state: loaded.state, trusted: !loaded.corrupt && !loaded.unreadable };
 }
 
-/**
- * Read fresh every time, never cached: the file is small, and a restored backup or a second writer
- * then takes effect on the very next send instead of being overwritten by a stale copy.
- */
 export async function loadUserMemory(): Promise<UserMemoryState> {
   return (await readState()).state;
 }
@@ -82,11 +65,6 @@ async function writeState(state: UserMemoryState): Promise<void> {
   await writeFileAtomic(file, JSON.stringify(state, null, 2));
 }
 
-/**
- * The one way to change the memory: a read-modify-write under a lock, because a chat reply, an
- * agent run and a bot message can all finish at the same moment. `mutate` returns null to leave
- * the file untouched.
- */
 export async function updateUserMemory<T>(
   mutate: (state: UserMemoryState) => { state: UserMemoryState; result: T } | null,
 ): Promise<{ state: UserMemoryState; result: T | null }> {
@@ -95,7 +73,6 @@ export async function updateUserMemory<T>(
     const change = mutate(loaded.state);
     if (!change) return { state: loaded.state, result: null };
     if (loaded.corrupt) {
-      // Never write over a file that could not be parsed: it is the only copy of what it held.
       const aside = path.join(userMemoryDir(), `memory.corrupt-${Date.now()}.json`);
       await fs.rename(userMemoryPath(), aside).catch(() => {});
       sendLog(`⚠️ [Memory] memory file was unreadable — kept it as ${path.basename(aside)}`);

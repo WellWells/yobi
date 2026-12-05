@@ -1,19 +1,5 @@
-/**
- * Kaohsiung's two fare systems as KRTC's own site lists them (2026-10-22): the MRT's Red (R) and
- * Orange (O) lines, one network, and the Circular Light Rail (C). Codes and Chinese names are the
- * station pickers' (`/Home/GetLineList?id=R|O|C`), English the English site's (`/eng/Home/GetLineList`
- * for R and O; its id=C answers the Orange list, so the light rail's English is the English home
- * page's KLRTStartStation picker). Rows are in line order: R3 小港 → RK1 岡山車站, O1 哈瑪星 → OT1
- * 大寮, and the ring C1 籬仔內 → C37 輕軌機廠 with C21A between C20 and C21, as the picker lists it.
- *
- * 美麗島 is one station (R10 / O5) and one row; KRTC's fare map calls it `o5r10`. `ref` is the id
- * the fare map (`stationtime.ashx?stationId=`) takes: the code in lower case. The fare map and the
- * English pickers still print old names (O1 西子灣, O4 市議會, O9 技擊館, R19 楠梓加工區, R24 南岡山);
- * they are `formerZh`, and stations are joined on codes only.
- */
 import type { MetroStation } from './metroTypes';
 
-/** Codes, zh, en, former names. */
 type Row = readonly [codes: string, zh: string, en: string, former?: string];
 
 const RED: readonly Row[] = [
@@ -101,14 +87,12 @@ const LIGHT_RAIL: readonly Row[] = [
   ['C37', '輕軌機廠', 'LRT Depot'],
 ];
 
-/** "R22A" → "R", "OT1" → "O", "C21A" → "C". */
 export function krtcLineOf(code: string): string {
   return code.charAt(0);
 }
 
 function station(network: 'krtc' | 'klrt', [codes, zh, en, former]: Row): MetroStation {
   const list = codes.split(' ');
-  // The fare map knows 美麗島 as one id with the Orange code first.
   const ref = list.length > 1 ? 'o5r10' : list[0].toLowerCase();
   return { network, codes: list, zh, en, lines: list.map(krtcLineOf), ref, ...(former ? { formerZh: [former] } : {}) };
 }
@@ -120,31 +104,26 @@ export const KRTC_STATIONS: readonly MetroStation[] = [
 
 export const KLRT_STATIONS: readonly MetroStation[] = LIGHT_RAIL.map((row) => station('klrt', row));
 
-/** The Red line R3 → RK1 and the Orange line O1 → OT1 in order, 美麗島 under R10 and O5. */
 export const KRTC_LINE_ORDER: Readonly<Record<'R' | 'O', readonly string[]>> = {
   R: RED.map(([codes]) => codes.split(' ')[0]),
   O: ORANGE.flatMap(([codes]) => (codes === 'O4' ? ['O4', 'O5'] : [codes])),
 };
 
-/** The ring in 順行 order (C1, C2 … C20, C21A, C21 … C37). */
 export const KLRT_RING: readonly string[] = LIGHT_RAIL.map(([codes]) => codes);
 
-/** Where the MRT and the light rail meet: KRTC's station pages list the light-rail stop among each MRT station's exits (出入口資訊 "輕軌 C3站"); all 38 MRT station pages read on 2026-10-22, these four list one. */
 export const KRTC_KLRT_TRANSFERS: readonly { krtc: string; klrt: string }[] = [
-  { krtc: 'R6', klrt: 'C3' }, // 凱旋 / 前鎮之星, exit 1
-  { krtc: 'R13', klrt: 'C24' }, // 凹子底 / 愛河之心, exits 1 (順行) and 2 (逆行)
-  { krtc: 'O1', klrt: 'C14' }, // 哈瑪星, exit 2
-  { krtc: 'O8', klrt: 'C32' }, // 五塊厝 / 凱旋公園, exit 3
+  { krtc: 'R6', klrt: 'C3' },
+  { krtc: 'R13', klrt: 'C24' },
+  { krtc: 'O1', klrt: 'C14' },
+  { krtc: 'O8', klrt: 'C32' },
 ];
 
 const BY_CODE = new Map([...KRTC_STATIONS, ...KLRT_STATIONS].flatMap((s) => s.codes.map((code) => [code, s] as const)));
 
-/** Any code finds its station ("R10" and "O5" are both 美麗島). */
 export function krtcStationByCode(code: string): MetroStation | undefined {
   return BY_CODE.get(code.toUpperCase());
 }
 
-/** A station picker's options (`<option value="R11">R11 高雄車站</option>`) as code → name. */
 export function parseKrtcLineList(html: string): { code: string; name: string }[] {
   return [...html.matchAll(/<option value="([A-Z0-9]+)"[^>]*>([^<]*)<\/option>/gu)].map((m) => {
     const label = m[2].replace(/\s+/gu, ' ').trim();

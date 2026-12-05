@@ -10,11 +10,6 @@ const GREASE_CHARS = [' ', '(', ':', '-', '.', '/', ')', ';', '=', '?', '_'] as 
 const GREASE_VERSIONS = ['8', '99', '24'] as const;
 const BRAND_ORDERS = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] as const;
 
-/**
- * Google Chrome's own brand list for a version: the GREASE entry and the order are seeded by the
- * major version (Chromium's `user_agent_utils.cc`), so the list Electron reports and the one built
- * here agree entry for entry. A full version ("152.0.7977.130") gives the full-version-list form.
- */
 export function chromeBrandList(version: string): UserAgentBrand[] {
   const seed = Number.parseInt(version, 10) || 0;
   const full = version.includes('.');
@@ -31,7 +26,6 @@ export function chromeBrandList(version: string): UserAgentBrand[] {
   return list;
 }
 
-/** Electron's Chromium-only list as Google Chrome reports it; anything else stays as it is. */
 export function withChromeBrand(brands: UserAgentBrand[]): UserAgentBrand[] {
   if (brands.some((entry) => entry.brand === CHROME_BRAND)) return brands;
   const chromium = brands.find((entry) => entry.brand === CHROMIUM_BRAND);

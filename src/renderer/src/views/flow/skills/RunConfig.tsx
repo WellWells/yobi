@@ -7,12 +7,10 @@ import type { SkillConfigProps } from './types';
 
 const IS_WINDOWS = hostPlatform === 'win32';
 
-/** A path the runner starts as written, without looking it up on PATH. */
 export function isAbsoluteProgramPath(path: string, platform: string = hostPlatform): boolean {
   return platform === 'win32' ? /^(?:[a-z]:[\\/]|\\\\)/i.test(path) : path.startsWith('/');
 }
 
-/** A path that is a `{{…}}` value somewhere: what it becomes is known only when the step runs. */
 function holdsVariable(path: string): boolean {
   return /\{\{[^}]+\}\}/.test(path);
 }
@@ -21,7 +19,6 @@ export const RunConfig: React.FC<SkillConfigProps> = ({ step, onChange, t }) => 
   const path = (step.config.path ?? '').trim();
   const lookedUp = path !== '' && !holdsVariable(path) && !isAbsoluteProgramPath(path);
   const script = IS_WINDOWS && /\.(bat|cmd)$/i.test(path);
-  // Windows starts on programs; macOS and Linux have no extension for one.
   const filters = IS_WINDOWS
     ? [
         { name: t('flow.skill.run.filter.programs'), extensions: ['exe', 'bat', 'cmd'] },

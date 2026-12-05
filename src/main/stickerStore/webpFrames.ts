@@ -1,20 +1,7 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
-/*
- * An animated WebP as the app's FFmpeg can read it. That FFmpeg (6.1) decodes a still WebP but not
- * an animated one — that came with FFmpeg 9 — so the animation is taken apart here: every frame of
- * the RIFF container is wrapped as a still WebP of its own, and an FFmpeg concat list gives each
- * frame its duration. No pixel is decoded or changed: a frame's bytes are copied as they are.
- *
- * Only an animation whose every frame stands on its own is taken: each covers the whole canvas and
- * is drawn on a clear one (not blended over the frame before, or blended over one that was
- * disposed of). That is how Kakao ships every emoticon; any other animation
- * needs the frames composited, and is refused rather than shown wrong.
- */
-
 export interface WebpFrame {
-  /** The frame as a still WebP file. */
   data: Buffer;
   durationMs: number;
 }
@@ -25,7 +12,6 @@ export interface WebpAnimation {
   frames: WebpFrame[];
 }
 
-/** An animated WebP these frames cannot be taken from as they are. */
 export class UnsupportedWebpError extends Error {
   constructor(message: string) {
     super(message);
@@ -33,9 +19,7 @@ export class UnsupportedWebpError extends Error {
   }
 }
 
-/** No emoticon comes near this; a file with more is not taken apart into thousands of files. */
 const MAX_FRAMES = 1_000;
-/* A frame shown for no time at all is shown as browsers show it. */
 const SHORTEST_FRAME_MS = 10;
 const DEFAULT_FRAME_MS = 100;
 
@@ -53,7 +37,6 @@ function uint24(data: Buffer, at: number): number {
   return data.readUIntLE(at, 3);
 }
 
-/** The chunks from `start` to `end`, each padded to an even length as RIFF requires. */
 function chunks(data: Buffer, start: number, end: number): Chunk[] {
   const found: Chunk[] = [];
   let at = start;
@@ -67,14 +50,12 @@ function chunks(data: Buffer, start: number, end: number): Chunk[] {
   return found;
 }
 
-/** The RIFF container's chunks; null when the bytes are not a WebP file. */
 function webpChunks(data: Buffer): Chunk[] | null {
   if (data.length < 20 || data.toString('latin1', 0, 4) !== 'RIFF' || data.toString('latin1', 8, 12) !== 'WEBP') return null;
   const end = Math.min(data.length, 8 + data.readUInt32LE(4));
   return chunks(data, 12, end);
 }
 
-/** Whether the bytes are an animated WebP (a VP8X header with the animation flag). */
 export function isAnimatedWebp(data: Buffer): boolean {
   try {
     const first = webpChunks(data)?.[0];
@@ -91,7 +72,6 @@ function riffChunk(tag: string, body: Buffer): Buffer {
   return Buffer.concat([head, body, body.length % 2 ? Buffer.alloc(1) : Buffer.alloc(0)]);
 }
 
-/** A frame's image chunks (`ALPH` and `VP8 `, or `VP8L`) as a still WebP of the given size. */
 function stillWebp(width: number, height: number, image: readonly Chunk[]): Buffer {
   const header = Buffer.alloc(10);
   header[0] = image.some((chunk) => chunk.tag === 'ALPH' || chunk.tag === 'VP8L') ? VP8X_ALPHA : 0;
@@ -104,7 +84,6 @@ function stillWebp(width: number, height: number, image: readonly Chunk[]): Buff
   return Buffer.concat([riff, body]);
 }
 
-/** The animation's frames, each a still WebP; throws `UnsupportedWebpError` for one that needs compositing. */
 export function splitAnimatedWebp(data: Buffer): WebpAnimation {
   const all = webpChunks(data);
   const header = all?.[0];
@@ -140,20 +119,12 @@ export function splitAnimatedWebp(data: Buffer): WebpAnimation {
   return { width, height, frames };
 }
 
-/**
- * The concat list FFmpeg reads the frames by: each frame and how long it shows. The last frame is
- * named twice, or the concat demuxer would not hold it for its duration.
- */
 export function concatList(names: readonly string[], durationsMs: readonly number[]): string {
   const lines = names.flatMap((name, index) => [`file '${name}'`, `duration ${((durationsMs[index] ?? DEFAULT_FRAME_MS) / 1_000).toFixed(3)}`]);
   const last = names.at(-1);
   return `${[...lines, ...(last ? [`file '${last}'`] : [])].join('\n')}\n`;
 }
 
-/**
- * Takes the animated WebP `data` apart into `dir` (which must exist): `001.webp`… and `frames.txt`.
- * Returns the list's path and the animation's whole length in seconds.
- */
 export async function writeWebpFrames(data: Buffer, dir: string): Promise<{ concat: string; durationS: number }> {
   const { frames } = splitAnimatedWebp(data);
   const names = frames.map((_, index) => `${String(index + 1).padStart(3, '0')}.webp`);

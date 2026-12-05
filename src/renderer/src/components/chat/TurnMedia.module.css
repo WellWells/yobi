@@ -5,7 +5,6 @@
   cursor: zoom-in;
 }
 
-/* Media overlays are white on black in every theme: they sit on a photo, not on the page. */
 .play {
   position: absolute;
   top: 50%;

@@ -2,19 +2,18 @@ import React, { useEffect } from 'react';
 import { Box, Menu } from '@mantine/core';
 import { Z_CONTEXT_MENU } from '../config/zLayers';
 
-interface ContextMenuPosition {
+export interface MenuAnchor {
   x: number;
   y: number;
+  height?: number;
 }
 
 export interface ContextMenuPortalProps {
-  position: ContextMenuPosition | null;
+  position: MenuAnchor | null;
   onClose: () => void;
   children: React.ReactNode;
-  /** Off = focus stays where it was (a text field keeps its selection drawn); default on. */
   trapFocus?: boolean;
   dropdownRef?: React.Ref<HTMLDivElement>;
-  /** Closed with Escape (not by a click elsewhere): the list it came from can take focus back. */
   onEscape?: () => void;
 }
 
@@ -45,17 +44,18 @@ export const ContextMenuPortal: React.FC<ContextMenuPortalProps> = ({
   }, [position, onClose, onEscape]);
 
   if (!position) return null;
+  const height = position.height ?? 0;
 
   return (
     <Box
       pos="fixed"
-      top={position.y}
+      top={position.y - height}
       left={position.x}
       style={{ zIndex: Z_CONTEXT_MENU }}
       onMouseDown={(e) => e.stopPropagation()}
     >
       <Menu opened withinPortal={false} position="bottom-start" offset={0} zIndex={Z_CONTEXT_MENU} trapFocus={trapFocus}>
-        <Menu.Target><Box w={0} h={0} /></Menu.Target>
+        <Menu.Target><Box w={0} h={height} /></Menu.Target>
         <Menu.Dropdown ref={dropdownRef}>{children}</Menu.Dropdown>
       </Menu>
     </Box>

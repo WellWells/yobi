@@ -12,11 +12,6 @@ import {
 } from '../socketBotBridge';
 import type { IpcContext } from './context';
 
-/*
- * Discord's and Slack's settings: one set of channels, each call naming its platform first. An
- * unknown platform is refused before anything is read or written.
- */
-
 function platformOf(value: unknown): SocketBotPlatform | null {
   return typeof value === 'string' && isSocketBotPlatform(value) ? value : null;
 }
@@ -26,7 +21,6 @@ function refused(): SocketBotActionResult {
 }
 
 export function registerSocketBotHandlers(ctx: IpcContext): void {
-  /** Applies the config to the running bot; a failure to start is shown, not thrown. */
   async function sync(platform: SocketBotPlatform, what: string): Promise<SocketBotActionResult> {
     try {
       await ctx.socketBots[platform].syncWithConfig();
@@ -52,7 +46,6 @@ export function registerSocketBotHandlers(ctx: IpcContext): void {
     return sync(platform, config[platform].enabled ? 'enabled' : 'disabled');
   });
 
-  // Only the fields the platform has, and only non-empty ones: a blank field keeps the saved secret.
   ipcMain.handle(IPC.SOCKET_BOT_UPDATE_SECRETS, async (_event, raw: unknown, secrets: unknown) => {
     const platform = platformOf(raw);
     if (!platform) return refused();

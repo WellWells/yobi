@@ -13,28 +13,16 @@ import { isMac } from '../utils/keyLabels';
 
 const DISPATCHABLE: ShortcutDef[] = SHORTCUTS.filter(isDispatchable);
 
-/**
- * A dialog on screen: the Settings dialog stays mounted, hidden, while it is closed. Settings
- * itself does not count: it is where the settings, logs and about views are drawn, and their
- * shortcuts (Ctrl+F, Alt+1..5) are meant to work there; a dialog opened from it does count.
- */
 function modalIsOpen(): boolean {
   const settings = document.getElementById(SETTINGS_DIALOG_ID);
   return Array.from(document.querySelectorAll('[aria-modal="true"]'))
     .some((dialog) => !settings?.contains(dialog) && dialog.checkVisibility());
 }
 
-/**
- * A text field inside an open menu (the chat ⋮ menu's search box, a language filter) owns every
- * key typed into it. Shortcuts that deliberately fire while typing (Ctrl+K, Ctrl+F, Ctrl+N, the
- * capture-phase Shift+Tab) were made for the composer and the page's own fields; from a menu's
- * search box they would act on the page behind the menu while it is still open.
- */
 export function isMenuTextField(target: EventTarget | null): boolean {
   return isTypingTarget(target) && target instanceof HTMLElement && target.closest('[data-menu-dropdown]') !== null;
 }
 
-/** Whether the key was pressed on (or inside) the element marked as `area`. */
 export function isInFocusArea(target: EventTarget | null, area: ShortcutFocusArea): boolean {
   return target instanceof Element && target.closest(`[${SHORTCUT_AREA_ATTR}="${area}"]`) !== null;
 }

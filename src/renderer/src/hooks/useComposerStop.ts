@@ -9,18 +9,13 @@ import type { StopTarget } from '../utils/stoppedSends';
 function sendStop(target: StopTarget): Promise<boolean> {
   switch (target.kind) {
     case 'shell': return shellApi.stop(target.sendId);
-    case 'agent': return agentApi.cancel(target.runId);
+    case 'agent': return agentApi.cancel(target.runId, true);
     case 'command': return flowApi.stopChatCommand(target.sendId);
     case 'chat': return promptApi.stop(target.sendId);
   }
 }
 
-/**
- * The composer's Stop for the open conversation: present while its newest send is unanswered.
- * The send ends by its own road (see `stoppedSends`); a stopped question comes back into the box.
- */
 export function useComposerStop(promptAreaRef: RefObject<PromptInputAreaHandle | null>): (() => void) | undefined {
-  // The stored turn itself (a stable reference); the target is derived from it on each render.
   const newest = useAppStore((s) => s.pendingTurns[s.selectedFile?.path ?? NEW_CONVERSATION_KEY]?.at(-1));
   const target = stopTargetFor(newest);
   const kind = target?.kind;
@@ -32,7 +27,6 @@ export function useComposerStop(promptAreaRef: RefObject<PromptInputAreaHandle |
   const stop = useCallback((): void => {
     if (!kind || !sendId) return;
     const named = (kind === 'agent' ? { kind, sendId, runId: runId ?? '' } : { kind, sendId }) as StopTarget;
-    // A `!` command keeps its turn with whatever output it had: nothing comes back to the box.
     if (kind !== 'shell') markSendStopped(sendId);
     void sendStop(named).catch(() => false);
   }, [kind, sendId, runId]);

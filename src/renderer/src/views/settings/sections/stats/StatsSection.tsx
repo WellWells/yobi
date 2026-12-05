@@ -32,16 +32,11 @@ interface Props {
   sectionGap: number;
 }
 
-/**
- * The stats page as Settings shows it: it holds its own counters (read while it is on screen),
- * so reading them and their updates during a run redraw this page alone, never SettingsView.
- */
 export const LiveStatsSection: React.FC<Omit<Props, 'metrics'>> = (props) => {
   const metrics = useMetrics();
   return <StatsSection metrics={metrics} {...props} />;
 };
 
-/** Memoised: leaving the screen redraws `LiveStatsSection`, and the page itself has nothing new. */
 export const StatsSection = React.memo<Props>(({ metrics, t, showSection, sectionGap }) => {
   const { snapshot, flowSnapshot } = metrics;
   const [rangeDays, setRangeDays] = useState<number>(DEFAULT_RANGE_DAYS);
@@ -55,24 +50,19 @@ export const StatsSection = React.memo<Props>(({ metrics, t, showSection, sectio
     [snapshot, rangeDays, scope],
   );
 
-  // Per-flow counters are never split by scope — they only exist for flows.
   const flowStats = useMemo(
     () => aggregateFlowStats(flowSnapshot, flows, rangeDays),
     [flowSnapshot, flows, rangeDays],
   );
 
   const inspectFailures = useCallback(() => openLogsFiltered(['error']), [openLogsFiltered]);
-  // A step that failed and let the run carry on (`emitFailFlag`) logs a warning, not an error,
-  // so a step row asks for both, narrowed to its own flow.
   const inspectStep = useCallback(
     (row: StepRow) => openLogsFiltered(['error', 'warning'], flowTraceName(row.flowName)),
     [openLogsFiltered],
   );
 
-  // A failure several flows share is not one flow's, so the log opens on all of them.
   const inspectAll = useCallback(() => openLogsFiltered(['error', 'warning']), [openLogsFiltered]);
 
-  // Per-flow cards: shown under All and Flows only, and they are never split by scope.
   const flowCards = (
     <>
       <FlowHealthCard stats={flowStats} t={t} onInspect={inspectStep} />
@@ -89,10 +79,8 @@ export const StatsSection = React.memo<Props>(({ metrics, t, showSection, sectio
   const hasData = stats.runTotal > 0 || stats.requestTotal > 0
     || stats.tokens.input > 0 || stats.tokens.output > 0 || flowStats.totalRuns > 0
     || stats.downloadTotals.success + stats.downloadTotals.failure > 0;
-  // The range only picks which figures are drawn; clearing is offered while anything is stored.
   const canClear = hasStoredStats(snapshot, flowSnapshot);
 
-  // Below everything it would erase, the way the memory page puts "Clear all" after its list.
   const clearButton = (
     <Group justify="flex-end" gap={8}>
       <AppButton
@@ -109,7 +97,7 @@ export const StatsSection = React.memo<Props>(({ metrics, t, showSection, sectio
 
   return (
     <SearchSection shown={showSection(TAG_SETS.stats, 'stats')}>
-      {/* A one-setting card is that row, with no title above it; the page title says Statistics. */}
+      {}
       <SectionCard style={{ marginBottom: sectionGap }}>
         <SettingRow
           label={t('settings.stats.enable')}
@@ -120,7 +108,7 @@ export const StatsSection = React.memo<Props>(({ metrics, t, showSection, sectio
 
       {metrics.enabled && (
         <>
-          {/* One filter bar for the whole page: what is counted, and over how long. */}
+          {}
           <Group justify="space-between" align="center" wrap="wrap" gap={10} style={{ marginBottom: sectionGap }}>
             <AppSegmentedControl
               value={scope}
@@ -141,8 +129,7 @@ export const StatsSection = React.memo<Props>(({ metrics, t, showSection, sectio
           {hasData ? (
             <Stack gap={sectionGap}>
               <ActivityCard stats={stats} scope={scope} t={t} onInspectFailures={inspectFailures} />
-              {/* Under Flows the diagnosis is the point and leads; under All the overview comes
-                  first and the flow-only cards follow it. */}
+              {}
               {scope === 'flow' && flowCards}
               <RequestsCard stats={stats} scope={scope} t={t} onInspectFailures={inspectFailures} />
               <TokensCard stats={stats} t={t} />
@@ -169,7 +156,7 @@ export const StatsSection = React.memo<Props>(({ metrics, t, showSection, sectio
           )}
         </>
       )}
-      {/* Recording off hides the figures, but what was already counted can still be cleared. */}
+      {}
       {!metrics.enabled && canClear && clearButton}
 
       <WebDialog

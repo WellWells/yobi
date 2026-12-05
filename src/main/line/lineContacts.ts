@@ -1,57 +1,35 @@
-/**
- * The people list: the user
- * first, then contacts with a 1:1 chat (most recently active first), then the other contacts;
- * with `includeMembers` the rest are merged with the open-chat members LINE has seen, latest
- * sender first. A query equal to an id returns that person from any source; otherwise it filters
- * by name substring (display name, nickname or own name), ignoring case.
- */
 import { saneLimit } from './schema';
 
-/** The default page size. */
 export const DEFAULT_CONTACTS_LIMIT = 200;
 
-/** One person (optional fields only when set). */
 export interface ContactSummary {
   contact_id: string;
-  /** The name chats and senders show: the user's nickname for them if set, else their own name. */
   display_name: string;
   is_me?: boolean;
-  /** Their own name, only when it differs from display_name. */
   profile_name?: string;
-  /** The name the user gave them, only when set. */
   nickname?: string;
-  /** Their 1:1 chat, when one exists. */
   chat_id?: string;
-  /** Contacts only. */
   type?: 'friend' | 'official' | 'other';
   source: 'me' | 'contact' | 'open_chat_member';
-  /** Open-chat members: the community's name. */
   community?: string;
 }
 
 export interface ContactSource {
   own: ReadonlySet<string>;
   official: ReadonlySet<string>;
-  /** Every chat's activity time (ms), keyed by chat_id; a key means the chat exists. */
   chatActivity: ReadonlyMap<string, number>;
   profile: readonly { mid: string; name: string }[];
-  /** Contacts whose _status says friend (or a friend the user blocked). */
   friends: ReadonlySet<string>;
-  /** _contact rows with an id, in table order. */
   contacts: readonly { mid: string; name: string; nick: string }[];
-  /** Open-chat members, read only when a query or includeMembers needs them. */
   members(): { mid: string; name: string; community: string }[];
-  /** Each sender's newest plain message (ms), read only with includeMembers. */
   lastSent(): ReadonlyMap<string, number>;
 }
 
 export interface ContactList {
   contacts: ContactSummary[];
-  /** Matching open-chat members not listed: left out without includeMembers, or cut by the limit. */
   moreMembers: number;
 }
 
-// Go field order; empty optional fields are left out (omitempty), contact_id/display_name/source never.
 function entry(f: ContactSummary): ContactSummary {
   return {
     contact_id: f.contact_id,

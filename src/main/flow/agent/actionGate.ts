@@ -4,17 +4,11 @@ import type { ActionBoundary, Args, ContractCheck, GateReason, ToolContract } fr
 import { actionId, allActions } from './evidenceLedger';
 import type { ActionRecord, EvidenceLedger } from './evidenceLedger';
 
-/**
- * What the GOAL lets this run change, declared on the first action — before any tool result has
- * entered the prompt, so text inside a fetched email cannot write it. It only ever NARROWS what the
- * gate allows; nothing the model infers can authorize a call on its own.
- */
 export interface GoalIntent {
   change: ActionBoundary[];
   content: 'user' | 'compose' | 'none';
 }
 
-/** A run that never said what it may change still gets the reversible and the ordinary edits. */
 const DEFAULT_CHANGE: readonly ActionBoundary[] = ['draft', 'modify'];
 
 export const MAX_BLOCKED_PER_RUN = 3;
@@ -32,7 +26,6 @@ export function readIntent(json: unknown): { intent?: GoalIntent } {
   return { intent: { change, content } };
 }
 
-/** A send includes writing the draft first; a delete includes moving things on the way. */
 export function allowedBoundaries(intent: GoalIntent | null): Set<ActionBoundary> {
   const declared = intent ? intent.change : DEFAULT_CHANGE;
   const allowed = new Set<ActionBoundary>(declared);
@@ -41,26 +34,12 @@ export function allowedBoundaries(intent: GoalIntent | null): Set<ActionBoundary
   return allowed;
 }
 
-/**
- * Words that name a boundary in a user's answer. `modify` and `draft` are allowed by default.
- * "remove" is not here: "remove the label" takes a tag off, an ordinary modify, not a delete.
- */
 const CONSENT_WORDS: ReadonlyArray<[ActionBoundary, RegExp]> = [
   ['delete', /刪除|刪掉|删除|删掉|垃圾桶|收回|撤回|\b(delete|trash|unsend)\b/i],
   ['send', /寄出|寄送|發送|发送|送出|傳送|传送|\b(send|react)\b/i],
 ];
-/**
- * Anything that refuses, cancels, keeps, postpones or limits, matched anywhere in the answer:
- * "cancel the delete", "keep it, delete next week" and "only remove the label" name the verb
- * without agreeing to it. A plain yes that happens to contain one is held back once more.
- */
 const NOT_CONSENT = /不|沒|没|別|别|勿|免|否|取消|保留|無須|无须|毋須|以後|之後|下次|下週|下周|改天|稍後|只|僅|仅|\b(no|not|never|cancel|keep|later|without|instead|only)\b|n't/i;
 
-/**
- * What the user's own answers to this run's questions allow beyond the declared intent. Unlike the
- * intent, an answer is the user's own words, so an unqualified one may widen what the gate allows.
- * A send or delete still opens a dialog every time.
- */
 export function consentedBoundaries(answers: readonly string[]): ActionBoundary[] {
   const found = new Set<ActionBoundary>();
   for (const answer of answers) {
@@ -72,30 +51,12 @@ export function consentedBoundaries(answers: readonly string[]): ActionBoundary[
   return [...found];
 }
 
-/**
- * This run was held back for crossing `boundary` before it paused for the answer it resumes with:
- * a resume restores what it did into the ledger's prior actions under the same run id. Only those
- * count. A block in the invocation running now came after its answers were fixed (answers arrive
- * only with a resume, and asking ends the invocation), so no answer can be to it — counting it would
- * let the model retry its way past the block, even one prompted by text a tool result carried.
- * Never another run's either: prior actions also carry the conversation's earlier runs.
- */
 function heldBackBeforeAnswer(input: GateInput, boundary: ActionBoundary): boolean {
   if (!input.runId) return false;
   return input.ledger.priorActions.some((record) =>
     record.runId === input.runId && record.verdict === 'blocked' && record.boundary === boundary);
 }
 
-/**
- * What the user's answers widen for a call that would cross `boundary`. Once this run was held back
- * for exactly that — and so told to ask, offering the agreeing choice first — the latest answer, the
- * one this invocation resumed with, allows it when it picked that first choice. A pick, not words:
- * a refusal reads differently in every language ("いいえ", "nein", "non"), and an answer without a
- * refusal word was once read as a yes. An earlier pick never outweighs a later answer. Program-owned
- * approvals (shell, connector, flow) are not answers here, so after such a resume the latest
- * model-question answer may predate the block; those pauses are bot-only, where every change is
- * still confirmed call by call.
- */
 function answeredBoundaries(input: GateInput, boundary: ActionBoundary | null): ActionBoundary[] {
   const named = consentedBoundaries(input.answers ?? []);
   if (!boundary || named.includes(boundary)) return named;
@@ -116,11 +77,8 @@ export interface GateInput {
   contract: ToolContract;
   ledger: EvidenceLedger;
   intent: GoalIntent | null;
-  /** The user's answers to this run's questions; see `answeredBoundaries`. */
   answers?: readonly string[];
-  /** The latest answer picked the first of its question's choices; see `answeredBoundaries`. */
   latestPickedFirst?: boolean;
-  /** Which earlier records are this run's own, for a picked answer widening a boundary. */
   runId?: string;
   blockedSoFar: number;
   signature: string;
@@ -151,7 +109,6 @@ function stringValues(value: unknown): string[] {
   return [];
 }
 
-/** For a connector with no contract of its own: a handle nobody has shown the model is invented. */
 export function genericIdCheck(args: Args, ledger: EvidenceLedger): ContractCheck {
   const reasons: GateReason[] = [];
   for (const [key, value] of Object.entries(args)) {

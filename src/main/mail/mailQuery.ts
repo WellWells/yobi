@@ -1,8 +1,3 @@
-/**
- * The mail search query the model writes, in Gmail's own syntax. Gmail gets it verbatim (X-GM-RAW,
- * dates rewritten to the slash form it documents); any other server gets it translated into IMAP
- * SEARCH criteria. Terms are ANDed, like Gmail.
- */
 import type { SearchObject } from 'imapflow';
 
 export class MailQueryError extends Error {
@@ -19,7 +14,6 @@ export interface MailQuery {
   words: string[];
   unread?: boolean;
   starred?: boolean;
-  /** No IMAP criterion matches attachments; the caller filters on the body structure. */
   hasAttachment?: boolean;
   since?: Date;
   before?: Date;
@@ -28,7 +22,6 @@ export interface MailQuery {
 const DAY_MS = 86_400_000;
 const AGE_UNIT_DAYS: Readonly<Record<string, number>> = { d: 1, w: 7, m: 30, y: 365 };
 
-/** Splits on whitespace, keeping `"quoted phrases"` and `op:"quoted value"` whole. */
 export function tokenizeMailQuery(input: string): string[] {
   const tokens: string[] = [];
   const pattern = /(\S+?:)?"([^"]*)"|\S+/g;
@@ -55,8 +48,6 @@ function parseAge(value: string, now: Date): Date {
 export function parseMailQuery(input: string, now: Date): MailQuery {
   const query: MailQuery = { from: [], to: [], subject: [], words: [] };
   for (const token of tokenizeMailQuery(input)) {
-    // Gmail's OR, exclusions and grouping have no translation here; searched as words they would
-    // match nothing, and an empty result reads as "no such mail".
     if (token === 'OR' || token === '|' || /^-./.test(token) || /^[({]|[)}]$/.test(token)) {
       throw new MailQueryError(`"${token}": OR, exclusions (-) and grouping work only on Gmail; search once per alternative instead`);
     }
@@ -86,17 +77,12 @@ export function parseMailQuery(input: string, now: Date): MailQuery {
       case 'label': case 'category': case 'in':
         throw new MailQueryError(`"${op}:" works only on Gmail; pick the folder with the folder argument instead`);
       default:
-        // Not an operator this translation knows ("10:30", "re:"): search for it as text.
         query.words.push(token);
     }
   }
   return query;
 }
 
-/**
- * IMAP has one value per criterion, so a repeated term (two `from:`) becomes its own search; the
- * caller intersects the results. Never empty: a blank query is `{ all: true }`.
- */
 export function toImapSearches(query: MailQuery): SearchObject[] {
   const base: SearchObject = {};
   const extra: SearchObject[] = [];
@@ -118,7 +104,6 @@ export function toImapSearches(query: MailQuery): SearchObject[] {
   return Object.keys(base).length === 0 && extra.length === 0 ? [{ all: true }] : searches;
 }
 
-/** Text terms a server may not match: any outside ASCII (Chinese, accents…). */
 export interface LocalTerms {
   from: string[];
   to: string[];
@@ -130,11 +115,6 @@ function isAscii(value: string): boolean {
   return /^[\x20-\x7e]*$/.test(value);
 }
 
-/**
- * Splits a query into what every IMAP server matches (dates, flags, ASCII text) and the non-ASCII
- * text terms. Outlook.com / Exchange answer a UTF-8 SEARCH with nothing at all, so those terms can
- * be checked by Yobi itself; `local` is null when there are none.
- */
 export function splitNonAsciiTerms(query: MailQuery): { server: MailQuery; local: LocalTerms | null } {
   const local: LocalTerms = { from: [], to: [], subject: [], words: [] };
   const server: MailQuery = { ...query };
@@ -150,7 +130,6 @@ function slashDate(value: string): string {
   return value.replace(/^(\d{4})-(\d{1,2})-(\d{1,2})$/, '$1/$2/$3');
 }
 
-/** Gmail's own search, with ISO dates in the slash form Gmail documents. Blank means everything. */
 export function toGmailRaw(input: string): string {
   return tokenizeMailQuery(input)
     .map((token) => {

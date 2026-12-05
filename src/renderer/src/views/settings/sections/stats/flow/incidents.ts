@@ -1,29 +1,23 @@
 import type { FlowErrorReason, FlowFailHours } from '../../../../../../../shared/flowMetrics';
 
-/** Fewer flows than this failing together is a coincidence more often than one cause. */
 const MIN_FLOWS = 3;
 
-/** Reasons that can have one cause outside the flows; a bad script or input is each flow's own. */
 const SHARED_REASONS = new Set<FlowErrorReason>(['timeout', 'network', 'http', 'auth', 'blocked']);
 
 export type FailureStatus = 'ongoing' | 'sporadic' | 'recovered';
 
-/** One step's failures of one day. */
 export interface StepDayHours {
   flowId: string;
   stepKey: string;
-  /** Local midnight of the day. */
   day: Date;
   hours: FlowFailHours | undefined;
 }
 
 export interface Incident {
   reason: FlowErrorReason;
-  /** Start of the first hour and end of the last one. */
   from: Date;
   to: Date;
   failures: number;
-  /** Failures per step, so each step's own row can leave them out. */
   bySteps: Map<string, number>;
   flowIds: string[];
 }
@@ -61,11 +55,6 @@ function nextHour(hour: Date): Date {
   return new Date(hour.getFullYear(), hour.getMonth(), hour.getDate(), hour.getHours() + 1);
 }
 
-/**
- * Several flows failing for the same reason in the same hours, as one event. Six feeds timing out
- * 34 times each over one morning is one outage, and listed as six steps it hid the one flow that
- * really kept failing.
- */
 export function findIncidents(entries: readonly StepDayHours[]): Incident[] {
   const shared = collectCells(entries)
     .filter((cell) => cell.flows.size >= MIN_FLOWS)
@@ -103,14 +92,9 @@ export interface StepDay {
   failures: number;
 }
 
-/** A step that keeps failing on and off counts as a problem for this many days after the last one. */
 const SPORADIC_WITHIN_DAYS = 2;
 const SPORADIC_MIN_DAYS = 3;
 
-/**
- * Whether a step that failed is still failing. The stamps settle it when both are there; days
- * recorded before `lastOkAt` existed are read from their counts, and null means they cannot tell.
- */
 export function failureStatus(
   days: readonly StepDay[],
   lastFailAt: string,
@@ -131,7 +115,6 @@ export function failureStatus(
   return sporadic ? 'sporadic' : 'recovered';
 }
 
-/** First day whose failures still count as recent. */
 export function sporadicCutoff(today: Date): Date {
   return new Date(today.getFullYear(), today.getMonth(), today.getDate() - SPORADIC_WITHIN_DAYS);
 }

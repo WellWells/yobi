@@ -26,11 +26,6 @@ import type {
 
 type LangStrings = ReturnType<typeof getLangCache>;
 
-/**
- * The panel can act on this, so it says how far over the limit the capture is and names a
- * width that should fit. The suggestion is an estimate; if it misses, the user simply gets
- * this notice again rather than losing anything.
- */
 function tooTallNotice(err: CaptureTooTallError, strings: LangStrings): string {
   return captureTooTallNotice(err.verdict, err.format, tooTallTemplates(strings));
 }
@@ -55,15 +50,10 @@ export function defaultExportName(markdown: string): string {
 }
 
 // SECURITY: the machine comments a conversation file carries must never leave the machine.
-// Publishing is the one place where that leak is irreversible — strip before, not after.
 export function buildQuickShareMarkdown(raw: string): string {
   return stripConversationMarkers(raw).trim();
 }
 
-/**
- * The menu behind the panel's name button: the same sources as the chat model menu, in the same
- * order (web providers, keys, key groups), each left out when Settings hides it.
- */
 export function exportNaming(): ExportNaming {
   const strings = getLangCache();
   const hidden = getHiddenSources();
@@ -290,8 +280,6 @@ export async function runQuickExport(): Promise<void> {
         try {
           result = await captureMarkdownDocument(request);
         } catch (err) {
-          // Recoverable: nothing has been written yet, so keep the panel open with the
-          // measured numbers instead of tearing it down and making the user start over.
           if (!(err instanceof CaptureTooTallError)) throw err;
           sendLog(`🚫 Quick export: ${chosen.format.toUpperCase()} needs ${err.verdict.encodedHeight}px, limit is ${err.verdict.limit}px`);
           return { reopen: true, notice: tooTallNotice(err, strings) };
@@ -304,7 +292,6 @@ export async function runQuickExport(): Promise<void> {
           try {
             copied = await writeCaptureToClipboard(result.buffer, result.ext, fileStem, chosen.zip);
           } catch (err) {
-            // Report it in the open panel: a notification may be silenced while the user is in another app.
             const detail = err instanceof Error ? err.message : String(err);
             sendLog(`❌ Quick export: the clipboard refused the copy — ${detail}`);
             return { reopen: true, notice: t(strings, 'quickExport.notify.copyFailed', { error: detail }) };
@@ -343,7 +330,6 @@ export async function runQuickExport(): Promise<void> {
       return;
     }
 
-    // Three distinct outcomes: fully copied, only the file copied, or the clipboard did not confirm.
     const format = (choice.zip ? 'zip' : choice.format).toUpperCase();
     if (copied === 'ok') {
       sendWebNotification(title, t(strings, 'quickExport.notify.copied', { format }), 'success');

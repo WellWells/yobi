@@ -5,7 +5,6 @@ import { FlowSidebarItem, type FlowSidebarItemProps } from './FlowSidebarItem';
 
 type RowMods = Parameters<FlowSidebarItemProps['onRowClick']>[0];
 
-/** The list's handlers, by flow: read when a row is used, so a row never holds an old one. */
 export interface FlowRowHandlers {
   onToggleSelect: (id: string) => void;
   onRowClick: (id: string, mods: RowMods) => void;
@@ -26,15 +25,9 @@ function sameRow(a: MemoFlowSidebarItemProps, b: MemoFlowSidebarItemProps): bool
     if (key === 'status') continue;
     if (a[key] !== b[key]) return false;
   }
-  // Worked out again for every row on every draw: equal when it says the same.
   return JSON.stringify(a.status ?? null) === JSON.stringify(b.status ?? null);
 }
 
-/**
- * A flow's sidebar row that draws again only when its own facts change. The list redraws on every
- * keystroke in the editor (it reads the flows), with a new closure per row per handler; without
- * this every row, its switch, badge and tooltip, redraws with it.
- */
 export const MemoFlowSidebarItem = React.memo(({ handlers, ...props }: MemoFlowSidebarItemProps) => {
   const { flow } = props;
   return (

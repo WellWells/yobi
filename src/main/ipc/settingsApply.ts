@@ -1,8 +1,3 @@
-/**
- * The writers behind the Settings page: each checks a value, saves it and applies what it needs
- * (a hotkey re-bound, the tray menu rebuilt, the login item updated). The IPC handlers and the Yobi
- * connector both call these, so a setting changed from /agent behaves exactly like one changed by hand.
- */
 import { ANALYSIS_TARGET_FIELDS } from '../../shared/types';
 import type { CaptureSettings, HotkeyBindResult, LinkAnalysisPreferences } from '../../shared/types';
 import { isThemePreference } from '../../shared/themes';
@@ -24,7 +19,7 @@ import {
 } from '../config';
 import type { Config } from '../config';
 import { normalizeBotByokCommands, normalizeBuiltinCommands, normalizeLinkAnalysisPreferences, normalizeProviderCommands } from '../configNormalizers';
-import { sendLog, applyLaunchAtStartup } from '../helpers';
+import { sendLog, applyLaunchAtStartup, setNotifyEnabled } from '../helpers';
 import { wouldCollide } from '../hotkey';
 import { loadLanguageData, setLangCache } from '../i18n';
 import { isSelectableAnalysisTarget } from '../linkAnalysis';
@@ -35,12 +30,10 @@ import type { IpcContext } from './context';
 
 let ctx: IpcContext | null = null;
 
-/** Called once when the IPC handlers are registered: the hotkeys, tray and bots the writers touch. */
 export function setSettingsContext(next: IpcContext): void {
   ctx = next;
 }
 
-/** The plain on/off settings that need nothing besides being saved. */
 export type PlainFlag = 'syncSystemLanguageToModel' | 'oneShotTemporaryChat' | 'providerFallback' | 'showTokenUsage' | 'showRecap' | 'backdropMotion';
 
 export function applyPlainFlag(key: PlainFlag, enabled: unknown): void {
@@ -54,9 +47,6 @@ export function applyHotkey(raw: unknown): HotkeyBindResult {
   if (!isRegisterableAccelerator(next)) return 'taken';
   if (wouldCollide(next, config.hotkey, config.quickExport.hotkey, config.regionHotkey)) return 'conflict';
 
-  // Bind BEFORE persisting: registerHotkey releases the current accelerator to try the new
-  // one, so a combo the OS refuses leaves no hotkey at all, and persisting it first would
-  // keep that dead combo across every restart.
   const previous = config.hotkey;
   config.hotkey = next;
   if (ctx && !ctx.bindHotkey()) {
@@ -75,7 +65,6 @@ export function applyRegionHotkey(raw: unknown): HotkeyBindResult {
   if (!isRegisterableAccelerator(next)) return 'taken';
   if (wouldCollide(next, config.regionHotkey, config.hotkey, config.quickExport.hotkey)) return 'conflict';
 
-  // Bound before it is saved, for the same reason as the ask hotkey above.
   const previous = config.regionHotkey;
   config.regionHotkey = next;
   if (ctx && !ctx.bindRegionHotkey()) {
@@ -100,7 +89,6 @@ export function applyQuickExport(settings: unknown): HotkeyBindResult {
     return 'ok';
   }
   if (ctx && !ctx.bindQuickExportHotkey()) {
-    // Only the combo goes back — everything else the user just changed still applies.
     config.quickExport = { ...next, hotkey: previousHotkey };
     ctx.bindQuickExportHotkey();
     saveConfig({ quickExport: config.quickExport });
@@ -150,7 +138,6 @@ export function applyYoutubePrompt(raw: unknown): void {
   saveConfig({ youtubePrompt: config.youtubePrompt });
 }
 
-/** Seconds a web answer may take before it is given up, 15–300; false for a value that is no number. */
 export function applyResponseTimeout(ms: unknown): boolean {
   const clamped = Math.max(15_000, Math.min(300_000, Number(ms)));
   if (!Number.isFinite(clamped)) return false;
@@ -161,6 +148,7 @@ export function applyResponseTimeout(ms: unknown): boolean {
 
 export function applyNotifyOnComplete(enabled: unknown): void {
   config.notifyOnComplete = Boolean(enabled);
+  setNotifyEnabled(config.notifyOnComplete);
   saveConfig({ notifyOnComplete: config.notifyOnComplete });
   sendLog(`🔔 Completion notification ${config.notifyOnComplete ? 'enabled' : 'disabled'}`);
   ctx?.onTrayMenuRebuild?.();
@@ -201,7 +189,6 @@ export function applyLayoutMode(layoutMode: unknown): void {
   saveConfig({ layoutMode: layoutMode === 'side-by-side' ? 'side-by-side' : 'stacked' });
 }
 
-/** The reading size in percent, 70–200 in steps of 10. */
 export function applyMarkdownZoom(zoom: unknown): void {
   saveConfig({ markdownZoom: Math.min(200, Math.max(70, Math.round(Number(zoom) / 10) * 10)) });
 }
@@ -217,7 +204,6 @@ export function applyCaptureSettings(settings: unknown): void {
   saveConfig({ captureSettings: config.captureSettings });
 }
 
-/** A switch a site has no row for here (a Taiwan-only site outside Taiwan) is left as it is. */
 export function applyLinkRecognition(target: unknown, on: unknown): LinkRecognitionState {
   const current = currentLinkRecognition();
   const shown = target === 'maps' || current.sites.some((entry) => entry.site === target);
@@ -228,16 +214,13 @@ export function applyLinkRecognition(target: unknown, on: unknown): LinkRecognit
   return currentLinkRecognition();
 }
 
-/** `markUserSet`: the user picked it (Settings, the connector), not the system language at first run. */
 export function applyLocale(lang: unknown, markUserSet: boolean): boolean {
   const nextLocale = (typeof lang === 'string' ? lang : '').trim();
   if (!nextLocale) return false;
   config.locale = nextLocale;
   if (markUserSet) config.localeSetByUser = true;
   saveConfig(markUserSet ? { locale: nextLocale, localeSetByUser: true } : { locale: nextLocale });
-  // Yobi's language is half of where the user is: the link switches' defaults and the Taiwan row follow it.
   broadcastLinkRecognition();
-  // Region-specific built-in skills (Taiwan price comparison) follow the interface language.
   announceSkills();
   void loadLanguageData(nextLocale).then((data) => {
     if (!data) return;
@@ -249,21 +232,18 @@ export function applyLocale(lang: unknown, markUserSet: boolean): boolean {
   return true;
 }
 
-/** Saves the bots' built-in commands and refreshes Telegram's command menu; false when that refresh failed. */
 export async function applyBuiltinCommands(value: unknown): Promise<boolean> {
   config.builtinCommands = normalizeBuiltinCommands(value);
   saveConfig({ builtinCommands: config.builtinCommands });
   return refreshBotCommandMenu();
 }
 
-/** Saves which AI sites' bot commands are on (and their names); false when the menu refresh failed. */
 export async function applyProviderCommands(value: unknown): Promise<boolean> {
   config.providerCommands = normalizeProviderCommands(value);
   saveConfig({ providerCommands: config.providerCommands });
   return refreshBotCommandMenu();
 }
 
-/** Saves which API keys and key groups have a bot command (`false` = off); false when the menu refresh failed. */
 export async function applyBotByokCommands(value: unknown): Promise<boolean> {
   config.botByokCommands = normalizeBotByokCommands(value);
   saveConfig({ botByokCommands: config.botByokCommands });

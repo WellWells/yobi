@@ -15,7 +15,6 @@ export interface CapturePalette {
   group: CapturePaletteGroup;
   solid: string;
   gradient: readonly [string, string];
-  /** Silk, in order: base, two sheets, glow (the dark sheen), the corner the base starts from. */
   silk: readonly [string, string, string, string, string];
 }
 
@@ -147,10 +146,6 @@ export const DEFAULT_CAPTURE_BACKGROUND_STYLE: CaptureBackgroundStyle = 'gradien
 
 export type CaptureDirection = 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w' | 'nw' | 'c';
 
-/**
- * The picker's 3x3 grid, in reading order: a cell's place in the grid is the direction it means.
- * Keys only — the picker draws each one as an icon; this module stays free of React.
- */
 export const CAPTURE_DIRECTIONS = [
   'nw', 'n', 'ne',
   'w', 'c', 'e',
@@ -161,27 +156,14 @@ const DIRECTION_ANGLES: Record<Exclude<CaptureDirection, 'c'>, number> = {
   n: 0, ne: 45, e: 90, se: 135, s: 180, sw: 225, w: 270, nw: 315,
 };
 
-/**
- * Styles that were retired, and the one that took their place. Saved settings, flow steps and
- * quick-export picks keep the old key; reading it through here gives the replacement instead of
- * silently dropping back to the default. Mesh (five radial blooms) gave way to silk:
- * silk looks better side by side, and a radial bloom stretches into an ellipse on a
- * tall card.
- */
 const RETIRED_STYLES: Readonly<Record<string, CaptureBackgroundStyle>> = { mesh: 'silk' };
 
-/** A saved style key as a current style; null when it is neither current nor retired. */
 export function captureBackgroundStyleOf(value: unknown): CaptureBackgroundStyle | null {
   if (typeof value !== 'string') return null;
   if ((CAPTURE_BACKGROUND_STYLES as readonly string[]).includes(value)) return value as CaptureBackgroundStyle;
   return RETIRED_STYLES[value] ?? null;
 }
 
-/**
- * Film grain for the silk background: an SVG noise filter, not a bitmap. Chromium renders it at
- * whatever size and pixel ratio the card is drawn, and it tiles seamlessly (`stitchTiles`). Grey
- * noise at 7% opacity breaks up the banding a smooth gradient shows in an 8-bit PNG.
- */
 const GRAIN_TILE_PX = 180;
 
 const GRAIN_SVG =
@@ -190,31 +172,16 @@ const GRAIN_SVG =
   `<feColorMatrix values='2 0 0 0 -.5  2 0 0 0 -.5  2 0 0 0 -.5  0 0 0 0 .07'/></filter>` +
   `<rect width='100%' height='100%' filter='url(#g)'/></svg>`;
 
-/** The one `url()` the capture background guard lets through: this exact string, nothing else. */
 export const CAPTURE_GRAIN_LAYER = `url(data:image/svg+xml;base64,${btoa(GRAIN_SVG)})`;
 
 const GRAIN_BACKGROUND = `${CAPTURE_GRAIN_LAYER} 0 0/${GRAIN_TILE_PX}px ${GRAIN_TILE_PX}px`;
 
-/**
- * The background without its grain, for PDF. A PDF's backdrop is baked into one small JPEG and
- * stretched over the page (vector gradients made readers crawl), and grain survives that
- * downscale → JPEG → upscale only as blotches. The grain exists to break up 8-bit banding in a
- * PNG; the JPEG has nothing for it to fix.
- */
 export function withoutCaptureGrain(css: string): string {
   return css.split(`${GRAIN_BACKGROUND}, `).join('');
 }
 
-/** Silk is lit from one fixed angle; the compass grid stays a plain gradient's control. */
 const SILK_ANGLE = 135;
 
-/**
- * Silk: a soft diagonal sheen over two tinted sheets and a three-stop base, all linear gradients.
- * A linear gradient keeps its angle at any aspect ratio, so a card of any length gets the same
- * look — a radial bloom stretches into an ellipse on a tall card. Dark palettes take the
- * sheen from their own accent and sink further into the base colour; a white sheen there reads
- * as plastic.
- */
 function silkBackgroundCss(palette: CapturePalette): string {
   const [base, sheetA, sheetB, glow, start] = palette.silk;
   const dark = palette.group === 'dark';

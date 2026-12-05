@@ -15,19 +15,12 @@ import {
 import type { CalendarStepRange, CalendarSummary } from '../../../../../shared/calendars';
 import type { SkillConfigProps } from './types';
 
-/** The option that stores a blank field: every calendar, merged. */
 const ALL_CALENDARS = '*all';
 
-/** A range the run does not know (a variable, an AI's word) runs as today, so it shows as that. */
 export function calendarRange(raw: string | undefined): CalendarStepRange {
   return CALENDAR_STEP_RANGES.find((range) => range === raw) ?? 'today';
 }
 
-/**
- * Which calendar the picker shows for the stored value: a name that matches shows as that
- * calendar; blank is "all" when there are several and the only one when there is one, since that
- * is what the run reads.
- */
 export function shownCalendar(calendars: readonly CalendarSummary[], value: string): string {
   const named = calendars.find((calendar) => calendarNameKey(calendar.name) === calendarNameKey(value))?.id;
   if (named) return named;
@@ -36,11 +29,6 @@ export function shownCalendar(calendars: readonly CalendarSummary[], value: stri
   return calendars[0]?.id ?? '';
 }
 
-/**
- * The calendar step: which calendar (stored by id; the address and sign-in stay in Settings) or
- * all of them, which days, how many events. A name the AI wrote, or an id from another machine,
- * stays selectable as itself until the person picks one of theirs.
- */
 export const CalendarConfig: React.FC<SkillConfigProps> = ({ step, onChange, t }) => {
   const currentView = useAppStore((s) => s.currentView);
   const openSettingsCategory = useAppStore((s) => s.openSettingsCategory);

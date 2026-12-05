@@ -1,8 +1,3 @@
-/**
- * The definitions of the tools for a group's notes and albums: line-cli's notes and albums commands,
- * one tool per subcommand, its flags named as parameters. Notes and albums are only on LINE's
- * server: the tools read them with the tokens LINE for Windows stores, so LINE need not be running.
- */
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { ALSO_NAMED } from '../mcp/schemaAliases';
 import {
@@ -147,6 +142,27 @@ const WRITE_TOOLS: Tool[] = [
     },
   },
   {
+    name: 'line_edit_note',
+    description:
+      "Change the text of the user's own text note in a LINE group: dry_run first, then the real call (the app asks the user). "
+      + `${GROUPS} id is the note's id from line_get_notes; message is its whole new text, and the note keeps its style. `
+      + `Steps: (1) call with dry_run: true, which reads the note and gives its current text as previous; (2) call again with the same to, id and message, without dry_run: ${ASKS}. `
+      + "Only a text note can be edited: someone else's, a poll (line_change_poll changes polls), one with photos, videos or stickers (edit it in LINE's app) or the text it already has is refused. "
+      + `The text follows line_send's rules. sent:true means LINE changed it: never edit it again. ${UNCERTAIN} with line_get_notes with id. DUPLICATE_SEND: the same edit went to that note within 10 minutes; allow_duplicate only if the user really wants it again. ${BLOCKED}`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        to: TO,
+        id: NOTE_ID('The note to edit'),
+        message: { type: 'string', description: 'The new text of the note' },
+        dry_run: DRY_RUN,
+        allow_duplicate: ALLOW_DUPLICATE,
+        confirm: CONFIRM,
+      },
+      required: ['to', 'id', 'message'],
+    },
+  },
+  {
     name: 'line_delete_note',
     description:
       "Delete the user's own note in a LINE group, or their comment on one: dry_run first, then the real call (the app asks the user). "
@@ -209,12 +225,6 @@ const WRITE_TOOLS: Tool[] = [
   },
 ];
 
-/**
- * The two reads, listed early: a connector's summary names the nouns of its first tools only (at
- * most eight), and these are the ones that make "notes" and "albums" findable.
- */
 export const LINE_TIMELINE_GET_TOOLS: Tool[] = READ_TOOLS.slice(0, 2);
-/** The downloads, listed with line_download. */
 export const LINE_TIMELINE_DOWNLOAD_TOOLS: Tool[] = READ_TOOLS.slice(2);
-/** The writes, listed after line_send and its kin. */
 export const LINE_TIMELINE_WRITE_TOOLS: Tool[] = WRITE_TOOLS;

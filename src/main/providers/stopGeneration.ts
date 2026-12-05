@@ -1,10 +1,3 @@
-/**
- * The composer's Stop, carried to the provider's own page: click the site's stop control so it
- * ends the answer it is writing. The read loop then sees generation over and returns, which frees
- * the worker for the next send instead of holding it until the dropped answer is complete.
- *
- * Found by the same language-free selectors the read scripts use to tell "still generating".
- */
 import type { WebContents } from 'electron';
 import { providerFromUrl } from '../../shared/types';
 import type { Provider } from '../../shared/types';
@@ -13,7 +6,6 @@ import { CLAUDE_STOP_SELECTOR } from './claudeSendScript';
 import { PPLX_STOP_ICON_ID, pplxInComposerBox } from './perplexityReadScript';
 import { DEEPSEEK_DISABLED_CLASS, DEEPSEEK_INPUT_SELECTOR, DEEPSEEK_SEND_SELECTOR } from './deepseekSendScript';
 
-/** ChatGPT's stop is a real button; the selector the read uses also matches a turn's state attribute. */
 const CHATGPT_STOP_BUTTON_SELECTOR = 'button[data-testid="stop-button"]';
 
 function clickExpression(findStop: string): string {
@@ -41,7 +33,6 @@ export const STOP_GENERATION_SCRIPTS: Record<Provider, string> = {
     return null;`),
   claude: clickExpression(`
     return document.querySelector(${JSON.stringify(CLAUDE_STOP_SELECTOR)});`),
-  // While answering, DeepSeek's send control is the stop control: enabled over an empty composer.
   deepseek: clickExpression(`
     var composer = document.querySelector(${JSON.stringify(DEEPSEEK_INPUT_SELECTOR)});
     if (!composer || String(composer.value || '').trim()) return null;
@@ -56,7 +47,6 @@ export const STOP_GENERATION_SCRIPTS: Record<Provider, string> = {
     return null;`),
 };
 
-/** True when a stop control was found and clicked; never throws (the page may be mid-navigation). */
 export async function clickStopGeneration(wc: WebContents, targetUrl: string): Promise<boolean> {
   const provider = providerFromUrl(targetUrl);
   const script = STOP_GENERATION_SCRIPTS[provider];

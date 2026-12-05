@@ -5,12 +5,9 @@ import type { UpdateAvailablePayload } from '../../../shared/types';
 interface UpdateState {
   isChecking: boolean;
   hasUpdate: boolean;
-  /** The app is fetching the update itself. */
   isDownloading: boolean;
-  /** The update is downloaded and installs on restart. */
   isReady: boolean;
   checkFailed: boolean;
-  /** True only after a check actually came back with "no newer release". */
   upToDate: boolean;
   isStoreBuild: boolean;
   newVersion: string | null;
@@ -23,7 +20,6 @@ interface UpdateState {
 
 export type UpdateStatus = 'ready' | 'downloading' | 'available' | 'checking' | 'failed' | 'latest' | 'unchecked';
 
-/** "Latest" needs a check that succeeded; no result yet (dev builds never check) is "unchecked". */
 export function updateStatus(
   state: Pick<UpdateState, 'hasUpdate' | 'isDownloading' | 'isReady' | 'isChecking' | 'checkFailed' | 'upToDate'>,
 ): UpdateStatus {
@@ -104,7 +100,6 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
         });
       }),
 
-      // hasUpdate stays: a failed download falls back to the GitHub button.
       updateApi.onUpdateError(() => {
         set({
           isChecking: false,

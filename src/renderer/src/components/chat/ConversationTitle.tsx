@@ -8,23 +8,15 @@ import classes from './ConversationTitle.module.css';
 
 const TITLE_SIZE = 'var(--font-size-3xl)';
 const TITLE_LINE_HEIGHT = 1.4;
-/** One line of the title: the pencil is centred on the first line however many lines it wraps to. */
 const TITLE_LINE = `calc(${TITLE_SIZE} * ${TITLE_LINE_HEIGHT})`;
-/** The field's own border and side padding, pulled back so its text sits where the H1's did. */
 const FIELD_PAD_X = 8;
 
 interface ConversationTitleProps {
   title: string;
-  /** The open file's H1 edit; absent where there is no file to write (the temporary chat). */
   edit?: HeaderTitleEditProps;
   t: (key: string) => string;
 }
 
-/**
- * The conversation's H1 at the top of the reading column, which is also where it is renamed: the
- * pencil beside it edits that H1 in place, the same action and wording as the sidebar's "Edit H1
- * title". The window's top row does not repeat the title.
- */
 export const ConversationTitle: React.FC<ConversationTitleProps> = ({ title, edit, t }) => {
   if (edit?.titleEditing) {
     return (
@@ -47,7 +39,6 @@ export const ConversationTitle: React.FC<ConversationTitleProps> = ({ title, edi
             height: 'auto',
             minHeight: 0,
             paddingBlock: 0,
-            // The end side is Mantine's: it leaves room for the ✨ at the end of the box.
             paddingInlineStart: FIELD_PAD_X,
           },
         }}

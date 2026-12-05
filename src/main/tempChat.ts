@@ -54,7 +54,6 @@ export function deliverTempChatResult(payload: TempChatResult & {
   _conversationRaw = _conversationRaw && payload.turn
     ? appendTurn(_conversationRaw, payload.turn, turnLabels())
     : payload.content;
-  // A temporary chat never records a provider thread, so the place is the marker's only field.
   if (payload.map) _conversationRaw = writeThreadMeta(_conversationRaw, { v: 1, map: payload.map });
 
   const result: TempChatResult = { content: _conversationRaw };

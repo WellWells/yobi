@@ -1,8 +1,3 @@
-/**
- * Opens a mailbox's IMAP and SMTP connections with the right sign-in: its password, or an access
- * token from its Microsoft refresh token. The connector, the email step and the card all come
- * through here, so none of them branches on how a mailbox signs in.
- */
 import type { Transporter } from 'nodemailer';
 import type { ImapFlow } from 'imapflow';
 import { clearStoredSecret, config, saveConfig } from '../config';
@@ -20,19 +15,16 @@ export const microsoftTokens = createMicrosoftTokenSource({
     if (!stillHolds(id, previous)) return;
     saveConfig({ mailAccounts: config.mailAccounts.map((account) => (account.id === id ? { ...account, password: refreshToken } : account)) });
   },
-  // A blank password would keep the stored one; clearing removes the dead token itself.
   forgetRefreshToken: (id, previous) => {
     if (stillHolds(id, previous)) clearStoredSecret('smtp', id, 'password');
   },
 });
 
-/** The mailbox is still the Microsoft sign-in a renewal started from. */
 function stillHolds(id: string, refreshToken: string): boolean {
   const account = config.mailAccounts.find((entry) => entry.id === id);
   return account?.auth === 'microsoft' && account.password === refreshToken;
 }
 
-/** The XOAUTH2 token for a Microsoft mailbox; undefined for a password one. */
 export async function mailAccessToken(account: MailAccount): Promise<string | undefined> {
   return account.auth === 'microsoft' ? microsoftTokens.accessToken(account) : undefined;
 }

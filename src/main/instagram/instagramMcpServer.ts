@@ -1,9 +1,3 @@
-/**
- * In-process MCP server exposing Instagram reading as tools for `/agent`.
- *
- * Takes an injected reader; the real one, which reads instagram.com with the user's sign-in, is
- * wired in instagramConnection.ts.
- */
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { instagramStoriesLink, instagramStoryLink, parseInstagramUrl } from '../../shared/instagramLinks';
 import { localIso } from '../x/xMcpServer';
@@ -13,7 +7,6 @@ import type { XMedia, XPost, XThread } from '../flow/skills/xPosts';
 export const INSTAGRAM_SERVER_NAME = 'Instagram';
 
 export interface InstagramServiceLike {
-  /** The post or stories at a rebuilt instagram.com URL; throws what the person can act on. */
   read: (url: string) => Promise<XThread>;
 }
 
@@ -89,7 +82,6 @@ async function dispatch(service: InstagramServiceLike, name: string, args: Recor
     case 'instagram_post': {
       const raw = optionalString(args.url);
       const ref = parseInstagramUrl(raw);
-      // A share link is read as the post its redirect leads to.
       if (!ref || (ref.kind !== 'post' && ref.kind !== 'share')) {
         throw new Error(`Not an Instagram post URL: '${raw}'. Expected https://www.instagram.com/p/<code>/ or /reel/<code>/; use instagram_stories for a story.`);
       }
@@ -111,8 +103,6 @@ async function dispatch(service: InstagramServiceLike, name: string, args: Recor
       if (!ref || ref.kind === 'post' || ref.kind === 'share') {
         throw new Error('Pass account (an @account) or url (a story or highlight URL). For a post, use instagram_post.');
       }
-      // A story's own link is that story: the chat's link reads the account's whole set for its menu.
-      // A profile's link names whose stories.
       const url = ref.kind === 'story' ? instagramStoryLink(ref.author, ref.id, 'one')
         : ref.kind === 'profile' ? instagramStoriesLink(ref.author) : ref.url;
       const thread = await service.read(url);

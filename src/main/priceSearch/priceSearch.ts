@@ -7,23 +7,10 @@ import {
   type StoreResult, type StoreStatus,
 } from './types';
 
-/*
- * One product search across Taiwan's shops, in code: every store is asked at the same time (they
- * are different hosts), each with its own time limit, and a store that refuses, is down or times
- * out is passed over and named in the result. The prices are the stores' own figures; what a
- * model gets is this list and its statistics to judge, never a page to read a price off.
- */
-
-/**
- * How long one store may take. The search answers when the slowest store has, so this is the most
- * a store that hangs can cost the whole answer; every store read so far answers in under two seconds.
- */
 export const STORE_TIMEOUT_MS = 6_000;
-/** Read from each store before the filters; a store's own ranking puts the nearest matches first. */
 const PER_STORE_MAX = 30;
 export const PRICE_LIMIT_DEFAULT = 20;
 export const PRICE_LIMIT_MAX = 60;
-/** The share of the query's words a title has to hold to count as a match. */
 const MIN_TITLE_SCORE = 0.5;
 
 export const STORE_READERS: readonly StoreReader[] = [pchome, momo, yahoo, ruten, rakuten, costco, daybuy, wanjiafu, watsons, cosmed, poya, senao, trplus, hola];
@@ -33,9 +20,7 @@ export type PriceSort = 'price' | 'unit' | 'relevance';
 
 export interface PriceSearchInput {
   query: string;
-  /** Store ids to ask; empty = all of them. */
   stores?: readonly string[];
-  /** A title holding any of these is dropped (accessories, used goods). */
   exclude?: readonly string[];
   minPrice?: number;
   maxPrice?: number;
@@ -59,7 +44,6 @@ export interface PriceStats {
   median: number;
 }
 
-/** How many offers cost from `from` up to (not including) `to`. */
 export interface PriceBand {
   from: number;
   to: number;
@@ -73,33 +57,22 @@ export interface UnitStats extends PriceStats {
 export interface PriceSearchResult {
   query: string;
   checkedAt: Date;
-  /** Over every offer that passed the filters, not only the ones listed. */
   stats: PriceStats | null;
-  /** Unit prices of the offers whose titles state a size in the most common unit. */
   unitStats: UnitStats | null;
   stores: StoreResult[];
-  /** Sorted and cut to the limit. */
   offers: PriceOffer[];
-  /** How many passed the filters in all. */
   matched: number;
-  /** "unmatched": no title held the query's words, so the shops' own closest results are listed. */
   matching: 'matched' | 'unmatched';
-  /** Most matches hold a word one character off the query's: the shops read it as another spelling. */
   respelt: boolean;
-  /** The query as those titles spell it, when they agree on one spelling. */
   suggestion: string | null;
-  /** Where the prices cluster, cheapest first; empty when they are all of one size. */
   bands: PriceBand[];
 }
 
 interface Candidate extends PriceOffer {
   storeId: string;
-  /** Position in its store's own ranking. */
   rank: number;
   score: number;
-  /** Matched only as a word with one character different. */
   respelt: boolean;
-  /** That word, and how this title spells it. */
   fix?: { from: string; to: string };
 }
 
@@ -124,11 +97,6 @@ export function statsOf(prices: readonly number[]): PriceStats | null {
   };
 }
 
-/**
- * The price bands of a result: a search for "airtag" brings NT$41 cases and NT$3,390 four-packs,
- * and the lowest price over all of them answers nothing. The bands show where to cut (a
- * `minPrice`) without anyone reading every title: a count per 1-2-5 step, cheapest first.
- */
 export function priceBands(prices: readonly number[]): PriceBand[] {
   const counts = new Map<number, number>();
   for (const price of prices) {
@@ -140,7 +108,6 @@ export function priceBands(prices: readonly number[]): PriceBand[] {
   return [...counts.entries()].sort((a, b) => a[0] - b[0]).map(([from, count]) => ({ from, to: bandCeiling(from), count }));
 }
 
-/** The 1-2-5 step at or below a price: 41 → 20, 990 → 500, 3,390 → 2,000. */
 function bandFloor(price: number): number {
   const decade = 10 ** Math.floor(Math.log10(price));
   const lead = price / decade;
@@ -165,7 +132,6 @@ function unitStatsOf(offers: readonly PriceOffer[]): UnitStats | null {
   return stats && per ? { per, ...stats } : null;
 }
 
-/** The query's words, folded like the titles they are looked for in. */
 export function queryWords(query: string): string[] {
   return [...new Set(foldText(query).split(/[\s,，、]+/).filter(Boolean))];
 }
@@ -174,37 +140,24 @@ function compact(text: string): string {
   return foldText(text).replace(/\s+/g, '');
 }
 
-/** The words the result's note about a mistyped name is told by. */
 export const RESPELT_HINT = 'one character differently';
 
-/** The share of a run-together word's character pairs a title has to hold to count as holding it. */
 const PAIR_SHARE = 0.6;
 const TYPO_PAIR_SHARE = 0.5;
 const CJK_RUN = /^[㐀-鿿]{4,}$/;
 
-/**
- * Whether a title holds a query word. Chinese written without spaces is one "word" of several
- * (品牌＋品名: 海倫仙度絲洗髮精), and a shop words the product its own way (海倫仙度絲 去屑洗髮乳),
- * so such a word counts when most of its two-character pairs are in the title.
- */
 function titleHolds(title: string, word: string): 'held' | 'respelt' | null {
   if (title.includes(word)) return 'held';
   if (!CJK_RUN.test(word)) return null;
   const pairs = Array.from({ length: word.length - 1 }, (_, index) => word.slice(index, index + 2));
   const share = pairs.filter((pair) => title.includes(pair)).length / pairs.length;
   if (share >= PAIR_SHARE) return 'held';
-  // One character mistyped (輝業 for 輝葉) breaks two of a short word's pairs. The shop's search
-  // corrected it, so a title holding every character but one, and half the pairs, is the product.
   const missing = [...word].filter((char) => !title.includes(char)).length;
   return missing <= 1 && share >= TYPO_PAIR_SHARE ? 'respelt' : null;
 }
 
 const CJK_CHAR = /^[㐀-鿿]$/;
 
-/**
- * The word as the title spells it, for a word it holds but for one character: the character the
- * title writes in that place (after the one before it, or before the one after it).
- */
 function wordAsSpelt(title: string, word: string): string | null {
   const at = [...word].findIndex((char) => !title.includes(char));
   if (at < 0) return null;
@@ -216,10 +169,8 @@ function wordAsSpelt(title: string, word: string): string | null {
   return written && CJK_CHAR.test(written) ? `${word.slice(0, at)}${written}${word.slice(at + 1)}` : null;
 }
 
-/** The share of the respelt matches that must agree on one spelling for it to be taken as the name meant. */
 const SPELLING_AGREEMENT = 0.6;
 
-/** The query with its mistyped word as most titles spell it; null when they do not agree on one. */
 function suggestedQuery(query: string, kept: readonly Candidate[]): string | null {
   const fixes = kept.flatMap((offer) => (offer.fix ? [offer.fix] : []));
   if (!kept.length || fixes.length * 2 < kept.length) return null;
@@ -239,7 +190,6 @@ function withMeasure(offer: StoreOffer): Pick<PriceOffer, 'unit' | 'unitPrice'> 
   return measure ? { unit: measure.unit, unitPrice: unitPriceOf(offer.price, measure) } : {};
 }
 
-/** Why a store's read ended without offers, in the result's words. */
 function failureOf(err: unknown, timedOut: boolean): { status: StoreStatus; detail: string } {
   if (timedOut) return { status: 'timeout', detail: 'no answer in time' };
   if (err instanceof StoreReadError) return { status: err.kind, detail: err.message };
@@ -251,7 +201,6 @@ interface SourceRead {
   offers: Array<StoreOffer & { store: string; via?: string }>;
 }
 
-/** One source under its own time limit; any failure becomes its status. */
 async function readSource(
   id: string,
   name: string,
@@ -269,7 +218,6 @@ async function readSource(
     const offers = (await read((url, request) => deps.fetch(url, request, controller.signal))).slice(0, PER_STORE_MAX);
     return { result: { ...base, status: offers.length ? 'ok' : 'empty', ms: Date.now() - started }, offers };
   } catch (err) {
-    // The user's stop is not a store's failure: it ends the whole search.
     if (deps.signal?.aborted) throw deps.signal.reason instanceof Error ? deps.signal.reason : new Error('Price search stopped');
     const { status, detail } = failureOf(err, timedOut);
     deps.log(`🛒 [Price] ${name}: ${status} (${detail})`);
@@ -281,7 +229,6 @@ async function readSource(
 }
 
 function sorted(candidates: Candidate[], sort: PriceSort): Candidate[] {
-  // Sold out goes last whatever the order: it is not a price anyone can pay today.
   const buyable = (offer: Candidate): number => (offer.inStock === false ? 1 : 0);
   if (sort === 'relevance') return [...candidates].sort((a, b) => buyable(a) - buyable(b) || b.score - a.score || a.rank - b.rank || a.price - b.price);
   if (sort === 'unit') {
@@ -322,7 +269,6 @@ export async function searchPrices(input: PriceSearchInput, deps: PriceSearchDep
       if (input.minPrice !== undefined && offer.price < input.minPrice) return;
       if (input.maxPrice !== undefined && offer.price > input.maxPrice) return;
       seen.add(offer.url);
-      // A size or a count ("4入") names no product: a title has to hold one of the other words too.
       const held = words.map((word) => titleHolds(title, word));
       const score = !words.length ? 1 : names.length && !names.some((word) => held[words.indexOf(word)]) ? 0
         : held.filter(Boolean).length / words.length;
@@ -332,10 +278,6 @@ export async function searchPrices(input: PriceSearchInput, deps: PriceSearchDep
     });
   }
 
-  // A shop's search already matched the query against more than the title (PChome leaves the
-  // brand out of its titles), so a title holding half the words stays; one holding none is the
-  // shop's "you may also like". When no title holds any (a misspelt query the shops corrected),
-  // the shops' own results stand.
   const near = candidates.filter((offer) => offer.score >= MIN_TITLE_SCORE);
   const matching = near.length ? 'matched' : 'unmatched';
   const kept = near.length ? near : candidates;

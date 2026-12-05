@@ -18,7 +18,6 @@ const shell: Summarizer = (step, ctx) => {
   return ok(first, how, { code: true });
 };
 
-/** "notepad.exe {{file}}" with its folder below: the folder cut off the end is the part that differs least. */
 const run: Summarizer = (step, ctx) => {
   const file = value(step, 'path');
   if (!file) return unset(ctx, 'run', ['path']);
@@ -61,7 +60,6 @@ const capture: Summarizer = (step, ctx) => {
 const POWER_ACTIONS = new Set(['shutdown', 'restart', 'logout', 'sleep', 'lock', 'hibernate']);
 const FORCES_CLOSE = new Set(['shutdown', 'restart', 'logout']);
 
-/** Steps after this one that would do something (notes do not run). */
 function stepsAfter(ctx: StepSummaryContext): number {
   return ctx.steps.slice(ctx.index + 1).filter((step) => step.type !== 'comment').length;
 }
@@ -86,7 +84,6 @@ const restartApp: Summarizer = (_step, ctx) => {
 
 const MAX_DELAY_MS = 3_600_000;
 
-/** A wait in the largest unit that reads cleanly: 250 毫秒, 1.5 秒, 5 分鐘. */
 export function delayText(ctx: StepSummaryContext, ms: number): string {
   if (ms >= 60_000 && ms % 6_000 === 0) return t(ctx, 'flow.summary.delay.minutes', { count: num(ctx, ms / 60_000, 1) });
   if (ms >= 1_000 && ms % 100 === 0) return t(ctx, 'flow.summary.delay.seconds', { count: num(ctx, ms / 1_000, 1) });
@@ -104,7 +101,6 @@ const delay: Summarizer = (step, ctx) => {
   return shape(t(ctx, 'flow.summary.delay.wait', { time: delayText(ctx, ms) }));
 };
 
-/** A note is a signpost: its first line is the section's heading, the rest its second line. */
 const comment: Summarizer = (step, ctx) => {
   const noteLines = lines(step.config.note ?? '');
   if (noteLines.length === 0) return { primary: t(ctx, 'flow.summary.comment.empty'), state: 'unset' };

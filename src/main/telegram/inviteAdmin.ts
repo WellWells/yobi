@@ -1,9 +1,3 @@
-/**
- * `/invite` in a manager's private chat: a pairing code from the same store as the settings page
- * (which lists it), as a `t.me/<bot>?start=<code>` link that `/start <code>` consumes, with when it
- * stops working and a "Revoke" button — plus the other codes still valid, each with its own. When
- * someone pairs with a code issued here, the manager who issued it gets that account's card.
- */
 import { t } from '../i18n';
 import { telegramCallbackData } from './callbackRouter';
 import { PAIRING_CODE_TTL_MS } from '../pairingCodes';
@@ -16,12 +10,9 @@ import type { TelegramCommandOptions, TelegramContext } from './commandHandlers'
 export { localClock } from '../botPermissions/invites';
 export type { PendingInvite } from '../botPermissions/invites';
 
-/** Prefix of an invite button's `callback_data`. */
 export const INVITE_CB_PREFIX = 'iv';
 
-/** What the runtime gives `/invite`; absent = the command does nothing. */
 export interface InviteDeps extends InviteStore {
-  /** Who issued a code from Telegram, kept in memory until the code is used. */
   rememberIssuer: (code: string, managerId: number) => void;
 }
 
@@ -40,10 +31,6 @@ export function inviteLink(botUsername: string, code: string): string {
   return botUsername ? `https://t.me/${botUsername}?start=${code}` : '';
 }
 
-/**
- * The reply to `/invite` (`fresh` = the code just made) or, after a revoke, the codes left. Every
- * code still valid gets a "Revoke" button.
- */
 export function inviteView(
   fresh: PendingInvite | null,
   codes: readonly PendingInvite[],
@@ -87,11 +74,9 @@ export async function handleInviteCommand(ctx: TelegramContext, options: InviteO
   deps.rememberIssuer(fresh.code, ctx.from.id);
   options.onLog(`[telegram] pairing code issued from Telegram by ${ctx.from.id} (expires at ${fresh.expiresAt})`);
   const view = inviteView(fresh, deps.list(), options.getBotUsername?.() ?? '', s);
-  // No link preview: it would only show the bot's own card.
   await ctx.reply(view.text, { reply_markup: view.keyboard, link_preview_options: { is_disabled: true } });
 }
 
-/** A press on "Revoke"; false when the press is not one of ours. */
 export async function handleInviteCallback(ctx: TelegramContext, options: InviteOptions): Promise<boolean> {
   const press = parseInviteCallback(ctx.callbackQuery?.data);
   if (!press) return false;

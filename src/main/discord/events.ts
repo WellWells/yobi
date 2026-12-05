@@ -1,27 +1,17 @@
 import type { BotChatEvent } from '../botChat/types';
 
-/** Discord's epoch (2015-01-01): a snowflake's top bits count milliseconds from it. */
 const DISCORD_EPOCH_MS = 1_420_070_400_000;
 
-/** When a snowflake was made (ms since 1970); undefined for anything that is not one. */
 export function snowflakeTime(id: string): number | undefined {
   if (!/^\d{15,21}$/.test(id)) return undefined;
   return Number(BigInt(id) >> 22n) + DISCORD_EPOCH_MS;
 }
 
-/**
- * A typed line, filed the way every platform files chats: a DM under the person's own id (so the
- * private-chat rules — memory, admin, local tools — read it as private), a server channel under the
- * channel's id. `channelId` is where answers go either way.
- */
 export interface DiscordTextEvent extends BotChatEvent {
   channelId: string;
-  /** The message itself, quoted by the answer; absent for a button press. */
   messageId?: string;
   guildId?: string;
-  /** The server nickname, else the display name, else the username. */
   displayName?: string;
-  /** The message also carried files, which the bot cannot read. */
   hasAttachments?: boolean;
 }
 
@@ -45,7 +35,6 @@ interface RawMessage {
   attachments?: unknown[];
 }
 
-/** Ordinary messages and replies; joins, pins and the rest are not someone talking to the bot. */
 const TALK_TYPES: ReadonlySet<number> = new Set([0, 19]);
 
 function mentionPattern(botId: string): RegExp {
@@ -87,7 +76,6 @@ export interface DiscordButtonPress {
   userId: string;
   channelId: string;
   guildId?: string;
-  /** The message the button is on. */
   messageId?: string;
   displayName?: string;
 }
@@ -104,7 +92,6 @@ interface RawInteraction {
   message?: { id?: string };
 }
 
-/** A press on one of the bot's buttons (an interaction of type 3); null for anything else. */
 export function parseDiscordButtonPress(raw: unknown): DiscordButtonPress | null {
   const interaction = (raw ?? {}) as RawInteraction;
   if (interaction.type !== 3 || interaction.data?.component_type !== 2) return null;
@@ -124,7 +111,6 @@ export function parseDiscordButtonPress(raw: unknown): DiscordButtonPress | null
   };
 }
 
-/** A press as the typed line it stands for, in the chat it was pressed in. */
 export function buttonPressEvent(press: DiscordButtonPress, text: string): DiscordTextEvent {
   return {
     userId: press.userId,
@@ -135,7 +121,6 @@ export function buttonPressEvent(press: DiscordButtonPress, text: string): Disco
     mentionsBot: true,
     sentAt: Date.now(),
     ...(press.guildId ? { guildId: press.guildId } : {}),
-    // The pressed message stands in for the asking one: what the press starts quotes it.
     ...(press.messageId ? { messageId: press.messageId } : {}),
     ...(press.displayName ? { displayName: press.displayName } : {}),
   };

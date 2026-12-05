@@ -7,7 +7,6 @@ import type { UserMemoryState } from './memoryState';
 
 export type CurateValidation = { ok: true; value: MemoryCurateChange[] } | { ok: false; error: string };
 
-/** Enough for any memory that fits the cap; past it the model is listing things it made up. */
 const MAX_PROPOSED_CHANGES = 60;
 
 function idsOf(raw: Record<string, unknown>): string[] {
@@ -53,11 +52,6 @@ function checkChange(
   return { change: { op, ids, text, why, sure, before } };
 }
 
-/**
- * Turns the model's JSON into changes the review screen can show. A bad change is dropped rather
- * than sent back — a repair is a whole round trip, and the rest of the proposal is still good.
- * Only a reply with no usable shape, or one where every change was bad, is refused.
- */
 export function validateCurateReply(json: unknown, entries: readonly UserMemoryEntry[]): CurateValidation {
   if (!json || typeof json !== 'object' || Array.isArray(json) || !Array.isArray((json as Record<string, unknown>).changes)) {
     return { ok: false, error: 'Reply with one JSON object that has a "changes" array' };
@@ -84,12 +78,10 @@ export function validateCurateReply(json: unknown, entries: readonly UserMemoryE
   return { ok: true, value: changes };
 }
 
-/** Every entry a change was proposed against still reads the way it did then. */
 function stillAsProposed(state: UserMemoryState, change: MemoryCurateChange): boolean {
   return change.before.every((item) => state.entries.find((entry) => entry.id === item.id)?.text === item.text);
 }
 
-/** One change on its own copy of the state, so a change either lands whole or not at all. */
 function applyOne(
   state: UserMemoryState,
   change: MemoryCurateChange,
@@ -105,7 +97,6 @@ function applyOne(
   }
   const text = pick.text !== undefined ? cleanMemoryText(pick.text) : change.text ?? '';
   const byUser = pick.text !== undefined && text !== change.text;
-  // The lowest number survives: an old conversation that still names it keeps pointing at it.
   const survivor = [...change.ids].sort((a, b) => memoryIdNumber(a) - memoryIdNumber(b))[0];
   const createdAt = change.ids
     .map((id) => state.entries.find((entry) => entry.id === id)?.createdAt ?? '')
@@ -134,11 +125,6 @@ export interface CurationOutcome {
   failed: number;
 }
 
-/**
- * Applies the changes the user ticked, in the order the model proposed them. A change whose
- * entries moved on while the user was reading is skipped: what they approved was a change to the
- * text they saw, not to whatever is there now.
- */
 export function applyCuration(
   state: UserMemoryState,
   changes: readonly MemoryCurateChange[],
@@ -168,7 +154,6 @@ export function applyCuration(
   return { state: next, applied, skipped, failed };
 }
 
-/** What "undo" puts back, held only until the memory changes again. */
 export interface CurationUndo {
   before: UserMemoryEntry[];
   after: UserMemoryEntry[];
@@ -181,10 +166,6 @@ export function sameEntries(a: readonly UserMemoryEntry[], b: readonly UserMemor
   });
 }
 
-/**
- * Puts the entries back as they were before the tidy, if nothing has changed since. The id counter
- * is left where it is: a tidy never hands out ids, and the counter never runs backwards.
- */
 export function undoCuration(state: UserMemoryState, undo: CurationUndo): UserMemoryState | null {
   if (!sameEntries(state.entries, undo.after)) return null;
   return { ...state, entries: undo.before.map((entry) => ({ ...entry })) };

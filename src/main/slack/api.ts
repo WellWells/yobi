@@ -1,8 +1,3 @@
-/**
- * The few Slack Web API methods the bot calls, over plain `fetch` (no SDK). The bot token
- * (`xoxb-`) does everything but opening Socket Mode, which takes the app-level token (`xapp-`).
- * A 429 waits the `Retry-After` Slack names and tries again, a few times at most.
- */
 const API_BASE = 'https://slack.com/api';
 const MAX_RATE_LIMIT_RETRIES = 3;
 const MAX_RATE_LIMIT_WAIT_MS = 30_000;
@@ -14,7 +9,6 @@ export class SlackApiError extends Error {
   }
 }
 
-/** Errors that mean the token itself is wrong: no retry helps. */
 export const SLACK_AUTH_ERRORS: ReadonlySet<string> = new Set([
   'invalid_auth', 'not_authed', 'account_inactive', 'token_revoked', 'token_expired', 'not_allowed_token_type', 'missing_scope',
 ]);
@@ -25,7 +19,6 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** A block of a message (Block Kit): only the shapes the bot sends. */
 export type SlackBlock =
   | { type: 'section'; text: { type: 'mrkdwn'; text: string } }
   | { type: 'actions'; block_id?: string; elements: SlackButton[] }
@@ -42,7 +35,6 @@ export interface SlackPostMessage {
   channel: string;
   text: string;
   blocks?: SlackBlock[];
-  /** Answer inside this message's thread. */
   thread_ts?: string;
 }
 
@@ -51,11 +43,9 @@ export interface SlackApi {
   openConnection(): Promise<string>;
   postMessage(message: SlackPostMessage): Promise<{ ts: string; channel: string }>;
   updateMessage(channel: string, ts: string, text: string, blocks: SlackBlock[]): Promise<void>;
-  /** The DM channel with this person (opened if need be). */
   openDm(userId: string): Promise<string>;
   userName(userId: string): Promise<string>;
   channelName(channelId: string): Promise<string>;
-  /** Uploads a file into a channel (or its thread), the text as its comment. */
   uploadFile(channel: string, file: { name: string; data: Uint8Array }, comment?: string, threadTs?: string): Promise<void>;
 }
 

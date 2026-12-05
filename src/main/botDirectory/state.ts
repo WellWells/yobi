@@ -1,9 +1,3 @@
-/*
- * `removed` covers a bot kicked out of a channel or group, `blocked` a user who blocked it and
- * `deactivated` a deleted account. `no_rights` is the one recoverable state — the bot is still a
- * member, it just lost the posting right. The shapes live in shared/types because the settings page
- * renders them.
- */
 import type {
   BotContact,
   BotContactKind,
@@ -33,10 +27,6 @@ export function contactKey(platform: BotPlatform, kind: BotContactKind, id: stri
   return `${platform}:${kind}:${id}`;
 }
 
-/**
- * Fields are merged, never blanked: a lookup that came back without a username must not erase the
- * one recorded at pairing time.
- */
 export function upsertContact(map: BotContactMap, input: BotContactInput, now: string): BotContactMap {
   const id = input.id.trim();
   if (!id) return map;
@@ -60,26 +50,22 @@ export function upsertContact(map: BotContactMap, input: BotContactInput, now: s
     ...(existing?.lastUsedAt ? { lastUsedAt: existing.lastUsedAt } : {}),
     ...(existing?.useCount ? { useCount: existing.useCount } : {}),
     ...(existing?.lastUsedChatId ? { lastUsedChatId: existing.lastUsedChatId } : {}),
-    // Pairing answers the request; anything else leaves it waiting.
     ...(existing?.pairingRequestedAt && !input.pairedAt ? { pairingRequestedAt: existing.pairingRequestedAt } : {}),
     ...(existing?.pairingRequestedAt && existing.pairingCardAt && !input.pairedAt ? { pairingCardAt: existing.pairingCardAt } : {}),
   };
   return { ...map, [key]: next };
 }
 
-/** An unpaired person asked in a private chat to use the bot: their entry, with when. */
 export function setPairingRequest(map: BotContactMap, input: BotContactInput, now: string): BotContactMap {
   const { pairedAt: _ignored, ...profile } = input;
   const withContact = upsertContact(map, { ...profile, kind: 'user' }, now);
   const key = contactKey(input.platform, 'user', input.id.trim());
   const entry = withContact[key];
   if (!entry) return map;
-  // A new request: its card is still to be sent.
   const { pairingCardAt: _old, ...rest } = entry;
   return { ...withContact, [key]: { ...rest, pairingRequestedAt: now } };
 }
 
-/** The managers were sent the waiting request's card; nothing changes without a waiting request. */
 export function markPairingCard(map: BotContactMap, platform: BotPlatform, id: string, now: string): BotContactMap {
   const key = contactKey(platform, 'user', id.trim());
   const existing = map[key];
@@ -87,7 +73,6 @@ export function markPairingCard(map: BotContactMap, platform: BotPlatform, id: s
   return { ...map, [key]: { ...existing, pairingCardAt: now } };
 }
 
-/** The request was answered (paired or blocked): the entry stays, the request goes. */
 export function clearPairingRequest(map: BotContactMap, platform: BotPlatform, id: string): BotContactMap {
   const key = contactKey(platform, 'user', id.trim());
   const existing = map[key];
@@ -96,11 +81,6 @@ export function clearPairingRequest(map: BotContactMap, platform: BotPlatform, i
   return { ...map, [key]: rest };
 }
 
-/**
- * An unpaired person addressed the bot (a mention, a command, a link in a group, a private
- * message): their entry, with when, how often and where — the "people who used the bot" list
- * the owner blocks from.
- */
 export function recordUse(map: BotContactMap, input: BotContactInput, chatId: string, now: string): BotContactMap {
   const withContact = upsertContact(map, { ...input, kind: 'user' }, now);
   const key = contactKey(input.platform, 'user', input.id.trim());
@@ -141,10 +121,6 @@ export function setReachability(
   };
 }
 
-/**
- * Revoking keeps the name but drops the grant: a recipient still sitting in a flow should stay
- * readable, it just must never be handed authorization back by the start-up restore.
- */
 export function revokePairing(map: BotContactMap, platform: BotPlatform, id: string): BotContactMap {
   const key = contactKey(platform, 'user', id);
   const existing = map[key];
@@ -153,7 +129,6 @@ export function revokePairing(map: BotContactMap, platform: BotPlatform, id: str
   return { ...map, [key]: rest };
 }
 
-/** A factory reset: no account stays paired, and no one's request to pair is left waiting. */
 export function revokeAllPairings(map: BotContactMap): BotContactMap {
   let next = map;
   for (const entry of Object.values(map)) {
@@ -180,10 +155,6 @@ export function listContacts(
   });
 }
 
-/**
- * Only entries carrying pairedAt were ever authorized. A chat the bot merely posts into must never
- * become a re-pairing candidate.
- */
 export function listPairedContacts(map: BotContactMap, platform: BotPlatform): BotContact[] {
   return listContacts(map, { platform, kind: 'user' }).filter((entry) => Boolean(entry.pairedAt));
 }
@@ -205,10 +176,6 @@ export function readApiError(err: unknown): ApiErrorShape {
   return { ...(code === undefined ? {} : { code }), description };
 }
 
-/**
- * Anything not positively recognised as permanent stays `transient`. Marking a working recipient
- * unreachable because of one flaky night is far worse than reporting a real block a day late.
- */
 export function classifySendFailure(err: unknown): BotReachability | 'transient' {
   const { code, description } = readApiError(err);
   const text = description.toLowerCase();
@@ -222,12 +189,10 @@ export function classifySendFailure(err: unknown): BotReachability | 'transient'
   if (text.includes('chat_write_forbidden')) return 'no_rights';
   if (text.includes('have no rights to send a message')) return 'no_rights';
 
-  // A 403 the wording above did not name is still Telegram refusing outright, not a blip.
   if (code === 403) return 'removed';
   return 'transient';
 }
 
-/** Maps a my_chat_member status straight to reachability, which beats waiting for a send to fail. */
 export function reachabilityFromStatus(kind: BotContactKind, status: string): BotReachability {
   if (status === 'kicked') return kind === 'user' ? 'blocked' : 'removed';
   if (status === 'left') return 'removed';
@@ -284,9 +249,7 @@ function normalizeContact(raw: unknown): BotContact | null {
     ...optional('lastUsedAt', pickString(entry.lastUsedAt)),
     ...optional('useCount', typeof entry.useCount === 'number' && Number.isInteger(entry.useCount) && entry.useCount > 0 ? entry.useCount : undefined),
     ...optional('lastUsedChatId', pickString(entry.lastUsedChatId)),
-    // A person's request only; a time that does not parse is a hand edit and is dropped.
     ...optional('pairingRequestedAt', kind === 'user' ? pickTime(entry.pairingRequestedAt) : undefined),
-    // Only beside a request it belongs to.
     ...optional('pairingCardAt', kind === 'user' && pickTime(entry.pairingRequestedAt) ? pickTime(entry.pairingCardAt) : undefined),
   };
 }

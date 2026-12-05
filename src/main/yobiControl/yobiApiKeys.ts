@@ -1,8 +1,3 @@
-/**
- * `yobi_test_api_keys`: whether the user's saved API keys (Settings › AI models › API keys) still
- * answer. One short request per key through `byokKeyTest.ts`, the same check as the Settings page's
- * "Test all". Changes nothing, so it is a read; the key itself never appears in the result.
- */
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { ToolError } from '../mcp/inProcessServer';
 import { ALSO_NAMED } from '../mcp/schemaAliases';
@@ -15,7 +10,6 @@ export interface YobiApiKey {
 
 export interface YobiApiKeyTest extends YobiApiKey {
   ok: boolean;
-  /** Why it failed, as the provider said it. */
   error?: string;
 }
 

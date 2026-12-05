@@ -2,16 +2,6 @@ import { commandArgv, verbAccess } from '../../../office/officeCommand';
 import { interpretGeneric } from '../toolContracts';
 import type { ToolContract, ToolRisk } from '../toolContracts';
 
-/*
- * The Office connector has one tool whose command line says what it does, so its risk is read off
- * the verb: view/get/query and the like read; create/set/add/remove/... change a file. No call is
- * ever confirmed or held back by the run's declared intent: `officeCommand.ts` lets a change land
- * only in the connector's own folder of the workspace (`officePaths.ts`), and a file the user
- * attached is edited as a copy there, so the worst a call can do is spoil Yobi's own copy. Asking before each `add`, or holding a `create` because
- * the run had declared only a draft, turned building one document into a string of questions.
- * A verb Yobi does not let through is refused before it runs, so it never needs a risk of its own.
- */
-
 function riskOf(args: Record<string, unknown>): ToolRisk {
   const argv = commandArgv(args.command);
   if (!argv) return 'mutating';
@@ -32,10 +22,6 @@ const OFFICECLI: ToolContract = {
 
 export const OFFICE_CONTRACTS: Readonly<Record<string, ToolContract>> = { officecli: OFFICECLI };
 
-/**
- * What the tool's own description cannot say: how to fit a whole document in a few calls, where
- * files are and what comes back. Facts only; paid for in the shared connector catalog budget.
- */
 export const OFFICE_NOTES = [
   'OFFICE NOTES:',
   '- officecli works on .docx, .xlsx and .pptx (CSV/TSV: import into an .xlsx). Run "help <format>" before a verb you have not used.',

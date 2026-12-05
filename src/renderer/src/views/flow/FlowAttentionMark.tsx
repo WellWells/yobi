@@ -10,7 +10,6 @@ interface FlowAttentionMarkProps extends FlowAttention {
   t: (key: string) => string;
 }
 
-/** 「A、B 和 C」, "A, B, and C": the flows' names as the app language lists them. */
 function names(flows: readonly FlowDefinition[], t: (key: string) => string, locale: string): string {
   const list = flows.map((flow) => flow.name || t('flow.flowName'));
   try {
@@ -20,10 +19,6 @@ function names(flows: readonly FlowDefinition[], t: (key: string) => string, loc
   }
 }
 
-/**
- * On a closed folder or section: the flow row's own warning and running marks for the flows it
- * hides, naming them on hover and to a screen reader (a tooltip is mouse-only).
- */
 export const FlowAttentionMark: React.FC<FlowAttentionMarkProps> = ({ attention, running, t }) => {
   const locale = useI18nStore((s) => s.locale);
   if (attention.length === 0 && running.length === 0) return null;

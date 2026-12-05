@@ -5,24 +5,13 @@ import type { FlowFolder } from '../../shared/flowFolders';
 import { fenceUntrusted } from '../../shared/promptFencing';
 import type { FlowDefinition } from '../../shared/types';
 
-/*
- * The model's half of sorting unfiled flows into folders: what it is shown, and how its reply is
- * read. It only proposes; the user ticks what is filed. Flows are named to it by short keys
- * (f1, f2 …) — shorter than ids, and a key it makes up is plainly not one of them.
- */
-
-/** What the repair prompt quotes back of a rejected reply. */
 const REJECTED_QUOTE_MAX_CHARS = 2_000;
 const DESCRIPTION_MAX_CHARS = 160;
 const HOSTS_PER_FLOW = 3;
-/** A folder's members shown as examples of how the user groups things. */
 const EXAMPLES_PER_FOLDER = 6;
-/** More than any sidebar wants; past it the model is listing things it made up. */
 const MAX_PROPOSED_GROUPS = 30;
-/** A new folder with a single flow is not sorting, it is renaming the flow. */
 const MIN_FLOWS_IN_NEW_FOLDER = 2;
 
-/** The unfiled flows as the model sees them, keyed `f1`, `f2` … in the sidebar's order. */
 export interface SortSubject {
   key: string;
   flow: FlowDefinition;
@@ -34,7 +23,6 @@ export function sortSubjects(flows: readonly FlowDefinition[]): SortSubject[] {
 
 const URL_HOST = /https?:\/\/([^\s/?#'"<>{}]+)/gi;
 
-/** The sites a flow reads or posts to: often the clearest hint of what it is about. */
 function flowHosts(flow: FlowDefinition): string[] {
   const hosts: string[] = [];
   for (const step of flow.steps ?? []) {
@@ -55,7 +43,6 @@ function oneLine(text: string, max: number): string {
   return [...flat].length > max ? `${[...flat].slice(0, max).join('')}…` : flat;
 }
 
-/** One line per flow: its name, what starts it, what it is built from, the sites it uses. */
 export function describeSubject(subject: SortSubject): string {
   const { flow } = subject;
   const steps = [...new Set((flow.steps ?? []).map((step) => step.type))];
@@ -72,19 +59,14 @@ export function describeSubject(subject: SortSubject): string {
 
 export interface SortPromptInput {
   subjects: readonly SortSubject[];
-  /** The user's folders, each with a few of the flows already in it. */
   folders: ReadonlyArray<{ name: string; examples: string[] }>;
-  /** The language folder names and reasons are written in — the app's. */
   language: string;
   instruction?: string;
-  /** The proposal the user is commenting on in `feedback`, in the keys of `subjects`. */
   previous?: ReadonlyArray<{ folder: string; flows: string[] }>;
   feedback?: string;
-  /** A reply that could not be used, and why — for the repair attempt. */
   rejected?: { raw: string; error: string };
 }
 
-/** The user's folders with up to a few member names each, for the prompt. */
 export function folderExamples(folders: readonly FlowFolder[], flows: readonly FlowDefinition[]): SortPromptInput['folders'] {
   const names = new Map(flows.map((flow) => [flow.id, flow.name]));
   return folders.map((folder) => ({
@@ -93,10 +75,6 @@ export function folderExamples(folders: readonly FlowFolder[], flows: readonly F
   }));
 }
 
-/**
- * One prompt, one answer: every unfiled flow fits, and there is nothing to look up. The model
- * proposes folders; every one it names is shown to the user, who picks what happens.
- */
 export function buildSortPrompt(input: SortPromptInput): string {
   const request = [input.instruction?.trim(), input.feedback?.trim()].filter(Boolean).join('\n');
   const folderLines = input.folders.map((folder) => (folder.examples.length > 0
@@ -160,12 +138,6 @@ function cleanWhy(raw: unknown): string {
   return oneLine(typeof raw === 'string' ? raw : '', FLOW_SORT_WHY_MAX_CHARS);
 }
 
-/**
- * Turns the model's JSON into groups the review screen can show. A bad group is dropped rather
- * than sent back — a repair is a whole round trip, and the rest of the proposal is still good.
- * Two groups with the same folder become one. Only a reply with no usable shape, or one where
- * every group was bad, is refused.
- */
 export function validateSortReply(
   json: unknown,
   subjects: readonly SortSubject[],

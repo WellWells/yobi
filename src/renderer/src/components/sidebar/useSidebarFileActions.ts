@@ -7,16 +7,10 @@ import type { FileContextMenuState } from './FileContextMenu';
 import { baseNameOf, movedPathFor } from '../../../../shared/conversationMove';
 import { useConversationMoves } from '../../store/conversationMoves';
 
-/**
- * What "Edit H1 title" starts from: the title the chat header shows — the H1, else the file name
- * without `.md`. Never the row's preview: a file without an H1 previews its first 200 characters of
- * body, which must not come back as an H1.
- */
 export function titleEditSeed(content: string | null, file: Pick<OutputFile, 'name'>): string {
   return conversationHeaderTitle(content, file.name);
 }
 
-/** The title to write, or null when there is nothing to write: empty, or the same as where the edit started. */
 export function titleToWrite(draft: string, seed: string): string | null {
   const next = draft.trim();
   if (!next || next === seed.trim()) return null;
@@ -27,15 +21,9 @@ interface SidebarFileActionsDeps {
   selectedFile: OutputFile | null;
   setFileContent: (content: string | null) => void;
   loadFiles: () => Promise<OutputFile[]>;
-  /** Moves to Recently Deleted; `openNeighbour` opens the next row when the open one goes. */
   deleteConversations: (paths: readonly string[], openNeighbour: boolean) => Promise<void>;
 }
 
-/**
- * Per-row actions: edit the title, delete, the right-click menu. A conversation's title is its
- * H1; the file name is not edited from here. Deleting does not ask: it goes to Recently Deleted,
- * and the notice it raises can take it back.
- */
 export function useSidebarFileActions({
   selectedFile, setFileContent, loadFiles, deleteConversations,
 }: SidebarFileActionsDeps) {
@@ -44,7 +32,6 @@ export function useSidebarFileActions({
   const [editingSeed, setEditingSeed] = useState('');
   const [contextMenu, setContextMenu] = useState<FileContextMenuState | null>(null);
 
-  // A row moved into a folder keeps its title edit and its open menu.
   useConversationMoves((moves) => {
     const movedFile = (file: OutputFile): OutputFile => {
       const to = movedPathFor(moves, file.path);
@@ -78,7 +65,6 @@ export function useSidebarFileActions({
     const nextText = titleToWrite(editingText, editingSeed);
     const activePath = editingPath;
     setEditingPath(null);
-    // Enter or a click elsewhere (blur commits) without typing leaves the file untouched.
     if (!nextText) return;
 
     const ok = await fileApi.updateH1(activePath, nextText);

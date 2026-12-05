@@ -7,27 +7,8 @@ import { attachmentRefusalFor } from '../../shared/attachmentFormats';
 import { UploadError, probeDropTarget, withTrustedFileDrop } from './fileDrop';
 import { DEEPSEEK_INPUT_SELECTOR } from './deepseekSendScript';
 
-/*
- * chat.deepseek.com, as read from the signed-in page's bundle and model config.
- *
- * The page listens for a file drop anywhere in the window (a full-screen overlay) and reads it
- * with `webkitGetAsEntry()`, so the trusted CDP drop on the composer works as it does elsewhere.
- * Its file tiles carry hashed class names only, and their status text follows the account
- * language, so the wait reads the page's own file API instead: every accepted file is one
- * `POST upload_file` (after the page's proof-of-work), whose JSON names the file id and parse
- * status; the page then polls `fetch_files` until each id leaves PENDING/PARSING. The send
- * control stays disabled until every file is sendable, which the send script already waits for.
- *
- * The site sits behind an AWS WAF. When the page's WAF token is stale, `upload_file` answers
- * HTTP 202 with an empty body and `x-amzn-waf-action: challenge`; the page's
- * request layer reads that header, solves the silent challenge and sends the upload again. That
- * answer is a detour, not a refusal: the tracker waits for the retry. A captcha or any other
- * non-JSON answer still counts as the server refusing the file.
- */
-
 const UPLOAD_FILE_PATH = '/api/v0/file/upload_file';
 const FETCH_FILES_PATH = '/api/v0/file/fetch_files';
-/** A drop the page refuses (type, size, count) never starts a request. */
 const UPLOAD_START_TIMEOUT_MS = 10_000;
 const POLL_MS = 250;
 const IN_PROGRESS = new Set(['PENDING', 'PARSING']);
@@ -47,15 +28,10 @@ interface ApiEnvelope {
 }
 
 export interface DeepseekUploadState {
-  /** Upload requests the page sent: files it accepted at the drop. */
   started: number;
-  /** Files whose upload answered with an id. */
   uploaded: number;
-  /** Files the server finished reading. */
   parsed: number;
-  /** Why a file can no longer be sent, from the server; null while none failed. */
   failure: string | null;
-  /** Uploads the WAF answered with a silent challenge, which the page retries on its own. */
   challenged: number;
 }
 
@@ -67,7 +43,6 @@ function pathOf(url: string): string {
   }
 }
 
-/** CDP keeps the header case the server sent; HTTP/2 lowercases it, HTTP/1.1 may not. */
 function headerValue(headers: Record<string, unknown> | undefined, name: string): string {
   if (!headers) return '';
   for (const [key, value] of Object.entries(headers)) {
@@ -85,7 +60,6 @@ function parseEnvelope(body: string): ApiEnvelope | null {
   }
 }
 
-/** Follows the page's own file traffic; knows nothing about the DOM. */
 export class DeepseekUploadTracker {
   private started = 0;
   private failure: string | null = null;
@@ -96,7 +70,6 @@ export class DeepseekUploadTracker {
     if (method.toUpperCase() === 'POST' && pathOf(url) === UPLOAD_FILE_PATH) this.started += 1;
   }
 
-  /** `wafAction` is the response's `x-amzn-waf-action` header ('' when absent). */
   noteResponse(url: string, httpStatus: number, body: string, wafAction = ''): void {
     const route = pathOf(url);
     if (route !== UPLOAD_FILE_PATH && route !== FETCH_FILES_PATH) return;
@@ -108,8 +81,6 @@ export class DeepseekUploadTracker {
         return;
       }
       if (httpStatus >= 400 || !data) {
-        // A short excerpt of what came back instead (a gateway page, a challenge) goes to the log,
-        // so a refusal that does not reproduce can still be told apart afterwards.
         const excerpt = body.replace(/\s+/g, ' ').trim().slice(0, BODY_EXCERPT_CHARS);
         this.failure ??= `upload_file answered HTTP ${httpStatus}${excerpt ? ` (${excerpt})` : ''}`;
         return;
@@ -129,7 +100,6 @@ export class DeepseekUploadTracker {
 
   private record(file: ServerFile | undefined, fromUpload: boolean): void {
     if (!file || typeof file.id !== 'string' || typeof file.status !== 'string') return;
-    // A poll answers for files of other drafts too; only ids this upload produced count.
     if (!fromUpload && !this.statuses.has(file.id)) return;
     this.statuses.set(file.id, file.status);
     if (file.status !== PARSED && !IN_PROGRESS.has(file.status)) {
@@ -150,7 +120,6 @@ export class DeepseekUploadTracker {
   }
 }
 
-/** Before the page sees anything: the cap, then each file against the page's measured limits. */
 async function checkFiles(paths: string[]): Promise<void> {
   const max = PROVIDER_ATTACHMENT_POLICIES.deepseek.maxFiles;
   if (paths.length > max) throw new UploadError('deepseek', 'too-many', `${paths.length} files exceeds cap ${max}`);
@@ -192,7 +161,6 @@ export async function uploadFilesToDeepseek(
   }
   add(`composer @ ${Math.round(probe.x)},${Math.round(probe.y)} (${Math.round(probe.w)}x${Math.round(probe.h)})`);
 
-  // Attached here (not by the drop helper) so the network is watched before the drop lands.
   const dbg = wc.debugger;
   let attachedHere = false;
   if (!dbg.isAttached()) {
@@ -248,7 +216,6 @@ export async function uploadFilesToDeepseek(
           return;
         }
         if (state.challenged > seenChallenges) {
-          // Each challenged upload owes one more request; give the page as long to send it as a drop gets.
           add(`upload_file held at a WAF challenge (${state.challenged}), waiting for the page to send it again`);
           seenChallenges = state.challenged;
           startBy = Date.now() + UPLOAD_START_TIMEOUT_MS;

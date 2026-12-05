@@ -20,17 +20,10 @@ import { setYtdlProgress } from './toolState';
 import { extractZipSafely, gunzipFile, parseSums, sha256File, verifySumsSignature } from './toolVerify';
 import { YTDLP_SIGNING_KEY } from './ytdlpSigningKey';
 
-/*
- * The steps of an install: fetch and verify a release, stage each tool in a hidden folder, run it
- * and label it with its version, then swap the staged folder in for the tool's fixed folder. The
- * installer decides what to stage and when the active version changes.
- */
-
 export interface YtdlInstallerDeps {
   fetcher: ToolFetcher;
   run: (cmd: string, args: readonly string[], options: { timeoutMs: number }) => Promise<ToolResult>;
   signingKey: string;
-  /** What to download for this machine. */
   tools: () => PlatformTools | null;
   log: (message: string) => void;
 }
@@ -47,7 +40,6 @@ function defaultDeps(): YtdlInstallerDeps {
 
 let deps: YtdlInstallerDeps = defaultDeps();
 
-/** Swaps the network, process and key dependencies; `null` restores the real ones. */
 export function setYtdlInstallerDeps(partial: Partial<YtdlInstallerDeps> | null): void {
   deps = partial ? { ...defaultDeps(), ...partial } : defaultDeps();
 }
@@ -59,7 +51,6 @@ export function ytdlInstallerDeps(): YtdlInstallerDeps {
 const SUMS_MAX_BYTES = 256_000;
 const SIG_MAX_BYTES = 64_000;
 const YTDLP_ZIP_MAX_BYTES = 200_000_000;
-/** The first start of a freshly unpacked build can wait on an antivirus scan. */
 const SELF_TEST_TIMEOUT_MS = 120_000;
 const PROGRESS_INTERVAL_MS = 250;
 
@@ -77,7 +68,6 @@ function tail(text: string): string {
   return trimmed.length > 300 ? trimmed.slice(-300) : trimmed;
 }
 
-/** Runs `<exe> <flag>`; returns stdout or throws with the end of stderr. */
 export async function selfTest(name: string, exe: string, flag: string): Promise<string> {
   let result: ToolResult;
   try {
@@ -92,7 +82,6 @@ export async function selfTest(name: string, exe: string, flag: string): Promise
   return result.stdout;
 }
 
-/** yt-dlp's dated versions (`2026.08.19`, `2026.10.10.233141`) compare like any dotted version. */
 export const compareYtdlpVersions = compareVersions;
 
 export interface YtdlpRelease {
@@ -101,7 +90,6 @@ export interface YtdlpRelease {
   sums: Map<string, string>;
 }
 
-/** The version the `latest` redirect led to, from `/releases/download/<version>/SHA2-256SUMS`. */
 export function versionFromRedirects(urls: readonly string[]): string | null {
   for (const url of urls) {
     const match = /^https:\/\/github\.com\/[^/]+\/[^/]+\/releases\/download\/([0-9A-Za-z._-]{1,64})\/SHA2-256SUMS$/.exec(url);
@@ -127,7 +115,6 @@ async function makeExecutable(file: string): Promise<void> {
   if (process.platform !== 'win32') await fs.chmod(file, 0o755);
 }
 
-/** Labels a staged folder with the version it holds; the fixed path no longer says. */
 async function writeVersionFile(dir: string, version: string): Promise<void> {
   await writeFileAtomic(path.join(dir, VERSION_FILE), `${version}\n`);
 }
@@ -191,12 +178,6 @@ export { renameWhenUnlocked };
 const STAGING_PREFIX = '.staging-';
 const REPLACED_PREFIX = '.old-';
 
-/**
- * Puts a staged folder at `<tools root>/<name>`, replacing what is there, so the program's path is
- * the same for every version. Call it only inside `withToolsIdle`. The old folder is moved aside
- * (deleted by `pruneLeftovers`) and put back when the staged one cannot move in. An install from
- * before the fixed folders kept its versions inside `<name>/`; they go aside with it.
- */
 export async function replaceFolder(staged: string, name: string): Promise<string> {
   const target = path.join(ytdlToolsRoot(), name);
   const aside = await moveAside(target);
@@ -211,7 +192,6 @@ export async function replaceFolder(staged: string, name: string): Promise<strin
   return target;
 }
 
-/** Renames `dir` to a `.old-*` folder for `pruneLeftovers`; null when there is no `dir`. */
 async function moveAside(dir: string): Promise<string | null> {
   const aside = path.join(ytdlToolsRoot(), `${REPLACED_PREFIX}${randomBytes(3).toString('hex')}`);
   try {
@@ -223,12 +203,6 @@ async function moveAside(dir: string): Promise<string | null> {
   }
 }
 
-/**
- * Turns `<name>/` from before the fixed folders, which held one folder per version, into the fixed
- * folder without downloading again: `keep` (the version in use, inside it) becomes `<name>/`
- * itself, labelled with its version, and the other versions go aside; with no `keep`, all of it
- * goes. Call it only inside `withToolsIdle`.
- */
 export async function adoptLegacyFolder(name: string, keep: { dir: string; version: string } | null): Promise<void> {
   if (!keep) {
     await moveAside(path.join(ytdlToolsRoot(), name));
@@ -245,12 +219,10 @@ export async function adoptLegacyFolder(name: string, keep: { dir: string; versi
   }
 }
 
-/** Deletes what installs leave behind: staging folders and the folders `replaceFolder` moved aside. */
 export async function pruneLeftovers(): Promise<void> {
   const root = ytdlToolsRoot();
   const entries = await fs.readdir(root).catch(() => [] as string[]);
   for (const name of entries.filter((n) => n.startsWith(STAGING_PREFIX) || n.startsWith(REPLACED_PREFIX))) {
-    // A folder an antivirus scan still holds is locked on Windows; the next prune gets it.
     await fs.rm(path.join(root, name), { recursive: true, force: true }).catch((err) => deps.log(`[Ytdl] could not remove ${name}: ${errorText(err)}`));
   }
 }

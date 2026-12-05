@@ -16,36 +16,21 @@ import { getYtdlToolsState, readYtdlState, setYtdlInstalling, setYtdlProgress, t
 
 export { selfTest, setYtdlInstallerDeps, ytdlInstallerDeps } from './toolStage';
 
-/*
- * Installs and updates the managed tools: download → verify → unpack → self-test → switch.
- * Everything is staged in a hidden folder under the tools root and only swapped in for the tool's
- * fixed folder once it ran, while no tool runs; any failure before the swap leaves the previous
- * install exactly as it was.
- */
-
 const UPDATE_CHECK_MIN_GAP_MS = 60 * 60_000;
 
-/** Install, update, remove and custom paths never overlap. */
 export const toolsLock = new Mutex();
 
-/** Runs folder swaps once no download or other tool is running. */
 async function swapWhenIdle(swap: () => Promise<void>): Promise<void> {
   if (runningToolCount() > 0) ytdlInstallerDeps().log('[Ytdl] waiting for running tools to finish before switching');
   await withToolsIdle(swap);
 }
 
-/** Swaps staged folders in for the fixed ones. */
 function swapIn(folders: ReadonlyArray<{ staged: string; name: string }>): Promise<void> {
   return swapWhenIdle(async () => {
     for (const folder of folders) await replaceFolder(folder.staged, folder.name);
   });
 }
 
-/**
- * Moves an install from before the fixed folders (`yt-dlp/<version>/`, `ffmpeg/<version>/`) into
- * them: the version in use becomes the fixed folder, without downloading again, and every other
- * dated folder is deleted. Run at startup; does nothing once the folders are fixed.
- */
 export function migrateLegacyToolFolders(): Promise<void> {
   return toolsLock.runExclusive(async () => {
     const state = await readYtdlState();
@@ -61,7 +46,6 @@ export function migrateLegacyToolFolders(): Promise<void> {
     await swapWhenIdle(async () => {
       for (const folder of legacy) await adoptLegacyFolder(folder.name, folder.keep);
     });
-    // Writing takes the labelled folders' versions and points the records at them.
     await updateYtdlState(() => undefined);
     await pruneLeftovers();
     ytdlInstallerDeps().log(`[Ytdl] moved ${legacy.map((f) => f.name).join(', ')} into fixed folders`);
@@ -106,7 +90,6 @@ async function runInstall(): Promise<YtdlToolsState> {
 
 let installRun: Promise<YtdlToolsState> | null = null;
 
-/** Downloads, verifies and switches to a full set of tools. Concurrent callers share one run. */
 export function installYtdlTools(): Promise<YtdlToolsState> {
   installRun ??= toolsLock.runExclusive(runInstall).finally(() => {
     installRun = null;
@@ -165,10 +148,6 @@ async function runUpdate(force: boolean): Promise<YtdlUpdateResult> {
 
 let updateRun: Promise<YtdlUpdateResult> | null = null;
 
-/**
- * Managed tools only: installs a newer yt-dlp (or the other channel's, after the nightly switch)
- * and makes it active. Without `force`, does nothing when the last check was under an hour ago.
- */
 export function checkYtdlUpdate(options: { force?: boolean } = {}): Promise<YtdlUpdateResult> {
   updateRun ??= toolsLock.runExclusive(() => runUpdate(options.force === true)).finally(() => {
     updateRun = null;

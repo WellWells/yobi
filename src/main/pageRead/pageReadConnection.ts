@@ -1,4 +1,3 @@
-/** Builds the live, in-process page reading connection. Loaded lazily by the registry. */
 import { connectInProcess, type InProcessConnection } from '../mcp/inProcessServer';
 import { readPageLink } from './pageReadLive';
 import { createPageReadMcpServer } from './pageReadMcpServer';

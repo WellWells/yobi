@@ -12,24 +12,12 @@ import type { ChatNames } from './flowExplainMaterial';
 export { nameChatIds, renderFlowForExplain } from './flowExplainMaterial';
 export type { ChatNames } from './flowExplainMaterial';
 
-/*
- * The flow editor's AI assistant, the one-call parts: explaining the open flow, naming its
- * steps and naming their outputs. Each is one request (never a second pass to check the first); the material is what the
- * editor already shows the user, never secrets the flow does not hold in its settings.
- */
-
-/** The three headings of an explanation, in the interface language (the panel reads them back). */
 export interface ExplainHeadings {
   when: string;
   steps: string;
   results: string;
 }
 
-/*
- * Short and only what the flow does. No problems section, no advice, no introduction or closing
- * summary: a list of possible problems left the person with nothing to act on, and the editor
- * already marks what is wrong on the step itself.
- */
 export function buildExplainPrompt(request: FlowAssistExplainRequest, locale: string, headings: ExplainHeadings, names: ChatNames = new Map()): string {
   return [
     'You explain an automation to the person who set it up: what starts it, what each step does, where the results go.',
@@ -79,13 +67,11 @@ const QUOTES = /^["'“”「」『』`]+|["'“”「」『』`]+$/g;
 
 export function cleanStepName(raw: string): string {
   const line = raw.split('\n').map((entry) => entry.trim()).find(Boolean) ?? '';
-  // Punctuation first: 「名稱」。 keeps its closing quote if the quotes go before the full stop.
   const name = line.replace(TRAILING_STOP, '').replace(QUOTES, '').replace(LEADING_NUMBER, '').replace(/[*`]/g, '')
     .replace(TRAILING_STOP, '').trim();
   return name.length > STEP_NAME_MAX_CHARS ? name.slice(0, STEP_NAME_MAX_CHARS).trim() : name;
 }
 
-/** The names the reply gives, by step id; a name for a step that was not asked for, or a blank one, is dropped. */
 export function parseStepNames(reply: string, request: FlowAssistNamesRequest): Record<string, string> {
   const parsed = extractJsonFromLlmResponse(reply);
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
@@ -102,7 +88,6 @@ export function parseStepNames(reply: string, request: FlowAssistNamesRequest): 
   return names;
 }
 
-/** One step for the output-naming prompt: its line, with the name its result goes by now. */
 function keyMaterialLine(step: FlowAssistKeysRequest['steps'][number], target: boolean): string {
   const line = stepMaterialLine(step, target);
   return step.outputKey ? `${line} => {{${step.outputKey}}}` : line;
@@ -130,10 +115,6 @@ export function buildOutputKeysPrompt(request: FlowAssistKeysRequest): string {
   ].join('\n');
 }
 
-/**
- * The output names the reply gives, by step id: only for steps asked for, only a well-formed name,
- * never one the flow already uses for something else, never the same one twice.
- */
 export function parseOutputKeys(reply: string, request: FlowAssistKeysRequest): Record<string, string> {
   const parsed = extractJsonFromLlmResponse(reply);
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
@@ -158,9 +139,7 @@ export function parseOutputKeys(reply: string, request: FlowAssistKeysRequest): 
 
 export interface AssistCallDeps {
   locale: string;
-  /** The reply was empty or unusable. */
   emptyReply: string;
-  /** The prompt does not fit the picked model. */
   tooLong: string;
 }
 

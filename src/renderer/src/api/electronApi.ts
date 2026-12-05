@@ -136,6 +136,8 @@ import type {
   ResponseEditResult,
   PromptRewindRequest,
   PromptRewindResult,
+  FailedTurnDropRequest,
+  FailedTurnDropResult,
   StartedConversation,
   ConversationImportResult,
   StashedAttachment,
@@ -164,6 +166,9 @@ import type {
   LineSettingsSnapshot,
   LineChatListResult,
   LineSelfTargetListResult,
+  LineAccountsResult,
+  LineLoginResult,
+  LineLoginStart,
   LineRuntimeSnapshot,
   SocketBotActionResult,
   SocketBotPlatform,
@@ -204,7 +209,6 @@ import type {
 
 import type { ShortcutOverride } from '../../../shared/shortcuts';
 
-/** A conversation's versions, named by its file and a version id. */
 export const conversationHistoryApi = {
   list: (filePath: string): Promise<ConversationHistoryList> => window.electronAPI.listConversationVersions(filePath),
   get: (filePath: string, vid: string): Promise<string | null> => window.electronAPI.getConversationVersion(filePath, vid),
@@ -213,24 +217,17 @@ export const conversationHistoryApi = {
   deleteVersion: (filePath: string, vid: string): Promise<boolean> =>
     window.electronAPI.deleteConversationVersion(filePath, vid),
   deleteAll: (filePath: string): Promise<boolean> => window.electronAPI.deleteConversationVersions(filePath),
-  /** The screen's text, before another app's change replaces it; main decides whether it is kept. */
   keepBeforeReload: (filePath: string, previous: string): Promise<boolean> =>
     window.electronAPI.keepConversationBeforeReload(filePath, previous),
 };
 
-/**
- * Notion documents. A push names the changes by the ids `status` listed; main recomputes what they
- * are, so nothing the renderer holds is ever sent to Notion as text.
- */
 export const notionApi = {
   connected: (): Promise<boolean> => window.electronAPI.notionConnected(),
   search: (query: string): Promise<NotionSearchResult> => window.electronAPI.notionSearch(query),
-  /** Favorites and recently viewed pages; a cursor asks for more of the recent ones. */
   browse: (cursor: string | null = null): Promise<NotionBrowseResult> => window.electronAPI.notionBrowse(cursor),
   importPage: (input: string): Promise<NotionImportResult> => window.electronAPI.notionImport(input),
   status: (filePath: string): Promise<NotionDocStatus | null> => window.electronAPI.notionStatus(filePath),
   pull: (filePath: string): Promise<NotionPullResult> => window.electronAPI.notionPull(filePath),
-  /** `title`: the H1 the preview showed, to send as the page title; null leaves the title alone. */
   push: (filePath: string, ids: string[], title: string | null): Promise<NotionPushResult> =>
     window.electronAPI.notionPush(filePath, ids, title),
   resolve: (filePath: string, key: string, choice: 'mine' | 'theirs'): Promise<boolean> =>
@@ -270,49 +267,35 @@ export const fileApi = {
   getList: (): Promise<OutputFile[]> => window.electronAPI.getFileList(),
   search: (query: string): Promise<OutputFile[]> => window.electronAPI.searchFileList(query),
   getContent: (filePath: string): Promise<string | null> => window.electronAPI.getFileContent(filePath),
-  /** Moves conversations to Recently Deleted. */
   deleteFile: (filePath: string): Promise<TrashResult> => window.electronAPI.deleteFile(filePath),
   deleteFiles: (filePaths: string[]): Promise<TrashResult> => window.electronAPI.deleteFiles(filePaths),
-  /** Only for the files `deleteFiles` could not move, after the user agreed. */
   deleteFilesPermanently: (filePaths: string[]): Promise<number> => window.electronAPI.deleteFilesPermanently(filePaths),
-  /** Settings › Clear all history: every conversation and Recently Deleted, for good. */
   deleteAll: (): Promise<number> => window.electronAPI.deleteAllFiles(),
   updateH1: (filePath: string, title: string): Promise<boolean> => window.electronAPI.updateFileH1(filePath, title),
-  /** Pins or unpins conversations; resolves to how many files main changed. */
   setPinned: (paths: string[], pinned: boolean): Promise<number> =>
     window.electronAPI.setConversationsPinned({ paths, pinned }),
   editTurnResponse: (request: ResponseEditRequest): Promise<ResponseEditResult> =>
     window.electronAPI.editTurnResponse(request),
   rewindConversation: (request: PromptRewindRequest): Promise<PromptRewindResult> =>
     window.electronAPI.rewindConversation(request),
+  dropFailedTurn: (request: FailedTurnDropRequest): Promise<FailedTurnDropResult> =>
+    window.electronAPI.dropFailedTurn(request),
   startConversation: (prompt: string): Promise<StartedConversation | null> =>
     window.electronAPI.startConversation(prompt),
   importConversations: (filePaths: string[]): Promise<ConversationImportResult> =>
     window.electronAPI.importConversations(filePaths),
-  /** Hands the rows to the OS as a native file drag; call from `dragstart` after preventDefault. */
   startDrag: (filePaths: string[]): void => window.electronAPI.startFileDrag(filePaths),
-  /**
-   * Moves conversations to the outputs folder (`''`) or a folder directly in it. Each path gets its
-   * own outcome; busy ones (a send, an Agent question waiting) are left where they are.
-   */
   moveConversations: (filePaths: string[], folder: string): Promise<ConversationMoveResult> =>
     window.electronAPI.moveConversations(filePaths, folder),
   showInFolder: (filePath: string): Promise<void> => window.electronAPI.showInFolder(filePath),
-  /** Saves the conversation as plain Markdown, without hidden markers, where the user picks. */
   exportMarkdown: (filePath: string): Promise<MarkdownExportResult> =>
     window.electronAPI.exportConversationMarkdown(filePath),
   openPath: (filePath: string): Promise<boolean> => window.electronAPI.openPath(filePath),
-  /** The OS "Open with" chooser (Windows) or the default text editor (macOS). */
   openWith: (filePath: string): Promise<boolean> => window.electronAPI.openFileWith(filePath),
-  /** A file a conversation shows, wherever it is: false when it is gone or may not be opened. */
   turnFileAction: (action: TurnFileAction, filePath: string): Promise<boolean> =>
     window.electronAPI.turnFileAction(action, filePath),
-  /** Puts the files themselves on the clipboard, ready to paste into a folder or a chat app. */
-  /** Resolves to how many of the files were put on the clipboard. */
   copyFiles: (filePaths: string[]): Promise<number> => window.electronAPI.copyFilesToClipboard(filePaths),
-  /** The conversation files as they are on disk, in one archive the user saves. */
   exportZip: (filePaths: string[]): Promise<ZipExportResult> => window.electronAPI.exportFilesZip(filePaths),
-  /** Renders each conversation as a PDF/PNG card into a folder the user picks. */
   batchCapture: (format: BatchCaptureFormat, items: BatchCaptureItem[]): Promise<BatchCaptureResult> =>
     window.electronAPI.batchCaptureStart(format, items),
   stopBatchCapture: (): Promise<boolean> => window.electronAPI.batchCaptureStop(),
@@ -320,8 +303,6 @@ export const fileApi = {
     window.electronAPI.onBatchCaptureProgress(cb),
 };
 
-/** Recently Deleted: addressed by trash id only, never by path. */
-/** The macOS menu bar's Conversation menu: what is open goes up, a clicked command comes back. */
 export const conversationMenuApi = {
   setTarget: (target: ConversationMenuTarget | null): Promise<boolean> => window.electronAPI.setConversationMenuTarget(target),
   onCommand: (cb: (event: ConversationMenuCommandEvent) => void) => window.electronAPI.onConversationMenuCommand(cb),
@@ -329,44 +310,33 @@ export const conversationMenuApi = {
 
 export const trashApi = {
   list: (): Promise<TrashedConversation[]> => window.electronAPI.listTrash(),
-  /** Resolves to the restored paths. */
   restore: (trashIds: string[]): Promise<string[]> => window.electronAPI.restoreFromTrash(trashIds),
-  /** Deletes for good; resolves to how many. */
   purge: (trashIds: string[] | 'all'): Promise<number> => window.electronAPI.purgeTrash(trashIds),
   onChanged: (cb: (count: number) => void): (() => void) => window.electronAPI.onTrashChanged(cb),
 };
 
-/** Conversation folders: real folders directly inside outputs, addressed by name. */
 export const folderApi = {
   list: (): Promise<ConversationFolder[]> => window.electronAPI.listFolders(),
   create: (name: string): Promise<FolderActionResult> => window.electronAPI.createFolder(name),
-  /** Makes a deleted folder again (the undo of deleting an empty one); system folders too. */
   recreate: (name: string): Promise<FolderActionResult> => window.electronAPI.createFolder(name, { restoring: true }),
   rename: (from: string, to: string): Promise<FolderActionResult> => window.electronAPI.renameFolder(from, to),
-  /** Its conversations go to Recently Deleted (`trashIds` undoes it); the folder goes when nothing else is in it. */
   remove: (name: string): Promise<FolderDeleteResult> => window.electronAPI.deleteFolder(name),
   onChanged: (cb: (folders: ConversationFolder[]) => void): (() => void) => window.electronAPI.onFolderListChanged(cb),
 };
 
-/** The flow sidebar's folders, addressed by name; kept apart from the flows themselves. */
 export const flowFolderApi = {
   list: (): Promise<FlowFolder[]> => window.electronAPI.listFlowFolders(),
   create: (name: string): Promise<FlowFolderResult> => window.electronAPI.createFlowFolder(name),
-  /** Makes a deleted folder again with the flows that were in it (those still at the top level). */
   restore: (name: string, flowIds: string[]): Promise<FlowFolderResult> => window.electronAPI.createFlowFolder(name, flowIds),
   rename: (from: string, to: string): Promise<FlowFolderResult> => window.electronAPI.renameFlowFolder(from, to),
-  /** Its flows go back to the top level (`flowIds` undoes it). */
   remove: (name: string): Promise<FlowFolderDeleteResult> => window.electronAPI.deleteFlowFolder(name),
-  /** `folder`: '' = the top level; `before`: the flow they were dropped on. */
   move: (flowIds: string[], folder: string, before?: string): Promise<FlowFolderMoveResult> =>
     window.electronAPI.moveFlowsToFolder(flowIds, folder, before),
   onChanged: (cb: (folders: FlowFolder[]) => void): (() => void) => window.electronAPI.onFlowFoldersChanged(cb),
-  /** 「全部執行」: main runs the folder's flows one after another. */
   run: (folder: string): Promise<FlowFolderRunStartResult> => window.electronAPI.runFlowFolder(folder),
   stopRun: (folder: string): Promise<boolean> => window.electronAPI.stopFlowFolderRun(folder),
   listRuns: (): Promise<FlowFolderRunState[]> => window.electronAPI.listFlowFolderRuns(),
   onRunsChanged: (cb: (states: FlowFolderRunState[]) => void): (() => void) => window.electronAPI.onFlowFolderRunsChanged(cb),
-  /** Sorting unfiled flows: the model proposes folders, the user ticks what is filed. */
   getSortModel: (): Promise<string> => window.electronAPI.getFlowSortModel(),
   proposeSort: (request: FlowSortProposeRequest): Promise<FlowSortProposeResult> => window.electronAPI.proposeFlowSort(request),
   cancelSort: (): Promise<boolean> => window.electronAPI.cancelFlowSort(),
@@ -490,7 +460,6 @@ export const telegramApi = {
 };
 
 export const botApi = {
-  /** Connects a bot again now with the same settings; how it went comes with its runtime broadcast. */
   reconnect: (platform: BotPlatform): Promise<void> => window.electronAPI.reconnectBot(platform),
   getProviderCommands: (): Promise<Record<Provider, BotProviderCommand>> =>
     window.electronAPI.getBotProviderCommands(),
@@ -504,30 +473,24 @@ export const botApi = {
     window.electronAPI.getBotByokCommands(),
   setByokCommandEnabled: (id: string, enabled: boolean): Promise<boolean> =>
     window.electronAPI.updateBotByokCommand(id, enabled),
-  /** Replaces one paired Telegram / LINE account's grants. */
   setPermissions: (request: BotSetPermissionsRequest): Promise<BotSetPermissionsResult> =>
     window.electronAPI.setBotPermissions(request),
-  /** Replaces what a platform's accounts are given when they pair with a code. */
   setDefaultGrants: (request: BotSetDefaultGrantsRequest): Promise<BotSetDefaultGrantsResult> =>
     window.electronAPI.setBotDefaultGrants(request),
-  /** Replaces what one group grants everyone in it; `grants: null` puts it back on the default. */
   setGroupPermissions: (request: BotSetGroupPermissionsRequest): Promise<BotSetGroupPermissionsResult> =>
     window.electronAPI.setBotGroupPermissions(request),
-  /** Blocks or unblocks one unpaired person. */
   setBlocked: (request: BotSetBlockedRequest): Promise<BotSetBlockedResult> =>
     window.electronAPI.setBotBlocked(request),
-  /** Pairs, without a code, someone who asked in a private chat to use the bot. */
   approvePairingRequest: (request: BotApprovePairingRequest): Promise<BotApprovePairingResult> =>
     window.electronAPI.approveBotPairingRequest(request),
-  /** The groups the bot is in and the unpaired people who used it, for one platform. */
   getAudience: (platform: BotPlatform): Promise<BotAudienceSnapshot> =>
     window.electronAPI.getBotAudience(platform),
 };
 
 export const lineApi = {
   getSettings: (): Promise<LineSettingsSnapshot> => window.electronAPI.getLineSettings(),
-  listChats: (): Promise<LineChatListResult> => window.electronAPI.listLineChats(),
-  listSelfTargets: (): Promise<LineSelfTargetListResult> => window.electronAPI.listLineSelfTargets(),
+  listChats: (account?: string): Promise<LineChatListResult> => window.electronAPI.listLineChats(account),
+  listSelfTargets: (account?: string): Promise<LineSelfTargetListResult> => window.electronAPI.listLineSelfTargets(account),
   updateEnabled: (enabled: boolean): Promise<{ ok: boolean; message?: string }> =>
     window.electronAPI.updateLineEnabled(enabled),
   updateCredentials: (creds: LineCredentialsUpdate): Promise<{ ok: boolean; message?: string }> =>
@@ -548,7 +511,20 @@ export const lineApi = {
     window.electronAPI.onLineRuntime(cb),
 };
 
-/** Discord and Slack: every call names its platform. */
+export const lineAccountsApi = {
+  list: (): Promise<LineAccountsResult> => window.electronAPI.listLineAccounts(),
+  label: (id: string, label: string): Promise<LineAccountsResult> => window.electronAPI.labelLineAccount(id, label),
+  logout: (id: string, history: 'keep' | 'delete'): Promise<LineAccountsResult> => window.electronAPI.logoutLineAccount(id, history),
+  setScope: (scope: string): Promise<LineAccountsResult> => window.electronAPI.setLineAccountScope(scope),
+  sync: (id?: string): Promise<LineAccountsResult> => window.electronAPI.syncLineAccounts(id),
+  setBot: (id: string, on: boolean): Promise<LineAccountsResult> => window.electronAPI.setLineAccountBot(id, on),
+  setRelogin: (id: string, on: boolean): Promise<LineAccountsResult> => window.electronAPI.setLineAccountRelogin(id, on),
+  setPcInUse: (on: boolean): Promise<LineAccountsResult> => window.electronAPI.setLinePcInUse(on),
+  loginStart: (start: LineLoginStart): Promise<LineLoginResult> => window.electronAPI.startLineLogin(start),
+  loginPoll: (session: string): Promise<LineLoginResult> => window.electronAPI.pollLineLogin(session),
+  loginCancel: (session: string): Promise<{ ok: boolean }> => window.electronAPI.cancelLineLogin(session),
+};
+
 export const socketBotApi = {
   getSettings: (platform: SocketBotPlatform): Promise<SocketBotSettingsSnapshot | null> =>
     window.electronAPI.getSocketBotSettings(platform),
@@ -618,7 +594,6 @@ export const mcpApi = {
   setBuiltin: (id: string, enabled: boolean): Promise<McpServerActionResult> =>
     window.electronAPI.setBuiltinConnectorEnabled(id, enabled),
   onServerStatus: (cb: (servers: McpServerView[]) => void): (() => void) => window.electronAPI.onMcpServerStatus(cb),
-  /** One connector's tools for the flow editor's connector step. */
   flowTools: (req: McpFlowToolsRequest): Promise<McpFlowToolsResult> => window.electronAPI.getMcpFlowTools(req),
 };
 
@@ -637,7 +612,6 @@ export const siteAccountApi = {
   onStatusChanged: (cb: (status: SiteAccountStatus) => void) => window.electronAPI.onSiteAccountStatusChanged(cb),
 };
 
-/** The browser Netflix is read in (the user's own, on a profile folder of Yobi's) and the profile it reads with. */
 export const netflixBrowserApi = {
   list: (): Promise<NetflixBrowserList> => window.electronAPI.listNetflixBrowsers(),
   set: (value: string): Promise<boolean> => window.electronAPI.setNetflixBrowser(value),
@@ -699,13 +673,11 @@ export const writingToolsApi = {
   onProgress: (cb: (progress: WritingToolsProgress) => void) => window.electronAPI.onWritingToolsProgress(cb),
 };
 
-/** The ✨ on a rename box: one name from the picked model; the model list ticks `writingToolsApi.getModel`. */
 export const aiNameApi = {
   suggest: (request: AiNameRequest): Promise<AiNameResult> => window.electronAPI.suggestAiName(request),
   cancel: (id: string): Promise<boolean> => window.electronAPI.cancelAiName(id),
 };
 
-/** The flow editor's AI assistant: proposals for the open draft; nothing is saved by these. */
 export const flowAssistApi = {
   edit: (request: FlowAssistEditRequest): Promise<FlowAssistEditResult> => window.electronAPI.assistFlowEdit(request),
   explain: (request: FlowAssistExplainRequest): Promise<FlowAssistExplainResult> => window.electronAPI.assistFlowExplain(request),
@@ -773,7 +745,6 @@ export const promptApi = {
   stop: (sendId: string): Promise<boolean> => window.electronAPI.stopChatSend(sendId),
 };
 
-/** A chat line starting with `!`: run on this computer, then read by the model. */
 export const shellApi = {
   info: (conversationPath?: string): Promise<ShellInfo> => window.electronAPI.getShellInfo(conversationPath),
   run: (request: ShellRunRequest): Promise<ShellRunReply> => window.electronAPI.runShellCommand(request),
@@ -781,11 +752,8 @@ export const shellApi = {
   onOutput: (cb: (event: ShellOutputEvent) => void) => window.electronAPI.onShellOutput(cb),
 };
 
-/** Ctrl+G in the composer: the draft in the user's own editor, saves coming back as they land. */
 export const composerEditorApi = {
-  /** Resolves to the session id, or null when no editor could be started. */
   open: (text: string): Promise<string | null> => window.electronAPI.openComposerEditor(text),
-  /** Ends the session; resolves to text saved since the last event, or null. */
   finish: (id: string): Promise<string | null> => window.electronAPI.finishComposerEditor(id),
   onEvent: (cb: (event: ComposerEditorEventPayload) => void) => window.electronAPI.onComposerEditorEvent(cb),
   getSettings: (): Promise<ExternalEditorSettings> => window.electronAPI.getExternalEditorSettings(),
@@ -836,9 +804,7 @@ export const attachmentApi = {
   stashBytes: (request: AttachmentStashRequest): Promise<StashedAttachment> =>
     window.electronAPI.stashAttachmentBytes(request),
   fromClipboard: (): Promise<StashedAttachment | null> => window.electronAPI.attachmentFromClipboard(),
-  /** The copied files' paths; with none copied, main pastes the clipboard the ordinary way. */
   pastePaths: (): Promise<string[]> => window.electronAPI.clipboardPastePaths(),
-  /** The screen region the region hotkey boxed, once; null when there is none waiting. */
   takeRegionCapture: (): Promise<StashedAttachment | null> => window.electronAPI.takeRegionCapture(),
   onRegionCaptureReady: (cb: () => void): (() => void) => window.electronAPI.onRegionCaptureReady(cb),
 };
@@ -902,12 +868,7 @@ export const ipcEvents = {
 
 export const flowApi = {
   getAll: (): Promise<FlowDefinition[]> => window.electronAPI.getFlows(),
-  /** The scheduler's own next fire times for a trigger. */
   previewSchedule: (trigger: TriggerConfig): Promise<SchedulePreview> => window.electronAPI.previewSchedule(trigger),
-  /**
-   * `import` tags the flow's first version as imported (the import dialog and the template wizard).
-   * `reviewed` is the editor's own Save: only it lifts a chat-made flow's public-web-only mark.
-   */
   save: (flow: FlowDefinition, source?: FlowSaveSource, reviewed?: boolean): Promise<FlowDefinition | null> =>
     reviewed ? window.electronAPI.saveFlow(flow, source, true) : window.electronAPI.saveFlow(flow, source),
   listVersions: (flowId: string): Promise<FlowVersionList> => window.electronAPI.listFlowVersions(flowId),
@@ -933,7 +894,6 @@ export const flowApi = {
   onBuildProgress: (cb: (payload: FlowBuildPayload) => void): (() => void) =>
     window.electronAPI.onFlowBuildProgress(cb),
   getAiUrl: (): Promise<string> => window.electronAPI.getFlowAiUrl(),
-  /** Which of these step types still lack a one-time setup (the same check "Create with AI" runs). */
   setupBlockers: (skills: SkillType[]): Promise<FlowBuildBlocker[]> => window.electronAPI.getFlowSetupBlockers(skills),
   exportFlow: (flow: FlowDefinition): Promise<boolean> => window.electronAPI.exportFlow(flow),
   exportFlowResult: (content: string, defaultFileName: string): Promise<boolean> =>
@@ -948,7 +908,7 @@ export const agentApi = {
     window.electronAPI.setConversationConnectors(filePath, serverIds, web, agent, knowledgeOnly, knowledgeFiles),
   resume: (runId: string, answer?: string, providerUrl?: string): Promise<AgentCommandResult> =>
     window.electronAPI.resumeAgentRun(runId, answer, providerUrl),
-  cancel: (runId: string): Promise<boolean> => window.electronAPI.cancelAgentRun(runId),
+  cancel: (runId: string, takeBack?: boolean): Promise<boolean> => window.electronAPI.cancelAgentRun(runId, takeBack),
   listResumable: (): Promise<AgentRunSummary[]> => window.electronAPI.listResumableAgentRuns(),
   getRun: (runId: string): Promise<AgentRunState | null> => window.electronAPI.getAgentRun(runId),
   discard: (runId: string): Promise<boolean> => window.electronAPI.discardAgentRun(runId),
@@ -984,7 +944,6 @@ export const xPostsApi = {
   clearCheckpoint: (stepId: string): Promise<boolean> => window.electronAPI.xPostsClearCheckpoint(stepId),
 };
 
-/** Where a line_read step's "only new messages" left off, per chat. */
 export const lineReadApi = {
   hasCheckpoint: (stepId: string): Promise<boolean> => window.electronAPI.lineReadHasCheckpoint(stepId),
   clearCheckpoint: (stepId: string): Promise<boolean> => window.electronAPI.lineReadClearCheckpoint(stepId),

@@ -1,34 +1,19 @@
-/* Sidebar flow row. Hover/selected states are CSS-driven (no JS hover state).
-   No drag handle and no reserved gutter: the whole row is full-width, and a
-   long press anywhere on it picks it up for reordering. */
-/* Same vocabulary as the chat rail (`Sidebar.module.css .fileItem`) and the command palette
-   (`SearchPalette.module.css .row`): flat, transparent, selected marked by the accent-dim fill
-   alone (the Settings nav's active item, `views/settings/components.tsx` NavItem).
-   The vertical margin is larger than the chat rail's 2px: these rows are taller and have no border. */
-/* The margin sits on a frame around the row so the swipe layer (components/SwipeRow) between
-   them covers exactly the rounded row. */
 .frame {
   margin: 4px 6px;
 }
 
-/* A flow inside an open folder: its name starts under the folder's name (the frame's 6px, the
-   folder row's 9px padding, FolderRow's 18px icon and 8px gap, less this row's 12px padding). */
 .frame[data-indented] {
   margin-left: 29px;
 }
 
-/* A section heading or folder row (the chat sidebar's own parts), in the flow rows' column: its
-   icon on the same column as the chat sidebar's, the folded rail's centre line. */
 .groupRow {
   margin: 2px 6px;
 }
 
-/* Space above the second section heading, so the sections read as blocks. */
 .groupRow[data-section-gap] {
   margin-top: 10px;
 }
 
-/* A flow dragged over the 「流程」 heading would be moved out of its folder. */
 .groupRow[data-drop-target] {
   border-radius: 8px;
   background: var(--mantine-color-accent-dim);
@@ -52,17 +37,10 @@
   background: var(--mantine-color-accent-dim);
 }
 
-/* The dragged copy in dnd-kit's DragOverlay floats over the other rows, so a transparent fill
-   would let the rows underneath show through it. */
 .sortableWrap[data-dragging='true'] .row {
   background: var(--mantine-color-default);
 }
 
-/* dnd-kit's sortable wrapper carries tabIndex (via {...attributes}), so it is
-   the keyboard tab stop — a plain square div around the rounded row. Keep its
-   outline transparent (visible ring would be square; transparent keeps a
-   detectable indicator for forced-colors/AT, see globals.css) and draw the
-   focus ring on the rounded row instead, matching Sidebar .fileItem. */
 .sortableWrap {
   outline: 2px solid transparent;
 }
@@ -72,10 +50,6 @@
   outline-offset: -2px;
 }
 
-/* The row's "⋯" keeps its slot left of the switch whether it shows or not, so hovering moves
-   nothing and the switch stays at the right edge. Like the chat sidebar's: only while the mouse is
-   over the row or its menu is open (not for the open flow or a focused row), plus when Tab lands on
-   the button itself. */
 .rowMore {
   opacity: 0;
   pointer-events: none;

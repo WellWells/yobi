@@ -1,7 +1,3 @@
-/**
- * In-process MCP server for the user's own mailbox (IMAP to read, the shared SMTP account to send),
- * backed by `mailService.ts`, which it takes as a parameter.
- */
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import * as path from 'node:path';
 import { RelayedToolResult, createToolServer, type ToolServer } from '../mcp/inProcessServer';
@@ -134,7 +130,6 @@ function requiredString(args: Record<string, unknown>, key: string): string {
   return value;
 }
 
-/** A list may arrive as an array or as one comma-separated string. */
 export function stringList(args: Record<string, unknown>, key: string): string[] | undefined {
   const value = args[key];
   if (value === undefined || value === null || value === '') return undefined;
@@ -143,11 +138,6 @@ export function stringList(args: Record<string, unknown>, key: string): string[]
   return items.map((item) => String(item).trim()).filter(Boolean);
 }
 
-/**
- * The tools also take `attachments` as one comma-separated string, while the read sandbox only
- * checks a list: turn it into a list of paths before the sandbox runs, and refuse any other shape,
- * so no form of the argument reaches the composer unchecked.
- */
 export function normalizeAttachmentArgs(args: Record<string, unknown>): { args: Record<string, unknown> } | { denied: string } {
   const raw = args.attachments;
   if (raw === undefined || raw === null || raw === '') return { args };
@@ -158,7 +148,6 @@ export function normalizeAttachmentArgs(args: Record<string, unknown>): { args: 
   return { args: { ...args, attachments: list } };
 }
 
-/** true/false, also when a model writes them as strings. */
 export function optionalBoolean(args: Record<string, unknown>, key: string): boolean | undefined {
   const value = args[key];
   if (value === undefined || value === null || value === '') return undefined;
@@ -214,11 +203,6 @@ async function dispatch(service: MailService, name: string, args: Record<string,
   }
 }
 
-/**
- * A saved attachment as the model reads it: named by the path the file tools resolve, never the
- * absolute one (it carries the account name to a web model), and the file itself rides `_meta` so
- * it goes out with the answer and the next turn lists it.
- */
 export async function savedAttachment(saved: { saved_to: string; name: string; size: number }): Promise<RelayedToolResult> {
   const shown = (await agentReadPathFor(saved.saved_to)) ?? path.basename(saved.saved_to);
   const body = { ...saved, saved_to: shown };

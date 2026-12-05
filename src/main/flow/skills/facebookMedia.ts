@@ -3,19 +3,11 @@ import { num, obj, scriptJson, str, type Json } from './jsonPick';
 import { cdnUrl } from './metaMedia';
 import type { XMedia, XVideoVariant } from './xPosts';
 
-/**
- * A Facebook page's JSON (`<script type="application/json">` blocks, parsed, never run), indexed,
- * and the photos and videos in it. A video is found by its id, never by query name or order.
- */
-
 const MAX_DEPTH = 160;
 
 export interface FacebookPage {
-  /** Every object that names itself with a string id, by that id. */
   byId: Map<string, Json[]>;
-  /** Objects that carry a post's own fields: text, people, time, comments. */
   posts: Json[];
-  /** Each prefetched query's `data`, by query name. */
   queries: Array<{ name: string; data: Json }>;
 }
 
@@ -47,7 +39,6 @@ export function readFacebookPage(html: string): FacebookPage {
   return page;
 }
 
-/** The encode tag Facebook stamps into a CDN video URL (`efg`, base64 JSON); "" when there is none. */
 function encodeTag(url: string): string {
   try {
     const efg = new URL(url).searchParams.get('efg');
@@ -57,22 +48,18 @@ function encodeTag(url: string): string {
   }
 }
 
-/** H.264 only, so the file plays inline in Telegram on iOS; anything tagged another codec is left out. */
 function isH264(url: string): boolean {
   return !/av1|av01|vp9|vp09|hevc|h265/i.test(encodeTag(url));
 }
 
-/** A whole mp4 on Meta's CDN; a DASH manifest (`.mpd`) is not one. */
 function fileUrl(raw: unknown): string {
   const url = cdnUrl(raw);
   return url && !new URL(url).pathname.toLowerCase().endsWith('.mpd') ? url : '';
 }
 
-/** Each playback field and whether it names the HD version, which ranks a version the tag does not size. */
 const PLAYBACK_KEYS = [
   ['browser_native_hd_url', true], ['playable_url_quality_hd', true], ['browser_native_sd_url', false], ['playable_url', false],
 ] as const;
-/** Fields that hold another post or person, never this video's playback. */
 const NOT_PLAYBACK = new Set(['creation_story', 'owner', 'feedback', 'attachments', 'video_owner', 'actors']);
 
 interface Playback {
@@ -80,7 +67,6 @@ interface Playback {
   hd: boolean;
 }
 
-/** The progressive mp4s a video object carries, in the playback fields and the delivery result alike. */
 function collectPlayback(node: unknown, out: Playback[], depth: number): void {
   if (!node || typeof node !== 'object' || depth > 6) return;
   if (Array.isArray(node)) {
@@ -111,22 +97,16 @@ function thumbnailOf(objects: readonly Json[]): string {
   return '';
 }
 
-/** The width an encode tag names (`…C3.720.…`), which sizes the version against the video's shape. */
 function taggedWidth(url: string): number {
   return Number(/\.C3\.(\d{2,5})\./.exec(encodeTag(url))?.[1] ?? 0);
 }
 
-/**
- * The size a version plays at: the tag's width in the video's shape; an untagged HD version the
- * video's own size; otherwise unknown (0×0), which the HEAD request still sizes in bytes.
- */
 function versionSize(playback: Playback, width: number, height: number): { width: number; height: number } {
   const tagged = taggedWidth(playback.url);
   if (tagged > 0 && width > 0) return { width: tagged, height: Math.round((tagged * height) / width) };
   return playback.hd ? { width, height } : { width: 0, height: 0 };
 }
 
-/** One video by its id: its H.264 mp4s, best first, its size, length and poster; null when none plays. */
 export function videoMedia(page: FacebookPage, videoId: string): XMedia | null {
   const objects = page.byId.get(videoId) ?? [];
   const found: Playback[] = [];
@@ -138,11 +118,9 @@ export function videoMedia(page: FacebookPage, videoId: string): XMedia | null {
   for (const playback of found) {
     if (seen.has(playback.url) || !isH264(playback.url)) continue;
     seen.add(playback.url);
-    // The page gives no bitrate; the HEAD request sizes each version.
     ranked.push({ url: playback.url, bitrate: 0, ...versionSize(playback, width, height), hd: playback.hd });
   }
   if (ranked.length === 0) return null;
-  // Widest first; where widths are unknown, HD before SD. `pickVariant` keeps this order among equals.
   ranked.sort((a, b) => b.width - a.width || Number(b.hd) - Number(a.hd));
   const variants = ranked.map((v): XVideoVariant => ({ url: v.url, bitrate: v.bitrate, width: v.width, height: v.height }));
   const durationMs = firstNum(objects, 'playable_duration_in_ms') || Math.round(firstNum(objects, 'length_in_second') * 1_000);
@@ -151,7 +129,6 @@ export function videoMedia(page: FacebookPage, videoId: string): XMedia | null {
 
 const PHOTO_IMAGE_KEYS = ['image', 'photo_image', 'full_image', 'large_share_image', 'viewer_image'] as const;
 
-/** Every copy of one photo the page names, widest first. */
 function photoCopies(objects: readonly Json[]): PhotoCopy[] {
   const seen = new Set<string>();
   const copies: PhotoCopy[] = [];
@@ -167,7 +144,6 @@ function photoCopies(objects: readonly Json[]): PhotoCopy[] {
   return copies.sort((a, b) => b.width - a.width);
 }
 
-/** One photo by its id, with every copy the page and `extra` (its own photo page) name. */
 export function photoMedia(page: FacebookPage, photoId: string, extra: readonly Json[] = []): XMedia | null {
   const objects = [...extra, ...(page.byId.get(photoId) ?? [])];
   const copies = photoCopies(objects);
@@ -178,7 +154,6 @@ export function photoMedia(page: FacebookPage, photoId: string, extra: readonly 
   return { kind: 'photo', image: copies[0].url, width, height, durationMs: 0, variants: [], copies };
 }
 
-/** What a photo's own page says about it: the objects that name it, full-size `image` included. */
 export function readPhotoPage(html: string, photoId: string): Json[] {
   return readFacebookPage(html).byId.get(photoId) ?? [];
 }

@@ -11,7 +11,6 @@ import type { FlowDefinition } from '../../../../shared/types';
 interface FlowRenameModalProps {
   open: boolean;
   initialName: string;
-  /** The flow being renamed: what the ✨ names it from. */
   flow: FlowDefinition | null;
   t: (k: string) => string;
   onClose: () => void;

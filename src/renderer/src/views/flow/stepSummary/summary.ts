@@ -14,7 +14,6 @@ import { SYSTEM_SUMMARIES } from './system';
 import { WEB_SUMMARIES } from './web';
 import type { StepSummary, StepSummaryContext, Summarizer } from './types';
 
-/** Every skill type has its own summary; a new type without one does not compile. */
 const SUMMARIES: Record<SkillType, Summarizer> = {
   ...AI_SUMMARIES,
   ...CONTROL_SUMMARIES,
@@ -36,12 +35,6 @@ function outputIssue(step: SkillInstance, ctx: StepSummaryContext): string | und
   return undefined;
 }
 
-/**
- * What a step does, in one line and an optional second: enumerations translated, units
- * converted, `{{rss_2}}` written as "#2 讀取訂閱", and never a secret — no code, no HTTP headers
- * or body, no chat ID. A clashing output name comes first (the card cannot fold with it), then
- * the type's own error, then a reference that resolves to nothing here.
- */
 export function stepSummary(step: SkillInstance, ctx: StepSummaryContext): StepSummary {
   const summary = SUMMARIES[step.type]?.(step, ctx) ?? { primary: stepDisplayName(step, ctx.t), state: 'ok' };
   const output = outputIssue(step, ctx);

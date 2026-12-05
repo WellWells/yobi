@@ -19,7 +19,6 @@ interface ModelSettingProps {
   hint: string;
   disabled: boolean;
   inheritLabel?: string;
-  /** Only the models this keeps are offered (the one already picked always stays). */
   accepts?: (url: string) => boolean;
   onChange: (value: string) => void;
 }
@@ -64,7 +63,6 @@ interface Props {
 export function AnalysisModelSettings({ analysis, t, visible, sectionGap }: Props) {
   const byokModels = useAppStore((s) => s.byokModels);
   const byokGroupModels = useAppStore((s) => s.byokGroupModels);
-  // The sticker emoji are named from pictures of the pack: a web page that takes files, or a key that reads pictures.
   const takesPictures = (url: string): boolean => (isByokTargetUrl(url)
     ? [...byokModels, ...byokGroupModels].some((model) => model.url === url && model.imageInput === true)
     : PROVIDER_ATTACHMENT_POLICIES[providerFromUrl(url)].maxFiles > 0);

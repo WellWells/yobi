@@ -20,7 +20,6 @@ const MARK = {
   },
   added: {
     background: 'color-mix(in srgb, var(--mantine-color-success) 28%, transparent)',
-    // <ins> is underlined by default; the wash already marks it.
     textDecoration: 'none',
     borderRadius: 3,
   },
@@ -34,13 +33,8 @@ const LINE_STYLE: React.CSSProperties = {
   minHeight: '1.6em',
 };
 
-/** The element that says "removed" or "added" to assistive tech, not only by colour. */
 const MARK_ELEMENT = { removed: 'del', added: 'ins' } as const;
 
-/**
- * One side of a changed line, with what only that side has marked. The −/+ glyph is for the eye;
- * a screen reader hears `label` before the line instead.
- */
 const Side: React.FC<{ side: 'removed' | 'added'; text: string; parts: DiffPart[] | null; label: string }> = ({ side, text, parts, label }) => (
   <Group gap={8} wrap="nowrap" align="flex-start" px={8} bg={WASH[side]}>
     <Text component="div" fz="var(--font-size-sm)" c="var(--text-muted)" w={10} style={{ flexShrink: 0, lineHeight: 1.6 }} aria-hidden>
@@ -74,7 +68,6 @@ function Row({ row, foldText, t }: { row: DiffRow; foldText: (count: number) => 
       </Text>
     );
   }
-  // Both sides of a replaced line are compared word by word; a lone line is shown whole.
   const parts = row.before !== null && row.after !== null ? diffText(row.before, row.after) : null;
   return (
     <>
@@ -90,11 +83,6 @@ export interface TextDiffViewProps {
   t: (key: string) => string;
 }
 
-/**
- * Two versions of a text, line by line: lines only `before` has struck through in red, lines only
- * `after` has in green, the words that changed inside a replaced line marked again. Long runs of
- * unchanged lines fold into a count; a diff too large to compute says so instead.
- */
 export const TextDiffView: React.FC<TextDiffViewProps> = ({ before, after, t }) => {
   const rows = useMemo(() => {
     const ops = diffLines(before, after);

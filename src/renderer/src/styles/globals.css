@@ -5,7 +5,6 @@
 }
 
 :root {
-  /* Default: dark theme — overridden by cssVariablesResolver at runtime */
   --bg-primary: #0d1117;
   --bg-secondary: #161b22;
   --bg-tertiary: #21262d;
@@ -34,14 +33,11 @@
   --code-bg: #161b22;
   --selection-bg: rgba(88, 166, 255, 0.25);
 
-  /* What the views and the sidebars paint. A theme with a drawn backdrop (theme/backdrop.ts) makes
-     the page see-through and the sidebar part see-through, and sets the two gradient layers. */
   --page-bg: var(--bg-primary);
   --panel-bg: var(--bg-secondary);
   --backdrop-back: none;
   --backdrop-front: none;
 
-  /* Mantine-namespaced aliases — keep in sync with cssVariablesResolver.ts */
   --mantine-color-bg-tertiary: var(--bg-tertiary);
   --mantine-color-accent: var(--accent);
   --mantine-color-accent-text: var(--accent-text);
@@ -56,27 +52,21 @@
   --radius-lg: 12px;
   --shadow-md: 0 6px 16px rgba(0, 0, 0, 0.2);
 
-  /* Single font source — mantineTheme.ts points fontFamily at these vars. */
   --font-sans: 'Segoe UI', system-ui, -apple-system, sans-serif;
   --font-mono: 'Cascadia Code', 'SFMono-Regular', 'Menlo', 'Consolas', 'Liberation Mono', monospace;
 
-  /* Shared type scale, relative to the user's accessibility text size. */
   --font-size-xs:   0.75rem;
   --font-size-sm:   0.8125rem;
   --font-size-base: 0.875rem;
   --font-size-md:   0.9375rem;
   --font-size-xl:   1rem;
   --font-size-3xl:  1.125rem;
-  /* Empty-chat greetings only: they sit alone above the composer, like the providers' own home pages. */
   --font-size-display: 1.625rem;
 
-  /* The reading column only (answers, prompts, the conversation title); see store/readingStore.ts.
-     Reading preferences do not change UI typography. */
   --font-reading: var(--font-sans);
   --reading-size: 1rem;
 }
 
-/* System faces only (zero bytes, CSP allows nothing else unbundled). */
 :root[data-reading-font='serif'] {
   --font-reading: Georgia, Cambria, 'Noto Serif TC', 'Songti TC', PMingLiU, serif;
 }
@@ -85,7 +75,6 @@
   --font-reading: Georgia, Cambria, 'Noto Serif SC', 'Songti SC', SimSun, serif;
 }
 
-/* The code faces, then a CJK sans: without it Windows falls back to the bitmap-era MingLiU. */
 :root[data-reading-font='mono'] {
   --font-reading: 'Cascadia Code', 'SFMono-Regular', 'Menlo', 'Consolas', 'Liberation Mono',
     'Microsoft JhengHei UI', 'PingFang TC', 'Noto Sans CJK TC', monospace;
@@ -96,7 +85,6 @@
     'Microsoft YaHei UI', 'PingFang SC', 'Noto Sans CJK SC', monospace;
 }
 
-/* A sidebar out as a drawer lies over the view, not over the backdrop: solid. */
 [data-sidebar-drawer] {
   --panel-bg: var(--bg-secondary);
 }
@@ -110,23 +98,14 @@ body {
   font-family: var(--font-sans);
   background: var(--bg-primary);
   color: var(--text-primary);
-  /* No base font-size/line-height: the Mantine theme owns them (md / 1.55), and this sheet
-     loads after Mantine's, so a value here would resize every inherited text. */
   -webkit-font-smoothing: antialiased;
-  /* App chrome is unselectable by default, like a native desktop app.
-     Content the user is expected to copy opts back in via the rules below. */
   user-select: none;
 }
 
-/* Icons grow with the OS text size, as the rem-sized text and controls around them do: an icon's
-   size is written in px (lucide's `size`, the brand marks'), so it is multiplied by the root's
-   scale here, once, instead of at each of the many call sites. An icon sized in em/rem already
-   follows the text; the caption buttons stay the OS's size, as the OS's own do. */
 :is(svg.lucide, svg[data-icon]):not([width$='em']):not([data-os-chrome] svg) {
   zoom: calc(1rem / 16px);
 }
 
-/* Selectable content: editable fields, rendered markdown, and explicit opt-ins. */
 input,
 textarea,
 [contenteditable="true"],
@@ -135,14 +114,12 @@ textarea,
   user-select: text;
 }
 
-/* Comboboxes render a readonly <input> but behave as chrome, not as a text field. */
 input[aria-haspopup="listbox"],
 .mantine-Select-input,
 .mantine-Combobox-input {
   user-select: none;
 }
 
-/* Interactive chrome stays unselectable even when nested inside selectable content. */
 button,
 [role="button"],
 [role="tab"],
@@ -153,7 +130,6 @@ label {
   user-select: none;
 }
 
-/* Prevent all images, SVGs and media from being dragged (Electron: mimic native app) */
 img, svg, video, canvas {
   -webkit-user-drag: none;
   user-drag: none;
@@ -167,20 +143,10 @@ textarea {
   transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease, color 0.15s ease;
 }
 
-/* Press feedback for every <button>, the same 1px sink Mantine gives `.mantine-active` (excluded
-   so it keeps its scale-aware value). Outside the transition above so the press lands on the same
-   frame. `data-no-press` opts out the window caption buttons, which do not move when pressed. */
 button:active:not(:disabled):not([data-disabled]):not([data-no-press]):not(.mantine-active) {
   transform: translateY(1px);
 }
 
-/* ── Focus ring ──────────────────────────────────────────────────────────── */
-/* One solid 2px ring in --focus-ring for everything the keyboard reaches (WCAG 2.4.7, 1.4.11): the
-   token is ≥3:1 on the page, panels, cards, hovered and selected rows (cssVariablesResolver.ts).
-   An outline, never a box-shadow: Windows forced-colors mode keeps outlines and drops shadows.
-   :where() keeps it at zero specificity; Mantine's own rings are recoloured below, and a row that
-   would clip an outer ring draws it inset (outline-offset: -2px) in its own stylesheet. Menu items
-   and listbox options keep their highlighted row instead, like native menus. */
 :where(button, a[href], summary, input, select, textarea, [tabindex]:not([tabindex='-1']), [role='button'], [role='tab'], [role='switch'], [role='link']):focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
@@ -195,8 +161,6 @@ button:active:not(:disabled):not([data-disabled]):not([data-no-press]):not(.mant
   outline-color: var(--focus-ring);
 }
 
-/* The open settings page (NavItem, also the narrow tab strip) is marked by a fill and the accent
-   text alone; forced-colors mode replaces both with system colours, so it gets an outline there. */
 @media (forced-colors: active) {
   [data-nav-item][aria-current='page'] {
     outline: 2px solid CanvasText;
@@ -208,11 +172,6 @@ button:active:not(:disabled):not([data-disabled]):not([data-no-press]):not(.mant
   --segmented-control-outline: 2px solid var(--focus-ring);
 }
 
-/* ── Control boundaries ──────────────────────────────────────────────────── */
-/* Text fields, selects, checkboxes and radios are drawn by their border, so it gets --border-control
-   (≥3:1 on page, panel and card, WCAG 1.4.11) instead of the decorative --border (≈1.2:1). Mantine
-   reads --input-bd from the wrapper; an error keeps Mantine's error border. A focused field turns
-   its border to --focus-ring and doubles it inside, so focus is a 2px ring like everywhere else. */
 :root .mantine-Input-wrapper[data-variant='default']:not([data-error]) {
   --input-bd: var(--border-control);
   --input-bd-focus: var(--focus-ring);
@@ -239,9 +198,6 @@ textarea:disabled {
   opacity: 0.6;
 }
 
-/* Mantine fills every disabled ActionIcon with --mantine-color-disabled whatever its variant.
-   A subtle/transparent icon has no fill when enabled, so it gets none when disabled either:
-   the dimmed glyph from the rule above is the whole signal. Loading keeps Mantine's look. */
 .mantine-ActionIcon-root:is([data-variant='subtle'], [data-variant='transparent']):is(:disabled, [data-disabled]):not([data-loading]) {
   background: transparent;
 }
@@ -249,8 +205,6 @@ textarea:disabled {
 ::placeholder {
   color: var(--text-muted);
   opacity: 0.85;
-  /* A placeholder is a hint, not content. The pseudo-element inherits user-select
-     from its input, so without this a drag starting outside the field highlights it. */
   user-select: none;
 }
 
@@ -259,32 +213,26 @@ textarea:disabled {
   color: inherit;
 }
 
-/* Find in conversation (utils/conversationFind.ts). Warm like every find highlight people know,
-   and unlike the selection colour, so a match and a selection never look the same. */
 ::highlight(yobi-find) {
   background-color: color-mix(in srgb, var(--mantine-color-warning) 30%, transparent);
   color: inherit;
 }
 
-/* The passage the writing tools are working on, once focus has left it (writingToolsActions.ts). */
 ::highlight(yobi-rewrite-source) {
   background-color: var(--selection-bg);
   color: inherit;
 }
 
-/* A writing assistant edit's place on the page, while the pointer is on its row or for a moment after a click. */
 ::highlight(yobi-assistant-target) {
   background-color: var(--selection-bg);
   color: inherit;
 }
 
-/* An unsynced change of a Notion document, while the pointer is on it (views/document/DocumentChangeMarks.tsx). */
 ::highlight(yobi-change-hover) {
   background-color: color-mix(in srgb, var(--accent) 12%, transparent);
   color: inherit;
 }
 
-/* A writing assistant edit's row in the panel (AssistantReply.tsx). */
 .yobi-assistant-edit {
   border: 1px solid var(--border);
   border-radius: var(--mantine-radius-md);
@@ -295,12 +243,13 @@ textarea:disabled {
   background: var(--bg-hover);
 }
 
-::highlight(yobi-find-current) {
+::highlight(yobi-find-current),
+textarea[data-find-hit]::selection,
+input[data-find-hit]::selection {
   background-color: color-mix(in srgb, var(--mantine-color-warning) 75%, transparent);
   color: var(--text-primary);
 }
 
-/* A change shown as it reads (utils/renderedDiff.ts): the same marks as the rewrite card's DiffLine. */
 ::highlight(yobi-diff-removed) {
   background-color: color-mix(in srgb, var(--mantine-color-error) 16%, transparent);
   text-decoration: line-through;
@@ -311,14 +260,8 @@ textarea:disabled {
   background-color: color-mix(in srgb, var(--mantine-color-success) 22%, transparent);
 }
 
-/* ── Scrollbar ───────────────────────────────────────────────────────────── */
-/* The platform draws every scrollbar. Windows: its thin variant, always shown, with a faint thumb
-   (arrows follow it) on a transparent track; `data-platform` comes from markHostPlatform().
-   :where() keeps it at zero specificity, so a class's `scrollbar-width: none` still wins. */
 :where(html[data-platform='win32']) * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--text-muted) 35%, transparent) transparent; }
 
-/* ── Shiki code block container ─────────────────────────────────────────── */
-/* Override Shiki's inline background so the wrapper's --code-bg controls it */
 .code-block-wrapper .shiki,
 .code-block-wrapper .shiki pre {
   background: transparent !important;
@@ -330,7 +273,6 @@ textarea:disabled {
   line-height: 1.6 !important;
 }
 
-/* Ensure Shiki's token spans don't carry unexpected backgrounds */
 .code-block-wrapper .shiki code {
   background: transparent !important;
   font-size: inherit !important;
@@ -341,8 +283,6 @@ textarea:disabled {
 }
 
 
-/* ── Mermaid diagram block ──────────────────────────────────────────────── */
-/* Same panel chrome as a code block: a mermaid fence is one or the other. */
 .mermaid-block {
   position: relative;
   margin: 0.75em 0;
@@ -351,7 +291,6 @@ textarea:disabled {
   box-shadow: 0 0 0 1px var(--border);
 }
 
-/* Top padding clears the toolbar; wide diagrams scroll instead of clipping */
 .mermaid-figure {
   overflow-x: auto;
   padding: 38px 14px 14px;
@@ -364,8 +303,6 @@ textarea:disabled {
   vertical-align: middle;
 }
 
-/* Source view: the inner code panel supplies the chrome and MermaidBlock
-   already owns copy, so drop the duplicate frame and button */
 .mermaid-block > .code-block-wrapper {
   margin: 0;
   box-shadow: none;
@@ -375,7 +312,6 @@ textarea:disabled {
   display: none;
 }
 
-/* ── Markdown content ────────────────────────────────────────────────────── */
 .md-content {
   line-height: 1.75;
   color: var(--text-secondary);
@@ -397,20 +333,11 @@ textarea:disabled {
 
 .md-content p { margin: 0.75em 0; }
 
-/* Line breaking: a heading's lines come out near-equal, a paragraph does not end on one lone
-   character. Answers, translations and rewrites land whole; text that ever streams in here needs
-   `wrap` back, or pretty re-flows its last lines as each word lands. No hyphens: mostly CJK. */
 .md-content :is(h1, h2, h3, h4, h5, h6) { text-wrap: balance; }
 .md-content :is(p, li, blockquote) { text-wrap: pretty; }
 
-/* A forwarded forum article's header is drawn as a card above the answer (`PostCardView`). Its
-   opening block says the same in words and stays in the DOM, so a selection still maps onto the
-   Markdown; find skips it (`conversationFind`'s OMIT). */
 .md-response[data-post-card] > p:first-child { display: none; }
 
-/* KaTeX sets a display formula `white-space: nowrap` and gives it no overflow of its own,
-   so one wider than the chat column would drag the whole answer sideways. Scroll the
-   formula instead; the vertical padding keeps the scrollport off a tall fraction's edge. */
 .md-content .katex-display {
   overflow-x: auto;
   overflow-y: hidden;
@@ -473,8 +400,6 @@ textarea:disabled {
   background: var(--bg-secondary);
 }
 
-/* ScrollableTable: a wide table scrolls on its own instead of stretching the
-   bubble. The 4px padding keeps a focused link's ring from being clipped. */
 .md-content .md-table-scroll {
   overflow-x: auto;
   margin: calc(0.75em - 4px) -4px;
@@ -485,13 +410,10 @@ textarea:disabled {
   margin: 0;
 }
 
-/* Short columns (rehypeTightTableColumns) stay on one line */
 .md-content .md-col-tight {
   white-space: nowrap;
 }
 
-/* A link in running text is underlined, not only coloured (WCAG 1.4.1); citation chips are boxes
-   of their own and opt out below. */
 .md-content a {
   color: var(--accent-text);
   text-decoration: underline;
@@ -512,7 +434,6 @@ textarea:disabled {
   margin: 1.25em 0;
 }
 
-/* Footnotes: a rule above, smaller text, a label in the app language (BaseMarkdown) */
 .md-content .footnotes {
   margin-top: 1.25em;
   padding-top: 0.5em;
@@ -540,7 +461,6 @@ textarea:disabled {
   line-height: 0;
 }
 
-/* The bare tags an answer may use (markdownHtmlTags) */
 .md-content kbd {
   display: inline-block;
   padding: 0.05em 0.4em;
@@ -576,8 +496,6 @@ textarea:disabled {
   margin-bottom: 0.4em;
 }
 
-/* GitHub callouts (markdownAlerts): the quote takes the kind's colour; the title, being text,
-   takes the kind's readable text token. */
 .md-content .md-alert-note,
 .md-content .md-alert-important {
   --md-alert-color: var(--accent);
@@ -611,10 +529,6 @@ textarea:disabled {
   color: var(--md-alert-text);
 }
 
-/* A citation chip (CitationChip): the site's name comes from data-label; the marker itself stays in
-   the DOM, visually hidden, so selection and find still read `[1]`. An ordinary inline box, not
-   inline-flex: an atomic inline may be broken after, leaving the 「。」 that follows alone at the
-   start of the next line. Long names are cut in the label itself. */
 .md-content a.md-cite {
   position: relative;
   display: inline;
@@ -629,7 +543,6 @@ textarea:disabled {
   text-decoration: none;
 }
 
-/* The link's aria-label already names the source: the drawn number has an empty alternative. */
 .md-content a.md-cite::before {
   content: attr(data-label) / "";
 }
@@ -649,7 +562,6 @@ textarea:disabled {
   white-space: nowrap;
 }
 
-/* One result under a research step's search (ResearchResults) */
 .research-result-row {
   border-radius: var(--mantine-radius-sm);
   padding: 1px 4px 1px 0;
@@ -659,7 +571,6 @@ textarea:disabled {
   background: var(--bg-hover);
 }
 
-/* One source in a chip's card */
 a.md-cite-row {
   display: block;
   padding: 6px 8px;
@@ -673,16 +584,12 @@ a.md-cite-row:hover {
   text-decoration: none;
 }
 
-/* A remote image is a link to it (MarkdownImage) */
 .md-content .md-image-link {
   display: inline-flex;
   align-items: center;
   gap: 0.3em;
 }
 
-/* The welcome screen's Yobi mark glows in its own gradient colours (not the theme accent, like the
-   mark itself), brighter as the pointer nears and leaning toward it; useYobiMarkGlow in
-   config/brandIcons.ts writes the three properties, a click spins the mark. */
 .yobi-mark {
   --yobi-glow: 0;
   --yobi-glow-x: 0px;
@@ -693,10 +600,6 @@ a.md-cite-row:hover {
   transition: filter 160ms ease-out;
 }
 
-/* ── The window's title bar ──────────────────────────────────────────────── */
-/* No band of its own: each view's top row carries data-caption-row (titlebar/constants.tsx) and the
-   window drags by its empty part. Electron resolves drag regions in the OS hit test, before the page
-   sees the mouse, so every control inside opts out here, or it could not be clicked. */
 [data-caption-row] {
   -webkit-app-region: drag;
   user-select: none;
@@ -706,16 +609,10 @@ a.md-cite-row:hover {
   -webkit-app-region: no-drag;
 }
 
-/* ── The window's one notice surface ─────────────────────────────────────── */
-/* Mantine mounts all six position containers and applies the provider's `styles.root` to each;
-   a top offset there would stretch the `bottom-*` ones (which already set `bottom`) into
-   full-height columns. So the offset lives here, on the top containers only: 56px clears the
-   46px top rows and the caption buttons floating at their end. */
 .mantine-Notifications-root[data-position^='top-'] {
   top: 56px;
 }
 
-/* Containers never take clicks; Mantine puts hover and dismiss handlers on each notification. */
 .mantine-Notifications-root {
   pointer-events: none;
 }
@@ -724,8 +621,6 @@ a.md-cite-row:hover {
   pointer-events: auto;
 }
 
-/* A dropdown opened over a view's top row sits inside its drag region, and Electron hands those
-   clicks to the window before the page sees them: only the part below the row was clickable. */
 .mantine-Menu-dropdown,
 .mantine-Popover-dropdown,
 .mantine-Combobox-dropdown,
@@ -734,11 +629,6 @@ a.md-cite-row:hover {
   -webkit-app-region: no-drag;
 }
 
-/* ── Mantine Menu & Combobox & Select custom theme overrides ─────────────── */
-/* Everything that floats (menus, submenus, popovers, hover cards, combobox lists) shares one
-   surface, lighter than the page and the panels it opens over (cssVariablesResolver popupColor).
-   A submenu (Menu.Sub) is a Popover dropdown with role="menu"; left out, it falls back to
-   --bg-hover and a hovered row inside it cannot be seen at all. */
 .mantine-Menu-dropdown,
 .mantine-Popover-dropdown,
 .mantine-HoverCard-dropdown,
@@ -756,8 +646,6 @@ a.md-cite-row:hover {
   background-color: transparent !important;
 }
 
-/* The keyboard's highlight too: a menu's search box marks its row with [data-menu-active], and arrow
-   keys move focus between rows; the transparent rule above would otherwise hide both. */
 .mantine-Menu-item:hover,
 .mantine-Menu-item[data-hovered],
 .mantine-Menu-item[data-menu-active],
@@ -770,9 +658,6 @@ a.md-cite-row:hover {
   color: var(--text-primary) !important;
 }
 
-/* A destructive item (DangerMenuItem) stays red at rest, hovered and keyboard-highlighted, in the
-   red the theme lifted to 4.5:1 on the menu and its highlight (cssVariablesResolver --danger-text).
-   Mantine's own `color="red"` paints shade 6 inline, 3.28:1 on a light menu. */
 .mantine-Menu-item[data-danger],
 .mantine-Menu-item[data-danger]:hover,
 .mantine-Menu-item[data-danger][data-hovered],
@@ -781,7 +666,6 @@ a.md-cite-row:hover {
   color: var(--danger-text) !important;
 }
 
-/* Same type as GroupHeader: sentence case, no tracking (caps and tracking pulled CJK apart). */
 .mantine-Menu-label {
   color: var(--text-muted) !important;
   font-weight: 600 !important;

@@ -5,7 +5,10 @@ import { AppButton } from '../../components/AppButton';
 import { ASSISTANT_TEXT, AssistantComposer, AssistantSuggestions } from '../../components/AssistantPanel';
 import { PanelToolbar, ToolbarIconButton } from '../../components/PanelToolbar';
 import { ensureWritingModel } from '../../components/chat/writingToolsActions';
-import { threadOf, useDocAssistantStore, type AssistantEditCard } from '../../store/docAssistantStore';
+import { ResizeHandle } from '../../components/ResizeHandle';
+import {
+  ASSISTANT_WIDTH_MAX, ASSISTANT_WIDTH_MIN, threadOf, useDocAssistantStore, type AssistantEditCard,
+} from '../../store/docAssistantStore';
 import { useWritingToolsStore } from '../../store/writingToolsStore';
 import { useNarrowCaptionPane } from '../../store/captionStore';
 import { AssistantReply } from './AssistantReply';
@@ -17,43 +20,14 @@ import { fillTemplate } from '../../../../shared/fillTemplate';
 
 interface DocAssistantPanelProps {
   path: string;
-  /** The document's scroll area, to show where an edit goes. */
   contentAreaRef: React.RefObject<HTMLDivElement | null>;
-  /** Why edits cannot be applied right now; null when they can. */
   applyBlocked: string | null;
   t: (key: string) => string;
 }
 
 const SUGGESTIONS = ['notion.assistant.suggest.proofread', 'notion.assistant.suggest.summary', 'notion.assistant.suggest.tidy'] as const;
 
-/** Dragging the panel's left edge: wider to the left. */
-function useResize(): (event: React.PointerEvent<HTMLElement>) => void {
-  const setWidth = useDocAssistantStore((s) => s.setWidth);
-  return useCallback((event: React.PointerEvent<HTMLElement>): void => {
-    event.preventDefault();
-    const startX = event.clientX;
-    const startWidth = useDocAssistantStore.getState().width;
-    const onMove = (move: PointerEvent): void => setWidth(startWidth + startX - move.clientX);
-    const onUp = (): void => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      document.body.style.cursor = '';
-    };
-    document.body.style.cursor = 'col-resize';
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-  }, [setWidth]);
-}
-
-/**
- * The writing assistant beside a Notion document, the way an editor keeps its agent on the right:
- * the conversation about this document on top, what to do typed at the bottom. Replies answer,
- * ask, or make edits, which go into the local document at once (each one listed to find or undo);
- * Notion changes only when the user syncs.
- */
 export const DocAssistantPanel: React.FC<DocAssistantPanelProps> = ({ path, contentAreaRef, applyBlocked, t }) => {
-  // The panel holds the window's right edge beside a document: the caption controls over its
-  // first row keep to their icons.
   useNarrowCaptionPane('chat');
   const thread = useDocAssistantStore((s) => threadOf(s.threads, path));
   const width = useDocAssistantStore((s) => s.width);
@@ -65,18 +39,16 @@ export const DocAssistantPanel: React.FC<DocAssistantPanelProps> = ({ path, cont
   const [draft, setDraft] = useState('');
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const startResize = useResize();
+  const setWidth = useDocAssistantStore((s) => s.setWidth);
   const { messages, job, error, selection } = thread;
 
   useEffect(() => subscribeAssistantProgress(), []);
   useEffect(() => {
     void ensureWritingModel();
   }, []);
-  // A passage handed over from the page: the box is where the user goes next.
   useEffect(() => {
     if (selection) inputRef.current?.focus();
   }, [selection]);
-  // A click in the sidebar opened this document: the box is the document view's composer.
   const focusRequested = useDocAssistantStore((s) => s.focusRequested);
   const consumeFocusRequest = useDocAssistantStore((s) => s.consumeFocusRequest);
   useEffect(() => {
@@ -84,7 +56,6 @@ export const DocAssistantPanel: React.FC<DocAssistantPanelProps> = ({ path, cont
     inputRef.current?.focus();
     consumeFocusRequest();
   }, [focusRequested, consumeFocusRequest]);
-  // The newest turn in view, as in a chat.
   useEffect(() => {
     const list = listRef.current;
     if (list) list.scrollTop = list.scrollHeight;
@@ -102,7 +73,6 @@ export const DocAssistantPanel: React.FC<DocAssistantPanelProps> = ({ path, cont
   const hover = useCallback((edit: AssistantEditCard | null): void => {
     highlightEdit(contentAreaRef.current, edit);
   }, [contentAreaRef]);
-  // A row taken away under the pointer (new conversation, panel closed) never says the pointer left.
   useEffect(() => () => highlightEdit(null, null), []);
 
   const phaseText = job
@@ -115,7 +85,6 @@ export const DocAssistantPanel: React.FC<DocAssistantPanelProps> = ({ path, cont
 
   return (
     <Box
-      // A complementary landmark and an F6 region (WCAG 1.3.1, 2.4.1); F6 lands in its text box.
       component="aside"
       aria-label={t('notion.assistant.title')}
       data-region="panel"
@@ -126,20 +95,15 @@ export const DocAssistantPanel: React.FC<DocAssistantPanelProps> = ({ path, cont
       data-selection-ignore
       style={{ flexShrink: 0, display: 'flex', flexDirection: 'column', borderLeft: '1px solid var(--border)', background: 'var(--bg-secondary)', minHeight: 0 }}
     >
-      {/* The edge to drag; wide enough to grab, drawn as the border. */}
-      <Box
-        pos="absolute"
-        top={0}
-        bottom={0}
-        left={-3}
-        w={6}
-        style={{ cursor: 'col-resize', zIndex: 1 }}
-        onPointerDown={startResize}
-        aria-hidden
+      <ResizeHandle
+        edge="left"
+        width={width}
+        min={ASSISTANT_WIDTH_MIN}
+        max={ASSISTANT_WIDTH_MAX}
+        label={t('notion.assistant.title')}
+        onResize={setWidth}
       />
-      {/* The panel ends at the window's right edge, so its top row is the title bar there, with the
-          caption controls floating at its end: room for the panel's name only. Its controls take
-          the row under it. */}
+      {}
       <PanelToolbar caption="right" withBottomBorder={false}>
         <Group gap={6} wrap="nowrap" style={{ minWidth: 0 }}>
           <Sparkles size={15} color="var(--text-secondary)" />

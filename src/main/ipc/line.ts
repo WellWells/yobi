@@ -1,15 +1,34 @@
 import { ipcMain } from 'electron';
 import { IPC } from '../../shared/types';
-import type { LineChatListResult, LineCredentialsUpdate, LineSelfTargetListResult } from '../../shared/types';
+import type { LineChatListResult, LineChatOption, LineCredentialsUpdate, LineSelfTargetListResult } from '../../shared/types';
 import { config, saveConfig } from '../config';
 import { normalizeLlmDirect } from '../configNormalizers';
 import { sendLog } from '../helpers';
-import { getLangCache, localizeUserFacingError, t } from '../i18n';
+import { getLangCache, t } from '../i18n';
 import { namedChats } from '../line/reader';
 import { MAX_LIMIT } from '../line/schema';
 import { buildLineSettingsSnapshot } from '../lineBridge';
 import { issueLineAccountCode, revokeLineAccountCode, unpairLineAccount } from '../lineAccounts';
 import type { IpcContext } from './context';
+import type { ChatSummary } from '../line/reader';
+import { appLinePcInUse, flowLineAccount, resolveAppLineAccount } from '../line/flowLineAccount';
+import { localizeStepError } from '../flow/userError';
+import { linePcMissing, noLinePc } from '../flow/skills/lineStepAccount';
+
+function chatRows(chats: ChatSummary[]): LineChatOption[] {
+  return namedChats(chats).map((chat) => ({ id: chat.chat_id, name: chat.name, type: chat.type }));
+}
+
+async function onPc<T>(read: Promise<T>): Promise<T> {
+  return read.catch(async (err: unknown) => {
+    throw await linePcMissing(err);
+  });
+}
+
+async function stepAccount(raw: unknown): Promise<string | null> {
+  const account = await flowLineAccount(typeof raw === 'string' ? raw : '', resolveAppLineAccount, appLinePcInUse);
+  return account?.id ?? null;
+}
 
 export function registerLineHandlers(ctx: IpcContext): void {
   ipcMain.handle(IPC.GET_LINE_SETTINGS, () => buildLineSettingsSnapshot());
@@ -72,7 +91,6 @@ export function registerLineHandlers(ctx: IpcContext): void {
     return { ok: true as const, snapshot: buildLineSettingsSnapshot() };
   });
 
-  // The same writes as the bot's own /invite and /users (`lineAccounts.ts`).
   ipcMain.handle(IPC.GENERATE_LINE_PAIRING_CODE, () => {
     issueLineAccountCode();
     return { ok: true as const, snapshot: buildLineSettingsSnapshot() };
@@ -88,46 +106,46 @@ export function registerLineHandlers(ctx: IpcContext): void {
     return { ok: true as const, snapshot: buildLineSettingsSnapshot() };
   });
 
-  /**
-   * Backs the chat picker on the line_read flow step. Reading is opt-in, so a disabled
-   * connector is reported as such rather than as an empty chat list. The native driver is
-   * imported lazily for the same reason the MCP registry does it.
-   */
-  ipcMain.handle(IPC.LIST_LINE_CHATS, async (): Promise<LineChatListResult> => {
+  ipcMain.handle(IPC.LIST_LINE_CHATS, async (_event, account: unknown): Promise<LineChatListResult> => {
     if (!config.lineReaderEnabled) {
       return { ok: false, reason: 'disabled', message: t(getLangCache(), 'lineRead.picker.disabled') };
     }
     try {
-      const { getSharedLineService } = await import('../line/sharedService');
-      const reader = await getSharedLineService().getReader();
-      const chats = namedChats(reader.listChats({ limit: MAX_LIMIT }));
-      return { ok: true, chats: chats.map((chat) => ({ id: chat.chat_id, name: chat.name, type: chat.type })) };
+      const native = await stepAccount(account);
+      if (!native) {
+        const { getSharedLineService } = await import('../line/sharedService');
+        return { ok: true, chats: chatRows((await onPc(getSharedLineService().getReader())).listChats({ limit: MAX_LIMIT })) };
+      }
+      const { lineTargetStore } = await import('../lineSelf/targetStore');
+      const { reader, close } = await (await lineTargetStore(native)).openFresh();
+      try {
+        return { ok: true, chats: chatRows(reader.listChats({ limit: MAX_LIMIT })) };
+      } finally {
+        close();
+      }
     } catch (err: unknown) {
       const message = (err as Error).message;
       sendLog(`⚠️ Failed to list LINE chats: ${message}`);
-      return { ok: false, reason: 'error', message: localizeUserFacingError(message, getLangCache()) };
+      return { ok: false, reason: 'error', message: localizeStepError(err, getLangCache()) };
     }
   });
 
-  /**
-   * Backs the LINE PC bot step's recipient picker: every group and friend LINE PC knows, with the
-   * same disabled/error contract as the chat list above. A new handle each time, so a group made a
-   * moment ago is in the list.
-   */
-  ipcMain.handle(IPC.LIST_LINE_SELF_TARGETS, async (): Promise<LineSelfTargetListResult> => {
+  ipcMain.handle(IPC.LIST_LINE_SELF_TARGETS, async (_event, account: unknown): Promise<LineSelfTargetListResult> => {
     const strings = getLangCache();
     if (!config.lineReaderEnabled) return { ok: false, reason: 'disabled', message: t(strings, 'lineRead.picker.disabled') };
-    if (process.platform !== 'win32') return { ok: false, reason: 'error', message: t(strings, 'bot.lineSelf.windowsOnly') };
     try {
-      const [{ getSharedLineService }, { listLineSelfTargets }] = await Promise.all([
-        import('../line/sharedService'),
+      const native = await stepAccount(account);
+      if (!native && process.platform !== 'win32') return { ok: false, reason: 'error', message: localizeStepError(await noLinePc('not Windows'), strings) };
+      const [{ lineTargetStore }, { listLineSelfTargets }] = await Promise.all([
+        import('../lineSelf/targetStore'),
         import('../lineSelf/targets'),
       ]);
-      return { ok: true, ...(await listLineSelfTargets(getSharedLineService())) };
+      const listed = listLineSelfTargets(await lineTargetStore(native ?? ''));
+      return { ok: true, ...(await (native ? listed : onPc(listed))) };
     } catch (err: unknown) {
       const message = (err as Error).message;
       sendLog(`⚠️ Failed to list LINE PC recipients: ${message}`);
-      return { ok: false, reason: 'error', message: localizeUserFacingError(message, strings) };
+      return { ok: false, reason: 'error', message: localizeStepError(err, strings) };
     }
   });
 

@@ -2,8 +2,6 @@ export const CONVERSATION_TITLE_LIMIT = 40;
 
 const TITLE_MARKER = /\{\{\s*title\s*[:：]\s*([^{}\n]*?)\s*\}\}/i;
 const TITLE_MARKER_GLOBAL = /\{\{\s*title\s*[:：]\s*([^{}\n]*?)\s*\}\}/gi;
-// A model may drop a brace or copy the punctuation that follows the format in the rule; that loose
-// form only counts at the very start of the reply, where nothing but the marker was asked for.
 const LOOSE_LEADING_MARKER = /^\s*\{\{?\s*title\s*[:：]\s*([^{}\n]*?)\s*\}\}?[ \t]*[—–\-:：,，.。]*[ \t]*/i;
 
 export function normalizeTitle(raw: string): string {

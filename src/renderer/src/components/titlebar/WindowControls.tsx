@@ -12,7 +12,6 @@ import {
 import { windowApi } from '../../api/electronApi';
 import styles from '../TitleBar.module.css';
 
-// Like native caption buttons, these never take focus: not a tab stop, and a press leaves focus where it was.
 const keepFocus = (event: React.MouseEvent): void => event.preventDefault();
 
 export const MacWindowControls = React.memo<{ t: (k: string) => string; focused: boolean }>(({ t, focused }) => (
@@ -37,8 +36,6 @@ export const MacWindowControls = React.memo<{ t: (k: string) => string; focused:
 ));
 
 export const WindowsControls = React.memo<{ t: (k: string) => string; focused: boolean }>(({ t, focused }) => {
-  // The title bar is ours, so nothing tells this button the window state unless we ask. The
-  // initial query covers the case main restores a maximized window before the renderer loads.
   const [maximized, setMaximized] = useState(false);
   useEffect(() => {
     void windowApi.isMaximized().then(setMaximized);

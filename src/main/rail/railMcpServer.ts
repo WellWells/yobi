@@ -1,7 +1,3 @@
-/**
- * In-process MCP server for Taiwan's railways (THSR + TRA) and metros, backed by `railService.ts`
- * and `metro/metroService.ts`, which it takes as parameters.
- */
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { createToolServer, type ToolServer } from '../mcp/inProcessServer';
 import type { RailService, TrainArgs, TripArgs } from './railService';
@@ -154,7 +150,6 @@ function requiredString(args: Record<string, unknown>, key: string): string {
   return value;
 }
 
-/** `modes` is one word, but models also send a list in capitals (["THSR", "TRA"]); both read the same. */
 export function modesArg(args: Record<string, unknown>): TripArgs['modes'] {
   const raw = args.modes;
   if (raw === undefined || raw === null || raw === '') return undefined;

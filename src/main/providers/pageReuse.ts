@@ -1,7 +1,3 @@
-/**
- * Decides whether the worker can keep the page it is already on instead of reloading it: a page
- * is reusable only when it is the same page, idle, and holding nothing from the last run.
- */
 import type { WebContents } from 'electron';
 import { navigateAndWait, sleep } from './common';
 import { providerFromUrl } from '../../shared/types';
@@ -42,34 +38,17 @@ import {
 } from './deepseekSendScript';
 
 export interface PageReusePolicy {
-  /** Evaluated in the page: true when it can take another prompt in the conversation it shows. */
   readyExpression: string;
-  /** Evaluated in the page: true when it holds no conversation at all. */
   emptyExpression: string;
-  /**
-   * Evaluated in the page: true once a loaded thread shows its own history. Only for providers
-   * whose dead thread first renders a live-looking shell at the thread URL and redirects
-   * client-side afterwards, so the URL alone proves nothing at `load`.
-   */
   threadSettledExpression?: string;
-  /**
-   * Evaluated in the page: true while it is the provider's temporary chat. Origin and path
-   * cannot tell `chatgpt.com/` from its temporary twin. Absent where Yobi never opens one.
-   */
   temporaryExpression?: string;
 }
 
 export interface PageTarget {
-  /**
-   * True when the prompt belongs to the conversation already on screen. A resumed thread is
-   * supposed to be full of answers; a one-shot send must never inherit them.
-   */
   continuingThread: boolean;
-  /** A new conversation that has to be the provider's temporary chat. */
   temporary?: boolean;
 }
 
-/** The query that turns a provider's new-chat page into its temporary chat; it survives the send. */
 export const TEMPORARY_CHAT_QUERY: Partial<Record<Provider, { name: string; value: string }>> = {
   chatgpt: { name: 'temporary-chat', value: 'true' },
   claude: { name: 'incognito', value: '' },
@@ -88,7 +67,6 @@ export function parseHttpUrl(url: string): URL | null {
   }
 }
 
-/** Origin plus path: what the providers use to identify one conversation. */
 export function pageIdentity(parsed: URL): string {
   return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`;
 }
@@ -117,12 +95,6 @@ export function extractThreadUrl(provider: Provider, url: string): string | null
   return pageIdentity(parsed);
 }
 
-/**
- * Whether the page `ensureOnPage` landed on may still be rendering answers from before this send,
- * so an answer count read now could grow by itself and has to hold still before it anchors the
- * send. A kept page settled on its previous turn, and a freshly loaded page that is not a thread
- * (a new conversation's landing page) has no answers to render.
- */
 export function landingMayStillRender(
   wc: WebContents,
   landing: 'reused' | 'loaded',
@@ -130,7 +102,6 @@ export function landingMayStillRender(
 ): boolean {
   if (landing === 'reused') return false;
   if (target.continuingThread) return true;
-  // A one-shot send whose target is itself a conversation link loads that conversation's answers.
   const url = wc.getURL();
   return extractThreadUrl(providerFromUrl(url), url) !== null;
 }
@@ -154,7 +125,6 @@ const CHATGPT_READY = `(function () {
   return true;
 })()`;
 
-// The stop control marks an answer in progress; the final-text wrapper is not a completion signal.
 const PERPLEXITY_READY = `(function () {
   var composer = document.querySelector(${JSON.stringify(PPLX_INPUT_SELECTORS.join(', '))});
   if (!composer) return false;
@@ -171,7 +141,6 @@ const PERPLEXITY_READY = `(function () {
   return !!(wrapper && wrapper.querySelectorAll(${JSON.stringify(PPLX_RESPONSE_SELECTOR)}).length <= 1);
 })()`;
 
-// No send button means still answering; a missing data-is-streaming also does, so compare to 'false'.
 const CLAUDE_READY = `(function () {
   var composer = document.querySelector(${JSON.stringify(CLAUDE_INPUT_SELECTOR)});
   if (!composer) return false;
@@ -185,7 +154,6 @@ const CLAUDE_READY = `(function () {
   return true;
 })()`;
 
-// Idle = the send control is disabled over an empty composer; while answering it is the enabled stop control.
 const DEEPSEEK_READY = `(function () {
   var composer = document.querySelector(${JSON.stringify(DEEPSEEK_INPUT_SELECTOR)});
   if (!composer || String(composer.value || '').trim()) return false;
@@ -225,7 +193,6 @@ export const PAGE_REUSE: Record<Provider, PageReusePolicy> = {
     readyExpression: PERPLEXITY_READY,
     emptyExpression: emptyOf(PPLX_RESPONSE_SELECTOR),
   },
-  // A missing thread loads at its URL, then the app sends it home ("conversation does not exist").
   deepseek: {
     readyExpression: DEEPSEEK_READY,
     emptyExpression: emptyOf(DEEPSEEK_TURN_SELECTOR),
@@ -253,7 +220,6 @@ async function canReusePage(
     if (!policy.temporaryExpression) return true;
     return (await probe(wc, policy.temporaryExpression)) === Boolean(target.temporary);
   } catch {
-    // A page that cannot answer the probe cannot be trusted to hold the next prompt either.
     return false;
   }
 }
@@ -261,11 +227,6 @@ async function canReusePage(
 const THREAD_SETTLE_TIMEOUT_MS = 10_000;
 const THREAD_SETTLE_POLL_MS = 150;
 
-/**
- * After a thread has been loaded: `'left'` when the page moved off it (the thread is gone), else
- * `'settled'` once its history shows — or `'timeout'`, still on the thread, when it never did.
- * A provider without a settle probe is judged by its URL alone.
- */
 export async function waitForThreadSettled(
   wc: WebContents,
   threadUrl: string,
@@ -280,18 +241,12 @@ export async function waitForThreadSettled(
     try {
       if (await probe(wc, expression)) return isSamePage(wc.getURL(), threadUrl) ? 'settled' : 'left';
     } catch {
-      // Mid-navigation the page cannot answer; the next poll will.
     }
     if (Date.now() >= deadline) return 'timeout';
     await sleep(THREAD_SETTLE_POLL_MS);
   }
 }
 
-/**
- * Put the worker on `url`, reloading only when the page it already has cannot serve the prompt.
- * Idempotent on purpose: `runAutomation` validates a resumed thread through this and then the
- * provider runner asks for the same page again, and the second ask has to be free.
- */
 export async function ensureOnPage(
   wc: WebContents,
   url: string,

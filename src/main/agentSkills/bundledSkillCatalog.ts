@@ -11,9 +11,7 @@ export interface BundledSkill {
   name: string;
   version: string;
   interfaceId: string;
-  /** Used only when the user has not chosen an enabled state. */
   defaultEnabled: boolean;
-  /** Interface languages the skill is offered in; empty = every language. */
   locales: string[];
   hash: string;
   read: ReadSkill;
@@ -29,7 +27,6 @@ export async function skillHash(scan: SkillFileScan): Promise<string> {
   return hash.digest('hex');
 }
 
-/** A region-specific skill (Taiwan stores and prices) is offered only in that interface language. */
 export function offeredIn(bundle: Pick<BundledSkill, 'locales'>, locale: string): boolean {
   return bundle.locales.length === 0 || bundle.locales.includes(locale);
 }
@@ -56,11 +53,6 @@ async function readBundle(dir: string, name: string): Promise<BundledSkill> {
   return { name, version: read.parsed.version!, interfaceId, defaultEnabled: config?.defaultEnabled !== false, locales: locales as string[], hash: await skillHash(read.scan), read };
 }
 
-/**
- * Standard SKILL.md metadata is for the agent; agents/yobi.json describes the host's interface.
- * An unreadable folder is left out with a log line: one bad entry must not take the skills page,
- * a delete or an agent run down with it.
- */
 export async function bundledSkillCatalog(source = bundledSkillsRoot()): Promise<BundledSkill[]> {
   const folders = await fs.readdir(source, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== 'ENOENT') sendLog(`⚠️ [Skills] bundled skills folder unreadable: ${error.message}`);

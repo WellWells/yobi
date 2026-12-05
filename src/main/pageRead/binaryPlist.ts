@@ -1,15 +1,7 @@
-/**
- * Apple's binary property list (`bplist00`), read into plain values: what a shared shortcut's file
- * is. Dictionaries become objects, arrays and sets arrays, data a Uint8Array, a date its epoch
- * milliseconds, a UID its number. A malformed file throws; a deep or self-repeating one stops at the
- * limits below instead of running away (an object may be referenced from many places).
- */
-
 const MAGIC = 'bplist00';
 const TRAILER_BYTES = 32;
 const MAX_DEPTH = 64;
 const MAX_NODES = 200_000;
-/** Seconds from the Unix epoch to Apple's, 2001-01-01. */
 const APPLE_EPOCH_S = 978_307_200;
 
 export type PlistValue = null | boolean | number | string | Uint8Array | PlistValue[] | { [key: string]: PlistValue };
@@ -26,7 +18,6 @@ function uint(view: DataView, at: number, size: number): number {
   throw new Error(`Property list integer of ${size} bytes`);
 }
 
-/** An integer object: 1, 2 and 4 bytes unsigned, 8 signed; a 16-byte one is read by its low half. */
 function int(view: DataView, at: number, size: number): number {
   if (size === 8) return Number(view.getBigInt64(at));
   if (size === 16) return Number(view.getBigInt64(at + 8));
@@ -48,7 +39,6 @@ export function parseBinaryPlist(input: Uint8Array): PlistValue {
   if (!offsetSize || !refSize || top >= count || table + count * offsetSize > trailer) throw new Error('Malformed property list trailer');
   let nodes = 0;
 
-  /** Where an object's content starts and how many items it has: past a following integer when the marker says 15. */
   function lengthAt(at: number, info: number): [number, number] {
     if (info !== 0x0f) return [info, at + 1];
     const size = 1 << (bytes[at + 1] & 0x0f);

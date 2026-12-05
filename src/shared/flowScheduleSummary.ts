@@ -24,11 +24,6 @@ export function formatTimeOfDay(hour: number, minute: number): string {
   return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
 }
 
-/**
- * Takes what a person actually types. The colon is optional and any of a full stop, a full-width
- * colon or a space stands in for it, so "0900", "900", "9", "9.30" and "9 30" all land. Returning
- * null is reserved for input that cannot be a time at all.
- */
 export function parseTimeOfDay(text: string): { hour: number; minute: number } | null {
   const compact = text
     .trim()
@@ -97,7 +92,6 @@ function describeWeekly(trigger: TriggerConfig, t: TranslateFn, time: string): s
   });
 }
 
-/** One plain sentence describing the whole schedule. */
 export function describeSchedule(trigger: TriggerConfig, t: TranslateFn): string {
   if (!hasStructuredSchedule(trigger)) return trigger.cronExpression ?? '';
   const mode = resolveScheduleMode(trigger);
@@ -141,7 +135,6 @@ export function formatRunTime(t: TranslateFn, date: Date): string {
   });
 }
 
-/** Date and time without the weekday, for a line with little room (a sidebar row). */
 export function formatRunTimeShort(t: TranslateFn, date: Date): string {
   return fillTemplate(t('flow.trigger.schedule.runTimeShort'), {
     month: date.getMonth() + 1,

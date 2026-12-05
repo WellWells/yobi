@@ -3,16 +3,10 @@ import { Box } from '@mantine/core';
 import { readerScrolledUp, type ScrollMetrics } from '../../hooks/useStickToBottom';
 import { useScrollEdgeFade } from '../../hooks/useScrollEdgeFade';
 
-/** About fourteen rows; a short window still keeps room for the answer under the trace. */
 export const TRACE_MAX_HEIGHT = 'min(40vh, 360px)';
 
-/** Closer than this to the end of the box counts as reading the newest step. */
 const FOLLOW_SLACK_PX = 16;
 
-/**
- * Whether the box keeps pinning the newest step after a scroll: back at the end resumes it, the
- * reader scrolling up lets go, and anything else (rows growing, the box clamping) leaves it as it was.
- */
 export function traceFollowsAfterScroll(following: boolean, previous: ScrollMetrics, next: ScrollMetrics): boolean {
   if (next.height - next.top - next.viewport <= FOLLOW_SLACK_PX) return true;
   if (readerScrolledUp(previous, next)) return false;
@@ -23,8 +17,6 @@ function readMetrics(el: HTMLElement): ScrollMetrics {
   return { top: el.scrollTop, height: el.scrollHeight, viewport: el.clientHeight };
 }
 
-// The negative margin and matching padding keep a tabbed-to row's focus ring inside the box (a
-// scroll container clips everything past its padding) while the rows still line up with the header.
 const BOX_STYLE = {
   maxHeight: TRACE_MAX_HEIGHT,
   overflowY: 'auto',
@@ -33,16 +25,10 @@ const BOX_STYLE = {
 } as const;
 
 interface TraceScrollProps {
-  /** Start at the newest step and keep it in view as steps arrive, until the reader scrolls up. */
   follow: boolean;
   children: ReactNode;
 }
 
-/**
- * The expanded trace, capped in height and scrolled inside. Without the cap a forty-step run
- * pushed the answer a page further down with every step. The wheel is never trapped: at either
- * end of the box it carries on to the conversation (no `overscroll-behavior`).
- */
 export function TraceScroll({ follow, children }: TraceScrollProps) {
   const boxRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);

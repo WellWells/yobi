@@ -18,6 +18,7 @@ import type { ChatgptModelCatalog, ChatgptModelChoice } from '../shared/chatgptM
 import { BOT_PERMISSIONS_VERSION } from '../shared/botPermissions';
 import type { BotGrant, BotGroupGrant } from '../shared/botPermissions';
 import type { ReadingFont } from '../shared/readingPrefs';
+import type { LineAccountsConfig } from '../shared/lineAccountsConfig';
 import type { SidebarViewPrefs } from '../shared/sidebarView';
 import { DEFAULT_BOT_DOWNLOAD_CAP, DEFAULT_DOWNLOADS_KEEP } from '../shared/downloads';
 import type { BotDownloadCap, DownloadsKeep } from '../shared/downloads';
@@ -30,11 +31,6 @@ import type { LinkAnalysisPreferences } from '../shared/types';
 import type { KnowledgeBase } from '../shared/knowledgeBase';
 import type { BotBuiltinCommands, BotByokCommands, BotLlmDirectConfig, BotProviderCommand, ByokGroup, ByokProviderType, CaptureFormat, CaptureRange, CaptureSettings, CardLayout, QuickExportSettings, LinePairingState, McpServerConfig, NotifyEventPrefs, PromptPreferences, Provider, ShareSettings, TelegramChannel, TelegramPairingState } from '../shared/types';
 
-/**
- * The main window's last geometry. `x`/`y`/`width`/`height` are the *restored* rect even when
- * the window was maximized (Electron's `getNormalBounds()`), so un-maximizing after a restart
- * lands back where the user left it rather than at the default size.
- */
 export interface WindowBounds {
   x: number;
   y: number;
@@ -43,33 +39,18 @@ export interface WindowBounds {
   maximized: boolean;
 }
 
-/** Opt-ins of the sign-in site connectors, one per row of `shared/siteConnectors.ts` (`instagramConnectorEnabled`, …). */
 type SiteConnectorFlags = Record<SiteConnectorFlag, boolean>;
 
 export interface Config extends SiteConnectorFlags {
   targetUrl: string;
-  /**
-   * Which model the Flow Builder's "create with AI" uses. Deliberately NOT `targetUrl`: the chat
-   * model is chosen for conversation, while this one only ever has to return a large JSON object,
-   * and the provider that is best at one is often not the other. Empty means "whatever
-   * `pickProvider` falls back to", which is how every existing install reads.
-   */
   flowGenerateUrl: string;
-  /** Which model tidies the personal memory. Empty follows the chat model. */
   memoryCurateUrl: string;
-  /** Which model sorts unfiled flows into folders. Empty follows the chat model. */
   flowSortUrl: string;
-  /** Which model the writing tools (rewrite a selection) last used. Empty follows the chat model. */
   writingToolsUrl: string;
-  /** Which model drafted, revised or tested a skill last. Empty follows the chat model. */
   skillAuthorUrl: string;
-  /** Which editor the composer's Ctrl+G opens; see `ExternalEditorChoice`. */
   externalEditor: string;
-  /** The command line for `externalEditor: 'custom'`. */
   externalEditorCommand: string;
-  /** Empty = the ask hotkey is off. Older configs said so with `hotkeyEnabled: false`, migrated on load. */
   hotkey: string;
-  /** Box a screen region and ask about it. Empty = off, like the other two OS hotkeys. */
   regionHotkey: string;
   shortcuts: Record<string, ShortcutOverride>;
   responseTimeout: number;
@@ -81,14 +62,11 @@ export interface Config extends SiteConnectorFlags {
   notifyOnComplete: boolean;
   notifyEvents: NotifyEventPrefs;
   metricsEnabled: boolean;
-  /** One-shot sends (flow steps, translations, searches) use the provider's temporary chat. */
   oneShotTemporaryChat: boolean;
-  /** A chat or hotkey send the chosen web AI cannot take goes to the next signed-in one. */
   providerFallback: boolean;
   promptPreferences: PromptPreferences;
   linkAnalysis: LinkAnalysisPreferences;
   youtubePrompt: string;
-  /** How "analyze" reads a film or an episode (Netflix) from its subtitles. */
   storyStyle: StoryStyle;
   providerCommands: Record<Provider, BotProviderCommand>;
   builtinCommands: BotBuiltinCommands;
@@ -97,114 +75,59 @@ export interface Config extends SiteConnectorFlags {
   line: LineConfig;
   discord: DiscordConfig;
   slack: SlackConfig;
-  /** LINE PC: the user's own LINE account answers in the chats paired by code (no secrets). */
   lineSelf: LineSelfConfig;
-  /**
-   * The user's mailboxes, used by the Mail connector, the read-new-mail step and the email step.
-   * Each signs in to SMTP and IMAP with its address and its own (app) password.
-   */
+  lineAccounts: LineAccountsConfig;
   mailAccounts: MailAccountConfig[];
-  /** The account new mail goes out from when nothing says otherwise; '' = the first one. */
   mailDefaultId: string;
   byokInstances: ByokInstance[];
   byokGroups: ByokGroup[];
   mcpServers: McpServerConfig[];
-  /** Folders of the user's own documents that `/agent` searches (`kb_search`); see `shared/knowledgeBase.ts`. */
   knowledgeBases: KnowledgeBase[];
-  /** Opt-in: let `/agent`, bots and flow connector steps use the mail account (the Mail connector). */
   mailEnabled: boolean;
-  /** Opt-in: let `/agent` and bots read the calendars and change CalDAV events (the Calendar connector). */
   calendarEnabled: boolean;
-  /** Opt-in: host the built-in LINE PC reader as an in-process MCP connector. */
   lineReaderEnabled: boolean;
-  /** Opt-in: relay the Thunderbird MCP add-on through an in-process MCP connector. */
   thunderbirdEnabled: boolean;
-  /** Opt-in: let `/agent` search and read X through an in-process MCP connector. */
   xConnectorEnabled: boolean;
-  /**
-   * The Taiwan rail connector. null = not decided yet: the first launch decides from the system
-   * language (on for Taiwan Chinese) and stores it; after that only the user changes it.
-   */
   taiwanRailEnabled: boolean | null;
-  /** The PTT connector; null = not decided yet, decided once like `taiwanRailEnabled`. */
   pttConnectorEnabled: boolean | null;
-  /**
-   * The Taiwan law connector: off until the user switches it on, since switching it on downloads
-   * the ministry's exports and builds a ~250 MB index.
-   */
   taiwanLawEnabled: boolean;
-  /** The Yahoo! JAPAN Realtime Search connector (Japan's posts on X, read signed out); off until switched on. */
   yahooRealtimeEnabled: boolean;
-  /** The lyrics connector (confirms a song in LRCLIB, links to its lyrics): on until switched off. */
   lyricsConnectorEnabled: boolean;
-  /** The free machine-translation connector: on for everyone until the user switches it off. */
   translateConnectorEnabled: boolean;
-  /** The news connector: on until the user switches it off, and only ever offered in zh-TW. */
   pageConnectorEnabled: boolean;
-  /** The Office documents connector (OfficeCLI): off until the user switches it on. */
   officeConnectorEnabled: boolean;
-  /** The Yobi Control connector (Yobi's own settings, flows, updates): on until the user switches it off. */
   yobiConnectorEnabled: boolean;
-  /**
-   * The "Recognize links" switches the user turned. A group not in here follows the region's
-   * default every time it is read (`resolveLinkRecognition`), so a language change moves it.
-   */
   linkRecognition: LinkRecognitionPrefs;
   hiddenProviders: Provider[];
   hiddenByokIds: string[];
   hiddenByokGroupIds: string[];
-  /** Yobi's one Gemini setting; the page is switched to match it before every send. */
   geminiModel: GeminiModelChoice;
-  /** Gemini's model picker as it was last read — the cache the model menu draws from. */
   geminiModelCatalog: GeminiModelCatalog | null;
-  /** Yobi's one Claude setting (model, effort, thinking); the page is matched to it before every send. */
   claudeModel: ClaudeModelChoice;
-  /** The models this Claude account can select, as last read from its picker. */
   claudeModelCatalog: ClaudeModelCatalog | null;
-  /** Yobi's one ChatGPT setting (model, effort, thinking); the page is matched to it before every send. */
   chatgptModel: ChatgptModelChoice;
-  /** The models, effort steps or thinking toggle this ChatGPT account offers, as last read. */
   chatgptModelCatalog: ChatgptModelCatalog | null;
-  /** Yobi's one Perplexity setting; a signed-in page is matched to it before every send. */
   perplexityModel: PerplexityModelChoice;
-  /** The models this Perplexity account can choose, as last read; `null` for a visitor. */
   perplexityModelCatalog: PerplexityModelCatalog | null;
   closeToTray: boolean;
   closeActionDecided: boolean;
   launchAtStartup: boolean;
   layoutMode: 'stacked' | 'side-by-side';
   markdownZoom: number;
-  /** The reading column's typeface; the UI keeps its own font. */
   readingFont: ReadingFont;
-  /** No maximum width on the reading column. */
   readingFullWidth: boolean;
-  /** How the conversation list is sorted and whether it is grouped by date. */
   sidebarView: SidebarViewPrefs;
   showTokenUsage: boolean;
-  /** The recap icon above the composer; off leaves only `/recap`. */
   showRecap: boolean;
-  /** Whether the background of a theme with a moving background moves: the way to stop it. */
   backdropMotion: boolean;
-  /** Where the main window was last left. `null` until the first run has produced one. */
   windowBounds: WindowBounds | null;
   captureSettings: CaptureSettings;
   quickExport: QuickExportSettings;
   share: ShareSettings;
-  /** How long Downloads/Yobi keeps what Yobi saved there; the sweep reads it every time. */
   downloadsKeep: DownloadsKeep;
-  /** The largest file a bot user without the admin right may download. */
   botDownloadCap: BotDownloadCap;
-  /** One account's own cap in place of `botDownloadCap`, keyed `<platform>:<account id>`. */
   botDownloadCaps: Record<string, BotDownloadCap>;
-  /**
-   * Programs and actions `/agent` runs without asking, on this computer only: a restored backup keeps
-   * the current list (paths are this machine's, and a backup must not grant running anything).
-   */
   agentTrustedCommands: TrustedCommand[];
-  /**
-   * The browser Netflix is read in and what Yobi last confirmed there (signed in, which profile).
-   * This computer's only: a restored backup keeps the current one.
-   */
   netflixBrowser: NetflixBrowserState;
 }
 
@@ -215,73 +138,35 @@ export interface ByokInstance {
   apiKey: string;
   baseUrl: string;
   model: string;
-  /**
-   * Requests in flight at once; absent means the preset's default (`resolveByokConcurrency`), so
-   * only a count the user changed is stored and a later default follows the rest.
-   */
   concurrency?: number;
 }
 
-/**
- * What every bot platform keeps about who may use it and how it answers, under the same names, so
- * permission code reads `config[platform]` instead of choosing between platforms by hand.
- */
 export interface BotAccessConfig {
   enabled: boolean;
   llmDirect: BotLlmDirectConfig;
   pairing: { pairedUsers: Array<{ userId: string | number }> };
-  /** Per-account grants, keyed by the stringified user id. No entry means no grants. */
   permissions: Record<string, BotGrant[]>;
-  /** Missing on configs written before per-account grants; set once the migration has run. */
   permissionsVersion?: number;
-  /** Copied into an account's grants when it pairs with a code; never shell or admin. */
   defaultGrants: BotGrant[];
-  /**
-   * What each group the owner allowed grants everyone in it, paired or not, keyed by chat id. No
-   * entry means the group waits for approval and the bot does nothing there; an empty list means
-   * allowed, granting everyone nothing.
-   */
   groupPermissions: Record<string, BotGroupGrant[]>;
-  /** People the owner blocked (user ids): every message of theirs is ignored. */
   blockedUsers: string[];
 }
 
 export interface TelegramConfig extends BotAccessConfig {
   enabled: boolean;
   botToken: string;
-  /**
-   * my.telegram.org app credentials the bot signs in with over MTProto to send files over the
-   * Bot API's 50 MB upload limit. 0 / '' = not set (big files are not sent).
-   */
   apiId: number;
   apiHash: string;
   allowGroupCommands: boolean;
-  /**
-   * The answer to a link pasted alone — a forwarded post, a video's menu — takes that message's
-   * place, which is then deleted. On unless turned off; a config from before it is read as on.
-   */
   replaceLinkMessage: boolean;
-  /**
-   * Mirror of the accounts holding the `admin` grant, written on every change so an older build
-   * still finds its admins. Read only by the one-time permissions migration.
-   */
   adminUserIds: number[];
   llmDirect: BotLlmDirectConfig;
   pairing: TelegramPairingState;
   channels: TelegramChannel[];
-  /** Per-account grants, keyed by the stringified Telegram user id. No entry means no grants. */
   permissions: Record<string, BotGrant[]>;
-  /** Missing on configs written before per-account grants; set once the migration has run. */
   permissionsVersion?: number;
-  /** Copied into an account's grants when it pairs with a code; never shell or admin. */
   defaultGrants: BotGrant[];
-  /**
-   * What each group the owner allowed grants everyone in it, paired or not, keyed by chat id. No
-   * entry means the group waits for approval and the bot does nothing there; an empty list means
-   * allowed, granting everyone nothing.
-   */
   groupPermissions: Record<string, BotGroupGrant[]>;
-  /** People the owner blocked (user ids): every message of theirs is ignored. */
   blockedUsers: string[];
 }
 
@@ -292,39 +177,26 @@ export interface LineConfig extends BotAccessConfig {
   port: number;
   llmDirect: BotLlmDirectConfig;
   pairing: LinePairingState;
-  /** Per-account grants, keyed by the LINE user id. No entry means no grants. */
   permissions: Record<string, BotGrant[]>;
-  /** Missing on configs written before per-account grants; set once the migration has run. */
   permissionsVersion?: number;
-  /** Copied into an account's grants when it pairs with a code; never shell. */
   defaultGrants: BotGrant[];
-  /** What each allowed group or room grants everyone in it, keyed by its id. No entry = waits for approval. */
   groupPermissions: Record<string, BotGroupGrant[]>;
-  /** People the owner blocked (user ids): every message of theirs is ignored. */
   blockedUsers: string[];
 }
 
-/** A socket platform (`SocketBotPlatform`): pairing with a code, string ids, like LINE without the webhook. */
 export interface SocketBotConfig extends BotAccessConfig {
   pairing: LinePairingState;
 }
 
 export interface DiscordConfig extends SocketBotConfig {
-  /** The bot user's token (Developer Portal › Bot). */
   botToken: string;
 }
 
 export interface SlackConfig extends SocketBotConfig {
-  /** The bot token (`xoxb-…`, OAuth & Permissions). */
   botToken: string;
-  /** The app-level token with `connections:write` (`xapp-…`, Basic Information): opens Socket Mode. */
   appToken: string;
 }
 
-/**
- * LINE PC (`lineSelf`): no token. It reads the LINE PC database the LINE reader connector opens and
- * answers as the user's own account; the chats paired by code are its group permissions.
- */
 export type LineSelfConfig = SocketBotConfig;
 
 export interface SmtpConfig {
@@ -340,15 +212,11 @@ export interface ImapConfig {
 }
 
 export interface MailAccountConfig {
-  /** Short and stable: message ids the model passes around start with it. */
   id: string;
-  /** The address, which is also the sign-in name for both servers. */
   address: string;
-  /** How it signs in. For `microsoft`, `password` holds the refresh token (stored encrypted the same way). */
   auth: MailAuthKind;
   password: string;
   smtp: { host: string; port: number };
-  /** Blank host = the server the address implies (`mailProviders.ts`), or none (send only). */
   imap: ImapConfig;
 }
 
@@ -383,7 +251,6 @@ export type StoredConfig = Omit<Config, 'telegram' | 'line' | 'discord' | 'slack
   slack: StoredSlackConfig;
   byokInstances: StoredByokInstance[];
   mailAccounts: StoredMailAccount[];
-  /** Legacy single account: read once to move it into `mailAccounts`, then dropped. */
   smtp?: StoredSmtpConfig;
   imap?: ImapConfig;
 };
@@ -542,6 +409,7 @@ export const defaultStored: StoredConfig = {
     groupPermissions: {},
     blockedUsers: [],
   },
+  lineAccounts: { scope: 'all', bot: {} },
   mailAccounts: [],
   mailDefaultId: '',
   byokInstances: [],

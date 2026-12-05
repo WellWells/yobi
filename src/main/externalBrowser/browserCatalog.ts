@@ -1,22 +1,12 @@
-/*
- * The Chromium browsers Yobi knows how to drive over the DevTools pipe, with where each one lives on
- * every platform. Names are the vendors' own (not translated). `drm` says whether the browser can
- * play Netflix out of the box: Brave ships with Widevine off per profile ('opt-in'), plain Chromium
- * has no CDM at all ('no') and is listed only so the menu can say why it cannot be picked.
- */
-
 export type BrowserDrm = 'yes' | 'opt-in' | 'no';
 
 export interface BrowserEntry {
   id: string;
   label: string;
   drm: BrowserDrm;
-  /** Windows: the executable below one of the install roots (Program Files, x86, LocalAppData). */
   winRel?: string;
-  /** macOS: bundle ids for Spotlight, and the .app name for the /Applications fallback. */
   bundleIds?: readonly string[];
   macApp?: string;
-  /** Linux: command names in /usr/bin or on PATH. */
   linuxNames?: readonly string[];
 }
 
@@ -106,13 +96,11 @@ export function catalogEntry(id: string): BrowserEntry | null {
   return BROWSER_CATALOG.find((entry) => entry.id === id) ?? null;
 }
 
-/** The catalog entry a Windows executable path is an install of, matched on its folder layout. */
 export function entryForWindowsExe(exe: string): BrowserEntry | null {
   const lower = exe.toLowerCase();
   return BROWSER_CATALOG.find((entry) => entry.winRel && lower.endsWith(`\\${entry.winRel.toLowerCase()}`)) ?? null;
 }
 
-/** The catalog entry a macOS bundle id belongs to (Launch Services stores some ids lowercased). */
 export function entryForBundleId(bundleId: string): BrowserEntry | null {
   const lower = bundleId.toLowerCase();
   return BROWSER_CATALOG.find((entry) => entry.bundleIds?.some((id) => id.toLowerCase() === lower)) ?? null;

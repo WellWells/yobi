@@ -1,10 +1,3 @@
-/**
- * Keeps the law index on disk and open: downloads the Ministry of Justice's two exports (laws
- * ~6 MB, orders ~25 MB zipped, no key), builds the index in a worker into a hidden temporary file
- * beside the real one and renames it over, and rebuilds a week later in the background while the
- * old index keeps answering. Concurrent callers share one build. Dependencies are parameters, so
- * the tests run it offline.
- */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -12,7 +5,6 @@ import AdmZip from 'adm-zip';
 import { buildLawIndex, type LawBuildResult, type LawExportPart } from './lawIndexBuild';
 import { LawIndex } from './lawIndex';
 
-/** The Ministry of Justice's open data exports (全國法規資料庫 API, JSON). */
 export const LAW_EXPORTS = [
   { source: 'law', url: 'https://law.moj.gov.tw/api/Ch/Law/JSON' },
   { source: 'order', url: 'https://law.moj.gov.tw/api/Ch/Order/JSON' },
@@ -23,12 +15,9 @@ const INDEX_FILE = 'laws.db';
 const TEMP_PREFIX = '.laws-';
 const TEMP_SUFFIX = '.tmp';
 
-/** The exports are refreshed weekly at most; a week-old index is rebuilt in the background. */
 export const LAW_REFRESH_MS = 7 * 24 * 3_600_000;
-/** After a failed rebuild, the next try waits this long (a broken site is not hit on every call). */
 export const LAW_RETRY_MS = 3_600_000;
 const DOWNLOAD_TIMEOUT_MS = 3 * 60_000;
-/** Both zips are well under this; anything bigger is not the export. */
 const DOWNLOAD_MAX_BYTES = 200 * 1024 * 1024;
 
 export type LawFetch = (url: string, init: { signal: AbortSignal }) => Promise<{ ok: boolean; status: number; arrayBuffer(): Promise<ArrayBuffer> }>;
@@ -65,7 +54,6 @@ async function download(fetchFn: LawFetch, url: string): Promise<Buffer> {
   }
 }
 
-/** The JSON file inside an export zip, inflated off the main thread. */
 function unzipJson(zipBytes: Buffer, url: string): Promise<Buffer> {
   const zip = new AdmZip(zipBytes);
   const entry = zip.getEntries().find((e) => !e.isDirectory && e.entryName.toLowerCase().endsWith('.json'));
@@ -104,10 +92,6 @@ export class LawStore {
     return { state: 'empty' };
   }
 
-  /**
-   * The open index. The first call opens the file, or downloads and builds it (tens of seconds);
-   * a week-old index answers at once and is rebuilt in the background.
-   */
   async ready(): Promise<LawIndex> {
     if (!this.index) this.index = this.openExisting();
     if (this.index) {
@@ -117,7 +101,6 @@ export class LawStore {
     return this.rebuild();
   }
 
-  /** Starts preparing the index without waiting (the connector being switched on). */
   prepare(): void {
     this.ready().catch(() => {});
   }
@@ -180,8 +163,6 @@ export class LawStore {
     const temp = path.join(this.dir, `${TEMP_PREFIX}${randomBytes(6).toString('hex')}${TEMP_SUFFIX}`);
     try {
       const result = await this.build(parts, temp, this.now());
-      // Windows cannot rename over a file that is still open: close the old index first. Queries
-      // are synchronous, so none is between statements here.
       this.close();
       fs.renameSync(temp, this.file);
       const index = new LawIndex(this.file);
@@ -190,7 +171,6 @@ export class LawStore {
       return index;
     } catch (err) {
       fs.rmSync(temp, { force: true });
-      // A failed rename left no index open; the old file, if any, is still whole.
       if (!this.index) this.index = this.openExisting();
       throw err;
     }

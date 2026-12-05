@@ -1,8 +1,3 @@
-/**
- * Builds the live, in-process Threads MCP connection: the threads.com reader behind an McpServer,
- * linked to an SDK Client over InMemoryTransport (no network, no port). Loaded lazily by the
- * registry. The agent's tool is the owner's, so it reads with the sign-in whenever there is one.
- */
 import { readThreadsPostThread } from '../flow/skills/threadsReader';
 import type { XThread } from '../flow/skills/xPosts';
 import { createThreadsMcpServer, type ThreadsServiceLike } from './threadsMcpServer';

@@ -99,9 +99,6 @@ export async function searchOutputFiles(query: string): Promise<OutputFile[]> {
   try {
     const headingAliases = await loadMarkdownHeadingAliases();
     const filePaths = await getOutputMarkdownPaths(dir);
-    // Read concurrently, like `listOutputFiles`: the search palette debounces at 80ms, so a
-    // sequential pass over the whole archive lands on the main process once per keystroke and
-    // grows with every conversation ever saved.
     const matches = await Promise.all(
       filePaths.map(async (filePath) => {
         try {
@@ -121,18 +118,11 @@ export async function searchOutputFiles(query: string): Promise<OutputFile[]> {
   }
 }
 
-/** The file with the folder in outputs it is in (its top folder when nested deeper). */
 export function inFolder(file: OutputFile, outputDir: string): OutputFile {
   const folder = folderOfRelativePath(path.relative(outputDir, file.path));
   return folder ? { ...file, folder } : file;
 }
 
-/**
- * Crawled off the main thread on purpose: this runs after every saved answer, on every
- * debounced search keystroke and once per flow history write, and a sync crawl blocks IPC and
- * window events for as long as it takes — which grows with the size of the archive.
- * Dot-named folders and files are not conversations (`.git`, an editor's settings, temp files).
- */
 export async function getOutputMarkdownPaths(dir: string): Promise<string[]> {
   if (!existsSync(dir)) return [];
   const paths = await new fdir()
@@ -200,8 +190,6 @@ function extractMetaByAliases(content: string, headingAliases: Set<string>): str
     if (!headingAliases.has(headingMatch[1].trim())) continue;
     const sectionLines: string[] = [];
     for (let j = i + 1; j < lines.length; j += 1) {
-      // Stop at the first turn's `yobi:turn` marker, which sits between the `## Time` value
-      // and `## Prompt`.
       if (/^##\s+/.test(lines[j]) || /^<!--\s*yobi:/.test(lines[j].trim())) break;
       sectionLines.push(lines[j]);
     }
@@ -217,12 +205,10 @@ function readOutputFile(
   headingAliases: MarkdownHeadingAliases,
 ): { file: OutputFile; doc: ConversationDoc | null } {
   const name = path.basename(filePath);
-  // A file with no title is given its id as line 1; the row still shows the file's own first words.
   const shown = withoutLeadingThreadMarker(content);
   const firstLine = shown.split('\n')[0]?.trim() ?? '';
   const h1Match = firstLine.match(/^#\s+(.+)$/);
   const doc = content ? parseConversationDoc(content, headingAliases) : null;
-  // A Notion document has no turns: its time is when its text last changed, its tag is Notion.
   const notion = doc?.thread.notion && notionDocParts(content) ? doc.thread.notion : null;
   if (notion) {
     return {
@@ -230,7 +216,6 @@ function readOutputFile(
         name,
         path: filePath,
         timestamp: toIsoTimestamp(notion.at) || extractTimestampFromFileName(name),
-        // Notion's title is rich text ("**…**"): the row shows its words.
         preview: h1Match ? plainNotionTitle(h1Match[1] ?? '') || name : name,
         provider: 'Notion',
         turns: 1,
@@ -246,8 +231,6 @@ function readOutputFile(
   const timestamp = latestTurnTimestamp(doc?.turns ?? [])
     || extractTimestampFromContent(content, headingAliases.time)
     || extractTimestampFromFileName(name);
-  // Without a title the row previews the opening text, never a `yobi:` marker (a pinned file
-  // without an H1 carries its thread marker on line 1).
   const preview = h1Match
     ? h1Match[1]
     : (withoutMarkerLines(shown).slice(0, 200).replace(/\n/g, ' ').trim() || name);
@@ -275,11 +258,6 @@ export function buildOutputFile(filePath: string, content: string, headingAliase
   return readOutputFile(filePath, content, headingAliases).file;
 }
 
-/**
- * Matches what the row and the conversation show: the title, the provider badge, the prompts
- * and the answers — not the metadata sections, headings and JSON markers stored around them.
- * The raw text is checked first only as a cheap reject, since everything visible is in it.
- */
 export function matchOutputFile(
   filePath: string,
   content: string,
@@ -296,7 +274,6 @@ export function matchOutputFile(
   return visible.includes(keyword) ? file : null;
 }
 
-/** A title as a file name stem, every character a file system refuses turned to a space; '' when none is left. */
 export function safeFileStem(title: string): string {
   return title
     .replace(/[<>:"/\\|?*\u0000-\u001F]/g, ' ')
@@ -330,12 +307,6 @@ function extractTimestampFromFileName(name: string): string {
   return toIsoTimestamp(`${year}-${month}-${day}T${hour}:${minute}:${second}`);
 }
 
-/**
- * When the conversation last moved: the newest reply time any turn recorded. The list is ordered
- * by it, the way chat sites order theirs, so a follow-up lifts an old conversation back to the
- * top; the `## Time` section only records when the first turn was saved. File mtime is not used:
- * renaming, retitling and thread-marker stamps rewrite the file without anyone talking.
- */
 function latestTurnTimestamp(turns: readonly ConversationTurn[]): string {
   let latest = '';
   for (const turn of turns) {
@@ -345,10 +316,6 @@ function latestTurnTimestamp(turns: readonly ConversationTurn[]): string {
   return latest;
 }
 
-/**
- * When the conversation began, for the "created" sort: the earliest time a turn recorded, else the
- * `## Time` section (written with the first turn), else the file name's stamp. ISO, or ''.
- */
 export function conversationCreatedAt(
   turns: readonly Pick<ConversationTurn, 'meta'>[],
   sectionTime: string,

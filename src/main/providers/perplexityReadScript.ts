@@ -1,7 +1,5 @@
-/** Anchor for one answer turn; the legacy id form is kept for threads still served the older markup. */
 export const PPLX_RESPONSE_SELECTOR = '[id^="markdown-content-"], .prose[data-renderer="lm"]';
 
-/** Every shape the ask box has taken. One source, shared with the page-reuse gate. */
 export const PPLX_INPUT_SELECTORS = [
   '#ask-input[contenteditable="true"]',
   'div.chat-input-container #ask-input',
@@ -9,27 +7,19 @@ export const PPLX_INPUT_SELECTORS = [
   'div[contenteditable="true"][data-lexical-editor="true"]',
 ];
 
-/**
- * The box around the ask field and its buttons. The page has marked it two ways; the newer one
- * comes first, and both are kept because which one a visitor is served is the page's choice.
- */
 export const PPLX_COMPOSER_BOX_SELECTORS = ['[data-composer="true"]', '[data-ask-input-container="true"]'];
 export const PPLX_COMPOSER_BOX_SELECTOR = PPLX_COMPOSER_BOX_SELECTORS.join(', ');
 
-/** A selector for `inner` inside the ask box, whichever way the box is marked. */
 export function pplxInComposerBox(inner: string): string {
   return PPLX_COMPOSER_BOX_SELECTORS.map((box) => `${box} ${inner}`).join(', ');
 }
 
-/** Wrapper around an answer's final text. Not a completion signal: it mounts with the first token. */
 export const PPLX_FINAL_TEXT_SELECTOR = '[data-workflow-final-text]';
 
-/** Icon id of the control Perplexity swaps in for the send button while it answers. */
 export const PPLX_STOP_ICON_ID = '#pplx-icon-player-stop-filled';
 
 const ANCHOR = JSON.stringify(PPLX_RESPONSE_SELECTOR);
 
-/** How long the text must sit still, stop control gone, before an answer with no action row counts as done. */
 const QUIET_MS = 3_000;
 
 export const INJECTED_PPLX_READ_JS = `
@@ -190,7 +180,6 @@ export const INJECTED_PPLX_READ_JS = `
       hasGeneratedImageAsset(content) || hasGeneratedImageAsset(anchor);
   }
 
-  /** Up from the moment a turn is sent until its last token lands. */
   function isPerplexityGenerating() {
     var uses = document.querySelectorAll(${JSON.stringify(pplxInComposerBox('button use'))});
     for (var i = 0; i < uses.length; i++) {
@@ -199,7 +188,6 @@ export const INJECTED_PPLX_READ_JS = `
     return false;
   }
 
-  /** Finished: the stop control is gone and the turn shows its action row or an image answer's toolbar. */
   function isAnswerSettled(anchor) {
     if (!anchor || isPerplexityGenerating()) return false;
     return findCopyButtonFor(anchor) !== null || findImageActionToolbarFor(anchor) !== null;
@@ -210,17 +198,11 @@ export const INJECTED_PPLX_READ_JS = `
     return node ? (node.innerText || '').trim() : '';
   }
 
-  /** The newest answer before a send: the one a new turn has to displace. */
   function snapshotLatestAnswer() {
     var anchor = getLatestResponseAnchor();
     return { anchor: anchor, text: answerTextOf(anchor) };
   }
 
-  /**
-   * A long thread unmounts its oldest answers, so the count can stop growing. A latest answer that
-   * is a different node with different text from the one seen before the send also counts as new;
-   * a re-render can hand back an equivalent node for the previous answer.
-   */
   function hasNewResponse(baseline, seen) {
     if (getResponseNodes().length > baseline) return true;
     if (!seen || !seen.anchor) return false;
@@ -229,7 +211,6 @@ export const INJECTED_PPLX_READ_JS = `
     return answerTextOf(latest) !== seen.text && hasAnswerContent(latest);
   }
 
-  /** Thread title: the heading if present, else the document title (the thread's opening query). */
   function readThreadTitle() {
     var queryEl = document.querySelector('[role="heading"][aria-level="1"] span.select-text, [role="heading"][aria-level="1"] span, h1 span');
     var queryText = queryEl ? (queryEl.innerText || '').trim() : '';
@@ -264,7 +245,6 @@ export const INJECTED_PPLX_READ_JS = `
         pplxLastLen = curLen;
         pplxLastChangeAt = Date.now();
       }
-      // A finished answer whose action row never renders.
       if (!isPerplexityGenerating() && Date.now() - pplxLastChangeAt >= QUIET_MS) break;
       if (pplxLastChangeAt !== null && Date.now() - pplxLastChangeAt > NO_CHANGE_LIMIT) {
         throw new Error('Timeout: Perplexity response stopped updating');

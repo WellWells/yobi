@@ -8,23 +8,12 @@ import { TemplateRail } from './TemplateRail';
 interface FlowTemplateGalleryProps {
   t: (key: string) => string;
   query: string;
-  /** Its own search box (the dialog); the landing page's 範本 tab searches from the page's toolbar. */
   onQueryChange?: (query: string) => void;
   onPick: (template: FlowTemplate) => void;
-  /** Creates an empty flow: the gallery is where a new flow starts, so starting blank lives here too. */
   onBlank: () => void;
-  /**
-   * Opens "Create with AI", seeded with the search when nothing in the catalogue matched it: that
-   * text is the user's own words for the flow they were looking for.
-   */
   onGenerate: (seed: string) => void;
 }
 
-/**
- * Rail order, least to set up first: selected text needs nothing, a folder needs one answer and no
- * bot, then the scheduled rails, split by what they bring you so none of them runs to a third
- * screen, and the slash commands last.
- */
 const CATEGORIES: { key: TemplateCategory; labelKey: string; descKey: string }[] = [
   { key: 'hotkey', labelKey: 'flow.templates.category.hotkey', descKey: 'flow.templates.category.hotkey.desc' },
   { key: 'file', labelKey: 'flow.templates.category.file', descKey: 'flow.templates.category.file.desc' },
@@ -34,10 +23,6 @@ const CATEGORIES: { key: TemplateCategory; labelKey: string; descKey: string }[]
   { key: 'command', labelKey: 'flow.templates.category.command', descKey: 'flow.templates.category.command.desc' },
 ];
 
-/**
- * Everything a template can be recognised by. The raw skill type is in there alongside its
- * translated name so "line" finds the LINE templates whichever language the app is in.
- */
 function haystack(tpl: FlowTemplate, t: (key: string) => string): string {
   return [
     t(tpl.titleKey),
@@ -48,7 +33,6 @@ function haystack(tpl: FlowTemplate, t: (key: string) => string): string {
   ].join(' ').toLowerCase();
 }
 
-/** The template catalogue: the "new flow" dialog's body, and the landing page's 範本 tab. */
 export const FlowTemplateGallery: React.FC<FlowTemplateGalleryProps> = ({
   t, query, onQueryChange, onPick, onBlank, onGenerate,
 }) => {
@@ -87,7 +71,7 @@ export const FlowTemplateGallery: React.FC<FlowTemplateGalleryProps> = ({
           />
         )}
 
-        {/* Not filtered by the search: they are the way out when nothing in the catalogue fits. */}
+        {}
         <Group gap="xs">
           <Button variant="default" size="xs" leftSection={<Plus size={14} />} onClick={onBlank}>
             {t('flow.templates.blank')}

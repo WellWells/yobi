@@ -1,7 +1,3 @@
-/**
- * Keeps signed-out Perplexity anonymous: each new conversation starts with cleared site data,
- * and a timer clears leftovers. Follow-ups and signed-in sessions are left alone.
- */
 import { session } from 'electron';
 import type { Cookie, Session, WebContents } from 'electron';
 import { sendLog } from '../helpers';
@@ -12,10 +8,6 @@ import { isPerplexitySignedIn } from './perplexitySession';
 
 const WORKER_PARTITION = 'persist:gemini';
 
-/**
- * Cookies are cleared at the registrable-domain level (`perplexity.ai`, so `.count.perplexity.ai`
- * too) and never beyond it: the same partition holds the Gemini, Claude and ChatGPT sign-ins.
- */
 export const PERPLEXITY_ORIGINS = ['https://www.perplexity.ai', 'https://perplexity.ai'] as const;
 
 const PERPLEXITY_VISITOR_DATA = [
@@ -28,10 +20,6 @@ const PERPLEXITY_VISITOR_DATA = [
   'backgroundFetch',
 ] as const;
 
-/**
- * Perplexity's reply when it refuses this visitor. Matched whole, so an answer that merely
- * mentions signing up is not taken for it.
- */
 const SIGN_IN_WALL_REPLY = /^sign up and repeat your request\.?$/i;
 
 export const PERPLEXITY_SIGN_IN_WALL_ERROR = 'Perplexity asked to sign in';
@@ -56,18 +44,12 @@ export function isPerplexityPage(url: string): boolean {
   }
 }
 
-/** Every cookie of perplexity.ai and its subdomains; `cookies.get({ domain })` misses `www.` and other subdomains. */
 export async function perplexityCookies(ses: Session): Promise<Cookie[]> {
   return (await ses.cookies.get({})).filter((cookie) => isPerplexityHost(cookie.domain ?? ''));
 }
 
-/** How many questions Perplexity answers a visitor before it demands a sign-in. */
 export const PERPLEXITY_VISITOR_QUESTIONS = 2;
 
-/**
- * Whether the signed-out visitor has used its questions, read from the site's own counter. A
- * counter that is missing or unreadable is not taken as spent.
- */
 export async function isPerplexityVisitorSpent(ses: Session): Promise<boolean> {
   if (await isPerplexitySignedIn(ses)) return false;
   const meta = (await perplexityCookies(ses)).find((cookie) => cookie.name === 'pplx.metadata')?.value;
@@ -80,11 +62,6 @@ export async function isPerplexityVisitorSpent(ses: Session): Promise<boolean> {
   }
 }
 
-/**
- * Forgets the anonymous visitor. A page still open on the site would write its ids straight back
- * from memory, so it is blanked first. Resolves whether there was a visitor to forget; a signed-in
- * session resolves false and is left alone.
- */
 export async function forgetPerplexityVisitor(ses: Session, wc?: WebContents | null): Promise<boolean> {
   if (await isPerplexitySignedIn(ses)) return false;
   const cookies = await perplexityCookies(ses);
@@ -95,10 +72,6 @@ export async function forgetPerplexityVisitor(ses: Session, wc?: WebContents | n
   return cookies.length > 0;
 }
 
-/**
- * The timer's turn: gives way to a send in progress, a sign-in (it runs in this same partition, and
- * wiping it mid-way takes the login's own cookies) and a worker on screen for a challenge.
- */
 export async function wipeIdlePerplexityVisitor(): Promise<void> {
   if (llmLane.busy || isWorkerRevealed() || isSignInWindowOpen()) return;
   await llmLane.runExclusive(async () => {

@@ -1,12 +1,6 @@
 import type { LinePairedUser, LinePairingState } from '../../shared/types';
 import { findPendingCode, issuePendingCode, prunePendingCodes, revokePendingCode } from '../pairingCodes';
 
-/*
- * Pairing for platforms whose ids are strings (LINE, Discord, Slack): codes from the settings page,
- * consumed by `/pair <code>` in a private chat, and the paired accounts with their names. Telegram
- * keeps numeric ids and its own module.
- */
-
 export type BotPairingState = LinePairingState;
 export type BotPairedUser = LinePairedUser;
 
@@ -86,18 +80,9 @@ export function consumeBotPairingCode(
 export interface BotPairingBridge {
   isPairedUser: (userId: string) => boolean;
   consumePairingCode: (code: string, user: BotPairingUserProfile) => { ok: boolean; reason?: string };
-  /**
-   * The owner let this person in without a code: the same effects as a code pairing (default
-   * grants for an id not paired before, one save). False when the id was already paired or is
-   * empty — nothing changes then, so two taps at once are one pairing.
-   */
   pairWithoutCode: (user: BotPairingUserProfile) => boolean;
 }
 
-/**
- * `grantDefaults` runs when a code pairs an id that was not paired yet, before the one save, so
- * the account's default grants are written with its pairing.
- */
 export function createBotPairingBridge(
   getPairing: () => BotPairingState,
   savePairing: (next: BotPairingState) => void,

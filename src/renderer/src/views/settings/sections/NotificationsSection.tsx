@@ -17,11 +17,6 @@ interface Props {
   sectionGap: number;
 }
 
-/*
- * The page title already says Notifications, so the card has no title of its own. With the master
- * switch off every event switch reads off and is disabled: a dimmed but green switch looked like
- * "on". The saved per-event choices stay and come back when the master switch is turned on again.
- */
 export const NotificationsSection: React.FC<Props> = ({ system, t, showSection, sectionGap }) => {
   const enabled = system.notifyOnComplete;
 

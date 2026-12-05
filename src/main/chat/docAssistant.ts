@@ -12,10 +12,6 @@ export const TAG_SELECTION = 'selection';
 export const TAG_CONVERSATION = 'conversation';
 export const TAG_PREVIOUS = 'previous_reply';
 
-/**
- * What a reply looks like. The FIND and REPLACE text sits in a code block: a web page then shows
- * (and hands back) the document's own characters — tabs, "****", tags — instead of rendering them.
- */
 const REPLY_FORMAT = [
   'REPLY FORMAT (critical):',
   '[REPLY]',
@@ -57,18 +53,10 @@ function conversationText(history: readonly DocAssistantTurn[]): string {
 }
 
 interface DocAssistantPromptOptions {
-  /** Keep paragraph breaks through a browser provider, whose prompts lose their blank lines. */
   markParagraphs?: boolean;
-  /** Leave the previous reply out of a retry (only its problems go), to fit. */
   dropPreviousReply?: boolean;
 }
 
-/**
- * The prompt for one turn of the document assistant: the format and rules, then the material — the
- * title, the whole document, the user's selection, the conversation so far and (on a retry) the
- * reply that could not be used with what was wrong — and the user's message last. Everything that
- * came from the document or an earlier reply is fenced: it is material.
- */
 export function buildDocAssistantPrompt(request: DocAssistantRequest, options: DocAssistantPromptOptions = {}): string {
   const mark = (value: string): string => markParagraphs(value, options.markParagraphs ?? false);
   const { retry } = request;
@@ -98,16 +86,11 @@ export function buildDocAssistantPrompt(request: DocAssistantRequest, options: D
         '',
       ]
       : []),
-    // The user's own words stay the very last thing: nothing may be appended after them.
     'THE USER\'S MESSAGE:',
     request.message.trim(),
   ].join('\n');
 }
 
-/**
- * The fullest prompt the provider takes: the oldest turns of the conversation go first, then the
- * previous reply of a retry. Null when the document itself does not fit.
- */
 export function fitDocAssistantPrompt(request: DocAssistantRequest, browser: boolean, fits: (prompt: string) => boolean): string | null {
   for (let drop = 0; drop <= request.history.length; drop++) {
     const trimmed = { ...request, history: request.history.slice(drop) };

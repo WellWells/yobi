@@ -4,7 +4,6 @@ import { FlowUserError } from '../userError';
 
 const translate = createTranslator({ fetchFn: (url, init) => fetch(url, init) });
 
-/** Plain text in and out; only a complete translation reaches the next step. */
 export async function execTranslate(config: Record<string, string>, signal?: AbortSignal): Promise<string> {
   signal?.throwIfAborted();
   const text = config.text ?? '';

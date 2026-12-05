@@ -15,11 +15,6 @@ const IRRELEVANT_MARKER = 'NONE';
 
 const MAP_CONCURRENCY_CAP = 8;
 
-/**
- * A web provider has ONE worker window and `llmLane` is a Mutex, so its map phase is serial
- * however many slots we hand out. Saying 1 here keeps the log honest and stops eight documents
- * from queueing behind each other on the lane while their timeouts run down.
- */
 export function mapConcurrency(targetUrl: string): number {
   if (!isByokTargetUrl(targetUrl)) return 1;
   return Math.min(MAP_CONCURRENCY_CAP, byokConcurrencyCeiling(targetUrl));
@@ -27,24 +22,13 @@ export function mapConcurrency(targetUrl: string): number {
 
 export const MAP_MIN_DOC_CHARS = 1_500;
 
-/**
- * A very long page still has to be read whole, so it is split into provider-sized pieces and
- * summarized piece by piece. Capped because each piece is a round trip: on a web provider those
- * are serial at ~10 s, and a runaway page would eat the whole run's wall clock.
- */
 const MAX_CHUNKS_PER_DOC = 3;
 
 export interface DocumentMapper {
   enqueue(doc: SourceDoc): void;
-  /** `onEach` hears every page of `docs` finish, kept or dropped — including those already done. */
   collect(docs: SourceDoc[], onEach?: (kept: boolean) => void): Promise<SourceDoc[]>;
 }
 
-/**
- * Splits text into pieces that each fit `budget` (measured in chars+breaks, the tightest of the
- * two provider measures). Prefers a paragraph, then a line, then a sentence boundary, so a piece
- * does not start mid-sentence and lose the subject of what it is summarizing.
- */
 export function splitForBudget(text: string, budget: number, maxPieces: number): string[] {
   if (budget <= 0 || maxPieces <= 0) return [];
   if (charsPlusBreaks(text) <= budget) return [text];
@@ -64,7 +48,6 @@ export function splitForBudget(text: string, budget: number, maxPieces: number):
   return pieces.map((piece) => piece.trim()).filter(Boolean);
 }
 
-/** Where to cut a piece so the next one starts cleanly; never earlier than half of it. */
 function lastBoundary(head: string): number {
   const floor = Math.floor(head.length / 2);
   for (const marker of ['\n\n', '\n', '。', '. ']) {
@@ -81,18 +64,8 @@ export function runMapCompletion(targetUrl: string, prompt: string): Promise<str
   return runWorkerCompletion(prompt, targetUrl, WEB_MAP_TIMEOUT_MS, 'map');
 }
 
-/**
- * A BYOK page longer than this is cut to its best paragraphs before its summary (`relevantWindows`).
- * A web provider keeps its own chunking: it summarizes at most 3 pages, and its cost is the round
- * trip, not the length.
- */
 export const MAP_TRIM_CHARS = 12_000;
 
-/**
- * `trimFor`: the planned queries of a search (a question in one language often has pages in
- * another). Given, a long BYOK page is cut to what is about the question and them before its
- * summary; without it every page is summarized whole — pages the user named are never cut.
- */
 export function createDocumentMapper(query: string, targetUrl: string, locale: string, trimFor?: string): DocumentMapper {
   const language = languageForLocale(locale);
   const semaphore = new Semaphore(mapConcurrency(targetUrl));
@@ -114,8 +87,6 @@ export function createDocumentMapper(query: string, targetUrl: string, locale: s
     const summaries: string[] = [];
     for (const [index, piece] of pieces.entries()) {
       try {
-        // Serial even on BYOK: the pieces of ONE document share a concurrency slot, so a long
-        // page cannot starve the other documents of the map phase.
         const response = await runMapCompletion(targetUrl, buildMapPrompt(query, doc, piece, language));
         const summary = response.trim();
         if (summary && !isIrrelevant(summary)) summaries.push(summary);

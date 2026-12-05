@@ -1,9 +1,3 @@
-/**
- * In-process MCP server exposing Facebook reading as a tool for `/agent`.
- *
- * Takes an injected reader; the real one, which reads facebook.com with the user's sign-in, is
- * wired in facebookConnection.ts.
- */
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { parseFacebookUrl } from '../../shared/facebookLinks';
 import { localIso } from '../x/xMcpServer';
@@ -13,7 +7,6 @@ import type { XMedia, XPost, XThread } from '../flow/skills/xPosts';
 export const FACEBOOK_SERVER_NAME = 'Facebook';
 
 export interface FacebookServiceLike {
-  /** The post at a rebuilt facebook.com URL; throws what the person can act on. */
   read: (url: string) => Promise<XThread>;
 }
 

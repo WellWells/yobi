@@ -42,6 +42,7 @@ export function createDefaultStep(type: SkillType = 'shell', outputKey?: string,
     research: t('flow.skill.research'),
     gmap_reviews: t('flow.skill.gmap_reviews'),
     line_read: t('flow.skill.line_read'),
+    line_send: t('flow.skill.line_send'),
     telegram_read: t('flow.skill.telegram_read'),
     mcp: t('flow.skill.mcp'),
     loop: t('flow.skill.loop'),
@@ -114,7 +115,6 @@ export function cloneFlow(flow: FlowDefinition): FlowDefinition {
 
 export { findMatchingMarker };
 
-/** The first `${base}_${n}` (n counting up from `start`) that no step's outputKey already uses. */
 export function nextFreeOutputKey(base: string, steps: SkillInstance[], start: number): string {
   const taken = new Set(steps.map((s) => s.outputKey?.trim()).filter(Boolean));
   let n = Math.max(1, start);
@@ -122,11 +122,6 @@ export function nextFreeOutputKey(base: string, steps: SkillInstance[], start: n
   return `${base}_${n}`;
 }
 
-/**
- * A copy of the step at `index` to put right after it, with new ids and outputKeys no step uses.
- * A loop or condition copies its whole block (up to its end marker), and references inside the
- * copy to the block's own outputs follow the copy. Null for an end marker alone or a bad index.
- */
 export function copyStepBlock(steps: SkillInstance[], index: number): { insertAt: number; copies: SkillInstance[] } | null {
   const source = steps[index];
   if (!source || source.type === 'end_loop' || source.type === 'end_if') return null;
@@ -158,8 +153,6 @@ export function copyStepBlock(steps: SkillInstance[], index: number): { insertAt
   return { insertAt: end + 1, copies };
 }
 
-/** Where a new step goes: before a trailing end_loop/end_if (inside that block), else at the end. */
-/** What a step is set to do, comparable across edits: a run's result is stale for it when this changed. */
 export function stepRunKey(step: SkillInstance): string {
   const config = Object.fromEntries(Object.entries(step.config).filter(([, value]) => value !== undefined).sort(([a], [b]) => a.localeCompare(b)));
   return JSON.stringify([step.type, step.label, step.outputKey ?? '', config]);
@@ -170,13 +163,8 @@ export function stepInsertIndex(steps: SkillInstance[]): number {
   return last && (last.type === 'end_loop' || last.type === 'end_if') ? steps.length - 1 : steps.length;
 }
 
-// Steps that have a key but never produce a list worth looping over, plus every step with no output.
 const NON_LOOP_SOURCES: ReadonlySet<SkillType> = new Set<SkillType>(['clipboard', 'bot', 'loop', ...SKILLS_WITHOUT_OUTPUT_KEY]);
 
-/**
- * The variable name for a new loop put at `at`: `item`, unless a loop it lands in already binds
- * that name (the inner one would hide the outer item for its whole body), then `item2`, `item3`…
- */
 export function freeLoopVarName(steps: SkillInstance[], at: number): string {
   const open: string[] = [];
   for (let i = 0; i < Math.min(at, steps.length); i++) {
@@ -190,10 +178,6 @@ export function freeLoopVarName(steps: SkillInstance[], at: number): string {
   return `item${n}`;
 }
 
-/**
- * The step a new loop should read:the nearest step before `before` that has a real outputKey.
- * A closed loop's body is jumped over — its keys no longer exist after its end_loop.
- */
 export function findLoopSource(steps: SkillInstance[], before: number): SkillInstance | undefined {
   for (let i = Math.min(before, steps.length) - 1; i >= 0; i--) {
     const step = steps[i];
@@ -208,14 +192,8 @@ export function findLoopSource(steps: SkillInstance[], before: number): SkillIns
   return undefined;
 }
 
-// Fields only main writes; the editor never edits them, so main's value always wins.
 const MAIN_OWNED_FIELDS: ReadonlySet<string> = new Set(['updatedAt']);
 
-/**
- * Lays main's reply to a save over the editor copy. A top-level field the user changed after the
- * request was sent keeps the user's edit (the flow then stays unsaved); every other field takes
- * main's copy, so normalization and a forced `enabled: false` still land.
- */
 export function mergeSaveReply(current: FlowDefinition, sent: FlowDefinition, saved: FlowDefinition): FlowDefinition {
   const cur = current as unknown as Record<string, unknown>;
   const req = sent as unknown as Record<string, unknown>;

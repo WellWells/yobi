@@ -1,16 +1,3 @@
-/**
- * Any file Chromium can show, as a PDF (`export_file` with "file"). Each kind becomes an HTML page
- * that `htmlToPdf.ts` prints offline:
- * - .docx/.xlsx/.pptx: OfficeCLI's HTML rendering (Yobi's managed copy, or the one found on the
- *   computer; the Office connector need not be on).
- * - .html/.htm: the file itself, which may load what lies beside it.
- * - pictures and .svg: inlined as data: URLs on a page that fits them.
- * - .txt, .csv/.tsv, code and data: escaped text, a table for CSV/TSV.
- * - .md: handed back as Markdown, for the card style every other answer file is drawn in.
- * - .pdf: as it is.
- * The old binary formats (.doc/.xls/.ppt), OpenDocument, RTF and EPUB need LibreOffice; they are
- * refused, and the user is told they cannot be converted.
- */
 import { execFile } from 'node:child_process';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
@@ -23,7 +10,6 @@ import { printOfficeHtmlFile } from './officeHtmlPrint';
 
 const run = promisify(execFile);
 
-/** Past this the file is not a document someone wants printed in a chat answer. */
 export const FILE_TO_PDF_MAX_BYTES = 50 * 1024 * 1024;
 const OFFICE_RENDER_TIMEOUT_MS = 120_000;
 
@@ -43,7 +29,6 @@ const NEEDS_LIBREOFFICE = new Set(['.doc', '.xls', '.ppt', '.odt', '.ods', '.odp
 
 export type FileToPdf = { pdf: Buffer } | { markdown: string };
 
-/** A file this module cannot turn into a PDF; the message is for the model. */
 export class FileToPdfError extends Error {
   constructor(message: string) {
     super(message);
@@ -51,7 +36,6 @@ export class FileToPdfError extends Error {
   }
 }
 
-/** Every extension `fileToPdf` takes, for the tool description and tests. */
 export function pdfSourceKind(file: string): 'pdf' | 'office' | 'html' | 'markdown' | 'image' | 'table' | 'text' | 'libreoffice' | null {
   const ext = path.extname(file).toLowerCase();
   if (ext === '.pdf') return 'pdf';
@@ -78,7 +62,6 @@ function page(title: string, body: string): string {
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>${PAGE_STYLE}</head><body>${body}</body></html>`;
 }
 
-/** Splits CSV/TSV into rows, honouring double quotes (a quoted field may hold the separator and newlines). */
 export function parseDelimited(text: string, separator: string): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
@@ -134,10 +117,8 @@ async function officeToPdf(file: string, signal?: AbortSignal): Promise<Buffer> 
   }
 }
 
-/** Several pictures beside one another in a chat are one PDF: this many at most. */
 export const PICTURES_TO_PDF_MAX = 50;
 
-/** One page per picture, each fitted to the page, in the order given. The caller has checked they may be read. */
 export async function picturesToPdf(files: readonly string[], signal?: AbortSignal): Promise<Buffer> {
   if (files.length > PICTURES_TO_PDF_MAX) throw new FileToPdfError(`One PDF holds ${PICTURES_TO_PDF_MAX} pictures at most.`);
   const other = files.find((file) => !IMAGE_TYPES[path.extname(file).toLowerCase()]);
@@ -155,12 +136,10 @@ export async function picturesToPdf(files: readonly string[], signal?: AbortSign
   return printPage(page(path.basename(files[0] ?? ''), body), signal);
 }
 
-/** Turns one readable file into PDF bytes (or Markdown for the card renderer). The caller has checked it may be read. */
 export async function fileToPdf(file: string, signal?: AbortSignal): Promise<FileToPdf> {
   const kind = pdfSourceKind(file);
   const name = path.basename(file);
   if (kind === 'libreoffice') {
-    // Said plainly, with nothing to do on a computer: the user may be on a phone.
     throw new FileToPdfError(`"${name}" is an older or OpenDocument format (.doc, .xls, .ppt, OpenDocument, RTF, EPUB…) this app cannot turn into a PDF. Tell the user plainly that this format cannot be converted here; do not try another way.`);
   }
   if (!kind) {

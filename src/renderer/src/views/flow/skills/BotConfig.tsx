@@ -2,6 +2,7 @@ import React, { useId } from 'react';
 import { Stack, Text } from '@mantine/core';
 import { AppTextarea } from '../../../components/AppTextarea';
 import { ChatRecipientPicker } from '../../../components/ChatRecipientPicker';
+import { LineAccountSelect } from '../../../components/LineAccountSelect';
 import { ToggleSwitch } from '../../../components/ToggleSwitch';
 import { SelectDropdown } from '../../../components/SelectDropdown';
 import type { BotPlatform } from '../../../../../shared/types';
@@ -14,11 +15,6 @@ import { fillTemplate } from '../../../../../shared/fillTemplate';
 
 const TEMPLATE_RE = /\{\{[^}]+\}\}/;
 
-/**
- * What the step's choices become on each platform, as the sender makes them: Telegram, Discord
- * and Slack send buttons; LINE has none, so the official account lists the command to type under
- * the message and LINE PC (the user's own account) numbers the lines for a reply.
- */
 function buttonsDescKey(platform: BotPlatform | 'auto'): string {
   if (platform === 'line') return 'flow.skill.bot.choices.line.desc';
   if (platform === 'lineSelf') return 'flow.skill.bot.choices.lineSelf.desc';
@@ -28,18 +24,12 @@ function buttonsDescKey(platform: BotPlatform | 'auto'): string {
 
 export type AttachmentType = 'auto' | 'photo' | 'document' | 'video' | 'audio';
 
-/**
- * How an attachment may be sent, as each sender reads `attachmentType`: Telegram picks among all
- * five; Discord, Slack and LINE PC only tell a picture ("photo": the URL goes as an image) from a
- * link; LINE decides by itself. `auto` (and a variable) may land on Telegram, so it offers all.
- */
 export function botAttachmentTypes(platform: BotPlatform | 'auto'): AttachmentType[] {
   if (platform === 'telegram' || platform === 'auto') return ['auto', 'photo', 'document', 'video', 'audio'];
   if (platform === 'line') return [];
   return ['auto', 'photo'];
 }
 
-/** A LINE PC step naming more chats than one step may send to: every run would refuse it. */
 export function lineSelfRecipientOverflow(platform: BotPlatform | 'auto', recipients: string): number | null {
   if (platform !== 'lineSelf') return null;
   const count = recipientTokens(recipients).length;
@@ -49,14 +39,12 @@ export function lineSelfRecipientOverflow(platform: BotPlatform | 'auto', recipi
 export const BotConfig: React.FC<SkillConfigProps> = ({ step, onChange, t, flowVariables, flowTrigger, draftButton }) => {
   const messageId = useId();
   const rawPlatform = (step.config.platform ?? '').trim();
-  // A flow variable picks the bot at run time (the X gallery template's Telegram/LINE setting).
   const variablePlatform = TEMPLATE_RE.test(rawPlatform) ? rawPlatform : '';
   const platform = (variablePlatform ? 'auto' : rawPlatform || 'auto') as BotPlatform | 'auto';
   const chatIdsRaw = botStepTargets(step.config);
   const hasAttachment = (step.config.attachment ?? '').trim() !== '';
   const attachmentTypes = botAttachmentTypes(platform);
   const overflow = lineSelfRecipientOverflow(platform, chatIdsRaw);
-  // Buttons run the flow's bot command again: a flow no bot command starts sends none anywhere.
   const command = flowBotCommand([flowTrigger]);
 
   return (
@@ -84,7 +72,17 @@ export const BotConfig: React.FC<SkillConfigProps> = ({ step, onChange, t, flowV
       {platform === 'line' && (step.config.attachment ?? '').trim() !== '' && (
         <Text fz="xs" c="var(--warning-text)">{t('flow.skill.bot.platform.line.attachmentWarning')}</Text>
       )}
+      {platform === 'lineSelf' && <Text fz="xs" c="dimmed">{t('flow.skill.bot.platform.lineSelf.sendStep')}</Text>}
+      {platform === 'lineSelf' && (
+        <LineAccountSelect
+          value={step.config.account ?? ''}
+          onChange={(account) => onChange({ ...step.config, account })}
+          label={t('flow.skill.bot.account')}
+          hint={t('flow.skill.bot.account.hint')}
+        />
+      )}
       <ChatRecipientPicker
+        account={platform === 'lineSelf' ? step.config.account ?? '' : undefined}
         value={chatIdsRaw}
         onChange={(next) => onChange({ ...step.config, chatIds: next, chatId: '' })}
         platform={platform}
@@ -112,7 +110,7 @@ export const BotConfig: React.FC<SkillConfigProps> = ({ step, onChange, t, flowV
         autosize
         size="sm"
       />
-      {/* One file per line is an album, so the field keeps line breaks. */}
+      {}
       <AppTextarea
         label={t('flow.skill.bot.attachment')}
         placeholder={t('flow.skill.bot.attachment.placeholder')}

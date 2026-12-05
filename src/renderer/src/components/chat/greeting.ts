@@ -11,7 +11,6 @@ const SLOT_STARTS: ReadonlyArray<readonly [GreetingSlot, number]> = [
 
 const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const;
 
-/** A week without a conversation turns the greeting into "welcome back". */
 export const RETURNING_AFTER_MS = 7 * 24 * 60 * 60_000;
 
 const NAME_SEGMENT = /\[([^\]]*)\]/g;
@@ -51,10 +50,6 @@ function lineIndex(now: Date, slot: GreetingSlot, count: number): number {
   return ((day + slotOffset) % count) + 1;
 }
 
-/**
- * Welcome back beats the weekday line, which beats the slot pool. The first two read the current
- * locale only: an English "Happy Monday" must never surface in another language's UI.
- */
 export function resolveGreeting(
   now: Date,
   name: string,

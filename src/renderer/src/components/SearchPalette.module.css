@@ -1,7 +1,3 @@
-/* Query field and row highlight for the shared palette. Row content comes from renderRow;
-   this owns only the hover and keyboard-active state, so every palette highlights the same way. */
-
-/* Always autofocused, and the card is already the boundary: drop the global focus ring. */
 .input,
 .input:focus,
 .input:focus-visible {

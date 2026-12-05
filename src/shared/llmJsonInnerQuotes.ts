@@ -1,14 +1,3 @@
-/**
- * Escapes the quotes a model wrote inside a string without a backslash, as in
- * `"thought": "maybe the sequel ("Dune: Part Two"), load the skill"`. JSON.parse rejects it, and
- * jsonrepair gives up when the stray quote is followed by a bracket or by CJK text.
- *
- * A quote inside a string ends it only when what follows is structure: a key's quote is followed by
- * `:`; an array element's by `,` or `]`; an object value's by `}`, or by `,` and then the next
- * `"key":`. Every other quote is part of the text. A value that really ends with a quote followed
- * by `, "x"` and no colon is read as text — the same call a reader makes.
- */
-
 type Container = '{' | '[';
 
 const NEXT_KEY = /^\s*"(?:[^"\\]|\\.)*"\s*:/;

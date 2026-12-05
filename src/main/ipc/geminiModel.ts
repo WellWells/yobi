@@ -13,7 +13,6 @@ import {
 import { trustedGeminiCatalog } from '../providers/geminiModelScript';
 import { refreshModelList } from './modelListRefresh';
 
-/** Reads Gemini's model list into the cache when it is missing or stale (or `force`). */
 export function refreshGeminiModelList(force = false): Promise<void> {
   return refreshModelList(
     {
@@ -31,13 +30,10 @@ export function registerGeminiModelHandlers(): void {
 
   ipcMain.handle(IPC.GEMINI_MODEL_SET, (_event, patch: Partial<GeminiModelChoice> | undefined): GeminiModelState => {
     const state = setGeminiModelChoice(patch ?? {});
-    // Behind the lane, like every other touch of the worker: never under a running automation.
     void llmLane.runExclusive(() => syncGeminiModelIfParked(getWorkerWin()));
     return state;
   });
 
-  // Reads only a list that is missing or older than MODEL_CATALOG_MAX_AGE_MS: every Gemini send
-  // refreshes it on the way through, and the hourly check (modelCatalogRefresh.ts) does the rest.
   ipcMain.handle(IPC.GEMINI_MODEL_REFRESH, async (): Promise<GeminiModelState> => {
     await refreshGeminiModelList();
     return getGeminiModelState();

@@ -1,7 +1,3 @@
-/**
- * Builds the live, in-process translation connection: the translator over the network and the
- * files on this computer, behind an MCP server linked to an SDK Client. Loaded lazily by the registry.
- */
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { writeFileAtomic } from '../atomicWrite';
@@ -11,7 +7,6 @@ import { connectInProcess, type InProcessConnection } from '../mcp/inProcessServ
 import { createTranslateMcpServer, type SavedSubtitle } from './translateMcpServer';
 import { createTranslator } from './translateService';
 
-/** The workspace (Downloads/Yobi) is the one place the agent may write, under a name nothing there uses yet. */
 async function saveOutput(fileName: string, content: string): Promise<SavedSubtitle> {
   const dir = await agentWorkspaceDir();
   await fs.mkdir(dir, { recursive: true });

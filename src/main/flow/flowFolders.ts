@@ -11,18 +11,9 @@ import type {
 } from '../../shared/flowFolders';
 import type { FlowDefinition } from '../../shared/types';
 
-/*
- * The flow sidebar's folders, kept in `flow-folders.json` in the flow data dir. One change at a
- * time: every operation waits for the one before it. Ids of deleted flows stay in the file and are
- * left out of what is listed, so a flow brought back by a restore returns to its folder. The flows
- * themselves are never written here; a move that needs a new order asks `reorder` for it.
- */
-
 export interface FlowFolderStoreDeps {
   dir: () => string;
-  /** Every flow id, in `flows.json` order. */
   flowOrder: () => string[];
-  /** Saves the flows in this order (FlowManager.reorder): their content is left as it is. */
   reorder: (orderedIds: string[]) => Promise<FlowDefinition[]>;
   broadcast: (folders: FlowFolder[]) => void;
   log?: (line: string) => void;
@@ -35,9 +26,7 @@ function cloneFolders(folders: readonly FlowFolder[]): FlowFolder[] {
 }
 
 export class FlowFolderStore {
-  /** Null until read. */
   private folders: FlowFolder[] | null = null;
-  /** The file is there but does not parse: kept as `.bak` before the next write. */
   private damaged = false;
   private chain: Promise<unknown> = Promise.resolve();
 
@@ -59,7 +48,6 @@ export class FlowFolderStore {
     try {
       raw = await fs.readFile(this.file(), 'utf-8');
     } catch (err: unknown) {
-      // Missing is simply no folders; a file that cannot be read is kept like a damaged one.
       this.damaged = (err as NodeJS.ErrnoException)?.code !== 'ENOENT';
       this.folders = [];
       return this.folders;
@@ -76,7 +64,6 @@ export class FlowFolderStore {
     return this.folders;
   }
 
-  /** The folders as the window sees them: only flows that exist. */
   private view(folders: readonly FlowFolder[]): FlowFolder[] {
     const known = new Set(this.deps.flowOrder());
     return folders.map((folder) => ({ name: folder.name, flowIds: folder.flowIds.filter((id) => known.has(id)) }));
@@ -108,10 +95,6 @@ export class FlowFolderStore {
     return this.run(async () => this.view(await this.load()));
   }
 
-  /**
-   * Makes a folder. With `restoreIds` (undoing a delete) the flows among them still at the top
-   * level go back into it, and a folder of that name made meanwhile is used instead.
-   */
   create(name: string, restoreIds?: readonly string[]): Promise<FlowFolderResult> {
     return this.run(async () => {
       const folders = cloneFolders(await this.load());
@@ -152,7 +135,6 @@ export class FlowFolderStore {
     });
   }
 
-  /** Removes the folder; its flows stay where they are in the order, now at the top level. */
   remove(name: string): Promise<FlowFolderDeleteResult> {
     return this.run(async () => {
       const folders = cloneFolders(await this.load());
@@ -166,10 +148,6 @@ export class FlowFolderStore {
     });
   }
 
-  /**
-   * Files flows into `folder` (`''` = the top level): after the flows already there, or right
-   * before `before` (a drag dropped on that row). The order changes only when it has to.
-   */
   move(flowIds: readonly string[], folder: string, before?: string): Promise<FlowFolderMoveResult> {
     return this.run(async () => {
       const folders = cloneFolders(await this.load());
@@ -179,8 +157,6 @@ export class FlowFolderStore {
       const known = new Set(order);
       const target = targetIndex >= 0 ? folders[targetIndex]!.name : '';
       const homeOf = (id: string): string => folders.find((each) => each.flowIds.includes(id))?.name ?? '';
-      // Filed at the end, a flow already in the folder stays put (a mixed selection was offered
-      // the folder some of it is in); dropped before a row, it goes there.
       const moving = [...new Set(flowIds)].filter((id) => known.has(id) && (before !== undefined || homeOf(id) !== target));
       if (moving.length === 0) return { ok: true };
       const movingSet = new Set(moving);
@@ -196,7 +172,6 @@ export class FlowFolderStore {
     });
   }
 
-  /** A copy of a flow goes into the folder its original is in. */
   adoptDuplicate(sourceId: string, copyId: string): Promise<void> {
     return this.run(async () => {
       const folders = cloneFolders(await this.load());
@@ -207,7 +182,6 @@ export class FlowFolderStore {
     });
   }
 
-  /** Reads the file again (a backup was restored) and tells the window. */
   reload(): Promise<void> {
     return this.run(async () => {
       this.folders = null;
@@ -218,7 +192,6 @@ export class FlowFolderStore {
 
 let instance: FlowFolderStore | null = null;
 
-/** Made once main's IPC is registered, when the flow manager exists. */
 export function configureFlowFolders(deps: FlowFolderStoreDeps): FlowFolderStore {
   instance = new FlowFolderStore(deps);
   return instance;

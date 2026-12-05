@@ -24,20 +24,10 @@ import { newConversationId, recordConversationVersion } from '../history/convers
 import type { NotionApi } from './notionClient';
 import { readNotionSync, updateNotionSync, type NotionSyncState } from './notionSyncStore';
 
-/*
- * Keeping a Notion document and its page in step. A pull merges Notion's changes three ways
- * (base = what both last agreed on). A push reads the page first and sends only when Notion has
- * not changed since the last sync — so every `old_str` is matched against exactly the text it was
- * built from — and only the changes the user confirmed, one `update_content` each; then it reads
- * the page back so the local text is what Notion stored. Without a base, every difference is a
- * conflict for the user: nothing picks a side on its own.
- */
-
 type ApiFor = (server?: string) => NotionApi | null;
 
 let apiFor: ApiFor = () => null;
 
-/** Set once at start-up (the MCP-backed client). */
 export function configureNotionSync(deps: { apiFor: ApiFor }): void {
   apiFor = deps.apiFor;
 }
@@ -51,14 +41,11 @@ const blocksOf = (text: string): string[] => splitNotionBlocks(text).map((block)
 interface LoadedDoc {
   raw: string;
   parts: NotionDocParts;
-  /** Null for a file that has not been given one yet (a copy brought in by import). */
   id: string | null;
   state: NotionSyncState;
-  /** The state was on disk: there is a base to merge against. */
   known: boolean;
 }
 
-/** Stand-in state for a document with none: base = its own text, so nothing reads as pending. */
 function freshState(parts: NotionDocParts): NotionSyncState {
   return { v: 1, base: spaceNotionBlocks(parts.body), baseTitle: parts.title, baseEditedAt: '', syncedAt: '', conflicts: [] };
 }
@@ -72,7 +59,6 @@ async function loadDoc(filePath: string): Promise<LoadedDoc | null> {
   return { raw, parts, id, state: stored ?? freshState(parts), known: stored !== null };
 }
 
-/** The document's id, giving the file one (in its marker) when it has none. */
 function ensureId(filePath: string): Promise<string | null> {
   return withConversationFile(filePath, async () => {
     const raw = await fs.readFile(filePath, 'utf-8').catch(() => null);
@@ -92,17 +78,12 @@ function headingAbove(blocks: readonly string[], at: number): string {
   return '';
 }
 
-/**
- * A change that cannot go out: it touches a table, a child page or another block Yobi does not
- * send, or the text that anchors it would have to include one.
- */
 function hunkLocked(hunk: BlockHunk, base: readonly string[]): boolean {
   if ([...base.slice(hunk.start, hunk.end), ...hunk.next].some(isLockedNotionText)) return true;
   const update = buildUpdate(base, hunk);
   return update !== null && (isLockedNotionText(update.old_str) || isLockedNotionText(update.new_str));
 }
 
-/** One sync at a time per document: an insertion sent twice would land twice. */
 const docLocks = new Map<string, Mutex>();
 
 function exclusive<T>(filePath: string, task: () => Promise<T>): Promise<T> {
@@ -112,7 +93,6 @@ function exclusive<T>(filePath: string, task: () => Promise<T>): Promise<T> {
     lock = new Mutex();
     docLocks.set(key, lock);
   }
-  // Busy while queued too: the document is read here and written back after Notion answers.
   return whileConversationBusy(filePath, 'notion', () => lock.runExclusive(task));
 }
 
@@ -122,7 +102,6 @@ export async function notionDocStatus(filePath: string): Promise<NotionDocStatus
   const base = blocksOf(doc.state.base);
   const local = blocksOf(doc.parts.body);
   const conflicts = liveConflicts(doc.state.conflicts, local, base);
-  // Hunks come in order: each one's place in the local text is its base place moved by those before it.
   let shift = 0;
   const pending: NotionPendingChange[] = diffBlocks(base, local).map((hunk) => {
     const localStart = hunk.start + shift;
@@ -157,29 +136,20 @@ async function recordError(id: string | null, kind: NotionCallError): Promise<vo
   await updateNotionSync(id, (state) => (state ? { ...state, lastError: { kind, at: new Date().toISOString() } } : state));
 }
 
-/** Notion stores bullets as `-` whatever was sent; nothing else is taken as its rewriting. */
 function normalised(blocks: readonly string[]): string {
   return blocks.join('\n').replace(/^(\t*)[*+] /gm, '$1- ');
 }
 
 interface MergeInput {
   id: string;
-  /** What the file and Notion agreed on, as this merge starts (after a push: with the sent changes). */
   base: string[] | null;
   baseTitle: string;
-  /** The base the stored conflicts were placed against. */
   conflictBase: string[];
   conflicts: MergeConflict[];
   remote: NotionPage;
-  /** Base ranges this sync just sent, and what was sent there. */
   pushed: ReadonlyArray<{ start: number; end: number }>;
 }
 
-/**
- * Merges Notion's text into the file as it is now (read under the file's lock, so what the user
- * saved meanwhile is kept), keeps a version of the text before, and records Notion's text as the
- * new base. With no base, the differences are all conflicts and the file keeps its own text.
- */
 async function mergeRemote(filePath: string, input: MergeInput): Promise<{ updated: number; conflicts: number } | null> {
   return withConversationFile(filePath, async () => {
     const raw = await fs.readFile(filePath, 'utf-8').catch(() => null);
@@ -203,11 +173,8 @@ async function mergeRemote(filePath: string, input: MergeInput): Promise<{ updat
         ...carryConflicts(input.conflicts, input.conflictBase, remoteBlocks, merged),
         ...result.conflicts,
       ]);
-      // A place this sync sent counts as an update only if Notion holds something other than what
-      // was sent (beyond its own bullet rewriting): then someone changed it in between.
       updated = result.remoteSpans.filter((span) => !input.pushed.some((range) => rangesTouch(span, range))
         || normalised(span.next) !== normalised(base.slice(span.start, span.end))).length;
-      // The title merges the same way: Notion's change is taken unless the user changed it too.
       if (parts.title === titleText(input.baseTitle)) title = input.remote.title;
     }
 
@@ -234,20 +201,10 @@ async function mergeRemote(filePath: string, input: MergeInput): Promise<{ updat
   });
 }
 
-/**
- * Notion holds what both last agreed on. Its edit time alone does not say so: when Notion changed
- * how it writes pages, a page nobody touched came back in other text, and every
- * `old_str` built from the stored base would miss.
- */
 function unchangedSinceBase(doc: LoadedDoc, remote: NotionPage): boolean {
   return remote.editedAt === doc.state.baseEditedAt && remote.body === doc.state.base;
 }
 
-/**
- * The file holds the base's text with only blank lines moved. Pages imported before Yobi read
- * Notion's newer Markdown had every table row split off and spaced apart; the user changed
- * nothing, and a merge takes the base's blocks for them.
- */
 function spacingOnly(body: string, base: readonly string[]): boolean {
   const squeeze = (text: string): string => text.replace(/\r\n?/g, '\n').replace(/\n{2,}/g, '\n').trim();
   const page = joinNotionBlocks(base);
@@ -289,12 +246,6 @@ export function pullNotionDoc(filePath: string): Promise<NotionPullResult> {
   });
 }
 
-/**
- * Sends the changes the user confirmed (`ids`, as `notionDocStatus` listed them) and the title
- * when `title` is the H1 the preview showed. Notion is read first: if the page changed since the
- * last sync, its changes are merged in and nothing is sent, so the user sees the new state before
- * anything goes out. Each change is its own call (a batch is all or nothing).
- */
 export function pushNotionDoc(filePath: string, ids: readonly string[], title: string | null): Promise<NotionPushResult> {
   return exclusive(filePath, async (): Promise<NotionPushResult> => {
     const doc = await loadDoc(filePath);
@@ -317,7 +268,6 @@ export function pushNotionDoc(filePath: string, ids: readonly string[], title: s
     }
     const id = doc.id;
 
-    // Notion holds exactly the base: every update is built from, and matched against, this text.
     const base = blocksOf(before.body);
     const local = blocksOf(doc.parts.body);
     const wanted = new Set(ids);
@@ -329,7 +279,6 @@ export function pushNotionDoc(filePath: string, ids: readonly string[], title: s
     const sent: BlockHunk[] = [];
     let failed: NotionCallError | null = null;
     let queued = false;
-    // Last first: an edit further down never moves the blocks an earlier change refers to.
     for (const hunk of [...hunks].reverse()) {
       const update = buildUpdate(current, hunk);
       if (update && (isLockedNotionText(update.old_str) || isLockedNotionText(update.new_str))) continue;
@@ -339,8 +288,6 @@ export function pushNotionDoc(filePath: string, ids: readonly string[], title: s
         if (wider && !isLockedNotionText(wider.old_str)) result = await api.update(page, wider);
       }
       if (result.ok && result.queued) {
-        // Accepted but not yet on the page: it stays pending, and nothing more goes out until
-        // a read shows where the page stands.
         queued = true;
         break;
       }
@@ -362,7 +309,6 @@ export function pushNotionDoc(filePath: string, ids: readonly string[], title: s
       else if (!result.ok) failed = result.error;
     }
 
-    // Where the sent changes sit in `current`, to tell Notion's rewriting of them from an edit.
     let offset = 0;
     const pushed = [...sent].sort((x, y) => x.start - y.start).map((hunk) => {
       const start = hunk.start + offset;
@@ -379,8 +325,6 @@ export function pushNotionDoc(filePath: string, ids: readonly string[], title: s
       if (failed) await recordError(id, failed);
       return { ok: true, pushed: sent.length, updated: merged.updated, conflicts: merged.conflicts, failed };
     }
-    // Not read back: what landed becomes the base; the page's edit time stays old, so the next
-    // pull merges whatever Notion holds by then (a queued change on both sides is taken once).
     await updateNotionSync(id, (state) => ({
       ...(state ?? freshState(doc.parts)),
       base: joinNotionBlocks(current),
@@ -391,7 +335,6 @@ export function pushNotionDoc(filePath: string, ids: readonly string[], title: s
   });
 }
 
-/** Puts Notion's text back over one local change (by the id `notionDocStatus` listed). */
 export function revertNotionChange(filePath: string, changeId: string): Promise<boolean> {
   return exclusive(filePath, () => withConversationFile(filePath, async () => {
     const doc = await loadDoc(filePath);
@@ -415,10 +358,6 @@ export function revertNotionChange(filePath: string, changeId: string): Promise<
   }));
 }
 
-/**
- * Settles one conflict, named by its key. `theirs` puts Notion's text in place of the user's;
- * `mine` keeps the user's, which then waits in the preview like any other change.
- */
 export function resolveNotionConflict(filePath: string, key: string, choice: 'mine' | 'theirs'): Promise<boolean> {
   return exclusive(filePath, () => withConversationFile(filePath, async () => {
     const doc = await loadDoc(filePath);

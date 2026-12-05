@@ -2,15 +2,9 @@ import type { ScheduleMode, TriggerConfig } from './types';
 
 export { toIsoDate } from './localTime';
 
-/**
- * Only steps that divide their unit evenly are offered. A non-divisor ("every 7 minutes") cannot be
- * written as a single cron expression that keeps an even spacing: a step of 7 restarts at the top of every hour,
- * so the last gap of each hour is short. Offering it would be lying about what runs.
- */
 export const INTERVAL_MINUTE_STEPS = [1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30] as const;
 export const INTERVAL_HOUR_STEPS = [1, 2, 3, 4, 6, 8, 12, 24] as const;
 
-/** Sentinel inside `monthDays`: whichever day ends the month (cron `L`). */
 export const LAST_DAY_OF_MONTH = -1;
 
 export const SCHEDULE_MODES: readonly ScheduleMode[] =
@@ -37,7 +31,6 @@ export function clampInteger(value: number | undefined, min: number, max: number
   return Math.min(max, Math.max(min, Math.trunc(value)));
 }
 
-/** Nearest allowed step; ties go to the shorter interval so a flow never runs less often than asked. */
 export function snapToStep(value: number | undefined, steps: readonly number[], fallback: number): number {
   if (typeof value !== 'number' || Number.isNaN(value)) return fallback;
   const target = Math.trunc(value);
@@ -65,7 +58,6 @@ export function normalizeWeekdays(weekdays: number[] | undefined): number[] {
   return normalized.length > 0 ? normalized : [...SCHEDULE_DEFAULTS.weekdays];
 }
 
-/** 1-31 plus LAST_DAY_OF_MONTH, sorted ascending with the month-end sentinel last. */
 export function normalizeMonthDays(monthDays: number[] | undefined): number[] {
   if (!Array.isArray(monthDays)) return [...SCHEDULE_DEFAULTS.monthDays];
   const normalized = Array.from(
@@ -97,10 +89,6 @@ export function resolveScheduleMode(trigger: TriggerConfig): ScheduleMode {
   return 'weekly';
 }
 
-/**
- * False only for a cron expression the editor never produced (an imported or generated one with no
- * structured fields). Those must be shown and previewed verbatim, never re-derived from defaults.
- */
 export function hasStructuredSchedule(trigger: TriggerConfig): boolean {
   return isScheduleMode(trigger.scheduleMode)
     || trigger.intervalValue !== undefined
@@ -133,7 +121,6 @@ export function parseOnceDate(value: string | undefined): OnceDateParts | null {
   return { year, month, day };
 }
 
-/** The local moment a one-shot is set for; null when its date cannot be read. */
 export function onceDueAt(trigger: TriggerConfig): Date | null {
   const parts = parseOnceDate(trigger.onceDate);
   if (!parts) return null;
@@ -142,7 +129,6 @@ export function onceDueAt(trigger: TriggerConfig): Date | null {
   return new Date(parts.year, parts.month - 1, parts.day, hour, minute, 0, 0);
 }
 
-/** True once the one-shot moment has passed — the registry must not arm it for the same day next year. */
 export function isOnceExpired(trigger: TriggerConfig, now: Date = new Date()): boolean {
   const due = onceDueAt(trigger);
   return !due || due.getTime() <= now.getTime();

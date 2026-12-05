@@ -5,9 +5,7 @@ interface ConversationFindState {
   query: string;
   caseSensitive: boolean;
   wholeWord: boolean;
-  /** Bumped on every request to show the bar, so an open bar takes focus again and selects its text. */
   focusToken: number;
-  /** Opens the bar; a given query replaces the current one (the selection, or a Ctrl+K search). */
   show: (query?: string) => void;
   close: () => void;
   setQuery: (query: string) => void;

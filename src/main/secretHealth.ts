@@ -5,11 +5,6 @@ import { getConfigDir } from './configPaths';
 import { encryptSecret, isEncryptedSecret, refreshSecretCipher, secretCipherAvailable, trackSecretWrite } from './configEncryption';
 import type { SecretFailure, SecretHealth, SecretKeyState, SecretScope } from '../shared/types';
 
-/**
- * Known plaintext encrypted with the same OS key as every real secret. Decrypting it
- * separates "this one blob is broken" from "the OS key changed and nothing will ever
- * decrypt again" — only the second warrants telling the user everything is gone.
- */
 const CANARY_PLAINTEXT = 'yobi-secret-canary-v1';
 const ENCRYPTED_PREFIX = 'enc:v1:';
 
@@ -38,11 +33,6 @@ export function setSecretHealthListener(fn: (health: SecretHealth) => void): voi
   listener = fn;
 }
 
-/**
- * The OS answer as of the last secret read or write. On Linux the keyring can come up after the
- * app does, and on macOS access can be granted mid-session, so whatever decides on it (the
- * settings warning, the delete escape hatch) asks again first with `refreshSecretCipher`.
- */
 export function isSecretEncryptionAvailable(): boolean {
   return secretCipherAvailable();
 }
@@ -67,7 +57,6 @@ export function recordSecretFailure(failure: SecretFailure): void {
   publish();
 }
 
-/** `fresh` after a re-encryption sweep, so the canary moves to the new key with everything else. */
 async function writeCanary(fresh = false): Promise<void> {
   if (!(await refreshSecretCipher())) return;
   const stored = await encryptSecret(CANARY_PLAINTEXT, { fresh });
@@ -75,14 +64,11 @@ async function writeCanary(fresh = false): Promise<void> {
 }
 
 function adoptCurrentKeyIfClean(): void {
-  // Once the user has re-entered everything, adopt the current key so the alarm stops
-  // for good instead of resurfacing on the next boot.
   if (failures.size > 0 || keyState !== 'rotated') return;
   void trackSecretWrite(writeCanary().catch(() => undefined));
   keyState = 'intact';
 }
 
-/** Called when a secret is written again — omitting `id`/`field` widens it to the whole scope. */
 export function clearSecretFailures(scope: SecretScope, id?: string, field?: string): void {
   let changed = false;
   for (const [key, failure] of failures) {
@@ -104,11 +90,6 @@ export function clearAllSecretFailures(): void {
   publish();
 }
 
-/**
- * Reads the canary through the async API so `shouldReEncrypt` comes with it — that flag is
- * Electron's only signal that the OS moved us to a stronger key provider and every stored
- * blob should be rewritten before the old provider goes away.
- */
 export async function checkSecretKey(): Promise<{ state: SecretKeyState; shouldReEncrypt: boolean }> {
   if (!(await refreshSecretCipher())) {
     keyState = 'unknown';
@@ -137,7 +118,6 @@ export async function checkSecretKey(): Promise<{ state: SecretKeyState; shouldR
   }
 }
 
-/** Re-stamps the canary after a re-encryption sweep so the next boot reads the new key. */
 export async function refreshCanary(): Promise<void> {
   await writeCanary(true);
 }

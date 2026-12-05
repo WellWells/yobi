@@ -1,24 +1,16 @@
-/**
- * Reading an MP4 (ISO base media) file for a video send: its duration (moov/mvhd) and the codec of its first video and sound
- * tracks (moov/trak/mdia/minf/stbl/stsd). Only the box headers and the moov box are read.
- */
 import { open, type FileHandle } from 'node:fs/promises';
 import { goQuote } from './lineGoText';
 
-/** Bounds the metadata box read to find a video's duration. */
 const MAX_MOOV_BYTES = 64 << 20;
 
 const NOT_MP4 = 'not a readable MP4 file';
 
 export interface Mp4Info {
   durationMs: number;
-  /** Sample entry of the first video track: avc1, hvc1 … ('' for none). */
   video: string;
-  /** Of the first sound track: mp4a, Opus … ('' for none). */
   audio: string;
 }
 
-/** Throws why LINE's players may not play it: not H.264 video, or sound other than AAC. */
 export function mp4Playable(m: Mp4Info): void {
   if (m.video === '') throw new Error('it has no video track');
   if (m.video !== 'avc1' && m.video !== 'avc3') {
@@ -64,14 +56,13 @@ interface BoxHeader {
   hdr: number;
 }
 
-// The box at `off`: its type, total size and header size. Sizes past 2^53 are not a real file.
 async function readBoxHeader(fh: FileHandle, off: number, end: number): Promise<BoxHeader> {
   const b = await readAt(fh, 8, off);
   let size = b.readUInt32BE(0);
   let hdr = 8;
   const type = b.toString('latin1', 4, 8);
-  if (size === 0) size = end - off; // to the end of the file
-  else if (size === 1) { // 64-bit size follows
+  if (size === 0) size = end - off;
+  else if (size === 1) {
     size = Number((await readAt(fh, 8, off + 8)).readBigUInt64BE(0));
     hdr = 16;
   }
@@ -79,7 +70,6 @@ async function readBoxHeader(fh: FileHandle, off: number, end: number): Promise<
   return { type, size, hdr };
 }
 
-/** Reads an MP4's duration and the codecs of its first video and sound tracks. */
 export async function readMP4(path: string): Promise<Mp4Info> {
   const fh = await open(path, 'r');
   try {
@@ -101,7 +91,6 @@ export async function readMP4(path: string): Promise<Mp4Info> {
   }
 }
 
-/** Calls fn with the type and body of each box in b, until fn returns false. */
 function boxes(b: Buffer, fn: (type: string, body: Buffer) => boolean): void {
   for (let p = 0; p + 8 <= b.length;) {
     let size = b.readUInt32BE(p);
@@ -120,9 +109,6 @@ function boxes(b: Buffer, fn: (type: string, body: Buffer) => boolean): void {
   }
 }
 
-/** The body of the first box of type `type` in b (empty when none). */
-// A malformed box inside a track only hides that track (as line-cli does): the
-// whole file is not unreadable for it.
 function child(b: Buffer, type: string): Buffer {
   let out: Buffer = Buffer.alloc(0);
   try {
@@ -132,7 +118,6 @@ function child(b: Buffer, type: string): Buffer {
       return false;
     });
   } catch {
-    // keep what was found before the bad box
   }
   return out;
 }
@@ -154,7 +139,7 @@ export function parseMoov(moov: Buffer): Mp4Info {
       const hdlr = child(mdia, 'hdlr');
       const stsd = child(child(child(mdia, 'minf'), 'stbl'), 'stsd');
       if (hdlr.length < 12 || stsd.length < 16) return true;
-      const entry = stsd.toString('latin1', 12, 16); // version+flags, entry count, then the first entry's size and type
+      const entry = stsd.toString('latin1', 12, 16);
       const handler = hdlr.toString('latin1', 8, 12);
       if (handler === 'vide' && info.video === '') info.video = entry;
       if (handler === 'soun' && info.audio === '') info.audio = entry;
@@ -166,7 +151,6 @@ export function parseMoov(moov: Buffer): Mp4Info {
   return info;
 }
 
-/** The duration in a movie header box's body, in milliseconds. */
 export function mvhdDurationMs(b: Buffer): number {
   let scale: bigint;
   let dur: bigint;

@@ -1,8 +1,3 @@
-/**
- * The router's wiring every platform with string ids shares (LINE, Discord, Slack): grants, the
- * contact directory, the agent's questions, conversations and flow commands, all keyed by the
- * platform. A platform's setup adds only what is its own (pairing, owner cards, its runtime).
- */
 import { BOT_MODEL_VARIABLE } from '../../shared/builtinFlows';
 import { BOT_PLATFORM_NAMES } from '../../shared/types';
 import type { BotPlatform } from '../../shared/types';
@@ -49,7 +44,6 @@ export function botChatDeps<E extends BotChatEvent>(
 ): SharedBotChatDeps<E> {
   const name = BOT_PLATFORM_NAMES[platform];
   const builtinDeps = { getFlowManager, getStrings: getLangCache };
-  // The router registered the run just before calling: its steps go to that run's status.
   const watchOf = (chatId: string, userId: string) => {
     const watch = botRunWatch(botRunKey(platform, chatId, userId));
     return watch ? { watch } : {};
@@ -89,7 +83,6 @@ export function botChatDeps<E extends BotChatEvent>(
       const chatKey = botChatKey(platform, chatId, userId);
       const pending = takePendingAgentAnswer(chatKey);
       if (!pending) return null;
-      // A typed "2" is the second choice only where the choices were shown numbered.
       return resumeBotAgentAsk(builtinDeps, { runId: pending.runId, answer, chatKey, numbered: pending.numbered, ...watchOf(chatId, userId) });
     },
     hasPendingAgentAsk: (chatId, userId, sent) => hasPendingAgentAsk(botChatKey(platform, chatId, userId), sent),
@@ -128,7 +121,6 @@ export function botChatDeps<E extends BotChatEvent>(
         'bot.triggerChatId': chatId,
         'bot.triggerUserId': userId,
         'bot.triggerPlatform': platform,
-        // The send step quotes it (Discord, LINE PC) or answers in its thread (Slack), as chat replies do.
         ...(messageId ? { 'bot.triggerMessageId': messageId } : {}),
         [BOT_MODEL_VARIABLE]: resolveLlmDirectTarget(config[platform].llmDirect, getHiddenSources()).targetUrl,
       };

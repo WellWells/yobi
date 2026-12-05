@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Flex, Menu, Stack,
 } from '@mantine/core';
@@ -16,6 +16,8 @@ import { SidebarActionRow } from '../../components/SidebarActionRow';
 import { SidebarTop } from '../../components/SidebarTop';
 import { SettingsFooter } from '../../components/ViewNav';
 import { SidebarRail } from '../../components/SidebarRail';
+import { SidebarResizeHandle } from '../../components/SidebarResizeHandle';
+import { sidebarWidthCss } from '../../components/sidebarWidth';
 import { useSidebarLayoutStore } from '../../store/sidebarLayoutStore';
 import { useSidebarDrawerStore } from '../../store/sidebarDrawerStore';
 import { comboLabel } from '../../../../shared/shortcuts';
@@ -62,7 +64,6 @@ import {
   buildFlowSidebarRows, flowSiblings, folderOfFlow, swapInOrder, visibleFlowIds,
 } from './flowSidebarRows';
 
-/** Flow folders are labels: each is shown as named (never as a chat system folder's translation). */
 const ownName = (name: string): string => name;
 
 export const FlowView: React.FC = () => {
@@ -100,7 +101,7 @@ export const FlowView: React.FC = () => {
     })),
   );
 
-  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; flowId: string } | null>(null);
+  const [contextMenu, setContextMenu] = useState<(MenuAnchor & { flowId: string }) | null>(null);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [renameId, setRenameId] = useState<string | null>(null);
   const [templatesOpen, setTemplatesOpen] = useState(false);
@@ -112,7 +113,6 @@ export const FlowView: React.FC = () => {
   const selection = useMultiSelect();
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [pendingImport, setPendingImport] = useState<FlowDefinition[] | null>(null);
-  // The category whose 「全部執行」 is being confirmed.
   const [runFolder, setRunFolder] = useState<FlowFolder | null>(null);
   const folderRuns = useFlowFolderStore((s) => s.runs);
 
@@ -151,7 +151,6 @@ export const FlowView: React.FC = () => {
     setSearchOpen(true);
   }, 'flow');
 
-  // With a flow open, finding means finding one of its steps (the outline's search); otherwise a flow.
   useShortcutAction('nav.find', () => {
     if (selection.selectMode) return;
     if (selectedFlowId) {
@@ -197,7 +196,6 @@ export const FlowView: React.FC = () => {
     () => buildFlowSidebarRows(flows, folders, { open: openFolders, collapsed, compareNames }),
     [flows, folders, openFolders, collapsed, compareNames],
   );
-  // The move menus take conversation folders; flow folders are never system ones.
   const menuFolders = useMemo<ConversationFolder[]>(() => folders.map((folder) => ({ name: folder.name, system: false })), [folders]);
   const folderOf = useCallback((flowId: string) => ({ folder: folderOfFlow(folders, flowId) || undefined }), [folders]);
   const unfiledCount = useMemo(() => {
@@ -208,19 +206,16 @@ export const FlowView: React.FC = () => {
 
   const openSearch = useCallback((): void => setSearchOpen(true), []);
 
-  // Folded to the icon rail like the chat sidebar, with its own remembered choice. A narrow
-  // window has the sidebar as a drawer, whole, never the rail: there the fold opens and closes it.
-  const { storedRail, toggleStoredRail } = useSidebarLayoutStore(useShallow((s) => ({
-    storedRail: s.flowCollapsed, toggleStoredRail: s.toggleFlowCollapsed,
+  const { storedRail, toggleStoredRail, setStoredRail, sidebarWidth } = useSidebarLayoutStore(useShallow((s) => ({
+    storedRail: s.collapsed, toggleStoredRail: s.toggleCollapsed, setStoredRail: s.setCollapsed, sidebarWidth: s.width,
   })));
+  const sidebarRef = useRef<HTMLDivElement>(null);
   const toggleDrawer = useSidebarDrawerStore((s) => s.toggle);
   const railed = storedRail && !narrowWindow;
   const toggleSidebar = narrowWindow ? toggleDrawer : toggleStoredRail;
   useShortcutAction('view.toggleSidebar', toggleSidebar, 'flow');
   const toggleSidebarCombo = comboLabel(useResolvedCombo('view.toggleSidebar'), isMac);
   const withCombo = (label: string): string => (toggleSidebarCombo ? `${label} (${toggleSidebarCombo})` : label);
-  // Folding ends a selection (Delete would act on rows nobody can see) and closes the row and
-  // folder menus, which would otherwise come back at their old place on unfolding.
   useEffect(() => {
     if (!railed) return;
     if (selection.selectMode) selection.exit();
@@ -246,7 +241,6 @@ export const FlowView: React.FC = () => {
     await saveFlow(updated);
   }, [flows, updateFlow, saveFlow]);
 
-  // Up and down pass the neighbour in the same folder (or at the top level), never into another list.
   const neighbourOf = useCallback((flowId: string, direction: 'up' | 'down'): string | null => {
     const siblings = flowSiblings(flows, folders, flowId);
     const index = siblings.indexOf(flowId);
@@ -285,7 +279,6 @@ export const FlowView: React.FC = () => {
     await saveFlow(updated);
   }, [updateFlow, saveFlow]);
 
-  // Shift ranges and Select All run over the flows drawn: a closed folder's are skipped.
   const selectableIds = useMemo(() => visibleFlowIds(rows), [rows]);
   const selectedFolders = useMemo(() => [...selection.selectedIds].map(folderOf), [selection.selectedIds, folderOf]);
 
@@ -324,7 +317,6 @@ export const FlowView: React.FC = () => {
     e.stopPropagation();
     setContextMenu({ x: e.clientX, y: e.clientY, flowId });
   }, []);
-  // A row's "⋯" opens the very menu a right-click does, under the button; again closes it.
   const openContextMenuAt = useCallback((flowId: string, at: MenuAnchor) => {
     setContextMenu((current) => (current?.flowId === flowId ? null : { ...at, flowId }));
   }, []);
@@ -360,27 +352,24 @@ export const FlowView: React.FC = () => {
 
   return (
     <FlowDropzone t={t} onImport={requestImport}>
-      {/* Relative: a narrow window's sidebar drawer and its backdrop are placed in this row. */}
+      {}
       <Flex flex={1} h="100%" pos="relative" style={{ overflow: 'hidden' }}>
         <SidebarDrawer selection={selectedFlowId}>
         <Stack
-          // Folded, the list stays mounted, hidden (its scroll, open folders and drag state kept),
-          // and the rail after it takes its place.
           display={railed ? 'none' : undefined}
           component="nav"
           aria-label={t('a11y.c.flowSidebar')}
           data-region="sidebar"
           data-region-focus={'[role="tree"] [tabindex="0"], [role="tree"][tabindex="0"]'}
           gap={0}
-          w={240}
-          miw={200}
+          ref={sidebarRef}
+          w={sidebarWidthCss(sidebarWidth)}
           h="100%"
           bg="var(--panel-bg)"
-          style={{ borderRight: '1px solid var(--mantine-color-default-border)', overflow: 'hidden' }}
+          style={{ borderRight: '1px solid var(--mantine-color-default-border)', overflow: 'hidden', flexShrink: 0 }}
         >
           <SidebarTop
             action={(
-              // The row opens the template gallery; its ▾ holds the other ways to add a flow.
               <SidebarActionRow
                 icon={Plus}
                 label={t('flow.newFlow')}
@@ -478,15 +467,18 @@ export const FlowView: React.FC = () => {
             expandLabel={withCombo(t('sidebar.expand'))}
             navLabel={t('a11y.c.flowSidebar')}
             onExpand={toggleSidebar}
-            otherView="chat"
             action={<ToolbarIconButton icon={Plus} label={t('flow.newFlow')} onClick={() => setTemplatesOpen(true)} />}
           >
             <ToolbarSearchButton label={t('flow.search.tooltip')} onClick={openSearch} />
           </SidebarRail>
         )}
+        {}
+        {!narrowWindow && (
+          <SidebarResizeHandle pane={sidebarRef} folded={railed} onFold={setStoredRail} label={t('a11y.c.flowSidebar')} />
+        )}
 
         <ContextMenuPortal
-          position={contextMenu ? { x: contextMenu.x, y: contextMenu.y } : null}
+          position={contextMenu}
           onClose={() => setContextMenu(null)}
         >
           <Menu.Item leftSection={<Play size={13} />} onClick={() => { void handleRunFlow(contextMenu!.flowId); }}>{t('flow.runFlow')}</Menu.Item>
@@ -557,9 +549,7 @@ export const FlowView: React.FC = () => {
           onCancel={() => setBulkDeleteOpen(false)}
         />
 
-        {/* The gallery stays mounted underneath the wizard (Z_MODAL_NESTED), so backing out of
-            setup lands back on it with the search and scroll position intact rather than on the
-            flow list. It only closes once a flow has actually been created. */}
+        {}
         <FlowTemplatesModal
           open={templatesOpen}
           t={t}
@@ -639,8 +629,7 @@ export const FlowView: React.FC = () => {
             />
           ) : (
             <>
-              {/* No editor, so no top row: the title bar over the pane is an empty strip to drag by
-                  — in a narrow window with the way to the flows in the drawer. */}
+              {}
               {narrowWindow ? <CaptionStrip><SidebarDrawerButton /></CaptionStrip> : <CaptionStrip />}
               <FlowHome
                 flows={flows}

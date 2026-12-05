@@ -1,12 +1,3 @@
-/**
- * The Telegram groups the bot is in as a source for flows' message triggers: every new message of a
- * group some flow hears (not edits), after the blocked-person and pending-group refusals, whether or
- * not the bot answers in groups. A bot's own messages never reach it, so a flow sending to a group
- * it hears does not run itself again. The bot sees every message only with privacy mode off or as
- * a group admin; otherwise Telegram gives it commands and mentions alone.
- * Pictures and files are fetched by the hub only for a flow that reads them: ≤ 20 MB (the Bot API's
- * own limit), never a program, into the bots' temp folder under a name Yobi makes.
- */
 import type { Api, Context } from 'grammy';
 import type { Message } from 'grammy/types';
 import { BOT_MEDIA_MAX_BYTES } from '../botChat/attachmentPlan';
@@ -15,7 +6,6 @@ import { deliverChatMessage, heardChats, type IncomingChatMessage } from '../flo
 import { downloadTelegramFile } from './fileDownload';
 import { extractMediaItem, fallbackExtFor } from './mediaIntake';
 
-/** What a message is when it is not only words, for the run's `{{message}}` lines. */
 function kindOf(msg: Message): string | undefined {
   if (msg.photo) return 'photo';
   if (msg.video || msg.video_note || msg.animation) return 'video';
@@ -35,7 +25,6 @@ function senderName(msg: Message): string {
   return [from.first_name, from.last_name].filter(Boolean).join(' ') || from.username || String(from.id);
 }
 
-/** One group message as a message for the triggers; null for what is not a group message someone wrote. */
 export function telegramIncomingMessage(
   msg: Message,
   fetch: (fileId: string, fileName: string | undefined, fallbackExt: string) => Promise<string | null>,
@@ -61,7 +50,6 @@ export function telegramIncomingMessage(
   };
 }
 
-/** Hands a group message on, when some flow hears Telegram groups at all. */
 export function offerTelegramMessage(ctx: Context, token: () => string, onLog: (line: string) => void): void {
   const msg = ctx.message;
   if (!msg || heardChats('telegram').length === 0) return;

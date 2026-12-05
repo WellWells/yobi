@@ -1,20 +1,11 @@
 import { isSandboxScript, runSandboxedScript } from '../../agentSkills/skillSandbox';
 
-/*
- * A skill's JavaScript run by `use_skill` "run": in the sandbox (no network, no file writes, no other
- * programs, only the skill's own files, no environment), so it needs no confirmation — a calculator,
- * not a command. A check digit left to the model comes out wrong on weaker models, and a bot
- * account without `shell` has no other way to run the script. Every other script still
- * goes through `shell`, which the user confirms.
- */
-
 const ARGS_MAX = 64;
 const ARG_MAX_CHARS = 4_000;
 const STDIN_MAX_CHARS = 60_000;
 const STDOUT_SHOWN = 12_000;
 const STDERR_SHOWN = 2_000;
 
-/** The arguments as the model wrote them: a command line (quotes group words) or a JSON array. */
 export function parseScriptArgs(raw: string | undefined): string[] {
   const text = (raw ?? '').trim();
   if (!text) return [];
@@ -23,7 +14,6 @@ export function parseScriptArgs(raw: string | undefined): string[] {
       const parsed: unknown = JSON.parse(text);
       if (Array.isArray(parsed)) return parsed.slice(0, ARGS_MAX).map((arg) => String(arg).slice(0, ARG_MAX_CHARS));
     } catch {
-      // Not JSON after all: read as a command line.
     }
   }
   const args: string[] = [];
@@ -54,7 +44,6 @@ export function parseScriptArgs(raw: string | undefined): string[] {
   return args.slice(0, ARGS_MAX).map((arg) => arg.slice(0, ARG_MAX_CHARS));
 }
 
-/** "run" as the model wrote it: a path, or a whole `node scripts/x.mjs --flag` line. */
 export function splitRunLine(raw: string): { script: string; args: string[] } {
   const words = parseScriptArgs(raw);
   const start = words[0] && /^node(\.exe)?$/i.test(words[0]) ? 1 : 0;
@@ -70,7 +59,6 @@ export interface SkillScriptOutcome {
   status: 'ok' | 'error';
 }
 
-/** A sandbox refusal reads as an error the script printed: it needed what the sandbox does not give. */
 const NEEDS_MORE = /ERR_ACCESS_DENIED|not available in the skill sandbox|fetch is not defined|WebSocket is not defined/;
 
 export async function runSkillScript(input: {

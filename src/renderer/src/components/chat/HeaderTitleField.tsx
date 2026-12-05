@@ -13,20 +13,12 @@ export interface HeaderTitleEditProps {
   onCancelTitleEdit: () => void;
   onStartTitleEdit: () => void;
   titleInputRef: React.RefObject<HTMLInputElement | null>;
-  /** What the rename box's ✨ names it from (the open file). */
   aiSource: AiNameSource | null;
 }
 
-/**
- * A Notion document's header title: the page's H1 with the pencil that edits it, or the field while
- * editing. The document's page draws no H1, so its header is where the title is; a conversation's is
- * the reading column's own heading (`ConversationTitle`), with the same pencil and wording.
- */
 export const HeaderTitleField: React.FC<HeaderTitleEditProps & {
   t: (key: string) => string;
-  /** A lucide icon, or a brand mark (the Notion document's). */
   icon?: LucideIcon | React.ComponentType<{ size?: number }>;
-  /** Next to the title, before the pencil (the document's sync state). */
   extra?: React.ReactNode;
 }> = ({
   title, titleEditing, titleEditValue, setTitleEditValue, onCommitTitleEdit, onCancelTitleEdit, onStartTitleEdit,
@@ -47,8 +39,6 @@ export const HeaderTitleField: React.FC<HeaderTitleEditProps & {
     style={{ flex: 1, minWidth: 0 }}
   />
 ) : (
-  // The row stays one line, a status beside it or a narrow window: the title gives way (an
-  // ellipsis), not the header's height — the pencil never drops under it.
   <Group gap={8} flex={1} wrap="nowrap" style={{ minWidth: 0 }}>
     <Group gap={6} wrap="nowrap" style={{ minWidth: 0, overflow: 'hidden' }}>
       <Icon size={13} />
@@ -59,7 +49,7 @@ export const HeaderTitleField: React.FC<HeaderTitleEditProps & {
         style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0, cursor: 'default' }}
       >{title}</Text>
     </Group>
-    {/* Same action and wording as the sidebar's "Edit H1 title": the header shows that H1. */}
+    {}
     <Tooltip label={t('context.editH1')} position="bottom">
       <ActionIcon
         onClick={onStartTitleEdit}

@@ -2,13 +2,6 @@ import type { KnowledgeFile } from '../../../../shared/knowledgeStatus';
 import { splitKnowledgePath } from './knowledgeFileRows';
 import type { KnowledgeSummaryStatus } from './knowledgeFileRows';
 
-/*
- * A base's file list as the system's file manager has it: every column sorts on its header
- * (again = the other way), names in natural order ("2"
- * before "10"), and every column's width drags on its header's edge. The order and the widths are
- * remembered for every base.
- */
-
 export const KB_COLUMNS = ['name', 'modified', 'created', 'type', 'size', 'extract', 'summary'] as const;
 export type KbColumn = typeof KB_COLUMNS[number];
 export type KbSortDirection = 'asc' | 'desc';
@@ -20,7 +13,6 @@ export const KB_DEFAULT_WIDTHS: Readonly<Record<KbColumn, number>> = {
   name: 320, modified: 150, created: 150, type: 90, size: 84, extract: 116, summary: 116,
 };
 export const KB_DEFAULT_SORT: KbSort = { column: 'name', direction: 'asc' };
-/** The detail panel's width, dragged on its left edge. */
 export const KB_PANEL_DEFAULT = 420;
 export const KB_PANEL_MIN = 300;
 export const KB_PANEL_MAX = 900;
@@ -41,7 +33,6 @@ function isColumn(value: unknown): value is KbColumn {
   return typeof value === 'string' && (KB_COLUMNS as readonly string[]).includes(value);
 }
 
-/** What was stored, each part checked on its own: a bad part falls back to its default only. */
 export function readListLayout(raw: string | null): KbListLayout {
   let stored: Record<string, unknown> = {};
   try {
@@ -76,18 +67,15 @@ export function saveListLayout(layout: KbListLayout): void {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(layout));
   } catch {
-    // Private storage full or off: the layout is only lost for the next start.
   }
 }
 
-/** A header click: the same column flips its direction, another column starts ascending. */
 export function nextSort(current: KbSort, column: KbColumn): KbSort {
   return current.column === column
     ? { column, direction: current.direction === 'asc' ? 'desc' : 'asc' }
     : { column, direction: 'asc' };
 }
 
-/** The type column: the extension in capitals, "" for none. */
 export function fileTypeOf(rel: string): string {
   const { name } = splitKnowledgePath(rel);
   const dot = name.lastIndexOf('.');
@@ -99,10 +87,6 @@ const SUMMARY_ORDER: Readonly<Record<KnowledgeSummaryStatus, number>> = {
   ready: 0, stale: 1, running: 2, queued: 3, failed: 4, none: 5,
 };
 
-/**
- * The files in the list's order. Names compare naturally and without case, by file name and then
- * folder; every other column breaks ties by name, so equal dates or sizes keep a stable order.
- */
 export function sortKnowledgeFiles(
   files: readonly KnowledgeFile[],
   sort: KbSort,

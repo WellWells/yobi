@@ -44,14 +44,11 @@ export const MemoryEntryForm: React.FC<Props> = ({
         error={tooLong}
         onChange={(event) => setText(event.currentTarget.value)}
         onKeyDown={(event) => {
-          // An input method keeps its own Enter and Escape (Escape cancels its candidate).
           if (isComposingKey(event.nativeEvent)) return;
-          // Escape cancels this edit only: taken, the Settings dialog around it stays open.
           if (event.key === 'Escape') {
             event.preventDefault();
             onCancel();
           }
-          // Enter saves; Shift+Enter still breaks a line.
           if (event.key === 'Enter' && !event.shiftKey) {
             event.preventDefault();
             submit();

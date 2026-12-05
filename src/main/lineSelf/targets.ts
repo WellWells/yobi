@@ -1,21 +1,10 @@
-/**
- * Where a flow's LINE PC bot step may send: every group and friend LINE PC knows on this computer,
- * read from LINE's own database (the user picks one in the flow editor; the run sends there as the
- * user). Groups come from the chat list and LINE's group table (a group the user never opened on
- * this PC has no chat row yet); people are the user's friends and every 1:1 chat. Never the user's
- * own Keep chat, an open chat, a thread, a multi-person room, an official account or a friend the
- * user blocked (whose old 1:1 chat row stays). A chat whose key row says Letter Sealing is off is
- * left out: LINE PC can never send there.
- */
 import type { LineSelfTargetOption } from '../../shared/types';
 import type { LineReader } from '../line/reader';
 import { MAX_LIMIT } from '../line/schema';
 import { isLineDirectChat, isLineGroupChat } from './chats';
 
-/** What the list needs of a LINE reader. */
 export type LineSelfTargetReader = Pick<LineReader, 'myMid' | 'listChats' | 'listContacts' | 'access'>;
 
-/** A store that opens a new read-only handle, so a group made a moment ago is in the list. */
 export interface LineSelfTargetStore {
   openFresh: () => Promise<{ reader: LineSelfTargetReader; close: () => void }>;
 }
@@ -24,23 +13,19 @@ function text(value: unknown): string {
   return value === null || value === undefined ? '' : String(value);
 }
 
-/** Letter Sealing per chat from the key table: true = a key row, false = sealing off; absent = no row. */
 function keyRows(reader: LineSelfTargetReader): Map<string, boolean> {
   const rows = reader.access().all('SELECT _chatId, _e2eeEnabled FROM _chatE2EEPublicKeys');
   return new Map(rows.map((row) => [text(row._chatId), Number(row._e2eeEnabled) !== 0]));
 }
 
-/** Groups first, then people; within each, the most recently active first (never-opened ones last). */
 function byKindThenActivity(a: LineSelfTargetOption, b: LineSelfTargetOption): number {
   if (a.type !== b.type) return a.type === 'group' ? -1 : 1;
   return (b.lastMessageAt ?? '').localeCompare(a.lastMessageAt ?? '');
 }
 
-/** Every chat a LINE PC flow step can send to, as the reader sees it now. */
 export function lineSelfTargets(reader: LineSelfTargetReader): LineSelfTargetOption[] {
   const ownMid = reader.myMid();
   const keys = keyRows(reader);
-  // A friend the user blocked keeps the old 1:1 chat row; the user would never want to message them.
   const blocked = new Set(reader.access().all('SELECT _mid FROM _contact WHERE _status=2').map((row) => text(row._mid)));
   const out = new Map<string, LineSelfTargetOption>();
   const add = (id: string, name: string, type: 'group' | 'personal', lastMessageAt?: string): void => {
@@ -66,7 +51,6 @@ export function lineSelfTargets(reader: LineSelfTargetReader): LineSelfTargetOpt
   return [...out.values()].sort(byKindThenActivity);
 }
 
-/** The list read through a new handle, closed whatever happens. */
 export async function listLineSelfTargets(store: LineSelfTargetStore): Promise<{ ownId: string; ownName: string; targets: LineSelfTargetOption[] }> {
   const { reader, close } = await store.openFresh();
   try {
@@ -79,7 +63,6 @@ export async function listLineSelfTargets(store: LineSelfTargetStore): Promise<{
   }
 }
 
-/** One chat of the list by id, or null when LINE PC has no such group or friend. */
 export async function findLineSelfTarget(store: LineSelfTargetStore, chatId: string): Promise<LineSelfTargetOption | null> {
   if (!isLineGroupChat(chatId) && !isLineDirectChat(chatId)) return null;
   const { targets } = await listLineSelfTargets(store);

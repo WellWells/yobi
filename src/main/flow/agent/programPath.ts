@@ -1,19 +1,11 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
-/*
- * Finding a program by its bare name the way a shell does (PATH, and PATHEXT on Windows). No other
- * Yobi module is imported here: the shell trust check and the managed-tools lookup both use it.
- */
-
-/** A program named the way a person types it: a bare name, never a path. */
 const PROGRAM_NAME = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
 
 const DEFAULT_PATHEXT = '.COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC';
-/** What can be started without a shell: a .bat or .cmd only runs inside cmd. */
 const STARTS_DIRECTLY = new Set(['.exe', '.com']);
 
-/** `process.env` reads case-insensitively on Windows; a copied env object does not. */
 export function envValue(env: NodeJS.ProcessEnv, name: string): string | undefined {
   if (env[name] !== undefined) return env[name];
   const key = Object.keys(env).find((entry) => entry.toUpperCase() === name);
@@ -38,11 +30,6 @@ async function isExecutableFile(file: string): Promise<boolean> {
   }
 }
 
-/**
- * The file the shell would start for `name`, found the way it finds it, or null when that is not a
- * program that starts on its own (a .bat, a script) or when a file by that name sits in the working
- * directory — what the shell would pick there may have been written by this very run.
- */
 export async function resolveProgram(
   name: string,
   cwd: string,

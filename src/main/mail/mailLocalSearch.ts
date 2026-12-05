@@ -1,26 +1,14 @@
-/**
- * Yobi's own search for the text terms a server would not match. Outlook.com / Exchange answer a
- * UTF-8 IMAP SEARCH with nothing, so a non-ASCII query that
- * finds nothing is checked here against the newest messages: sender, recipients and subject from
- * the headers already fetched, the body only for the newest few, since each needs a download.
- */
 import type { RawMessage } from './mailBackend';
 import { formatAddresses } from './mailMessage';
 import type { LocalTerms } from './mailQuery';
 
-/** Newest messages checked by headers when the server could not search the text itself. */
 export const LOCAL_SCAN_MAX = 300;
-/** Of those, how many may be downloaded to look for a word in the body. */
 export const LOCAL_BODY_SCAN_MAX = 40;
 
 function contains(haystack: string, needle: string): boolean {
   return haystack.normalize('NFKC').toLowerCase().includes(needle.normalize('NFKC').toLowerCase());
 }
 
-/**
- * `false` when the headers rule the message out, `true` when they match everything, else the words
- * that only the body can still match.
- */
 export function matchHeaders(message: RawMessage, terms: LocalTerms): boolean | string[] {
   const from = formatAddresses(message.from);
   const to = formatAddresses(message.to);
@@ -37,10 +25,6 @@ export function bodyMatches(text: string, words: readonly string[]): boolean {
   return words.every((word) => contains(text, word));
 }
 
-/**
- * The UIDs among `candidates` (newest first) that match, reading at most `LOCAL_BODY_SCAN_MAX`
- * bodies. `complete` is false when a body that might have matched was left unread.
- */
 export async function localSearch(
   candidates: readonly RawMessage[],
   terms: LocalTerms,

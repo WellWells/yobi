@@ -12,75 +12,29 @@ import { cleanRecap } from './recap';
 
 export interface ThreadMeta {
   v: 1;
-  /**
-   * The conversation's own id, written the first time a version of it is kept. Its version history
-   * is filed under it, so renaming or moving the file keeps the history; a copy must not carry it.
-   */
   id?: string;
   provider?: string;
   threadUrl?: string;
   threadTurns?: number;
-  /**
-   * When the provider thread was started — the send time of its first message, which carried the
-   * memory as it was then. A native follow-up lists only what changed after it.
-   */
   threadAt?: string;
   summary?: string;
   summarizedTurns?: number;
-  /**
-   * MCP server ids the user disclosed for this conversation, so reopening it keeps disclosing
-   * them without retyping the connector command. Ids, never display names: a connector can be
-   * renamed and its slash command can move to another server.
-   */
   mcp?: string[];
-  /**
-   * Knowledge base ids attached to this conversation (`kb_search` searches them first). Kept apart
-   * from `mcp` for the same reason as `web`: those are server ids.
-   */
   kb?: string[];
-  /**
-   * Answers come only from `kb` ("knowledge base only": `kb_search` is the run's one tool). Only
-   * `true` is written; absent means the full agent with the bases searched first.
-   */
   kbOnly?: boolean;
-  /**
-   * With `kbOnly`, the documents of each base the answers are limited to (`KnowledgeFileScope`);
-   * read through `readKnowledgeFileScope`. Absent = every document of the attached bases.
-   */
   kbFiles?: Record<string, string[]>;
-  /**
-   * The "web" capability for this conversation: `true` on, `false` switched off by the user,
-   * absent the default (the agent may turn it on itself). Kept out of `mcp` deliberately: that
-   * array is server ids, and a sentinel id in it would be looked up as a server downstream.
-   */
   web?: boolean;
-  /**
-   * Agent switched on by itself, with or without the web or a connector. Only `true` is written;
-   * absent means off.
-   */
   agent?: boolean;
-  /** The Google Maps place this conversation is about, so a replayed follow-up can re-attach its reviews. */
   map?: MapPlaceRef;
-  /**
-   * The file is a Notion page kept in sync, not a conversation: no turns, the body after the marker
-   * is the page's content. See `shared/notion/notionDoc.ts`.
-   */
   notion?: NotionLink;
-  /**
-   * Pinned to the top of the sidebar. Only `true` is written; absent means not pinned. It belongs
-   * to the file, not to a send: a turn written from an older read keeps what the file says now.
-   */
   pinned?: boolean;
 }
 
 export interface NotionLink {
-  /** The MCP server the page was imported through. */
   server: string;
-  /** The page id, 32 lowercase hex digits. */
   page: string;
   url: string;
   icon?: string;
-  /** When the body last changed (import, sync, local edit): the sidebar's time for the file. */
   at: string;
 }
 
@@ -98,130 +52,71 @@ export function readMapPlaceRef(thread: ThreadMeta): MapPlaceRef | undefined {
 }
 
 export interface TurnMeta {
-  /** Literal lyrics or subtitles displayed in place of the replayable answer. */
   lyrics?: string;
   p?: string;
   t?: string;
-  /** How long the reply took, in ms, from when the send started running to the saved answer. */
   d?: number;
   m?: 'native' | 'replay';
-  /** Set on a replay that stood in for the provider's own thread (model switched, thread lost or behind). */
   fb?: 1;
-  /**
-   * The provider the user picked could not take the message, so `p` answered instead. Read through
-   * `readTurnSwitch`, which checks the shape.
-   */
   sw?: TurnProviderSwitch;
   c?: string;
   a?: string[];
-  /**
-   * Where each of `a` can be opened, in the same order; `''` for one that could not be kept. A
-   * person's own file stays where it is, a bot's upload or a paste is a copy in the chat's media
-   * cache. Read through `readTurnAttachments`, which checks the shape.
-   */
   af?: string[];
   dropped?: number;
   summarized?: number;
   ti?: number;
   to?: number;
   tx?: 1;
-  /** Agent run id, so the turn can reopen the reasoning trace that produced it. */
   r?: string;
-  /**
-   * The run's last step title, the finished line of its trace. Written only beside `r`; nothing
-   * replays, searches, shares or exports it. Read through `readStepTitle`, which checks the shape.
-   */
   st?: string;
-  /** Choices offered by an agent question, rendered as buttons while that question is unanswered. */
   ch?: string[];
-  /** What this reply changed in the user's memory, as the program applied it. */
   mem?: MemoryNote[];
-  /**
-   * What the model received for this turn when the record shows only what the user typed (a pasted
-   * YouTube or web link becomes a summary prompt carrying the transcript or page text). Replay and
-   * the summariser read it through `promptAsSent`; nothing displays it.
-   */
   sent?: string;
-  /**
-   * Where the conversation stood after this turn, for the composer's recap line. The model writes
-   * it at the end of a reply and the program moves it here, so nothing replays or displays it as
-   * part of the answer. `''` marks a turn made without the recap rule, after which an earlier
-   * recap may be out of date; a missing key means "unchanged" (or a turn from before the feature).
-   */
   rc?: string;
-  /**
-   * When the user last edited this turn's answer in Yobi. An edit newer than the conversation's
-   * latest turn has not reached the model yet: the next follow-up carries it.
-   */
   ed?: string;
-  /**
-   * A translation of this turn's answer, shown below it. Nothing replays, summarises, shares,
-   * searches or exports it: it is a reading aid, not part of the conversation. Read it only
-   * through `readTurnTranslation`, which checks its shape.
-   */
   tr?: TurnTranslation;
-  /**
-   * Buttons a flow command offered with this answer (a quality menu). Pressing one sends `i`, the
-   * whole command line, as if typed. Read through `readTurnButtons`, which checks the shape.
-   */
   bt?: TurnButton[];
-  /**
-   * Files a flow command saved on this computer (a downloaded video), each offered as "show in
-   * folder" under the answer. Read through `readTurnFiles`, which checks the shape.
-   */
   fl?: string[];
-  /**
-   * Photos and videos shown under the answer from the chat's media cache (a pasted X post's media,
-   * a video's cover) — shown, not saved, so no "show in folder". Read through `readTurnMedia`.
-   */
   mv?: string[];
-  /**
-   * The X, Threads, Instagram or Facebook post this turn forwarded (a link pasted alone): offered as "analyze
-   * the post and its replies". Read through `readTurnXPost`, which rebuilds the link from the post id.
-   */
   xp?: string;
-  /**
-   * A forwarded forum article's header (a PTT article), drawn as a card in place of the answer's
-   * opening block. Read through `readPostCard`, which checks the shape and that block.
-   */
   pc?: TurnPostCard;
-  /**
-   * A `!` command the user ran on this computer: the prompt is the command line and its output.
-   * Read through `readTurnShell`, which checks the shape.
-   */
   sh?: TurnShell;
+  err?: string;
 }
 
 export interface TurnShell {
-  /** The shell's name as shown: pwsh, PowerShell, cmd, zsh. */
   s: string;
-  /** The folder the command ran in. */
   w: string;
-  /** The folder the command left the shell in, when it differs (a `cd`). */
   to?: string;
-  /** The exit code; absent when the run was stopped. */
   x?: number;
-  /** Stopped by the user before it finished. */
   k?: 1;
 }
 
-/** Longest stored step title drawn, the same 60 code points `readDoing` kept; the file may have been edited by hand. */
 const STEP_TITLE_MAX = 60;
 
-/** The trace's finished line, or null for no title or a hand-broken value. */
 export function readStepTitle(meta: Pick<TurnMeta, 'st'> | undefined): string | null {
   const title: unknown = meta?.st;
   return typeof title === 'string' ? cleanRecap(title, STEP_TITLE_MAX) || null : null;
 }
 
-/** Every item "all" takes of a person's stories (`MAX_STORY_ITEMS`), so the turn shows them all. */
+const TURN_FAILURE_MAX = 600;
+
+export function readTurnFailure(meta: Pick<TurnMeta, 'err'> | undefined): string | null {
+  const reason: unknown = meta?.err;
+  if (typeof reason !== 'string') return null;
+  return [...reason.trim()].slice(0, TURN_FAILURE_MAX).join('');
+}
+
+export function isFailedTurn(turn: Pick<ConversationTurn, 'response' | 'meta'>): boolean {
+  return !turn.response.trim() && readTurnFailure(turn.meta) !== null;
+}
+
+export function threadTurnCount(turns: readonly ConversationTurn[]): number {
+  return turns.reduce((count, turn) => count + (isFailedTurn(turn) ? 0 : 1), 0);
+}
+
 const MAX_TURN_FILES = 20;
 
-/**
- * The post a turn forwarded, rebuilt from its id, or null. The file may have been edited by hand,
- * so all a click can ever do is analyze one post, in words Yobi writes. An Instagram story has no
- * caption or comments to analyze.
- */
 export function readTurnXPost(meta: TurnMeta | undefined): string | null {
   const raw: unknown = meta?.xp;
   if (typeof raw !== 'string') return null;
@@ -229,15 +124,10 @@ export function readTurnXPost(meta: TurnMeta | undefined): string | null {
   return post && !post.prompt && !isStoryLink(post) ? post.url : null;
 }
 
-/** A turn's saved files, or `[]`: absolute paths only (the file may have been edited by hand). */
 export function readTurnFiles(meta: TurnMeta | undefined): string[] {
   return absolutePaths(meta?.fl);
 }
 
-/**
- * The files the turn's "show in folder" buttons reveal: the first of each folder, in order. A
- * person's stories saved together are one folder, so one button — not one per story.
- */
 export function revealTargets(files: readonly string[]): string[] {
   const seen = new Set<string>();
   return files.filter((file) => {
@@ -248,7 +138,6 @@ export function revealTargets(files: readonly string[]): string[] {
   });
 }
 
-/** A turn's shown-only media, or `[]`; the same shape check as `readTurnFiles`. */
 export function readTurnMedia(meta: TurnMeta | undefined): string[] {
   return absolutePaths(meta?.mv);
 }
@@ -262,14 +151,9 @@ function absolutePaths(raw: unknown): string[] {
 
 export interface TurnAttachment {
   name: string;
-  /** The file on this computer; absent on a turn from before `af`, or when it could not be kept. */
   path?: string;
 }
 
-/**
- * What a turn attached, each with its file when there is one: an attachment without a path is
- * still shown by name. The same shape check as `readTurnFiles`.
- */
 export function readTurnAttachments(meta: Pick<TurnMeta, 'a' | 'af'> | undefined): TurnAttachment[] {
   const names: unknown = meta?.a;
   if (!Array.isArray(names)) return [];
@@ -283,21 +167,13 @@ export function readTurnAttachments(meta: Pick<TurnMeta, 'a' | 'af'> | undefined
 }
 
 export interface TurnButton {
-  /** Label. */
   l: string;
-  /** The command line the button sends, e.g. `/ytdl https://… 720`. */
   i: string;
-  /** A picture of what it takes (one of a person's stories), in the chat's media cache: drawn as the button. */
   p?: string;
 }
 
 const MAX_TURN_BUTTONS = 12;
 
-/**
- * A turn's flow buttons, or `[]` when the field is missing or not the expected shape. A button
- * may only send the command that produced the turn (`c`): the file can be imported or edited by
- * hand, and a "720p" label must not be able to start `/agent` with someone else's goal.
- */
 export function readTurnButtons(meta: TurnMeta | undefined): TurnButton[] {
   const raw: unknown = meta?.bt;
   const command = (meta?.c ?? '').trim();
@@ -308,28 +184,21 @@ export function readTurnButtons(meta: TurnMeta | undefined): TurnButton[] {
     .filter((b) => b.l.trim() && allowed.some((own) => b.i.trim() === own || b.i.trim().startsWith(`${own} `)))
     .slice(0, MAX_TURN_BUTTONS)
     .map((b) => {
-      // Only a picture file on this computer: anything else and the button is its label.
       const [picture] = absolutePaths([b.p]);
       return { l: b.l, i: b.i, ...(picture && turnMediaKind(picture) === 'image' ? { p: picture } : {}) };
     });
 }
 
 export interface TurnTranslation {
-  /** The target language (BCP-47). */
   to: string;
   text: string;
-  /** `fnv1a` of the answer's trimmed text when it was translated: a different hash means it is out of date. */
   h: string;
-  /** An AI model translated it, or OpenCC converted it on this computer. */
   by: 'ai' | 'opencc' | 'microsoft';
-  /** The model's provider label, for `ai`. */
   p?: string;
   at: string;
-  /** The model did not give back every code block, formula or link exactly once; shown as it wrote it. */
   unmatched?: true;
 }
 
-/** The turn's prompt as the model received it: the stored `sent` text when there is one, else the prompt. */
 export function promptAsSent(turn: ConversationTurn): string {
   const sent: unknown = turn.meta.sent;
   return typeof sent === 'string' && sent.trim() ? sent : turn.prompt;
@@ -337,13 +206,6 @@ export function promptAsSent(turn: ConversationTurn): string {
 
 const MARKER_UNSAFE = new RegExp('[<>\\u2028\\u2029]', 'g');
 
-/**
- * JSON for a `yobi:` marker line. `<` and `>` are escaped so text such as `-->` inside a value
- * (page text, a transcript, a summary) cannot close the HTML comment early in a Markdown viewer;
- * U+2028/U+2029 are escaped because `.` in MARKER_RE stops at them, and the whole marker — the
- * turn's meta, and the turn boundary it marks — would then go unread. `JSON.parse` turns every
- * escape back into the same text.
- */
 export function stringifyMarker(value: object): string {
   return JSON.stringify(value).replace(
     MARKER_UNSAFE,
@@ -398,37 +260,22 @@ const H1_RE = /^#\s+(.+)$/;
 const H2_RE = /^##\s+(.+)$/;
 const ESCAPED_HEADING_RE = /^\\(?=#)/;
 
-/**
- * Splits on CRLF too: `.` never matches `\r`, so a file re-saved by a CRLF editor or sync tool
- * would otherwise match no section heading and parse as zero turns.
- */
 function splitLines(raw: string): string[] {
   return raw.split(/\r?\n/);
 }
 
 const BOM = '\uFEFF';
 
-/**
- * A file saved as "UTF-8 with BOM" (Notepad, PowerShell 5) starts with U+FEFF, which `readFile`
- * keeps: its first line `\uFEFF# Title` is no H1 and `\uFEFF## Prompt` no turn. Every function that
- * finds lines by what they are reads the text after it, so they all count the same turns; the
- * ones that write put it back in front, so the BOM stays the file's first character.
- */
 function withoutBom(raw: string): string {
   return raw.startsWith(BOM) ? raw.slice(BOM.length) : raw;
 }
 
-/** `edit` applied to the text after a leading BOM, with the BOM put back in front of the result. */
 export function withLeadingBom<T extends string | null>(raw: string, edit: (body: string) => T): T {
   if (!raw.startsWith(BOM)) return edit(raw);
   const edited = edit(withoutBom(raw));
   return (edited === null ? edited : `${BOM}${edited}`) as T;
 }
 
-/**
- * The file with `# title` as its first line (after a BOM): a CRLF file keeps its line ending, and a
- * file without an H1 gets one in front. Null when the H1 already says it, so nothing is written.
- */
 export function withConversationTitle(raw: string, title: string): string | null {
   const heading = `# ${title}`;
   return withLeadingBom(raw, (body) => {
@@ -525,21 +372,12 @@ function previousMeaningfulLine(lines: string[], index: number): number {
 }
 
 interface TurnSpan {
-  /** The `## Prompt` heading line. */
   start: number;
-  /** The `yobi:turn` marker line before it, or -1. */
   markerLine: number;
-  /** The `## Response` heading line, or -1. */
   responseIdx: number;
-  /** First line after the turn: the next turn's marker or heading, or the line count. */
   end: number;
 }
 
-/**
- * Where each turn sits in the file. A prompt heading starts a turn when a marker precedes it, or
- * when no marker has appeared yet — a file from before markers is all unmarked turns, and after
- * the first marker an unmarked heading is part of an answer.
- */
 function locateTurns(lines: string[], scanned: ScannedLine[]): TurnSpan[] {
   const firstTurnMarker = scanned.findIndex((info) => info.marker === 'turn');
   const starts: { start: number; markerLine: number }[] = [];
@@ -607,11 +445,6 @@ export function parseConversationDoc(
   };
 }
 
-/**
- * The provider that answered last. Every turn records its own `p`; the `## Provider` section is
- * written once, by the first turn. Legacy turns carry no `p`, so the caller falls back to the
- * section for those.
- */
 export function latestTurnProvider(turns: readonly ConversationTurn[]): string | null {
   for (let i = turns.length - 1; i >= 0; i--) {
     const provider: unknown = turns[i].meta.p;
@@ -620,13 +453,6 @@ export function latestTurnProvider(turns: readonly ConversationTurn[]): string |
   return null;
 }
 
-/**
- * What a reader sees of a conversation file: the title, every prompt with its attachment names,
- * and every answer. The `## Provider` / `## Time` sections, the prompt and response headings and
- * the `yobi:` markers are storage; searching them would match localized heading words in every
- * file. A file with no turn structure keeps its text minus the markers, those headings and the
- * two metadata sections.
- */
 export function visibleConversationText(
   raw: string,
   aliases: ConversationHeadingAliases,
@@ -657,16 +483,6 @@ export function visibleConversationText(
   return kept.join('\n');
 }
 
-/**
- * Escapes a section heading the user typed so it is not read back as this turn's structure.
- * A prompt whose own line is `## Response` would otherwise end the prompt there and prepend
- * the rest of it to the answer. `\##` is the CommonMark escape, so it still renders as the
- * text the user wrote.
- *
- * The guard covers the labels the document is being written with, which is the case that
- * matters: the parser accepts every installed locale's labels, so a prompt carrying a
- * DIFFERENT locale's heading text is still ambiguous and still splits at that line.
- */
 export function escapeSectionHeadings(text: string, labels: TurnLabels): string {
   const guarded = new Set([labels.prompt.trim(), labels.response.trim()]);
   return splitLines(text)
@@ -704,11 +520,6 @@ export function appendTurn(
   return body ? [body, '', ...block].join('\n') : block.join('\n');
 }
 
-/**
- * Text going into a turn with its `yobi:` marker lines dropped: outside a code fence one would be
- * read as a marker of the file (a turn of its own, or the file's thread binding). They render as
- * nothing anyway; inside a fence they are code and stay.
- */
 export function withoutMarkerLines(text: string): string {
   const lines = splitLines(text);
   const fenced = fencedLines(lines);
@@ -719,14 +530,6 @@ function turnMarkerLine(meta: TurnMeta): string {
   return `<!-- yobi:turn ${stringifyMarker(meta)} -->`;
 }
 
-/**
- * The file with one turn's answer replaced and its marker set to `meta`; `null` when there is no
- * such turn or it has no answer section. Only that answer's lines change, so a reply appended or
- * an edit made elsewhere in the file survives.
- *
- * A turn from before markers gets one, and so does every unmarked turn after it: once a marker
- * exists, an unmarked prompt heading below it would be read as part of the answer above.
- */
 export function replaceTurnResponse(
   raw: string,
   aliases: ConversationHeadingAliases,
@@ -750,7 +553,6 @@ function withTurnResponse(
   const target = spans[index];
   if (!target || target.responseIdx < 0) return null;
 
-  // A marker line in the answer would start a turn of its own; it renders as nothing anyway.
   const body = splitLines(withoutMarkerLines(repairSplitTableRows(response.trim())));
 
   const inserts = new Map<number, string>();
@@ -781,11 +583,6 @@ function withTurnResponse(
   return out.join('\n');
 }
 
-/**
- * The file with one turn's marker set to `meta`; the turn's text is left exactly as it is. `null`
- * when there is no such turn. A turn from before markers gets one, and so does every unmarked turn
- * after it, as in `replaceTurnResponse`.
- */
 export function replaceTurnMeta(
   raw: string,
   aliases: ConversationHeadingAliases,
@@ -820,11 +617,6 @@ function withTurnMeta(
   }).join('\n');
 }
 
-/**
- * The file with turn `index` and every turn after it removed; `null` when there is no such turn.
- * The title, the thread marker and the turns before it stay byte for byte (a CRLF file keeps its
- * line endings); the cut starts at the turn's marker line, so no orphaned marker is left behind.
- */
 export function truncateTurnsFrom(
   raw: string,
   aliases: ConversationHeadingAliases,
@@ -841,7 +633,24 @@ export function truncateTurnsFrom(
   });
 }
 
-/** The text a reader sees: no `yobi:` marker lines and no leading BOM (it is no text either). */
+export function removeTurnAt(
+  raw: string,
+  aliases: ConversationHeadingAliases,
+  index: number,
+): string | null {
+  return withLeadingBom(raw, (body) => {
+    const lines = splitLines(body);
+    const target = locateTurns(lines, scan(lines, aliases))[index];
+    if (!target) return null;
+    const cut = target.markerLine >= 0 ? target.markerLine : target.start;
+    const eol = body.includes('\r\n') ? '\r\n' : '\n';
+    const before = lines.slice(0, cut).join(eol).replace(/\s+$/, '');
+    const after = lines.slice(target.end).join(eol);
+    if (!after.trim()) return before ? `${before}${eol}` : '';
+    return before ? `${before}${eol}${eol}${after}` : after;
+  });
+}
+
 export function stripConversationMarkers(raw: string): string {
   return splitLines(withoutBom(raw)).filter((line) => !MARKER_RE.test(line.trim())).join('\n');
 }
@@ -879,10 +688,8 @@ export function buildShareMarkdown(
   const doc = parseConversationDoc(raw, aliases);
   if (doc.turns.length === 0) return withoutMetaSections(raw, aliases);
 
-  // A turn without its own `p` predates turn markers: it was answered by whoever answered the
-  // turn before it, and the first one by the `## Provider` section.
   let provider = doc.provider?.trim() || null;
-  const turns = doc.turns.map((turn) => {
+  const turns = doc.turns.filter((turn) => !isFailedTurn(turn)).map((turn) => {
     const own: unknown = turn.meta.p;
     if (typeof own === 'string' && own.trim()) provider = own.trim();
     return { prompt: turn.prompt, response: turn.response, provider };
@@ -894,10 +701,6 @@ const NO_HEADING_ALIASES: ConversationHeadingAliases = {
   provider: new Set(), time: new Set(), prompt: new Set(), response: new Set(),
 };
 
-/**
- * Whether `writeThreadMeta` has a place for the marker other than line 1: a thread marker to
- * replace or a title to follow. Lines inside code fences are neither, as they are there.
- */
 export function hasThreadMetaAnchor(raw: string): boolean {
   const lines = splitLines(withoutBom(raw));
   const scanned = scan(lines, NO_HEADING_ALIASES);
@@ -923,11 +726,6 @@ export function writeThreadMeta(raw: string, meta: ThreadMeta): string {
   });
 }
 
-/**
- * The inverse of a first `writeThreadMeta`: the thread marker taken out together with the blank
- * line written beside it (the one above it under a title, else the one below it). Unchanged when
- * there is no marker outside a code fence.
- */
 export function removeThreadMeta(raw: string): string {
   return withLeadingBom(raw, (body) => {
     const lines = splitLines(body);

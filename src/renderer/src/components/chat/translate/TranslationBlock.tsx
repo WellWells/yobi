@@ -23,10 +23,6 @@ interface TranslationBlockProps {
   translation: TurnTranslation | null;
   outdated: boolean;
   job: TurnTranslateJob | undefined;
-  /**
-   * "Replace original" puts the translation in place of the answer. Null when the answer cannot be
-   * edited at all (the temporary chat); `blocked` says why it cannot be right now.
-   */
   replace: { turnCount: number; editedAt: string | null; blocked: string | null } | null;
   t: (key: string) => string;
 }
@@ -38,12 +34,6 @@ const FRAME_STYLE = {
   background: 'var(--bg-secondary)',
 } as const;
 
-/**
- * An answer's translation, under the answer and outside it: not part of the answer's text (the
- * selection tools leave it alone) and labelled with who made it, so it never reads as the original
- * reply. It is always shown in full under the answer; to read only the translation, replace the
- * answer with it. Ctrl+F searches the translated text itself, but not the header's labels and buttons.
- */
 export const TranslationBlock: React.FC<TranslationBlockProps> = ({
   path, turnIndex, response, lyrics, translation, outdated, job, replace, t,
 }) => {
@@ -104,7 +94,6 @@ export const TranslationBlock: React.FC<TranslationBlockProps> = ({
     else if (isTranslateLanguage(translation.to)) void translateTurn({ path, turnIndex, response, to: translation.to, lyrics, providerLabel });
   };
 
-  // A translation of an earlier answer would put back text the answer no longer says.
   const canReplace = replace !== null && !outdated;
   const replaceBlocked = replace?.blocked ?? null;
   const replaceAnswer = (): void => {
@@ -141,7 +130,6 @@ export const TranslationBlock: React.FC<TranslationBlockProps> = ({
                 variant="light"
                 leftSection={<Replace size={14} />}
                 loading={replacing}
-                // data-disabled keeps pointer events, so the tooltip saying why can still show.
                 data-disabled={replaceBlocked !== null || undefined}
                 onClick={replaceAnswer}
               >

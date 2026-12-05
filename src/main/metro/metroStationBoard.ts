@@ -1,10 +1,3 @@
-/**
- * One station, every way out: "十四張站下一班", "崁頂末班車幾點", "竿蓁林下一班". Each direction is
- * quoted by its own operator toward the next station that way (`metroDirections.ts`), so the
- * answer is the operator's own next trains and first/last train for that direction. A name that
- * is a station on two systems (十四張: 環狀線 Y08 and 安坑 K09) comes back as both, for the model
- * to ask which one when the user did not say.
- */
 import { clockText, stationText } from './metroFormat';
 import { stationDirections } from './metroDirections';
 import type { Direction } from './metroDirections';
@@ -35,7 +28,6 @@ function departureLine(quote: LegQuote): string[] {
   });
 }
 
-/** Where a rider can change to another system here, by the transfer table. */
 function transfersAt(station: MetroStation, deps: BoardDeps): string[] {
   return deps.transfers.flatMap((link) => {
     const [here, there] = link.a.network === station.network && station.codes.includes(link.a.code) ? [link.a, link.b]
@@ -68,7 +60,6 @@ async function directionEntry(station: MetroStation, direction: Direction, when:
   }
 }
 
-/** Every direction from each station `stations` names, each asked of its operator in parallel. */
 export async function stationBoard(stations: readonly MetroStation[], when: QuoteWhen, deps: BoardDeps): Promise<{
   boards: Record<string, unknown>[];
   sources: string[];

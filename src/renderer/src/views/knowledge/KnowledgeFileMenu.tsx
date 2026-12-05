@@ -3,24 +3,20 @@ import { Menu } from '@mantine/core';
 import { ExternalLink, Eye, FolderOpen, MessageSquareText, Sparkles, Trash, X } from 'lucide-react';
 import { writingToolsApi } from '../../api/electronApi';
 import { ContextMenuPortal } from '../../components/ContextMenuPortal';
+import type { MenuAnchor } from '../../components/ContextMenuPortal';
 import { DangerMenuItem } from '../../components/DangerMenuItem';
 import { ModelMenuItems } from '../../components/chat/ModelMenuItems';
 import { isMac } from '../../utils/keyLabels';
 import { fillTemplate } from '../../../../shared/fillTemplate';
 
-export interface KnowledgeFileMenuState {
-  x: number;
-  y: number;
-  /** The files it acts on: the selection, after a right-click outside it selected that row (`contextSelect`). */
+export interface KnowledgeFileMenuState extends MenuAnchor {
   rels: string[];
 }
 
 interface KnowledgeFileMenuProps {
   menu: KnowledgeFileMenuState | null;
   onClose: () => void;
-  /** Escape closed it: focus goes back to the list, as a file manager's does. */
   onEscape: () => void;
-  /** Of the menu's files: those with a summary, and those waiting or being analysed. */
   withAi: readonly string[];
   inQueue: readonly string[];
   onPreview: (rel: string) => void;
@@ -34,11 +30,6 @@ interface KnowledgeFileMenuProps {
   t: (key: string) => string;
 }
 
-/**
- * A file row's right-click menu (and Shift+F10 / the menu key on a focused row): the toolbar's
- * actions for these files, plus what only one file has — its preview, the default program, and
- * where it is in the file manager.
- */
 export const KnowledgeFileMenu: React.FC<KnowledgeFileMenuProps> = ({
   menu, onClose, onEscape, withAi, inQueue, onPreview, onOpenFile, onReveal, onAsk, onAnalyze, onCancel, onClear, onDelete, t,
 }) => {

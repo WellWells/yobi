@@ -16,10 +16,6 @@ interface Props {
 
 const STEP_TEXT = { fz: 'var(--font-size-sm)', c: 'var(--text-muted)', lh: 1.6 } as const;
 
-/**
- * Files over the Bot API's 50 MB go up over MTProto as the same bot, which needs the API id and
- * hash of an app the person creates once at my.telegram.org. The steps say exactly where to click.
- */
 export const TelegramLargeUploadSettings: React.FC<Props> = ({ saved, reload, t }) => {
   const upload = useTelegramLargeUpload(saved, reload);
   const current = upload.isSet && saved

@@ -3,7 +3,6 @@ import { describeRef, sourceOf } from './refs';
 import { named, target } from './web';
 import type { StepSummaryContext, Summarizer } from './types';
 
-/** "YouTube dQw4w9WgXcQ", "bilibili BV1GJ411x7h7": a video link by its site and id. */
 function videoName(raw: string): string {
   if (wholeRef(raw)) return raw.trim();
   const bv = /\b(BV[0-9A-Za-z]{10})\b/.exec(raw)?.[1];
@@ -16,12 +15,10 @@ function videoName(raw: string): string {
       : host.endsWith('youtube.com') ? url.searchParams.get('v') ?? /\/(?:shorts|live|embed)\/([^/?]+)/.exec(url.pathname)?.[1] : null;
     if (id) return `YouTube ${id}`;
   } catch {
-    // Not a URL: shown as written.
   }
   return shortUrl(raw);
 }
 
-/** A field that is one whole setting reads by the setting's name. */
 function settingName(ctx: StepSummaryContext, raw: string): string | null {
   const ref = wholeRef(raw);
   return ref?.startsWith('var.') ? describeRef(ref, ctx).text : null;
@@ -41,7 +38,6 @@ const youtube: Summarizer = (step, ctx) => {
   return notVideo(url) ? flagged(summary, 'error', t(ctx, 'flow.summary.issue.notVideo')) : summary;
 };
 
-/** Channel and account lines by their handles: `@name`, or a `UC…` channel id's first 8 characters. */
 function handle(line: string): string {
   const at = /@([\w.-]+)/.exec(line)?.[1];
   if (at) return `@${at}`;

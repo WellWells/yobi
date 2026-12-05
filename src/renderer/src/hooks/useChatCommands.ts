@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { useSavedFlows } from '../store/useSavedFlows';
 import { MCP_COMMAND_ID_PREFIX } from '../../../shared/mcpCommand';
+import { isDesktopBuiltinFlowId } from '../../../shared/builtinFlows';
 import {
   BOT_COMMAND_RE,
   BUILTIN_AGENT_FLOW_ID,
@@ -20,22 +21,15 @@ export interface ChatCommand {
   description: string;
   aliases?: string[];
   action?: true;
-  /** Connector endpoint, for MCP commands only — the menu resolves it to that brand's mark. */
   connectorUrl?: string;
 }
 
-/**
- * A desktop built-in (a pasted link's flow, or a button under its answer): never listed in the
- * menu, never typed; its command is its id.
- */
 export function builtinChatCommand(flowId: string): ChatCommand {
   return { flowId, command: flowId, description: '' };
 }
 
 export type CommandGroup = 'action' | 'builtin' | 'mcp' | 'flow';
 
-// `/model` acts on the app rather than asking anything, so it sits with `/new` even though it
-// takes an argument where `/new` runs at once. `/recap` only shows what is already recorded.
 const ACTION_FLOW_IDS = new Set<string>([BUILTIN_NEW_FLOW_ID, BUILTIN_MODEL_FLOW_ID, BUILTIN_RECAP_FLOW_ID]);
 const BUILTIN_FLOW_IDS = new Set<string>([
   BUILTIN_CHAT_FLOW_ID,
@@ -49,8 +43,6 @@ const GROUP_ORDER: CommandGroup[] = ['action', 'builtin', 'mcp', 'flow'];
 export function commandGroup(command: ChatCommand): CommandGroup {
   if (ACTION_FLOW_IDS.has(command.flowId)) return 'action';
   if (BUILTIN_FLOW_IDS.has(command.flowId)) return 'builtin';
-  // A prefix test, not a Set: connector ids are unbounded. Still never a plain-object lookup,
-  // so an id like 'toString' cannot pass itself off as a group.
   if (command.flowId.startsWith(MCP_COMMAND_ID_PREFIX)) return 'mcp';
   return 'flow';
 }
@@ -72,6 +64,22 @@ export function filterChatCommands(commands: ChatCommand[], query: string): Chat
     .sort((a, b) => rank(a) - rank(b)));
 }
 
+export type TurnCommandLine =
+  | { kind: 'run'; command: ChatCommand; input: string }
+  | { kind: 'unknown'; name: string }
+  | { kind: 'refused'; name: string };
+
+export function turnCommandLine(line: string, commands: readonly ChatCommand[]): TurnCommandLine {
+  const match = /^\/(\S+)\s*([\s\S]*)$/.exec(line.trim());
+  if (!match) return { kind: 'refused', name: '' };
+  const input = match[2].trim();
+  if (isDesktopBuiltinFlowId(match[1])) return { kind: 'run', command: builtinChatCommand(match[1]), input };
+  const name = match[1].toLowerCase();
+  const command = commands.find((c) => spellings(c).some((spelling) => spelling.toLowerCase() === name));
+  if (!command) return { kind: 'unknown', name };
+  return commandGroup(command) === 'flow' ? { kind: 'run', command, input } : { kind: 'refused', name };
+}
+
 export function parseSlashCommand(text: string): { command: string; args: string } | null {
   if (!text.startsWith('/')) return null;
   const body = text.slice(1);
@@ -87,16 +95,11 @@ export function slashMenuQuery(text: string): string | null {
 
 const MODEL_MENU_RE = new RegExp(`^/${BUILTIN_MODEL_COMMAND}[ \\t\\u3000]+(.*)$`, 'i');
 
-/**
- * What `/model ` has been followed by so far, or `null` when the box does not read as one. The
- * space is what opens the list: `/model` alone is still being typed as a command.
- */
 export function modelMenuQuery(text: string): string | null {
   const match = MODEL_MENU_RE.exec(text);
   return match ? match[1] : null;
 }
 
-/** Each enabled flow's chat command, in list order; the first flow to claim a name keeps it. */
 export function flowChatCommands(flows: readonly FlowDefinition[]): ChatCommand[] {
   const seen = new Set<string>();
   const commands: ChatCommand[] = [];

@@ -6,10 +6,8 @@ import { htmlText, jsonLdNodes, readerPage } from './readerPage';
 
 type JsonNode = Record<string, unknown>;
 
-/** Cheap look before parsing: most pages have no product in their JSON-LD or Open Graph at all. */
 const MAYBE_PRODUCT = /"@type"\s*:\s*(?:\[[^\]]*)?"product|product:price:amount/i;
 const ARTICLE_TYPE = /Article|BlogPosting|Report|Review/i;
-/** Open Graph's product types: `product` (IKEA), `og:product` (Costco), `product.item`. */
 const OG_PRODUCT_TYPE = /^(?:og:)?product(?:\.item)?$/i;
 const SEPARATORS = /^[\s,，、;；|｜-]+/;
 
@@ -40,7 +38,6 @@ function nameOf(value: unknown): string {
   return isNode(value) ? stringOf(value.name) : '';
 }
 
-/** A product's offers; a product group's are its variants' (momo writes one per colour or size). */
 function offersOf(node: JsonNode): JsonNode[] {
   const own = (Array.isArray(node.offers) ? node.offers : [node.offers]).filter(isNode);
   if (own.length) return own;
@@ -57,7 +54,6 @@ function shown(amount: number): string {
   return amount.toLocaleString('en-US', { maximumFractionDigits: 2 });
 }
 
-/** What the product costs as the page says it: `TWD 1,199`, or the lowest to the highest of several offers. */
 function priceLine(offers: readonly JsonNode[]): string {
   const amounts = offers.flatMap((offer) => [offer.price, offer.lowPrice, offer.highPrice].map(amountOf))
     .filter((amount) => Number.isFinite(amount) && amount > 0);
@@ -76,7 +72,6 @@ function ratingLine(rating: unknown): string {
   return count === undefined ? `★ ${shown(value)}` : `★ ${shown(value)} (${shown(count)})`;
 }
 
-/** The product's name without the shop's own name after it, as some write the title. */
 function productName(name: string, shopNames: readonly string[]): string {
   const parts = name.split(/\s+[|｜]\s+/);
   const last = parts[parts.length - 1];
@@ -84,10 +79,6 @@ function productName(name: string, shopNames: readonly string[]): string {
   return parts.length > 1 && isShop ? parts.slice(0, -1).join(' | ') : name;
 }
 
-/**
- * A description as text: some shops write it as HTML, some open it with the product's name again
- * and close it with their own name and a run of keywords (PChome's "…,PChome 24h購物,多元支付,…").
- */
 function descriptionOf(value: unknown, name: string, siteName: string): string {
   const raw = stringOf(value);
   let text = (/<[a-z][^>]*>/i.test(raw) ? htmlText(raw) : raw).trim();
@@ -96,7 +87,6 @@ function descriptionOf(value: unknown, name: string, siteName: string): string {
   return (shopAt > 0 ? text.slice(0, shopAt) : text).replace(SEPARATORS, '').trim();
 }
 
-/** Every value a page gives an Open Graph tag: momo writes `og:type` twice, as `property` and as `name`. */
 function metaValues($: CheerioAPI, property: string): string[] {
   return $(`meta[property="${property}"], meta[name="${property}"]`).toArray()
     .map((meta) => ($(meta).attr('content') ?? '').trim())
@@ -107,12 +97,10 @@ function metaOf($: CheerioAPI, property: string): string {
   return metaValues($, property)[0] ?? '';
 }
 
-/** The page's one product: a product group (its variants together) or a single product; several are a listing. */
 function productNode(nodes: readonly JsonNode[]): JsonNode | null {
   const groups = nodes.filter((node) => isType(node, 'productgroup'));
   if (groups.length) return groups.length === 1 ? groups[0] : null;
   const products = nodes.filter((node) => isType(node, 'product'));
-  // A crowdfunding project writes one per reward: no one product.
   return products.length === 1 ? products[0] : null;
 }
 
@@ -120,7 +108,6 @@ function fromJsonLd(nodes: readonly JsonNode[], ownName: string): Product | null
   const product = productNode(nodes);
   if (!product) return null;
   const offers = offersOf(product);
-  // The seller's name before the page's: Yahoo's site name is a slogan.
   const seller = nameOf(offers[0]?.seller);
   const siteName = seller || ownName;
   const name = productName(stringOf(product.name), [seller, ownName]);
@@ -134,7 +121,6 @@ function fromJsonLd(nodes: readonly JsonNode[], ownName: string): Product | null
   };
 }
 
-/** Open Graph's product tags, for a shop that writes no JSON-LD (IKEA). */
 function fromOpenGraph($: CheerioAPI, ownName: string): Product | null {
   const types = metaValues($, 'og:type');
   if (!types.some((type) => OG_PRODUCT_TYPE.test(type)) || types.some((type) => /article/i.test(type))) return null;
@@ -149,11 +135,9 @@ function fromOpenGraph($: CheerioAPI, ownName: string): Product | null {
   };
 }
 
-/** One product's page as what it is and what it costs, from the page's own tags; null for any other page. */
 export function readProduct(html: string, url: string): PageRead | null {
   if (!MAYBE_PRODUCT.test(html)) return null;
   const nodes = jsonLdNodes(html);
-  // A review or a story about a product is an article, and the general reader's.
   if (nodes.some((node) => [node['@type']].flat().some((type) => typeof type === 'string' && ARTICLE_TYPE.test(type)))) return null;
   const $ = load(html);
   const ownName = metaOf($, 'og:site_name');
@@ -164,12 +148,6 @@ export function readProduct(html: string, url: string): PageRead | null {
   return readerPage({ title: product.name, author: product.brand, publishedAt: '', siteName, url, text });
 }
 
-/**
- * A shop's product page: its name, price, rating and description, as the page's JSON-LD `Product`
- * (or `ProductGroup`) or its Open Graph product tags give them. Any site's page can be one, so the
- * look is cheap and a page that is not one is the general reader's. No pictures: the pages name
- * image hosts of their own choosing.
- */
 export const productReader: PageSiteReader = {
   matches: (_url, html) => MAYBE_PRODUCT.test(html),
   read: readProduct,

@@ -4,15 +4,8 @@ import { PassThrough, Transform } from 'node:stream';
 import type { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
-/*
- * Downloads for the tool installer through Electron's `net`, which follows redirects and uses the
- * system proxy. Every response is capped (a server announcing or sending more is cut off) and a
- * stalled transfer gives up after a minute without data.
- */
-
 export interface FetchedBytes {
   body: Buffer;
-  /** The request URL followed by every redirect target, in order. */
   urls: string[];
 }
 
@@ -65,7 +58,6 @@ function openResponse(
   });
 }
 
-/** Electron's response is an event emitter, not a Node stream; this bridges the two. */
 function bodyStream(response: Response): Readable {
   const stream = new PassThrough();
   response.on('data', (chunk: Buffer) => stream.write(chunk));
@@ -75,7 +67,6 @@ function bodyStream(response: Response): Readable {
   return stream;
 }
 
-/** Counts bytes, enforces the cap, and fails a transfer that goes quiet. */
 function meter(url: string, maxBytes: number, abort: () => void, onBytes?: (received: number) => void): Transform {
   let received = 0;
   let idle: NodeJS.Timeout | null = null;

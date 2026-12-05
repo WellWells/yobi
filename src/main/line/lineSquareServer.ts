@@ -1,9 +1,4 @@
-/**
- * LINE's server for the reads that need it (open chats and threads): the pause between calls, the
- * session that keeps every reply so a retry never asks the server twice, and the paging of a
- * thread's replies. The call itself is made by the native core. Read only.
- */
-import { LineError, isLineError } from './errors';
+import { LineError, isLineError, isLineErrorCode } from './errors';
 import { emptyOnlineReport, ONLINE_BUDGET_SECONDS, timeIso, type OnlineReport } from './lineFreshness';
 import {
   SQ_DIR_BACKWARD,
@@ -13,42 +8,27 @@ import {
   type FetchRequest,
   type SquareMessage,
 } from './lineSquare';
+import type { NativeSourceFields } from './nativeAccountsContract';
 import type { NativeClientEnv, NativeSquareRequest, NativeSquareResult } from './nativeContract';
 import { adaptMessage } from './nativeMessageAdapt';
 
-/** Spaces the calls of one read, at a human pace. */
 export const SQUARE_PAUSE_MS = 1200;
-/** Caps the calls spent on one thread. */
 export const MAX_THREAD_PAGES = 50;
-/**
- * The most events a thread's first page has: the server gives at most the newest 50 forward
- * without a token.
- */
 const THREAD_FORWARD_WINDOW = 50;
-/**
- * Yobi only: the time one tool call may spend calling LINE's server. The MCP client gives up on a
- * tool call after 120 s, and then nothing read would reach the model.
- */
 const ONLINE_BUDGET_MS = ONLINE_BUDGET_SECONDS * 1000;
 
-/** One read of LINE's server. The server refusing throws SquareError; anything else a plain Error saying why. */
 export type SquareCaller = (q: FetchRequest) => Promise<FetchReply>;
 
 const TOKEN_HINT = 'make sure LINE is running and signed in, use it briefly, then retry';
 
 export interface SquareCallerDeps {
-  /** Access-token candidates from LINE's memory, most frequent first. */
   tokens: string[];
   clientEnv: NativeClientEnv;
   fetch: (req: NativeSquareRequest) => Promise<NativeSquareResult>;
   sleep?: (ms: number) => Promise<void>;
+  source?: NativeSourceFields;
 }
 
-/**
- * Reads through the native core. The first call tries the token candidates until one is accepted,
- * which later calls reuse; calls are spaced by SQUARE_PAUSE_MS. Reading is idempotent, so unlike
- * send any failure may be retried by reading again.
- */
 export function squareCaller(deps: SquareCallerDeps): SquareCaller {
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   let token = '';
@@ -56,30 +36,34 @@ export function squareCaller(deps: SquareCallerDeps): SquareCaller {
   return async (query) => {
     if (calls > 0) await sleep(SQUARE_PAUSE_MS);
     calls++;
-    const res = await deps.fetch({ query, tokens: deps.tokens, clientEnv: deps.clientEnv, ...(token ? { token } : {}) });
-    token = deps.tokens[res.tokenIndex] ?? token;
+    const native = isNativeSource(deps.source);
+    const res = await deps.fetch(native
+      ? { query, tokens: [], ...deps.source }
+      : { query, tokens: deps.tokens, clientEnv: deps.clientEnv, ...(token ? { token } : {}) });
+    if (!native) token = deps.tokens[res.tokenIndex] ?? token;
     if (res.refused) throw new SquareError(res.refused.app, res.refused.code, res.refused.reason);
-    if (res.outcome !== 'ok' || !res.reply) throw new Error(adaptMessage(res.reason || res.outcome));
+    if (res.outcome !== 'ok' || !res.reply) {
+      const why = adaptMessage(res.reason || res.outcome);
+      throw res.code && isLineErrorCode(res.code) ? new LineError(res.code, why) : new Error(why);
+    }
     return res.reply;
   };
 }
 
-/** Connects to LINE's server with the access tokens LINE holds in memory (TOKEN_NOT_FOUND when there are none). */
+function isNativeSource(source: NativeSourceFields | undefined): source is NativeSourceFields {
+  return source?.source === 'native';
+}
+
 export async function connectSquare(deps: Omit<SquareCallerDeps, 'tokens'> & { tokens: () => Promise<string[]> }): Promise<SquareCaller> {
+  if (isNativeSource(deps.source)) return squareCaller({ ...deps, tokens: [] });
   const tokens = await deps.tokens();
   if (tokens.length === 0) throw new LineError('TOKEN_NOT_FOUND', `no access token candidates; ${TOKEN_HINT}`);
   return squareCaller({ ...deps, tokens });
 }
 
-/**
- * LINE's server for one tool call: the connection and every reply, kept across the attempts of the
- * call, so reading again does not ask the server the same things again.
- */
 export class Session {
   caller: SquareCaller | null = null;
-  /** Why LINE's server cannot be used. */
   down = '';
-  /** Yobi only: the call's time budget ran out or the caller cancelled, so no more calls. */
   stopped = false;
   readonly replies = new Map<string, FetchReply | SquareError>();
   calls = 0;
@@ -87,22 +71,16 @@ export class Session {
 
 export interface OnlineOptions {
   enabled: boolean;
-  /** Threads whose replies one read of an open chat fetches (0 = the default 20). */
   maxThreads?: number;
-  /** Progress lines ("reading thread 2/5 …"). */
   notify?: (line: string) => void;
   session?: Session;
-  /** Opens the transport on the first call that needs it. */
   connect?: () => Promise<SquareCaller>;
   signal?: AbortSignal;
   now?: () => number;
   budgetMs?: number;
+  savedHistory?: boolean;
 }
 
-/**
- * One read's access to LINE's server, through its session: it connects on first use and, after a
- * failure that is not about one chat, makes no further calls.
- */
 export class OnlineServer {
   readonly report: OnlineReport = emptyOnlineReport();
   readonly session: Session;
@@ -117,7 +95,6 @@ export class OnlineServer {
     this.deadline = this.now() + (opt.budgetMs ?? ONLINE_BUDGET_MS);
   }
 
-  /** The report with the session's call count. */
   finalReport(): OnlineReport {
     return { ...this.report, calls: this.session.calls };
   }
@@ -137,11 +114,6 @@ export class OnlineServer {
     return SERVER_DOWN;
   }
 
-  /**
-   * One call, or its answer from the session. The server refusing concerns the
-   * chat or thread asked for and comes back as SquareError; any other failure takes the server down
-   * for the rest of the tool call, recording why.
-   */
   async call(q: FetchRequest): Promise<FetchReply> {
     const s = this.session;
     const key = JSON.stringify([q.chatMid, q.threadMid ?? '', q.syncToken ?? '', q.continuation ?? '', q.limit, q.direction ?? 0]);
@@ -175,20 +147,9 @@ export class OnlineServer {
       s.replies.set(key, answer);
     }
     if (answer instanceof SquareError) throw answer;
-    // A copy: what the session keeps stays as the server gave it.
     return structuredClone(answer);
   }
 
-  /**
-   * A thread's replies, newest first. Forward without a token, the server gives only the newest
-   * events (at most THREAD_FORWARD_WINDOW) and a sync token at the newest one; backward from it,
-   * following each page's sync and continuation tokens, it gives the older ones until a page has no
-   * continuation token. Reading stops there, once replies are older than loMs (0 = all), or after
-   * MAX_THREAD_PAGES calls. What was read comes back with the error when a call fails.
-   *
-   * The server drops old thread events, so a thread
-   * can have fewer replies than LINE counts; read to the end, the shortfall goes in the report.
-   */
   async thread(t: ThreadMeta, loMs: number): Promise<{ replies: SquareMessage[]; err?: unknown }> {
     const out: SquareMessage[] = [];
     const seen = new Set<string>();
@@ -209,8 +170,6 @@ export class OnlineServer {
       return { replies: out, err };
     }
     add(rep);
-    // The first page is all there is when it is not full and has what LINE counts (LINE's count
-    // alone may be out of date).
     let end = rep.events === 0 || (rep.events < THREAD_FORWARD_WINDOW && out.length >= t.replies);
     let sync = rep.syncToken;
     let cont = '';
@@ -239,16 +198,13 @@ export class OnlineServer {
   }
 }
 
-/** The error a call gets once LINE's server is down for the rest of the tool call; the report says why. */
 export const SERVER_DOWN = new Error("LINE's server is not available");
 
-/** A thread's row in _squareThread. */
 export interface ThreadMeta {
   id: string;
   chat: string;
   rootId: string;
   lastAt: number;
   replies: number;
-  /** The root message's _createdTime, 0 when not stored. */
   rootAt: number;
 }

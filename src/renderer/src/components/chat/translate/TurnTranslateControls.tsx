@@ -19,21 +19,13 @@ interface TurnTranslateControlsProps {
   turnIndex: number;
   response: string;
   lyrics?: boolean;
-  /** The turn's command (`c`): a pasted link's built-in gets no unasked offer. */
   command?: string;
-  /** The answer already has a translation, or one is on its way: no suggestion then. */
   translated: boolean;
   busy: boolean;
-  /** The menu is open: the action row stays visible while the pointer is in the menu. */
   onMenuOpenChange: (open: boolean) => void;
   t: (key: string) => string;
 }
 
-/**
- * The answer's translation actions on its action row: the language menu, "convert to Traditional"
- * when a zh-TW reader meets Simplified characters, and — offered, never done unasked — "translate
- * into <UI language>" when the answer is written in another script.
- */
 export const TurnTranslateControls: React.FC<TurnTranslateControlsProps> = ({
   path, turnIndex, response, lyrics, command, translated, busy, onMenuOpenChange, t,
 }) => {
@@ -46,7 +38,6 @@ export const TurnTranslateControls: React.FC<TurnTranslateControlsProps> = ({
     [response, locale, command, translated],
   );
 
-  // The icon's tooltip sits right where the open menu's search box is: hidden while the menu is open.
   const [menuOpen, setMenuOpen] = useState(false);
 
   const translate = (to: TranslateLanguage): void => {
@@ -66,7 +57,6 @@ export const TurnTranslateControls: React.FC<TurnTranslateControlsProps> = ({
         shadow="md"
         onChange={handleMenuChange}
         disabled={busy}
-        // The language search takes the initial focus, not Mantine's placeholder.
         withInitialFocusPlaceholder={false}
       >
         <Menu.Target>

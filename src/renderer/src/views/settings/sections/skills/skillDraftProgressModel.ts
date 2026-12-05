@@ -1,13 +1,6 @@
 import type { ProgressState } from '../../../../components/ProgressMark';
 import type { SkillDraftCallPurpose, SkillDraftStep } from '../../../../../../shared/skillAuthoring';
 
-/*
- * What a draft is doing, as rows the editor lists while it waits: each model call (with how long it
- * has taken), then the checks on this computer. A round's checks are listed as soon as its call
- * starts, so the user sees what comes after the wait. Times are this page's clock: each row starts
- * when its step reaches the page.
- */
-
 export type DraftRow =
   | { kind: 'model'; status: ProgressState; purpose: SkillDraftCallPurpose; call: number; budget: number; startedAt: number; endedAt?: number }
   | { kind: 'unusable'; status: ProgressState }
@@ -15,7 +8,6 @@ export type DraftRow =
   | { kind: 'runs'; status: ProgressState; done?: number; total?: number; failed?: number }
   | { kind: 'stopped'; status: ProgressState };
 
-/** How the draft ended: `questions` hands over to the questions, `stopped` is the user's Stop. */
 export type DraftOutcome = 'done' | 'questions' | 'failed' | 'stopped';
 
 export interface DraftProgress {
@@ -34,7 +26,6 @@ function settle(row: DraftRow, status: ProgressState, now: number): DraftRow {
   return row.kind === 'model' ? { ...row, status, endedAt: now } : { ...row, status };
 }
 
-/** The rows with the running one ended and the waiting ones gone. */
 function closed(rows: readonly DraftRow[], status: ProgressState, now: number): DraftRow[] {
   return rows.filter((row) => row.status !== 'pending').map((row) => settle(row, status, now));
 }
@@ -79,7 +70,6 @@ export function applyDraftStep(progress: DraftProgress, step: SkillDraftStep, no
   }
 }
 
-/** The draft's answer came back: whatever was still running ends the way the draft did. */
 export function finishDraftProgress(progress: DraftProgress, outcome: DraftOutcome, now: number): DraftProgress {
   if (progress.outcome) return progress;
   const status: ProgressState = outcome === 'failed' ? 'failed' : outcome === 'stopped' ? 'skipped' : 'done';
@@ -92,11 +82,6 @@ export function finishDraftProgress(progress: DraftProgress, outcome: DraftOutco
   };
 }
 
-/**
- * A finished draft whose last round passed every check says so in one line (the report below has
- * the details); one that stopped, failed or still fails keeps its rows, since where it ended is the
- * useful part.
- */
 export function draftEndedClean(progress: DraftProgress): boolean {
   if (progress.outcome !== 'done') return false;
   const lastCall = progress.rows.map((row) => row.kind).lastIndexOf('model');

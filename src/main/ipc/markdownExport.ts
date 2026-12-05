@@ -15,14 +15,9 @@ export interface MarkdownExportIo {
   pickTarget: (defaultPath: string) => Promise<string | null>;
   write: (target: string, text: string) => Promise<void>;
   defaultDir: () => string;
-  /** How a Notion document writes a block Yobi cannot show, in the app's language. */
   notionLabels: () => NotionDisplayLabels;
 }
 
-/**
- * Saves a conversation as plain Markdown, without Yobi's hidden markers, where the user picks.
- * Only a file inside outputs is read; the renderer never hands over the text itself.
- */
 export async function exportConversationMarkdown(filePath: unknown, io: MarkdownExportIo): Promise<MarkdownExportResult> {
   if (typeof filePath !== 'string' || !await io.isAllowed(filePath)) return { ok: false, error: 'invalid' };
   try {

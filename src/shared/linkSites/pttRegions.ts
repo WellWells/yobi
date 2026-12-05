@@ -1,8 +1,3 @@
-/**
- * PTT writes where an article was posted from by name, after the address, on the system line and
- * on an edit's line. The name is PTT's own (Traditional Chinese), so
- * no address is looked up anywhere. A name not listed here keeps no flag, only its words.
- */
 const REGION_CODES: Record<string, string> = {
   臺灣: 'TW', 台灣: 'TW', 香港: 'HK', 澳門: 'MO', 中國: 'CN', 日本: 'JP', 南韓: 'KR', 韓國: 'KR', 大韓民國: 'KR',
   新加坡: 'SG', 馬來西亞: 'MY', 泰國: 'TH', 越南: 'VN', 菲律賓: 'PH', 印尼: 'ID', 印度尼西亞: 'ID', 印度: 'IN',
@@ -15,15 +10,12 @@ const REGION_CODES: Record<string, string> = {
   澳洲: 'AU', 澳大利亞: 'AU', 紐西蘭: 'NZ', 南非: 'ZA', 埃及: 'EG',
 };
 
-/** Every code a name above maps to: the desktop chat carries a flag for each. */
 export const PTT_REGION_CODES: readonly string[] = [...new Set(Object.values(REGION_CODES))];
 
-/** The ISO 3166 code for a region as PTT names it; "" for one it does not list. */
 export function pttRegionCode(name: string): string {
   return REGION_CODES[name.trim()] ?? '';
 }
 
-/** A two-letter region code as its flag emoji (regional indicator letters); "" for anything else. */
 export function flagEmoji(code: string): string {
   if (!/^[A-Z]{2}$/.test(code)) return '';
   return String.fromCodePoint(...Array.from(code, (letter) => 0x1_f1e6 + letter.charCodeAt(0) - 65));

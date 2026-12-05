@@ -6,7 +6,6 @@ import { runDocAssistant } from '../chat/docAssistant';
 import { oneShotIo, rememberQuickActionModel } from '../chat/oneShotRequest';
 import { sendLog, sendToRenderer } from '../helpers';
 
-/** One request at a time, apart from rewriting and translation: a new one replaces the one before it. */
 let running: { id: string; controller: AbortController } | null = null;
 
 function sendProgress(progress: DocAssistantProgress): void {

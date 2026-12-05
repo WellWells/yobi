@@ -3,22 +3,11 @@ import type { PageRead } from '../pageReader';
 import type { PageApiReader } from './api';
 import { readerPage } from './readerPage';
 
-/**
- * A shortcut shared through iCloud (`icloud.com/shortcuts/<id>`). Its page is a script that shows
- * the name and a button; the record behind it (the page's own `shortcuts/api/records/<id>`) names
- * the shortcut and links its file, a binary property list whose actions say what it does. The
- * actions are read as the file names them (`is.workflow.actions.` dropped) with the text and
- * variables the author put in, nested as its ifs, menus and repeats are.
- */
-
 const HOSTS = new Set(['www.icloud.com', 'icloud.com']);
 const SHORTCUT_PATH = /^\/shortcuts\/([0-9a-f]{32})\/?$/i;
-/** Where the record links the file: Apple's iCloud content hosts, nothing the record could point elsewhere. */
 const FILE_HOST = /\.icloud-content\.com$/i;
 const ACTION_PREFIX = 'is.workflow.actions.';
-/** Ids and switches, no text of the author's; a variable is read where it is used. */
 const SKIPPED_KEYS = new Set(['UUID', 'GroupingIdentifier', 'WFControlFlowMode', 'CustomOutputName', 'WFSerializationType', 'Type', 'OutputUUID']);
-/** Where a variable sits in a text the author typed. */
 const PLACEHOLDER = String.fromCharCode(0xff_fc);
 const MAX_ACTIONS = 400;
 const MAX_TEXT_CHARS = 300;
@@ -42,7 +31,6 @@ function variableName(attachment: unknown): string {
   return text(node?.VariableName) || text(node?.OutputName) || text(node?.PropertyName) || text(node?.Type);
 }
 
-/** A text the author typed, its variables written in as `{name}`. */
 function tokenText(token: Record<string, unknown>): string {
   const value = record(token.Value);
   const typed = text(value?.string);
@@ -84,7 +72,6 @@ function textsOf(value: unknown, out: string[], depth: number): void {
   }
 }
 
-/** One parameter as `Key=text`, by the file's own key (`WF` dropped): which text is the search and which the replacement. */
 function parameterText(key: string, value: unknown): string {
   const texts: string[] = [];
   textsOf(value, texts, 0);
@@ -102,7 +89,6 @@ function actionLine(action: Record<string, unknown>): string {
   return (parameters.length ? `${name}: ${parameters.join(' · ')}` : name).slice(0, MAX_LINE_CHARS);
 }
 
-/** The actions, one a line, indented inside each if, menu and repeat; the block ends are left out. */
 export function shortcutActions(file: unknown): string[] {
   const actions = record(file)?.WFWorkflowActions;
   if (!Array.isArray(actions)) return [];
@@ -146,7 +132,6 @@ export const icloudShortcutReader: PageApiReader = {
   read(answer, url) {
     if (record(answer)?.deleted === true) return { failure: 'missing', message: 'This iCloud shortcut link no longer shares a shortcut: its author stopped sharing it.' };
     const page = shortcutPage(answer, url, []);
-    // The name alone says little of what the shortcut does: the file's actions do.
     return page && { ...page, complete: false };
   },
   attachment: {
