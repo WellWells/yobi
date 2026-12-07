@@ -216,21 +216,35 @@ Telegram  发送 {{summary}}
 
 **1. 安装：**
 
-macOS（Intel 与 Apple Silicon），粘贴到“终端”；之后用 `brew update && brew upgrade --cask yobi` 更新：
+**Windows**
+
+建议用 winget 安装。打开 PowerShell 或“终端”，运行：
+
+```powershell
+winget install wellstsai.Yobi
+```
+
+之后 Yobi 会自动更新。
+
+习惯用 Microsoft Store 的话，到 [Yobi AI 的商店页面](https://apps.microsoft.com/detail/9nnx8prfstc9)安装，更新由 Store 处理。Windows 开启了“智能应用控制”时也请装 Store 版，其他版本没有签名，会被拦下来。
+
+电脑上没有 winget，可以改在 PowerShell 运行这行，装到的是同一个程序：
+
+```powershell
+irm https://github.com/WellWells/yobi/releases/latest/download/install.ps1 | iex
+```
+
+**macOS**（Intel 与 Apple Silicon）
 
 ```bash
 brew install --cask wellwells/tap/yobi
 ```
 
-```powershell
-# Windows：Microsoft Store 版，由 Store 更新
-winget install 9NNX8PRFSTC9
+更新时运行 `brew update && brew upgrade --cask yobi`。
 
-# Windows：GitHub 版，会自动更新（粘贴到 PowerShell）
-irm https://github.com/WellWells/yobi/releases/latest/download/install.ps1 | iex
-```
+**手动下载**
 
-或从 [Microsoft Store](https://apps.microsoft.com/detail/9nnx8prfstc9)、[GitHub Releases](https://github.com/WellWells/yobi/releases)（Windows 安装包、macOS DMG）下载。GitHub 版本未签名：用浏览器下载 Windows 安装包时请选择**更多信息 → 仍要运行**；macOS 见[发行说明](https://github.com/WellWells/yobi/releases)。Windows 开启“智能应用控制”时会阻止 GitHub 版，请改用 Store 版。
+Windows 安装包和 macOS DMG 都放在 [GitHub Releases](https://github.com/WellWells/yobi/releases)。这些文件没有签名，Windows 弹出警告时选择**更多信息 → 仍要运行**；macOS 请按发行说明的步骤打开。
 
 **2. 试一下：**
 

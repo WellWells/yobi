@@ -223,21 +223,35 @@ The app can install yt-dlp and FFmpeg for the downloader. Downloads go to `Downl
 
 **1. Install:**
 
-macOS (Intel & Apple Silicon), paste into Terminal; update later with `brew update && brew upgrade --cask yobi`:
+**Windows**
+
+We recommend winget. Open PowerShell or Terminal and run:
+
+```powershell
+winget install wellstsai.Yobi
+```
+
+Yobi keeps itself up to date after that.
+
+Prefer the Microsoft Store? Install [Yobi AI from its Store page](https://apps.microsoft.com/detail/9nnx8prfstc9) and the Store handles updates. Also pick the Store version if Smart App Control is on: the others are unsigned, so Windows blocks them.
+
+If your PC doesn't have winget, this PowerShell command installs the same app:
+
+```powershell
+irm https://github.com/WellWells/yobi/releases/latest/download/install.ps1 | iex
+```
+
+**macOS** (Intel and Apple Silicon)
 
 ```bash
 brew install --cask wellwells/tap/yobi
 ```
 
-```powershell
-# Windows: Microsoft Store build, updated by the Store
-winget install 9NNX8PRFSTC9
+To update, run `brew update && brew upgrade --cask yobi`.
 
-# Windows: GitHub build, updates itself (paste into PowerShell)
-irm https://github.com/WellWells/yobi/releases/latest/download/install.ps1 | iex
-```
+**Manual download**
 
-Or get it from the [Microsoft Store](https://apps.microsoft.com/detail/9nnx8prfstc9) or [GitHub Releases](https://github.com/WellWells/yobi/releases) (Windows installer, macOS DMG). GitHub builds are unsigned: if you download the Windows installer in a browser, choose **More info → Run anyway**; for macOS see the [release notes](https://github.com/WellWells/yobi/releases). With Smart App Control on, Windows blocks the GitHub build, so use the Store build.
+The Windows installer and macOS DMG are on [GitHub Releases](https://github.com/WellWells/yobi/releases). They are unsigned. If Windows shows a warning, choose **More info → Run anyway**; on macOS, follow the steps in the release notes.
 
 **2. Try it:**
 
