@@ -6,6 +6,7 @@ import type { ChatTurnEvent, ShellInfo, ShellOutputEvent, ShellRunReply, ShellRu
 import type { TurnShell } from '../../shared/conversationDoc';
 import { lastShellFolder, shellTurnPrompt } from '../../shared/shellBang';
 import { fillTemplate } from '../../shared/fillTemplate';
+import { maskSecrets } from '../../shared/secretMask';
 import { config } from '../config';
 import { createTaskId, getMainWindow, normalizeAiUrl, sendLog, sendToRenderer } from '../helpers';
 import { loadLanguageData, t } from '../i18n';
@@ -118,7 +119,7 @@ export function registerShellHandlers(ctx: IpcContext): void {
           sendToRenderer(IPC.CHAT_SHELL_OUTPUT, { sendId, shell: shell.label, folder, ...event } satisfies ShellOutputEvent);
         };
         report({ text: '', done: false });
-        sendLog(`[Shell] ▶ ${shell.label} in ${folder}: ${command.split('\n')[0]}`);
+        sendLog(`[Shell] ▶ ${shell.label} in ${folder}: ${maskSecrets(command.split('\n')[0], false)}`);
 
         const result = await runShellCommand({
           shell,

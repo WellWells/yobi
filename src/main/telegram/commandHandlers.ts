@@ -20,11 +20,13 @@ import { createBotChatAccess, type BotChatAccess } from '../botChat/access';
 import { builtinFlowRight } from '../../shared/builtinFlowRight';
 import type { BuiltinFlowRight } from '../../shared/builtinFlowRight';
 import { PAGE_ANALYZE_FLOW_ID, pageAnalyzeLink } from '../../shared/pageAnalyzeLine';
+import { PLACE_FLOW_ID, placeLineOf } from '../../shared/placeLine';
 import { splitChatMessage } from '../botChat/chatMarkdown';
 import { botFlowEndText } from '../botChat/texts';
 import { linkRequestText } from '../botChat/wakeWord';
 import { looksLikePath } from '../botChat/commands';
 import { t } from '../i18n';
+import { pressedMessageOf, type PressedMessage } from './pressedMessage';
 import { claimFlowButton, releaseFlowButton } from './flowButtons';
 import type { FlowButtonRecord } from './flowButtons';
 import type { GroupAdminDeps } from './groupAdmin';
@@ -126,7 +128,7 @@ export interface TelegramCommandOptions {
     messageId?: number,
     messageIsInput?: boolean,
     premium?: boolean,
-    pressedVideo?: boolean,
+    pressed?: PressedMessage,
   ) => Promise<{ taskId: string; result: Promise<FlowExecutionResult> }>;
   getBotToken?: () => string;
   getEffectiveTargetUrl?: () => string;
@@ -665,7 +667,13 @@ export async function handleFlowButton(
   let run: QueuedFlowRun | undefined;
   try {
     const press = { userId: ctx.from.id, chatId: ctx.chat.id };
-    if (claim.record.shared && !(await mayRunBuiltin(options, 'analyze', press.userId, press.chatId))) {
+    const isPlace = claim.record.flowId === PLACE_FLOW_ID;
+    if (isPlace && !(await mayChat(options, press.userId, press.chatId))) {
+      options.onLog(`[telegram] place button refused for user ${press.userId} — may not use the bot here`);
+      await ctx.answerCallbackQuery({ text: t(s, 'telegram.cmd.accessDenied'), show_alert: true });
+      return;
+    }
+    if (!isPlace && claim.record.shared && !(await mayRunBuiltin(options, 'analyze', press.userId, press.chatId))) {
       options.onLog(`[telegram] analysis button refused for user ${press.userId} — no analyze grant`);
       await ctx.answerCallbackQuery({ text: botAccessDeniedText(s, 'analyze'), show_alert: true });
       return;
@@ -701,6 +709,12 @@ async function pressPageAnalyze(
   return { settled: dispatchBuiltin(ctx, options, { key: 'agent', input: record.input, targetUrl, command: 'direct' }) };
 }
 
+function pressPlaceButton(ctx: TelegramContext, options: TelegramCommandOptions, record: FlowButtonRecord): QueuedFlowRun {
+  const { targetUrl } = options.getLlmDirect();
+  const ticket = placeLineOf(record.input)?.action === 'photos' ? UNPACED : undefined;
+  return { settled: dispatchBuiltin(ctx, options, { key: 'agent', input: record.input, targetUrl, command: 'direct' }, ticket) };
+}
+
 async function pressFlowButton(
   ctx: TelegramContext,
   options: TelegramCommandOptions,
@@ -713,6 +727,7 @@ async function pressFlowButton(
     await ctx.reply(t(s, 'telegram.cmd.providerPrivateOnly'));
     return undefined;
   }
+  if (record.flowId === PLACE_FLOW_ID) return pressPlaceButton(ctx, options, record);
   if (record.flowId === PAGE_ANALYZE_FLOW_ID) return pressPageAnalyze(ctx, options, record, press);
   const builtin = isBuiltinFlowId(record.flowId);
   if (!builtin && !options.isPairedUser(press.userId)) {
@@ -804,12 +819,18 @@ async function queueFlowCommand(
       messageId,
       messageIsInput,
       ctx.from?.is_premium === true,
-      ...(ctx.callbackQuery?.message?.video ? [true] as const : []),
+      ...pressedMessageOf(ctx),
     );
     const settled = result.then(async (flowResult) => {
       stopClock();
       if (!flowResult.success) {
         await tell(botFlowEndText(s, flowResult));
+        return;
+      }
+      const { toAgent } = flowResult;
+      const mayAsk = Boolean(toAgent && options.onBuiltinCommand) && await mayChat(options, run.userId, chatId);
+      if (toAgent && !mayAsk) {
+        await tell(flowResult.finalOutput ?? t(s, 'bot.chat.flowFailed'));
         return;
       }
       if (flowResult.displayText) {
@@ -819,11 +840,15 @@ async function queueFlowCommand(
         return;
       }
       await status.close();
-      if (statusMsgId === undefined) return;
-      try {
-        await ctx.api.deleteMessage(chatId, statusMsgId);
-      } catch {
+      if (statusMsgId !== undefined) {
+        try {
+          await ctx.api.deleteMessage(chatId, statusMsgId);
+        } catch {
+        }
       }
+      if (!toAgent) return;
+      const { targetUrl } = options.getLlmDirect();
+      await dispatchBuiltin(ctx, options, { key: 'agent', input: toAgent, targetUrl, command: 'direct' }, UNPACED);
     }).catch(async (err: unknown) => {
       options.onLog(`[telegram] flow result failed: ${String(err)}`);
       await tell(t(s, 'bot.chat.flowFailed')).catch(() => {});

@@ -60,7 +60,7 @@ import { parseBotPlatform } from '../../../shared/types';
 import type { YtdlAccess } from './ytdlAccess';
 import { readVideoSubtitles, saveSubtitles } from './ytdlSubtitles';
 import { episodesMenu, seriesNavButtons } from './videoEpisodesMenu';
-import { searchMenu } from './videoSearchMenu';
+import { searchHandover, searchMenu, searchTurnedDown } from './videoSearchMenu';
 import type { FlowButton } from '../../../shared/types';
 
 export function resolveYtdlDestination(raw: string | undefined, triggerPlatform: string | undefined): YtdlDestination {
@@ -164,6 +164,10 @@ function overCapError(label: string | null, sizeBytes: number | null, allowed: r
   );
 }
 
+function downloadsPaused(site: VideoSiteId): boolean {
+  return pausesForYtdlp(site) && Boolean(siteChangedAt(getYtdlToolsState(), site));
+}
+
 function menuNotice(
   site: VideoSiteId,
   offers: { summary: boolean; subtitles: boolean; needsSignIn: boolean; fromViewers: boolean },
@@ -181,7 +185,7 @@ function menuNotice(
   if (offers.fromViewers) lines.push(t(strings, 'ytdl.notice.summaryFromViewers'));
   if (downloadReady && hiddenOverCap !== null) lines.push(t(strings, 'ytdl.notice.overCap', { limit: formatLimit(hiddenOverCap) }));
   if (!downloadReady) {
-    lines.push(pausesForYtdlp(site) && siteChangedAt(getYtdlToolsState(), site)
+    lines.push(downloadsPaused(site)
       ? t(strings, 'ytdl.notice.youtubeChanged', { site: siteLabel(site) })
       : t(strings, 'ytdl.notice.toolsMissing'));
     if (offers.summary) {
@@ -327,19 +331,30 @@ async function youtubeInfo(
     previewCaption,
     botText,
     replaceLink: replaceLink ? '1' : '',
+    replaceList: '',
     buttons: formatFlowButtons(buttons),
     buttonLinks: formatButtonLinks(buttons),
     pickButtons: formatFlowButtons(pickButtons),
     available: choices.map((c) => String(c.quality)).join(','),
     downloadReady: downloadReady ? '1' : '0',
+    toolsMissing: !downloadReady && !downloadsPaused(site) ? '1' : '',
     notice,
     isFailed: '0',
   });
 }
 
-function plainAnswer(ref: VideoRef, quality: string, text: string, buttons: readonly FlowButton[], details: { title: string; channel: string; duration: string; image: string }): string {
+interface PlainAnswerDetails {
+  title: string;
+  channel: string;
+  duration: string;
+  image: string;
+  toAgent?: string;
+  replaceList?: string;
+}
+
+function plainAnswer(ref: VideoRef, quality: string, text: string, buttons: readonly FlowButton[], details: PlainAnswerDetails): string {
   return JSON.stringify({
-    output: text, chatMedia: '', url: ref.url, videoId: ref.id, ...details, menuImage: '', quality, pick: '', download: '',
+    output: text, chatMedia: '', url: ref.url, videoId: ref.id, replaceList: '', ...details, menuImage: '', quality, pick: '', download: '',
     preview: '', previewCaption: '', botText: text, replaceLink: '', buttons: formatFlowButtons(buttons), buttonLinks: '', pickButtons: '',
     available: '', downloadReady: '1', notice: '', isFailed: '0',
   });
@@ -357,13 +372,27 @@ async function searchAnswer(
   signal: AbortSignal | undefined,
   onProgress: ((progress: StepProgress) => void) | undefined,
 ): Promise<string> {
-  const search = VIDEO_SITES[ref.site].search;
+  const { search, searchList } = VIDEO_SITES[ref.site];
+  const { signIn, interactive } = readAccessOf(config);
+  if (searchList) {
+    const plain = config.__triggerPlatform === 'line' || config.__triggerPlatform === 'lineSelf';
+    const list = searchTurnedDown(ref)
+      ? null
+      : await withReadingNotice(ref.site, onProgress, () => searchList(ref, plain, signal, { signIn, interactive }));
+    const { text, buttons } = list ?? searchMenu(ref, [], false);
+    return plainAnswer(ref, '', text, buttons, {
+      title: '', channel: '', duration: '', image: '', replaceList: list ? '1' : '', toAgent: list ? '' : searchHandover(ref, config.input ?? ''),
+    });
+  }
   if (!search) throw new FlowUserError('flow.error.ytdlNotYoutube', {}, `${siteLabel(ref.site)} has no search to read`);
-  const { signIn } = readAccessOf(config);
-  const found = await withReadingNotice(ref.site, onProgress, () => search(ref, signal, { signIn }));
+  const found = searchTurnedDown(ref)
+    ? []
+    : await withReadingNotice(ref.site, onProgress, () => search(ref, signal, { signIn }));
   const compact = config.__triggerPlatform === 'telegram' || config.__triggerPlatform === 'line';
   const menu = searchMenu(ref, found, compact);
-  return plainAnswer(ref, '', menu.text, menu.buttons, { title: '', channel: '', duration: '', image: '' });
+  return plainAnswer(ref, '', menu.text, menu.buttons, {
+    title: '', channel: '', duration: '', image: '', toAgent: found.length > 0 ? '' : searchHandover(ref, config.input ?? ''),
+  });
 }
 
 async function openAnswer(ref: VideoRef, config: Readonly<Record<string, string>>): Promise<string> {

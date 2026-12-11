@@ -1,4 +1,5 @@
 import { fetchRawResponse } from '../pageLoader';
+import { PRIVATE_ADDRESS_REFUSAL, PrivateAddressRefusedError } from '../net/publicWebScope';
 import { userAgentForUrl } from '../userAgent';
 import { FlowUserError } from '../flow/userError';
 import { normalizeCalendarUrl } from '../../shared/calendars';
@@ -11,6 +12,9 @@ export async function fetchIcs(rawUrl: string, signal?: AbortSignal): Promise<st
   const { status, text } = await fetchRawResponse(url, {
     headers: { 'User-Agent': userAgentForUrl(url), Accept: 'text/calendar, text/plain;q=0.9, */*;q=0.8' },
     ...(signal ? { signal } : {}),
+  }).catch((err: unknown) => {
+    if (err instanceof PrivateAddressRefusedError) throw new Error(PRIVATE_ADDRESS_REFUSAL);
+    throw err;
   });
   if (status >= 400) {
     throw new FlowUserError('flow.error.calendarHttp', { status: String(status) }, `The calendar feed answered HTTP ${status}`);

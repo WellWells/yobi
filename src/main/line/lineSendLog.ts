@@ -1,4 +1,4 @@
-import { mkdir, open, readFile } from 'node:fs/promises';
+import { mkdir, open } from 'node:fs/promises';
 import { join } from 'node:path';
 import { LineError } from './errors';
 import { tsToIso } from './schema';
@@ -92,9 +92,23 @@ export async function appendSendOutcome(dir: string, pending: SendLogEntry, outc
   await appendSendLog(dir, outcome, now);
 }
 
+const LOG_TAIL_BYTES = 1_024 * 1_024;
+
 async function readLog(dir: string): Promise<string> {
   try {
-    return await readFile(logPath(dir), 'utf-8');
+    const fh = await open(logPath(dir), 'r');
+    try {
+      const stat = await fh.stat();
+      if (!stat.isFile()) throw new Error('the send log is not a file');
+      const { size } = stat;
+      const start = Math.max(0, size - LOG_TAIL_BYTES);
+      const tail = Buffer.alloc(size - start);
+      const { bytesRead } = await fh.read(tail, 0, tail.length, start);
+      const text = tail.subarray(0, bytesRead).toString('utf-8');
+      return start > 0 ? text.slice(text.indexOf('\n') + 1) : text;
+    } finally {
+      await fh.close();
+    }
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
     if (code === 'ENOENT' || code === 'ENOTDIR') return '';

@@ -8,8 +8,19 @@ Licensing
   Windows builds also include a compiled component, kept in this repository
   under build-native/. It holds the code that communicates with LINE's servers
   (the "Protocol Core"). The MIT License does not cover it and its source code
-  is not published. All rights in it are reserved. You may install and run
-  official Yobi releases to use your own LINE account and data.
+  is not published. All rights in it not granted below are reserved.
+
+  You may use, copy and redistribute the Protocol Core free of charge, alone
+  or as part of Yobi, a modified version of Yobi or another program, provided
+  that:
+
+  - you redistribute it only exactly as published in this repository, without
+    modification;
+  - you do not decompile, disassemble or otherwise reverse engineer it, except
+    where applicable law permits this despite this condition; and
+  - you include this NOTICE file with it.
+
+  Whoever runs it may use it only with their own LINE account and data.
 
 No warranty
 
@@ -37,8 +48,17 @@ Third-party software
   Yobi 的原始碼採用 MIT 授權，見 LICENSE。
 
   Windows 版另外包含一個編譯元件，存放於本 repository 的 build-native/，內含與 LINE
-  伺服器通訊的程式（「協定核心」）。協定核心不適用 MIT 授權，也不公開原始碼，保留一切
-  權利。你可以安裝並執行 Yobi 官方版本，用於你自己的 LINE 帳號與資料。
+  伺服器通訊的程式（「協定核心」）。協定核心不適用 MIT 授權，也不公開原始碼，除下列
+  授權外保留一切權利。
+
+  你可以免費使用、複製與再散布協定核心，可以單獨散布，也可以放在 Yobi、Yobi 的修改版
+  或其他程式裡，但須符合以下條件：
+
+  - 只能以本 repository 發布的原樣再散布，不得修改；
+  - 不得反編譯、反組譯或以其他方式逆向工程，但適用法律明文允許者不在此限；
+  - 再散布時須附上本 NOTICE 檔案。
+
+  執行協定核心的人只能用於自己的 LINE 帳號與資料。
 
 不提供保證
 

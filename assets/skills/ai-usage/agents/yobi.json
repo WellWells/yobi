@@ -1,5 +1,6 @@
 {
   "defaultEnabled": false,
+  "flows": false,
   "interface": {
     "id": "aiUsage"
   }

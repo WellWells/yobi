@@ -2,6 +2,7 @@ import { parseImageRequest } from '../../../shared/imageRequest';
 import type { ImageProvider } from '../../../shared/imageRequest';
 import { sendLog } from '../../helpers';
 import { FlowAbortError } from '../runtime';
+import { withStopSignal } from '../stopSignal';
 
 export interface DrawnPictures {
   count: number;
@@ -83,7 +84,7 @@ export async function runDrawImage(
   ctx.drawCalls = (ctx.drawCalls ?? 0) + 1;
   const provider = readProvider(config.provider) ?? parseImageRequest(ctx.userWords?.() ?? '')?.provider ?? null;
   try {
-    return drawObservation(await ctx.drawImage(prompt, provider));
+    return drawObservation(await withStopSignal(ctx.signal, () => ctx.drawImage!(prompt, provider)));
   } catch (err) {
     if (err instanceof FlowAbortError) throw err;
     if (ctx.signal?.aborted) throw new FlowAbortError();

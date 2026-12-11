@@ -6,6 +6,8 @@ import { FlowUserError } from '../flow/userError';
 import type { FlowBotMessage } from '../flow/types';
 import { SocketBotRuntime, type SocketBotOutgoing, type SocketBotRuntimeDeps } from '../botChat/socketRuntime';
 import { pageAnalyzeChoice, pageForwardForLine } from '../botChat/pageForward';
+import { placeCardChoices } from '../botChat/placeCard';
+import { answerBeforeList, videoListChoices } from '../botChat/videoList';
 import { singleLinkOf } from '../../shared/linkQuestion';
 import { targetMessage } from '../line/lineSendReply';
 import type { BotAgentContext, BotAgentMedia, BotChatEvent, BotChatOutput, BotChatRouterDeps, BotPairingProfileInput } from '../botChat/types';
@@ -524,6 +526,25 @@ export class LineSelfRuntime extends SocketBotRuntime<LineSelfTextEvent> {
         pictures: result.pageForward.images,
         buttons: [choice],
         ...(event.messageId ? { replyTo: event.messageId } : {}),
+      });
+      return true;
+    }
+    if (result.ok && result.placeCard) {
+      const covered = (await this.sendFilesTo(event.lineChatId, result.files ?? [], quote)) > 0;
+      await this.sendToTarget(event.lineChatId, {
+        text: result.text,
+        buttons: placeCardChoices(result.placeCard, s),
+        ...(!covered && event.messageId ? { replyTo: event.messageId } : {}),
+      });
+      return true;
+    }
+    if (result.ok && result.videoList) {
+      const before = answerBeforeList(result);
+      if (before) await this.pushResult(event, before);
+      await this.sendToTarget(event.lineChatId, {
+        text: result.videoList.plain,
+        buttons: videoListChoices(result.videoList),
+        ...(!before && event.messageId ? { replyTo: event.messageId } : {}),
       });
       return true;
     }

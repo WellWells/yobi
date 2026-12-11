@@ -1,4 +1,5 @@
-import { isByokTargetUrl, providerFromUrl, type AgentChatLine, type AgentLinkedPage, type AgentReplyContext } from '../../../shared/types';
+import { AGENT_NOTE_TOOL, isByokTargetUrl, providerFromUrl, type AgentChatLine, type AgentLinkedPage, type AgentReplyContext } from '../../../shared/types';
+import { noteStepLine } from './userNotesPrompt';
 import { formatPromptDateWithWeekday } from '../../../shared/promptDate';
 import { fenceUntrusted, sealClosingTag } from '../../../shared/promptFencing';
 import { measureFor, promptCapFor, truncateByMeasure } from '../../chat/conversationContext';
@@ -160,7 +161,7 @@ export function leanPromptFor(providerUrl: string): boolean {
 
 export const INSTRUCTION_EST = 7_841;
 
-export const CHANGE_RULES_EST = 1_267;
+export const CHANGE_RULES_EST = 1_372;
 
 export function scratchRebuildCost(scratch: readonly ScratchEntry[], fresh: number): number {
   const split = Math.max(0, scratch.length - fresh);
@@ -172,6 +173,7 @@ export function scratchRebuildCost(scratch: readonly ScratchEntry[], fresh: numb
 }
 
 function renderScratchEntry(entry: ScratchEntry, step: number): string {
+  if (entry.tool === AGENT_NOTE_TOOL) return noteStepLine(step, entry.observation);
   return [
     `[${step}] thought: ${entry.thought}`,
     `    called: ${entry.tool} ${JSON.stringify(entry.config)}`,
@@ -186,6 +188,7 @@ export const SCRATCH_EMPTY = 'STEPS TAKEN SO FAR: (none yet)';
 const DIGEST_RESULT_CHARS = 300;
 
 function renderScratchDigest(entry: ScratchEntry, step: number): string {
+  if (entry.tool === AGENT_NOTE_TOOL) return noteStepLine(step, entry.observation);
   const result = (entry.observation || '(empty)').replace(/\s+/g, ' ').trim();
   const head = result.length > DIGEST_RESULT_CHARS ? `${result.slice(0, DIGEST_RESULT_CHARS)}${ELLIPSIS}` : result;
   return [
@@ -274,7 +277,7 @@ export function envContextLine(now: Date = new Date()): string {
 export function answerLanguageLine(answerLanguage: string | undefined): string {
   const language = answerLanguage
     ? `${answerLanguage} unless the user asks for another`
-    : 'that of the user\'s own words';
+    : 'that of the user\'s own words unless they ask for another';
   return `ANSWER LANGUAGE: ${language} — not that of pasted, quoted or fetched text.`;
 }
 
@@ -338,8 +341,8 @@ const WEB_RESEARCH_FULL: readonly string[] = [
 ];
 
 const WEB_OFF: readonly string[] = [
-  '- Web search is OFF here: for facts no TOOL gave you (news, rankings, prices you did not look up),',
-  '  answer from what you know, say it was not checked online, and that turning Web on lets you check.',
+  '- Web search is OFF here: for facts no TOOL gave you (news, ratings, prices), answer from memory,',
+  '  say it was not checked online and that turning Web on lets you check; no connector stands in for it.',
 ];
 
 const CAN_YOU_MEANS_DO: readonly string[] = [
@@ -349,8 +352,8 @@ const CAN_YOU_MEANS_DO: readonly string[] = [
 
 const NO_REQUEST = '- No request in the GOAL, and it answers nothing above (a greeting, a lone number or word): a brief "finish", "done": true, no question.';
 
-export const HELPER_ROLE: readonly string[] = [
-  'HELPER ROLE: you work for a lead agent, not the user — the user never sees your text.',
+export const SUBAGENT_ROLE: readonly string[] = [
+  'SUBAGENT ROLE: you work for a lead agent, not the user — the user never sees your text.',
   '- Copy exact ids, file paths, figures and any link the task asks for; keep each web fact\'s [n].',
   '- Say plainly which parts you could not find. No greeting, no offers, no questions.',
 ];
@@ -452,15 +455,12 @@ function nativeBatchRules(changes: boolean): string[] {
 }
 
 function nativeShapeRules(opts: {
-  mcpGrammar: boolean; allowAsk: boolean; deliverable: readonly number[]; doingLanguage?: string; hooks: string; compare: boolean;
+  mcpGrammar: boolean; allowAsk: boolean; doingLanguage?: string; hooks: string; compare: boolean;
 }): string[] {
   return [
     `- Act ONLY by calling the provided functions: "call_tool" runs a tool from TOOLS${opts.mcpGrammar ? ', "call_mcp" one from MCP TOOLS' : ''}.`,
     `  Give every call ${doingField(opts.doingLanguage)}.`,
     ...(opts.allowAsk ? ['- "ask_user" asks the user one question, with optional "choices".'] : []),
-    ...(opts.deliverable.length > 0
-      ? [`- "deliver" takes "from": one of step ${opts.deliverable.join(' or ')}, and a "title".`]
-      : []),
     '- Answer with "finish" ("title", "content", "done"), so the answer says whether the GOAL is done.',
     '  A reply that calls no function is taken as your final answer. "finish", "ask_user" and "deliver"',
     '  are always the only call in a reply.',
@@ -519,6 +519,7 @@ const ASK_RULES: readonly string[] = [
 const ASK_BEFORE_CHANGE: readonly string[] = [
   '- The exception that outranks "last resort": before a change (a tool not marked (read)), ASK when,',
   '  after looking, the item, the account or the content still has more than one plausible answer.',
+  '  Looking = reading what surrounds each candidate, not just the hit. If one fits, however worded, go on.',
   '  Put up to 4 options in "choices", each naming one plainly (e.g. sender — subject — date).',
 ];
 
@@ -725,6 +726,16 @@ export function withheldConnectorsSection(names: readonly string[] | undefined):
   ];
 }
 
+export function readOnlyConnectorsSection(names: readonly string[] | undefined): string[] {
+  const list = (names ?? []).map((name) => oneLine(name, WITHHELD_NAME_MAX)).filter(Boolean).slice(0, WITHHELD_MAX);
+  if (list.length === 0) return [];
+  return [
+    '',
+    `READ-ONLY IN THIS CHAT: ${list.join(', ')}. A change there cannot be approved from this chat, so its change tools are not offered.`,
+    'If the GOAL asks for one, say plainly in the ANSWER LANGUAGE that it was not made and why, and do the rest.',
+  ];
+}
+
 export function chatSections(chat: ChatContext): string[] {
   return [
     ...linkedPageSection(chat.linkedPage), ...recentChatSection(chat.recentChat, chat.chatRecap === true),
@@ -768,6 +779,8 @@ const PLAN_PROGRESS: readonly string[] = [
 
 const DONE_RULE = '- "done": false if part of the GOAL is undone — saying you cannot is not doing it; add "missing": what is left, in the ANSWER LANGUAGE.';
 
+const MATH_RULE = '- Write any formula in LaTeX — $…$ inline, $$…$$ on a line of its own; the app typesets it.';
+
 function heldNotice(held: HeldFinish): string[] {
   return [
     `NOT FINISHED YET: your "finish" said the GOAL is not done${held.missing ? ` (missing: "${held.missing}")` : ''}, and you have ${held.stepsLeft} step(s) left.`,
@@ -786,7 +799,7 @@ const PLAN_DONE_NUDGE = [
 const OFFLOAD_HINT: readonly string[] = [
   'YOUR PROMPT IS FULL: the last observation had to be trimmed to fit, so reading more into this',
   'conversation will cost you what you already gathered. For the next reading job call "delegate"',
-  'with a self-contained task — the helper starts with a clean context and reports back only its',
+  'with a self-contained task — the subagent starts with a clean context and reports back only its',
   'findings, which is a fraction of what it had to read to get them.',
 ];
 
@@ -823,6 +836,8 @@ export interface TurnPromptOptions {
   stalled?: boolean;
   offload?: boolean;
   allowAsk?: boolean;
+  askSpent?: boolean;
+  builtinCatalogLength?: number;
   changeRules?: boolean;
   runtimeContext?: string;
   earlierActions?: string;
@@ -831,12 +846,14 @@ export interface TurnPromptOptions {
   plan?: AgentPlan;
   deliverable?: readonly number[];
   userMemory?: string;
+  currentRecap?: string;
+  skillPage?: string;
   batchGrammar?: boolean;
   delegate?: boolean;
   delegateBatch?: number;
   reestimate?: string;
   stepCap?: number;
-  helper?: boolean;
+  subagent?: boolean;
   flowTools?: boolean;
   webTools?: boolean;
   held?: HeldFinish;
@@ -846,6 +863,7 @@ export interface TurnPromptOptions {
   linkedPage?: AgentLinkedPage;
   attachedFiles?: readonly string[];
   withheldConnectors?: readonly string[];
+  readOnlyConnectors?: readonly string[];
   siteRules?: readonly string[];
   answerLanguage?: string;
   doingLanguage?: string;
@@ -870,28 +888,57 @@ export function buildTurnPrompt(opts: TurnPromptOptions): string {
   return `${head}\n${tail}`;
 }
 
-export function turnPromptHeadLength(prompt: string, opts: TurnPromptOptions): number | undefined {
+export function turnPromptHeads(prompt: string, opts: TurnPromptOptions): number[] {
   const head = `${turnPromptParts(opts).head}\n`;
-  return prompt.length > head.length && prompt.startsWith(head) ? head.length : undefined;
+  if (prompt.length <= head.length || !prompt.startsWith(head)) return [];
+  const connectors = opts.catalog.length - (opts.builtinCatalogLength ?? opts.catalog.length);
+  return connectors > 0 ? [head.length - 1 - connectors, head.length] : [head.length];
 }
+
+function deliverNotice(deliverable: readonly number[], native: boolean): string[] {
+  return [
+    ...(native
+      ? [`"deliver" CAN NOW BE CALLED: "from" is one of step ${deliverable.join(' or ')}, with a "title".`]
+      : [
+          'ONE MORE ACTION SHAPE IS NOW ALLOWED:',
+          `  {"thought": string, "action": "deliver", "title": string, "from": <one of step ${deliverable.join(' or ')}>}`,
+        ]),
+    ...DELIVER_RULES,
+  ];
+}
+
+const NO_QUESTIONS_LEFT = 'NO QUESTIONS LEFT: "ask_user" is used up in this run. Decide with what the user already told you.';
 
 function turnPromptParts(opts: TurnPromptOptions): { head: string; tail: string } {
   const {
     goal, catalog, scratch, mustFinish, lean,
     mcpGrammar = false,
     scratchSlots = SCRATCH_IN_PROMPT, scratchFit = UNMEASURED_FIT, history = '',
-    stalled = false, offload = false, allowAsk = false, changeRules = false, writesAllFailed = false,
-    userDataSources = false, plan = emptyPlan(), deliverable = [], runtimeContext = '', earlierActions = '',
+    stalled = false, offload = false, changeRules = false, writesAllFailed = false,
+    userDataSources = false, plan = emptyPlan(), runtimeContext = '', earlierActions = '',
     userMemory = '', batchGrammar: batch = false, flowTools = true, webTools = true, held, answerLanguage, doingLanguage,
-    delegate = false, delegateBatch, reestimate = '', stepCap, helper = false, siteRules = [], knowledgeOnly,
+    delegate = false, delegateBatch, reestimate = '', stepCap, subagent = false, siteRules = [], knowledgeOnly,
   } = opts;
   const planned = plan.steps.length > 0;
   const finished = planComplete(plan) && !held;
-  const canDeliver = deliverable.length > 0;
   const native = lean && opts.nativeTools === true;
+  const askSpent = lean && opts.askSpent === true;
+  const allowAsk = opts.allowAsk === true || askSpent;
+  const deliverable = lean ? [] : opts.deliverable ?? [];
+  const canDeliver = deliverable.length > 0;
+  const planRules = mustFinish
+    ? []
+    : planned ? PLAN_PROGRESS : [...planRequest(lean, stepCap), ...(changeRules ? INTENT_REQUEST : [])];
+  const stateRules = lean
+    ? [
+        ...(planRules.length > 0 ? ['', 'WITH THIS ACTION:', ...planRules] : []),
+        ...(opts.deliverable?.length ? ['', ...deliverNotice(opts.deliverable, native)] : []),
+        ...(askSpent ? ['', NO_QUESTIONS_LEFT] : []),
+      ]
+    : [];
   const shapes = native
     ? nativeShapeRules({
-      mcpGrammar, allowAsk, deliverable, doingLanguage, hooks: finishHooks(userMemory), compare: batch && !knowledgeOnly,
+      mcpGrammar, allowAsk, doingLanguage, hooks: finishHooks(userMemory), compare: batch && !knowledgeOnly,
     })
     : [
         `- Output ONLY one JSON object — no prose, no markdown code fences${lean ? '' : SITE_FILES_UNSEEN}.`,
@@ -915,7 +962,7 @@ function turnPromptParts(opts: TurnPromptOptions): { head: string; tail: string 
         '</example>',
         ...(lean && batch && !knowledgeOnly ? batchExample(webTools) : []),
       ];
-  const batchRules = native ? nativeBatchRules(!helper) : lean && !helper ? BATCH_RULES_LEAN : BATCH_RULES;
+  const batchRules = native ? nativeBatchRules(!subagent) : lean && !subagent ? BATCH_RULES_LEAN : BATCH_RULES;
   const nextAction = mustFinish
     ? native
       ? 'You have reached the step limit. You MUST now call "finish" whose "content" is your best written answer, synthesized from the observations above.'
@@ -927,7 +974,7 @@ function turnPromptParts(opts: TurnPromptOptions): { head: string; tail: string 
     'You are Yobi\'s autonomous agent. You DO tasks yourself with the TOOLS below, not generic how-to',
     'advice. Read the GOAL, then ACT: call tools, observe, repeat, and finish with a real answer.',
     '',
-    ...(helper ? [...HELPER_ROLE, ''] : []),
+    ...(subagent ? [...SUBAGENT_ROLE, ''] : []),
     ...renderEnvironment(answerLanguage),
     '',
     ...(userMemory.trim() ? [userMemory.trim(), ''] : []),
@@ -944,6 +991,7 @@ function turnPromptParts(opts: TurnPromptOptions): { head: string; tail: string 
     '  the observations — its LENGTH matched to the question (a simple factual one gets 1-2',
     `  sentences), each web fact keeping its [n] source number (no titles or URLs${lean ? ', no source list: the app adds it' : ''}). Prose by default,`,
     '  Markdown (list, table) when the answer has that shape; never raw data, bare links, or JSON.',
+    ...(lean ? [MATH_RULE] : []),
     DONE_RULE,
     '- "config" values MUST be plain strings. Provide every field marked REQUIRED.',
     ...(mcpGrammar
@@ -961,7 +1009,7 @@ function turnPromptParts(opts: TurnPromptOptions): { head: string; tail: string 
     '- Use concrete literal values — NEVER {{placeholder}} notation.',
     '- Only call a tool listed under TOOLS or MCP TOOLS, using only its documented keys.',
     '- Never repeat an identical tool call.',
-    ...(mustFinish ? [] : planned ? PLAN_PROGRESS : [...planRequest(lean, stepCap), ...(changeRules ? INTENT_REQUEST : [])]),
+    ...(lean ? [] : planRules),
     '',
     ...PRECEDENCE,
     '',
@@ -969,9 +1017,13 @@ function turnPromptParts(opts: TurnPromptOptions): { head: string; tail: string 
     catalog,
   ];
   const tail = [
+    ...stateRules,
     ...historySection(history, inGroup(opts)),
     ...evidenceSections(runtimeContext, earlierActions),
     ...chatSections(opts),
+    ...readOnlyConnectorsSection(opts.readOnlyConnectors),
+    ...(opts.currentRecap ? ['', opts.currentRecap] : []),
+    ...(opts.skillPage ? ['', SKILL_PAGE_HEADING, opts.skillPage] : []),
     '',
     'GOAL:',
     goal.trim(),
@@ -990,6 +1042,8 @@ function turnPromptParts(opts: TurnPromptOptions): { head: string; tail: string 
   return { head: head.join('\n'), tail: tail.join('\n') };
 }
 
+export const SKILL_PAGE_HEADING = 'SKILL LOADED EARLIER (its instructions again, read from its file; keep following them):';
+
 const BATCH_LABEL_MAX = 160;
 
 const OBSERVATION_TAG = 'observation';
@@ -1005,15 +1059,7 @@ export interface DeltaRuleState {
 export function deltaRuleNotices(now: DeltaRuleState, before: DeltaRuleState, native = false): string[] {
   const notices: string[] = [];
   if (now.deliverable.length > 0 && now.deliverable.join(',') !== before.deliverable.join(',')) {
-    notices.push([
-      ...(native
-        ? [`"deliver" CAN NOW BE CALLED: "from" is one of step ${now.deliverable.join(' or ')}, with a "title".`]
-        : [
-            'ONE MORE ACTION SHAPE IS NOW ALLOWED:',
-            `  {"thought": string, "action": "deliver", "title": string, "from": <one of step ${now.deliverable.join(' or ')}>}`,
-          ]),
-      ...DELIVER_RULES,
-    ].join('\n'));
+    notices.push(deliverNotice(now.deliverable, native).join('\n'));
   }
   if (now.planned && !before.planned) notices.push(PLAN_PROGRESS.join('\n'));
   if (now.reestimate && !before.reestimate) notices.push(now.reestimate);
@@ -1109,6 +1155,7 @@ export function buildDeltaParts(
   hooks = '',
   notices: readonly string[] = [],
   native = false,
+  said = '',
 ): DeltaParts {
   const finished = planComplete(plan);
   const answerRule = native ? ANSWER_IN_FINISH_NATIVE : ANSWER_IN_FINISH;
@@ -1133,6 +1180,7 @@ export function buildDeltaParts(
         : native
           ? `${NEXT_ACTION_NATIVE} ${answerInFinish}${siteReminder}`
           : `Decide the next single action. Output ONLY one JSON object, in one of the shapes defined earlier — no prose, no markdown code fences. ${answerInFinish}${siteReminder}`,
+    ...(said ? ['', said] : []),
   ].join('\n');
   const errors = entries.map(failedObservation);
   const partsOf = (observations: readonly string[]): DeltaParts => ({
@@ -1205,7 +1253,7 @@ export interface FinishPromptOptions {
   chatRecap?: boolean;
   linkedPage?: AgentLinkedPage;
   answerLanguage?: string;
-  helper?: boolean;
+  subagent?: boolean;
 }
 
 export function buildFinishPrompt(opts: FinishPromptOptions): string {
@@ -1213,7 +1261,7 @@ export function buildFinishPrompt(opts: FinishPromptOptions): string {
     goal, scratch, lean,
     scratchSlots = SCRATCH_IN_PROMPT, totalBudget = SCRATCH_TOTAL_BUDGET,
     history = '', plan = emptyPlan(), writesAllFailed = false, actions = '', userMemory = '', answerLanguage,
-    helper = false,
+    subagent = false,
   } = opts;
   const fit = opts.scratchFit ?? { budget: totalBudget, measure: countChars };
   const insufficiency = lean
@@ -1228,9 +1276,9 @@ export function buildFinishPrompt(opts: FinishPromptOptions): string {
       ];
   return [
     'You are Yobi\'s agent. Below are the user\'s GOAL and the OBSERVATIONS you gathered from tools.',
-    helper ? 'Write the FINAL report, in the ANSWER LANGUAGE.' : 'Write the FINAL answer for the user, in the ANSWER LANGUAGE.',
+    subagent ? 'Write the FINAL report, in the ANSWER LANGUAGE.' : 'Write the FINAL answer for the user, in the ANSWER LANGUAGE.',
     '',
-    ...(helper ? [...HELPER_ROLE, ''] : []),
+    ...(subagent ? [...SUBAGENT_ROLE, ''] : []),
     envContextLine(),
     answerLanguageLine(answerLanguage),
     '',
@@ -1243,6 +1291,7 @@ export function buildFinishPrompt(opts: FinishPromptOptions): string {
     '- "content": the written answer — analysis / recommendation / summary — SYNTHESIZED from the',
     '  observations. Prose by default, Markdown (list, table) when the answer genuinely has that',
     '  shape. It must NOT be raw data, a JSON array/object, or a bare list of links.',
+    ...(lean ? [MATH_RULE] : []),
     ...(finishHooks(userMemory) ? [`- ${finishHooks(userMemory)}`] : []),
     '- Match the answer\'s LENGTH to the question asked: a simple factual one gets 1-2 sentences,',
     '  a research question gets the full write-up. Padding a short answer out is not thoroughness.',

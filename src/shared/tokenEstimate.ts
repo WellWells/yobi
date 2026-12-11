@@ -4,6 +4,7 @@ export interface TokenUsage {
   input: number;
   output: number;
   exact: boolean;
+  cached?: number;
 }
 
 export function estimateTokens(text: string): number {
@@ -29,6 +30,17 @@ export interface TurnTokenFields {
   ti?: number;
   to?: number;
   tx?: 1;
+  tc?: number;
+}
+
+export function usageFromMeta(meta: TurnTokenFields): TokenUsage | null {
+  if (typeof meta.ti !== 'number' && typeof meta.to !== 'number') return null;
+  return {
+    input: meta.ti ?? 0,
+    output: meta.to ?? 0,
+    exact: meta.tx === 1,
+    ...(typeof meta.tc === 'number' ? { cached: meta.tc } : {}),
+  };
 }
 
 function usageFromMetas(
@@ -38,14 +50,17 @@ function usageFromMetas(
   let output = 0;
   let exact = true;
   let countedTurns = 0;
+  let cached: number | undefined = 0;
   for (const meta of metas) {
-    if (typeof meta.ti !== 'number' && typeof meta.to !== 'number') continue;
-    input += meta.ti ?? 0;
-    output += meta.to ?? 0;
-    if (meta.tx !== 1) exact = false;
+    const usage = usageFromMeta(meta);
+    if (!usage) continue;
+    input += usage.input;
+    output += usage.output;
+    if (!usage.exact) exact = false;
+    cached = cached === undefined || usage.cached === undefined ? undefined : cached + usage.cached;
     countedTurns += 1;
   }
-  return countedTurns > 0 ? { input, output, exact, countedTurns } : null;
+  return countedTurns > 0 ? { input, output, exact, ...(cached === undefined ? {} : { cached }), countedTurns } : null;
 }
 
 export interface ConversationTokenStats {
@@ -82,8 +97,18 @@ export function meanTokens(total: number, count: number): number | null {
   return count > 0 ? Math.round(total / count) : null;
 }
 
-export function tokenMetaFields(usage: TokenUsage): { ti: number; to: number; tx?: 1 } {
-  return { ti: usage.input, to: usage.output, ...(usage.exact ? { tx: 1 as const } : {}) };
+export function tokenMetaFields(usage: TokenUsage): { ti: number; to: number; tx?: 1; tc?: number } {
+  return {
+    ti: usage.input,
+    to: usage.output,
+    ...(usage.exact ? { tx: 1 as const } : {}),
+    ...(usage.cached === undefined ? {} : { tc: usage.cached }),
+  };
+}
+
+export function cachedInputShare(usage: TokenUsage): number {
+  if (!usage.exact || !usage.cached || usage.input <= 0) return 0;
+  return Math.min(100, Math.round((usage.cached / usage.input) * 100));
 }
 
 export function formatTokenCount(value: number): string {

@@ -100,8 +100,8 @@ export class QueueManager {
     return this.stoppedBeforeQueued.has(sendId);
   }
 
-  forceSkipActive(): boolean {
-    if (!this.running || !this.skipCurrentTask) return false;
+  forceSkipActive(taskId: string): boolean {
+    if (this.activeTask?.id !== taskId || !this.skipCurrentTask) return false;
     this.skipCurrentTask();
     return true;
   }
@@ -125,6 +125,7 @@ export class QueueManager {
         id: this.activeTask.id,
         promptSummary: summarizePrompt(this.activeTask.prompt),
         status: 'running',
+        stopBy: 'skip',
       });
     }
     for (const task of this.queue) {

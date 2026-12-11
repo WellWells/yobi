@@ -34,11 +34,14 @@ export function sumCounts(counts: MetricCounts): number {
 
 function mergeKeys(target: Record<string, KeyMetrics>, source: Record<string, KeyMetrics>): void {
   for (const [id, entry] of Object.entries(source)) {
-    const current = target[id] ?? { requests: zero(), tokens: { input: 0, output: 0 }, cooldowns: 0 };
+    const current = target[id]
+      ?? { requests: zero(), tokens: { input: 0, output: 0 }, cooldowns: 0, cache: { read: 0, input: 0 } };
     addInto(current.requests, entry.requests);
     current.tokens.input += entry.tokens.input;
     current.tokens.output += entry.tokens.output;
     current.cooldowns += entry.cooldowns;
+    current.cache.read += entry.cache.read;
+    current.cache.input += entry.cache.input;
     target[id] = current;
   }
 }
@@ -160,6 +163,7 @@ export function formatShare(value: number, total: number): string {
   const raw = (value / total) * 100;
   const rounded = Math.round(raw);
   if (raw > 0 && rounded === 0) return '<1%';
+  if (value < total && rounded === 100) return `${(Math.floor((value * 1_000) / total) / 10).toFixed(1)}%`;
   return `${rounded}%`;
 }
 

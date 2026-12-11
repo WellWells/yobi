@@ -19,10 +19,10 @@ const CATEGORY_ICON: Record<Category, LucideIcon> = {
   skills: Puzzle,
   permissions: ShieldCheck,
   bots: Bot,
+  links: Link,
   general: SlidersHorizontal,
   appearance: Palette,
   notifications: Bell,
-  links: Link,
   export: ImageDown,
   shortcuts: Keyboard,
   stats: ChartLine,
@@ -42,12 +42,14 @@ export function useSettingsNav() {
   const [activeCategory, setActiveCategory] = useState<Category>(DEFAULT_SETTINGS_CATEGORY);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const categoryRequest = useAppStore((s) => s.settingsCategoryRequest);
+  const [requestCount, setRequestCount] = useState(0);
 
   useEffect(() => {
     if (!categoryRequest) return;
     if ((CATEGORY_IDS as readonly string[]).includes(categoryRequest)) {
       setSearchQuery('');
       setActiveCategory(categoryRequest as Category);
+      setRequestCount((count) => count + 1);
     }
     useAppStore.getState().clearSettingsCategoryRequest();
   }, [categoryRequest]);
@@ -99,6 +101,7 @@ export function useSettingsNav() {
     searchInputRef,
     activeCategory,
     setActiveCategory,
+    requestCount,
     isSearching,
     searchPending,
     showSection,

@@ -1,4 +1,5 @@
 import type { McpRegistry } from '../../mcp';
+import { REDIRECTED_CHANGE, UNANSWERED_CHANGE, wentRedirected, wentUnanswered } from './confirmUnanswered';
 import type { McpCallNotSentError, McpNotConnectedError } from '../../mcp/mcpRegistry';
 import type { McpCallAccess, McpTool } from '../../mcp/mcpTypes';
 import { errorText } from '../../../shared/errorText';
@@ -12,7 +13,7 @@ import type { GoalIntent } from './actionGate';
 import { actionId } from './evidenceLedger';
 import type { ActionRecord, EvidenceLedger } from './evidenceLedger';
 import { resultCheckLine, verificationLine } from './actionOutcome';
-import { failedResult, unsentResult } from './toolContracts';
+import { failedResult, uncertainResult, unsentResult } from './toolContracts';
 import type {
   Args, DescribedRow, InterpretedResult, ReadCaller, ToolContract, ToolRisk, UnsentReason, VerificationResult,
 } from './toolContracts';
@@ -46,8 +47,9 @@ export interface McpStepContext {
   deferChanges?: boolean | readonly string[];
   onStage?: (stage: McpStage) => void;
   keepPictures?: (files: readonly string[]) => Promise<void>;
-  keepDisplayText?: (text: string) => void;
+  keepDisplayText?: (text: string, result?: string) => void;
   keepDocuments?: (files: readonly string[]) => Promise<void>;
+  keepVideoList?: (link: string) => void;
   deliversFiles?: boolean;
   callAccess?: () => McpCallAccess;
   log: (line: string) => void;
@@ -78,6 +80,9 @@ function withDelivery(observation: string, ctx: McpStepContext, documents: reado
   return ctx.deliversFiles === false && documents?.length ? `${observation}
 ${FILES_NOT_DELIVERED}` : observation;
 }
+
+export const VIDEO_LIST_SHOWN = 'SHOWN TO THE USER: your answer is sent with this search as a numbered list under it: titles with links, channel, length, views, age, and buttons to sort, turn the page and open a video. So finish with one short sentence, and no video titles or links in it. Another search with "show_list" replaces the list.';
+
 const ARG_CLIP = 2_000;
 const TITLE_CLIP = 80;
 
@@ -93,6 +98,15 @@ function unsentReason(err: unknown): UnsentReason | null {
   if ((err as Partial<McpCallNotSentError>).notSent === true) return 'notSent';
   if ((err as Partial<McpNotConnectedError>).notConnected === true) return 'notConnected';
   return null;
+}
+
+const REQUEST_TIMEOUT = -32001;
+const CUT_AFTER_SENDING = new Set(['ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'ECONNABORTED', 'UND_ERR_SOCKET', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT']);
+
+export function sentWithoutAnswer(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  const codes = [(err as { code?: unknown }).code, (err.cause as { code?: unknown } | undefined)?.code];
+  return codes.some((code) => code === REQUEST_TIMEOUT || (typeof code === 'string' && CUT_AFTER_SENDING.has(code)));
 }
 
 function contractOf(ctx: McpStepContext, serverId: string, name: string): { tool: McpTool; contract: ToolContract } | null {
@@ -126,6 +140,8 @@ function observationOf(text: string, isError: boolean, interpreted: InterpretedR
   return failed && isArgumentError(shown) ? `${shown}${schemaHint(tool)}` : shown;
 }
 
+const INVALID_PARAMS = -32602;
+
 async function runRead(ctx: McpStepContext, serverId: string, tool: McpTool, contract: ToolContract, args: Args): Promise<McpStepResult> {
   try {
     const result = await callRegistry(ctx, serverId, tool.name, args, true);
@@ -134,15 +150,20 @@ async function runRead(ctx: McpStepContext, serverId: string, tool: McpTool, con
     if (!failed) {
       ctx.ledger.add(contract.extractFacts?.(args, result.text) ?? []);
       ctx.ledger.addObservation(`${JSON.stringify(args)}\n${result.text}`);
-      if (result.displayText) ctx.keepDisplayText?.(result.displayText);
+      if (result.displayText) ctx.keepDisplayText?.(result.displayText, result.text);
       if (result.pictures?.length) await ctx.keepPictures?.(result.pictures);
       if (result.documents?.length) await ctx.keepDocuments?.(result.documents);
     }
-    const observation = observationOf(result.text, result.isError, interpreted, tool);
+    const shown = !failed && result.videoList && ctx.keepVideoList;
+    if (shown) ctx.keepVideoList?.(result.videoList ?? '');
+    const read = observationOf(result.text, result.isError, interpreted, tool);
+    const observation = shown ? `${VIDEO_LIST_SHOWN}\n${read}` : read;
     return { observation: failed ? observation : withDelivery(observation, ctx, result.documents), status: failed ? 'error' : 'ok', write: false, landed: false, transientBlock: false };
   } catch (err) {
     if (err instanceof FlowAbortError) throw err;
-    return { observation: `ERROR: ${errorText(err)}${schemaHint(tool)}`, status: 'error', write: false, landed: false, transientBlock: false };
+    const message = errorText(err);
+    const hint = isArgumentError(message) || (err as { code?: unknown } | null)?.code === INVALID_PARAMS ? schemaHint(tool) : '';
+    return { observation: `ERROR: ${message}${hint}`, status: 'error', write: false, landed: false, transientBlock: false };
   }
 }
 
@@ -256,6 +277,7 @@ export async function executeMcpProposal(
   const declared = contract.confirm(args);
   const policy = declared === 'never' && ctx.unattended ? 'ask' : declared;
   let confirmed: ActionRecord['confirmed'] = 'auto';
+  let asked: McpConfirmRequest | undefined;
   if (policy !== 'never') {
     const serverName = ctx.index.byHandle.get(action.server)?.serverName ?? action.server;
     const request: McpConfirmRequest = {
@@ -267,7 +289,11 @@ export async function executeMcpProposal(
     if (ctx.deferChanges === true || (Array.isArray(ctx.deferChanges) && ctx.deferChanges.includes(serverId))) {
       return { observation: '', status: 'ok', write: true, landed: false, transientBlock: false, deferred: request };
     }
+    asked = request;
     confirmed = await ctx.confirm(request) ? 'approved' : 'denied';
+  }
+  if (confirmed === 'denied' && !ctx.unattended && asked && wentRedirected(asked)) {
+    return { observation: REDIRECTED_CHANGE, status: 'error', write: false, landed: false, transientBlock: false };
   }
   if (confirmed === 'denied') {
     const record: ActionRecord = { ...base, confirmed };
@@ -275,7 +301,9 @@ export async function executeMcpProposal(
     return {
       observation: ctx.unattended
         ? 'ERROR: Nothing was sent: this change cannot be approved from this chat. Do not retry it — tell the user it was not made and finish.'
-        : 'ERROR: The user declined this write operation. Do not retry it — take a different approach or finish.',
+        : asked && wentUnanswered(asked)
+          ? UNANSWERED_CHANGE
+          : 'ERROR: The user declined this write operation. Do not retry it — take a different approach or finish.',
       status: 'error', write: true, landed: false, transientBlock: false, record,
     };
   }
@@ -284,6 +312,7 @@ export async function executeMcpProposal(
   let isError: boolean;
   let documents: readonly string[] | undefined;
   let unsent: UnsentReason | null = null;
+  let unanswered = false;
   try {
     const result = await callRegistry(ctx, serverId, tool.name, args, false);
     text = result.text;
@@ -297,9 +326,11 @@ export async function executeMcpProposal(
     text = errorText(err);
     isError = true;
     unsent = unsentReason(err);
+    unanswered = !unsent && sentWithoutAnswer(err);
   }
   let interpreted: InterpretedResult;
   if (unsent) interpreted = unsentResult(text, tool.name, unsent);
+  else if (unanswered) interpreted = uncertainResult(text, tool.name);
   else if (isError && !text) interpreted = failedResult('', tool.name);
   else interpreted = contract.interpret(text, isError, args, ctx.ledger);
   const record: ActionRecord = {

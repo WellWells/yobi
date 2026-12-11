@@ -26,6 +26,10 @@ export function consumeSendStopped(sendId: string): boolean {
   return stopped.delete(sendId);
 }
 
+export function draftWithReturned(draft: string, text: string): string {
+  return draft.trim() ? `${text}\n\n${draft}` : text;
+}
+
 export function onStoppedPrompt(listener: (prompt: string) => void): () => void {
   onPromptBack = listener;
   return () => {

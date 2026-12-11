@@ -8,6 +8,9 @@ import { LINE_GROUPS_COMMAND, LINE_INVITE_COMMAND, LINE_USERS_COMMAND } from './
 import type { LineChatEvent, LinePostbackEvent, LineTextEvent } from './events';
 import { respond, safePush } from './messaging';
 import { pushPageForward } from './pageForward';
+import { answerBeforeList } from '../botChat/videoList';
+import { pushPlaceCard, pushPlacePhotos } from './placeCard';
+import { pushVideoList } from './videoList';
 
 type RouterOwnedDeps = 'platform' | 'output' | 'ownerCommands';
 
@@ -20,13 +23,23 @@ export interface LineDispatcherDeps extends Omit<BotChatRouterDeps<LineTextEvent
 
 function lineOutput(deps: Pick<LineDispatcherDeps, 'getClient' | 'getStrings' | 'onLog'>): BotChatOutput<LineTextEvent> {
   const push = (to: string, text: string): Promise<void> => safePush(deps.getClient(), to, text, deps.onLog);
-  return {
+  const output: BotChatOutput<LineTextEvent> = {
     reply: (event, text) => respond(deps.getClient(), event, text, deps.onLog),
     push: (event, text) => push(event.chatId, text),
     pushResult: async (event, result: BotBuiltinRunResult) => {
       const s = deps.getStrings();
+      if (result.ok && result.videoList) {
+        const before = answerBeforeList(result);
+        if (before) await output.pushResult(event, before);
+        await pushVideoList(deps.getClient(), event.chatId, result.videoList, deps.onLog);
+        return true;
+      }
       if (result.ok && result.pageForward) {
         await pushPageForward(deps.getClient(), event.chatId, result.pageForward, s, deps.onLog);
+        return true;
+      }
+      if (result.ok && result.placeCard) {
+        await pushPlaceCard(deps.getClient(), event.chatId, result.placeCard, s, deps.onLog);
         return true;
       }
       if (result.ok && result.verbatim) {
@@ -38,7 +51,8 @@ function lineOutput(deps: Pick<LineDispatcherDeps, 'getClient' | 'getStrings' | 
       const text = result.ok
         ? formatLineReply(result.text, t(s, 'bot.chat.emptyResponse'))
         : `${t(s, 'bot.chat.runFailed', { provider: result.providerLabel })}\n${result.text}`;
-      const pictures = result.ok && result.files?.length ? `\n\n${t(s, 'line.msg.picturesOnComputer', { count: String(result.files.length) })}` : '';
+      const photos = result.ok ? await pushPlacePhotos(deps.getClient(), event.chatId, result.pictureUrls ?? [], deps.onLog) : 0;
+      const pictures = result.ok && photos === 0 && result.files?.length ? `\n\n${t(s, 'line.msg.picturesOnComputer', { count: String(result.files.length) })}` : '';
       await push(event.chatId, `${text}${pictures}`);
       return true;
     },
@@ -50,6 +64,7 @@ function lineOutput(deps: Pick<LineDispatcherDeps, 'getClient' | 'getStrings' | 
     },
     groupName: async (chatId, chatKind) => (chatKind === 'group' ? deps.getClient()?.getGroupName(chatId) : undefined),
   };
+  return output;
 }
 
 export class LineDispatcher extends BotChatRouter<LineTextEvent> {

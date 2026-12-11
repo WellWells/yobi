@@ -2,7 +2,7 @@ import { load } from 'cheerio';
 import { fetchRawResponse } from '../../pageLoader';
 import { CLEAN_UA } from '../../userAgent';
 import type { SerpHit, TemporalFilter } from '../types';
-import { acceptLanguageFor, createEngineGate, retryAfterMs, SerpChallengeError } from './gate';
+import { acceptLanguageFor, createEngineGate, retryAfterMs, SerpChallengeError, SerpUnusableError } from './gate';
 import { parseSerpDate } from './serpDate';
 
 const ENGINE = 'Brave';
@@ -33,8 +33,26 @@ export async function searchBrave(query: string, temporal: TemporalFilter, local
   }
   if (response.status >= 400) throw new Error(`${ENGINE} answered HTTP ${response.status}`);
   const hits = parseBraveSerp(response.text);
-  if (hits.length > 0) gate.answered();
+  if (hits.length > 0) {
+    gate.answered();
+    return hits;
+  }
+  const trouble = braveTrouble(response.text);
+  if (trouble === 'captcha') {
+    gate.block();
+    throw new SerpChallengeError(ENGINE, 'captcha page');
+  }
+  if (trouble === 'hidden-links') {
+    gate.block();
+    throw new SerpUnusableError(ENGINE, 'result addresses hidden behind its own redirect');
+  }
   return hits;
+}
+
+export function braveTrouble(html: string): 'captcha' | 'hidden-links' | null {
+  if (/\bpage:"\/captcha"/.test(html)) return 'captcha';
+  const $ = load(html);
+  return $('div.snippet[data-type="web"] a[href^="/go/"]').length > 0 ? 'hidden-links' : null;
 }
 
 export function parseBraveSerp(html: string, now: Date = new Date()): SerpHit[] {

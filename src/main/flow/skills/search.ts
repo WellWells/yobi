@@ -1,4 +1,5 @@
 import { searchSourceList, SearchPipelineError } from '../../search';
+import { parseRecent } from '../../search/types';
 import { SEARCH_BLOCKED_KEY, SearchBlockedError } from '../../search/blocked';
 import { config } from '../../config';
 import { getLangCache, t } from '../../i18n';
@@ -24,7 +25,7 @@ export async function execSearch(
 
   sendLog(`🔎 [Flow] Search step — "${query}" (limit ${limit})`);
   try {
-    const hits = await searchSourceList(query, config.locale, limit);
+    const hits = await searchSourceList(query, config.locale, limit, parseRecent(skillConfig.recent));
     sendLog(`🔎 [Flow] Search: ${hits.length} result(s)`);
     deps?.onResearchProgress?.(searchSnapshot(query, hits, false));
     return JSON.stringify(hits.map((hit) => ({ title: hit.title, link: hit.url, snippet: hit.snippet ?? '' })));

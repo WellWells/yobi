@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ActionIcon, Box, Group, Progress, Stack, Text, Tooltip } from '@mantine/core';
 import { SearchSection } from '../FreezeWhileHidden';
-import { Brain, Pencil, Plus, Sparkles, Trash } from 'lucide-react';
+import { Brain, Pencil, Sparkles, Trash } from 'lucide-react';
 import { useUserMemoryStore } from '../../../store/userMemoryStore';
 import { MemoryCurateModal } from './MemoryCurateModal';
+import type { MemoryImported } from './MemoryCurateModal';
+import { MemoryTransferMenu } from './MemoryTransferMenu';
 import { AppButton } from '../../../components/AppButton';
 import { useAppStore } from '../../../store/appStore';
 import { WebDialog } from '../../../components/WebDialog';
@@ -14,9 +16,10 @@ import { buildTimeGroupHeads } from '../../../utils/timeGroups';
 import { TAG_SETS } from '../hooks/useSettingsNav';
 import type { useUserMemory } from '../hooks/useUserMemory';
 import { MemoryEntryForm } from './MemoryEntryForm';
+import { MemoryComposer } from './MemoryComposer';
 import { ownerAccountLabels } from './botPermissionsView';
 import type { BotRoster } from './botPermissionsView';
-import { memoryNearlyFull } from '../../../../../shared/userMemory';
+import { memoryNearlyFull, memoryRoomLeft } from '../../../../../shared/userMemory';
 import type { UserMemoryEntry } from '../../../../../shared/userMemory';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
 
@@ -34,11 +37,12 @@ interface Props {
 const EntryRow: React.FC<{
   entry: UserMemoryEntry;
   memory: UserMemory;
-  maxChars: number;
+  usedChars: number;
   t: (key: string) => string;
   onRequestDelete: (entry: UserMemoryEntry) => void;
-}> = ({ entry, memory, maxChars, t, onRequestDelete }) => {
+}> = ({ entry, memory, usedChars, t, onRequestDelete }) => {
   const editing = memory.formTarget === entry.id;
+  const maxChars = memoryRoomLeft(usedChars, entry.text.length);
   return (
     <Box>
       <Group
@@ -92,7 +96,8 @@ export const MemorySection: React.FC<Props> = ({
 }) => {
   const [confirmClear, setConfirmClear] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<UserMemoryEntry | null>(null);
-  const [curate, setCurate] = useState<{ focus: string } | null>(null);
+  const [curate, setCurate] = useState<{ focus: string; source?: string; imported?: MemoryImported } | null>(null);
+  const [composerKey, setComposerKey] = useState(0);
   const curateRequest = useUserMemoryStore((s) => s.curateRequest);
   const snapshot = memory.snapshot;
 
@@ -112,7 +117,8 @@ export const MemorySection: React.FC<Props> = ({
   }
   const visible = showSection(TAG_SETS.memory, 'memory');
   const full = memoryNearlyFull(snapshot.usedChars);
-  const groupHeads = buildTimeGroupHeads(snapshot.entries.map((entry) => entry.createdAt), new Date());
+  const newestFirst = [...snapshot.entries].reverse();
+  const groupHeads = buildTimeGroupHeads(newestFirst.map((entry) => entry.createdAt), new Date());
 
   return (
     <SearchSection shown={visible}>
@@ -121,21 +127,17 @@ export const MemorySection: React.FC<Props> = ({
           icon={<Brain size={15} />}
           label={t('settings.memory.list')}
           rightSection={(
-            <Group gap={8} wrap="nowrap">
-              <AppButton
-                variant="default"
-                size="xs"
-                leftSection={<Plus size={13} />}
-                disabled={memory.formTarget === 'new'}
-                onClick={() => memory.openForm('new')}
-              >
-                {t('settings.memory.add')}
-              </AppButton>
+            <Group gap={4} wrap="nowrap">
               {snapshot.entries.length > 0 && (
                 <AppButton variant="default" size="xs" leftSection={<Sparkles size={13} />} onClick={() => setCurate({ focus: '' })}>
                   {t('settings.memory.curate')}
                 </AppButton>
               )}
+              <MemoryTransferMenu
+                entries={snapshot.entries}
+                onImported={(imported) => setCurate({ focus: '', imported })}
+                t={t}
+              />
             </Group>
           )}
         />
@@ -166,31 +168,27 @@ export const MemorySection: React.FC<Props> = ({
             )}
           </Stack>
 
+          <MemoryComposer
+            key={composerKey}
+            usedChars={snapshot.usedChars}
+            onAdd={memory.add}
+            onSplit={(text) => setCurate({ focus: '', source: text })}
+            t={t}
+            locale={locale}
+          />
+
           <Stack gap={6}>
-            {snapshot.entries.length === 0 && memory.formTarget !== 'new' && (
+            {snapshot.entries.length === 0 && (
               <Text fz="var(--font-size-sm)" c="dimmed" fs="italic">{t('settings.memory.empty')}</Text>
             )}
-            {snapshot.entries.map((entry, index) => (
+            {newestFirst.map((entry, index) => (
               <React.Fragment key={entry.id}>
                 {groupHeads[index] && (
                   <GroupHeader label={t(`sidebar.group.${groupHeads[index]}`)} />
                 )}
-                <EntryRow entry={entry} memory={memory} maxChars={snapshot.entryMaxChars} t={t} onRequestDelete={setConfirmDelete} />
+                <EntryRow entry={entry} memory={memory} usedChars={snapshot.usedChars} t={t} onRequestDelete={setConfirmDelete} />
               </React.Fragment>
             ))}
-            {memory.formTarget === 'new' && (
-              <MemoryEntryForm
-                initial=""
-                maxChars={snapshot.entryMaxChars}
-                busy={memory.busy}
-                error={memory.error}
-                submitLabel={t('settings.memory.add')}
-                placeholder={t('settings.memory.add.placeholder')}
-                onSave={(text) => { void memory.save(text); }}
-                onCancel={() => memory.openForm(null)}
-                t={t}
-              />
-            )}
           </Stack>
 
           {snapshot.entries.length > 0 && (
@@ -261,7 +259,10 @@ export const MemorySection: React.FC<Props> = ({
       <MemoryCurateModal
         open={curate !== null}
         focus={curate?.focus ?? ''}
+        source={curate?.source ?? ''}
+        imported={curate?.imported ?? null}
         snapshot={snapshot}
+        onApplied={() => { if (curate?.source) setComposerKey((key) => key + 1); }}
         onClose={() => setCurate(null)}
         t={t}
         locale={locale}

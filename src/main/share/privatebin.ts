@@ -1,6 +1,7 @@
 import * as crypto from 'node:crypto';
 import * as zlib from 'node:zlib';
 import { base58Encode } from './base58';
+import { readCappedBody } from '../net/cappedBody';
 import { guardedFetch } from '../net/ssrfGuard';
 import type { ShareErrorCode, ShareExpire } from '../../shared/types';
 
@@ -12,6 +13,7 @@ const IV_BYTES = 16;
 const SALT_BYTES = 8;
 
 const REQUEST_TIMEOUT_MS = 20_000;
+const MAX_RESPONSE_BYTES = 512 * 1024;
 
 export class ShareError extends Error {
   readonly code: ShareErrorCode;
@@ -140,7 +142,8 @@ function transportError(err: unknown): ShareError {
 
 async function readPasteResponse(res: Response): Promise<PasteResponse> {
   try {
-    return await res.json() as PasteResponse;
+    const body = await readCappedBody(res, MAX_RESPONSE_BYTES);
+    return JSON.parse((body ?? Buffer.alloc(0)).toString('utf-8')) as PasteResponse;
   } catch {
     throw new ShareError('rejected', `unexpected response from instance (HTTP ${res.status})`);
   }

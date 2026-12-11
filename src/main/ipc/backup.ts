@@ -69,7 +69,7 @@ export function registerBackupHandlers(ctx: IpcContext): void {
         if (!zipPath || requested.length === 0) return { ok: false, restored: [], error: 'empty' };
 
         let flowsRestored = false;
-        const { restored, failed, stranded, importedConfig } = await applyBackup(zipPath, requested, {
+        const { restored, failed, stranded, importedConfig, flowsPaused } = await applyBackup(zipPath, requested, {
           reloadFlows: async () => {
             flowsRestored = true;
           },
@@ -98,7 +98,7 @@ export function registerBackupHandlers(ctx: IpcContext): void {
         }
 
         sendLog(`📥 Backup restored: ${restored.join(', ') || 'nothing'}`);
-        return { ok: restored.length > 0 && failed.length === 0, restored, failed, stranded, snapshot };
+        return { ok: restored.length > 0 && failed.length === 0, restored, failed, stranded, snapshot, flowsPaused };
       } catch (err: unknown) {
         const message = errMsg(err);
         sendLog(`⚠️ Backup restore failed: ${message}`);

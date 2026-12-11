@@ -45,6 +45,7 @@ const CATCH_UP_DELAY_MS = 5_000;
 
 export interface TriggerFire {
   oneTimeSchedule?: boolean;
+  onceKey?: string;
   schedule?: boolean;
   systemEvent?: SystemEvent;
   file?: boolean;
@@ -65,6 +66,7 @@ export class FlowTriggerRegistry {
   private system: SystemTriggers;
   private files: FileTriggers;
   private messages: MessageTriggers;
+  private interruptedOnce: FlowDefinition[] = [];
 
   constructor(
     onTrigger: TriggerHandler,
@@ -190,9 +192,9 @@ export class FlowTriggerRegistry {
     let task: ScheduledTask | null = null;
     const run = (): void => {
       if (shouldExecuteCronTriggerNow(trigger)) {
-        this.fireSchedule(flow.id, mode === 'once');
+        this.fireSchedule(flow.id, mode === 'once' ? key : null);
         const firedAt = new Date().toISOString();
-        patchTriggerState(key, mode === 'once' ? { lastRunAt: firedAt, onceFiredAt: firedAt } : { lastRunAt: firedAt });
+        patchTriggerState(key, mode === 'once' ? { lastRunAt: firedAt, onceFiredAt: firedAt, onceUnfinished: true } : { lastRunAt: firedAt });
         if (mode === 'once') void task?.stop();
       }
       if (task) this.recordNextRun(key, task, trigger);
@@ -217,6 +219,12 @@ export class FlowTriggerRegistry {
     const due = onceDueAt(trigger)?.getTime() ?? Number.NaN;
     const firedAt = saved?.onceFiredAt ? Date.parse(saved.onceFiredAt) : Number.NaN;
     if (Number.isFinite(firedAt) && (Number.isNaN(due) || firedAt >= due)) {
+      if (allowCatchUp && saved?.onceUnfinished) {
+        sendLog(`⚠️ [Flow] One-time schedule for "${flow.name}" started but Yobi closed before it finished — not re-running`);
+        patchTriggerState(key, { onceUnfinished: undefined });
+        this.interruptedOnce.push(flow);
+        return false;
+      }
       sendLog(`⏰ [Flow] One-time schedule for "${flow.name}" already ran — not re-arming`);
       return false;
     }
@@ -252,16 +260,22 @@ export class FlowTriggerRegistry {
   private scheduleCatchUp(flow: FlowDefinition, key: string, isOnce: boolean): void {
     const timer = setTimeout(() => {
       sendLog(`⏰ [Flow] Catching up a missed run for "${flow.name}"`);
-      this.fireSchedule(flow.id, isOnce);
+      this.fireSchedule(flow.id, isOnce ? key : null);
       const firedAt = new Date().toISOString();
-      patchTriggerState(key, isOnce ? { lastRunAt: firedAt, onceFiredAt: firedAt } : { lastRunAt: firedAt });
+      patchTriggerState(key, isOnce ? { lastRunAt: firedAt, onceFiredAt: firedAt, onceUnfinished: true } : { lastRunAt: firedAt });
     }, CATCH_UP_DELAY_MS);
     timer.unref?.();
     this.appendEntry(this.catchUpTimers, flow.id, timer);
   }
 
-  private fireSchedule(flowId: string, oneTime: boolean): void {
-    this.onTrigger(flowId, undefined, oneTime ? { oneTimeSchedule: true } : { schedule: true });
+  private fireSchedule(flowId: string, onceKey: string | null): void {
+    this.onTrigger(flowId, undefined, onceKey ? { oneTimeSchedule: true, onceKey } : { schedule: true });
+  }
+
+  takeInterruptedOnce(): FlowDefinition[] {
+    const flows = this.interruptedOnce;
+    this.interruptedOnce = [];
+    return flows;
   }
 
   private recordNextRun(key: string, task: ScheduledTask, trigger: TriggerConfig): void {

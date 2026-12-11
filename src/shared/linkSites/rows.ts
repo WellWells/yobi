@@ -21,6 +21,7 @@ import { X_POST_HOST_HINT, parseXPostUrl } from '../xHandles';
 import {
   isYoutubeMusicUrl, strictYoutubeListId, strictYoutubePlaylistId, strictYoutubeVideoId, youtubePlaylistUrl, youtubeWatchUrl,
 } from '../youtubeUrl';
+import { parseYoutubeSearchUrl, youtubeSearchPhrase } from './youtubeSearchLinks';
 import { PLAYLIST_KIND, SEARCH_KIND } from './types';
 import type {
   LinkMatch, LinkRef, LinkSiteRow, PostRef, PostRow, PostSiteId, StickerRef, StickerRow, VideoRef, VideoRow, VideoSiteId,
@@ -53,6 +54,10 @@ export function searchQueryOf(ref: LinkRef): string {
 }
 
 const SEARCH_ID_PREFIX = 'search:';
+
+function searchRef(site: VideoSiteId, search: { query: string; url: string } | null): VideoRef | null {
+  return search ? { site, shape: 'video', url: search.url, id: `${SEARCH_ID_PREFIX}${search.query}`, author: '', kind: SEARCH_KIND } : null;
+}
 
 const X_ROW: PostRow = {
   id: 'x',
@@ -204,11 +209,12 @@ const YOUTUBE_ROW: VideoRow = {
     const id = strictYoutubeVideoId(token);
     if (!id) {
       const list = strictYoutubePlaylistId(token);
-      return list ? playlistRef('youtube', { id: list, url: youtubePlaylistUrl(list) }) : null;
+      return list ? playlistRef('youtube', { id: list, url: youtubePlaylistUrl(list) }) : searchRef('youtube', parseYoutubeSearchUrl(token));
     }
     const ref: VideoRef = isYoutubeMusicUrl(token) ? { ...youtubeVideoRef(id), kind: 'music' } : youtubeVideoRef(id);
     return strictYoutubeListId(token) ? { ...ref, inList: true } : ref;
   },
+  searchPhrase: youtubeSearchPhrase,
 };
 
 export function bilibiliVideoRef(token: string): VideoRef | null {
@@ -276,10 +282,7 @@ export function netflixVideoRef(token: string): VideoRef | null {
 }
 
 function netflixRowRef(token: string): VideoRef | null {
-  const title = netflixVideoRef(token);
-  if (title) return title;
-  const search = parseNetflixSearchUrl(token);
-  return search ? { site: 'netflix', shape: 'video', url: search.url, id: `${SEARCH_ID_PREFIX}${search.query}`, author: '', kind: SEARCH_KIND } : null;
+  return netflixVideoRef(token) ?? searchRef('netflix', parseNetflixSearchUrl(token));
 }
 
 const NETFLIX_ROW: VideoRow = {

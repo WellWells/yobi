@@ -45,7 +45,10 @@ import type { AgentAskShown, BotBuiltinRunResult, BotMessageSent } from '../botB
 import { t } from '../i18n';
 import { getErrorMessage } from './errors';
 import * as messaging from './messaging';
+import { editProactiveText } from './editText';
 import { editProactiveVideo } from './editVideo';
+import type { PressedMessage } from './pressedMessage';
+import { stoppableContext } from './stoppableContext';
 import type { BotSendExtras, TelegramSendAs } from '../flow/types';
 import type { TelegramStickerApi } from '../stickerStore/telegramSet';
 import { stickerApiOf, telegramOwnerId } from './stickerSets';
@@ -64,6 +67,7 @@ import { sendAnswerToTelegram, sendLeadPhotos } from '../chat/answerPictures';
 import { createTelegramRunStatus, type TelegramRunStatus } from './runStatus';
 import { beginBotRun, botRunKey } from '../botChat/activeRuns';
 import { BotRetry, connectWithin } from '../botChat/botRetry';
+import { answerBeforeList } from '../botChat/videoList';
 import type { AgentRunWatch } from '../chat/agentCommand';
 import type { StepProgress } from '../../shared/stepProgress';
 
@@ -140,7 +144,7 @@ export interface TelegramRuntimeDeps {
     messageId?: number,
     messageIsInput?: boolean,
     premium?: boolean,
-    pressedVideo?: boolean,
+    pressed?: PressedMessage,
   ) => Promise<{ taskId: string; result: Promise<FlowExecutionResult> }>;
   getEffectiveTargetUrl: () => string;
   getUploadFallbackUrl?: () => string;
@@ -246,9 +250,13 @@ export class TelegramRuntime {
     };
   }
 
-  async sendProactive(chatId: number, text: string, extras?: BotSendExtras): Promise<void> {
+  private sendContext(signal: AbortSignal | undefined): TelegramMessagingContext {
+    return signal ? stoppableContext(this.msgCtx, signal) : this.msgCtx;
+  }
+
+  async sendProactive(chatId: number, text: string, extras?: BotSendExtras, signal?: AbortSignal): Promise<void> {
     await this.retry.ready();
-    await this.tracked(chatId, () => messaging.sendProactive(this.msgCtx, chatId, text, extras));
+    await this.tracked(chatId, () => messaging.sendProactive(this.sendContext(signal), chatId, text, extras));
   }
 
   async sendProactiveFile(
@@ -258,21 +266,27 @@ export class TelegramRuntime {
     caption?: string,
     authorizedPaths?: string[],
     extras?: BotSendExtras,
+    signal?: AbortSignal,
   ): Promise<void> {
     await this.retry.ready();
     await this.tracked(chatId, () => messaging.sendProactiveFile(
-      this.msgCtx, chatId, filePath, sendAs, caption, authorizedPaths, extras,
+      this.sendContext(signal), chatId, filePath, sendAs, caption, authorizedPaths, extras,
     ));
   }
 
-  async editProactiveVideo(chatId: number, messageId: number, filePath: string, caption?: string, authorizedPaths?: string[], extras?: BotSendExtras): Promise<void> {
+  async editProactiveVideo(chatId: number, messageId: number, filePath: string, caption?: string, authorizedPaths?: string[], extras?: BotSendExtras, signal?: AbortSignal): Promise<void> {
     await this.retry.ready();
-    await this.tracked(chatId, () => editProactiveVideo(this.msgCtx, chatId, messageId, filePath, caption, authorizedPaths, extras));
+    await this.tracked(chatId, () => editProactiveVideo(this.sendContext(signal), chatId, messageId, filePath, caption, authorizedPaths, extras));
   }
 
-  async sendProactiveAlbum(chatId: number, filePaths: string[], caption?: string, authorizedPaths?: string[], replyTo?: number): Promise<void> {
+  async editProactiveText(chatId: number, messageId: number, text: string, extras?: BotSendExtras, signal?: AbortSignal): Promise<void> {
     await this.retry.ready();
-    await this.tracked(chatId, () => messaging.sendProactiveAlbum(this.msgCtx, chatId, filePaths, caption, authorizedPaths, replyTo));
+    await this.tracked(chatId, () => editProactiveText(this.sendContext(signal), chatId, messageId, text, extras));
+  }
+
+  async sendProactiveAlbum(chatId: number, filePaths: string[], caption?: string, authorizedPaths?: string[], replyTo?: number, signal?: AbortSignal): Promise<void> {
+    await this.retry.ready();
+    await this.tracked(chatId, () => messaging.sendProactiveAlbum(this.sendContext(signal), chatId, filePaths, caption, authorizedPaths, replyTo));
   }
 
   stickerApi(): TelegramStickerApi {
@@ -413,6 +427,13 @@ export class TelegramRuntime {
   }
 
   private async deliverBuiltinResult(target: TelegramReplyTarget, result: BotBuiltinRunResult): Promise<void> {
+    if (result.ok && result.videoList) {
+      const before = answerBeforeList(result);
+      if (before) await this.deliverBuiltinResult(target, before);
+      else await messaging.clearStaleAskButtons(this.msgCtx, target);
+      await messaging.sendVideoList(this.msgCtx, target, result.videoList, before !== null);
+      return;
+    }
     await messaging.clearStaleAskButtons(this.msgCtx, target);
     const answered = result.ok && !result.question && !result.verbatim;
     const replyTarget = await sendLeadPhotos(this, target, answered ? result.leadPhotos ?? [] : []);
@@ -420,7 +441,7 @@ export class TelegramRuntime {
       const shown = await messaging.sendBuiltinReply(this.msgCtx, replyTarget, result);
       if (!shown) this.dropAgentAsk(target.chatId, target.userId);
     };
-    const files = answered ? result.files ?? [] : [];
+    const files = answered && !result.placeCard ? result.files ?? [] : [];
     const documents = answered ? result.documents ?? [] : [];
     await sendAnswerToTelegram(this, replyTarget, result.text, files, this.deps.getStrings(), sendText, documents);
   }

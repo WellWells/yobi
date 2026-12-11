@@ -1,5 +1,6 @@
 import { isLineError } from './errors';
-import { resolveLineAccount, type LineAccountInfo } from './lineAccountResolve';
+import { matchLineAccounts, resolveLineAccount, type LineAccountInfo } from './lineAccountResolve';
+import { currentOfUser, pcIsCurrent, sameUserAs } from './lineSameUser';
 import { LineService } from './lineService';
 import { NativeBacking } from './nativeBacking';
 import type { NativeAccountsReply, NativeFollowState, NativeSyncReply, NativeSyncRequest } from './nativeAccountsContract';
@@ -21,6 +22,13 @@ export interface LineAccountsDeps {
 const PC_NAME = 'LINE for PC';
 
 const NO_CORE = new Set(['NATIVE_CORE_UNAVAILABLE', 'UNSUPPORTED_PLATFORM']);
+
+export interface LineScope {
+  accounts: LineAccountInfo[];
+  notes: string[];
+  total: number;
+  standIns: ReadonlyMap<string, LineAccountInfo>;
+}
 
 export class LineAccountRegistry {
   private readonly services = new Map<string, LineService>();
@@ -64,16 +72,38 @@ export class LineAccountRegistry {
     return resolveLineAccount(arg, await this.list());
   }
 
-  async inScope(arg?: string): Promise<{ accounts: LineAccountInfo[]; notes: string[]; total: number }> {
+  async inScope(arg?: string): Promise<LineScope> {
     const all = await this.list();
     const total = all.filter((a) => !a.signedOut).length;
     const notes = this.listProblem ? [`note: line-cli's own logins could not be listed (${this.listProblem}); reading LINE for PC only`] : [];
-    if (arg?.trim()) return { accounts: [resolveLineAccount(arg, all)], notes, total };
+    const covering = async (accounts: LineAccountInfo[], more: string[] = []): Promise<LineScope> =>
+      ({ accounts, notes: [...notes, ...more], total, standIns: await this.standIns(accounts, all) });
+    if (arg?.trim()) {
+      const one = currentOfUser(matchLineAccounts(arg, all), (a) => a.signedOut || a.ended === true);
+      return covering([one ?? resolveLineAccount(arg, all)]);
+    }
     const { scope } = await this.deps.config();
-    if (scope === LINE_SCOPE_ALL) return { accounts: all, notes, total };
-    const chosen = all.find((a) => a.id === scope && !a.signedOut);
-    if (chosen) return { accounts: [chosen], notes, total };
-    return { accounts: all, notes: [...notes, `note: the LINE account chosen with line_switch_account (${scope}) is no longer signed in here; reading every account`], total };
+    if (scope === LINE_SCOPE_ALL) return covering(all);
+    const chosen = all.find((a) => a.id === scope);
+    if (chosen) {
+      const one = await covering([chosen]);
+      if (!chosen.signedOut || one.standIns.has(chosen.id)) return one;
+    }
+    return covering(all, [`note: the LINE account chosen with line_switch_account (${scope}) is no longer signed in here; reading every account`]);
+  }
+
+  private async standIns(accounts: readonly LineAccountInfo[], all: readonly LineAccountInfo[]): Promise<Map<string, LineAccountInfo>> {
+    const out = new Map<string, LineAccountInfo>();
+    for (const login of accounts) {
+      const pc = login.kind === 'native' && login.signedOut ? sameUserAs(login, all) : undefined;
+      if (pc?.kind !== 'pc') continue;
+      try {
+        const [now, kept] = await Promise.all([this.service(pc.id).status(), this.service(login.id).status()]);
+        if (pcIsCurrent(now, kept)) out.set(login.id, pc);
+      } catch {
+      }
+    }
+    return out;
   }
 
   service(id: string): LineService {

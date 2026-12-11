@@ -52,6 +52,7 @@ import { useChatCommandRunner } from '../hooks/useChatCommandRunner';
 import { useAgentRunner } from '../hooks/useAgentRunner';
 import { useMcpCommands } from '../hooks/useMcpCommands';
 import { useConversationConnectors, webForRun } from '../hooks/useConversationConnectors';
+import { composerConnectors } from '../../../shared/connectorKeywords';
 import { BUILTIN_LYRICS_SERVER_ID } from '../../../shared/builtinConnectors';
 import { lyricsTranslationIntent } from '../../../shared/lyricsTranslation';
 import { lyricsCommandInput, naturalLyricsInput } from '../../../shared/lyricsInput';
@@ -84,6 +85,7 @@ import { ConversationTranslateStrip } from '../components/chat/translate/Convers
 import { useTranslateStore } from '../store/translateStore';
 import { accountApi, agentApi, fileApi, settingsApi, clipboardApi } from '../api/electronApi';
 import { useComposerStop } from '../hooks/useComposerStop';
+import { sendOrInterject } from '../utils/agentInterject';
 import { DEFAULT_MODEL_URL, visibleModels } from '../config/models';
 import { buildModelStops, nextModelStop, type ModelStop } from '../config/modelStops';
 import { chooseModelStop, modelStopSources } from '../hooks/useModelStops';
@@ -108,6 +110,7 @@ import type { LoginRequiredProvider } from '../../../shared/types';
 import type { ConversationDoc } from '../../../shared/conversationDoc';
 import { desktopAnalyzeIdFor, xAnalyzeInput } from '../../../shared/builtinFlows';
 import { fillTemplate } from '../../../shared/fillTemplate';
+import { placeLineOf } from '../../../shared/placeLine';
 
 const FIND_PREFILL_MAX = 200;
 
@@ -264,7 +267,6 @@ export const ChatView: React.FC = React.memo(() => {
       ...flowCommands.filter((c) => !CHAT_BUILTIN_COMMAND_NAMES.has(c.command)),
     ];
   }, [flowCommands, mcpCommands, hasRecapTarget, t]);
-  const { runCommand } = useChatCommandRunner(setExportToast);
   const webRef = useRef({ web, webOff });
   webRef.current = { web, webOff };
   const [autoWebSignal, setAutoWebSignal] = useState(0);
@@ -283,6 +285,16 @@ export const ChatView: React.FC = React.memo(() => {
     answer: answerAgentQuestion,
     discard: discardAgentRun,
   } = useAgentRunner(handleTurnError, handleAgentUsedWeb);
+
+  const askAgentRef = useRef((_request: string, _conversationPath: string): void => {});
+  askAgentRef.current = (request, conversationPath) => {
+    const stillOpen = (useAppStore.getState().selectedFile?.path ?? '') === conversationPath;
+    const { attached, forThisMessage } = composerConnectors(request, connectors, stillOpen ? activeConnectorIds : [], webOff);
+    const scope = stillOpen ? discloseConnectors(attached) : attached;
+    void runAgentCommand(request, activeModelUrl, [], [...scope, ...forThisMessage], stillOpen ? webForRun(web, webOff) : undefined, false, undefined, conversationPath);
+  };
+  const askAgent = useCallback((request: string, conversationPath: string): void => askAgentRef.current(request, conversationPath), []);
+  const { runCommand } = useChatCommandRunner(setExportToast, askAgent);
 
   useEffect(() => {
     void agentApi.listResumable().then((list) => useAgentRunStore.getState().setResumable(list));
@@ -479,11 +491,11 @@ export const ChatView: React.FC = React.memo(() => {
     }
     const override = attachmentOverrideRef.current;
     const attachmentPaths = override ?? attachments.map((a) => a.path).filter(Boolean);
-    sendTurn({
+    sendOrInterject(text, attachmentPaths.length > 0, () => sendTurn({
       prompt: text,
       targetUrl: activeModelUrl,
       ...(attachmentPaths.length > 0 ? { attachments: attachmentPaths } : {}),
-    });
+    }));
     if (!override && attachments.length > 0) clearAttachments();
     return true;
   }, [activeModelUrl, attachments, clearAttachments, sendTurn]);
@@ -528,7 +540,9 @@ export const ChatView: React.FC = React.memo(() => {
       const override = attachmentOverrideRef.current;
       const attachmentPaths = override ?? attachments.map((a) => a.path).filter(Boolean);
       const onlyKnowledge = knowledgeOnly && !directConnector;
-      void runAgentCommand(input, activeModelUrl, attachmentPaths, onlyLyrics ? [BUILTIN_LYRICS_SERVER_ID] : scope, webOverride ?? webForRun(web, webOff), onlyKnowledge, onlyKnowledge ? knowledgeFiles : undefined);
+      sendOrInterject(input, attachmentPaths.length > 0, () => {
+        void runAgentCommand(input, activeModelUrl, attachmentPaths, onlyLyrics ? [BUILTIN_LYRICS_SERVER_ID] : scope, webOverride ?? webForRun(web, webOff), onlyKnowledge, onlyKnowledge ? knowledgeFiles : undefined);
+      });
       if (!override && attachmentPaths.length > 0) clearAttachments();
       return true;
     }
@@ -568,6 +582,15 @@ export const ChatView: React.FC = React.memo(() => {
     const flowId = desktopAnalyzeIdFor(link);
     if (flowId) void runCommand(builtinChatCommand(flowId), xAnalyzeInput(link));
   }, [runCommand]);
+
+  const handlePlaceButton = useCallback((line: string): void => {
+    const gated = placeLineOf(line)?.action === 'photos' ? null : loginRequiredProviderForUrl(activeModelUrl);
+    if (gated && useAppStore.getState().accountStatuses[gated] === false) {
+      setPendingLoginModel({ provider: gated, url: activeModelUrl });
+      return;
+    }
+    sendTurn({ prompt: line, targetUrl: activeModelUrl });
+  }, [activeModelUrl, sendTurn]);
 
   const handleTurnButton = useCallback((commandLine: string): void => {
     const line = turnCommandLine(commandLine, chatCommands);
@@ -890,6 +913,7 @@ export const ChatView: React.FC = React.memo(() => {
               onCaptureTurnAs={handleCaptureTurnAs}
               onChooseAnswer={answerAgentQuestion}
               onTurnButton={handleTurnButton}
+              onPlaceButton={handlePlaceButton}
               onAnalyzeXPost={handleAnalyzeXPost}
               {...(selectedFile ? { titleEdit, onEditPrompt: handleEditPrompt } : {})}
               {...(selectedFile ? { onRetryFailed: handleRetryFailed } : {})}
@@ -901,7 +925,7 @@ export const ChatView: React.FC = React.memo(() => {
               {t('main.loading')}
             </Flex>
           ) : tempChatMode && tempChatConversation && tempChatConversation.turns.length > 0 ? (
-            <ConversationView conversation={tempChatConversation} conversationPath={NEW_CONVERSATION_KEY} onChooseAnswer={answerAgentQuestion} onTurnButton={handleTurnButton} onAnalyzeXPost={handleAnalyzeXPost} />
+            <ConversationView conversation={tempChatConversation} conversationPath={NEW_CONVERSATION_KEY} onChooseAnswer={answerAgentQuestion} onTurnButton={handleTurnButton} onPlaceButton={handlePlaceButton} onAnalyzeXPost={handleAnalyzeXPost} />
           ) : pendingNewTurns > 0 ? (
             <ConversationView conversation={EMPTY_CONVERSATION} conversationPath={NEW_CONVERSATION_KEY} />
           ) : tempChatMode && tempChatContent && tempChatBlocks ? (

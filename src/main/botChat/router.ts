@@ -3,6 +3,7 @@ import { BOT_PLATFORM_NAMES, BUILTIN_NEW_COMMAND } from '../../shared/types';
 import { linkCommandFor } from '../../shared/builtinFlows';
 import { builtinFlowRight } from '../../shared/builtinFlowRight';
 import { pageAnalyzeLink } from '../../shared/pageAnalyzeLine';
+import { placeLineOf } from '../../shared/placeLine';
 import { linkRequestText } from './wakeWord';
 import { builtinCommandGrant } from '../../shared/botPermissions';
 import { botAccessDeniedText } from '../botPermissions/denial';
@@ -100,9 +101,10 @@ export class BotChatRouter<E extends BotChatEvent> {
 
   async dispatchButtonLine(event: E): Promise<void> {
     const text = event.text.trim();
-    const analyzes = pageAnalyzeLink(text) !== null;
+    const isPlace = Boolean(placeLineOf(text)?.action);
+    const analyzes = !isPlace && pageAnalyzeLink(text) !== null;
     const isLink = !text.startsWith('/') && linkCommandFor(text) !== null;
-    if (!text || (!isLink && !analyzes && !text.startsWith('/'))) {
+    if (!text || (!isLink && !analyzes && !isPlace && !text.startsWith('/'))) {
       this.deps.onLog(`${this.tag} menu tap from ${event.userId} with a line no menu sends — ignored`);
       return;
     }
@@ -112,6 +114,7 @@ export class BotChatRouter<E extends BotChatEvent> {
     const right = analyzes ? 'analyze' : isLink ? builtinFlowRight(linkCommandFor(text)?.flowId ?? '', text) : null;
     if (right && !pending && !stranger && this.deps.canUseDownloader && !(await this.access.mayRunBuiltin(right, event.chatId, event.userId))) {
       this.deps.onLog(`${this.tag} ${right} button refused for ${event.userId} — no ${right} grant`);
+      if (!(await this.mayBeToldAgain(event))) return;
       await this.reply(typed, botAccessDeniedText(this.deps.getStrings(), right));
       return;
     }
@@ -208,6 +211,7 @@ export class BotChatRouter<E extends BotChatEvent> {
       return;
     }
     if (!event.text || (event.text.startsWith('/') && !looksLikePath(event.text))) {
+      if (!(await this.mayBeToldAgain(event))) return;
       await this.reply(event, t(this.deps.getStrings(), 'bot.chat.mentionUsage'));
       return;
     }
@@ -312,18 +316,26 @@ export class BotChatRouter<E extends BotChatEvent> {
     await this.runBuiltin(event, builtin.key, command.argument, builtin.targetUrl, command.name);
   }
 
-  private async runBuiltin(event: E, key: BotRunKind, input: string, targetUrl: string, label: string, modelNamed?: { modelNamed: true }): Promise<void> {
+  private async runBuiltin(
+    event: E,
+    key: BotRunKind,
+    input: string,
+    targetUrl: string,
+    label: string,
+    modelNamed?: { modelNamed: true },
+    acknowledged = false,
+  ): Promise<void> {
     const s = this.deps.getStrings();
-    if (key === 'agent' && !(await this.afterRunningOne(event, input))) return;
-    const tracked = key === 'agent' ? this.trackRun(event, input) : null;
-    const ticket = await this.admitPaced(event);
+    const tracked = key === 'agent' ? await this.afterRunningOne(event, input) : null;
+    if (key === 'agent' && !tracked) return;
+    const ticket = acknowledged ? UNPACED : await this.admitPaced(event, true);
     if (!ticket) {
       tracked?.end();
       return;
     }
     let media: BotAgentMedia | null = null;
     try {
-      await this.acknowledge(event);
+      if (!acknowledged) await this.acknowledge(event);
       await this.heldMedia.release(event.chatId, event.userId);
       media = key === 'agent' ? await this.agentMedia(event, targetUrl) : null;
       if (media?.refusal) {
@@ -351,7 +363,7 @@ export class BotChatRouter<E extends BotChatEvent> {
     }
   }
 
-  private async afterRunningOne(event: E, input: string): Promise<boolean> {
+  private async afterRunningOne(event: E, input: string): Promise<{ end: () => void } | null> {
     const key = botRunKey(this.deps.platform, event.chatId, event.userId);
     let told = false;
     for (let running = activeBotRun(key); running; running = activeBotRun(key)) {
@@ -362,16 +374,16 @@ export class BotChatRouter<E extends BotChatEvent> {
         if (reply) await this.reply(event, reply);
         if (outcome === 'repeat') {
           this.deps.onLog(`${this.tag} ${event.userId} repeated the request still running — not run again`);
-          return false;
+          return null;
         }
         if (outcome === 'refused') {
           this.deps.onLog(`${this.tag} ${event.userId} (unpaired) sent a request while the last one runs — not taken`);
-          return false;
+          return null;
         }
       }
       await running.done;
     }
-    return true;
+    return this.trackRun(event, input);
   }
 
   private paceRefusesNow(userId: string): boolean {
@@ -433,8 +445,9 @@ export class BotChatRouter<E extends BotChatEvent> {
     }
   }
 
-  private async admitPaced(event: E): Promise<BotPaceTicket | null> {
-    if (!this.deps.pace || (event.fromMenu && !pageAnalyzeLink(event.text))) return UNPACED;
+  private async admitPaced(event: E, modelRun = false): Promise<BotPaceTicket | null> {
+    const passes = event.fromMenu && !pageAnalyzeLink(event.text) && !(modelRun && !placeLineOf(event.text)?.action);
+    if (!this.deps.pace || passes) return UNPACED;
     const verdict = this.deps.pace.admit(event.userId, {
       sentAt: event.sentAt ?? Date.now(),
       paired: this.deps.isPairedUser(event.userId),
@@ -443,6 +456,13 @@ export class BotChatRouter<E extends BotChatEvent> {
     this.deps.onLog(`${this.tag} request from ${event.userId} not taken — ${verdict.reason}${verdict.tell ? '' : ' (already told)'}`);
     if (verdict.tell) await this.reply(event, botPaceNotice(this.deps.getStrings(), verdict));
     return null;
+  }
+
+  private async mayBeToldAgain(event: E): Promise<boolean> {
+    if (this.deps.isPairedUser(event.userId)) return true;
+    const ticket = await this.admitPaced({ ...event, fromMenu: false });
+    ticket?.done();
+    return ticket !== null;
   }
 
   private async acknowledge(event: E): Promise<void> {
@@ -511,16 +531,35 @@ export class BotChatRouter<E extends BotChatEvent> {
     }
     this.deps.onLog(`[${started.taskId}] ${BOT_PLATFORM_NAMES[this.deps.platform]} flow command /${flow.command} triggered by ${event.userId}`);
 
-    void started.result.finally(ticket.done).then(async (flowResult) => {
+    void started.result.then(async (flowResult) => {
+      const { toAgent } = flowResult;
+      if (toAgent) {
+        await this.handToAgent(event, toAgent, flowResult.finalOutput ?? '', ticket);
+        return;
+      }
+      ticket.done();
       if (flowResult.success) {
         if (flowResult.displayText) await this.pushDisplayText(event, flowResult.displayText);
         return;
       }
       await this.deps.output.push(event, botFlowEndText(s, flowResult));
     }).catch(async (err: unknown) => {
+      ticket.done();
       this.deps.onLog(`${this.tag} flow command failed: ${err instanceof Error ? err.message : String(err)}`);
       await this.deps.output.push(event, t(s, 'bot.chat.flowFailed'));
     });
+  }
+
+  private async handToAgent(event: E, request: string, found: string, ticket: BotPaceTicket): Promise<void> {
+    try {
+      if (await this.access.mayChat(event.chatId, event.userId)) {
+        await this.runBuiltin(event, 'agent', request, this.deps.getLlmDirect().targetUrl, 'direct', undefined, true);
+      } else if (found) {
+        await this.deps.output.push(event, found);
+      }
+    } finally {
+      ticket.done();
+    }
   }
 
   private async handlePairCommand(event: E, code: string): Promise<void> {

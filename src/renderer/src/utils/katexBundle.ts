@@ -46,4 +46,13 @@ function rehypeLatexFences() {
   return (tree: Root): void => { retagFormulaFences(tree); };
 }
 
+export function renderTex(tex: string, displayMode: boolean): string | null {
+  if (!tex.trim()) return null;
+  try {
+    return katex.renderToString(tex, { displayMode, throwOnError: true, strict: 'ignore' });
+  } catch {
+    return null;
+  }
+}
+
 export const katexRehypePlugins = [rehypeLatexFences, rehypeKatex];

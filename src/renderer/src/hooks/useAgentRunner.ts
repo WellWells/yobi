@@ -7,6 +7,7 @@ import type { AgentChoicePick } from '../store/useAgentRunStore';
 import type { KnowledgeFileScope } from '../../../shared/knowledgeBase';
 import { conversationForSend } from './conversationForSend';
 import { useCommandTurn } from './useCommandTurn';
+import { giveBackStoppedPrompt } from '../utils/stoppedSends';
 
 async function openRunConversation(conversationPath: string | undefined): Promise<void> {
   if (!conversationPath) return;
@@ -51,6 +52,7 @@ export function useAgentRunner(
     try {
       const res = await call();
       if (res.usedWeb) onUsedWeb?.();
+      if (res.unreadNotes?.length) giveBackStoppedPrompt(res.unreadNotes.join('\n\n'));
       trackQuestion(res, runId, mcpServerIds);
       if (res.success) await finish(sendId, res.filePath);
       else if (!fail(sendId, res.filePath) && res.error) onError?.(res.error);
@@ -69,14 +71,13 @@ export function useAgentRunner(
     web?: boolean,
     knowledgeOnly = false,
     knowledgeFiles?: KnowledgeFileScope,
+    handedOver?: string,
   ): Promise<void> => {
     const open = useAppStore.getState().selectedFile?.path ?? '';
-    const answering = answeringRun(
-      useAgentRunStore.getState().pendingQuestion,
-      open,
-      mcpServerIds,
-    );
-    const conversationPath = answering ? open : await conversationForSend(goal);
+    const answering = handedOver === undefined
+      ? answeringRun(useAgentRunStore.getState().pendingQuestion, open, mcpServerIds)
+      : null;
+    const conversationPath = answering ? open : handedOver ?? await conversationForSend(goal);
     const runId = answering?.runId ?? crypto.randomUUID();
     const sending = answering ? [] : attachments;
     const scope = mcpServerIds.length > 0 ? [...mcpServerIds] : undefined;

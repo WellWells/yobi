@@ -131,10 +131,10 @@ export const TitleBar: React.FC = () => {
     }
   }, []);
 
-  const handleForceSkipActiveTask = useCallback(async (): Promise<void> => {
+  const handleForceSkipActiveTask = useCallback(async (taskId: string): Promise<void> => {
     setIsForceSkipping(true);
     try {
-      await window.electronAPI.forceSkipActiveTask();
+      await window.electronAPI.forceSkipActiveTask(taskId);
     } finally {
       setIsForceSkipping(false);
     }

@@ -9,6 +9,7 @@ import { buildTaskInstruction } from '../i18n';
 import { isSingleUrl, resolveUrlPrompt } from '../urlParser';
 import { splitMapsQuestion } from '../mapQuestion';
 import { startPlacePhotos } from '../mapPhotoDownload';
+import { placeLineOf } from '../../shared/placeLine';
 
 const URL_SHORTCUT_STEP_ID = 'url-shortcut';
 
@@ -41,7 +42,8 @@ export async function runUrlShortcut(
 ): Promise<UrlShortcutOutcome | null> {
   const text = input.trim();
   const mapQuestion = options.mapQuestions === true && splitMapsQuestion(text) !== null;
-  if (!isSingleUrl(text) && !mapQuestion) return null;
+  const place = placeLineOf(text);
+  if (!isSingleUrl(text) && !mapQuestion && !place) return null;
 
   const resolved = await resolveUrlPrompt(text, {
     langData: strings,
@@ -54,7 +56,7 @@ export async function runUrlShortcut(
     ...(providerAttachmentCapacity(targetUrl) > 0 ? { pictures: true } : {}),
   });
 
-  if (resolved.prompt.trim() === text) return null;
+  if ([text, place?.link].includes(resolved.prompt.trim())) return null;
 
   const providerUrl = resolved.forceProviderUrl ?? targetUrl;
   const timeoutMs = resolveStepTimeoutMs('llm', deps);

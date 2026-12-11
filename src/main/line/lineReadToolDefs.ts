@@ -112,8 +112,8 @@ export const LINE_READ_TOOL_DEFS: Tool[] = [
   {
     name: 'line_search_messages',
     description:
-      "Search every LINE chat's stored messages by words, sender, type or time; each hit has chat_id, chat_name and id. "
-      + 'Matches what messages show: text (call rows included), file names, link preview titles and descriptions, post titles, contact card names, bot alt text, location addresses and a renamed chat\'s new name. Events and unsent messages never match text. Several words must all appear, in any order; words in "double quotes" must appear together as written. Case and full-/half-width are ignored. '
+      'Search or list messages across LINE chats: since without text = all said lately; text = only those exact words, no synonyms. '
+      + 'Also by sender or type. Output: one entry per chat with hits (account when several are read, chat_id, chat_name, chat_type) and its hits in messages[], each with its id; the chat of the first hit comes first, so compare sent_at across chats. With fields, or in a flow step: one flat row per hit. text matches what messages show: text (call rows included), file names, link preview titles and descriptions, post titles, contact card names, bot alt text, location addresses and a renamed chat\'s new name. Events and unsent messages never match text. Several words must all appear, in any order; words in "double quotes" must appear together as written. Case and full-/half-width are ignored. '
       + 'Needs text or at least one filter; since alone lists every chat\'s messages from then on. type: text excludes events and unsent; url = messages with a URL or link preview; post = album and note posts (link is its older name); notice = group notices; type_N = a raw content code. '
       + `Next steps: line_read_around with a hit's id for its context, line_get_history for the chat. A note says how to page. ${MESSAGE_FIELDS} ${LOCAL}`,
     inputSchema: {

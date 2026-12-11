@@ -42,10 +42,14 @@ export function prefsReshapeAnswers(prefs: PromptPreferences | null): boolean {
   return prefs.tone !== 'default' || prefs.length !== 'auto' || cappedInstructions(prefs.customInstructions) !== '';
 }
 
+function nicknameLine(nickname: string): string {
+  return `- The user's name is "${nickname}" (never translated). Use it only where naming someone is natural, not to open answers; memory lines say "the user".`;
+}
+
 export function renderAgentPrefsBlock(prefs: PromptPreferences): string {
   const lines: string[] = [];
   const nickname = (prefs.nickname ?? '').trim();
-  if (nickname) lines.push(`- Address the user as "${nickname}".`);
+  if (nickname) lines.push(nicknameLine(nickname));
   if (prefs.tone !== 'default') lines.push(`- Tone: ${TONE_RULES[prefs.tone]}.`);
   if (prefs.length !== 'auto') {
     lines.push(`- Length: ${LENGTH_RULES[prefs.length]}. This replaces matching the length to the question.`);

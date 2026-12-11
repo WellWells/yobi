@@ -51,7 +51,7 @@ export function videoMenuFlow(ids: VideoIds, name: string, summaryPrompt: string
     ['if', { left: '{{info.pick}}', operator: 'is_empty', right: '' }],
     ['bot', {
       ...REPLY, message: '{{info.botText}}', attachment: '{{info.menuImage}}', attachmentType: 'photo', buttons: '{{info.buttons}}', buttonLinks: '{{info.buttonLinks}}',
-      replaceTrigger: '{{info.replaceLink}}',
+      replaceTrigger: '{{info.replaceLink}}', replaceText: '{{info.replaceList}}',
     }, 'bot_menu'],
     ['stop', { value: '{{info.pick}}' }],
     END_IF,

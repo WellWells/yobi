@@ -187,7 +187,7 @@ const VISITOR_DATA = /^[\w%-]{16,1024}$/;
 
 export function pageSessionOf(html: string): Pick<YoutubeVideoInfo, 'visitorData' | 'playerJsVersion'> {
   const visitorData = /"VISITOR_DATA":"([^"]+)"/.exec(html)?.[1] ?? '';
-  const sts = /"STS":(\d{4,7})[,}]/.exec(html)?.[1];
+  const sts = /"STS":(\d{4,16})[,}]/.exec(html)?.[1];
   const hash = /"jsUrl":"\/s\/player\/([0-9a-f]{8})\//.exec(html)?.[1];
   return {
     ...(VISITOR_DATA.test(visitorData) ? { visitorData } : {}),

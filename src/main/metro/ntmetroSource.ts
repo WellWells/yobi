@@ -2,6 +2,7 @@ import type { LegQuote, MetroDeparture, MetroDeps, MetroStation, NetworkSource, 
 import { stationNode } from './metroTypes';
 import { NTMETRO_FARE_PAGES, NTMETRO_TICKETS_PAGE, fareBetween, ntmetroTickets } from './ntmetroFares';
 import { ANKENG_LINE, DANHAI_BLUE, DANHAI_GREEN, DANHAI_JUNCTION } from './ntmetroStations';
+import { danhaiNext, fetchDanhaiBoard } from './danhaiLive';
 import { LRT_BOARD_PAGES, boardEntry, fetchLrtBoard, hhmm } from './ntmetroLive';
 import type { LrtBoardEntry } from './ntmetroLive';
 import type { LrtSchedule } from './ntmetroTimetable';
@@ -28,8 +29,6 @@ const DANHAI_ROUTES = [
   { codes: DANHAI_BLUE, id: 4, name: '藍海線', end: '淡水漁人碼頭' },
 ] as const;
 
-const ROUTE_END: Record<number, string> = { 3: '崁頂', 4: '淡水漁人碼頭' };
-
 export function danhaiPlan(from: string, to: string): LrtPlan {
   const junction = DANHAI_GREEN.indexOf(DANHAI_JUNCTION);
   const has = (codes: readonly string[], code: string) => codes.includes(code);
@@ -53,14 +52,10 @@ export function ankengPlan(from: string, to: string): LrtPlan {
     : { order: [...ANKENG_LINE].reverse(), inbound: true, ride: '往雙城' };
 }
 
-export function lrtDeparture(entry: LrtBoardEntry | undefined, plan: LrtPlan, when: QuoteWhen, network: 'danhai' | 'ankeng'): MetroDeparture | null {
+export function lrtDeparture(entry: LrtBoardEntry | undefined, plan: LrtPlan, when: QuoteWhen): MetroDeparture | null {
   if (!entry || entry.terminus || entry.seconds < 0) return null;
-  if (plan.route !== undefined && entry.routeId !== plan.route) return null;
   const inMinutes = Math.round(entry.seconds / 60);
-  const toward = network === 'ankeng'
-    ? plan.order[plan.order.length - 1] === 'K09' ? '十四張' : '雙城'
-    : plan.inbound ? '紅樹林' : ROUTE_END[entry.routeId ?? 0];
-  return { time: hhmm(when.minutes + inMinutes), inMinutes, ...(toward ? { toward } : {}) };
+  return { time: hhmm(when.minutes + inMinutes), inMinutes, toward: plan.inbound ? '雙城' : '十四張' };
 }
 
 function codeOf(station: MetroStation, network: string): string {
@@ -90,14 +85,10 @@ function message(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-async function liveNext(network: 'danhai' | 'ankeng', plan: LrtPlan, from: string, fromZh: string, toZh: string, when: QuoteWhen, deps: MetroDeps, notes: string[]): Promise<MetroDeparture | null> {
+async function liveNext(network: 'danhai' | 'ankeng', plan: LrtPlan, from: string, when: QuoteWhen, deps: MetroDeps, notes: string[]): Promise<MetroDeparture | null> {
   try {
-    const entry = boardEntry(await fetchLrtBoard(network, deps), plan.order, from);
-    const next = lrtDeparture(entry, plan, when, network);
-    if (!next && entry && plan.route !== undefined && entry.routeId !== null && entry.routeId !== plan.route && !entry.terminus && entry.seconds >= 0) {
-      notes.push(`The live board's next train at ${fromZh} (in ${Math.round(entry.seconds / 60)} min) runs toward ${ROUTE_END[entry.routeId] ?? 'the other branch'}, not toward ${toZh}.`);
-    }
-    return next;
+    if (network === 'danhai') return danhaiNext(await fetchDanhaiBoard(deps), from, plan, when);
+    return lrtDeparture(boardEntry(await fetchLrtBoard(deps), plan.order, from), plan, when);
   } catch (err) {
     notes.push(`The live board did not answer (${message(err)}).`);
     return null;
@@ -138,7 +129,7 @@ async function lrtQuote(network: 'danhai' | 'ankeng', fromStation: MetroStation,
   let departures = schedule?.departures;
   if (when.isNow) {
     sources.push(LRT_BOARD_PAGES[network]);
-    const live = await liveNext(network, plan, from, fromStation.zh, toStation.zh, when, deps, notes);
+    const live = await liveNext(network, plan, from, when, deps, notes);
     if (live) {
       departures = [live, ...(departures ?? []).filter((d) => d.time > live.time)].slice(0, 5);
       notes.push(schedule

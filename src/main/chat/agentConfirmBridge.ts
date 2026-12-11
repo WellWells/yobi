@@ -4,14 +4,23 @@ import type { AgentConfirmChoice, AgentConfirmPayload, AgentConfirmRequestData }
 import { createEntityId } from '../flow/flowPersistence';
 import { sendLog } from '../helpers';
 
-type Pending = (choice: AgentConfirmChoice, fromRenderer?: boolean) => void;
+export type AgentConfirmAnswer = AgentConfirmChoice | 'unanswered' | 'redirected';
+
+type Pending = (choice: AgentConfirmAnswer, fromRenderer?: boolean) => void;
 
 const pending = new Map<string, Pending>();
+const pendingRuns = new Map<string, string>();
 
 const CONFIRM_TIMEOUT_MS = 10 * 60_000;
 
 export function resolveAgentConfirm(id: string, choice: AgentConfirmChoice): void {
   pending.get(id)?.(choice, true);
+}
+
+export function redirectAgentConfirms(runId: string): number {
+  const ids = [...pendingRuns].filter(([, run]) => run === runId).map(([id]) => id);
+  for (const id of ids) pending.get(id)?.('redirected');
+  return ids.length;
 }
 
 export function cancelAllAgentConfirms(reason: string): void {
@@ -24,18 +33,19 @@ export function askRenderer(
   win: BrowserWindow | null,
   request: AgentConfirmRequestData,
   runId?: string,
-): Promise<AgentConfirmChoice> {
-  if (!win || win.isDestroyed()) return Promise.resolve('deny');
+): Promise<AgentConfirmAnswer> {
+  if (!win || win.isDestroyed()) return Promise.resolve('unanswered');
 
   const id = createEntityId();
   const payload = { ...request, id, ...(runId ? { runId } : {}) } as AgentConfirmPayload;
 
-  return new Promise<AgentConfirmChoice>((resolve) => {
-    const onClosed = (): void => settle('deny');
+  return new Promise<AgentConfirmAnswer>((resolve) => {
+    const onClosed = (): void => settle('unanswered');
 
     let timer: NodeJS.Timeout | undefined;
-    function settle(choice: AgentConfirmChoice, fromRenderer = false): void {
+    function settle(choice: AgentConfirmAnswer, fromRenderer = false): void {
       if (!pending.delete(id)) return;
+      pendingRuns.delete(id);
       if (timer) clearTimeout(timer);
       win!.removeListener('closed', onClosed);
       if (!fromRenderer && !win!.isDestroyed()) {
@@ -45,10 +55,11 @@ export function askRenderer(
     }
 
     pending.set(id, settle);
+    if (runId) pendingRuns.set(id, runId);
     win.once('closed', onClosed);
     timer = setTimeout(() => {
-      sendLog('🔒 [Agent] a confirmation went unanswered — denied');
-      settle('deny');
+      sendLog('🔒 [Agent] a confirmation went unanswered — not run');
+      settle('unanswered');
     }, CONFIRM_TIMEOUT_MS);
 
     if (win.isMinimized()) win.restore();

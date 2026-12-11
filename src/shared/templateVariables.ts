@@ -7,3 +7,9 @@ export function extractTemplateVariables(template: string): string[] {
   }
   return [...vars];
 }
+
+const OWN_VARIABLE_ROOTS = new Set(['timestamp', 'flow', 'var']);
+
+export function outsideShellVariables(command: string | undefined): string[] {
+  return extractTemplateVariables(command ?? '').filter((name) => !OWN_VARIABLE_ROOTS.has(name.split('.')[0]!.trim()));
+}

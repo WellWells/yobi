@@ -4,6 +4,7 @@ import { MessagesSquare } from 'lucide-react';
 import { SectionCard, SectionTitle } from '../../components';
 import { formatTokenCount, meanTokens } from '../../../../../../shared/tokenEstimate';
 import type { ConversationTokenStats } from '../../../../../../shared/tokenEstimate';
+import { fillTemplate } from '../../../../../../shared/fillTemplate';
 import { HelpDot, InlineStat } from './parts';
 
 interface Props {
@@ -14,8 +15,11 @@ interface Props {
 export const ConversationCard: React.FC<Props> = ({ stats, t }) => {
   if (!stats || stats.conversations === 0) return null;
   const total = stats.input + stats.output;
-  const mark = (value: number | null): string =>
-    value === null ? '—' : `${stats.exact ? '' : '~'}${formatTokenCount(value)}`;
+  const mark = (value: number | null): string => (value === null
+    ? '—'
+    : fillTemplate(t('settings.stats.tokens.average.value'), {
+      count: `${stats.exact ? '' : '~'}${formatTokenCount(value)}`,
+    }));
 
   return (
     <SectionCard>

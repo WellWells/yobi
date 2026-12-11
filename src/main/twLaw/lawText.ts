@@ -114,7 +114,8 @@ export type ArticleSpecItem = { from: ArticleRef; to: ArticleRef };
 export function parseArticleSpec(spec: string): { items: ArticleSpecItem[]; unreadable: string[] } {
   const items: ArticleSpecItem[] = [];
   const unreadable: string[] = [];
-  const text = spec.normalize('NFKC').replace(/\s*([~至到])\s*/g, '$1');
+  const text = spec.normalize('NFKC').replace(/第\s+/g, '第').replace(/\s+條/g, '條')
+    .replace(/條\s*之\s*/g, '條之').replace(/\s*([~至到])\s*/g, '$1');
   for (const piece of text.split(/[,、;\s]+/).filter(Boolean)) {
     const ends = piece.split(/[~至到]/);
     if (ends.length > 2) {

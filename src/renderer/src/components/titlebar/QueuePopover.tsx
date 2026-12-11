@@ -12,7 +12,7 @@ export interface QueuePopoverProps {
   cancelingTaskIds: Record<string, boolean>;
   isForceSkipping: boolean;
   onCancelTask: (taskId: string) => Promise<void>;
-  onForceSkip: () => Promise<void>;
+  onForceSkip: (taskId: string) => Promise<void>;
   agentTraces: Record<string, AgentTraceTurn[]>;
   onCancelAgent: (runId: string) => void;
   onMouseEnter: () => void;
@@ -65,9 +65,9 @@ export const QueuePopover: React.FC<QueuePopoverProps> = ({
                   >
                     {t('queue.cancel')}
                   </MButton>
-                ) : isRunningItem ? (
+                ) : isRunningItem && item.stopBy === 'skip' ? (
                   <MButton
-                    onClick={() => { void onForceSkip(); }}
+                    onClick={() => { void onForceSkip(item.id); }}
                     disabled={isForceSkipping}
                     variant="light"
                     size="xs"
@@ -77,7 +77,7 @@ export const QueuePopover: React.FC<QueuePopoverProps> = ({
                   >
                     {isForceSkipping ? t('queue.forceSkipping') : t('queue.forceSkip')}
                   </MButton>
-                ) : (
+                ) : (!isRunningItem || item.stopBy === 'cancel') && (
                   <MButton
                     onClick={() => { void onCancelTask(item.id); }}
                     disabled={isCanceling}

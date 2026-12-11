@@ -129,6 +129,11 @@ function windowsPowerShellPath(env: NodeJS.ProcessEnv): string {
   return path.win32.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 }
 
+export function systemShellPath(kind: 'cmd' | 'powershell', env: NodeJS.ProcessEnv = process.env): string {
+  if (kind === 'powershell') return windowsPowerShellPath(env);
+  return path.win32.join(envValue(env, 'SystemRoot') || 'C:\\Windows', 'System32', 'cmd.exe');
+}
+
 function commandPromptPath(env: NodeJS.ProcessEnv): string {
   return envValue(env, 'ComSpec') || path.win32.join(envValue(env, 'SystemRoot') || 'C:\\Windows', 'System32', 'cmd.exe');
 }

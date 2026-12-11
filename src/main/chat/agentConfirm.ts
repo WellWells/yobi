@@ -11,16 +11,23 @@ import { expandableQuote } from '../../shared/expandableQuote';
 import type { ShellApprovalText } from '../flow/agent/shellApproval';
 import type { FlowWriteConfirmRequest } from '../flow/agent/agentBuiltins';
 import { toolDisplayName } from '../flow/agent/actionOutcome';
-import { askRenderer } from './agentConfirmBridge';
+import { askRenderer, type AgentConfirmAnswer } from './agentConfirmBridge';
+import { markRedirected, markUnanswered } from '../flow/agent/confirmUnanswered';
 import type { CommandOrigin } from './commandOrigin';
 import { addTrustedShellCommands } from './trustedCommands';
 import { trustedCommandLabel } from '../../shared/trustedCommands';
 import type { PlainCommandFacts } from '../flow/agent/shellTrust';
-import type { AgentConfirmChoice, AgentConfirmRequestData, AgentConfirmRow } from '../../shared/types';
+import type { AgentConfirmRequestData, AgentConfirmRow } from '../../shared/types';
 
 type Strings = Record<string, string>;
 type GetWin = () => BrowserWindow | null;
-type Ask = (request: AgentConfirmRequestData) => Promise<AgentConfirmChoice>;
+type Ask = (request: AgentConfirmRequestData) => Promise<AgentConfirmAnswer>;
+
+function approved(req: object, choice: AgentConfirmAnswer): boolean {
+  if (choice === 'unanswered') markUnanswered(req);
+  if (choice === 'redirected') markRedirected(req);
+  return choice === 'approve' || choice === 'approveAlways';
+}
 
 const ARGS_PREVIEW_LIMIT = 800;
 
@@ -54,7 +61,7 @@ async function confirmMcpWrite(
   if (choice === 'approveAlways' && allowAlways) {
     getMcpRegistry()?.setAutoApproveWrites(req.serverId, true);
   }
-  return choice !== 'deny';
+  return approved(req, choice);
 }
 
 async function confirmFlowWrite(
@@ -77,7 +84,7 @@ async function confirmFlowWrite(
     ...(req.recipients?.length ? { recipients: req.recipients } : {}),
     ...(req.runAt ? { runAt: req.runAt } : {}),
   });
-  return choice !== 'deny';
+  return approved(req, choice);
 }
 
 async function confirmShell(
@@ -107,7 +114,7 @@ async function confirmShell(
   });
 
   if (choice === 'approveAlways' && req.trust?.length) addTrustedShellCommands(req.trust);
-  return choice !== 'deny';
+  return approved(req, choice);
 }
 
 export function shellRows(facts: PlainCommandFacts | undefined, skill: string | undefined): AgentConfirmRow[] {

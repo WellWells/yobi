@@ -32,6 +32,7 @@ export const BOT_MODEL_VARIABLE = 'bot.modelUrl';
 
 export const TRIGGER_IS_INPUT_VARIABLE = 'bot.triggerIsInput';
 export const TRIGGER_IS_VIDEO_VARIABLE = 'bot.triggerIsVideo';
+export const TRIGGER_IS_TEXT_VARIABLE = 'bot.triggerIsText';
 export const BOT_MODEL = `{{${BOT_MODEL_VARIABLE}}}`;
 
 export const CHAT_MODEL_VARIABLE = 'chat.modelUrl';

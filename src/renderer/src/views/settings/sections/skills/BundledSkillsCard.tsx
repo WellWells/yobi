@@ -9,6 +9,7 @@ import { TooltipTarget } from '../../../../components/TooltipTarget';
 import { WebDialog } from '../../../../components/WebDialog';
 import { Z_POPOVER } from '../../../../config/zLayers';
 import { SectionCard, SectionTitle, SettingRow, StatusLine, ToggleSwitch } from '../../components';
+import { bundledSkillName } from './skillText';
 
 interface Props {
   skills: AgentSkillView[];
@@ -16,10 +17,6 @@ interface Props {
   sectionGap: number;
   onToggle: (skill: AgentSkillView) => void;
   onEdit: (skill: AgentSkillView, test?: boolean) => void;
-}
-
-export function bundledSkillName(skill: AgentSkillView, t: Props['t']): string {
-  return skill.bundled ? t(`settings.skills.bundled.${skill.bundled.interfaceId}.name`) : skill.name;
 }
 
 export const BundledSkillsCard: React.FC<Props> = ({ skills, t, sectionGap, onToggle, onEdit }) => {

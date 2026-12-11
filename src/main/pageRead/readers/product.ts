@@ -1,5 +1,6 @@
 import { load, type CheerioAPI } from 'cheerio';
 import { escapeRegExp } from '../../../shared/regex';
+import { optionLines, productLabels, shownMoney, stockLines, type ProductLabels, type ProductOption, type StockItem } from '../../products/productCard';
 import type { PageRead } from '../pageReader';
 import type { PageSiteReader } from './index';
 import { htmlText, jsonLdNodes, readerPage } from './readerPage';
@@ -11,6 +12,25 @@ const ARTICLE_TYPE = /Article|BlogPosting|Report|Review/i;
 const OG_PRODUCT_TYPE = /^(?:og:)?product(?:\.item)?$/i;
 const SEPARATORS = /^[\s,，、;；|｜-]+/;
 
+const AVAILABILITY: Readonly<Record<string, StockItem['state']>> = {
+  instock: 'in',
+  onlineonly: 'in',
+  limitedavailability: 'low',
+  outofstock: 'out',
+  soldout: 'out',
+  discontinued: 'out',
+  instoreonly: 'out',
+};
+const PICTURE = /^https:\/\/[^\s"'<>]+$/i;
+const NOT_A_PHOTO = /\.(?:svg|gif)(?:[?#]|$)/i;
+const MAX_PICTURES = 20;
+
+interface Variants {
+  colors: ProductOption[];
+  sizes: ProductOption[];
+  items: StockItem[];
+}
+
 interface Product {
   name: string;
   price: string;
@@ -18,7 +38,11 @@ interface Product {
   brand: string;
   description: string;
   siteName: string;
+  images: string[];
+  variants: Variants;
 }
+
+const NO_VARIANTS: Variants = { colors: [], sizes: [], items: [] };
 
 function stringOf(value: unknown): string {
   return typeof value === 'string' ? value.trim() : typeof value === 'number' ? String(value) : '';
@@ -58,10 +82,48 @@ function priceLine(offers: readonly JsonNode[]): string {
   const amounts = offers.flatMap((offer) => [offer.price, offer.lowPrice, offer.highPrice].map(amountOf))
     .filter((amount) => Number.isFinite(amount) && amount > 0);
   if (!amounts.length) return '';
-  const low = Math.min(...amounts);
-  const high = Math.max(...amounts);
-  const price = low === high ? shown(low) : `${shown(low)}–${shown(high)}`;
-  return [stringOf(offers[0].priceCurrency), price].filter(Boolean).join(' ');
+  const currency = stringOf(offers.find((offer) => stringOf(offer.priceCurrency))?.priceCurrency).toUpperCase();
+  const low = shownMoney({ value: Math.min(...amounts), currency });
+  const high = shownMoney({ value: Math.max(...amounts), currency });
+  return low === high ? low : `${low} – ${high}`;
+}
+
+function imagesOf(value: unknown): string[] {
+  if (Array.isArray(value)) return value.flatMap(imagesOf);
+  if (typeof value === 'string') return [value.trim()];
+  return isNode(value) ? [stringOf(value.contentUrl) || stringOf(value.url)] : [];
+}
+
+function picturesOf(product: JsonNode, extra: readonly string[] = []): string[] {
+  const variants = Array.isArray(product.hasVariant) ? product.hasVariant.filter(isNode) : [];
+  const all = [...imagesOf(product.image), ...variants.flatMap((variant) => imagesOf(variant.image)), ...extra]
+    .map((url) => (url.startsWith('//') ? `https:${url}` : url))
+    .filter((url) => PICTURE.test(url) && !NOT_A_PHOTO.test(url));
+  return [...new Set(all)].slice(0, MAX_PICTURES);
+}
+
+function schemaWord(value: unknown): string {
+  return stringOf(value).split('/').pop()?.toLowerCase() ?? '';
+}
+
+function variantsOf(product: JsonNode): Variants {
+  const variants = Array.isArray(product.hasVariant) ? product.hasVariant.filter(isNode) : [];
+  const colors = new Map<string, ProductOption>();
+  const sizes = new Map<string, ProductOption>();
+  const items = variants.flatMap((variant): StockItem[] => {
+    const color = nameOf(variant.color);
+    const size = nameOf(variant.size);
+    if (color && !colors.has(color)) colors.set(color, { key: color, name: color });
+    if (size && !sizes.has(size)) sizes.set(size, { key: size, name: size });
+    const state = AVAILABILITY[schemaWord(offersOf(variant)[0]?.availability)] ?? '';
+    return size && state ? [{ color, size, state }] : [];
+  });
+  const colored = items.every((item) => item.color);
+  return {
+    colors: [...colors.values()],
+    sizes: [...sizes.values()],
+    items: colored ? items : items.map((item) => ({ ...item, color: '' })),
+  };
 }
 
 function ratingLine(rating: unknown): string {
@@ -118,6 +180,8 @@ function fromJsonLd(nodes: readonly JsonNode[], ownName: string): Product | null
     brand: nameOf(product.brand),
     description: descriptionOf(product.description, name, siteName),
     siteName,
+    images: picturesOf(product),
+    variants: variantsOf(product),
   };
 }
 
@@ -132,10 +196,19 @@ function fromOpenGraph($: CheerioAPI, ownName: string): Product | null {
     brand: metaOf($, 'product:brand'),
     description: descriptionOf(metaOf($, 'og:description'), name, ownName),
     siteName: ownName,
+    images: picturesOf({}, metaValues($, 'og:image')),
+    variants: NO_VARIANTS,
   };
 }
 
-export function readProduct(html: string, url: string): PageRead | null {
+function cardText(product: Product, labels: ProductLabels): string {
+  const { colors, sizes, items } = product.variants;
+  const byColor = items.length > 0 && items.every((item) => item.color);
+  const facts = [...optionLines(labels, { colors, sizes }), ...stockLines(byColor ? colors : [], sizes, items, labels)];
+  return [product.name, product.price, product.rating, facts.join('\n'), product.description].filter(Boolean).join('\n\n');
+}
+
+export function readProduct(html: string, url: string, labels: ProductLabels = productLabels()): PageRead | null {
   if (!MAYBE_PRODUCT.test(html)) return null;
   const nodes = jsonLdNodes(html);
   if (nodes.some((node) => [node['@type']].flat().some((type) => typeof type === 'string' && ARTICLE_TYPE.test(type)))) return null;
@@ -143,9 +216,9 @@ export function readProduct(html: string, url: string): PageRead | null {
   const ownName = metaOf($, 'og:site_name');
   const product = fromJsonLd(nodes, ownName) ?? fromOpenGraph($, ownName);
   if (!product?.name || !product.price) return null;
-  const text = [product.name, product.price, product.rating, product.description].filter(Boolean).join('\n\n');
   const siteName = product.siteName || new URL(url).hostname;
-  return readerPage({ title: product.name, author: product.brand, publishedAt: '', siteName, url, text });
+  const page = readerPage({ title: product.name, author: product.brand, publishedAt: '', siteName, url, text: cardText(product, labels), images: product.images });
+  return { ...page, product: true };
 }
 
 export const productReader: PageSiteReader = {

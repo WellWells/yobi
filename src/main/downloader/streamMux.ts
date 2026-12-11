@@ -3,6 +3,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { spawnTool, toolEnv } from '../youtubeDownload/processTree';
 import { resolveYtdlTools } from '../youtubeDownload/toolState';
+import { ffmpegInput } from './ffmpegInput';
 
 export interface StreamMuxDeps {
   spawn: typeof spawnTool;
@@ -23,11 +24,11 @@ export function muxArgs(target: MuxTarget, inputs: { video?: string; audio?: str
   const tail = ['-c', 'copy', '-movflags', '+faststart', '-f', 'mp4', output];
   if (target === 'm4a') {
     if (!inputs.audio) throw new Error('an M4A needs an audio stream');
-    return [...head, '-i', inputs.audio, '-map', '0:a:0', ...tail];
+    return [...head, ...ffmpegInput(inputs.audio), '-map', '0:a:0', ...tail];
   }
   if (!inputs.video) throw new Error('an MP4 needs a video stream');
-  if (inputs.audio) return [...head, '-i', inputs.video, '-i', inputs.audio, '-map', '0:v:0', '-map', '1:a:0', ...tail];
-  return [...head, '-i', inputs.video, '-map', '0:v:0', '-map', '0:a:0?', ...tail];
+  if (inputs.audio) return [...head, ...ffmpegInput(inputs.video), ...ffmpegInput(inputs.audio), '-map', '0:v:0', '-map', '1:a:0', ...tail];
+  return [...head, ...ffmpegInput(inputs.video), '-map', '0:v:0', '-map', '0:a:0?', ...tail];
 }
 
 export class MuxError extends Error {

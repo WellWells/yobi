@@ -1,6 +1,6 @@
 import { IPC, parseBotPlatform } from '../../shared/types';
 import type { FlowExecutionResult } from '../../shared/types';
-import { BOT_MODEL_VARIABLE, TRIGGER_IS_INPUT_VARIABLE, TRIGGER_IS_VIDEO_VARIABLE } from '../../shared/builtinFlows';
+import { BOT_MODEL_VARIABLE, TRIGGER_IS_INPUT_VARIABLE, TRIGGER_IS_TEXT_VARIABLE, TRIGGER_IS_VIDEO_VARIABLE } from '../../shared/builtinFlows';
 import {
   botAnalyzeAllowed,
   botBuiltinAllowed,
@@ -259,7 +259,7 @@ export function createTelegramRuntime(deps: {
       botChatKey('telegram', String(chatId), String(userId)),
     ),
     getFlowCommands: () => getFlowManager()?.getBotCommands() ?? [],
-    onFlowCommand: async (flowId, inputVariable, input, userId, chatId, onProgress, messageId, messageIsInput, premium, pressedVideo) => {
+    onFlowCommand: async (flowId, inputVariable, input, userId, chatId, onProgress, messageId, messageIsInput, premium, pressed) => {
       const extraContext: Record<string, string> = {
         [inputVariable]: input,
         'bot.triggerChatId': String(chatId),
@@ -268,7 +268,8 @@ export function createTelegramRuntime(deps: {
         'bot.triggerUserId': String(userId),
         'bot.triggerPlatform': 'telegram',
         ...(premium ? { 'bot.triggerPremium': '1' } : {}),
-        ...(messageId && pressedVideo ? { [TRIGGER_IS_VIDEO_VARIABLE]: '1' } : {}),
+        ...(messageId && pressed === 'video' ? { [TRIGGER_IS_VIDEO_VARIABLE]: '1' } : {}),
+        ...(messageId && pressed === 'text' ? { [TRIGGER_IS_TEXT_VARIABLE]: '1' } : {}),
         [BOT_MODEL_VARIABLE]: resolveLlmDirectTarget(config.telegram.llmDirect, getHiddenSources()).targetUrl,
       };
       const flowManager = getFlowManager();

@@ -9,6 +9,13 @@ export class SerpChallengeError extends Error {
   }
 }
 
+export class SerpUnusableError extends SerpChallengeError {
+  constructor(engine: string, why: string) {
+    super(engine, why);
+    this.message = `${engine}'s answer is unusable (${why})`;
+  }
+}
+
 export class EngineBusyError extends Error {
   constructor(engine: string) {
     super(`${engine} is pacing earlier queries — skipped`);

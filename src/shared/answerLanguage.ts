@@ -36,6 +36,8 @@ export function answerScript(words: string, locale: string, uiLanguage: boolean)
 
 export const UNLESS_ASKED_OTHERWISE = ', unless the question itself asks for another language';
 
+export const ASKED_LANGUAGE_FIRST = 'If the question names a language for the answer, write in that one.';
+
 export function answerLanguageFor(words: string, locale: string, uiLanguage = false): string {
   if (uiLanguage) return languageForLocale(locale);
   const script = askedScript(words, locale);

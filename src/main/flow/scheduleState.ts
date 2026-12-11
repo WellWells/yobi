@@ -8,6 +8,7 @@ export interface TriggerRunState {
   nextRunAt?: string;
   lastRunAt?: string;
   onceFiredAt?: string;
+  onceUnfinished?: boolean;
 }
 
 type ScheduleState = Record<string, TriggerRunState>;

@@ -19,7 +19,7 @@ const COMPOSE_PROPERTIES = {
   subject: { type: 'string', description: 'For a reply, leave out for "Re: <original subject>"' },
   body: { type: 'string', description: 'The message in Markdown, in the language the user writes to this person in' },
   reply_to: { type: 'string', description: 'Id of the message this answers; threads it under that conversation' },
-  attachments: { type: 'array', items: { type: 'string' }, description: 'Paths of local files to attach (in the workspace folder (Downloads/Yobi), Documents, Downloads, Desktop or chat-media)' },
+  attachments: { type: 'array', items: { type: 'string' }, description: 'Paths of local files to attach (any file file_read may read, chat-media included)' },
   from: { type: 'string', description: "Which of the user's mail accounts sends it, by address; leave out for the account that received the mail it answers, else the default" },
 } as const;
 

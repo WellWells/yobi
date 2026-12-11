@@ -1,3 +1,4 @@
+import { sentToSignIn } from '../net/signInPage';
 import { matchLink, postReadsAsPage, siteLabel } from '../../shared/linkSites/rows';
 import { findPageSite, googleNewsArticleId, isWebLink, type PageSite } from '../../shared/pageSites';
 import { PrivateAddressRefusedError } from '../net/publicWebScope';
@@ -30,6 +31,7 @@ export interface PageRead extends PageText {
   mainText?: string;
   replyCount?: number;
   archived?: { day: string; url: string };
+  product?: boolean;
 }
 
 interface RawAnswer {
@@ -49,7 +51,6 @@ export interface PageReaderDeps {
   log: (line: string) => void;
 }
 
-const SIGN_IN_SEGMENT = /\/(?:sign[-_]?in|(?:qr)?log[-_]?in|authwall)(?:\.[a-z]{2,5})?(?=[/;]|$)/i;
 const NAME_NOT_FOUND = /\bENOTFOUND\b|ERR_NAME_NOT_RESOLVED|could not resolve host/i;
 const HTML_TYPE = /^(?:text\/html|application\/xhtml\+xml)\b/i;
 const TEXT_TYPE = /^text\/(?:plain|markdown)\b/i;
@@ -70,17 +71,6 @@ function rethrowFinal(err: unknown, signal?: AbortSignal): void {
 
 function signInFailure(url: string): PageReadError {
   return new PageReadError('sign-in', `${nameOf(url)} shows this page to signed-in people only, and this tool reads signed out. Use another source.`);
-}
-
-function isSignInAddress(address: string): boolean {
-  if (!URL.canParse(address)) return false;
-  const { pathname, hash } = new URL(address);
-  const route = /^#!?(\/[^?]*)/.exec(hash)?.[1] ?? '';
-  return SIGN_IN_SEGMENT.test(pathname) || SIGN_IN_SEGMENT.test(route);
-}
-
-function sentToSignIn(asked: string, landed: string): boolean {
-  return isSignInAddress(landed) && !isSignInAddress(asked);
 }
 
 function addressIn(reason: string): string {

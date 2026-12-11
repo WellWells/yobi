@@ -4,10 +4,11 @@ import { accountNotes, ACROSS_ACCOUNTS, mergeAcross } from './lineAccountMerge';
 import { resolveLineAccount, type LineAccountInfo } from './lineAccountResolve';
 import { argOf, invalid, stringArg } from './lineArgs';
 import { lineUnavailableHere } from './linePlatform';
+import { currentOfUser, sameUserAs } from './lineSameUser';
 import type { LineServiceLike } from './lineService';
 
 export interface LineAccountsLike {
-  inScope(arg?: string): Promise<{ accounts: LineAccountInfo[]; notes: string[]; total?: number }>;
+  inScope(arg?: string): Promise<{ accounts: LineAccountInfo[]; notes: string[]; total?: number; standIns?: ReadonlyMap<string, LineAccountInfo> }>;
   service(id: string): LineServiceLike;
   ensureFresh?(id: string): Promise<string[]>;
 }
@@ -84,6 +85,11 @@ class Call {
     return done;
   }
 
+  async stopped(info: LineAccountInfo): Promise<boolean> {
+    if (info.signedOut || (info.ended === true && this.args.offline === true)) return true;
+    return this.catchUp(info).then(() => false, () => true);
+  }
+
   async catchUpAll(): Promise<void> {
     await Promise.all(this.accounts.map((info) => this.catchUp(info).catch(() => [])));
   }
@@ -100,16 +106,26 @@ class Call {
 
 export async function routeTool(registry: LineAccountsLike, name: string, raw: Record<string, unknown>, signal: AbortSignal | undefined, run: RunTool): Promise<unknown> {
   const { account, ...args } = raw;
-  const scope = await registry.inScope(stringArg(account).trim() || undefined);
-  const call = new Call(registry, scope.accounts, args, signal, run);
+  const named = stringArg(account).trim();
+  const scope = await registry.inScope(named || undefined);
+  const standIn = scope.accounts.length === 1 && !(named && args.offline === true) ? scope.standIns?.get(scope.accounts[0].id) : undefined;
+  const accounts = standIn ? [standIn] : scope.accounts.length > 1 ? scope.accounts.filter((a) => !scope.standIns?.has(a.id)) : scope.accounts;
+  const call = new Call(registry, accounts, args, signal, run);
   try {
-    if (scope.accounts.length === 0) return await none(name, args, signal, run, call);
+    if (accounts.length === 0) return await none(name, args, signal, run, call);
     if (STORAGE_TOOLS.has(name)) return await run(call.service(PC_ACCOUNT), name, args, signal);
-    if (scope.accounts.length > 1) return leading(await several(call, name), scope.notes);
-    const info = scope.accounts[0];
+    if (accounts.length > 1) return leading(await several(call, name), scope.notes);
+    const info = accounts[0];
+    if (standIn) {
+      const login = scope.accounts[0].handle;
+      if (LINE_WRITE_TOOLS.has(name) && args.dry_run !== true) {
+        throw invalid(`${login} is signed out, and LINE for PC is signed in as the same LINE user: give account "${info.handle}"`);
+      }
+      return leading(await call.on(info, name), [...scope.notes, `note: account: ${info.handle} (the same LINE user as ${login}, which is signed out; nothing is missing)`]);
+    }
     if (!LINE_WRITE_TOOLS.has(name) || (scope.total ?? 1) < 2) return leading(await call.on(info, name), scope.notes);
     if (args.dry_run === true) return leading(await call.on(info, name), [...scope.notes, `note: account: ${info.handle}`]);
-    if (stringArg(account).trim() !== info.handle) {
+    if (named !== info.handle) {
       throw invalid(`several LINE accounts are signed in: give account exactly as line_accounts names it ("${info.handle}" for this one)`);
     }
     return leading(await call.on(info, name), scope.notes);
@@ -165,12 +181,26 @@ async function across(call: Call, name: string): Promise<unknown> {
       notes.push(...accountNotes(info.handle, own));
     } catch (err) {
       first ??= err;
-      notes.push(...accountNotes(info.handle, [`skipped: ${messageOf(err)}`]));
+      notes.push(...accountNotes(info.handle, [`skipped: ${messageOf(err)}${skippedAdvice(info, err, call.accounts, parts)}`]));
     }
   }
   if (parts.length === 0) throw first;
   const merged = mergeAcross(name, parts, call.args);
-  return leading(merged.value, [...notes, ...merged.notes]);
+  return leading(merged.value, [...whose(call.accounts, parts), ...notes, ...merged.notes]);
+}
+
+function whose(accounts: readonly LineAccountInfo[], read: readonly { handle: string }[]): string[] {
+  const known = accounts.filter((a) => a.me && a.name && a.name !== a.handle && read.some((part) => part.handle === a.handle));
+  return known.length > 0 ? [`note: accounts: ${known.map((a) => `${a.handle} is ${a.name}`).join(', ')}`] : [];
+}
+
+function skippedAdvice(info: LineAccountInfo, err: unknown, accounts: readonly LineAccountInfo[], read: readonly { handle: string }[]): string {
+  const same = sameUserAs(info, accounts);
+  if (same && read.some((part) => part.handle === same.handle)) {
+    return `. ${same.handle} is the same LINE user and was read: at most its newest messages are missing (line_status says how new it is)`;
+  }
+  if (!isLoginStopped(err)) return '';
+  return '. Go on with the other accounts; only if what the user wants must be in this one, ask the user whether to sign it in again there or go on without it';
 }
 
 const CANDIDATE_KEYS = ['chat_id', 'name', 'type', 'last_message_at'] as const;
@@ -199,7 +229,14 @@ async function findChat(call: Call, chat: string): Promise<LineAccountInfo> {
   }
   if (hits.length === 1) return hits[0].info;
   if (hits.length === 0) throw first ?? new LineError('CHAT_NOT_FOUND', `no chat matches "${chat}"`);
-  throw new LineError('CHAT_AMBIGUOUS', `"${chat}" matches chats in ${hits.length} LINE accounts; give account`, hits.flatMap((h) => h.candidates));
+  const stopped = new Set<string>();
+  for (const { info } of hits) if (await call.stopped(info)) stopped.add(info.id);
+  const users = hits.filter(({ info }) => {
+    const rows = hits.map((h) => h.info).filter((a) => a.id === info.id || (info.me !== '' && a.me === info.me));
+    return rows.length === 1 || currentOfUser(rows, (a) => stopped.has(a.id))?.id === info.id;
+  });
+  if (users.length === 1) return users[0].info;
+  throw new LineError('CHAT_AMBIGUOUS', `"${chat}" matches chats in ${users.length} LINE accounts; give account`, users.flatMap((h) => h.candidates));
 }
 
 async function findMessage(call: Call, id: string): Promise<LineAccountInfo> {

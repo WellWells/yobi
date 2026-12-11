@@ -3,9 +3,10 @@ import * as path from 'node:path';
 import { app } from 'electron';
 import { AGENT_ASK_TOOL } from '../../../shared/types';
 import type { AgentRunState, AgentRunSummary, AgentTurnRecord } from '../../../shared/types';
-import { writeFileAtomic } from '../../atomicWrite';
+import { inWriteOrder, replaceFile, writeFileAtomic } from '../../atomicWrite';
 import { conversationPathKey } from '../../conversationPaths';
 import { resolveConversationPath } from '../../conversationIndex';
+import { sendLog } from '../../helpers';
 
 const RUNS_DIRNAME = 'agent-runs';
 const STALE_AFTER_MS = 7 * 24 * 60 * 60 * 1_000;
@@ -102,15 +103,24 @@ export function readRunConnectors(state: AgentRunState): string[] {
   return [...new Set((state.mcpServerIds ?? []).map((id) => id.trim()).filter(Boolean))];
 }
 
+export function withSubagentSteps(turn: AgentTurnRecord): AgentTurnRecord {
+  const { helperSteps: legacy, ...rest } = turn as AgentTurnRecord & { helperSteps?: AgentTurnRecord['subagentSteps'] };
+  if (!legacy) return turn;
+  return rest.subagentSteps ? rest : { ...rest, subagentSteps: legacy };
+}
+
 function normalizeRunState(state: AgentRunState): AgentRunState {
   const ids = readRunConnectors(state);
   const { mcpServerIds: _stored, ...rest } = state;
-  return { ...rest, ...(ids.length > 0 ? { mcpServerIds: ids } : {}) };
+  return { ...rest, turns: rest.turns.map(withSubagentSteps), ...(ids.length > 0 ? { mcpServerIds: ids } : {}) };
 }
 
-export async function saveRunState(state: AgentRunState): Promise<void> {
-  await fs.mkdir(runsDir(), { recursive: true });
-  await fs.writeFile(runFile(state.runId), JSON.stringify(state), 'utf-8');
+export function saveRunState(state: AgentRunState): Promise<void> {
+  const file = runFile(state.runId);
+  return inWriteOrder(file, async () => {
+    await fs.mkdir(runsDir(), { recursive: true });
+    await replaceFile(file, JSON.stringify(state));
+  });
 }
 
 export async function loadRunState(runId: string): Promise<AgentRunState | null> {
@@ -123,8 +133,9 @@ export async function loadRunState(runId: string): Promise<AgentRunState | null>
   }
 }
 
-export async function deleteRunState(runId: string): Promise<void> {
-  await fs.rm(runFile(runId), { force: true });
+export function deleteRunState(runId: string): Promise<void> {
+  const file = runFile(runId);
+  return inWriteOrder(file, () => fs.rm(file, { force: true }));
 }
 
 async function readAllStates(): Promise<AgentRunState[]> {
@@ -141,10 +152,20 @@ async function readAllStates(): Promise<AgentRunState[]> {
     try {
       const parsed = JSON.parse(await fs.readFile(path.join(runsDir(), file), 'utf-8'));
       if (isRunState(parsed)) states.push(normalizeRunState(parsed));
-    } catch {
+      else noteUnreadable(file, 'not a run');
+    } catch (err) {
+      noteUnreadable(file, err instanceof Error ? err.message : String(err));
     }
   }
   return states;
+}
+
+const reportedUnreadable = new Set<string>();
+
+function noteUnreadable(file: string, why: string): void {
+  if (reportedUnreadable.has(file)) return;
+  reportedUnreadable.add(file);
+  sendLog(`⚠️ [Agent] run file ${file} skipped: ${why.slice(0, 200)}`);
 }
 
 export async function listResumableRuns(): Promise<AgentRunSummary[]> {

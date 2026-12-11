@@ -3,19 +3,18 @@ import { ActionIcon, Badge, Button, Group, Menu, Pill, Stack, Text, Tooltip } fr
 import { Check, Plus, ShieldOff, Trash } from 'lucide-react';
 import { botApi } from '../../../api/electronApi';
 import { WebDialog } from '../../../components/WebDialog';
-import { Z_POPOVER } from '../../../config/zLayers';
 import { useFormatTime } from '../../../hooks/useFormatTime';
 import { showAppNotice } from '../../../hooks/useUiNotifications';
 import { botGroupsNeedApproval } from '../../../../../shared/botPermissions';
 import type { BotGroupGrant } from '../../../../../shared/botPermissions';
 import type { BotAudienceSnapshot, BotAudienceUser, BotContact, BotPlatform, TelegramChannel } from '../../../../../shared/types';
 import type { BotConnectorOption } from './botPermissionsView';
-import { GrantSearch, matchesGrant, GRANT_MENU_DROPDOWN_STYLE, GRANT_MENU_MIDDLEWARES } from './BotUserPermissions';
+import { GrantSearch, matchesGrant, GRANT_MENU_DROPDOWN_STYLE, GRANT_MENU_PROPS } from './BotUserPermissions';
 import {
   addGroupGrant, allowGroupGrants, chatDetail, chatName, groupGrantChips, groupGrantMenu, joinSentences, mergeBotChats,
   removeGroupGrant, requestId, userWhere,
 } from './botAudienceView';
-import type { BotChatRow, GroupGrantItem } from './botAudienceView';
+import type { BotChatRow, GroupGrantItem, GroupGrantMenuItem } from './botAudienceView';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
 
 interface GroupListProps {
@@ -36,22 +35,15 @@ function groupCopy(platform: BotPlatform): { hint: string; none: string; nothing
     : { hint: 'settings.lineSelf.group.hint', none: 'settings.lineSelf.group.none', nothing: 'settings.lineSelf.group.nothing' };
 }
 
-const GrantChips: React.FC<{
+interface GroupGrantProps {
   grants: BotGroupGrant[];
   connectors: readonly BotConnectorOption[];
   onChange: (grants: BotGroupGrant[]) => void;
-  nothing: string;
   t: (key: string) => string;
-}> = ({ grants, connectors, onChange, nothing, t }) => {
-  const [sharing, setSharing] = useState<GroupGrantItem | null>(null);
-  const [query, setQuery] = useState('');
+}
+
+const GrantChips: React.FC<GroupGrantProps & { nothing: string }> = ({ grants, connectors, onChange, nothing, t }) => {
   const chips = groupGrantChips(grants, connectors, t);
-  const menu = groupGrantMenu(grants, connectors, t);
-  const filtered = menu.filter((entry) => matchesGrant(entry, query));
-  const pick = (item: GroupGrantItem): void => {
-    if (item.shared) setSharing(item);
-    else onChange(addGroupGrant(grants, item.grant));
-  };
   return (
     <Group gap={6} wrap="wrap" align="center">
       {chips.map((chip) => (
@@ -72,8 +64,24 @@ const GrantChips: React.FC<{
         </Tooltip>
       ))}
       {chips.length === 0 && <Text fz="var(--font-size-sm)" c="dimmed">{nothing}</Text>}
+    </Group>
+  );
+};
+
+const GroupGrantMenu: React.FC<GroupGrantProps> = ({ grants, connectors, onChange, t }) => {
+  const [sharing, setSharing] = useState<GroupGrantItem | null>(null);
+  const [query, setQuery] = useState('');
+  const menu = groupGrantMenu(grants, connectors, t);
+  const filtered = menu.filter((entry) => matchesGrant(entry, query));
+  const toggle = (item: GroupGrantMenuItem, checked: boolean): void => {
+    if (!checked) onChange(removeGroupGrant(grants, item.grant));
+    else if (item.shared) setSharing(item);
+    else onChange(addGroupGrant(grants, item.grant));
+  };
+  return (
+    <>
       {menu.length > 0 && (
-        <Menu onOpen={() => setQuery('')} position="bottom-start" withinPortal zIndex={Z_POPOVER} shadow="md" middlewares={GRANT_MENU_MIDDLEWARES}>
+        <Menu {...GRANT_MENU_PROPS} onOpen={() => setQuery('')}>
           <Menu.Target>
             <Button variant="subtle" size="compact-xs" leftSection={<Plus size={12} />}>{t('settings.bot.perm.add')}</Button>
           </Menu.Target>
@@ -81,10 +89,15 @@ const GrantChips: React.FC<{
             <GrantSearch query={query} setQuery={setQuery} t={t} />
             {filtered.length === 0 && <Menu.Label>{t('settings.bot.perm.noMatch')}</Menu.Label>}
             {filtered.map((item) => (
-              <Menu.Item key={item.grant} onClick={() => pick(item)}>
+              <Menu.CheckboxItem
+                key={item.grant}
+                checked={item.checked}
+                closeMenuOnClick={Boolean(item.shared) && !item.checked}
+                onChange={(checked) => toggle(item, checked)}
+              >
                 <Text fz="var(--font-size-sm)" c="var(--mantine-color-default-color)">{item.label}</Text>
                 <Text fz="var(--font-size-xs)" c="var(--text-muted)" lh={1.4}>{item.description}</Text>
-              </Menu.Item>
+              </Menu.CheckboxItem>
             ))}
           </Menu.Dropdown>
         </Menu>
@@ -103,7 +116,7 @@ const GrantChips: React.FC<{
         }}
         onCancel={() => setSharing(null)}
       />
-    </Group>
+    </>
   );
 };
 
@@ -138,6 +151,7 @@ const ChatRow: React.FC<{
           )}
         </Stack>
         <Group gap={4} wrap="nowrap" style={{ flexShrink: 0 }}>
+          {group && !group.pending && <GroupGrantMenu grants={group.grants} connectors={connectors} onChange={onChange} t={t} />}
           {group?.pending && (
             <Button variant="light" size="compact-xs" leftSection={<Check size={12} />} onClick={() => onChange(allowGroupGrants())}>
               {t('settings.bot.group.allow')}

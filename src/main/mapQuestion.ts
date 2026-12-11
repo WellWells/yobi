@@ -1,5 +1,6 @@
-import { isMapsUrl } from './mapReviews';
-import { isAppleMapsUrl } from './appleMaps';
+import { isPlaceLink } from '../shared/placeLine';
+
+export { isPlaceLink };
 
 export const MAX_QUESTION_CHARS = 500;
 
@@ -49,18 +50,14 @@ function tidyQuestion(text: string): string {
 
 export function splitUrlQuestion(text: string, accepts: (url: string) => boolean): MapsQuestion | null {
   const spans = findUrls(text);
-  if (spans.length !== 1) return null;
-  const [span] = spans;
-  if (!accepts(span.url)) return null;
+  const url = spans[0]?.url;
+  if (!url || spans.some((span) => span.url !== url) || !accepts(url)) return null;
 
-  const question = tidyQuestion(`${text.slice(0, span.start)} ${text.slice(span.end)}`);
+  const around = spans.map((span, i) => text.slice(spans[i - 1]?.end ?? 0, span.start));
+  const question = tidyQuestion([...around, text.slice(spans[spans.length - 1].end)].join(' '));
   if (!/[\p{L}\p{N}]/u.test(question)) return null;
   if (question.length > MAX_QUESTION_CHARS) return null;
-  return { url: span.url, question };
-}
-
-export function isPlaceLink(url: string): boolean {
-  return isMapsUrl(url) || isAppleMapsUrl(url);
+  return { url, question };
 }
 
 export function splitMapsQuestion(text: string): MapsQuestion | null {

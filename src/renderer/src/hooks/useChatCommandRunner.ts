@@ -9,9 +9,12 @@ import type { ChatCommand } from './useChatCommands';
 import type { ExportToast } from './useCaptureExport';
 import { fillTemplate } from '../../../shared/fillTemplate';
 
-export function useChatCommandRunner(setToast: (toast: ExportToast) => void) {
+export function useChatCommandRunner(
+  setToast: (toast: ExportToast) => void,
+  askAgent: (request: string, conversationPath: string) => void,
+) {
   const t = useI18nStore((s) => s.t);
-  const { begin, finish, fail } = useCommandTurn();
+  const { begin, finish, fail, handOver } = useCommandTurn();
 
   const failToast = useCallback((command: string, error: string): void => {
     setToast({
@@ -42,6 +45,11 @@ export function useChatCommandRunner(setToast: (toast: ExportToast) => void) {
         if (!fail(sendId, filePath)) failToast(cmd.command, result.displayError ?? result.error ?? '');
         return;
       }
+      const { toAgent } = result;
+      if (toAgent) {
+        handOver(sendId, (path) => askAgent(toAgent, path));
+        return;
+      }
       await finish(sendId, filePath);
       if (!filePath && !isUntypedBuiltinCommand(cmd.flowId)) doneToast(cmd.command);
     } catch (err: unknown) {
@@ -49,7 +57,7 @@ export function useChatCommandRunner(setToast: (toast: ExportToast) => void) {
     } finally {
       stopProgress();
     }
-  }, [begin, finish, fail, failToast, doneToast, setToast, t]);
+  }, [begin, finish, fail, handOver, askAgent, failToast, doneToast, setToast, t]);
 
   return { runCommand };
 }

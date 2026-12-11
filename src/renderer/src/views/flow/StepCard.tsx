@@ -23,6 +23,7 @@ import { stepColorBackground, stepColorTextVars } from '../../theme/flowStepColo
 import { noteScopeChange } from './moveNotice';
 import { STEP_FORM_CONTAINER } from './editorColumn';
 import { locateStep } from './outline/locateStep';
+import { stepDomId } from './outline/stepDomId';
 import { useFlowOutlineStore } from '../../store/useFlowOutlineStore';
 import { fillTemplate } from '../../../../shared/fillTemplate';
 import { showAppNotice } from '../../hooks/useUiNotifications';
@@ -37,10 +38,6 @@ export { stepHasOutput };
 export { ATOMIC_STEPS };
 
 const END_MARKERS: SkillType[] = ['end_loop', 'end_if'];
-
-export function stepDomId(stepId: string): string {
-  return `flow-step-${stepId}`;
-}
 
 export interface StepCardProps {
   step: SkillInstance;

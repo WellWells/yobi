@@ -93,5 +93,12 @@ export function useCommandTurn() {
     await showLanded(sendId, origin, filePath);
   }, []);
 
-  return { begin, finish, fail };
+  const handOver = useCallback((sendId: string, next: (conversationPath: string) => void): void => {
+    const origin = originBySendId.current.get(sendId) ?? '';
+    originBySendId.current.delete(sendId);
+    next(origin);
+    useAppStore.getState().clearPendingTurn(sendId);
+  }, []);
+
+  return { begin, finish, fail, handOver };
 }

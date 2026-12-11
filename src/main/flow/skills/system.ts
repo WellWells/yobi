@@ -5,10 +5,14 @@ import { app } from 'electron';
 import { getAppVersion } from '../../appVersion';
 import { ensureHttpScheme } from '../../urlParser';
 import { relaunchApp, sendLog } from '../../helpers';
-import { resolveSysInfoSelection, SYSINFO_FIELDS } from '../../../shared/sysinfoFields';
+import { DEFAULT_LOW_BATTERY_PERCENT, resolveSysInfoSelection, SYSINFO_FIELDS } from '../../../shared/sysinfoFields';
+import { readLiveFields } from '../../hardware/liveStatus';
+import { maskSecrets } from '../../../shared/secretMask';
 import { FlowUserError } from '../userError';
+import { fetchInRunScope } from '../../net/publicWebScope';
 import { createHardwareResolvers } from './hardwareInfo';
 import { resolveLocalIp } from './networkInfo';
+import { clampIntField } from './numberField';
 
 const BYTES_PER_GB = 1024 ** 3;
 const ALLOWED_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
@@ -125,6 +129,14 @@ const SYSINFO_JSON_GROUPS: Record<string, JsonFieldGroup> = {
   uptime: { group: 'system', key: 'uptime' },
   time: { group: 'system', key: 'time' },
   timeLocal: { group: 'system', key: 'timeLocal' },
+  cpuUsage: { group: 'live', key: 'cpuUsage' },
+  gpuUsage: { group: 'live', key: 'gpus' },
+  gpuTemp: { group: 'live', key: 'gpus' },
+  gpuMemoryUsed: { group: 'live', key: 'gpus' },
+  battery: { group: 'live', key: 'battery' },
+  batteryCharging: { group: 'live', key: 'batteryCharging' },
+  deviceBatteries: { group: 'live', key: 'deviceBatteries' },
+  lowBatteryDevices: { group: 'live', key: 'lowBatteryDevices' },
   cpu: { group: 'cpu', key: 'model' },
   cpuSpeed: { group: 'cpu', key: 'speed' },
   cpuCores: { group: 'cpu', key: 'cores' },
@@ -204,19 +216,23 @@ export async function execSysInfo(config: Record<string, string>): Promise<strin
     gpu: resolveGpuModel,
   };
 
+  const liveValues = readLiveFields(selected, {
+    lowBatteryPercent: clampIntField(config.lowBatteryPercent, DEFAULT_LOW_BATTERY_PERCENT, 1, 100),
+  });
   const values = new Map<string, unknown>();
   const pending: Array<Promise<void>> = [];
-  for (const { key } of SYSINFO_FIELDS) {
-    if (!selected.has(key)) continue;
+  for (const { key, category } of SYSINFO_FIELDS) {
+    if (!selected.has(key) || category === 'live') continue;
     const asyncFn = asyncValue[key];
     if (asyncFn) pending.push(asyncFn().then((value) => { values.set(key, value); }));
     else values.set(key, syncValue[key]?.());
   }
   await Promise.all(pending);
+  const live = await liveValues;
 
   const typed: Record<string, unknown> = {};
   for (const { key } of SYSINFO_FIELDS) {
-    if (selected.has(key)) typed[key] = values.get(key);
+    if (selected.has(key)) typed[key] = live.has(key) ? live.get(key)?.json : values.get(key);
   }
 
   sendLog(`🖥️ [Flow] System info collected (${Object.keys(typed).length} fields)`);
@@ -225,7 +241,7 @@ export async function execSysInfo(config: Record<string, string>): Promise<strin
     ? JSON.stringify(buildGroupedSysInfo(typed), null, 2)
     : Object.entries(typed)
         .map(([key, value]) => {
-          const text = Array.isArray(value) ? value.join(', ') : String(value);
+          const text = live.get(key)?.text ?? (Array.isArray(value) ? value.join(', ') : String(value));
           const note = TEXT_VALUE_NOTES[key];
           return `${key}: ${text}${note ? ` (${note})` : ''}`;
         })
@@ -233,7 +249,7 @@ export async function execSysInfo(config: Record<string, string>): Promise<strin
 
   const subVars: Record<string, string> = {};
   for (const [key, value] of Object.entries(typed)) {
-    subVars[key] = Array.isArray(value) ? value.join(', ') : String(value);
+    subVars[key] = live.get(key)?.variable ?? (Array.isArray(value) ? value.join(', ') : String(value));
   }
   return JSON.stringify({ output, ...subVars });
 }
@@ -266,9 +282,9 @@ export async function execHttp(config: Record<string, string>, timeoutMs: number
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), Math.max(1_000, timeoutMs));
 
-  sendLog(`🌐 [Flow] HTTP ${method} ${url}`);
+  sendLog(`🌐 [Flow] HTTP ${method} ${maskSecrets(url, false)}`);
   try {
-    const response = await fetch(url, {
+    const response = await fetchInRunScope(url, {
       method,
       headers,
       body: hasBody ? config.body : undefined,

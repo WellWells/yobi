@@ -10,6 +10,7 @@ import type { ToolResult } from '../youtubeDownload/processTree';
 import { resolveYtdlTools } from '../youtubeDownload/toolState';
 import { YtdlError, classifyYtdlFailure, maskYtdlStderr, ytdlFailureMessage } from '../youtubeDownload/ytdlErrors';
 import { ensureFaststart } from './faststart';
+import { ONLY_MEDIA_FORMATS } from './ffmpegInput';
 import { withCookieFile } from './siteCookies';
 import type { CookieSource } from './siteCookies';
 import {
@@ -106,7 +107,8 @@ export async function probeMedia(filePath: string): Promise<MediaProbe | null> {
   if (!tools) return null;
   try {
     const result = await deps.spawn(tools.ffprobe, [
-      '-v', 'error', '-show_entries', 'stream=codec_type,codec_name,width,height:format=duration:format_tags=title,artist', '-of', 'json', filePath,
+      '-v', 'error', '-show_entries', 'stream=codec_type,codec_name,width,height:format=duration:format_tags=title,artist', '-of', 'json',
+      ...ONLY_MEDIA_FORMATS, filePath,
     ], { env: toolEnv(), timeoutMs: PROBE_TIMEOUT_MS, maxOutputBytes: OUTPUT_CAP_BYTES });
     return result.code === 0 ? parseProbeJson(result.stdout) : null;
   } catch {

@@ -1,5 +1,5 @@
 import { FLOW_BUILD_PHASES } from '../../../shared/types';
-import type { AgentHelperStep, AgentRunState, AgentStageLabel, AgentTurnRecord } from '../../../shared/types';
+import type { AgentSubagentStep, AgentRunState, AgentStageLabel, AgentTurnRecord } from '../../../shared/types';
 import type { ResearchPhase, ResearchProgress, ResearchSearch } from '../../../shared/researchProgress';
 import { readableToolId, stepParam } from '../../../shared/agentStepLabel';
 import { fillTemplate } from '../../../shared/fillTemplate';
@@ -27,18 +27,22 @@ function programLine(label: string, param: string | undefined): string {
   return param ? `${label} ${param}` : label;
 }
 
-export function helperStepLine(step: AgentHelperStep, t: (key: string) => string): string {
+export function subagentStepLine(step: AgentSubagentStep, t: (key: string) => string): string {
   return step.doing ?? programLine(traceToolLabel(step.tool, undefined, t), step.param);
 }
 
-export function helperStepMark(step: AgentHelperStep, rowStatus: AgentTraceTurn['status']): 'done' | 'failed' | 'active' | undefined {
+export function subagentStepMark(
+  step: AgentSubagentStep,
+  rowStatus: AgentTraceTurn['status'],
+): 'done' | 'failed' | 'active' | 'skipped' | undefined {
+  if (step.notRun) return 'skipped';
   if (step.status === 'error') return 'failed';
   if (step.status === 'ok') return 'done';
   return rowStatus === 'running' ? 'active' : undefined;
 }
 
 function runningLine(row: AgentTraceTurn & { tool: string }, t: (key: string) => string): string {
-  return row.helperSteps?.filter((step) => step.doing).at(-1)?.doing
+  return row.subagentSteps?.filter((step) => step.doing).at(-1)?.doing
     ?? row.doing
     ?? programLine(traceToolLabel(row.tool, row.config, t), stepParam(row.tool, row.config));
 }
@@ -134,9 +138,10 @@ export function traceFromRun(
     tool: turn.tool,
     config: turn.config,
     status: turn.status,
+    ...(turn.notRun ? { notRun: turn.notRun } : {}),
     ...(turn.thought ? { thought: clipLine(turn.thought, previewLimit) } : {}),
     ...(turn.doing ? { doing: turn.doing } : {}),
-    ...(turn.helperSteps?.length ? { helperSteps: turn.helperSteps } : {}),
+    ...(turn.subagentSteps?.length ? { subagentSteps: turn.subagentSteps } : {}),
     ...(turn.observation ? { preview: clipLine(turn.observation, previewLimit) } : {}),
     ...(turn.research ? { research: turn.research } : {}),
   }));
@@ -201,13 +206,14 @@ export function runAsText(state: AgentRunState): string {
     '',
   ];
   for (const turn of state.turns) {
-    lines.push(`[${turn.index}] ${turn.tool} — ${turn.status}${stepTiming(turn, startMs)}`);
+    const notRun = turn.notRun ? ' (not run: over the batch limit)' : '';
+    lines.push(`[${turn.index}] ${turn.tool} — ${turn.status}${notRun}${stepTiming(turn, startMs)}`);
     if (turn.doing) lines.push(`    doing: ${turn.doing}`);
     if (turn.thought) lines.push(`    thought: ${turn.thought}`);
     lines.push(`    config: ${JSON.stringify(turn.config)}`);
-    for (const step of turn.helperSteps ?? []) {
-      const status = step.status ? ` (${step.status})` : '';
-      lines.push(`    helper: ${step.tool}${step.param ? ` ${step.param}` : ''}${status}${step.doing ? ` — ${step.doing}` : ''}`);
+    for (const step of turn.subagentSteps ?? []) {
+      const status = step.status ? ` (${step.status}${step.notRun ? ', not run: over the batch limit' : ''})` : '';
+      lines.push(`    subagent: ${step.tool}${step.param ? ` ${step.param}` : ''}${status}${step.doing ? ` — ${step.doing}` : ''}`);
     }
     if (turn.research) lines.push(`    ${researchAsText(turn.research)}`);
     lines.push(`    observation: ${turn.observation || '(empty)'}`);

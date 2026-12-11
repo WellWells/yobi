@@ -1,4 +1,5 @@
 import { isCodeSummary, llmProviderLabel, summarizeStep, type NamedModel } from './flowCapabilities';
+import { isNamed } from './stepSummary/core';
 import type { SkillInstance } from '../../../../shared/types';
 
 export interface StepHeadline {
@@ -14,7 +15,7 @@ export function stepHeadline(
   models: readonly NamedModel[] = [],
 ): StepHeadline {
   const label = step.label.trim();
-  const named = label !== '' && label !== t(`flow.skill.${step.type}`);
+  const named = isNamed(step, t);
   const settings = summarizeStep(step.type, step.config);
   const provider = step.type === 'llm' ? llmProviderLabel(step.config.provider, models, t('flow.step.byokProvider')) : '';
   const summary = provider && settings ? `${provider} · ${settings}` : settings || provider;

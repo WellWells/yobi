@@ -1,5 +1,5 @@
 import { botConversationHasOthersText } from '../botConversations';
-import { PUBLIC_DATA_CONNECTOR_IDS } from '../../shared/builtinConnectors';
+import { PUBLIC_DATA_CONNECTOR_IDS, bundledConnectorIds } from '../../shared/builtinConnectors';
 import { connectorCapability } from '../../shared/botCapabilities';
 import { intersectBotRights } from '../../shared/botPermissions';
 import type { BotRights } from '../../shared/botPermissions';
@@ -21,7 +21,10 @@ export async function runCarriesOthersText(chatKey: string, chat: RunChat, conve
 }
 
 function groupCeiling(): BotRights {
-  const connectors = PUBLIC_DATA_CONNECTOR_IDS.filter((id) => connectorCapability(id).inGroups);
+  const connectors = [...new Set([
+    ...PUBLIC_DATA_CONNECTOR_IDS.filter((id) => connectorCapability(id).inGroups),
+    ...(['chat', 'web', 'agent'] as const).flatMap(bundledConnectorIds),
+  ])];
   return {
     chat: true,
     agent: true,
@@ -44,6 +47,7 @@ export function othersTextRights(rights: BotRights, othersText: boolean): BotRig
   return Array.isArray(narrowed.connectors) && narrowed.connectors.length === 0 ? { ...narrowed, connectors: 'none' } : narrowed;
 }
 
-export function othersTextApprovals<A extends { connectorChanges: boolean; flows: object | null }>(approvals: A, othersText: boolean): A {
-  return othersText ? { ...approvals, connectorChanges: false, flows: null } : approvals;
+export function othersTextApprovals<A extends { connectorChanges: boolean; flows: object | null; readAnywhere?: boolean }>(approvals: A, othersText: boolean): A {
+  if (!othersText) return approvals;
+  return { ...approvals, connectorChanges: false, flows: null, ...('readAnywhere' in approvals ? { readAnywhere: false } : {}) };
 }

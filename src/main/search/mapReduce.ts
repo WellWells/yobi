@@ -1,10 +1,10 @@
-import { byokConcurrencyCeiling, runByokCompletion } from '../providers/byokClient';
-import { yieldRunSlot } from '../flow/flowQueue';
+import { byokConcurrencyCeiling } from '../providers/byokClient';
 import { Semaphore } from '../flow/lanes';
 import { sendLog } from '../helpers';
 import { isByokTargetUrl } from '../../shared/types';
 import { charsPlusBreaks, truncateToCharsPlusBreaks } from '../../shared/textBudget';
 import { languageForLocale, runWorkerCompletion } from './synthesize';
+import { runByokSearchCompletion } from './byokCall';
 import { mapDocInputChars } from './budgets';
 import { relevantWindows } from './extract';
 import type { SourceDoc } from './types';
@@ -58,9 +58,7 @@ function lastBoundary(head: string): number {
 }
 
 export function runMapCompletion(targetUrl: string, prompt: string): Promise<string> {
-  if (isByokTargetUrl(targetUrl)) {
-    return yieldRunSlot(() => runByokCompletion(targetUrl, prompt, MAP_IDLE_TIMEOUT_MS)).then(({ response }) => response);
-  }
+  if (isByokTargetUrl(targetUrl)) return runByokSearchCompletion(prompt, targetUrl, MAP_IDLE_TIMEOUT_MS);
   return runWorkerCompletion(prompt, targetUrl, WEB_MAP_TIMEOUT_MS, 'map');
 }
 

@@ -4,6 +4,8 @@ import { cleanField, historySection, TEMPORAL_RULE } from './planner';
 import { answerHistorySection, contextLines, languageForLocale } from './synthesize';
 import type { SourceDoc, TemporalFilter } from './types';
 
+const ASKER_LANGUAGE_FIRST = 'If the asker\'s own words (<asker>) name a language for the answer, write in that one.';
+
 export const MAX_SUBQUESTIONS = 4;
 export const MAX_FOLLOWUPS = 2;
 const QUERIES_PER_QUESTION = 2;
@@ -165,6 +167,7 @@ export function buildDeepReportPrompt(
   history: string,
   now: Date = new Date(),
   language: string = languageForLocale(locale),
+  askerWords?: string,
 ): string {
   const index = docs
     .map((doc) => `[${doc.id}] ${clamp(doc.title, HEADER_FIELD_MAX)}${doc.publishedAt ? ` (${doc.publishedAt})` : ''}`)
@@ -196,8 +199,9 @@ export function buildDeepReportPrompt(
     '',
     fenceUntrusted('findings', findingBlock(findings)),
     '',
+    ...(askerWords ? [fenceUntrusted('asker', askerWords), ''] : []),
     'OUTPUT RULES (critical):',
-    `- Write the whole report in ${language}, even when the question or the findings are in another language.`,
+    `- ${askerWords ? `${ASKER_LANGUAGE_FIRST} Otherwise write` : 'Write'} the whole report in ${language}, even when the question or the findings are in another language.`,
     '',
     fenceUntrusted('question', question),
   ].join('\n');

@@ -12,6 +12,7 @@ export interface BundledSkill {
   version: string;
   interfaceId: string;
   defaultEnabled: boolean;
+  inFlows: boolean;
   locales: string[];
   hash: string;
   read: ReadSkill;
@@ -35,6 +36,7 @@ interface HostMetadata {
   interface?: { id?: unknown };
   locales?: unknown;
   defaultEnabled?: unknown;
+  flows?: unknown;
 }
 
 async function readBundle(dir: string, name: string): Promise<BundledSkill> {
@@ -50,7 +52,7 @@ async function readBundle(dir: string, name: string): Promise<BundledSkill> {
   if (!Array.isArray(locales) || !locales.every((locale) => typeof locale === 'string' && locale)) {
     throw new Error('has an unreadable locale list');
   }
-  return { name, version: read.parsed.version!, interfaceId, defaultEnabled: config?.defaultEnabled !== false, locales: locales as string[], hash: await skillHash(read.scan), read };
+  return { name, version: read.parsed.version!, interfaceId, defaultEnabled: config?.defaultEnabled !== false, inFlows: config?.flows !== false, locales: locales as string[], hash: await skillHash(read.scan), read };
 }
 
 export async function bundledSkillCatalog(source = bundledSkillsRoot()): Promise<BundledSkill[]> {

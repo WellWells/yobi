@@ -48,6 +48,7 @@ import { READER_PARTITIONS } from './sitePage';
 import { handleTurnMediaScheme, registerTurnMediaScheme } from './turnMediaProtocol';
 import { installPageRequestFilters } from './requestFilter';
 import { refusePageReaderDownloads } from './downloadGuard';
+import { blockNetworkShares, refusePagePermissions } from './pagePermissions';
 import { setupIpcHandlers } from './ipc';
 import { startModelCatalogRefresh } from './modelCatalogRefresh';
 import { startDownloadsSweep } from './downloadsCache';
@@ -204,6 +205,8 @@ app.whenReady().then(async () => {
   for (const partition of sitePartitions) registerWorkerClientHints(session.fromPartition(partition));
 
   refusePageReaderDownloads((partition) => session.fromPartition(partition), sendLog);
+  refusePagePermissions((partition) => session.fromPartition(partition), sendLog);
+  blockNetworkShares(session.defaultSession, app.getAppPath(), sendLog);
 
   initSecretHealthBridge();
   await Promise.all([initSensitiveConfig(), probeStoredSecrets()]);

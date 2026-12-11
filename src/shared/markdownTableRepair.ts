@@ -164,3 +164,25 @@ export function repairSplitTableRows(markdown: string): string {
 
   return out.join('\n');
 }
+
+export const MARKDOWN_TABLE_CELLS_MAX = 6_000;
+
+export function tooManyTableCells(markdown: string): boolean {
+  let cells = 0;
+  let columns = 0;
+  let fence: FenceOpen | null = null;
+  for (const line of markdown.split(/\r?\n/)) {
+    if (fence) {
+      if (closesFence(line, fence)) fence = null;
+      continue;
+    }
+    fence = parseFenceOpen(line);
+    const row = line.replace(/^[\s>]+/, '');
+    const pipes = row.split('|').length - 1;
+    if (fence || !row) columns = 0;
+    else if (isDelimiterRow(row)) columns = pipes + 1;
+    if (columns > 0) cells += Math.max(columns, pipes);
+    if (cells > MARKDOWN_TABLE_CELLS_MAX) return true;
+  }
+  return false;
+}

@@ -17,6 +17,7 @@ import { UserBubble, type PromptEditSubmit } from '../../components/chat/UserBub
 import { AssistantTurn } from '../../components/chat/AssistantTurn';
 import { PendingTurnBubble } from '../../components/chat/PendingTurnBubble';
 import { FailedTurnNotice } from '../../components/chat/FailedTurnNotice';
+import { DownloadToolsLink } from '../../components/ytdl/DownloadToolsLink';
 import type { FailedTurnRetry } from '../../utils/failedTurnRetry';
 import { AgentConfirmInline } from '../../components/chat/AgentConfirmInline';
 import { ShellBubble } from '../../components/chat/ShellBubble';
@@ -41,12 +42,13 @@ interface ConversationViewProps {
   onChooseAnswer?: (pick: AgentChoicePick) => void;
   onTurnButton?: (commandLine: string) => void;
   onAnalyzeXPost?: (link: string) => void;
+  onPlaceButton?: (line: string) => void;
   titleEdit?: HeaderTitleEditProps;
   onEditPrompt?: (edit: PromptEditSubmit) => Promise<boolean>;
   onRetryFailed?: (retry: FailedTurnRetry) => void;
 }
 
-function ConversationViewInner({ conversation, conversationPath, onCaptureTurnAs, onChooseAnswer, onTurnButton, onAnalyzeXPost, titleEdit, onEditPrompt, onRetryFailed }: ConversationViewProps) {
+function ConversationViewInner({ conversation, conversationPath, onCaptureTurnAs, onChooseAnswer, onTurnButton, onAnalyzeXPost, onPlaceButton, titleEdit, onEditPrompt, onRetryFailed }: ConversationViewProps) {
   const t = useI18nStore((s) => s.t);
   const formatTime = useFormatTime();
   const markdownZoom = useAppStore((state) => state.markdownZoom);
@@ -154,6 +156,7 @@ function ConversationViewInner({ conversation, conversationPath, onCaptureTurnAs
         error={reason}
         t={t}
         blockedReason={retryBlocked}
+        {...(meta.dt === 1 ? { action: <DownloadToolsLink t={t} /> } : {})}
         {...(onRetryFailed && editPath ? { onRetry: retry } : {})}
       />
     );
@@ -251,6 +254,7 @@ function ConversationViewInner({ conversation, conversationPath, onCaptureTurnAs
                     onChoose={onChooseAnswer}
                     onTurnButton={onTurnButton}
                     onAnalyzeXPost={onAnalyzeXPost}
+                    onPlaceButton={onPlaceButton}
                     {...editPropsFor(index)}
                   />
                 ) : failureNotice(index)}
@@ -291,6 +295,7 @@ function ConversationViewInner({ conversation, conversationPath, onCaptureTurnAs
                     onChoose={onChooseAnswer}
                     onTurnButton={onTurnButton}
                     onAnalyzeXPost={onAnalyzeXPost}
+                    onPlaceButton={onPlaceButton}
                     {...editPropsFor(index)}
                   />
                 )

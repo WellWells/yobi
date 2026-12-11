@@ -11,8 +11,8 @@ import type {
 import { compactPreview } from '../../shared/textBudget';
 import { withPromptLanguage } from '../../shared/promptLanguage';
 import { normalizeStoryStyle, storyPrompt } from '../../shared/storyPrompts';
-import { BOT_RUN_KEY, INTERACTIVE_RUN_KEY, SIGNED_IN_RUN_KEY, executeFlow } from './executor';
-import { signInUseForRun } from '../botPermissions/signedInReads';
+import { BOT_RUN_KEY, INTERACTIVE_RUN_KEY, PUBLIC_WEB_RUN_KEY, SIGNED_IN_RUN_KEY, SIGNED_IN_SITES_RUN_KEY, executeFlow } from './executor';
+import { signInMarkForRun } from '../botPermissions/signedInReads';
 import { closeRunPages } from './skills/browserPages';
 import { runFlowBuild } from './flowBuild';
 import { runFlowEdit } from './flowEdit';
@@ -34,7 +34,7 @@ import { builtinById, isBuiltinFlowId } from '../../shared/builtinFlows';
 import type { BuiltinBuildContext } from '../../shared/builtinFlows';
 import { normalizeCronTrigger, shouldNormalizeCronTrigger } from '../../shared/flowSchedule';
 import { cloneFlowVariables, missingRequiredVariables, sanitizeFlowVariables } from '../../shared/flowVariables';
-import { createEntityId, loadFlowsFromDisk, saveFlowsToDisk } from './flowPersistence';
+import { createEntityId, flowsFileUnread, loadFlowsFromDisk, saveFlowsToDisk } from './flowPersistence';
 import { pruneOrphanCheckpoints } from './checkpoint';
 import { deleteFlowMemory } from './flowMemory';
 import {
@@ -54,7 +54,7 @@ import type { TriggerFire } from './flowTriggers';
 import { FailureStreaks, flowNoticeId, startedOnItsOwn } from './runNotices';
 import { shouldDeleteAfterRun } from '../../shared/flowDeleteAfterRun';
 import { FILE_TRIGGER_NAME_VAR } from '../../shared/flowFileTrigger';
-import { flushScheduleState, loadScheduleState, pruneScheduleState } from './scheduleState';
+import { flushScheduleState, loadScheduleState, patchTriggerState, pruneScheduleState } from './scheduleState';
 import { FlowQueue, QUEUE_CANCELLED } from './flowQueue';
 import { llmLane } from './lanes';
 import { conversationPathKey } from '../conversationPaths';
@@ -76,9 +76,12 @@ export function builtinBuildContext(): BuiltinBuildContext {
   };
 }
 
-async function withSignedInMark(context: Record<string, string>, botRun: boolean): Promise<Record<string, string>> {
-  const signIn = await signInUseForRun(botRun, context);
-  return signIn === 'none' ? context : { ...context, [SIGNED_IN_RUN_KEY]: signIn };
+async function withRunMarks(context: Record<string, string>, botRun: boolean): Promise<Record<string, string>> {
+  const { use, sites, ownerRun } = await signInMarkForRun(botRun, context);
+  const scoped = ownerRun ? context : { ...context, [PUBLIC_WEB_RUN_KEY]: '1' };
+  if (use === 'none') return scoped;
+  const marked = { ...scoped, [SIGNED_IN_RUN_KEY]: use };
+  return sites.length ? { ...marked, [SIGNED_IN_SITES_RUN_KEY]: sites.join(',') } : marked;
 }
 
 export interface FlowBotCommandDef {
@@ -105,7 +108,10 @@ export class FlowManager {
     if (fire?.systemEvent && !this.admitSystemFire(flowId, fire.systemEvent)) return;
     if (fire?.file) return this.runForFile(flowId, extraContext, fire);
     if (fire?.message) return this.runForMessages(flowId, extraContext, fire);
-    return this.createQueueExecution(flowId, extraContext, 'ui', fire).result;
+    const { result } = this.createQueueExecution(flowId, extraContext, 'ui', fire);
+    const onceKey = fire?.onceKey;
+    if (onceKey) void result.finally(() => patchTriggerState(onceKey, { onceUnfinished: undefined }));
+    return result;
   }, (flowIds) => sendToRenderer(IPC.FLOW_WATCH_MISSING, flowIds));
   private queue = new FlowQueue();
   private failureStreaks = new FailureStreaks();
@@ -121,8 +127,9 @@ export class FlowManager {
       await saveFlowsToDisk(this.flows);
     }
     await loadScheduleState();
-    pruneScheduleState(this.flows.map((flow) => flow.id));
+    if (!flowsFileUnread()) pruneScheduleState(this.flows.map((flow) => flow.id));
     this.triggers.registerAll(this.flows);
+    for (const flow of this.triggers.takeInterruptedOnce()) notifyOnceInterrupted(flow);
     if (launchedByRelaunch()) sendLog('📋 [Flow] Yobi restarted itself — startup triggers skipped');
     else this.triggers.fireStartup();
     if (this.flows.length > 0) this.pruneFlowData();
@@ -423,6 +430,10 @@ export class FlowManager {
     return this.queue.cancelQueued(taskId);
   }
 
+  stopTask(taskId: string): boolean {
+    return this.queue.stop(taskId);
+  }
+
   private failureResult(
     flowId: string,
     error: string,
@@ -500,16 +511,20 @@ export class FlowManager {
     const {
       [INTERACTIVE_RUN_KEY]: _interactive,
       [SIGNED_IN_RUN_KEY]: _signedIn,
+      [SIGNED_IN_SITES_RUN_KEY]: _signedInSites,
       [BOT_RUN_KEY]: _botRun,
+      [PUBLIC_WEB_RUN_KEY]: _publicWeb,
       ...callerContext
     } = extraContext ?? {};
     const runContext = source === 'chat'
       ? { ...callerContext, [INTERACTIVE_RUN_KEY]: '1' }
       : source === 'bot' ? { ...callerContext, [BOT_RUN_KEY]: '1' } : callerContext;
+    const stop = new AbortController();
+    const runSignal = stopSignal ? AbortSignal.any([stop.signal, stopSignal]) : stop.signal;
     const result = this.queue.enqueue(
       taskId,
       `[Flow] ${flow.name || flowId}`,
-      async () => this.execute(flowId, await withSignedInMark(runContext, source === 'bot'), fire, onStepProgress, stopSignal),
+      async () => this.execute(flowId, await withRunMarks(runContext, source === 'bot'), fire, onStepProgress, runSignal),
       (err) => {
         const message = err instanceof Error ? err.message : String(err);
         if (message !== QUEUE_CANCELLED) return this.failureResult(flowId, message, flow.steps.length);
@@ -522,6 +537,8 @@ export class FlowManager {
       undefined,
       undefined,
       isBuiltinFlowId(flowId) ? 'builtin' : 'shared',
+      undefined,
+      () => stop.abort(),
     );
     return { taskId, result };
   }
@@ -705,7 +722,8 @@ export class FlowManager {
       const onLog = (log: FlowExecutionLog): void => {
         sendToRenderer(IPC.FLOW_EXECUTION_LOG, log);
       };
-      const result = await publicWebOnlyIf(flow.publicWebOnly === true, () => runInMetricDomain(
+      const publicWebOnly = flow.publicWebOnly === true || extraContext?.[PUBLIC_WEB_RUN_KEY] === '1';
+      const result = await publicWebOnlyIf(publicWebOnly, () => runInMetricDomain(
         'flow',
         () => executeFlow(
           flow,
@@ -909,4 +927,15 @@ export class FlowManager {
     if (variablesNeedNorm) next.variables = variables;
     return next;
   }
+}
+
+function notifyOnceInterrupted(flow: FlowDefinition): void {
+  const strings = getLangCache();
+  sendWebNotification(
+    t(strings, 'notify.flow.onceInterrupted.title'),
+    t(strings, 'notify.flow.onceInterrupted.body', { flow: flow.name }),
+    'error',
+    undefined,
+    flowNoticeId(flow.id),
+  );
 }

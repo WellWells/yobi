@@ -1,3 +1,4 @@
+import './useProjectTmp';
 import * as fs from 'node:fs';
 import { builtinModules } from 'node:module';
 import * as path from 'node:path';

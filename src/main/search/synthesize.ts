@@ -1,16 +1,16 @@
-import { runByokCompletion } from '../providers/byokClient';
+import { runByokSearchCompletion } from './byokCall';
 import { getProviderLabel, preparePromptForProvider, runAutomation } from '../providers';
 import { isByokTargetUrl } from '../../shared/types';
 import { formatPromptDateWithWeekday, relativeYearSentence } from '../../shared/promptDate';
 import { fenceUntrusted } from '../../shared/promptFencing';
 import { languageForLocale } from '../../shared/localeLanguage';
-import { answerLanguageFor, UNLESS_ASKED_OTHERWISE } from '../../shared/answerLanguage';
+import { answerLanguageFor, ASKED_LANGUAGE_FIRST, UNLESS_ASKED_OTHERWISE } from '../../shared/answerLanguage';
 import { mdLinkDestination } from '../../shared/citations';
 import { ensureWorkerWindow } from '../windows';
-import { llmLane } from '../flow/lanes';
 import { yieldRunSlot } from '../flow/flowQueue';
+import { stopSignal, throwIfStopped } from '../flow/stopSignal';
+import { workerTurn } from '../flow/workerTurn';
 import { sendLog } from '../helpers';
-import { workerWindowUnavailable } from '../workerWindowError';
 import type { SourceDoc } from './types';
 
 const BYOK_IDLE_TIMEOUT_MS = 120_000;
@@ -200,7 +200,7 @@ export function buildCitedPrompt(opts: CitedPromptOptions): string {
   } = opts;
   const rules = lean ? LEAN_RULES : FULL_RULES;
   const language = asker ? answerLanguageFor(asker, locale, uiLanguage) : languageForLocale(locale);
-  const unlessAsked = asker && uiLanguage ? UNLESS_ASKED_OTHERWISE : '';
+  const unlessAsked = asker ? UNLESS_ASKED_OTHERWISE : '';
   const sources = docs
     .map((doc) => [
       `[${doc.id}] ${clampField(doc.url, rules.headerFieldMax)}${doc.summaryOnly ? ` (${SUMMARY_LABEL})` : ''}`,
@@ -212,7 +212,7 @@ export function buildCitedPrompt(opts: CitedPromptOptions): string {
 
   return [
     'You are a research assistant. Answer the question using ONLY the numbered sources below.',
-    `Write the answer in ${language}, formatted as Markdown.`,
+    `Write the answer in ${language}${unlessAsked}, formatted as Markdown.`,
     ...contextLines(locale, now),
     '',
     ...rules.citations,
@@ -237,7 +237,9 @@ export function buildCitedPrompt(opts: CitedPromptOptions): string {
     fenceUntrusted('sources', sources),
     '',
     'OUTPUT RULES (critical):',
-    `- Write the whole answer in ${language}${unlessAsked}, even when the question or the sources are in another language.`,
+    asker
+      ? `- ${ASKED_LANGUAGE_FIRST} Otherwise write the whole answer in ${language}, even when the question or the sources are in another language.`
+      : `- Write the whole answer in ${language}, even when the question or the sources are in another language.`,
     ...(asker ? [ANSWER_IN_TEXT_ONLY] : []),
     ...(asker && part ? [PART_ONLY] : []),
   ].join('\n');
@@ -254,16 +256,15 @@ export async function runWorkerCompletion(
   label: string,
   opts: { refuseCut?: boolean } = {},
 ): Promise<string> {
+  throwIfStopped();
   const queuedAt = Date.now();
-  return yieldRunSlot(() => llmLane.runExclusive(async () => {
+  return yieldRunSlot(() => workerTurn(targetUrl, stopSignal(), () => ensureWorkerWindow(targetUrl), async (workerWin) => {
     const startedAt = Date.now();
     const queued = startedAt - queuedAt;
     const prepared = preparePromptForProvider(prompt, targetUrl, opts);
     if (prepared.truncated) {
       sendLog(`✂️ [Search] Prompt truncated to ${prepared.capLabel} for ${getProviderLabel(targetUrl)}`);
     }
-    const workerWin = await ensureWorkerWindow(targetUrl);
-    if (!workerWin || workerWin.isDestroyed()) throw workerWindowUnavailable();
     try {
       const { response } = await runAutomation(workerWin, prepared.prompt, timeoutMs, targetUrl);
       return response;
@@ -275,10 +276,7 @@ export async function runWorkerCompletion(
 }
 
 export async function synthesize(prompt: string, targetUrl: string): Promise<string> {
-  if (isByokTargetUrl(targetUrl)) {
-    const { response } = await yieldRunSlot(() => runByokCompletion(targetUrl, prompt, BYOK_IDLE_TIMEOUT_MS));
-    return response;
-  }
+  if (isByokTargetUrl(targetUrl)) return runByokSearchCompletion(prompt, targetUrl, BYOK_IDLE_TIMEOUT_MS);
   return runWorkerCompletion(prompt, targetUrl, WEB_PROVIDER_TIMEOUT_MS, 'synthesis', { refuseCut: true });
 }
 

@@ -7,9 +7,9 @@ import { FlowAbortError, llmIdleTimeoutMs } from '../runtime';
 import { execLlm } from '../skills/actions';
 import type { FlowExecutorDeps } from '../types';
 
-export const AGODA_REVIEWS_BRIEF = '- "agoda_reviews": A hotel\'s Agoda + Booking.com guest reviews, analysed for "question" (user\'s words; blank = overview). For lodging reviews use it or gmap_reviews before research; no link: search "<hotel> agoda". config: "url" (REQUIRED).';
+export const AGODA_REVIEWS_BRIEF = '- "agoda_reviews": A hotel\'s Agoda + Booking.com guest reviews, analysed for "question" (user\'s words; blank = overview). For lodging reviews use it or Google Maps reviews before research; no link: search "<hotel> agoda". config: "url" (REQUIRED).';
 
-export const AGODA_REVIEWS_LINE = '- "agoda_reviews": A hotel\'s reputation from its Agoda guest reviews (Booking.com\'s for the same hotel come with them), read and analysed for the question. For lodging reviews use it and "gmap_reviews" before research. It needs the hotel\'s agoda.com page: without one, "search" "<hotel name> agoda" and pass the agoda.com/…/hotel/… or …/reviews/… link it returns. config keys: "url" (REQUIRED), "question" (the user\'s question in their words; blank = an overall report) → returns: an analysis of up to 100 sampled reviews (newest and lowest-rated), with the hotel\'s Agoda score and the sample\'s size and dates.';
+export const AGODA_REVIEWS_LINE = '- "agoda_reviews": A hotel\'s reputation from its Agoda guest reviews (Booking.com\'s for the same hotel come with them), read and analysed for the question. For lodging reviews use it and the Google Maps reviews before research. It needs the hotel\'s agoda.com page: without one, "search" "<hotel name> agoda" and pass the agoda.com/…/hotel/… or …/reviews/… link it returns. config keys: "url" (REQUIRED), "question" (the user\'s question in their words; blank = an overall report) → returns: an analysis of up to 100 sampled reviews (newest and lowest-rated), with the hotel\'s Agoda score and the sample\'s size and dates.';
 
 export interface AgodaToolContext {
   deps: FlowExecutorDeps;

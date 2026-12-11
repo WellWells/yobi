@@ -34,7 +34,11 @@ const SJS_SCRIPTS_RE = /<script type="application\/json"[^>]*\bdata-sjs\b[^>]*>(
 
 export interface ScriptJsonOptions {
   sjsOnly: boolean;
-  marker?: string;
+  marker?: string | readonly string[];
+}
+
+function markedBy(block: string, marker: string | readonly string[]): boolean {
+  return typeof marker === 'string' ? block.includes(marker) : marker.some((m) => block.includes(m));
 }
 
 const INIT_DATA_RE = /AF_initDataCallback\(\{key: '(ds:\d+)', hash: '[^']*', data:([\s\S]*?), sideChannel: \{\}\}\);<\/script>/g;
@@ -62,7 +66,7 @@ export function at(value: unknown, ...path: number[]): unknown {
 export function* scriptJson(html: string, options: ScriptJsonOptions): Generator<unknown> {
   const re = options.sjsOnly ? SJS_SCRIPTS_RE : ALL_SCRIPTS_RE;
   for (const match of html.matchAll(re)) {
-    if (options.marker !== undefined && !match[1].includes(options.marker)) continue;
+    if (options.marker !== undefined && !markedBy(match[1], options.marker)) continue;
     let parsed: unknown;
     try {
       parsed = JSON.parse(match[1]);

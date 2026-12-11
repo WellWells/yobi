@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import type { Readable, Writable } from 'node:stream';
-import { BrowserClosedError, CdpPipe } from './cdpPipe';
+import { CdpPipe } from './cdpPipe';
 
 export const BROWSER_FLAGS = [
   '--no-first-run',
@@ -180,10 +180,6 @@ export async function closeBrowser(profileDir: string): Promise<void> {
   await starting.get(profileDir)?.catch(() => undefined);
   const entry = running.get(profileDir);
   if (entry) await closeRunning(entry);
-}
-
-export function isBrowserClosed(err: unknown): boolean {
-  return err instanceof BrowserClosedError;
 }
 
 const PROBE_TIMEOUT_MS = 10_000;

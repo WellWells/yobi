@@ -6,8 +6,6 @@ export interface LineAccountsConfig {
 
 export const LINE_SCOPE_ALL = 'all';
 
-export const DEFAULT_LINE_ACCOUNTS: LineAccountsConfig = { scope: LINE_SCOPE_ALL, bot: {} };
-
 export function botEnabledFor(cfg: LineAccountsConfig, id: string): boolean {
   return cfg.bot[id] ?? id === 'pc';
 }

@@ -10,6 +10,7 @@ import { runDeepResearch } from './deep';
 import { harvest, selectTargets, HARVEST_SPARE_TARGETS } from './harvest';
 import { rankHits, rankSourcesScored } from './rank';
 import { postKey, rankByQuality } from './hitQuality';
+import { throwIfStopped } from '../flow/stopSignal';
 import { distinctQueries } from './queryNormalize';
 import type { ScoredSource } from './rank';
 import { extractRelevant } from './extract';
@@ -96,6 +97,7 @@ async function runQueries(
   locale: string,
   onProgress?: (progress: SearchProgress) => void,
 ): Promise<{ hits: SerpHit[]; challenged: boolean }> {
+  throwIfStopped();
   let challenged = false;
   const distinct = distinctQueries(queries);
   if (distinct.length < queries.length) sendLog(`🔎 [Search] ${queries.length - distinct.length} near-duplicate query(ies) not sent`);
@@ -134,8 +136,8 @@ async function collectHits(plan: QueryPlan, locale: string, onProgress?: (progre
   return { hits: retry.hits, partiallyBlocked: retry.challenged };
 }
 
-export async function searchSourceList(query: string, locale: string, limit: number): Promise<SerpHit[]> {
-  const plan = planQuery(query);
+export async function searchSourceList(query: string, locale: string, limit: number, recent?: TemporalFilter): Promise<SerpHit[]> {
+  const plan = { ...planQuery(query), ...(recent ? { temporal: recent } : {}) };
   sendLog(`🔎 [Search] list mode temporal=${plan.temporal} — "${preview(query)}"`);
   const { hits } = await collectHits(plan, locale);
   return selectTargets(rankHits(hits, [query, ...plan.queries].join('\n')), limit);
@@ -319,9 +321,10 @@ export async function runWebSearch(
   urls: readonly string[] = [],
   plannedQuestion = false,
   asker?: SearchAsker,
+  recent?: TemporalFilter,
 ): Promise<SearchOutcome> {
   if (urls.length > 0) return runOverGivenUrls(query, targetUrl, locale, onProgress, maxSourcesOverride, history, urls, asker);
-  if (mode === 'deep') return runDeepResearch(query, targetUrl, locale, onProgress, history, asker);
+  if (mode === 'deep') return runDeepResearch(query, targetUrl, locale, onProgress, history, asker, recent);
   const isByok = isByokTargetUrl(targetUrl);
   const channel = plannerChannel(targetUrl, mode, history, query, plannedQuestion);
   onProgress?.({
@@ -334,7 +337,8 @@ export async function runWebSearch(
     ],
   });
   if (channel !== 'none') onProgress?.({ stage: 'planning', queries: [] });
-  const plan = await buildPlan(channel, query, targetUrl, locale, history, mode);
+  const planned = await buildPlan(channel, query, targetUrl, locale, history, mode);
+  const plan = recent ? { ...planned, temporal: recent } : planned;
   sendLog(`🔎 [Search] mode=${mode} temporal=${plan.temporal} queries=${plan.queries.length} — "${preview(query)}"`);
   if (channel !== 'none') sendLog(`🔎 [Search] planned queries: ${JSON.stringify(plan.queries)}`);
 
@@ -356,6 +360,7 @@ export async function runWebSearch(
   const maxSources = maxSourcesOverride ?? defaultMaxSources;
   const settle = maxSourcesOverride === undefined && (mode === 'quick' || !isByok) ? SETTLE : undefined;
   const targets = selectTargets(orderedHits, maxSources + HARVEST_SPARE_TARGETS, true);
+  throwIfStopped();
   onProgress?.({ stage: 'fetching', count: Math.min(targets.length, maxSources) });
   const mapper = isByok && mode === 'standard' && mapsInParallel(targetUrl)
     ? createDocumentMapper(question, targetUrl, locale, plan.queries.join('\n'))
@@ -430,6 +435,7 @@ async function runOverGivenUrls(
   const maxSources = maxSourcesOverride ?? unique.length;
   sendLog(`🔎 [Search] reading ${unique.length} given page(s) — "${preview(query)}"`);
   onProgress?.({ stage: 'outline', phases: ['read', 'write'] });
+  throwIfStopped();
   onProgress?.({ stage: 'fetching', count: Math.min(unique.length, maxSources) });
 
   const docs = await harvest(

@@ -6,7 +6,7 @@ export interface ByokTranscript {
   messages: ByokChatMessage[];
   baseChars: number;
   pending: ByokChatMessage[];
-  head?: number;
+  heads?: readonly number[];
 }
 
 export interface NativeReply {
@@ -22,7 +22,7 @@ export function resetByokTranscript(transcript: ByokTranscript, baseChars: numbe
   transcript.messages = [];
   transcript.pending = [];
   transcript.baseChars = baseChars;
-  delete transcript.head;
+  delete transcript.heads;
 }
 
 function resultChars(results: readonly ByokToolResult[] | undefined): number {

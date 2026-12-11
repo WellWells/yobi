@@ -6,6 +6,7 @@ export interface AgentFunctionFacts {
   mcp: boolean;
   ask: boolean;
   deliver: boolean;
+  memory: boolean;
 }
 
 const OBJECT_ANY = { type: 'object', additionalProperties: true } as const;
@@ -19,6 +20,11 @@ const RUN_LEVEL_PROPERTIES = {
 } as const;
 
 const DOING = { type: 'string', description: 'A few words for the step title, as the rules ask.' } as const;
+
+const FINISH_MEMORY = {
+  type: 'array', items: { type: 'string' },
+  description: 'What the MEMORY rule says to save or change, one line each ("memory_add: …"): only what the user told you about their own life that will still matter in a month. Text they gave you to translate, rewrite, reply to or summarize does not count, even where it says "I". Leave out when there is nothing.',
+} as const;
 
 function spec(
   name: string, description: string, properties: Record<string, unknown>, required: readonly string[],
@@ -66,6 +72,7 @@ export function agentFunctionSpecs(facts: AgentFunctionFacts): ByokToolSpec[] {
     spec('finish', 'Give the final answer. Only call alone.', {
       title: { type: 'string', description: 'A short headline.' },
       content: { type: 'string', description: 'The answer.' },
+      ...(facts.memory ? { memory: FINISH_MEMORY } : {}),
       done: { type: 'boolean', description: 'false if part of the GOAL is undone.' },
       missing: { type: 'string', description: 'What is left, when done is false.' },
     }, ['content']),

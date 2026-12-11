@@ -13,7 +13,8 @@ import { writeFileAtomic } from '../atomicWrite';
 import { OFFICE_CALL_TIMEOUT_MS } from './officeAvailability';
 import { printOfficeHtmlFile } from '../pdf/officeHtmlPrint';
 import { OFFICE_TOOL_NAME, checkOfficeCommand, loadSkillCall, officeSkillPage } from './officeCommand';
-import { officePathPolicy, officeWorkspaceDir } from './officePaths';
+import { officePathPolicy, officeWorkspaceDir, ownFilesOnly } from './officePaths';
+import type { McpCallAccess } from '../mcp/mcpTypes';
 import { sandboxedText } from './officeText';
 
 const PDF_OUT_MISSING = 'invalid command: name the PDF to write, e.g. ["view","report.docx","pdf","--out","report.pdf"].';
@@ -41,6 +42,14 @@ async function printOfficePdf(upstream: Client, document: string, out: string, s
   } finally {
     await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
   }
+}
+
+export async function prepareOfficeCall(args: Record<string, unknown>, access: McpCallAccess): Promise<{ args: Record<string, unknown> } | { denied: string }> {
+  const policy = access.localFiles === false
+    ? ownFilesOnly(await officePathPolicy(false), access)
+    : await officePathPolicy(access.readAnywhere === true);
+  const checked = await checkOfficeCommand(args.command, policy);
+  return 'denied' in checked ? { denied: checked.denied } : { args };
 }
 
 export async function connectOfficeMcp(clientName: string, clientVersion: string): Promise<InProcessConnection> {
@@ -76,7 +85,7 @@ export async function connectOfficeMcp(clientName: string, clientVersion: string
     tools: [tool],
     dispatch: async (toolName, args, signal) => {
       if (toolName !== OFFICE_TOOL_NAME) throw new ToolError('UnknownTool', `unknown tool: ${toolName}`);
-      const checked = await checkOfficeCommand(args.command, await officePathPolicy());
+      const checked = await checkOfficeCommand(args.command, await officePathPolicy(true));
       if ('denied' in checked) return new RelayedToolResult(textOnlyError(checked.denied));
       if (checked.ok.pdfOf) {
         const out = checked.ok.writes.find((file) => /\.pdf$/i.test(file));

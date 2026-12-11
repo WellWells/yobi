@@ -1,11 +1,10 @@
-import { runByokCompletion } from '../providers/byokClient';
-import { yieldRunSlot } from '../flow/flowQueue';
 import { fenceUntrusted } from '../../shared/promptFencing';
 import { extractJsonFromLlmResponse } from '../../shared/llmJsonExtract';
 import { sendLog } from '../helpers';
 import { planQuery } from './router';
 import { MAX_PLAN_QUERIES } from './types';
 import { languageForLocale, runWorkerCompletion } from './synthesize';
+import { runByokSearchCompletion } from './byokCall';
 import type { QueryPlan, TemporalFilter } from './types';
 
 export const PLANNER_DEADLINE_MS = 6_000;
@@ -47,12 +46,8 @@ export function planQueryLlm(
   quick = false,
 ): Promise<QueryPlan> {
   const deadlineMs = quick ? QUICK_PLANNER_DEADLINE_MS : PLANNER_DEADLINE_MS;
-  return runPlanner(query, locale, history, async (prompt) => {
-    const { response } = await yieldRunSlot(() => runByokCompletion(
-      targetUrl, prompt, deadlineMs, AbortSignal.timeout(deadlineMs),
-    ));
-    return response;
-  });
+  return runPlanner(query, locale, history, (prompt) =>
+    runByokSearchCompletion(prompt, targetUrl, deadlineMs, AbortSignal.timeout(deadlineMs)));
 }
 
 export function planQueryWeb(

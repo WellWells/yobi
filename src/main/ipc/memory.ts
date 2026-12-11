@@ -1,8 +1,16 @@
-import { ipcMain } from 'electron';
+import { app, ipcMain } from 'electron';
+import * as path from 'node:path';
 import { IPC, isBotPlatform } from '../../shared/types';
+import { toIsoDate } from '../../shared/localTime';
+import { memoryExportText } from '../../shared/memoryTransfer';
+import type { MemoryExportFileResult } from '../../shared/memoryTransfer';
 import { normalizeMemoryNotes } from '../../shared/userMemory';
 import type { BotSelfChange, MemoryEditFailure, MemoryEditResult, UserMemorySnapshot } from '../../shared/userMemory';
-import { sendLog, sendToRenderer } from '../helpers';
+import { writeFileAtomic } from '../atomicWrite';
+import { buildSafeFileNameFromTitle } from '../files';
+import { getMainWindow, sendLog, sendToRenderer } from '../helpers';
+import { getLangCache, localizeUserFacingError, t } from '../i18n';
+import { showSaveDialogForWin } from './context';
 import {
   addMemoryEntry,
   editMemoryEntry,
@@ -28,6 +36,26 @@ async function edit(apply: (state: UserMemoryState) => MemoryStateOutcome): Prom
   });
   const snapshot = memorySnapshot(state);
   return refused.reason ? { ok: false, reason: refused.reason, snapshot } : { ok: true, snapshot };
+}
+
+async function exportToFile(): Promise<MemoryExportFileResult> {
+  const { entries } = await loadUserMemory();
+  if (entries.length === 0) return { status: 'empty' };
+  const stem = buildSafeFileNameFromTitle(`${t(getLangCache(), 'settings.memory.title')} ${toIsoDate(new Date())}`);
+  try {
+    const picked = await showSaveDialogForWin(getMainWindow(), {
+      defaultPath: path.join(app.getPath('documents'), `${stem}.md`),
+      filters: [{ name: 'Markdown', extensions: ['md'] }],
+    });
+    if (picked.canceled || !picked.filePath) return { status: 'cancelled' };
+    await writeFileAtomic(picked.filePath, memoryExportText(entries));
+    sendLog(`🧠 [Memory] exported ${entries.length} entries to a file`);
+    return { status: 'saved', filePath: picked.filePath };
+  } catch (err: unknown) {
+    const error = err instanceof Error ? err.message : String(err);
+    sendLog(`⚠️ [Memory] export failed: ${error}`);
+    return { status: 'failed', error: localizeUserFacingError(error, getLangCache()) };
+  }
 }
 
 export function registerMemoryHandlers(onBotSelfChanged?: () => void): void {
@@ -63,7 +91,9 @@ export function registerMemoryHandlers(onBotSelfChanged?: () => void): void {
     return memorySnapshot(state);
   });
 
-  ipcMain.handle(IPC.MEMORY_UNDO, async (_event, rawNote: unknown): Promise<{ ok: boolean; snapshot: UserMemorySnapshot }> => {
+  ipcMain.handle(IPC.MEMORY_EXPORT_FILE, (): Promise<MemoryExportFileResult> => exportToFile());
+
+  ipcMain.handle(IPC.MEMORY_UNDO,async (_event, rawNote: unknown): Promise<{ ok: boolean; snapshot: UserMemorySnapshot }> => {
     const [note] = normalizeMemoryNotes([rawNote]);
     const { state, result } = await updateUserMemory((current) => {
       const next = note ? undoMemoryNote(current, note, new Date().toISOString()) : null;

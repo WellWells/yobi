@@ -74,6 +74,21 @@ const TOOL_PHRASES: readonly RegExp[] = [
   new RegExp(`(?:今天|今日|最近|這週|这周|本週|本周)[^。\\n]{0,8}?(?:新聞|新闻|頭條|头条|大事)`),
 ];
 
+const SUE = '(?:提告|告(?!訴|诉|白|知|一段落|別|别|示|急|辭|辞|終|终|吹|誡|诫|狀|状)|起訴|起诉|告發|告发)';
+const LEGAL_PHRASES: readonly RegExp[] = [
+  new RegExp(`(?:可以|能否|能|會|会)(?:被|去|跟|向)?[^。\\n]{0,4}?${SUE}[^。\\n]{0,8}?(?:嗎|吗|呢|\\?|？)`),
+  new RegExp(`(?:可不可以|能不能|該不該|该不该|要不要|會不會|会不会|要怎麼|要怎么|怎麼|怎么|如何)(?:被|去|跟|向)?[^。\\n]{0,4}?${SUE}`),
+  /(?:如何|怎麼|怎么|要怎麼|要怎么)(?:提告|起訴|起诉|告發|告发|申請支付命令|申请支付命令|聲請調解|声请调解)/,
+  new RegExp(`(?:違法|违法|犯法|觸法|触法|犯罪|侵權|侵权|詐欺罪|诈欺罪|誹謗|诽谤|妨害名譽|妨害名誉|公然侮辱|恐嚇|恐吓|違約金|违约金)${ASKING}`),
+  /(?<!(?:JSON|json|XML|xml|YAML|yaml|語法|语法|格式|email|Email|網址|网址|變數|变量|regex|正則|正则|參數|参数)[^。\n]{0,6})(?:合法|合不合法|違憲|违宪)(?:嗎|吗|呢|\?|？)/,
+  /[\p{Script=Han}]{1,10}(?:法|條例|条例|細則|细则|辦法|办法)\s*第\s*[\d一二三四五六七八九十百千]+\s*[條条]/u,
+  /(?:法院|法官|判決|判决|實務|实务)[^。\n]{0,10}?(?:怎麼判|怎么判|會判|会判|見解|见解)|(?:會|会)(?:被)?判(?:刑|幾年|几年|多久|緩刑|缓刑)|判(?:幾年|几年|多久)(?:嗎|吗|呢|\?|？)?/,
+  /(?:會|会|要)被(?:罰|罚)|(?:罰|罚)(?:款|金|鍰|锾)?(?:多少|幾|几)|(?:罰則|罚则)/,
+  /法律(?:諮詢|咨询|問題|问题|責任|责任|效力)|(?:請|请|找)律師[^。\n]{0,6}?(?:嗎|吗|呢|\?|？)/,
+  /(?<![a-z])(?:is\s+(?:it|this|that)\s+(?:legal|illegal|against\s+the\s+law)|can\s+(?:i|we|they|he|she|my\s+\w+)\s+(?:sue|be\s+sued)|(?:will|could|can)\s+i\s+be\s+(?:sued|fined|charged)|legal\s+advice)(?![a-z])/i,
+];
+const LEGAL_PHRASES_ALL: readonly RegExp[] = LEGAL_PHRASES.map((pattern) => new RegExp(pattern.source, `${pattern.flags.replace('g', '')}g`));
+
 const KNOWLEDGE: readonly RegExp[] = [
   /(?:小說|小说|故事|劇情|剧情|劇|剧|書|书|夢|梦|電影|电影|遊戲|游戏|漫畫|漫画|動畫|动画)(?:裡|里|中)[^。，,\n]{0,10}?(?:下雨|下雪|有雨|有雪|天氣|天气)|你(?:喜歡|喜欢|愛|爱|討厭|讨厌)/,
   /原理|為什麼|为什么|為何|为何|什麼意思|什么意思|是怎麼(?!樣)|是怎么(?!样)|的影響|的影响|定義|定义|由來|由来|怎麼(?:計算|算|決定|換算|形成|運作|產生|來的)|怎么(?:计算|算|决定|换算|形成|运作|产生|来的)/,
@@ -93,7 +108,8 @@ export function looksLikeToolRequest(text: string): boolean {
   if (!scope) return false;
   return scope
     .split(/(?<=[。！!？?\n])/)
-    .some((clause) => !KNOWLEDGE.some((pattern) => pattern.test(clause)) && TOOL_PHRASES_ALL.some((pattern) => asksLive(pattern, clause)));
+    .some((clause) => LEGAL_PHRASES_ALL.some((pattern) => asksLive(pattern, clause))
+      || (!KNOWLEDGE.some((pattern) => pattern.test(clause)) && TOOL_PHRASES_ALL.some((pattern) => asksLive(pattern, clause))));
 }
 
 const TOOL_PHRASES_ALL: readonly RegExp[] = TOOL_PHRASES.map((pattern) => new RegExp(pattern.source, `${pattern.flags.replace('g', '')}g`));

@@ -12,7 +12,8 @@ function configuredKnowledgeIds(ids: readonly string[]): string[] {
   return ids.filter((id) => config.knowledgeBases.some((kb) => kb.id === id));
 }
 import { loadLanguageData, t } from '../i18n';
-import { cancelAllAgentConfirms } from '../chat/agentConfirmBridge';
+import { cancelAllAgentConfirms, redirectAgentConfirms } from '../chat/agentConfirmBridge';
+import { postNote, takeBackNotes } from '../flow/agent/runNotes';
 import { executeAgentRun } from '../chat/agentCommand';
 import { mergeConversationThread } from '../chat/conversationStore';
 import { keepFailedTurn } from '../chat/failedTurns';
@@ -212,7 +213,7 @@ export function registerAgentHandlers(ctx: IpcContext): void {
       });
       try {
         const running = (async (): Promise<AgentCommandResult> => {
-          const result = await executeAgentRun(deps, { state, strings });
+          const result = await executeAgentRun(deps, { state, strings, readAnywhere: true });
           await closeUnanswered(state, result);
           return settleUnanswered(result, askedOf(state, goal));
         })();
@@ -256,12 +257,15 @@ export function registerAgentHandlers(ctx: IpcContext): void {
     state.status = 'running';
     state.error = undefined;
     state.errorDetail = undefined;
+    state.failure = undefined;
+    state.usage = undefined;
     state.updatedAt = new Date().toISOString();
     const result = await executeAgentRun(deps, {
       state,
       resumeFrom,
       strings,
       deliveredPrompt: answer || state.goal,
+      readAnywhere: true,
     });
     await closeUnanswered(state, result);
     return settleUnanswered(result, askedOf(state, asked.prompt, asked.again));
@@ -270,9 +274,20 @@ export function registerAgentHandlers(ctx: IpcContext): void {
   ipcMain.handle(IPC.AGENT_CANCEL, async (_event, runId: string, takeBack?: unknown): Promise<boolean> => {
     const id = (runId ?? '').trim();
     const aborted = abortRun(id);
-    if (aborted && takeBack === true) takenBackRuns.add(id);
+    if (aborted && takeBack === true) {
+      takenBackRuns.add(id);
+      takeBackNotes(id);
+    }
     if (aborted) cancelAllAgentConfirms('the run was cancelled');
     return aborted;
+  });
+
+  ipcMain.handle(IPC.AGENT_NOTE, async (_event, runId: unknown, text: unknown): Promise<boolean> => {
+    if (typeof runId !== 'string' || typeof text !== 'string') return false;
+    if (!postNote(runId.trim(), text)) return false;
+    const closed = redirectAgentConfirms(runId.trim());
+    sendLog(`✍️ [Agent] the user wrote to the run while it worked${closed > 0 ? ' — its confirmation set aside' : ''}`);
+    return true;
   });
 
   ipcMain.handle(IPC.AGENT_LIST_RESUMABLE, async (): Promise<AgentRunSummary[]> => {

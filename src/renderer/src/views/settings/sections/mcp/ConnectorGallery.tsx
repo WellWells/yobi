@@ -20,7 +20,7 @@ import { connectorBotAccess } from './connectorBotAccess';
 import { MCP_CATEGORIES } from '../../../../../../shared/mcpCatalog';
 import {
   BUILTIN_CALENDAR_SERVER_ID, BUILTIN_MAIL_SERVER_ID, BUILTIN_PAGE_SERVER_ID, BUILTIN_PTT_SERVER_ID, BUILTIN_RAIL_SERVER_ID, BUILTIN_THUNDERBIRD_SERVER_ID,
-  BUILTIN_OFFICE_SERVER_ID, BUILTIN_TRANSLATE_SERVER_ID, BUILTIN_TWLAW_SERVER_ID, BUILTIN_X_SERVER_ID, BUILTIN_YAHOO_REALTIME_SERVER_ID, BUILTIN_LYRICS_SERVER_ID, BUILTIN_YOBI_SERVER_ID, OFFICE_TOOL_MISSING_ERROR, THUNDERBIRD_UNAVAILABLE_ERROR,
+  BUILTIN_OFFICE_SERVER_ID, BUILTIN_TRANSLATE_SERVER_ID, BUILTIN_TWLAW_SERVER_ID, BUILTIN_X_SERVER_ID, BUILTIN_YAHOO_REALTIME_SERVER_ID, BUILTIN_LYRICS_SERVER_ID, BUILTIN_MAPS_SERVER_ID, BUILTIN_YOBI_SERVER_ID, BUILTIN_YOUTUBE_SERVER_ID, OFFICE_TOOL_MISSING_ERROR, THUNDERBIRD_UNAVAILABLE_ERROR,
 } from '../../../../../../shared/builtinConnectors';
 import { MailAccountSetup } from './MailAccountSetup';
 import { CalendarAccountSetup } from './CalendarAccountSetup';
@@ -142,6 +142,18 @@ export const ConnectorGallery: React.FC<Props> = ({ mcp, roster, t, sectionGap }
       description: t('settings.mcp.lyrics.desc'),
       toggleLabel: t('settings.mcp.lyrics.toggle'),
       whenOn: <Anchor component="button" fz="var(--font-size-xs)" onClick={() => useAppStore.getState().openSettingsCategory('bots')}>{t('settings.bot.perm.assign')}</Anchor>,
+    },
+    {
+      id: BUILTIN_MAPS_SERVER_ID,
+      title: t('settings.mcp.maps.title'),
+      description: t('settings.mcp.maps.desc'),
+      toggleLabel: t('settings.mcp.maps.toggle'),
+    },
+    {
+      id: BUILTIN_YOUTUBE_SERVER_ID,
+      title: t('settings.mcp.youtube.title'),
+      description: t('settings.mcp.youtube.desc'),
+      toggleLabel: t('settings.mcp.youtube.toggle'),
     },
     {
       id: BUILTIN_TRANSLATE_SERVER_ID,

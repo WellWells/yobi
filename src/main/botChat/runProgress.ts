@@ -60,7 +60,7 @@ export function createRunProgressBoard(now: () => number = Date.now): RunProgres
           delete step.sub;
           return;
         }
-        case 'helper': {
+        case 'subagent': {
           touch();
           const step = stepAt(event.turn);
           if (!step || event.step.status) return;

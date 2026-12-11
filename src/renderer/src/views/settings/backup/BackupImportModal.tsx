@@ -28,6 +28,7 @@ export const BackupImportModal: React.FC<Props> = ({ open, t, onClose, onImporte
   const [selected, setSelected] = useState<Set<BackupCategoryId>>(new Set());
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [pausedFlows, setPausedFlows] = useState(0);
 
   const reset = useCallback(() => {
     setZipPath('');
@@ -35,6 +36,7 @@ export const BackupImportModal: React.FC<Props> = ({ open, t, onClose, onImporte
     setSelected(new Set());
     setError('');
     setBusy(false);
+    setPausedFlows(0);
   }, []);
 
   useEffect(() => {
@@ -105,6 +107,10 @@ export const BackupImportModal: React.FC<Props> = ({ open, t, onClose, onImporte
         setError(backupRestoreFailure(t, result));
         return;
       }
+      if (result.flowsPaused) {
+        setPausedFlows(result.flowsPaused);
+        return;
+      }
       onClose();
     } finally {
       setBusy(false);
@@ -119,12 +125,19 @@ export const BackupImportModal: React.FC<Props> = ({ open, t, onClose, onImporte
     <AppModal
       opened={open}
       onClose={onClose}
-      title={inspect ? t('settings.backup.import.warningTitle') : t('settings.backup.import.title')}
+      title={pausedFlows > 0 ? t('settings.backup.import.doneTitle') : inspect ? t('settings.backup.import.warningTitle') : t('settings.backup.import.title')}
       icon={<Download size={16} />}
       size="md"
       zIndex={Z_MODAL}
     >
-      {!inspect ? (
+      {pausedFlows > 0 ? (
+        <Stack gap="md">
+          <Text fz="sm">{fillTemplate(t('settings.backup.import.flowsPaused'), { count: String(pausedFlows) })}</Text>
+          <Group justify="flex-end">
+            <AppButton variant="filled" onClick={onClose}>{t('settings.backup.import.close')}</AppButton>
+          </Group>
+        </Stack>
+      ) : !inspect ? (
         <Stack gap="md">
           <Box {...getRootProps()}>
             <input {...getInputProps()} />

@@ -15,8 +15,10 @@ import type {
   MemoryCurateProposeRequest,
   MemoryCurateProposeResult,
 } from '../shared/memoryCurate';
+import type { MemoryExportFileResult, MemoryImportResult } from '../shared/memoryTransfer';
 import type { AgentSkillView, BundledSkillChange, SkillImportResult, SkillImportSource, SkillInstallResult, SkillSaveResult } from '../shared/agentSkills';
 import type { TrustedCommand } from '../shared/trustedCommands';
+import type { LegalConsultationResult } from '../shared/legalAdvisor';
 import type {
   SkillDraftProgress, SkillDraftRequest, SkillDraftResult, SkillFilesView, SkillTestRequest,
   SkillTestResult, SkillTextFiles, SkillTryRequest, SkillTryResult,
@@ -174,6 +176,8 @@ export type ElectronAPI = {
   cancelMemoryCuration: () => Promise<boolean>;
   applyMemoryCuration: (proposalId: string, picks: MemoryCuratePick[]) => Promise<MemoryCurateApplyResult>;
   undoMemoryCuration: () => Promise<{ ok: boolean }>;
+  exportUserMemoryFile: () => Promise<MemoryExportFileResult>;
+  importUserMemoryFile: () => Promise<MemoryImportResult>;
   listSkills: () => Promise<AgentSkillView[]>;
   restoreBundledSkill: (change: BundledSkillChange) => Promise<SkillSaveResult>;
   setSkillEnabled: (name: string, enabled: boolean) => Promise<AgentSkillView[]>;
@@ -195,6 +199,8 @@ export type ElectronAPI = {
   draftSkill: (request: SkillDraftRequest) => Promise<SkillDraftResult>;
   onSkillDraftProgress: (cb: (progress: SkillDraftProgress) => void) => () => void;
   trySkill: (request: SkillTryRequest) => Promise<SkillTryResult>;
+  consultLegal: (preview: string, providerUrl?: string, previousAnswer?: string) => Promise<LegalConsultationResult>;
+  cancelLegalConsultation: () => Promise<void>;
   testSkill: (request: SkillTestRequest) => Promise<SkillTestResult>;
   cancelSkillDraft: () => Promise<void>;
   getSkillDraftModel: () => Promise<string>;
@@ -363,7 +369,7 @@ export type ElectronAPI = {
   triggerPromptWithOptions: (options: PromptTriggerOptions) => Promise<string | null>;
   stopChatSend: (sendId: string) => Promise<boolean>;
   cancelQueueTask: (taskId: string) => Promise<boolean>;
-  forceSkipActiveTask: () => Promise<boolean>;
+  forceSkipActiveTask: (taskId: string) => Promise<boolean>;
   setCurrentLocale: (lang: string) => Promise<boolean>;
 
   copyTextToClipboard: (text: string) => Promise<boolean>;
@@ -588,6 +594,7 @@ export type ElectronAPI = {
   setConversationConnectors: (filePath: string, serverIds: string[], web?: boolean, agent?: boolean, knowledgeOnly?: boolean, knowledgeFiles?: KnowledgeFileScope) => Promise<boolean>;
   resumeAgentRun: (runId: string, answer?: string, providerUrl?: string) => Promise<AgentCommandResult>;
   cancelAgentRun: (runId: string, takeBack?: boolean) => Promise<boolean>;
+  noteAgentRun: (runId: string, text: string) => Promise<boolean>;
   listResumableAgentRuns: () => Promise<AgentRunSummary[]>;
   getAgentRun: (runId: string) => Promise<AgentRunState | null>;
   discardAgentRun: (runId: string) => Promise<boolean>;
@@ -777,6 +784,8 @@ const api: ElectronAPI = {
   cancelMemoryCuration: () => ipcRenderer.invoke(IPC.MEMORY_CURATE_CANCEL),
   applyMemoryCuration: (proposalId, picks) => ipcRenderer.invoke(IPC.MEMORY_CURATE_APPLY, proposalId, picks),
   undoMemoryCuration: () => ipcRenderer.invoke(IPC.MEMORY_CURATE_UNDO),
+  exportUserMemoryFile: () => ipcRenderer.invoke(IPC.MEMORY_EXPORT_FILE),
+  importUserMemoryFile: () => ipcRenderer.invoke(IPC.MEMORY_IMPORT_FILE),
   listSkills: () => ipcRenderer.invoke(IPC.SKILLS_LIST),
   restoreBundledSkill: (change) => ipcRenderer.invoke(IPC.SKILLS_RESTORE_BUNDLED, change),
   setSkillEnabled: (name, enabled) => ipcRenderer.invoke(IPC.SKILLS_SET_ENABLED, name, enabled),
@@ -810,6 +819,8 @@ const api: ElectronAPI = {
     return () => ipcRenderer.removeListener(IPC.SKILLS_DRAFT_PROGRESS, handler);
   },
   trySkill: (request) => ipcRenderer.invoke(IPC.SKILLS_TRY, request),
+  consultLegal: (preview, providerUrl, previousAnswer) => ipcRenderer.invoke(IPC.LEGAL_CONSULT, preview, providerUrl, previousAnswer),
+  cancelLegalConsultation: () => ipcRenderer.invoke(IPC.LEGAL_CONSULT_CANCEL),
   testSkill: (request) => ipcRenderer.invoke(IPC.SKILLS_TEST, request),
   cancelSkillDraft: () => ipcRenderer.invoke(IPC.SKILLS_DRAFT_CANCEL),
   getSkillDraftModel: () => ipcRenderer.invoke(IPC.SKILLS_DEFAULT_MODEL),
@@ -1067,7 +1078,7 @@ const api: ElectronAPI = {
   triggerPromptWithOptions: (options) => ipcRenderer.invoke(IPC.TRIGGER_PROMPT_WITH_OPTIONS, options),
   stopChatSend: (sendId) => ipcRenderer.invoke(IPC.CHAT_STOP_SEND, sendId),
   cancelQueueTask: (taskId) => ipcRenderer.invoke(IPC.CANCEL_QUEUE_TASK, taskId),
-  forceSkipActiveTask: () => ipcRenderer.invoke(IPC.FORCE_SKIP_ACTIVE_TASK),
+  forceSkipActiveTask: (taskId) => ipcRenderer.invoke(IPC.FORCE_SKIP_ACTIVE_TASK, taskId),
   setCurrentLocale: (lang) => ipcRenderer.invoke(IPC.SET_CURRENT_LOCALE, lang),
 
   copyTextToClipboard: (text) => ipcRenderer.invoke(IPC.COPY_TEXT_TO_CLIPBOARD, text),
@@ -1387,6 +1398,7 @@ const api: ElectronAPI = {
     ipcRenderer.invoke(IPC.AGENT_SET_CONNECTORS, filePath, serverIds, web, agent, knowledgeOnly, knowledgeFiles),
   resumeAgentRun: (runId, answer, providerUrl) => ipcRenderer.invoke(IPC.AGENT_RESUME, runId, answer, providerUrl),
   cancelAgentRun: (runId, takeBack) => ipcRenderer.invoke(IPC.AGENT_CANCEL, runId, takeBack),
+  noteAgentRun: (runId, text) => ipcRenderer.invoke(IPC.AGENT_NOTE, runId, text),
   listResumableAgentRuns: () => ipcRenderer.invoke(IPC.AGENT_LIST_RESUMABLE),
   getAgentRun: (runId) => ipcRenderer.invoke(IPC.AGENT_GET_RUN, runId),
   discardAgentRun: (runId) => ipcRenderer.invoke(IPC.AGENT_DISCARD, runId),

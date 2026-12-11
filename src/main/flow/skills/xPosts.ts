@@ -16,6 +16,8 @@ export interface XPost {
   image: string;
   replyCount: number;
   likeCount: number;
+  shareCount?: number;
+  reactionKinds?: Readonly<Record<string, number>>;
   inReplyTo: string;
   isRepost: boolean;
   media: XMedia[];
@@ -81,6 +83,7 @@ export interface TimelinePost {
 export interface XThread {
   focal: XPost;
   replies: XPost[];
+  cut?: true;
   account?: { text: string; posts: number };
   pushes?: PushThread;
 }

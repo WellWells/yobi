@@ -10,6 +10,7 @@ const LIST_LINE = /^[ \t]*(?:[-*+•][ \t]|\[\d{1,3}\]|\d{1,3}[.)、])/;
 const THEMATIC_BREAK = /^[ \t]*([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const SENTENCE_END = /[.。!！?？]$/;
 const HEADING_MAX = 30;
+const LINE_ADDRESS = /[(<（]*(https?:\/\/[^\s<>()（）]+)[)>）]*/g;
 const TITLE_MIN = 4;
 
 export interface ResearchSource {
@@ -68,7 +69,9 @@ function namedSource(line: string, pool: CitationPool): CitationSource | undefin
   if (!item || /\[\d{1,3}\]/.test(item[3])) return undefined;
   const source = pool.get(Number(item[1] ?? item[2]));
   if (!source) return undefined;
-  const said = titleKey(item[3]);
+  const onItsSite = [...item[3].matchAll(LINE_ADDRESS)].some(([, url]) => URL.canParse(url) && citationHost(url) === citationHost(source.url));
+  if (item[1] !== undefined && onItsSite) return source;
+  const said = titleKey(item[3].replace(LINE_ADDRESS, ''));
   const title = titleKey(source.title);
   const [shorter, longer] = said.length <= title.length ? [said, title] : [title, said];
   if (shorter.length < TITLE_MIN) return said !== '' && said === title ? source : undefined;

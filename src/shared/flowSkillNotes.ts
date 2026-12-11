@@ -5,7 +5,7 @@ export const NOTE_MAX_CHARS = 600;
 export const SKILL_NOTES: Partial<Record<SkillType, string>> = {
   browser: 'Inside a loop ALWAYS set emitFailFlag="true". One dead link otherwise aborts the whole run, and a list step that already marked its items as seen will never hand them back — the batch is lost for good. Follow it with an if on {{<outputKey>.isFailed}} + continue to skip that item. The output is the WHOLE page body including navigation chrome, so tell a following llm step what part matters.',
 
-  llm: 'Inside a loop set emitFailFlag="true" — one provider hiccup otherwise strands the whole batch. Put the data in the prompt by interpolation ({{browser_1}}), never ask the model to "fetch" or "open" anything: it has no tools here. Leave provider blank unless the flow genuinely needs a specific one.',
+  llm: 'Inside a loop set emitFailFlag="true" — one provider hiccup otherwise strands the whole batch. Put the data in the prompt by interpolation ({{browser_1}}), never ask the model to "fetch" or "open" anything: it has no tools unless useTools="true". Leave provider blank unless the flow genuinely needs a specific one.',
 
   bot: 'Inside a loop set emitFailFlag="true": a transient send error otherwise kills the run after the list was already consumed. Telegram caps a photo caption at 1024 chars and a text message at 4096; LINE has no upload API, so only a public https .jpg/.png URL arrives as an image and text is cut at 5000. Attach the latest {{file}}, a specific {{share_1.path}}, or {{llm_1.file}}; put {{llm_1.text}} in message.',
 
@@ -30,6 +30,8 @@ export const SKILL_NOTES: Partial<Record<SkillType, string>> = {
   stop: 'Its meaning depends on where it sits: at the top level an empty value stops the entire flow, inside a loop it only skips the current item and moves on. Put one right after rss / scraper / search / youtube_subs so a run with nothing new ends quietly instead of sending an empty message.',
 
   youtube: 'Captions fail often — private videos, no subtitles, a bad URL. Always branch on {{<outputKey>.isFailed}} with an if + continue before the summarizing step. {{<outputKey>.image}} is derived from the URL, so it is still usable as a bot attachment even when the transcript failed.',
+
+  sysinfo: 'Low battery alert: fields="lowBatteryDevices" → on_change on {{<outputKey>.lowBatteryDevices}} → stop on the on_change output → bot. It holds names only, so it fires when a device becomes low, not at every percent. Limit on a number: if {{<outputKey>.gpuTemp}} greater_than 80. There is no CPU temperature.',
 
   on_change: 'For a threshold, feed it a small marker ("hit" or "") from a js step, then stop: the flow fires once when the condition starts holding, and "" re-arms it. To watch a page for edits, feed it the page text with withDiff="true" and give the llm step {{<outputKey>.diff}}, not the whole page. The first run passes the value through with .isFirstRun="1" and no diff: have the llm say tracking started rather than summarise. Replacing the step resets its memory.',
 
@@ -62,7 +64,7 @@ export const SKILL_NOTES: Partial<Record<SkillType, string>> = {
 
   email_send: 'A pure sink with no outputKey. The mail account lives in Settings › Connectors › Mail (one account for every mail step), never in the flow config, so a flow using this is safe to export or share — but it does nothing until that account is filled in. attachments takes LOCAL PATHS ONLY, normally {{file}} from an earlier step; a URL there is rejected, so fetch it with file_download first and attach {{file}}.',
 
-  shell: 'Runs with the user\'s full privileges and its output is whatever the command printed. Prefer a purpose-built skill when one exists (http for APIs, file_read for files) and keep shell for work that genuinely needs the system.',
+  shell: 'Runs with the user\'s full privileges and its output is whatever the command printed. Prefer a purpose-built skill when one exists (http for APIs, file_read for files) and keep shell for work that genuinely needs the system. A {{variable}} is one value handed to the command, never more command: it cannot be the program itself, and code for another program (python -c, powershell -Command, ssh) must not be built from one. On Windows, pick "powershell" when a value may hold quotes or several lines.',
 
   text: 'Its value is a plain string, so a bot step sends it as a text message, not a file. Use it to compose a message out of several earlier outputs in one place instead of repeating the same interpolation in every downstream step.',
 };

@@ -139,6 +139,9 @@ export async function sendTaskTo(ctx: TaskSendContext, sendUrl: string): Promise
         needsTitle,
         chatContext.temporary,
       );
+    } catch (err) {
+      throwIfStopped(task);
+      throw err;
     } finally {
       releaseStop();
     }

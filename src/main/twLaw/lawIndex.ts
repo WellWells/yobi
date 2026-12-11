@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { LAW_INDEX_SCHEMA_VERSION } from './lawIndexBuild';
-import { articleOrder, rankLawNames, type ArticleSpecItem, type LawNameEntry } from './lawText';
+import { articleOrder, foldLawText, rankLawNames, type ArticleSpecItem, type LawNameEntry } from './lawText';
 
 export interface LawRow extends LawNameEntry {
   pcode: string;
@@ -99,6 +99,19 @@ export class LawIndex {
 
   findLaws(query: string, limit: number): LawRow[] {
     return rankLawNames(query, this.laws, limit);
+  }
+
+  private byName?: Map<string, LawRow[]>;
+
+  lawsNamed(name: string): LawRow[] {
+    if (!this.byName) {
+      this.byName = new Map();
+      for (const law of this.laws) {
+        const key = foldLawText(law.name);
+        this.byName.set(key, [...(this.byName.get(key) ?? []), law]);
+      }
+    }
+    return this.byName.get(foldLawText(name)) ?? [];
   }
 
   law(id: number): LawRow | undefined {

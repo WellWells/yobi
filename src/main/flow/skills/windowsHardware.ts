@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { readWindowsGpus } from '../../hardware/windowsGpu';
 import { formatMbAsGb, joinParts, once, safe } from './hardwareUtils';
 
 const execFileAsync = promisify(execFile);
@@ -93,7 +94,6 @@ const GPU_CLASS_KEY = 'HKLM\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e96
 const NET_CLASS_KEY = 'HKLM\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e972-e325-11ce-bfc1-08002be10318}';
 const MSSMBIOS_KEY = 'HKLM\\SYSTEM\\CurrentControlSet\\Services\\mssmbios\\Data';
 const DISK_ENUM_KEY = 'HKLM\\SYSTEM\\CurrentControlSet\\Services\\disk\\Enum';
-const TCPIP_INTERFACES_KEY = 'HKLM\\SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces';
 
 const VIRTUAL_NIC = /miniport|wan|kernel debug|wi-fi direct|virtual|tunnel|wintun|zerotier|vpn|loopback|hyper-v|teredo|6to4|bluetooth|microsoft|apple mobile/i;
 
@@ -102,7 +102,20 @@ const SYSTEM_NAME_PLACEHOLDERS = new Set([
   'Default string', 'Type1ProductConfigId', 'OEM', 'None', '',
 ]);
 
+function describeCard(name: string, memoryBytes: number): string {
+  const gb = Math.round(memoryBytes / 1024 ** 3);
+  return joinParts([name, gb > 0 ? `${gb} GB` : ''], ' · ');
+}
+
 async function readGraphics(): Promise<string> {
+  const cards = await readWindowsGpus({ usage: false, memory: false }).catch(() => []);
+  const named = cards.filter((card) => card.name);
+  return named.length > 0
+    ? named.map((card) => describeCard(card.name, card.memoryTotal)).join('; ')
+    : readRegistryGraphics();
+}
+
+async function readRegistryGraphics(): Promise<string> {
   const cards: string[] = [];
   for (const subkey of await regSubkeys(GPU_CLASS_KEY)) {
     if (!/\\\d{4}$/.test(subkey)) continue;
@@ -110,7 +123,7 @@ async function readGraphics(): Promise<string> {
     const desc = (values.DriverDesc ?? '').trim();
     if (!desc || /Microsoft (Basic|Remote) Display/i.test(desc)) continue;
     const vram = Number(values['HardwareInformation.qwMemorySize']);
-    cards.push(joinParts([desc, vram > 0 ? `${Math.round(vram / 1024 ** 3)} GB` : ''], ' · '));
+    cards.push(describeCard(desc, vram > 0 ? vram : 0));
   }
   return cards.join('; ');
 }
@@ -139,24 +152,6 @@ async function readNetworkAdapters(): Promise<string> {
     models.push(desc);
   }
   return models.join('; ');
-}
-
-async function readDns(): Promise<string> {
-  const { stdout } = await execFileAsync('reg.exe', ['query', TCPIP_INTERFACES_KEY, '/s'], { windowsHide: true, maxBuffer: 4 * 1024 * 1024 });
-  const servers: string[] = [];
-  const seen = new Set<string>();
-  for (const line of stdout.split(/\r?\n/)) {
-    const match = line.match(/^\s+(?:Dhcp)?NameServer {4}REG_\w+ {4}(.*)$/);
-    if (!match) continue;
-    for (const ip of match[1].split(/[ ,]+/)) {
-      const addr = ip.trim();
-      if (addr && !seen.has(addr)) {
-        seen.add(addr);
-        servers.push(addr);
-      }
-    }
-  }
-  return servers.join('; ');
 }
 
 export function createWindowsInventory(): Record<string, () => Promise<string>> {
@@ -198,6 +193,5 @@ export function createWindowsInventory(): Record<string, () => Promise<string>> 
     graphics: () => safe(readGraphics),
     disks: () => safe(readDisks),
     networkAdapters: () => safe(readNetworkAdapters),
-    dns: () => safe(readDns),
   };
 }

@@ -15,6 +15,8 @@ import {
   parseButtonData,
 } from '../botChat/buttons';
 import { pageAnalyzeChoice, pageForwardForChat } from '../botChat/pageForward';
+import { placeCardChoices } from '../botChat/placeCard';
+import { answerBeforeList, videoListChoices } from '../botChat/videoList';
 import { unfoldExpandableQuotes } from '../../shared/expandableQuote';
 import { SLACK_AUTH_ERRORS, SlackApiError, createSlackApi, type SlackApi, type SlackBlock, type SlackButton } from './api';
 import { SlackSocketMode } from './socketMode';
@@ -203,9 +205,18 @@ export class SlackRuntime extends SocketBotRuntime<SlackTextEvent> {
       }), { markdown: true, threadTs: event.threadTs });
       return true;
     }
+    if (result.videoList) {
+      const before = answerBeforeList(result);
+      if (before) await this.pushResult(event, before);
+      await this.post(event.channel, {
+        text: result.videoList.text, buttons: videoListChoices(result.videoList),
+      }, { markdown: true, threadTs: event.threadTs });
+      return true;
+    }
     await this.post(event.channel, {
       text: result.text.trim() ? result.text : t(s, 'bot.chat.emptyResponse'),
       ...withAnswerFiles(result),
+      ...(result.placeCard ? { buttons: placeCardChoices(result.placeCard, s) } : {}),
     }, { markdown: true, threadTs: event.threadTs });
     return true;
   }

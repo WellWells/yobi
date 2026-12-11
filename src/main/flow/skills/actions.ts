@@ -1,5 +1,5 @@
 import { clipboard } from 'electron';
-import { exec, execFile } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { CaptureFormat, FlowButton } from '../../../shared/types';
 import { phaseProgress } from '../../../shared/stepProgress';
@@ -32,6 +32,8 @@ import { parseAttachmentList, resolveSafeLocalAttachment } from '../../attachmen
 import { unnamedForOthers } from './lineChatNames';
 import { writtenLineAccount } from './lineStepAccount';
 import { ensureHttpScheme, fetchAndParse } from '../../urlParser';
+import { maskSecrets } from '../../../shared/secretMask';
+import { shellEnvOf, stepShell } from '../shellValues';
 import { isFetchableWebUrl } from '../../../shared/webUrl';
 import { parseWebUrlList } from './urlList';
 import { exportLlmAnswer } from './llmExport';
@@ -52,15 +54,17 @@ import { lineTextAbove } from '../../line/format';
 import { appLinePcInUse, flowLineAccount, isPcAccount, resolveAppLineAccount } from '../../line/flowLineAccount';
 import { lineSelfChatKey } from '../../lineSelf/accountKeys';
 import { isBuiltinFlowId } from '../../../shared/builtinFlows';
+import { sendersUntil } from './botSenders';
 import { closePage, closeRunPages, openPage, runPageScript } from './browserPages';
 import { inferTelegramSendAs } from '../interpolation';
-import { appendMemory, buildMemoryAugmentedPrompt, parseAndStripNewMemory, readMemory } from '../flowMemory';
+import { appendMemory, buildMemoryAugmentedPrompt, parseAndStripNewMemory, readMemory, renderFlowMemorySection } from '../flowMemory';
 import { renderFlowMemoryBlock } from '../../memory/memoryPrompt';
 import { resolveMemory } from '../../memory/memoryContext';
 import { workerWindowUnavailable } from '../../workerWindowError';
 import { consoleFallbackEncoding, decodeShellOutput } from './shellOutput';
+import { agentCommandEnvironment } from '../../shell/shellRun';
+import { runShellProcess } from './shellProcess';
 
-const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
 
 export async function execShell(
@@ -72,30 +76,20 @@ export async function execShell(
   if (!command.trim()) {
     throw new FlowUserError('flow.error.requiredShellCommand', {}, 'The shell step has no command to run');
   }
-  let shell: string | undefined;
-  if (process.platform === 'win32') {
-    const selected = (config.shell ?? config.windowsShell ?? 'cmd').toLowerCase();
-    shell = selected === 'powershell' ? 'powershell.exe' : 'cmd.exe';
-  } else {
-    const selected = config.shell ?? config.unixShell;
-    if (selected && selected !== 'auto') {
-      shell = selected;
-    } else {
-      shell = process.env.SHELL ?? (process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash');
-    }
-  }
+  const { path: shell, syntax } = stepShell(config);
+  const windowsPowerShell = process.platform === 'win32' && syntax === 'powershell';
   const cwd = (config.cwd ?? '').trim();
   const skillDir = (config.skillDir ?? '').trim();
+  const agent = config.agentRun === 'true';
   const fallback = await consoleFallbackEncoding();
+  const extra: Record<string, string> = { ...shellEnvOf(config), ...(skillDir ? { SKILL_DIR: skillDir } : {}) };
+  const env = agent ? agentCommandEnvironment(extra) : Object.keys(extra).length > 0 ? { ...process.env, ...extra } : undefined;
+  const options = { timeoutMs, ...(cwd ? { cwd } : {}), ...(env ? { env } : {}), ...(signal ? { signal } : {}) };
+  const run = agent && windowsPowerShell
+    ? runShellProcess(shell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', command], options)
+    : runShellProcess(command, [], { ...options, shell });
   try {
-    const { stdout, stderr } = await execAsync(command, {
-      timeout: timeoutMs,
-      shell,
-      encoding: 'buffer',
-      ...(cwd ? { cwd } : {}),
-      ...(skillDir ? { env: { ...process.env, SKILL_DIR: skillDir } } : {}),
-      ...(signal ? { signal } : {}),
-    });
+    const { stdout, stderr } = await run;
     return (decodeShellOutput(stdout, fallback) || decodeShellOutput(stderr, fallback)).trim();
   } catch (err) {
     throw readableShellError(err, command, fallback, timeoutMs);
@@ -109,7 +103,7 @@ function readableShellError(err: unknown, command: string, fallback: string | nu
   const stderr = (err as { stderr?: unknown }).stderr;
   if (!Buffer.isBuffer(stderr) || !err.message.startsWith('Command failed:')) return err;
   const errorOutput = decodeShellOutput(stderr, fallback);
-  const english = `Command failed: ${command}\n${errorOutput}`;
+  const english = maskSecrets(`Command failed: ${command}\n${errorOutput}`, false);
   const fields = err as unknown as Record<string, unknown>;
   const detail = errorOutput.trim();
   const code = String(fields.code ?? '?');
@@ -151,7 +145,7 @@ export async function execTrustedCalls(
         timeout: Math.max(1_000, deadline - Date.now()),
         encoding: 'buffer',
         windowsHide: true,
-        ...(options.skillDir ? { env: { ...process.env, SKILL_DIR: options.skillDir } } : {}),
+        env: agentCommandEnvironment(options.skillDir ? { SKILL_DIR: options.skillDir } : {}),
         ...(options.signal ? { signal: options.signal } : {}),
       });
       stdout.push(result.stdout);
@@ -374,7 +368,7 @@ async function execLlmOnce(
   const cached = cachedLlmAnswer(key);
   if (cached !== null) {
     sendLog(`♻️ [Flow] ${getProviderLabel(providerUrl)} answered this a moment ago — sending that answer again`);
-    deps.onStepOutput?.({ text: cached, file: '', png: '', webp: '', pdf: '' });
+    deps.onStepOutput?.({ text: cached, file: '', png: '', webp: '', pdf: '', isPartial: '0' });
     return cached;
   }
   const answer = await execLlm(plain, deps, timeoutMs, signal);
@@ -390,8 +384,7 @@ export async function execLlm(
 ): Promise<string> {
   if (config.answerCache === 'true') return execLlmOnce(config, deps, timeoutMs, signal);
   const prompt = config.prompt ?? '';
-  const files: Record<CaptureFormat, string> = { png: '', webp: '', pdf: '' };
-  deps.onStepOutput?.({ text: '', file: '', ...files });
+  deps.onStepOutput?.({ text: '', file: '', png: '', webp: '', pdf: '', isPartial: '0' });
   if (!prompt.trim()) {
     throw new FlowUserError('flow.error.requiredLlmPrompt', {}, 'The AI step prompt is empty, so nothing was sent');
   }
@@ -403,11 +396,23 @@ export async function execLlm(
   const useMemory = config.useMemory === 'true';
   const flowId = (config.__flowId ?? '').trim();
   let effectivePrompt = withCaptionBudget(prompt, Number(config[CAPTION_BUDGET_KEY] ?? 0));
-  if (config.useUserMemory === 'true') {
-    const { entries } = await resolveMemory({ surface: 'flow', flowOptIn: true });
-    const block = renderFlowMemoryBlock(entries);
-    if (block) effectivePrompt = `${block}\n\n${effectivePrompt}`;
+  const userMemory = config.useUserMemory === 'true' && config.useTools !== 'true'
+    ? renderFlowMemoryBlock((await resolveMemory({ surface: 'flow', flowOptIn: true })).entries)
+    : '';
+  if (config.useTools === 'true') {
+    const { runLlmWithTools } = await import('./llmWithTools');
+    const { text, partial } = await withAbort(runLlmWithTools({
+      goal: effectivePrompt,
+      skill: (config.skill ?? '').trim(),
+      providerUrl,
+      attachments: await resolveLlmAttachments(config, providerUrl),
+      memory: useMemory && flowId ? await flowMemorySection(flowId) : '',
+      botRun: config.__botRun === '1',
+      short: Number(config[CAPTION_BUDGET_KEY] ?? 0) > 0,
+    }, deps, signal), signal);
+    return handOnLlmAnswer(config, deps, { response: text, prompt: effectivePrompt, providerUrl, isPartial: partial }, signal);
   }
+  if (userMemory) effectivePrompt = `${userMemory}\n\n${effectivePrompt}`;
   if (useMemory && flowId) {
     try {
       effectivePrompt = buildMemoryAugmentedPrompt(
@@ -502,11 +507,33 @@ export async function execLlm(
   } finally {
     if (optionalImages) await removeOptionalImages(optionalImages.dir);
   }
+  return handOnLlmAnswer(config, deps, { response, prompt: promptForModel, providerUrl, isPartial: false }, signal);
+}
 
-  response = repairSplitTableRows(response);
+async function flowMemorySection(flowId: string): Promise<string> {
+  try {
+    return renderFlowMemorySection(await readMemory(flowId));
+  } catch (err) {
+    sendLog(`⚠️ [Flow] Flow memory read failed, continuing without memory: ${err instanceof Error ? err.message : String(err)}`);
+    return '';
+  }
+}
+
+async function handOnLlmAnswer(
+  config: Record<string, string>,
+  deps: FlowExecutorDeps,
+  answer: { response: string; prompt: string; providerUrl: string; isPartial: boolean },
+  signal?: AbortSignal,
+): Promise<string> {
+  const { prompt, providerUrl } = answer;
+  const flowId = (config.__flowId ?? '').trim();
+  const files: Record<CaptureFormat, string> = { png: '', webp: '', pdf: '' };
+  const isPartial = answer.isPartial ? '1' : '0';
+
+  const response = repairSplitTableRows(answer.response);
 
   let finalResponse = response;
-  if (useMemory && flowId) {
+  if (config.useMemory === 'true' && flowId) {
     const { cleaned, newMemory } = parseAndStripNewMemory(response);
     finalResponse = cleaned;
     if (newMemory) {
@@ -521,19 +548,19 @@ export async function execLlm(
 
   if (config.saveToHistory === 'true' && deps.onSaveHistory) {
     await deps.onSaveHistory({
-      prompt: promptForModel,
+      prompt,
       response: finalResponse,
       providerLabel: getProviderLabel(providerUrl),
     });
   }
   const exportFormats = parseLlmExportFormats(config.exportFormat);
   if (exportFormats.length === 0) {
-    deps.onStepOutput?.({ text: finalResponse, file: '', ...files });
+    deps.onStepOutput?.({ text: finalResponse, file: '', ...files, isPartial });
     return finalResponse;
   }
   const filePath = await exportLlmAnswer(config, deps, finalResponse, providerUrl, exportFormats, files, signal);
   if (signal?.aborted) throw new FlowAbortError();
-  deps.onStepOutput?.({ text: finalResponse, file: filePath, ...files });
+  deps.onStepOutput?.({ text: finalResponse, file: filePath, ...files, isPartial });
   return filePath;
 }
 
@@ -627,6 +654,11 @@ function replacesPressedVideo(config: Record<string, string>): boolean {
   return (value === 'true' || value === '1') && config.__triggerIsVideo === '1';
 }
 
+function replacesPressedText(config: Record<string, string>): boolean {
+  const value = (config.replaceText ?? '').trim().toLowerCase();
+  return (value === 'true' || value === '1') && config.__triggerIsText === '1';
+}
+
 async function deleteReplacedTrigger(config: Record<string, string>, deps: FlowExecutorDeps, sentTo: readonly number[]): Promise<void> {
   if (!replacesTrigger(config) || !deps.deleteTelegramMessage) return;
   const chatId = Number(config.__triggerChatId);
@@ -700,8 +732,10 @@ function nothingToSend(): FlowUserError {
 
 export async function execBot(
   config: Record<string, string>,
-  deps: FlowExecutorDeps,
+  stepDeps: FlowExecutorDeps,
+  signal?: AbortSignal,
 ): Promise<string> {
+  const deps = sendersUntil(stepDeps, signal);
   const message = config.message ?? '';
   const explicitAttachment = (config.attachment ?? '').trim();
   const legacyMagicPath = (config.__magicUploadPath ?? '').trim();
@@ -827,6 +861,7 @@ export async function execBot(
           sendLog(`📤 [Bot] Put ${attachment} in place of the video of message ${pressed} in ${label}`);
           return;
         } catch (err: unknown) {
+          signal?.throwIfAborted();
           sendLog(`⚠️ [Bot] Could not edit message ${pressed} in ${label} (${err instanceof Error ? err.message : String(err)}); sending the video as a new message`);
         }
       }
@@ -835,6 +870,7 @@ export async function execBot(
         await sendFile(target, attachment, sendAs, caption, authorizedPaths, targetExtras);
         sendLog(`📤 [Bot] Sent ${sendAs} to ${label}: ${attachment}`);
       } catch (err: unknown) {
+        signal?.throwIfAborted();
         const reason = err instanceof Error ? err.message : String(err);
         if (isRemote && caption && sendMessageFallback) {
           sendLog(`⚠️ [Bot] ${sendAs} send failed (${reason}); resending as text without the image`);
@@ -857,8 +893,22 @@ export async function execBot(
   if (!message.trim()) throw nothingToSend();
   if (!deps.sendTelegramMessage) throw new Error('Telegram bot is not configured in FlowExecutorDeps');
   const sendMessage = deps.sendTelegramMessage;
+  const editPressed = async (chatId: number): Promise<boolean> => {
+    const pressed = replacesPressedText(config) ? triggerMessageIn(config, chatId) : undefined;
+    if (pressed === undefined || !deps.editTelegramText) return false;
+    try {
+      await deps.editTelegramText(chatId, pressed, message, extras);
+      sendLog(`📤 [Bot] Put the new text in place of message ${pressed} in chat ${chatId}`);
+      return true;
+    } catch (err: unknown) {
+      signal?.throwIfAborted();
+      sendLog(`⚠️ [Bot] Could not edit message ${pressed} in chat ${chatId} (${err instanceof Error ? err.message : String(err)}); sending a new message`);
+      return false;
+    }
+  };
   await broadcast(
     async (chatId) => {
+      if (await editPressed(chatId)) return;
       await sendMessage(chatId, message, extrasFor(config, extras, chatId));
       sendLog(`📤 [Bot] Sent to chat ${chatId}`);
     },

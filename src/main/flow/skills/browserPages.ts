@@ -67,11 +67,14 @@ function assertHttpUrl(url: string): void {
   }
 }
 
-export function isManagedPageWebContents(wc: WebContents): boolean {
-  for (const entry of pages.values()) {
-    if (!entry.win.isDestroyed() && entry.win.webContents === wc) return true;
-  }
-  return false;
+export const MAX_SCRIPT_CAPTURES = 20;
+const capturesLeft = new Map<WebContents, number>();
+
+export function takePageCapture(wc: WebContents): boolean {
+  const left = capturesLeft.get(wc) ?? 0;
+  if (left <= 0) return false;
+  capturesLeft.set(wc, left - 1);
+  return true;
 }
 
 export async function openPage(url: string, opts: OpenPageOptions): Promise<OpenPageResult> {
@@ -185,8 +188,14 @@ export async function runPageScript(id: string, code: string, timeoutMs: number)
     'return String(v);' +
     '})';
 
-  const result = await executeAutomationWithTimeout<string>(win.webContents, script, timeoutMs, 'browser.js');
-  return typeof result === 'string' ? result : String(result ?? '');
+  const page = win.webContents;
+  capturesLeft.set(page, MAX_SCRIPT_CAPTURES);
+  try {
+    const result = await executeAutomationWithTimeout<string>(page, script, timeoutMs, 'browser.js');
+    return typeof result === 'string' ? result : String(result ?? '');
+  } finally {
+    capturesLeft.delete(page);
+  }
 }
 
 export function navigatePageBlank(id: string): void {

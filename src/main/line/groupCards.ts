@@ -3,7 +3,7 @@ import { t } from '../i18n';
 import { BUILTIN_CONNECTOR_TITLES } from '../../shared/builtinConnectors';
 import { CONNECTOR_GRANT_PREFIX, isBotChatId } from '../../shared/botPermissions';
 import type { BotGroupGrant } from '../../shared/botPermissions';
-import { GROUP_GRANT_CANDIDATES } from '../botPermissions/groupAdminPlan';
+import { groupCardToggles } from '../botPermissions/groupAdminPlan';
 import type { GroupCardAction, ManagedGroup } from '../botPermissions/groupAdminPlan';
 import { linePostbackData } from './postbackRouter';
 import { CHECKED, UNCHECKED, clip, flexBubble as bubble, flexButton as button, flexText as text } from './flexParts';
@@ -94,7 +94,7 @@ export function lineGroupCardMessage(
     buttons.push(button(t(strings, 'telegram.groups.btn.allow'), lineGroupActionData({ op: 'allow', chatId: group.id }), 'primary'));
   } else {
     const has = new Set(group.grants);
-    GROUP_GRANT_CANDIDATES.forEach((grant, index) => {
+    groupCardToggles().forEach(({ grant, index }) => {
       const connector = grant.startsWith(CONNECTOR_GRANT_PREFIX) ? grant.slice(CONNECTOR_GRANT_PREFIX.length) : '';
       if (connector && !has.has(grant) && !env.isConnectorOn(connector)) return;
       buttons.push(button(

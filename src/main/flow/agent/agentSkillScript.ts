@@ -1,4 +1,5 @@
 import { isSandboxScript, runSandboxedScript } from '../../agentSkills/skillSandbox';
+import { maskSecrets } from './secretMask';
 
 const ARGS_MAX = 64;
 const ARG_MAX_CHARS = 4_000;
@@ -88,8 +89,8 @@ export async function runSkillScript(input: {
   });
   if (result.refused) return { observation: `ERROR: "${script}" is not a script of the skill "${skill}".`, status: 'error' };
   if (result.timedOut) return { observation: `ERROR: "${script}" ran past its time limit and was stopped. Check the arguments against the skill's instructions.`, status: 'error' };
-  const stdout = result.stdout.trim();
-  const stderr = result.stderr.trim();
+  const stdout = maskSecrets(result.stdout.trim(), false);
+  const stderr = maskSecrets(result.stderr.trim(), false);
   const blocked = NEEDS_MORE.test(stderr);
   const lines = [
     `SCRIPT ${script} OF SKILL "${skill}" (exit code ${result.exitCode ?? 'none'}):`,

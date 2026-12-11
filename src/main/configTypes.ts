@@ -93,6 +93,8 @@ export interface Config extends SiteConnectorFlags {
   taiwanLawEnabled: boolean;
   yahooRealtimeEnabled: boolean;
   lyricsConnectorEnabled: boolean;
+  mapsConnectorEnabled: boolean;
+  youtubeConnectorEnabled: boolean;
   translateConnectorEnabled: boolean;
   pageConnectorEnabled: boolean;
   officeConnectorEnabled: boolean;
@@ -426,6 +428,8 @@ export const defaultStored: StoredConfig = {
   taiwanLawEnabled: false,
   yahooRealtimeEnabled: false,
   lyricsConnectorEnabled: true,
+  mapsConnectorEnabled: true,
+  youtubeConnectorEnabled: true,
   translateConnectorEnabled: true,
   pageConnectorEnabled: true,
   officeConnectorEnabled: false,

@@ -14,6 +14,7 @@ export interface StepSummary {
 export interface StepSummaryLookup {
   chatName?: (platform: BotPlatform, id: string) => string | undefined;
   calendarName?: (id: string) => string | undefined;
+  skillName?: (name: string) => string | undefined;
   mcpServerName?: (server: string) => string | undefined;
   mcpToolTitle?: (server: string, tool: string) => string | undefined;
 }

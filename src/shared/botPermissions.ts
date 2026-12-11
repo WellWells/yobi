@@ -1,14 +1,16 @@
 import { BOT_CAPABILITIES, GROUP_CAPABILITIES, connectorCapability } from './botCapabilities';
 import type { BotCapability, BotCapabilityKey, BotGroupCapability } from './botCapabilities';
-import { BUILTIN_YOBI_SERVER_ID, PUBLIC_DATA_CONNECTOR_IDS } from './builtinConnectors';
+import { BUILTIN_YOBI_SERVER_ID, PUBLIC_DATA_CONNECTOR_IDS, botBundleOf, bundledConnectorIds } from './builtinConnectors';
+import type { BotBundle } from './builtinConnectors';
 import { KB_ID_PATTERN } from './knowledgeBase';
 import type { BotBuiltinCommandKey, BotPlatform } from './types';
 
-export const BOT_PERMISSIONS_VERSION = 3;
+export const BOT_PERMISSIONS_VERSION = 4;
 
 export const DOWNLOAD_GRANT_VERSION = 2;
 
 export const ANALYZE_GRANT_VERSION = 3;
+
 
 export const CONNECTOR_GRANT_PREFIX = 'connector:';
 export const ALL_CONNECTORS_GRANT = 'connector:*';
@@ -93,7 +95,7 @@ export function isBotGrant(value: unknown): value is BotGrant {
   if (isKnowledgeGrant(value)) return true;
   if (!value.startsWith(CONNECTOR_GRANT_PREFIX)) return false;
   const id = value.slice(CONNECTOR_GRANT_PREFIX.length);
-  return id !== BUILTIN_YOBI_SERVER_ID && CONNECTOR_ID_PATTERN.test(id);
+  return id !== BUILTIN_YOBI_SERVER_ID && botBundleOf(id) === undefined && CONNECTOR_ID_PATTERN.test(id);
 }
 
 export const ADMIN_PLATFORMS: readonly BotPlatform[] = ['telegram', 'line', 'lineSelf'] as const;
@@ -143,13 +145,13 @@ export function isDefaultableGrant(grant: BotGrant): boolean {
 }
 
 export function normalizeDefaultGrantList(raw: unknown, platform: BotPlatform): BotGrant[] {
-  return normalizeGrantList(raw, platform).filter(isDefaultableGrant);
+  return normalizeGrantList(Array.isArray(raw) ? upgradeBundledTokens(raw) : raw, platform).filter(isDefaultableGrant);
 }
 
 export function connectorGrantIds(grants: readonly string[]): string[] {
   const ids: string[] = [];
   for (const grant of grants) {
-    if (grant === ALL_CONNECTORS_GRANT || !isBotGrant(grant) || !grant.startsWith(CONNECTOR_GRANT_PREFIX)) continue;
+    if (grant === ALL_CONNECTORS_GRANT || !(isBotGrant(grant) || isBotGroupGrant(grant)) || !grant.startsWith(CONNECTOR_GRANT_PREFIX)) continue;
     const id = grant.slice(CONNECTOR_GRANT_PREFIX.length);
     if (!ids.includes(id)) ids.push(id);
   }
@@ -191,6 +193,7 @@ export function resolveBotRights(input: BotRightsInput): BotRights {
     const ids = PUBLIC_DATA_CONNECTOR_IDS.filter((id) => connectorCapability(id).inGroups && (allConnectors || named.includes(id)));
     if (ids.length > 0) connectors = ids;
   }
+  connectors = withBundledConnectors(connectors, (['chat', 'web', 'agent', 'download'] as const).filter((key) => has(key)));
   return {
     chat: has('chat'),
     agent: has('agent'),
@@ -214,6 +217,8 @@ export function isBotGroupGrant(value: unknown): value is BotGroupGrant {
   if ((GROUP_CAPABILITIES as readonly string[]).includes(value)) return true;
   if (!value.startsWith(CONNECTOR_GRANT_PREFIX) || value === ALL_CONNECTORS_GRANT) return false;
   const id = value.slice(CONNECTOR_GRANT_PREFIX.length);
+  const bundle = botBundleOf(id);
+  if (bundle !== undefined && bundle !== 'download') return false;
   return id !== BUILTIN_YOBI_SERVER_ID && CONNECTOR_ID_PATTERN.test(id) && connectorCapability(id).groupGrantable;
 }
 
@@ -224,7 +229,7 @@ export function isPrivateGroupGrant(grant: BotGroupGrant): boolean {
 export function normalizeGroupGrantList(raw: unknown): BotGroupGrant[] {
   if (!Array.isArray(raw)) return [];
   const seen = new Set<BotGroupGrant>();
-  for (const value of raw) {
+  for (const value of upgradeBundledTokens(raw, true)) {
     const token = typeof value === 'string' ? value.trim() : value;
     if (isBotGroupGrant(token)) seen.add(token);
   }
@@ -235,7 +240,7 @@ export function normalizeGroupGrantList(raw: unknown): BotGroupGrant[] {
 
 export const PRESELECTED_GROUP_GRANTS: readonly BotGroupGrant[] = Object.freeze([
   ...GROUP_CAPABILITIES.filter((key) => BOT_CAPABILITIES[key].groupPreselected),
-  ...PUBLIC_DATA_CONNECTOR_IDS.filter((id) => connectorCapability(id).groupPreselected).map(connectorGrant),
+  ...PUBLIC_DATA_CONNECTOR_IDS.map(connectorGrant).filter((grant) => isBotGroupGrant(grant) && connectorCapability(grant.slice(CONNECTOR_GRANT_PREFIX.length)).groupPreselected),
 ]);
 
 export function normalizeGroupPermissions(raw: unknown): Record<string, BotGroupGrant[]> {
@@ -282,16 +287,35 @@ export function isGroupPending(map: Readonly<Record<string, readonly string[]>> 
   return groupGrantsOf(map, chatId) === null;
 }
 
+export function withBundledConnectors(connectors: BotConnectorRights, bundles: readonly BotBundle[]): BotConnectorRights {
+  if (connectors === 'all') return 'all';
+  const ids = [...new Set([...(connectors === 'none' ? [] : connectors), ...bundles.flatMap(bundledConnectorIds)])];
+  return ids.length > 0 ? ids : 'none';
+}
+
+export function upgradeBundledTokens(raw: readonly unknown[], forGroup = false): unknown[] {
+  const added = new Set<string>();
+  const kept = raw.filter((value) => {
+    if (typeof value !== 'string' || !value.trim().startsWith(CONNECTOR_GRANT_PREFIX)) return true;
+    const bundle = botBundleOf(value.trim().slice(CONNECTOR_GRANT_PREFIX.length));
+    if (bundle === undefined || (forGroup && bundle === 'download')) return true;
+    if (bundle === 'web' || bundle === 'download') added.add(bundle);
+    return false;
+  });
+  return [...kept, ...added];
+}
+
 export function resolveGroupRights(grants: readonly string[]): BotRights {
   const list = normalizeGroupGrantList(grants);
-  const ids = connectorGrantIds(list);
+  const named = connectorGrantIds(list);
+  const bundled = withBundledConnectors(named.length > 0 ? named : 'none', (['chat', 'web'] as const).filter((key) => list.includes(key)));
   return {
     ...NO_BOT_RIGHTS,
     chat: list.includes('chat'),
     web: list.includes('web'),
     download: list.includes('download'),
     analyze: list.includes('analyze'),
-    connectors: ids.length > 0 ? ids : 'none',
+    connectors: bundled,
   };
 }
 

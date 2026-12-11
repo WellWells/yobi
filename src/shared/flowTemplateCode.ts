@@ -61,3 +61,9 @@ export const APP_WATCH_KIND_CODE = [
   "return firstLine(previous) !== firstLine(vars['watch_1']) ? 'version' : 'price';",
 ].join('\n');
 
+export const NETFLIX_LATEST_CODE = "return JSON.parse(vars['series_1']).latest?.link ?? '';";
+
+export const NETFLIX_EPISODE_CODE = [
+  "const { title, latest } = JSON.parse(vars['series_1']);",
+  "return [title.name, [latest.place, latest.title].filter(Boolean).join(' '), latest.link].join(String.fromCharCode(10));",
+].join('\n');

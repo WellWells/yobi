@@ -24,6 +24,7 @@ import { showWorkerWindow } from '../windows';
 import { openOfferedSiteVerification } from '../siteVerification';
 import type { IpcContext } from './context';
 import { showOpenDialogForWin } from './context';
+import { landPlaceAnswer, readPlaceAnswer } from './placeSend';
 import { registerFileHandlers } from './files';
 import { registerConversationMoveHandlers } from './conversationMove';
 import { registerConversationTrashHandlers } from './conversationTrash';
@@ -134,6 +135,14 @@ export function setupIpcHandlers(deps: IpcContext): void {
     let langData: Record<string, string> = {};
     try {
       langData = (await loadLanguageData(config.locale) ?? {}) as Record<string, string>;
+      const place = attachments?.length ? null : await readPlaceAnswer(text, langData);
+      if (place) {
+        releaseQuit();
+        if (keptAtQuit) return null;
+        if (queue.stoppedBeforeQueue(unanswered.sendId)) await reportSendFailure(unanswered, '', true);
+        else await landPlaceAnswer(unanswered, place, langData);
+        return null;
+      }
       resolved = await resolveUrlPrompt(text, {
         langData,
         youtubePrompt: config.youtubePrompt,
@@ -256,13 +265,13 @@ export function setupIpcHandlers(deps: IpcContext): void {
     const normalizedTaskId = (taskId ?? '').trim();
     if (!normalizedTaskId) return false;
     const cancelled = queue.cancel(normalizedTaskId)
-      || (deps.flowManager?.cancelQueuedTask(normalizedTaskId) ?? false);
+      || (deps.flowManager?.stopTask(normalizedTaskId) ?? false);
     if (cancelled) sendLog(`[${normalizedTaskId}] 🛑 Queue item cancelled`);
     return cancelled;
   });
 
-  ipcMain.handle(IPC.FORCE_SKIP_ACTIVE_TASK, () => {
-    const skipped = queue.forceSkipActive();
+  ipcMain.handle(IPC.FORCE_SKIP_ACTIVE_TASK, (_event, taskId: unknown) => {
+    const skipped = typeof taskId === 'string' && queue.forceSkipActive(taskId);
     if (skipped) sendLog('⏭️ Stopped waiting for the active task — it may still finish');
     return skipped;
   });

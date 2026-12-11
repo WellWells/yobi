@@ -28,7 +28,8 @@ export type NotionListKind = 'favorites' | 'recent';
 const FETCH_TOOL = 'notion-fetch';
 const UPDATE_TOOL = 'notion-update-page';
 const SEARCH_TOOL = 'notion-search';
-const LIST_TOOLS: Record<NotionListKind, string> = {
+const LIST_TOOL = 'notion-list-pages';
+const OLD_LIST_TOOLS: Record<NotionListKind, string> = {
   favorites: 'notion-list-favorite-pages',
   recent: 'notion-list-recent-pages',
 };
@@ -92,10 +93,11 @@ export function notionApiFor(preferred?: string): NotionApi | null {
       return parseSearchResult(result.text);
     },
     async list(kind, limit, cursor) {
-      const tool = LIST_TOOLS[kind];
-      const offered = registry.getConnectedTools().find((entry) => entry.serverId === server)?.tools.some((entry) => entry.name === tool);
-      if (!offered) return null;
-      const result = await call(tool, { limit, ...(cursor ? { cursor } : {}) }, true);
+      const offered = registry.getConnectedTools().find((entry) => entry.serverId === server)?.tools ?? [];
+      const tool = [LIST_TOOL, OLD_LIST_TOOLS[kind]].find((name) => offered.some((entry) => entry.name === name));
+      if (!tool) return null;
+      const source = tool === LIST_TOOL ? { source: kind } : {};
+      const result = await call(tool, { ...source, limit, ...(cursor ? { cursor } : {}) }, true);
       if ('error' in result) return result;
       return parsePageList(result.text);
     },

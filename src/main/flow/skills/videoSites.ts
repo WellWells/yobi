@@ -18,7 +18,7 @@ import { youtubeOwnDownload } from './youtubeOwnDownload';
 import { errorText } from '../../../shared/errorText';
 import { buildYtdlChoices } from '../../../shared/ytdl';
 import type { YtdlDestination, YtdlPick } from '../../../shared/ytdl';
-import { siteLabel } from '../../../shared/linkSites/rows';
+import { isSearchLink, siteLabel } from '../../../shared/linkSites/rows';
 import type { VideoRef, VideoSiteId } from '../../../shared/linkSites/types';
 import { FlowUserError } from '../userError';
 import { offerSiteVerification, requestSiteVerification } from '../../siteVerification';
@@ -30,7 +30,7 @@ import { netflixVideo } from './netflixVideo';
 import { soundcloudTrack } from './soundcloudTrack';
 import { cuesFromJson3 } from './srt';
 import { vimeoVideo } from './vimeoVideo';
-import type { SelfDownloadVideoSite, TimedSubtitles, VideoInfo, VideoReadAccess, VideoSite, YtdlpVideoSite } from './videoSiteTypes';
+import type { SelfDownloadVideoSite, TimedSubtitles, VideoInfo, VideoReadAccess, VideoSearchList, VideoSite, YtdlpVideoSite } from './videoSiteTypes';
 
 export type { VideoInfo, VideoSite } from './videoSiteTypes';
 
@@ -45,26 +45,49 @@ function watchPageFailure(err: unknown, signal: AbortSignal | undefined): unknow
   return new FlowUserError('flow.error.ytdlInfoUnreadable', { site: siteLabel('youtube') }, `Could not read the YouTube video: ${reason}`);
 }
 
-async function passGoogleCheck(videoId: string, interactive: boolean, signal: AbortSignal | undefined): Promise<void> {
-  const request = { site: 'youtube', partition: YOUTUBE_CLEARANCE_PARTITION, url: youtubeWatchUrl(videoId), isCleared: landedPastGoogleCheck };
+async function passGoogleCheck(url: string, interactive: boolean, signal: AbortSignal | undefined): Promise<void> {
+  const request = { site: 'youtube', partition: YOUTUBE_CLEARANCE_PARTITION, url, isCleared: landedPastGoogleCheck };
   if (!interactive) throw offerSiteVerification(request);
   await requestSiteVerification({ ...request, signal });
 }
 
+async function pastGoogleCheck<T>(
+  url: string,
+  interactive: boolean,
+  signal: AbortSignal | undefined,
+  read: () => Promise<T>,
+  failure: (err: unknown, signal: AbortSignal | undefined) => unknown,
+): Promise<T> {
+  try {
+    return await read();
+  } catch (err) {
+    if (signal?.aborted || !isGoogleSorryRedirect(err instanceof Error ? err.message : String(err))) throw failure(err, signal);
+  }
+  await passGoogleCheck(url, interactive, signal);
+  try {
+    return await read();
+  } catch (again) {
+    throw failure(again, signal);
+  }
+}
+
+function searchFailure(err: unknown, signal: AbortSignal | undefined): unknown {
+  if (signal?.aborted) return err;
+  const reason = err instanceof Error ? err.message : String(err);
+  if (isYoutubeTurnedAway(reason)) return videoPageHeldBack('youtube', reason);
+  return new FlowUserError('flow.error.videoSearchUnreadable', { site: siteLabel('youtube') }, `Could not read the YouTube search: ${reason}`);
+}
+
+async function youtubeList(ref: VideoRef, plain: boolean, signal?: AbortSignal, access?: VideoReadAccess): Promise<VideoSearchList | null> {
+  const [{ youtubeSearchList }, { youtubeService }] = await Promise.all([import('./youtubeSearchMenu'), import('../../youtube/youtubeSource')]);
+  return pastGoogleCheck(
+    ref.url, access?.interactive === true, signal, () => youtubeSearchList(youtubeService(), ref, plain, signal), searchFailure,
+  );
+}
+
 async function readYoutubeInfo(videoId: string, signal: AbortSignal | undefined, interactive: boolean): Promise<YoutubeVideoInfo> {
   const site = siteLabel('youtube');
-  let info: YoutubeVideoInfo;
-  try {
-    info = await fetchYoutubeVideoInfo(videoId, signal);
-  } catch (err) {
-    if (signal?.aborted || !isGoogleSorryRedirect(err instanceof Error ? err.message : String(err))) throw watchPageFailure(err, signal);
-    await passGoogleCheck(videoId, interactive, signal);
-    try {
-      info = await fetchYoutubeVideoInfo(videoId, signal);
-    } catch (again) {
-      throw watchPageFailure(again, signal);
-    }
-  }
+  const info = await pastGoogleCheck(youtubeWatchUrl(videoId), interactive, signal, () => fetchYoutubeVideoInfo(videoId, signal), watchPageFailure);
   if (info.playability === 'live') {
     throw new FlowUserError('flow.error.ytdlLive', {}, 'The YouTube video is a live stream');
   }
@@ -104,6 +127,7 @@ async function botCheckedInfo(ref: VideoRef, signal?: AbortSignal): Promise<Vide
 }
 
 async function youtubeInfo(ref: VideoRef, signal?: AbortSignal, access?: VideoReadAccess): Promise<VideoInfo> {
+  if (isSearchLink(ref)) throw new FlowUserError('flow.error.ytdlNotYoutube', {}, 'A YouTube search is not a video');
   const info = await readYoutubeInfo(ref.id, signal, access?.interactive === true);
   if (info.playability === 'botCheck') return botCheckedInfo(ref, signal);
   const track = pickCaptionTrack(info.captionTracks, info.defaultCaptionTrack, info.spokenLanguage);
@@ -145,6 +169,7 @@ export const VIDEO_SITES: Record<VideoSiteId, VideoSite> = {
     fallbackDownload: youtubeOwnDownload,
     transcript: youtubeTranscript,
     chatCover: (info) => youtubeCoverForChat(info.ref.id, info.cover),
+    searchList: youtubeList,
   },
   bilibili: bilibiliVideo,
   soundcloud: soundcloudTrack,

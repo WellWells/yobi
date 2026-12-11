@@ -22,6 +22,7 @@ import { execLineSend } from './lineSendStep';
 import { execOnChange } from './stateGate';
 import { execSearch } from './search';
 import { execResearch } from './research';
+import { withStopSignal } from '../stopSignal';
 import { execGmapReviews } from './mapReviews';
 import { execLineRead } from './lineMessages';
 import { execTelegramRead } from './telegramRead';
@@ -106,7 +107,7 @@ export async function executeSkill(
     case 'share':
       return execShare(config, deps);
     case 'bot':
-      return execBot(config, deps);
+      return execBot(config, deps, signal);
     case 'rss':
       return execRss(config, stepId, rssSkipJudge(config, deps, signal), timeoutMs, signal);
     case 'scraper':
@@ -114,7 +115,7 @@ export async function executeSkill(
     case 'search':
       return execSearch(config, deps);
     case 'research':
-      return execResearch(config, deps);
+      return withStopSignal(signal, () => execResearch(config, deps));
     case 'gmap_reviews':
       return execGmapReviews(config);
     case 'line_read':

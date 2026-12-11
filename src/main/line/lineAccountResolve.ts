@@ -35,18 +35,25 @@ export function accountCandidate(a: LineAccountInfo): Record<string, string> {
   return { account: a.id, handle: a.handle, ...(a.name ? { name: a.name } : {}), ...(a.email ? { email: a.email } : {}) };
 }
 
-export function resolveLineAccount(arg: string, accounts: readonly LineAccountInfo[]): LineAccountInfo {
+export function matchLineAccounts(arg: string, accounts: readonly LineAccountInfo[]): LineAccountInfo[] {
   const target = arg.trim();
   for (const matches of TIERS) {
     const found = accounts.filter((a, i) => matches(a, target, i));
-    if (found.length === 1) return found[0];
-    if (found.length > 1) {
-      throw new LineError(
-        'ACCOUNT_AMBIGUOUS',
-        `"${target}" names ${found.length} accounts; give its number, email address or id from line_accounts`,
-        found.map(accountCandidate),
-      );
-    }
+    if (found.length > 0) return found;
+  }
+  return [];
+}
+
+export function resolveLineAccount(arg: string, accounts: readonly LineAccountInfo[]): LineAccountInfo {
+  const target = arg.trim();
+  const found = matchLineAccounts(target, accounts);
+  if (found.length === 1) return found[0];
+  if (found.length > 1) {
+    throw new LineError(
+      'ACCOUNT_AMBIGUOUS',
+      `"${target}" names ${found.length} accounts; give its number, email address or id from line_accounts`,
+      found.map(accountCandidate),
+    );
   }
   if ((target === 'pc' || target === 'ide') && process.platform !== 'win32') {
     throw new LineError('UNSUPPORTED_PLATFORM', 'LINE for PC (pc) works on Windows only; on this system Yobi reads line-cli\'s own logins');

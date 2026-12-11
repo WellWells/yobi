@@ -1,4 +1,4 @@
-import { formatTokenCount, sumTurnUsage, type TokenUsage } from '../../../shared/tokenEstimate';
+import { formatTokenCount, sumTurnUsage, usageFromMeta, type TokenUsage } from '../../../shared/tokenEstimate';
 import type { TurnMeta } from '../../../shared/conversationDoc';
 import { fillTemplate } from '../../../shared/fillTemplate';
 
@@ -10,8 +10,8 @@ function label(usage: TokenUsage, key: string, t: Translate): string {
 }
 
 export function turnTokenLabel(meta: TurnMeta, t: Translate): string | undefined {
-  if (typeof meta.ti !== 'number' && typeof meta.to !== 'number') return undefined;
-  return label({ input: meta.ti ?? 0, output: meta.to ?? 0, exact: meta.tx === 1 }, 'chat.tokens.label', t);
+  const usage = usageFromMeta(meta);
+  return usage ? label(usage, 'chat.tokens.label', t) : undefined;
 }
 
 export function totalTokenLabel(turns: readonly { meta: TurnMeta }[], t: Translate): string | undefined {

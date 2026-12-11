@@ -41,25 +41,27 @@ export const TelegramPairedUsers: React.FC<Props> = ({
             bg="var(--mantine-color-bg-tertiary)"
             style={{ border: '1px solid var(--mantine-color-default-border)', borderRadius: 'var(--radius-sm)' }}
           >
-            <Group justify="space-between" align="center" gap={8} wrap="nowrap">
-              <Group gap={6} align="center" wrap="nowrap" style={{ minWidth: 0 }}>
-                <Text fz="var(--font-size-sm)" fw={600} c="var(--mantine-color-default-color)" truncate>
-                  {telegramAccountLabel(user, t)}
-                </Text>
-                {handle && (
-                  <Text fz="var(--font-size-sm)" c="dimmed" truncate>{handle}</Text>
-                )}
-                {unreachable && (
-                  <Badge size="xs" variant="light" color="var(--mantine-color-warning)" style={{ flexShrink: 0 }}>
-                    {t(`settings.telegram.reach.${unreachable}`)}
-                  </Badge>
-                )}
-              </Group>
-              <UnpairButton label={t('settings.telegram.pairing.unpair')} onClick={() => setPending(user)} />
-            </Group>
-            <Box mt={6}>
-              <BotUserPermissions access={access} userId={String(user.userId)} t={t} />
-            </Box>
+            <BotUserPermissions
+              access={access}
+              userId={String(user.userId)}
+              t={t}
+              title={(
+                <Group gap={6} align="center" wrap="nowrap" style={{ minWidth: 0 }}>
+                  <Text fz="var(--font-size-sm)" fw={600} c="var(--mantine-color-default-color)" truncate>
+                    {telegramAccountLabel(user, t)}
+                  </Text>
+                  {handle && (
+                    <Text fz="var(--font-size-sm)" c="dimmed" truncate>{handle}</Text>
+                  )}
+                  {unreachable && (
+                    <Badge size="xs" variant="light" color="var(--mantine-color-warning)" style={{ flexShrink: 0 }}>
+                      {t(`settings.telegram.reach.${unreachable}`)}
+                    </Badge>
+                  )}
+                </Group>
+              )}
+              actions={<UnpairButton label={t('settings.telegram.pairing.unpair')} onClick={() => setPending(user)} />}
+            />
           </Box>
         );
       })}

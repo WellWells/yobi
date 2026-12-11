@@ -4,6 +4,7 @@ import { isLineError } from './errors';
 import type { LineAccountInfo } from './lineAccountResolve';
 import type { LineAccountsLike } from './lineAccountRouter';
 import { boolArg, invalid, limitArg, stringArg } from './lineArgs';
+import { sameUserAs } from './lineSameUser';
 import type { NativeFollowState, NativeSyncReply, NativeSyncRequest } from './nativeAccountsContract';
 import { tsToIso } from './schema';
 import { LINE_SCOPE_ALL } from '../../shared/lineAccountsConfig';
@@ -25,7 +26,7 @@ export const LINE_ACCOUNT_TOOLS: Tool[] = [
       + 'LINE for PC comes first when its data is on this computer, then the accounts signed in from Yobi. account is what the other tools take as account (so is a row\'s number, from 1). '
       + 'scope = the accounts a request covers when it names none: all (every account) or one; line_switch_account changes it. '
       + 'sync (accounts signed in from Yobi): running = following LINE live; ended = LINE ended the sign-in (sign in again in Settings); last_error = why the last try failed. '
-      + 'signed_out = only its kept history can be read. conflict = the same LINE account as another row.',
+      + 'signed_out = only its kept history can be read. same_as = the same LINE user as that row: LINE keeps one computer signed in per user, so use the one that is signed in; the other has nothing more.',
     inputSchema: { type: 'object', properties: {} },
     annotations: { readOnlyHint: true },
   },
@@ -68,7 +69,8 @@ function syncState(state: NativeFollowState | undefined, ended: boolean): Record
   };
 }
 
-function accountRow(a: LineAccountInfo, follows: readonly NativeFollowState[]): Record<string, unknown> {
+function accountRow(a: LineAccountInfo, list: readonly LineAccountInfo[], follows: readonly NativeFollowState[]): Record<string, unknown> {
+  const same = sameUserAs(a, list);
   return {
     account: a.handle,
     ...(a.label ? { label: a.label } : {}),
@@ -76,7 +78,7 @@ function accountRow(a: LineAccountInfo, follows: readonly NativeFollowState[]): 
     ...(a.name ? { name: a.name } : {}),
     ...(a.email ? { email: a.email } : {}),
     ...(a.signedOut ? { signed_out: true } : {}),
-    ...(a.conflict ? { conflict: true } : {}),
+    ...(same ? { same_as: same.handle } : {}),
     ...(a.kind === 'native' ? { sync: syncState(follows.find((f) => f.account === a.id), a.ended === true) } : {}),
   };
 }
@@ -92,7 +94,7 @@ function scopeName(scope: string, list: readonly LineAccountInfo[]): string {
 
 async function listAccounts(host: Host): Promise<unknown> {
   const [list, scope, follows] = await Promise.all([listOf(host), host.scope?.() ?? LINE_SCOPE_ALL, host.follows?.() ?? []]);
-  return { scope: scopeName(scope, list), accounts: list.map((a) => accountRow(a, follows)) };
+  return { scope: scopeName(scope, list), accounts: list.map((a) => accountRow(a, list, follows)) };
 }
 
 async function switchAccount(host: Host, args: Record<string, unknown>): Promise<unknown> {

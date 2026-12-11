@@ -1,6 +1,8 @@
 import type { FlowDefinition, SkillInstance } from '../../../../../shared/types';
+import type { AgentSkillView } from '../../../../../shared/agentSkills';
 import { llmProviderLabel, type NamedModel } from '../flowCapabilities';
-import { stepSummary, type StepSummaryContext } from '../stepSummary';
+import { flowSkillName } from '../flowSkillChoices';
+import { isNamed, stepSummary, type StepSummaryContext } from '../stepSummary';
 import type { OutlineRow, RowText } from './outlineModel';
 
 export function commentHeading(step: SkillInstance): { heading: string; rest: string } {
@@ -13,6 +15,7 @@ export function summaryContext(
   t: (key: string) => string,
   models: readonly NamedModel[],
   locale: string,
+  skills: readonly AgentSkillView[] | null = null,
 ): Omit<StepSummaryContext, 'index'> {
   return {
     t,
@@ -20,6 +23,7 @@ export function summaryContext(
     variables: flow.variables ?? [],
     triggers: [flow.trigger, ...(flow.extraTriggers ?? [])],
     locale,
+    ...(skills ? { lookup: { skillName: (name: string) => flowSkillName(skills, name, t) } } : {}),
     modelLabel: (step) => (step.config.provider ? llmProviderLabel(step.config.provider, models, t('flow.step.byokProvider')) : undefined),
   };
 }
@@ -32,7 +36,7 @@ export function rowText(row: OutlineRow, ctx: Omit<StepSummaryContext, 'index'>)
   }
   const summary = stepSummary(step, { ...ctx, index: row.index });
   const label = step.label.trim();
-  const named = label !== '' && label !== ctx.t(`flow.skill.${step.type}`);
+  const named = isNamed(step, ctx.t);
   const under = summary.primary === label ? summary.secondary : summary.primary;
   return {
     primary: named ? label : summary.primary,

@@ -44,14 +44,21 @@ function fenceBlocks(lines: readonly string[]): FenceBlock[] {
   return blocks;
 }
 
-export function extractRecapLine(reply: string): ExtractedRecap {
-  const lines = (reply ?? '').split(/\r?\n/);
+interface ProtocolTail {
+  start: number;
+  recapIndexes: number[];
+  emptiedFences: FenceBlock[];
+  holdsProtocol: boolean;
+}
+
+function protocolTail(lines: readonly string[]): ProtocolTail {
   const blocks = fenceBlocks(lines);
   const blockAt = (index: number): FenceBlock | undefined =>
     blocks.find((block) => index >= block.start && index <= block.end);
 
   const recapIndexes: number[] = [];
   const emptiedFences: FenceBlock[] = [];
+  let holdsProtocol = false;
   let index = lines.length - 1;
   while (index >= 0) {
     const block = blockAt(index);
@@ -64,18 +71,34 @@ export function extractRecapLine(reply: string): ExtractedRecap {
       const recaps = inner.filter(({ line }) => recapContent(line) !== null);
       recapIndexes.push(...recaps.map(({ at }) => at));
       if (recaps.length === inner.length) emptiedFences.push(block);
+      holdsProtocol = true;
       index = block.start - 1;
       continue;
     }
     const line = lines[index];
     if (!line.trim() || RULE_RE.test(line) || isMemoryLine(line)) {
+      if (isMemoryLine(line)) holdsProtocol = true;
       index -= 1;
       continue;
     }
     if (recapContent(line) === null) break;
     recapIndexes.push(index);
+    holdsProtocol = true;
     index -= 1;
   }
+  return { start: index + 1, recapIndexes, emptiedFences, holdsProtocol };
+}
+
+export function splitProtocolTail(reply: string): { body: string; tail: string } {
+  const lines = (reply ?? '').split(/\r?\n/);
+  const { start, holdsProtocol } = protocolTail(lines);
+  if (!holdsProtocol || start === 0) return { body: reply, tail: '' };
+  return { body: lines.slice(0, start).join('\n').trimEnd(), tail: lines.slice(start).join('\n').trim() };
+}
+
+export function extractRecapLine(reply: string): ExtractedRecap {
+  const lines = (reply ?? '').split(/\r?\n/);
+  const { recapIndexes, emptiedFences } = protocolTail(lines);
 
   if (recapIndexes.length === 0) return { recap: null, body: reply };
 

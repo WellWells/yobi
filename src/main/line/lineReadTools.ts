@@ -121,7 +121,7 @@ async function searchMessages(service: LineServiceLike, args: Args): Promise<Too
   });
   if (chat) notes.push(...staleNotes(freshnessOf(reader, reader.resolveChatId(chat)), untilTs, hint));
   const [first, last] = pageEnds(hits);
-  notes.push(...notesOf(pageNote(hits.length, saneLimit(limit, 50), first, last, nextPage(order), fields !== null)));
+  notes.push(...notesOf(pageNote(hits.length, saneLimit(limit, 50), first, last, nextPage(order), true)));
   return { value: selectFields(shapeSearchHits(hits, ids || selects(fields, 'sender_id')), fields), notes: [...linkNote, ...notes] };
 }
 

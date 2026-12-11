@@ -15,6 +15,7 @@ import { AgentTraceRows } from '../AgentTraceRows';
 import { FlowBuildProgressView } from '../FlowBuildProgress';
 import { PROGRESS_ROW_STYLE, ProgressMark } from '../ProgressMark';
 import { useFlowBuildStore } from '../../store/useFlowBuildStore';
+import { fillTemplate } from '../../../../shared/fillTemplate';
 
 const HEADER_LOADER = 18;
 const HEADER_GAP = 8;
@@ -28,7 +29,7 @@ interface PendingTurnBubbleProps {
 }
 
 export function visibleTraceSteps(trace: AgentTraceTurn[] | undefined): AgentTraceTurn[] {
-  return (trace ?? []).filter((turn) => turn.tool || turn.provider || turn.thought || turn.stage || turn.research || turn.helperSteps);
+  return (trace ?? []).filter((turn) => turn.tool || turn.provider || turn.thought || turn.stage || turn.research || turn.subagentSteps);
 }
 
 export function PlanRows({ steps, done }: { steps: readonly string[]; done: readonly number[] }) {
@@ -53,6 +54,7 @@ function PendingTurnBubbleInner({ turn, t }: PendingTurnBubbleProps) {
   const synthesizing = useAgentRunStore((state) => (runId ? Boolean(state.synthesizing[runId]) : false));
   const view = useAgentRunStore((state) => (runId ? state.runViews[runId] : undefined));
   const setRunOpen = useAgentRunStore((state) => state.setRunOpen);
+  const waitingNotes = useAgentRunStore(useShallow((state) => (runId ? state.notes[runId] : undefined)));
   const flowBuild = useFlowBuildStore(useShallow((state) => (runId ? state.builds[runId] : undefined)));
 
   const liveView = view && turn.beganAt !== undefined && view.startedAt >= turn.beganAt ? view : undefined;
@@ -130,6 +132,11 @@ function PendingTurnBubbleInner({ turn, t }: PendingTurnBubbleProps) {
             <Text fz="var(--font-size-md)">{header}</Text>
           </Group>
         )}
+        {waitingNotes?.map((note, index) => (
+          <Text key={`${index}-${note}`} pl={inset} fz="var(--font-size-xs)" c="dimmed" truncate title={note}>
+            {fillTemplate(t('agent.note.waiting'), { text: note })}
+          </Text>
+        ))}
         {showDetail && (hasPlan || flowBuild || steps.length > 0) && (
           <Box pl={inset}>
             <TraceScroll follow>

@@ -12,9 +12,6 @@ permissions:
   contents: write
 
 jobs:
-  # ─────────────────────────────────────────────────────────────
-  # 1. Cross-platform Build
-  # ─────────────────────────────────────────────────────────────
   build:
     name: Build (${{ matrix.os }})
     # Only this repository publishes releases; forks and mirrors skip the build.
@@ -42,23 +39,20 @@ jobs:
               dist/install.ps1
 
     steps:
-      # ── Windows Defender scans every file npm and electron-builder write ──
+      # Windows Defender scans every file npm and electron-builder write.
       - name: Turn off real-time scanning
         if: runner.os == 'Windows'
         run: Set-MpPreference -DisableRealtimeMonitoring $true
 
-      # ── Checkout ──────────────────────────────────────────────
       - name: Checkout
         uses: actions/checkout@v7
 
-      # ── Node.js 24 + npm cache ──────────────────────────────────
       - name: Setup Node.js 24
         uses: actions/setup-node@v7
         with:
           node-version: '24'
           cache: 'npm'
 
-      # ── Electron binaries cache (macOS) ────────────────────────────
       - name: Cache Electron binaries (macOS)
         if: runner.os == 'macOS'
         uses: actions/cache@v6
@@ -69,7 +63,6 @@ jobs:
           key: electron-macos-${{ hashFiles('package-lock.json') }}
           restore-keys: electron-macos-
 
-      # ── Electron binaries cache (Windows) ──────────────────────────
       - name: Cache Electron binaries (Windows)
         if: runner.os == 'Windows'
         uses: actions/cache@v6
@@ -80,11 +73,9 @@ jobs:
           key: electron-windows-${{ hashFiles('package-lock.json') }}
           restore-keys: electron-windows-
 
-      # ── Install dependencies ───────────────────────────────────────
       - name: Install dependencies
         run: npm ci
 
-      # ── Build + Package ────────────────────────────────────────────
       - name: Build
         run: npm run ${{ matrix.build_script }} -- --publish=never
         env:
@@ -92,7 +83,7 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: false
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      # ── Wrap Windows EXE in ZIP (browsers block direct .exe downloads) ───────
+      # Browsers block direct .exe downloads.
       - name: Package Windows EXE into ZIP
         if: runner.os == 'Windows'
         shell: pwsh
@@ -105,13 +96,12 @@ jobs:
             Write-Error "No .exe found in dist\"
           }
 
-      # ── One-line install: reachable at releases/latest/download/install.ps1 ──
+      # Reachable at releases/latest/download/install.ps1.
       - name: Add Windows install script
         if: runner.os == 'Windows'
         shell: pwsh
         run: Copy-Item scripts\install.ps1 dist\
 
-      # ── Upload artifacts for the Release Job ──────────────────────
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
@@ -120,16 +110,12 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # ─────────────────────────────────────────────────────────────
-  # 2. Gather artifacts and create a Draft Release
-  # ─────────────────────────────────────────────────────────────
   release:
     name: Create Draft Release
     needs: build
     runs-on: ubuntu-latest
 
     steps:
-      # ── Get version from package.json ───────────────────────────────
       - name: Checkout
         uses: actions/checkout@v7
 
@@ -137,7 +123,6 @@ jobs:
         id: pkg
         run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
 
-      # ── Resolve tag name and release title ──────────────────────────
       - name: Resolve release metadata
         id: meta
         run: |
@@ -149,7 +134,6 @@ jobs:
           echo "tag=$TAG" >> $GITHUB_OUTPUT
           echo "title=$TAG" >> $GITHUB_OUTPUT
 
-      # ── Download artifacts from all platforms ───────────────────────
       - name: Download all artifacts
         uses: actions/download-artifact@v8
         with:
@@ -159,7 +143,6 @@ jobs:
       - name: List artifacts
         run: find artifacts -type f | sort
 
-      # ── Build download table ─────────────────────────────────────────
       - name: Build download table
         id: downloads
         run: |
@@ -179,7 +162,6 @@ jobs:
           done
           echo "EOF" >> $GITHUB_OUTPUT
 
-      # ── Create Draft Release ─────────────────────────────────────────
       - name: Create Draft Release
         uses: softprops/action-gh-release@v3
         with:

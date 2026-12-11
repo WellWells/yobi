@@ -5,6 +5,7 @@ import * as path from 'node:path';
 import { spawnTool, toolEnv } from '../managedTools/processTree';
 import { resolveYtdlTools } from '../youtubeDownload/toolState';
 import { AudioExtractError, extractMp3 } from '../downloader/extractAudio';
+import { ffmpegInput, listsOtherFiles } from '../downloader/ffmpegInput';
 import { writeFileAtomic } from '../atomicWrite';
 
 export class MediaConvertError extends Error {
@@ -114,13 +115,13 @@ export function srtForPlayers(text: string): string {
 export async function extractSubtitles(file: string, output: string, asked: string, signal?: AbortSignal, deps: MediaDeps = defaultDeps): Promise<SubtitleTrack> {
   const ffmpeg = await deps.ffmpeg();
   if (!ffmpeg) throw new MediaConvertError(FFMPEG_MISSING);
-  const probe = await deps.spawn(ffmpeg, ['-hide_banner', '-i', file], { env: toolEnv(), signal, timeoutMs: PROBE_TIMEOUT_MS });
+  const probe = await deps.spawn(ffmpeg, ['-hide_banner', ...ffmpegInput(file)], { env: toolEnv(), signal, timeoutMs: PROBE_TIMEOUT_MS });
   if (probe.aborted || signal?.aborted) throw abortError();
   const picked = pickSubtitleTrack(subtitleTracksOf(probe.stderr), asked);
   if (typeof picked === 'string') throw new MediaConvertError(picked);
   const raw = `${output}.raw.srt`;
   try {
-    const result = await deps.spawn(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', '-i', file, '-map', `0:s:${picked.index}`, '-c:s', 'srt', raw], {
+    const result = await deps.spawn(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', ...ffmpegInput(file), '-map', `0:s:${picked.index}`, '-c:s', 'srt', raw], {
       env: toolEnv(), signal, timeoutMs: SUBTITLE_TIMEOUT_MS,
     });
     if (result.aborted || signal?.aborted) throw abortError();
@@ -155,7 +156,7 @@ export function subtitleLanguageTag(file: string): string {
 }
 
 export function muxSubtitleArgs(video: string, subtitle: string, output: string, options: MuxOptions, burnSource = ''): string[] {
-  const head = ['-hide_banner', '-loglevel', 'error', '-y', '-i', video];
+  const head = ['-hide_banner', '-loglevel', 'error', '-y', ...ffmpegInput(video)];
   if (options.burn) {
     return [
       ...head, '-map', '0:v:0', '-map', '0:a?', '-vf', `subtitles=${burnSource}`,
@@ -165,7 +166,7 @@ export function muxSubtitleArgs(video: string, subtitle: string, output: string,
   }
   const language = subtitleLanguageTag(subtitle);
   return [
-    ...head, '-i', subtitle, '-map', '0:v', '-map', '0:a?', '-map', '1:0', '-c', 'copy',
+    ...head, ...ffmpegInput(subtitle), '-map', '0:v', '-map', '0:a?', '-map', '1:0', '-c', 'copy',
     '-c:s', options.container === 'mp4' ? 'mov_text' : 'srt',
     ...(language ? ['-metadata:s:s:0', `language=${language}`] : []),
     '-disposition:s:0', 'default',
@@ -179,7 +180,12 @@ export async function muxSubtitles(video: string, subtitle: string, output: stri
   const scratch = options.burn ? await fs.mkdtemp(path.join(os.tmpdir(), 'yobi-burn-')) : '';
   try {
     const burnSource = options.burn ? `subs-${randomUUID().slice(0, 8)}${path.extname(subtitle).toLowerCase()}` : '';
-    if (burnSource) await fs.copyFile(subtitle, path.join(scratch, burnSource));
+    if (burnSource) {
+      await fs.copyFile(subtitle, path.join(scratch, burnSource));
+      if (listsOtherFiles(await fs.readFile(path.join(scratch, burnSource), 'latin1'))) {
+        throw new MediaConvertError(`"${path.basename(subtitle)}" is not a subtitle file. Tell the user.`);
+      }
+    }
     const result = await deps.spawn(ffmpeg, muxSubtitleArgs(video, subtitle, output, options, burnSource), {
       env: toolEnv(), signal, timeoutMs: Math.min(options.burn ? BURN_TIMEOUT_MS : MUX_TIMEOUT_MS, options.timeLimitMs ?? Infinity), ...(scratch ? { cwd: scratch } : {}),
     });

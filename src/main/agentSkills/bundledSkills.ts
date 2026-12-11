@@ -31,6 +31,10 @@ export async function defaultDisabledBundledSkills(): Promise<Set<string>> {
   return new Set((await bundledSkillCatalog()).filter((entry) => !entry.defaultEnabled).map((entry) => entry.name));
 }
 
+export async function bundledSkillsOutsideFlows(): Promise<Set<string>> {
+  return new Set((await bundledSkillCatalog()).filter((entry) => !entry.inFlows).map((entry) => entry.name));
+}
+
 let swept = '';
 
 async function followsShipped(root: string, bundle: BundledSkill, record: BundledRecord): Promise<boolean> {
@@ -105,6 +109,7 @@ async function bundledStatus(root: string, bundle: BundledSkill, state: BundledS
       installed: read !== null,
       currentVersion: record?.version ?? read?.parsed.version ?? '',
       availableVersion: bundle.version,
+      inFlows: bundle.inFlows,
       updateAvailable: read !== null && (newerVersion(bundle.version, record?.version ?? '') || (record?.version === bundle.version && record.hash !== bundle.hash)),
       modified: read !== null && (!record?.hash || await skillHash(read.scan) !== record.hash),
       revisions: record?.revisions.map(({ id, version, createdAt }) => ({ id, version, createdAt })) ?? [],

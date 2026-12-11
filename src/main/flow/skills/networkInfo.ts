@@ -1,4 +1,5 @@
 import { createSocket } from 'node:dgram';
+import { Resolver } from 'node:dns';
 import * as os from 'node:os';
 
 function isSyntheticIp(ip: string): boolean {
@@ -66,6 +67,10 @@ export async function resolveActiveInterfaceName(): Promise<string> {
     }
   }
   return '';
+}
+
+export function readDnsServers(): string {
+  return new Resolver().getServers().join('; ');
 }
 
 const ZERO_MAC = '00:00:00:00:00:00';

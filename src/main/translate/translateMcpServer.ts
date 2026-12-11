@@ -4,6 +4,9 @@ import { RelayedToolResult, ToolError, createToolServer, type ToolServer } from 
 import { ALSO_NAMED } from '../mcp/schemaAliases';
 import { engineLanguage, type EngineLanguage } from './engineLanguages';
 import { SUBTITLE_EXTENSIONS, decodeSubtitle, parseSubtitle, renderSubtitle, subtitleKind } from './subtitleDocument';
+import { runSubtitleBatch, type BatchDeps, type OneSaved } from './subtitleBatch';
+import { translatedFileName } from './subtitleNames';
+import { SAVE_BESIDE_SOURCE_ARG } from './translateLimits';
 import { TranslateFailure, type TranslateInput, type TranslateOutput, type Translator } from './translateService';
 
 export const TRANSLATE_SERVER_NAME = 'Free Translate';
@@ -11,19 +14,23 @@ export const TRANSLATE_SERVER_NAME = 'Free Translate';
 export interface SavedSubtitle {
   name: string;
   file: string;
+  where: 'beside' | 'workspace';
+  why?: string;
 }
 
-export interface TranslateMcpDeps {
+export interface TranslateMcpDeps extends BatchDeps {
   translate: Translator;
   fileSize: (file: string) => Promise<number>;
   readFile: (file: string) => Promise<Uint8Array>;
-  saveOutput: (fileName: string, content: string) => Promise<SavedSubtitle>;
+  isFolder: (target: string) => Promise<boolean>;
+  saveOutput: (fileName: string, content: string, besideDir?: string, batchFolder?: string) => Promise<SavedSubtitle>;
 }
 
 const TEXT_MAX_CHARS = 10_000;
 const SUBTITLE_MAX_BYTES = 5 * 1024 * 1024;
 const SUBTITLE_MAX_LINES = 20_000;
 const BOM = '﻿';
+const WORKSPACE = 'the workspace folder (Downloads/Yobi)';
 
 export const MT_NOTE = 'Machine translation, line by line with no context: names, slang and wordplay can come out wrong. Tell the user it is a quick draft.';
 
@@ -49,11 +56,12 @@ export const TRANSLATE_TOOLS: Tool[] = [
   },
   {
     name: 'translate_subtitle',
-    description: `Translate a subtitle file by path with free Microsoft machine translation (text leaves this PC); never paste its lines. Takes ${SUBTITLE_EXTENSIONS.join(' ')}; keeps every time code, saves a new file in the workspace folder (Downloads/Yobi) and returns its path for you to tell the user.`,
+    description: `Translate a subtitle file or folder by path with free Microsoft machine translation (text leaves this PC); never paste its lines. Takes ${SUBTITLE_EXTENSIONS.join(' ')}; keeps every time code, saves a new file beside the original (never overwriting; ${WORKSPACE} where that is not allowed) and returns its path for you to tell the user. A folder takes every matching file directly in it, in name order, and skips those already translated, so calling again continues.`,
     inputSchema: {
       type: 'object',
       properties: {
-        path: { type: 'string', description: 'The file, in the workspace folder (Downloads/Yobi), Documents, Downloads, Desktop or chat-media', [ALSO_NAMED]: ['file', 'file_path', 'filename', 'subtitle'] },
+        path: { type: 'string', description: 'A subtitle file, or a folder: every subtitle file directly in it', [ALSO_NAMED]: ['file', 'file_path', 'filename', 'subtitle', 'folder', 'directory', 'dir'] },
+        pattern: { type: 'string', description: 'With a folder: file names to take, e.g. *.eng.srt; blank = every subtitle file', [ALSO_NAMED]: ['glob', 'filter'] },
         to: TO,
         from: FROM,
         bilingual: { type: 'boolean', description: 'true = keep the original under each translation' },
@@ -113,8 +121,13 @@ async function subtitleBytes(deps: TranslateMcpDeps, file: string): Promise<Uint
   }
 }
 
-async function translateSubtitle(deps: TranslateMcpDeps, args: Record<string, unknown>, signal: AbortSignal): Promise<RelayedToolResult> {
-  const file = requireString(args.path, 'path').trim();
+interface OneResult {
+  saved: SavedSubtitle;
+  lines: number;
+  translated: number;
+}
+
+async function translateOne(deps: TranslateMcpDeps, file: string, fileName: string, besideDir: string | undefined, args: Record<string, unknown>, signal: AbortSignal, batchFolder?: string): Promise<OneResult> {
   const kind = subtitleKind(file);
   if (!kind) throw new ToolError('unsupported_file', `Not a subtitle file. These work: ${SUBTITLE_EXTENSIONS.join(', ')}.`);
   const text = decodeSubtitle(await subtitleBytes(deps, file));
@@ -125,19 +138,47 @@ async function translateSubtitle(deps: TranslateMcpDeps, args: Record<string, un
   const input = requestOf(args, doc.spans.map((span) => span.text), signal);
   const result = await run(deps, input);
   if (result.changed === 0) throw new ToolError('nothing_translated', `Every line came back unchanged, so the file is probably already in ${input.to.tag}. Nothing was saved.`);
-  const { name, ext } = path.parse(file);
   const rendered = renderSubtitle(doc, result.lines, args.bilingual === true);
-  const saved = await deps.saveOutput(`${name}.${input.to.tag}${ext}`, ext.toLowerCase() === '.vtt' ? rendered : `${BOM}${rendered}`);
+  const saved = await deps.saveOutput(fileName, path.extname(file).toLowerCase() === '.vtt' ? rendered : `${BOM}${rendered}`, besideDir, batchFolder);
+  return { saved, lines: doc.spans.length, translated: result.changed };
+}
+
+function folderLabel(saved: SavedSubtitle): Record<string, string> {
+  return saved.where === 'beside' ? { folder: 'beside the original' } : { folder: WORKSPACE, ...(saved.why ? { why: saved.why } : {}) };
+}
+
+async function translateSubtitle(deps: TranslateMcpDeps, args: Record<string, unknown>, signal: AbortSignal): Promise<RelayedToolResult | Record<string, unknown>> {
+  const target = requireString(args.path, 'path').trim();
+  const beside = args[SAVE_BESIDE_SOURCE_ARG] === true;
+  const to = languageArg(args.to, 'to');
+  const from = sourceArg(args.from);
+  if (await deps.isFolder(target)) {
+    const body = await runSubtitleBatch(deps, {
+      folder: target,
+      pattern: typeof args.pattern === 'string' ? args.pattern : '',
+      toTag: to.tag,
+      fromTag: from?.tag ?? null,
+      beside,
+      signal,
+      translateOne: async (file, fileName, besideDir): Promise<OneSaved> => {
+        const one = await translateOne(deps, file, fileName, besideDir, args, signal, target);
+        const savedAs = one.saved.where === 'beside' ? path.basename(one.saved.file) : one.saved.name;
+        return { saved_as: savedAs, where: one.saved.where, ...(one.saved.why ? { why: one.saved.why } : {}), lines: one.lines, translated: one.translated };
+      },
+    });
+    return { ...body, note: MT_NOTE };
+  }
+  const one = await translateOne(deps, target, translatedFileName(target, to.tag, from?.tag), beside ? path.dirname(target) : undefined, args, signal);
   const body = {
-    saved_as: saved.name,
-    folder: 'workspace folder (Downloads/Yobi)',
-    lines: doc.spans.length,
-    translated: result.changed,
-    unchanged: doc.spans.length - result.changed,
-    to: input.to.tag,
+    saved_as: one.saved.name,
+    ...folderLabel(one.saved),
+    lines: one.lines,
+    translated: one.translated,
+    unchanged: one.lines - one.translated,
+    to: to.tag,
     note: MT_NOTE,
   };
-  return new RelayedToolResult({ content: [{ type: 'text', text: JSON.stringify(body) }] }, [saved.file]);
+  return new RelayedToolResult({ content: [{ type: 'text', text: JSON.stringify(body) }] }, [one.saved.file]);
 }
 
 export function createTranslateMcpServer(deps: TranslateMcpDeps): ToolServer {

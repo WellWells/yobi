@@ -29,7 +29,12 @@ export function recapRules(recap: string | undefined): string[] {
 }
 
 export function agentRecapBlock(recap: string | undefined): string {
+  const { rule, current } = agentRecapParts(recap);
+  return current ? [rule, current].join('\n') : rule;
+}
+
+export function agentRecapParts(recap: string | undefined): { rule: string; current: string } {
   return recap
-    ? [`${AGENT_RECAP_RULE} ${CURRENT_RECAP_NOTE}`, fenceUntrusted('current_recap', recap)].join('\n')
-    : AGENT_RECAP_RULE;
+    ? { rule: `${AGENT_RECAP_RULE} ${CURRENT_RECAP_NOTE}`, current: fenceUntrusted('current_recap', recap) }
+    : { rule: AGENT_RECAP_RULE, current: '' };
 }

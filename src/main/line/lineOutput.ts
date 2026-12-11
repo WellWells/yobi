@@ -22,6 +22,26 @@ export function orderSearchHit<T extends object>(hit: T): T {
   return orderKeys(hit, [...SEARCH_HIT_LEAD, ...MESSAGE_KEY_ORDER]);
 }
 
+const HIT_CHAT_FIELDS: readonly string[] = ['account', ...SEARCH_HIT_LEAD];
+
+export const FLAT_HITS_ARG = '__yobi_flat_hits';
+
+export function groupHitsByChat(hits: readonly object[]): object[] {
+  const chats = new Map<string, Record<string, unknown> & { messages: object[] }>();
+  for (const hit of hits) {
+    const source = hit as Record<string, unknown>;
+    const key = JSON.stringify([source.account ?? '', source.chat_id]);
+    let chat = chats.get(key);
+    if (!chat) {
+      const lead = Object.fromEntries(HIT_CHAT_FIELDS.filter((field) => source[field] !== undefined).map((field) => [field, source[field]]));
+      chat = { ...lead, messages: [] };
+      chats.set(key, chat);
+    }
+    chat.messages.push(Object.fromEntries(Object.entries(source).filter(([field]) => !HIT_CHAT_FIELDS.includes(field))));
+  }
+  return [...chats.values()];
+}
+
 interface SenderRow {
   sender: string;
   sender_id?: string;

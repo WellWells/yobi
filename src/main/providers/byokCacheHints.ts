@@ -1,7 +1,7 @@
 export interface CacheHintOptions {
   cachePrefix?: boolean;
   conversationId?: string;
-  cacheHead?: number;
+  cacheHeads?: readonly number[];
 }
 
 export interface CacheHints {

@@ -2,18 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <!--
-      script-src allows 'wasm-unsafe-eval', never 'unsafe-eval': code blocks render through
-      Shiki's Oniguruma engine (utils/shikiBundle.ts), which compiles WebAssembly, and Chromium
-      blocks that without it. Nothing here needs JavaScript eval.
-      object-src, base-uri and form-action do not fall back to default-src, so each is set.
-      frame-ancestors is ignored in a meta policy.
-    -->
     <meta
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'; form-action 'none'; img-src 'self' data:; font-src 'self' data:;"
     />
-    <!-- Light only, as before: a card paints in its own card theme, never the system's. -->
     <meta name="color-scheme" content="light" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Yobi Capture</title>

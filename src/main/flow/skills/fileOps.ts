@@ -1,6 +1,7 @@
 import * as fs from 'node:fs/promises';
 import { createWriteStream } from 'node:fs';
 import { once } from 'node:events';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import { recordDownloads, yobiDownloadsDir } from '../../downloadsCache';
 import { getOutputDir } from '../../files';
@@ -11,6 +12,7 @@ import { PROGRAM_SNIFF_BYTES, isRunnableName, looksLikeProgram } from '../../exe
 import { parseNumberField } from './numberField';
 import { isPdfFile, readPdfText } from './pdfText';
 import { expandHome } from '../../homePath';
+import { PrivateAddressRefusedError, fetchInRunScope } from '../../net/publicWebScope';
 
 function pad(value: number): string {
   return String(value).padStart(2, '0');
@@ -161,12 +163,75 @@ export async function execFileRead(config: Record<string, string>): Promise<stri
   }
 }
 
+export const FILE_LIST_DETAIL_CHARS = 12_000;
+
+interface DetailedEntry {
+  title: string;
+  link: string;
+  type: 'folder' | 'file';
+  size?: number;
+  modified: string;
+  project?: 'git';
+}
+
+async function isGitRepository(dir: string): Promise<boolean> {
+  return fs.access(path.join(dir, '.git')).then(() => true, () => false);
+}
+
+async function enclosingRepository(dir: string): Promise<string | null> {
+  const home = path.resolve(os.homedir()).toLowerCase();
+  for (let current = path.resolve(dir); ; current = path.dirname(current)) {
+    if (current.toLowerCase() === home) return null;
+    if (await isGitRepository(current)) return current;
+    if (path.dirname(current) === current) return null;
+  }
+}
+
+function localMinute(d: Date): string {
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+async function listDetailed(resolved: string): Promise<string> {
+  const names = (await fs.readdir(resolved)).filter((name) => !name.startsWith('.') && name.toLowerCase() !== 'desktop.ini');
+  const stated = await Promise.all(names.map(async (name): Promise<DetailedEntry | null> => {
+    const link = path.join(resolved, name);
+    try {
+      const stat = await fs.stat(link);
+      const modified = localMinute(stat.mtime);
+      if (!stat.isDirectory()) return { title: name, link, type: 'file', size: stat.size, modified };
+      return (await isGitRepository(link))
+        ? { title: name, link, type: 'folder', modified, project: 'git' }
+        : { title: name, link, type: 'folder', modified };
+    } catch {
+      return null;
+    }
+  }));
+  const entries = stated.filter((entry): entry is DetailedEntry => entry !== null);
+  const byName = (a: DetailedEntry, b: DetailedEntry): number => a.title.localeCompare(b.title);
+  const folders = entries.filter((entry) => entry.type === 'folder').sort(byName);
+  const files = entries.filter((entry) => entry.type === 'file').sort(byName);
+  const ordered = [...folders, ...files];
+  const repository = await enclosingRepository(resolved);
+  const shown: (DetailedEntry | { omitted: number } | { insideProject: string })[] = repository ? [{ insideProject: repository }] : [];
+  let chars = 2 + shown.reduce((sum, item) => sum + JSON.stringify(item).length + 1, 0);
+  for (const entry of ordered) {
+    chars += JSON.stringify(entry).length + 1;
+    if (chars > FILE_LIST_DETAIL_CHARS) break;
+    shown.push(entry);
+  }
+  const listed = shown.length - (repository ? 1 : 0);
+  if (listed < ordered.length) shown.push({ omitted: ordered.length - listed });
+  sendLog(`📁 [Flow] Listed ${files.length} files and ${folders.length} folders in: ${resolved}`);
+  return JSON.stringify(shown);
+}
+
 export async function execFileList(config: Record<string, string>): Promise<string> {
   const dir = (config.directory ?? '').trim();
   if (!dir) throw new FlowUserError('flow.error.requiredFolder', {}, 'file_list: no folder to list');
   let resolved = dir;
   try {
     resolved = await resolveUserPath(dir);
+    if (config.detail === 'true') return await listDetailed(resolved);
     const entries = await fs.readdir(resolved, { withFileTypes: true });
     const items = entries
       .filter((entry) => entry.isFile())
@@ -266,7 +331,7 @@ export async function execFileDownload(config: Record<string, string>, timeoutMs
   const timer = setTimeout(() => controller.abort(), Math.max(1_000, timeoutMs));
   let partPath = '';
   try {
-    const res = await fetch(url, { signal: controller.signal, redirect: 'follow' });
+    const res = await fetchInRunScope(url, { signal: controller.signal, redirect: 'follow' });
     if (!res.ok) throw new Error(`HTTP ${res.status} ${res.statusText}`);
     if (!res.body) throw new Error('empty response body');
     const contentType = res.headers.get('content-type') ?? '';
@@ -320,7 +385,7 @@ export async function execFileDownload(config: Record<string, string>, timeoutMs
     return resolved;
   } catch (err) {
     if (partPath) await fs.rm(partPath, { force: true }).catch(() => { });
-    if (err instanceof FlowUserError) throw err;
+    if (err instanceof FlowUserError || err instanceof PrivateAddressRefusedError) throw err;
     if (err instanceof Error && err.name === 'AbortError') {
       const seconds = String(Math.ceil(timeoutMs / 1_000));
       throw new FlowUserError('flow.error.downloadTimedOut', { seconds }, `file_download: timed out after ${seconds}s`);

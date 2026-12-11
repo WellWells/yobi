@@ -3,7 +3,7 @@ import { userMemoryApi } from '../../../api/electronApi';
 import { useUserMemoryStore } from '../../../store/userMemoryStore';
 import type { MemoryEditFailure, MemoryEditResult, BotSelfChange } from '../../../../../shared/userMemory';
 
-export type MemoryFormTarget = string | 'new' | null;
+export type MemoryFormTarget = string | null;
 
 export function useUserMemory() {
   const snapshot = useUserMemoryStore((s) => s.snapshot);
@@ -36,9 +36,15 @@ export function useUserMemory() {
   const save = useCallback(async (text: string): Promise<void> => {
     const target = formTarget;
     if (!target) return;
-    const ok = await run(() => (target === 'new' ? userMemoryApi.add(text) : userMemoryApi.update(target, text)));
+    const ok = await run(() => userMemoryApi.update(target, text));
     if (ok) setFormTarget(null);
   }, [formTarget, run]);
+
+  const add = useCallback(async (text: string): Promise<MemoryEditFailure | null> => {
+    const result = await userMemoryApi.add(text);
+    apply(result.snapshot);
+    return result.ok ? null : result.reason;
+  }, [apply]);
 
   const remove = useCallback(async (id: string): Promise<void> => {
     await run(() => userMemoryApi.remove(id));
@@ -58,5 +64,5 @@ export function useUserMemory() {
     apply(await userMemoryApi.setBotSelf(change));
   }, [apply]);
 
-  return { snapshot, formTarget, error, busy, openForm, save, remove, clearAll, setEnabled, setBotSelf };
+  return { snapshot, formTarget, error, busy, openForm, save, add, remove, clearAll, setEnabled, setBotSelf };
 }

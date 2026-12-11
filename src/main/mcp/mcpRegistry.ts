@@ -12,7 +12,7 @@ import { slugifyCommandName } from '../../shared/mcpCommand';
 import { connectsOnUse } from '../../shared/mcpConnectOnUse';
 import { BUILTIN_CONNECTORS, BUILTIN_LYRICS_SERVER_ID, findBuiltinConnector } from '../../shared/builtinConnectors';
 import type { McpConnectionStatus, McpServerActionResult, McpServerConfig, McpServerSaveRequest, McpServerView, McpToolInfo } from '../../shared/types';
-import { DISPLAY_TEXT_META_KEY, DOCUMENTS_META_KEY, PICTURES_META_KEY } from './mcpTypes';
+import { DISPLAY_TEXT_META_KEY, DOCUMENTS_META_KEY, PICTURES_META_KEY, VIDEO_LIST_META_KEY } from './mcpTypes';
 import type { McpCallAccess, McpTool, McpToolResult } from './mcpTypes';
 import { McpAuthProvider } from './mcpAuthProvider';
 import { startCallbackServer } from './mcpCallbackServer';
@@ -113,12 +113,14 @@ export function flattenResult(result: CallToolResult, builtin = false, allowDisp
   const displayText = ok && allowDisplayText ? result._meta?.[DISPLAY_TEXT_META_KEY] : undefined;
   const pictures = ok ? builtinFiles(result, PICTURES_META_KEY) : [];
   const documents = ok ? builtinFiles(result, DOCUMENTS_META_KEY) : [];
+  const videoList = ok ? result._meta?.[VIDEO_LIST_META_KEY] : undefined;
   return {
     text,
     isError: result.isError === true,
     ...(typeof displayText === 'string' && displayText ? { displayText } : {}),
     ...(pictures.length > 0 ? { pictures } : {}),
     ...(documents.length > 0 ? { documents } : {}),
+    ...(typeof videoList === 'string' && videoList ? { videoList } : {}),
   };
 }
 
@@ -514,7 +516,10 @@ export class McpRegistry {
         existing.config = server;
         continue;
       }
-      if (existing) void existing.client?.close();
+      if (existing) {
+        void existing.client?.close();
+        clearAuthRecord(server.id);
+      }
       this.runtimes.set(server.id, newRuntime(server));
     }
     this.broadcastAll();

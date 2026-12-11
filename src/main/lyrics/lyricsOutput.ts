@@ -19,6 +19,7 @@ export interface LyricsSources {
   captions: (id: string, signal: AbortSignal) => Promise<{ text: string; language: string; auto: boolean } | null>;
   music: (query: LyricsQuery, id: string | null, signal: AbortSignal) => Promise<LyricsDocument | null>;
   genius: (query: LyricsQuery, signal: AbortSignal) => Promise<LyricsDocument | null>;
+  renamed?: (query: LyricsQuery, signal: AbortSignal) => Promise<{ title: string; artist: string } | null>;
 }
 
 export interface LyricsRequest extends LyricsQuery {
@@ -76,7 +77,7 @@ async function attempt<T>(read: () => Promise<T>, signal: AbortSignal): Promise<
   }
 }
 
-export async function resolveLyrics(input: LyricsRequest, sources: LyricsSources, signal: AbortSignal): Promise<LyricsAnswer> {
+export async function resolveLyrics(input: LyricsRequest, sources: LyricsSources, signal: AbortSignal, renamed = false): Promise<LyricsAnswer> {
   const id = input.youtubeUrl ? strictYoutubeVideoId(input.youtubeUrl) : null;
   if (input.youtubeUrl && !id) throw new Error('Expected a YouTube or YouTube Music video URL');
   if (input.captionsOnly && !id) throw new Error('Video subtitles require youtube_url');
@@ -111,6 +112,14 @@ export async function resolveLyrics(input: LyricsRequest, sources: LyricsSources
       if (!row.instrumental && words) return { ...answer, document: {
         title: row.title, artist: row.artist, text: words, source: 'LRCLIB', url: `${LRCLIB_ORIGIN}/api/get/${row.id}`,
       } };
+    }
+  }
+  const rename = sources.renamed;
+  if (!renamed && rename && !id && query.artist && !answer.found?.matches.length) {
+    const official = await attempt(() => rename(query, signal), signal);
+    if (official) {
+      const again = await resolveLyrics({ title: official.title, artist: official.artist }, sources, signal, true);
+      if (again.document || again.instrumental) return again;
     }
   }
   const unsplitTitle = input.unsplitTitle;

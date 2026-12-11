@@ -81,7 +81,7 @@ export function createSlackApi(botToken: string, appToken: string, fetchImpl: Fe
     },
     openConnection: async () => (await call<{ url?: string }>('apps.connections.open', {}, { token: appToken, form: true })).url ?? '',
     postMessage: async (message) => {
-      const data = await call<{ ts?: string; channel?: string }>('chat.postMessage', { ...message, unfurl_links: false, unfurl_media: true });
+      const data = await call<{ ts?: string; channel?: string }>('chat.postMessage', { ...message, unfurl_links: false, unfurl_media: false });
       return { ts: data.ts ?? '', channel: data.channel ?? message.channel };
     },
     updateMessage: async (channel, ts, text, blocks) => {

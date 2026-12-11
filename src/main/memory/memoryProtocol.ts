@@ -32,8 +32,10 @@ export function normalizeLine(line: string): string {
     .trim();
 }
 
+const LISTED_PREFIX_RE = /^(?:\[m\d+\]\s*)?(?:\(\d{4}-\d{2}-\d{2}\)\s*)?(?=\S)/i;
+
 function sentence(raw: string): string {
-  const text = cleanMemoryText(raw);
+  const text = cleanMemoryText(raw).replace(LISTED_PREFIX_RE, '');
   return /^\[[^[\]]*\]$/.test(text) ? cleanMemoryText(text.slice(1, -1)) : text;
 }
 

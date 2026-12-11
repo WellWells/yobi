@@ -6,24 +6,18 @@ const BOARD_BASE = 'https://trainstatus.ntmetro.com.tw/roadmap/';
 export const LRT_BOARD_PAGES = { danhai: `${BOARD_BASE}danhai.php`, ankeng: `${BOARD_BASE}ankeng.php` } as const;
 export const CIRCULAR_BOARD_PAGE = `${BOARD_BASE}circular.php`;
 export const CIRCULAR_BOARD_DATA = `${BOARD_BASE}circular_time.php`;
-const BOARD_TTL_MS = 15_000;
+export const BOARD_TTL_MS = 15_000;
 
 export interface LrtBoardEntry {
   station: string;
   seconds: number;
-  routeId: number | null;
   terminus: boolean;
 }
 
 export type LrtBoard = LrtBoardEntry[][];
 
-function record(value: unknown): Record<string, unknown> | null {
+export function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
-}
-
-function routeOf(row: Record<string, unknown>): number | null {
-  for (const value of [row.routeId, row.timeRouteId]) if (typeof value === 'number' && value > 0) return value;
-  return null;
 }
 
 export function parseLrtBoard(json: unknown): LrtBoard {
@@ -33,7 +27,7 @@ export function parseLrtBoard(json: unknown): LrtBoard {
   return data.gpsData.map((segment) => Object.entries(record(segment) ?? {}).flatMap(([station, value]) => {
     const row = record(value);
     if (!row || typeof row.time !== 'number') return [];
-    return [{ station, seconds: row.time, routeId: routeOf(row), terminus: row.drivingTime === '-' }];
+    return [{ station, seconds: row.time, terminus: row.drivingTime === '-' }];
   }));
 }
 
@@ -50,10 +44,10 @@ export function boardEntry(board: LrtBoard, order: readonly string[], from: stri
   return undefined;
 }
 
-export async function fetchLrtBoard(network: 'danhai' | 'ankeng', deps: MetroDeps): Promise<LrtBoard> {
-  return deps.memo(`${network}:board`, BOARD_TTL_MS, async () => {
-    const url = `${BOARD_BASE}${network}_data.php`;
-    const headers = browserHeaders(url, { Accept: 'application/json', Referer: LRT_BOARD_PAGES[network] });
+export async function fetchLrtBoard(deps: MetroDeps): Promise<LrtBoard> {
+  return deps.memo('ankeng:board', BOARD_TTL_MS, async () => {
+    const url = `${BOARD_BASE}ankeng_data.php`;
+    const headers = browserHeaders(url, { Accept: 'application/json', Referer: LRT_BOARD_PAGES.ankeng });
     return parseLrtBoard(await railJson(deps.fetchFn, url, { method: 'POST', headers }, deps.signal));
   });
 }

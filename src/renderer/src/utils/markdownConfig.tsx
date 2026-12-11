@@ -8,12 +8,13 @@ import remarkBreaks from 'remark-breaks';
 import { ShikiCodeBlock } from '../components/ShikiCodeBlock';
 import { MermaidBlock } from '../components/chat/MermaidBlock';
 import { isMermaidLanguage } from '../../../shared/mermaidFences';
-import { repairSplitTableRows } from '../../../shared/markdownTableRepair';
+import { repairSplitTableRows, tooManyTableCells } from '../../../shared/markdownTableRepair';
 import { promoteDisplayMath, promoteInlineMath } from '../../../shared/inlineMathDelimiters';
 import type { MarkdownLabels } from '../../../shared/markdownLabels';
 import { citationHost } from '../../../shared/citations';
 import { isHttpUrl } from '../../../shared/webUrl';
 import { isKbCitationUrl } from '../../../shared/knowledgeBase';
+import { MarkdownBoundary, PlainText } from './markdownFallback';
 import { useKatexPlugins } from './katexRuntime';
 import { rehypeTightTableColumns } from './markdownTableColumns';
 import { rehypeCitationChips } from './citationChips';
@@ -55,7 +56,24 @@ function keepKbCitations(url: string): string {
   return isKbCitationUrl(url) ? url : defaultUrlTransform(url);
 }
 
-export const BaseMarkdown: React.FC<{ children: string; components: Components; citationChips?: boolean }> = ({ children, components, citationChips = false }) => {
+export const BaseMarkdown: React.FC<BaseMarkdownProps> = (props) => {
+  const { children } = props;
+  const tooBig = useMemo(() => tooManyTableCells(children), [children]);
+  if (tooBig) return <PlainText>{children}</PlainText>;
+  return (
+    <MarkdownBoundary source={children}>
+      <DrawnMarkdown {...props} />
+    </MarkdownBoundary>
+  );
+};
+
+interface BaseMarkdownProps {
+  children: string;
+  components: Components;
+  citationChips?: boolean;
+}
+
+const DrawnMarkdown: React.FC<BaseMarkdownProps> = ({ children, components, citationChips = false }) => {
   const labels = useContext(MarkdownLabelsContext);
   const id = useId().replace(/[^a-zA-Z0-9]/g, '');
   const source = useMemo(

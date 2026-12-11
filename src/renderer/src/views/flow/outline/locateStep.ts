@@ -1,4 +1,4 @@
-import { stepDomId } from '../StepCard';
+import { stepDomId } from './stepDomId';
 import type { FindSection } from '../flowFind';
 import { scrollBehavior } from '../../../utils/motion';
 import { findFieldHits, revealInField, scrollToShow, selectFieldHit, type FieldHit } from './findInField';

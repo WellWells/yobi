@@ -1,8 +1,12 @@
+import { AsyncResource } from 'node:async_hooks';
+import { createHash } from 'node:crypto';
 import type {
-  SkillType, AgentChatLine, AgentHelperStep, AgentLinkedPage, AgentPendingFlow, AgentReplyContext, AgentTraceEvent, AgentTurnRecord,
+  SkillType, AgentChatLine, AgentSubagentStep, AgentLinkedPage, AgentPendingFlow, AgentReplyContext, AgentTraceEvent, AgentTurnRecord,
   FlowBuildEvent, FlowDefinition, FlowExecutionResult,
 } from '../../../shared/types';
-import { AGENT_ASK_TOOL, isByokTargetUrl } from '../../../shared/types';
+import { AGENT_ASK_TOOL, AGENT_NOTE_TOOL, isByokTargetUrl } from '../../../shared/types';
+import type { SearchAsker } from '../../search/types';
+import { ANSWER_SET_ASIDE, userNotesBlock } from './userNotesPrompt';
 import { stepParam } from '../../../shared/agentStepLabel';
 import { isDeliverableSkill } from '../../../shared/flowSkillSchema';
 import type { ResearchProgress } from '../../../shared/researchProgress';
@@ -11,23 +15,26 @@ import type { ResearchDepth } from '../../../shared/researchIntent';
 import type { FlowExecutorDeps } from '../types';
 import { FlowAbortError } from '../runtime';
 import { sendLog } from '../../helpers';
-import { currentScopeTokens } from '../../tokenMeter';
+import { withLogTag } from '../../logScope';
+import { meterQueueWaits } from '../lanes';
+import { currentScopeTokens, measureTokens } from '../../tokenMeter';
 import { askJson, createProviderSession, rejectedReplyPreview } from './structuredLlm';
 import type { AskJsonResult, ProviderSession, Validation } from './structuredLlm';
 import {
   AGENT_FIELD_DEFAULTS, AGENT_HELP_TOOL, AgentRunError, AgentScopeError, buildToolCatalog, describeToolSpec, FULL_TOOL_SCOPE,
-  isHelpTool, OPTS_MARKER, readOnlyScope, scopeHasFlowTools, skillNamedTools, validateAgentAction, validateFinalAnswer,
+  isHelpTool, OPTS_MARKER, readOnlyScope, scopeHasFlowTools, scopeHasImageSearch, skillNamedTools, validateAgentAction, validateFinalAnswer,
+  withMapsConnector,
 } from './agentTools';
 import type { AgentAction, AgentToolScope, AskGate, FinalAnswer } from './agentTools';
 import {
   applyPlanUpdate, buildActionRepair, buildDeltaParts, buildFinishPrompt, buildHeldDeltaParts, buildRepairPrompt,
-  buildTranscriptRepair, deltaRuleNotices, finishHooks, joinDelta, renderScratch,
+  buildTranscriptRepair, deltaRuleNotices, finishHooks, hasMemorySection, joinDelta, renderScratch,
   scratchRebuildCost,
   buildTurnPrompt, emptyPlan, historyThatFits, planComplete, scratchFitFor, SCRATCH_IN_PROMPT,
   SCRATCH_IN_PROMPT_MCP_CAPPED, SCRATCH_TOTAL_BUDGET,
   capGoalForProvider, CHANGE_RULES_EST, INSTRUCTION_EST, leanPromptFor, planStepCap, reestimateNotice,
-  selfAssessedStepCap, siteFileRules, turnPromptHeadLength,
-  chatSections, fitChatToProvider, fitLinkedPageToProvider, type ChatContext,
+  selfAssessedStepCap, siteFileRules, turnPromptHeads,
+  chatSections, readOnlyConnectorsSection, fitChatToProvider, fitLinkedPageToProvider, type ChatContext,
 } from './agentPrompts';
 import { NON_LATIN_LETTER } from './agentDoing';
 import { awaitingCalls, resetByokTranscript, transcriptChars } from './byokTranscript';
@@ -37,6 +44,7 @@ import type { ByokToolResult } from '../../providers/byokCore';
 import { measureFor, promptCapFor } from '../../chat/conversationContext';
 import type { AgentPlan, DeltaRuleState, HeldFinish, PromptFit, ScratchEntry, TurnPromptOptions } from './agentPrompts';
 import { COMPLETE, finishCompletion, synthesisCompletion } from './completion';
+import { LYRICS_LLM_REFUSAL, lyricsBarLlm } from './lyricsWordsGuard';
 import type { AgentCompletion } from '../../../shared/types';
 import { agentWorkspaceDir, getAgentFileRoots } from './agentSandbox';
 import { maskSecrets } from './secretMask';
@@ -45,31 +53,39 @@ import { byokImagesFor } from '../../providers/byokImages';
 import { geminiCapFellSince, resendIfGeminiCapFell } from '../../providers/geminiPromptTooLong';
 import type { ByokImage } from '../../providers/byokClient';
 import { getMcpRegistry } from '../../mcp';
+import type { ConnectedServerTools } from '../../mcp/mcpRegistry';
 import {
   buildMcpCatalog, buildMcpIndex, buildMcpSummary, describeMcpServer, describeMcpTool, findMcpServer, hasMcpTools, subIndex,
   mcpCatalogBudgetChars, MCP_SCRATCH_RESERVE_SLOTS, mcpScratchReserveChars,
-  connectorNamedAsTool, validateMcpAction,
+  connectorCallFor, connectorNamedAsTool, validateMcpAction,
 } from './mcpTools';
-import type { McpAction } from './mcpTools';
+import type { McpAction, McpRuntimeIndex } from './mcpTools';
 import { connectServersForRun } from './mcpConnectOnUse';
 import { NO_WRITES, writesAllFailed } from './writeOutcome';
 import { siteMadeFileError, unseenFileError, unseenFileInAnswer } from './siteMadeFile';
+import { isOnlyMemoryEntries, MEMORY_ECHO_ERROR } from './memoryEcho';
 import { OFFICE_TOOL_NAME, officeViaConnector, readsOfficeSkill } from '../../office/officeCommand';
-import { BUILTIN_OFFICE_SERVER_ID } from '../../../shared/builtinConnectors';
+import { BUILTIN_MAPS_SERVER_ID, BUILTIN_OFFICE_SERVER_ID } from '../../../shared/builtinConnectors';
 import type { AgentWriteOutcome } from './writeOutcome';
 import type { BuiltinDeps, BuiltinOutcome } from './agentBuiltins';
 import type { DrawImage } from './agentDrawImage';
+import type { SearchImages } from './agentImageSearch';
 import type { ExportFile } from './agentExportFile';
-import { SKILLS_CATALOG_BUDGET, SKILLS_CATALOG_BUDGET_BYOK, offeredSkills, renderSkillCatalog, skillsLoadedBefore } from './agentSkillTool';
+import { SKILLS_CATALOG_BUDGET, SKILLS_CATALOG_BUDGET_BYOK, offeredSkills, reloadedSkillPage, renderSkillCatalog, skillsLoadedBefore } from './agentSkillTool';
 import { PRICE_SEARCH_BRIEF, PRICE_SKILL } from './agentPrice';
 import { listAgentSkills } from '../../agentSkills/skillStore';
 import type { AgentSkillEntry } from '../../agentSkills/skillStore';
+import { LEGAL_ADVISOR_SKILL } from '../../../shared/legalAdvisor';
+import { createLegalEvidence, type LegalEvidence } from '../../legalResearch/legalEvidence';
+import { legalReply, legalSourcesRead } from './agentLegalReply';
 import type { FlowRef } from '../flowEdit';
 import type { RecipientDirectory } from '../../../shared/botRecipients';
-import { runCall, shellInterpreter, shellTrustContext } from './agentCall';
+import { WRITE_TOOLS, runCall, shellInterpreter, shellTrustContext } from './agentCall';
 import type { AgentConfirmRequest, CallContext, ShellConfirmRequest } from './agentCall';
 import { shellTrustFor } from './shellTrust';
 import type { TrustKey } from './shellTrust';
+import { createAddressRule, readsPrivate } from './addressRule';
+import type { AddressRule, RuledCall } from './addressRule';
 import { createCitationPool, relinkCitations } from './agentCitations';
 import type { CitationSource } from '../../../shared/citations';
 import {
@@ -82,7 +98,7 @@ import { commitHeldFlow, isPendingFlow } from './agentFlowHold';
 import type { ShellApprovalText } from './shellApproval';
 import type { McpConfirmRequest } from './mcpAction';
 import {
-  batchResource, delegateBatchLimit, helperShareMs, isDelegateOnly, llmConcurrency, MAX_BATCH_CALLS, runScheduled, validateBatchAction,
+  batchResource, delegateBatchLimit, subagentShareMs, isDelegateOnly, llmConcurrency, MAX_BATCH_CALLS, runScheduled, validateBatchAction,
 } from './agentBatch';
 import type { BatchAction, BatchCall, SkippedCall } from './agentBatch';
 import { budgetsAboveDefault, byokBudgets, isContextOverflowError, steppedDownBudgets, windowStepDownReason } from './agentBudgets';
@@ -113,6 +129,7 @@ interface CallResult {
   doing?: string;
   observation: string;
   status: 'ok' | 'error';
+  notRun?: 'limit';
   startedAt: number;
   ms: number;
   research?: ResearchProgress;
@@ -141,6 +158,7 @@ export interface ResearchAnswerContext {
   changesSomething: boolean;
   planItems: number;
   skillLoaded?: boolean;
+  pageUnread?: boolean;
 }
 
 export function answersAsResearched(result: CallResult, ctx: ResearchAnswerContext): boolean {
@@ -150,8 +168,12 @@ export function answersAsResearched(result: CallResult, ctx: ResearchAnswerConte
   return mayAnswerAsResearched(result.config, ctx);
 }
 
+function namesPage({ url, urls, arguments: args }: Record<string, string>): boolean {
+  return !!url || !!urls || /https?:/.test(args ?? '');
+}
+
 export function mayAnswerAsResearched(config: Record<string, string>, ctx: ResearchAnswerContext): boolean {
-  if (ctx.prefsReshape || ctx.skillLoaded) return false;
+  if (ctx.prefsReshape || ctx.skillLoaded || ctx.pageUnread) return false;
   return !researchIsPart(config, ctx);
 }
 
@@ -200,6 +222,7 @@ const RUNTIME_CONTEXT_MAX = 600;
 const EVIDENCE_HEADING_CHARS = 220;
 const MCP_SUMMARY_THRESHOLD = 20;
 const OTHER_SERVERS_HEADING = `Also connected (not named; open one with "${AGENT_HELP_TOOL}", then call with "call_mcp"):`;
+const LEAD_OTHER_SERVERS_HEADING = `Also connected (open one with "${AGENT_HELP_TOOL}", then call with "call_mcp"):`;
 
 const MAX_HELP_CALLS_PER_RUN = 3;
 const MAX_IDLE_TURNS = 3;
@@ -211,17 +234,59 @@ export function connectorToolCalled(label: string, config: Record<string, string
   return `${config.server}:${label.slice('mcp:'.length)}`;
 }
 
+export const SUBAGENT_LIGHT_CALLS = 1;
+
+export function subagentLightNote(calls: number): string {
+  return `NOTE: This subagent needed ${calls} tool call(s); when you can name the call, send it in "call_tools" yourself.`;
+}
+
+export function connectorWorkedWith(index: McpRuntimeIndex, label: string, config: Record<string, string>): string | undefined {
+  if (label.startsWith('mcp:')) return findMcpServer(index, config.server ?? '')?.serverId;
+  if (!isHelpTool(label)) return undefined;
+  const wanted = (config.tool ?? '').trim();
+  const colon = wanted.indexOf(':');
+  return findMcpServer(index, colon > 0 ? wanted.slice(0, colon) : wanted)?.serverId;
+}
+
+export function splitMcpIndex(
+  index: McpRuntimeIndex,
+  named: readonly string[] | undefined,
+  leadServerIds: readonly string[] | undefined,
+  summarising: boolean,
+): { shown: McpRuntimeIndex; others: McpRuntimeIndex | null; focus: 'named' | 'lead' | null } {
+  if (named?.length) {
+    return { shown: subIndex(index, (id) => named.includes(id)), others: subIndex(index, (id) => !named.includes(id)), focus: 'named' };
+  }
+  const lead = (leadServerIds ?? []).filter((id) => index.handles.some((server) => server.serverId === id));
+  if (!summarising || lead.length === 0) return { shown: index, others: null, focus: null };
+  return { shown: subIndex(index, (id) => lead.includes(id)), others: subIndex(index, (id) => !lead.includes(id)), focus: 'lead' };
+}
+
 const MAX_SKILL_READS_PER_RUN = 8;
 
-const SUBTASK_MAX_TURNS = 8;
-const SUBTASK_MAX_TURNS_BYOK = 20;
-const SUBTASK_BUDGET_MS = 8 * 60_000;
-const SUBTASK_BUDGET_MS_BYOK = 12 * 60_000;
+const SUBAGENT_MAX_TURNS = 8;
+const SUBAGENT_MAX_TURNS_BYOK = 20;
+const SUBAGENT_BUDGET_MS = 8 * 60_000;
+const SUBAGENT_BUDGET_MS_BYOK = 12 * 60_000;
 
-interface HelperView {
+interface SubagentView {
   used: string[];
   at: Map<number, number>;
   researching: Set<number>;
+  read: string[];
+}
+
+function shownSubagentStep({ callKey: _key, ...shown }: AgentSubagentStep): AgentSubagentStep {
+  return shown;
+}
+
+const SUBAGENT_READ_LINES = 8;
+
+export function subagentReadSummary(read: readonly string[]): string {
+  if (read.length === 0) return '';
+  const shown = read.slice(-SUBAGENT_READ_LINES);
+  const more = read.length > shown.length ? `\n- (${read.length - shown.length} earlier read(s) not shown)` : '';
+  return `\nREAD BEFORE IT STOPPED (do not read these again; use them or read what is still missing):${more}\n${shown.map((line) => `- ${line}`).join('\n')}`;
 }
 
 const PLAN_TURN_BASE = 2;
@@ -253,9 +318,11 @@ export interface AgentRunOptions {
   temporaryChat?: boolean;
   attachments?: string[];
   signal?: AbortSignal;
+  userNotes?: { take: () => string[]; waiting: () => boolean };
   maxTurns?: number;
   stepBudget?: { initial: number; cap: number };
   totalBudgetMs?: number;
+  queueWaitIsFree?: boolean;
   onConfirm?: (request: AgentConfirmRequest) => Promise<boolean>;
   trustedShell?: () => readonly TrustKey[];
   onShellAlwaysAllow?: (keys: readonly TrustKey[]) => void;
@@ -274,18 +341,24 @@ export interface AgentRunOptions {
   noConnectors?: boolean;
   allowedMcpServerIds?: readonly string[];
   deniedMcpServerIds?: readonly string[];
+  leadMcpServerIds?: readonly string[];
   toolScope?: AgentToolScope;
   readOnly?: boolean;
   priorEvidence?: EvidenceSnapshot;
+  priorSteps?: readonly Pick<AgentTurnRecord, 'tool' | 'config' | 'observation'>[];
+  conversationAnswers?: string;
+  addresses?: AddressRule;
   intent?: GoalIntent;
   onIntent?: (intent: GoalIntent) => void;
   runId?: string;
   unattended?: boolean;
+  noQuestions?: boolean;
   shellApproval?: (request: ShellConfirmRequest) => ShellApprovalText;
   connectorApproval?: (request: McpConfirmRequest) => ShellApprovalText;
   connectorApprovalServers?: readonly string[];
   userMemory?: string;
   recapRule?: string;
+  currentRecap?: string;
   replyTo?: AgentReplyContext;
   recentChat?: readonly AgentChatLine[];
   chatRecap?: boolean;
@@ -298,17 +371,22 @@ export interface AgentRunOptions {
   doingLanguage?: string;
   rejectLatinDoing?: boolean;
   drawImage?: DrawImage;
+  searchImages?: SearchImages;
   keepPictures?: (files: readonly string[]) => Promise<void>;
-  keepDisplayText?: (text: string) => void;
+  keepDisplayText?: (text: string, result?: string) => void;
+  keepVideoList?: (link: string) => void;
   keepDocuments?: (files: readonly string[]) => Promise<void>;
   ownFiles?: () => readonly string[];
+  readAnywhere?: boolean;
   exportFile?: ExportFile;
   skillEntries?: readonly AgentSkillEntry[];
   skillDirOf?: (name: string) => string | null;
-  helperSkills?: readonly AgentSkillEntry[];
+  subagentSkills?: readonly AgentSkillEntry[];
+  legalEvidence?: LegalEvidence;
   phoneChat?: boolean;
   getContextTokens?: (providerUrl: string) => Promise<number | undefined>;
   contextTokens?: number;
+  treeTokens?: () => number | null;
 }
 
 async function runContextTokens(lean: boolean, providerUrl: string, options: AgentRunOptions): Promise<number | undefined> {
@@ -381,6 +459,10 @@ export function callSignature(tool: string, config: Record<string, string>): str
   return JSON.stringify([tool.toLowerCase(), ...parts]);
 }
 
+export function callKey(tool: string, config: Record<string, string>): string {
+  return createHash('sha256').update(callSignature(tool, config)).digest('hex').slice(0, 12);
+}
+
 export function repeatObservation(tool: string, step: number, earlier?: string): string {
   const refusal = `ERROR: You already called ${tool} with these exact arguments in step ${step}, and calling it again cannot change the result.`;
   if (earlier !== undefined) {
@@ -423,7 +505,7 @@ async function synthesizeFinal(
   userMemory: string,
   chat: ChatContext,
   answerLanguage: string | undefined,
-  helper: boolean,
+  subagent: boolean,
   signal?: AbortSignal,
 ): Promise<FinalAnswer> {
   const ceiling = lean ? leanCeiling : SCRATCH_TOTAL_BUDGET;
@@ -441,7 +523,7 @@ async function synthesizeFinal(
       userMemory,
       ...chat,
       answerLanguage,
-      ...(helper ? { helper } : {}),
+      ...(subagent ? { subagent } : {}),
       ...(over.fit ? { scratchFit: over.fit } : {}),
     });
   const assembleFinish = (h: string): string => assemble({ history: h });
@@ -495,9 +577,14 @@ export async function runAgent(
   const batchGrammar = !readOnly || lean;
   const answerLanguage = readOnly ? undefined : options.answerLanguage;
   const askable = goalIsAskable(trimmedGoal, options);
-  const baseScope = options.toolScope ?? FULL_TOOL_SCOPE;
+  const mayAsk = !readOnly && options.noQuestions !== true;
+  const holdsMaps = options.noConnectors !== true
+    && (!options.allowedMcpServerIds || options.allowedMcpServerIds.includes(BUILTIN_MAPS_SERVER_ID))
+    && !options.deniedMcpServerIds?.includes(BUILTIN_MAPS_SERVER_ID)
+    && getMcpRegistry()?.getAgentTools().some((server) => server.serverId === BUILTIN_MAPS_SERVER_ID) === true;
+  const baseScope = withMapsConnector(options.toolScope ?? FULL_TOOL_SCOPE, holdsMaps);
   const skillsOffered = readOnly
-    ? [...(options.helperSkills ?? [])]
+    ? [...(options.subagentSkills ?? [])]
     : !(baseScope.builtins || baseScope.agentSkills)
       ? []
       : offeredSkills(options.skillEntries ?? await listAgentSkills().catch(() => []), trimmedGoal);
@@ -512,15 +599,19 @@ export async function runAgent(
   const toolCatalog = buildToolCatalog(toolScope, !catalogFitsInFull(providerUrl, toolScope, skillSection.length));
   const catalog = skillSection ? `${toolCatalog}\n${skillSection}` : toolCatalog;
   const webTools = toolScope.skills.includes('research');
-  const userMemory = readOnly
+  const memoryWith = (recap: string | undefined): string => (readOnly
     ? ''
-    : [options.answerPrefs, options.userMemory, options.recapRule]
-      .map((block) => (block ?? '').trim()).filter(Boolean).join('\n');
+    : [options.answerPrefs, options.userMemory, options.recapRule, recap]
+      .map((block) => (block ?? '').trim()).filter(Boolean).join('\n'));
+  const memoryForAnswer = memoryWith(options.currentRecap);
+  const userMemory = lean ? memoryWith(undefined) : memoryForAnswer;
+  const currentRecap = lean && !readOnly ? (options.currentRecap ?? '').trim() : '';
   const hooks = finishHooks(userMemory);
   const baseline = (over: { goal: string } & ChatContext): string => buildTurnPrompt({
     catalog, scratch: [], mustFinish: false, lean, allowAsk: true,
     userDataSources: true,
     userMemory,
+    ...(currentRecap ? { currentRecap } : {}),
     answerLanguage,
     doingLanguage: options.doingLanguage,
     ...(options.knowledgeOnly ? { knowledgeOnly: options.knowledgeOnly } : {}),
@@ -538,6 +629,8 @@ export async function runAgent(
   }, fitted), fitted);
   const promptGoal = capGoalForProvider(providerUrl, trimmedGoal, baseline({ goal: '', ...chat }));
   const fileRoots = await getAgentFileRoots();
+  const hasFileRead = baseScope.skills.includes('file_read');
+  const readAnywhere = options.readAnywhere === true && hasFileRead;
   const workspaceDir = await agentWorkspaceDir();
   const providerLabel = getProviderLabel(providerUrl);
   let contextTokens = await runContextTokens(lean, providerUrl, options);
@@ -574,17 +667,28 @@ export async function runAgent(
       onConnecting: (server) => options.onProgress?.({ stage: 'connecting', server }),
     });
   }
-  const mcpServers =(noConnectors ? [] : mcpRegistry?.getAgentTools() ?? [])
+  const changesRefused = (serverId: string): boolean => options.unattended === true
+    && !(options.connectorApproval && (!options.connectorApprovalServers || options.connectorApprovalServers.includes(serverId)));
+  const readsOnly = (server: ConnectedServerTools): ConnectedServerTools => (
+    { ...server, tools: server.tools.filter((tool) => resolveToolContract(server.serverId, tool).risk({}) === 'read') }
+  );
+  const reachable = (noConnectors ? [] : mcpRegistry?.getAgentTools() ?? [])
     .filter((server) => !allowedIds || allowedIds.includes(server.serverId))
-    .filter((server) => !deniedIds?.includes(server.serverId))
-    .map((server) => (readOnly
-      ? { ...server, tools: server.tools.filter((tool) => resolveToolContract(server.serverId, tool).risk({}) === 'read') }
-      : server));
+    .filter((server) => !deniedIds?.includes(server.serverId));
+  const mcpServers = reachable.map((server) => (readOnly || changesRefused(server.serverId) ? readsOnly(server) : server));
+  const readOnlyConnectors = readOnly ? [] : reachable
+    .filter((server, index) => mcpServers[index].tools.length < server.tools.length)
+    .map((server) => server.serverName);
+  if (readOnlyConnectors.length > 0) {
+    sendLog(`🔒 [Agent] change tools left out — this chat cannot approve them: ${readOnlyConnectors.join(', ')}`);
+  }
   const mcpIndex = buildMcpIndex(mcpServers);
+  const legalEvidence = options.legalEvidence ?? createLegalEvidence();
   const mcpCandidate = mcpRegistry !== null && hasMcpTools(mcpIndex);
   const declared = (scopedIds?.length ?? 0) > 0;
-  const shownIndex = declared ? subIndex(mcpIndex, (id) => scopedIds?.includes(id) === true) : mcpIndex;
-  const otherIndex = declared ? subIndex(mcpIndex, (id) => scopedIds?.includes(id) !== true) : null;
+  const mcpToolTotal = mcpIndex.handles.reduce((sum, server) => sum + server.tools.length, 0);
+  const manyTools = mcpCandidate && mcpToolTotal > MCP_SUMMARY_THRESHOLD;
+  const { shown: shownIndex, others: otherIndex, focus } = splitMcpIndex(mcpIndex, scopedIds, options.leadMcpServerIds, manyTools);
   const userDataSources = mcpIndex.handles.some((server) => server.userData);
   if (declared && (!mcpCandidate || !hasMcpTools(shownIndex))) {
     throw new AgentScopeError('not-connected');
@@ -594,7 +698,9 @@ export async function runAgent(
   const askAnswers = asked.map((entry) => entry.observation);
   const lastAsked = asked.at(-1);
   const askPickedFirst = lastAsked !== undefined && isShellApproved(lastAsked);
-  const runWords = [trimmedGoal, ...askAnswers].join('\n');
+  const resumedNotes = (options.resumeFrom ?? []).filter((entry) => entry.tool === AGENT_NOTE_TOOL && entry.observation)
+    .map((entry) => entry.observation);
+  let runWords = [trimmedGoal, ...askAnswers, ...resumedNotes].join('\n');
   const deepAsked = !readOnly && asksForDeepResearch(runWords);
   const detailAsked = !readOnly && !deepAsked && asksForDetail(runWords);
   let deepUsed = false;
@@ -615,7 +721,9 @@ export async function runAgent(
   const earlierActions = readOnly ? '' : renderActionLines(ledger.priorActions);
   const changeTools = !readOnly && mcpCandidate && shownIndex.handles
     .some((server) => server.tools.some((tool) => resolveToolContract(server.serverId, tool).risk({}) !== 'read'));
-  const notes = mcpCandidate && !readOnly ? connectorNotes(shownIndex.handles).join('\n') : '';
+  const notes = mcpCandidate && !readOnly
+    ? connectorNotes(shownIndex.handles.filter((server) => !changesRefused(server.serverId))).join('\n')
+    : '';
   const officeHandle = mcpCandidate && !readOnly
     ? mcpIndex.handles.find((server) => server.serverId === BUILTIN_OFFICE_SERVER_ID && server.tools.some((tool) => tool.name === OFFICE_TOOL_NAME))?.handle
     : undefined;
@@ -624,17 +732,20 @@ export async function runAgent(
   const evidenceReserve = (earlierActions ? earlierActions.length + EVIDENCE_HEADING_CHARS : 0)
     + (changeTools ? CHANGE_RULES_EST + RUNTIME_CONTEXT_MAX + EVIDENCE_HEADING_CHARS : 0)
     + (userMemory ? userMemory.length + 2 : 0)
+    + (currentRecap ? currentRecap.length + 2 : 0)
+    + readOnlyConnectorsSection(readOnlyConnectors).join('\n').length
     + (hooks ? hooks.length + 4 : 0)
     + (siteRules.length > 0 ? measureFor(providerUrl)(siteRules.join('\n')) + 2 : 0)
     + measureFor(providerUrl)(chatSections(chat).join('\n'));
 
-  const { buildAgentHistory, historyPromptCost, MCP_CATALOG_RESERVE } = await import('./agentContext');
+  const { buildAgentHistory, byokHistoryMax, historyPromptCost, MCP_CATALOG_RESERVE } = await import('./agentContext');
   const history = chat.chatRecap ? '' : await buildAgentHistory({
     ...(options.conversationPath ? { conversationPath: options.conversationPath } : {}),
     ...(options.temporaryChat ? { temporaryChat: true } : {}),
     providerUrl,
     catalogLen: catalog.length,
     goalLen: promptGoal.length + evidenceReserve,
+    ...(lean ? { byokMax: byokHistoryMax(byok.scratchTotal) } : {}),
     mcpReserve: mcpCandidate
       ? mcpScratchReserveChars(MCP_SCRATCH_RESERVE_SLOTS, observationLimit) + MCP_CATALOG_RESERVE
       : 0,
@@ -648,8 +759,20 @@ export async function runAgent(
     ? 'MCP TOOLS — the user connected these servers for this conversation, so prefer one of them when it fits the request; if none fits, use your other tools. Call with "call_mcp":'
     : 'MCP TOOLS (external tools from your connected servers; call with "call_mcp"):';
   const mcpBriefFooter = `A line marked ${OPTS_MARKER} lists only its REQUIRED arguments; call "${AGENT_HELP_TOOL}" with "<server>:<tool>" for that tool's full entry and input schema.`;
-  const mcpToolTotal = mcpIndex.handles.reduce((sum, server) => sum + server.tools.length, 0);
-  const summarise = mcpCandidate && !declared && mcpToolTotal > MCP_SUMMARY_THRESHOLD;
+  const leadRoom = mcpBudget - (mcpHeading.length + mcpBriefFooter.length + 2);
+  const leadListing = focus === 'lead' && leadRoom > 0 ? buildMcpCatalog(shownIndex, leadRoom) : null;
+  const leadRest = focus === 'lead' && otherIndex && hasMcpTools(otherIndex) ? buildMcpSummary(otherIndex) : '';
+  const leadFits = leadListing !== null && leadListing.includedCount > 0 && leadListing.omitted === 0
+    && leadRoom - leadListing.text.length - (leadRest ? LEAD_OTHER_SERVERS_HEADING.length + 2 + leadRest.length : 0) >= 0;
+  if (focus === 'lead') {
+    sendLog(leadFits
+      ? `🗂️ [Agent] subagent: ${shownIndex.handles.length} connector(s) its lead used, listed in full`
+      : '⚠️ [Agent] subagent: the connector(s) its lead used do not fit in full — summarising every connector');
+  }
+  const listIndex = focus === 'lead' && !leadFits ? mcpIndex : shownIndex;
+  const restIndex = focus === 'lead' && !leadFits ? null : otherIndex;
+  const restHeading = focus === 'lead' ? LEAD_OTHER_SERVERS_HEADING : OTHER_SERVERS_HEADING;
+  const summarise = manyTools && focus !== 'named' && !leadFits;
   const mcpSectionHeading = summarise
     ? `MCP TOOLS (your connected servers — open one with "${AGENT_HELP_TOOL}", then call with "call_mcp"):`
     : mcpHeading;
@@ -661,16 +784,16 @@ export async function runAgent(
       ? { text: summaryText, includedCount: mcpToolTotal, omitted: 0, brief: false }
       : { text: '', includedCount: 0, omitted: 0, brief: false }
     : mcpBudget > mcpOverhead
-      ? buildMcpCatalog(shownIndex, mcpBudget - mcpOverhead)
+      ? buildMcpCatalog(listIndex, mcpBudget - mcpOverhead)
       : { text: '', includedCount: 0, omitted: 0, brief: false };
   const mcpEnabled = mcpSection.includedCount > 0;
-  const otherSummary = otherIndex && hasMcpTools(otherIndex) ? buildMcpSummary(otherIndex) : '';
-  const otherRoom = mcpBudget - mcpOverhead - mcpSection.text.length - OTHER_SERVERS_HEADING.length - 2;
+  const otherSummary = restIndex && hasMcpTools(restIndex) ? buildMcpSummary(restIndex) : '';
+  const otherRoom = mcpBudget - mcpOverhead - mcpSection.text.length - restHeading.length - 2;
   const otherSection = mcpEnabled && otherSummary && otherRoom >= otherSummary.length
-    ? [OTHER_SERVERS_HEADING, otherSummary]
+    ? [restHeading, otherSummary]
     : [];
   if (otherSummary && otherSection.length === 0) {
-    sendLog(`⚠️ [Agent] ${otherIndex?.handles.length ?? 0} other connector(s) left out — ${providerLabel}'s input limit fits only the named one(s)`);
+    sendLog(`⚠️ [Agent] ${restIndex?.handles.length ?? 0} other connector(s) left out — ${providerLabel}'s input limit fits only the named one(s)`);
   }
   if (summarise && mcpEnabled) {
     sendLog(`🗂️ [Agent] ${mcpIndex.handles.length} connector(s) summarised — ${mcpToolTotal} tool(s) behind "${AGENT_HELP_TOOL}"`);
@@ -705,6 +828,12 @@ export async function runAgent(
     if (mcpEnabled && obj?.action === 'call_mcp') return validateMcpAction(obj, mcpIndex);
     const checked = validateAgentAction(json, allowAsk, toolScope, [...deliverables.keys()], batchGrammar);
     if (checked.ok || !mcpEnabled || obj?.action !== 'call_tool') return checked;
+    const rerouted = connectorCallFor(mcpIndex, obj);
+    const asMcp = rerouted ? validateMcpAction(rerouted, mcpIndex) : undefined;
+    if (asMcp?.ok) {
+      sendLog(`🧭 [Agent] "${String(obj.tool)}" written as a built-in tool: taken as the connector call ${asMcp.value.server}:${asMcp.value.name}`);
+      return asMcp;
+    }
     const hint = connectorNamedAsTool(mcpIndex, obj.tool);
     return hint ? { ok: false, error: hint } : checked;
   };
@@ -714,6 +843,7 @@ export async function runAgent(
     && intent === null && decision.intent === undefined && plan.steps.length === 0 && scratch.length === 0
     && (decision.action === 'call_mcp' || decision.action === 'call_tools');
   let unseenFileAsked = isByokTargetUrl(providerUrl);
+  let memoryEchoAsked = false;
   const unseenFinishFile = (decision: AgentDecision): string | undefined => {
     if (unseenFileAsked || decision.action !== 'finish') return undefined;
     const evidence = [goal, history, ...scratch.flatMap((entry) => [JSON.stringify(entry.config), entry.observation])];
@@ -725,6 +855,10 @@ export async function runAgent(
     if (unseen !== undefined && parsed.ok) {
       unseenFileAsked = true;
       return { ok: false, error: unseenFileError(unseen), otherwise: parsed.value };
+    }
+    if (parsed.ok && parsed.value?.action === 'finish' && !memoryEchoAsked && isOnlyMemoryEntries(parsed.value.content ?? '')) {
+      memoryEchoAsked = true;
+      return { ok: false, error: MEMORY_ECHO_ERROR, otherwise: parsed.value };
     }
     if (!parsed.ok || !parsed.value || !missesIntent(parsed.value)) return parsed;
     intentReasked = true;
@@ -753,14 +887,31 @@ export async function runAgent(
     config: entry.config,
     observation: entry.observation,
   }));
+  const ruledCall = ({ tool, config }: Pick<AgentTurnRecord, 'tool' | 'config'>): RuledCall =>
+    ({ tool, config, ...(tool.startsWith('mcp:') ? { server: mcpIndex.byHandle.get(config.server ?? '') ?? null } : {}) });
+  const addresses = options.addresses ?? createAddressRule();
+  if (!options.addresses) {
+    for (const text of [runWords, history, options.userMemory, JSON.stringify(chat), options.conversationAnswers, options.priorEvidence?.userWords]) {
+      addresses.seen(text);
+    }
+    if (options.attachments?.length || options.attachedFiles?.length) addresses.readPrivate();
+    for (const prior of options.priorSteps ?? []) addresses.settled(ruledCall(prior), prior.observation);
+    for (const entry of options.resumeFrom ?? []) {
+      addresses.settled(ruledCall(entry), entry.observation);
+      if (entry.subagentSteps?.some(({ tool }) => readsPrivate(ruledCall({ tool, config: {} })))) addresses.readPrivate();
+    }
+  }
   const signatures = new Map<string, number>();
   const readsBeforeChange = new Set<string>();
   (options.resumeFrom ?? []).forEach((entry, index) => {
     if (entry.status === 'ok') signatures.set(callSignature(entry.tool, entry.config), index + 1);
   });
   for (const entry of options.resumeFrom ?? []) {
-    if (entry.status !== 'ok' || entry.tool === AGENT_ASK_TOOL) continue;
+    if (entry.status !== 'ok' || entry.tool === AGENT_ASK_TOOL || entry.tool === AGENT_NOTE_TOOL) continue;
     ledger.addObservation(`${JSON.stringify(entry.config)}\n${entry.observation}`);
+    if (!entry.tool.startsWith('mcp:') && !WRITE_TOOLS.has(entry.tool as SkillType)) {
+      readsBeforeChange.add(callSignature(entry.tool, entry.config));
+    }
     const handle = entry.tool.startsWith('mcp:') ? mcpIndex.byHandle.get(entry.config.server ?? '') : undefined;
     const tool = handle?.tools.find((candidate) => candidate.name === entry.tool.slice('mcp:'.length));
     if (!handle || !tool) continue;
@@ -778,83 +929,106 @@ export async function runAgent(
   let intentOpen = true;
   const gate = { blocked: 0, autoContext: 0 };
 
-  const subtaskCapMs = lean ? SUBTASK_BUDGET_MS_BYOK : SUBTASK_BUDGET_MS;
-  let helperBudgetMs = subtaskCapMs;
+  const subagentCapMs = lean ? SUBAGENT_BUDGET_MS_BYOK : SUBAGENT_BUDGET_MS;
+  let subagentBudgetMs = subagentCapMs;
 
-  const helperSteps = new Map<number, AgentHelperStep[]>();
+  const subagentSteps = new Map<number, AgentSubagentStep[]>();
+  const serversWorkedWith = new Set<string>();
+  for (const entry of options.resumeFrom ?? []) {
+    const server = entry.status === 'ok' ? connectorWorkedWith(mcpIndex, entry.tool, entry.config) : undefined;
+    if (server) serversWorkedWith.add(server);
+  }
 
-  const forwardHelperEvent = (event: AgentTraceEvent, step: number, view: HelperView): void => {
-    const { used, at: helperAt, researching } = view;
+  const forwardSubagentEvent = (event: AgentTraceEvent, step: number, view: SubagentView): void => {
+    const { used, at: subagentAt, researching } = view;
     if (event.kind === 'research') {
       researching.add(event.turn);
       if (event.turn !== Math.max(...researching)) return;
-      options.onTrace?.({ kind: 'research', turn: step, progress: event.progress, helperStep: event.turn });
+      options.onTrace?.({ kind: 'research', turn: step, progress: event.progress, subagentStep: event.turn });
       return;
     }
     if (event.kind === 'stage') {
       options.onTrace?.({ kind: 'stage', turn: step, label: event.label, ...(event.detail ? { detail: event.detail } : {}) });
       return;
     }
-    const steps = helperSteps.get(step) ?? [];
+    const steps = subagentSteps.get(step) ?? [];
     if (event.kind === 'observation') {
       researching.delete(event.turn);
-      const at = helperAt.get(event.turn);
+      const at = subagentAt.get(event.turn);
       if (at === undefined || !steps[at]) return;
-      const settled: AgentHelperStep = { ...steps[at], status: event.status };
-      helperSteps.set(step, steps.map((existing, index) => (index === at ? settled : existing)));
-      options.onTrace?.({ kind: 'helper', turn: step, step: settled, helperStep: event.turn });
+      if (event.status === 'ok') {
+        const { tool, param } = steps[at];
+        view.read.push(`${tool}${param ? ` (${param})` : ''}: ${event.preview.replace(/\s+/g, ' ').trim()}`);
+      }
+      const settled: AgentSubagentStep = { ...steps[at], status: event.status, ...(event.notRun ? { notRun: event.notRun } : {}) };
+      subagentSteps.set(step, steps.map((existing, index) => (index === at ? settled : existing)));
+      options.onTrace?.({ kind: 'subagent', turn: step, step: shownSubagentStep(settled), subagentStep: event.turn });
       return;
     }
     if (event.kind !== 'tool') return;
     used.push(event.tool);
     const param = stepParam(event.tool, event.config);
-    const helperStep: AgentHelperStep = { tool: event.tool, ...(param ? { param } : {}), ...(event.doing ? { doing: event.doing } : {}) };
-    helperAt.set(event.turn, steps.length);
-    helperSteps.set(step, [...steps, helperStep]);
-    options.onTrace?.({ kind: 'helper', turn: step, step: helperStep, helperStep: event.turn });
+    const subagentStep: AgentSubagentStep = { tool: event.tool, ...(param ? { param } : {}), ...(event.doing ? { doing: event.doing } : {}) };
+    subagentAt.set(event.turn, steps.length);
+    subagentSteps.set(step, [...steps, { ...subagentStep, callKey: callKey(event.tool, event.config) }]);
+    options.onTrace?.({ kind: 'subagent', turn: step, step: subagentStep, subagentStep: event.turn });
   };
 
-  const runSubtask = async (task: string, step: number): Promise<BuiltinOutcome> => {
-    const view: HelperView = { used: [], at: new Map(), researching: new Set() };
+  const runSubagent = async (task: string, step: number): Promise<BuiltinOutcome> => {
+    const view: SubagentView = { used: [], at: new Map(), researching: new Set(), read: [] };
+    const leadServers = [...serversWorkedWith];
     const { used } = view;
+    const failed = (why: string): BuiltinOutcome => {
+      sendLog(`❌ [Agent] subagent s${step} failed after ${used.length} call(s): ${why}`);
+      return { observation: `ERROR: The subagent failed: ${why}${subagentReadSummary(view.read)}`, status: 'error' };
+    };
     try {
-      const helper = await runAgent(task, providerUrl, deps, {
+      const { result: subagent, usage } = await measureTokens(() => withLogTag(`s${step}`, () => runAgent(task, providerUrl, deps, {
         readOnly: true,
-        ...(lean ? { stepBudget: { initial: SUBTASK_MAX_TURNS, cap: SUBTASK_MAX_TURNS_BYOK } } : { maxTurns: SUBTASK_MAX_TURNS }),
-        totalBudgetMs: Math.max(MIN_TURN_BUDGET_MS, Math.min(remainingMs(), helperBudgetMs)),
+        ...(lean ? { stepBudget: { initial: SUBAGENT_MAX_TURNS, cap: SUBAGENT_MAX_TURNS_BYOK } } : { maxTurns: SUBAGENT_MAX_TURNS }),
+        totalBudgetMs: Math.max(MIN_TURN_BUDGET_MS, Math.min(remainingMs(), subagentBudgetMs)),
         toolScope: baseScope,
         ...(options.ownFiles ? { ownFiles: options.ownFiles } : {}),
+        ...(readAnywhere ? { readAnywhere: true } : {}),
         ...(scopedIds ? { mcpServerIds: scopedIds } : {}),
         ...(noConnectors ? { noConnectors } : {}),
         ...(allowedIds ? { allowedMcpServerIds: allowedIds } : {}),
         ...(deniedIds ? { deniedMcpServerIds: deniedIds } : {}),
+        ...(leadServers.length > 0 ? { leadMcpServerIds: leadServers } : {}),
         ...(options.signal ? { signal: options.signal } : {}),
         ...(answerLanguage ? { doingLanguage: answerLanguage } : {}),
         ...(options.rejectLatinDoing ? { rejectLatinDoing: true } : {}),
-        ...(toolScope.agentSkills && skillsOffered.length > 0 ? { helperSkills: skillsOffered } : {}),
+        ...(toolScope.agentSkills && skillsOffered.length > 0 ? { subagentSkills: skillsOffered } : {}),
+        legalEvidence,
+        addresses,
         ...(options.skillDirOf ? { skillDirOf: options.skillDirOf } : {}),
         ...(contextTokens !== undefined ? { contextTokens } : {}),
-        onTrace: (event) => forwardHelperEvent(event, step, view),
-      });
-      ledger.absorb(helper.evidence);
-      if (helper.kind !== 'answer') return { observation: 'ERROR: The helper stopped without findings.', status: 'error' };
-      sendLog(`🤝 [Agent] helper finished after ${helper.toolCalls} tool call(s)`);
+        ...(lean ? { treeTokens: spentTokens } : {}),
+        onTrace: (event) => forwardSubagentEvent(event, step, view),
+      })));
+      ledger.absorb(subagent.evidence);
+      if (subagent.kind !== 'answer') return failed('it stopped without findings');
+      sendLog(`🤝 [Agent] subagent finished after ${subagent.toolCalls} tool call(s)${usage ? `, ${usage.input + usage.output} token(s)` : ''}`);
       const tools = used.length > 0 ? ` (read with: ${[...new Set(used)].join(', ')})` : '';
-      const gap = helper.completion.status === 'partial'
-        ? `\nINCOMPLETE — ${helper.completion.missing ?? 'the helper stopped at its step limit'}.`
+      const gap = subagent.completion.status === 'partial'
+        ? `\nINCOMPLETE — ${subagent.completion.missing ?? 'the subagent stopped at its step limit'}.`
         : '';
-      const sources = (helper.sources ?? []).map((source) => ({ title: source.title, link: source.url }));
+      const sources = (subagent.sources ?? []).map((source) => ({ title: source.title, link: source.url }));
+      const light = subagent.toolCalls <= SUBAGENT_LIGHT_CALLS ? `\n${subagentLightNote(subagent.toolCalls)}` : '';
       return {
-        observation: `Helper findings${tools}:\n${helper.title ? `${helper.title}\n` : ''}${helper.answer}${gap}`,
+        observation: `Subagent findings${tools}:\n${subagent.title ? `${subagent.title}\n` : ''}${subagent.answer}${gap}${light}`,
         status: 'ok',
         ...(sources.length > 0 ? { sources } : {}),
       };
     } catch (err) {
       if (err instanceof FlowAbortError) throw err;
-      return { observation: `ERROR: The helper failed: ${err instanceof Error ? err.message : String(err)}`, status: 'error' };
+      return failed(err instanceof Error ? err.message : String(err));
     }
   };
 
+  const asker: SearchAsker | undefined = readOnly
+    ? undefined
+    : { words: runWords, history, ...(answerLanguage ? { uiLanguage: true } : {}) };
   const builtinCtx: BuiltinDeps = {
     deps,
     providerUrl,
@@ -876,19 +1050,22 @@ export async function runAgent(
     ...(options.onConfirm ? { confirm: askUser } : {}),
     ...(options.flowApproval ? { holdFlows: options.flowApproval.hold } : {}),
     ...(options.onEnableFlow ? { enableFlow: options.onEnableFlow } : {}),
-    ...(toolScope.delegate ? { runSubtask } : {}),
+    ...(toolScope.delegate ? { runSubagent } : {}),
     ...(toolScope.pictures && options.drawImage ? { drawImage: options.drawImage } : {}),
+    ...(scopeHasImageSearch(toolScope) && options.searchImages ? { searchImages: options.searchImages } : {}),
     ...(toolScope.documents && options.exportFile ? { exportFile: options.exportFile } : {}),
     ...(toolScope.knowledge?.length ? { knowledge: toolScope.knowledge } : {}),
-    ...(readOnly ? {} : { asker: { words: runWords, history, ...(answerLanguage ? { uiLanguage: true } : {}) } }),
+    legal: legalEvidence,
+    ...(asker ? { asker } : {}),
     ...(toolScope.agentSkills
       ? { skills: { entries: skillsOffered, loaded: skillsLoadedBefore(skillsOffered, options.resumeFrom ?? []), shell: toolScope.skills.includes('shell'), namedTools: skillNamedTools(toolScope), ...(options.phoneChat ? { phoneChat: true } : {}), ...(officeServer ? { programRoutes: { [OFFICE_TOOL_NAME]: officeViaConnector(officeServer) } } : {}), ...(options.skillDirOf ? { dirOf: options.skillDirOf } : {}) } }
       : {}),
   };
   const citations = createCitationPool();
   const callCtx: CallContext = {
+    addresses,
     citations,
-    ...(readOnly ? {} : { asker: { words: runWords, history, ...(answerLanguage ? { uiLanguage: true } : {}) } }),
+    ...(asker ? { asker } : {}),
     deps,
     mcpIndex,
     mcpRegistry,
@@ -905,12 +1082,16 @@ export async function runAgent(
     ...(options.connectorApproval ? { deferChanges: options.connectorApprovalServers ?? true } : {}),
     builtins: builtinCtx,
     fileRoots,
+    ...(readAnywhere ? { readAnywhere: true } : {}),
     workspaceDir,
     remainingMs,
     ...(options.keepPictures ? { keepPictures: options.keepPictures } : {}),
     ...(options.keepDisplayText ? { keepDisplayText: options.keepDisplayText } : {}),
+    ...(options.keepVideoList ? { keepVideoList: options.keepVideoList } : {}),
     ...(options.keepDocuments ? { keepDocuments: options.keepDocuments } : {}),
-    ...(baseScope.skills.includes('file_read') ? {} : { callAccess: () => ({ localFiles: false, ownFiles: options.ownFiles?.() ?? [] }) }),
+    ...(!hasFileRead || readAnywhere
+      ? { callAccess: () => ({ ...(hasFileRead ? {} : { localFiles: false, ownFiles: options.ownFiles?.() ?? [] }), ...(readAnywhere ? { readAnywhere: true } : {}) }) }
+      : {}),
     ...(baseScope.documents === true ? {} : { deliversFiles: false }),
     ...(officeServer ? { officeServer } : {}),
     ...(options.onTrace ? { onTrace: options.onTrace } : {}),
@@ -951,6 +1132,7 @@ export async function runAgent(
   const session = lean
     ? createProviderSession(undefined, true, await runImages(providerUrl, options))
     : createProviderSession(options.attachments);
+  if (options.queueWaitIsFree) session.onQueued = (ms) => { pausedMs += ms; };
   const nativeSwitch = lean ? nativeToolsFor(providerUrl) : null;
   let nativeMode = nativeSwitch?.on === true;
   if (nativeSwitch) {
@@ -959,27 +1141,33 @@ export async function runAgent(
       : `🔧 [Agent] native tool calling: off (${nativeSwitch.reason})`);
   }
   const functionSpecs = nativeMode
-    ? agentFunctionSpecs({ mcp: mcpEnabled, ask: askable && !readOnly, deliver: toolScope.skills.some(isDeliverableSkill) })
+    ? agentFunctionSpecs({ mcp: mcpEnabled, ask: askable && mayAsk, deliver: toolScope.skills.some(isDeliverableSkill), memory: hasMemorySection(userMemory) })
     : [];
   let rebuildForEnvelope = false;
   let ruleState: DeltaRuleState | null = null;
   let budgetWarned = false;
-  const spentTokens = (): number | null => {
+  const scopeTokens = AsyncResource.bind((): number | null => {
     if (!lean) return null;
     const spent = currentScopeTokens();
     return spent ? spent.input + spent.output : null;
+  });
+  const spentTokens = (): number | null => (lean ? (options.treeTokens?.() ?? scopeTokens()) : null);
+  const subagentBaseline = readOnly && lean && !options.treeTokens ? scopeTokens() : null;
+  const ownShare = (total: number): number | null => {
+    if (!readOnly || !lean) return null;
+    if (options.treeTokens) return scopeTokens();
+    return subagentBaseline === null ? null : total - subagentBaseline;
   };
-  const helperBaseline = readOnly && lean ? spentTokens() : null;
   const overTokenBudget = (): boolean => {
     const total = spentTokens();
     if (total === null) return false;
-    const own = helperBaseline === null ? null : total - helperBaseline;
-    const overOwn = own !== null && own >= byok.helperTokenBudget;
+    const own = ownShare(total);
+    const overOwn = own !== null && own >= byok.subagentTokenBudget;
     if (total < byok.tokenBudget && !overOwn) return false;
     if (!budgetWarned) {
       budgetWarned = true;
       sendLog(total < byok.tokenBudget
-        ? `⚠️ /agent helper reached its ${byok.helperTokenBudget} token share (${own} spent) — answering with what it has`
+        ? `⚠️ /agent subagent reached its ${byok.subagentTokenBudget} token share (${own} spent) — answering with what it has`
         : `⚠️ /agent reached its ${byok.tokenBudget} token budget (${total} spent) — answering with what it has`);
     }
     return true;
@@ -991,14 +1179,56 @@ export async function runAgent(
 
   const writes: AgentWriteOutcome = { ...NO_WRITES };
   let lastBatchSize = 1;
+  let unsaidNotes: string[] = [];
+  let answerSetAside = false;
+  const fileUserNote = (text: string, turn: number): void => {
+    const step = scratch.length + 1;
+    scratch.push({ thought: '', tool: AGENT_NOTE_TOOL, config: {}, observation: text });
+    runWords = `${runWords}\n${text}`;
+    if (asker) asker.words = runWords;
+    ledger.addUserWords(text);
+    addresses.seen(text);
+    sendLog(`✍️ [Agent] turn ${turn}: reading what the user wrote meanwhile (${text.length} chars)`);
+    options.onTrace?.({ kind: 'tool', turn: step, tool: AGENT_NOTE_TOOL, config: {} });
+    options.onTrace?.({ kind: 'observation', turn: step, tool: AGENT_NOTE_TOOL, status: 'ok', preview: truncate(text, 200) });
+    options.onTurn?.({
+      index: step, turn: turn - 1, thought: '', tool: AGENT_NOTE_TOOL, config: {}, observation: text, status: 'ok',
+      at: new Date().toISOString(),
+    });
+  };
+  const setAsideForNotes = (turn: number, mustFinish: boolean): boolean => {
+    if (mustFinish || !options.userNotes?.waiting()) return false;
+    answerSetAside = true;
+    sendLog(`✍️ [Agent] turn ${turn}: answer set aside — the user wrote while it was being written`);
+    return true;
+  };
   const resumedTurns = (options.resumeFrom ?? []).reduce((max, entry) => Math.max(max, entry.turn ?? entry.index), 0);
+  const userWords = [trimmedGoal, ...asked.map((entry) => entry.observation)].join('\n');
   let turnsUsed = resumedTurns;
+  const legalActive = (): boolean => !readOnly
+    && (builtinCtx.skills?.loaded.includes(LEGAL_ADVISOR_SKILL) === true || legalEvidence.items.length > 0);
   const answered = (title: string, answer: string, turns: number, completion: AgentCompletion): AgentRunResult => {
+    const legal = legalActive();
+    if (legal) answer = legalReply(answer, legalEvidence, userWords, (n) => citations.get(n) !== undefined);
     if (completion.status === 'partial') {
       sendLog(`🏁 [Agent] answered as partial (${completion.reason})${completion.missing ? ` — missing: ${completion.missing}` : ''}`);
     }
     const { text, sources } = relinkCitations(answer, citations);
-    return { kind: 'answer', title, answer: text, sources, toolCalls, turns, writes, completion, ...evidenceOut() };
+    const shown = sources.length || !legal ? sources : legalSourcesRead(legalEvidence);
+    return { kind: 'answer', title, answer: text, sources: shown, toolCalls, turns, writes, completion, ...evidenceOut() };
+  };
+
+  const settleBookkeeping = (result: { write?: boolean; landed?: boolean; transientBlock?: boolean }, signature: string): void => {
+    if (result.write) {
+      writes.attempted += 1;
+      if (result.landed) writes.succeeded += 1;
+    }
+    if (result.transientBlock) signatures.delete(signature);
+    if (!result.write) readsBeforeChange.add(signature);
+    if (result.landed) {
+      for (const read of readsBeforeChange) signatures.delete(read);
+      readsBeforeChange.clear();
+    }
   };
 
   const runApproved = async (
@@ -1018,16 +1248,13 @@ export async function runAgent(
     const serverName = call.action === 'call_mcp' ? findMcpServer(mcpIndex, call.server)?.serverName : undefined;
     options.onProgress?.(toolProgress(label, config, serverName));
     options.onTrace?.({ kind: 'tool', turn: step, tool: label, config, ...titled });
-    sendLog(`🤖 [Agent] running the approved ${label} ${maskSecrets(JSON.stringify(config), true)}`);
+    sendLog(`🤖 [Agent] running the approved ${label} ${maskSecrets(JSON.stringify(config), false)}`);
     const approvedCtx: CallContext = approvedInChat
       ? { ...callCtx, deferShell: undefined, deferChanges: false, askUser: async () => true }
       : callCtx;
     const result = execute ? await execute() : await runCall(approvedCtx, call, config, step, signature);
-    if (result.write) {
-      writes.attempted += 1;
-      if (result.landed) writes.succeeded += 1;
-    }
     if (result.status === 'ok') signatures.set(signature, step);
+    settleBookkeeping(result, signature);
     options.onTrace?.({ kind: 'observation', turn: step, tool: label, status: result.status, preview: truncate(result.observation, 200) });
     const stored = truncate(result.observation, observationLimit);
     const forDelta = truncate(result.observation, deltaObservationLimit);
@@ -1039,6 +1266,7 @@ export async function runAgent(
       ...titled,
       tool: label,
       config,
+      callKey: callKey(label, config),
       observation: stored,
       status: result.status,
       at: new Date(startedAt).toISOString(),
@@ -1112,14 +1340,22 @@ export async function runAgent(
   }
 
   for (let turn = resumedTurns + 1; turn <= maxTurns; turn++) {
-    const nextStep = scratch.length + 1;
-    activeStep = nextStep;
     if (options.signal?.aborted) throw new FlowAbortError();
     if (remainingMs() <= 0) break;
+    const taken = options.userNotes?.take() ?? [];
+    for (const note of taken) fileUserNote(note, turn);
+    let stepsBeforeNotes = scratch.length;
+    while (stepsBeforeNotes > 0 && scratch[stepsBeforeNotes - 1].tool === AGENT_NOTE_TOOL) stepsBeforeNotes--;
+    const notesNow = [...unsaidNotes, ...taken];
+    const asideNow: boolean = answerSetAside;
+    unsaidNotes = [];
+    answerSetAside = false;
+    const nextStep = scratch.length + 1;
+    activeStep = nextStep;
     if (scratch.length > 0 && overTokenCeiling()) break;
 
     const mustFinish = turn === maxTurns || remainingMs() < MIN_TURN_BUDGET_MS || overTokenBudget();
-    const askBudget = !mustFinish && !readOnly
+    const askBudget = !mustFinish && mayAsk
       && scratch.filter(isModelQuestion).length < MAX_ASKS_PER_RUN;
     const canAsk = askBudget && askable;
     const askGate: AskGate = canAsk || (askBudget ? 'no_request' : false);
@@ -1142,6 +1378,7 @@ export async function runAgent(
     const turnOptions: TurnPromptOptions = {
       goal: promptGoal,
       catalog: catalogForPrompt,
+      builtinCatalogLength: catalog.length,
       scratch,
       mustFinish,
       lean,
@@ -1150,6 +1387,7 @@ export async function runAgent(
       stalled: consecutiveErrors >= STALL_THRESHOLD || invalidTurns > 0,
       offload: observationCut && toolScope.delegate === true,
       allowAsk: canAsk,
+      ...(lean && askable && mayAsk && !canAsk && !mustFinish ? { askSpent: true } : {}),
       changeRules: mcpEnabled && changeTools,
       runtimeContext: changeTools ? renderRuntimeContext(ledger, RUNTIME_CONTEXT_MAX) : '',
       earlierActions,
@@ -1158,12 +1396,14 @@ export async function runAgent(
       plan,
       deliverable: [...deliverables.keys()],
       userMemory,
+      ...(currentRecap ? { currentRecap } : {}),
+      ...(readOnlyConnectors.length > 0 ? { readOnlyConnectors } : {}),
       batchGrammar,
       delegate: toolScope.delegate === true,
       ...(delegateBatch > MAX_BATCH_CALLS ? { delegateBatch } : {}),
       ...(reestimate ? { reestimate } : {}),
       ...(stepCap !== selfAssessedStepCap(lean) ? { stepCap } : {}),
-      ...(readOnly ? { helper: true } : {}),
+      ...(readOnly ? { subagent: true } : {}),
       flowTools: scopeHasFlowTools(toolScope),
       webTools,
       ...(held ? { held } : {}),
@@ -1177,7 +1417,8 @@ export async function runAgent(
     const capAtBuild = promptCapFor(providerUrl);
     const buildTurn = (h: string): string => buildTurnPrompt({ ...turnOptions, history: h });
     const turnHistory = historyThatFits(buildTurn, history, providerUrl);
-    const previous = scratch.slice(-Math.min(lastBatchSize, scratch.length));
+    const fresh = asideNow ? 0 : Math.min(lastBatchSize, stepsBeforeNotes);
+    const previous = scratch.slice(stepsBeforeNotes - fresh, stepsBeforeNotes);
     const scratchCeiling = lean
       ? Math.min(byok.scratchTotal, Math.max(byok.rebuild, scratchRebuildCost(scratch, previous.length)))
       : SCRATCH_TOTAL_BUDGET;
@@ -1186,8 +1427,8 @@ export async function runAgent(
       buildTurnPrompt({ ...turnOptions, scratch: [], history: turnHistory }),
       scratchCeiling,
     );
-    const promptOptions = { ...turnOptions, history: turnHistory, scratchFit };
-    const basePrompt = buildTurnPrompt(promptOptions);
+    let promptOptions: TurnPromptOptions = { ...turnOptions, history: turnHistory, scratchFit };
+    let basePrompt = buildTurnPrompt(promptOptions);
     const rulesNow: DeltaRuleState = {
       deliverable: [...deliverables.keys()],
       offload: deltaObservationCut && toolScope.delegate === true && !mustFinish && !planComplete(plan),
@@ -1198,16 +1439,19 @@ export async function runAgent(
     const notices = ruleState ? deltaRuleNotices(rulesNow, ruleState, nativeMode) : [];
     const ruleStateBefore: DeltaRuleState | null = ruleState;
     ruleState = rulesNow;
-    const deltaParts = held
-      ? buildHeldDeltaParts(held, plan, writesAllFailed(writes), hooks, notices, nativeMode)
-      : previous.length > 0
-        ? buildDeltaParts(previous, scratch.length, mustFinish, turnOptions.stalled, plan, writesAllFailed(writes), providerUrl, hooks, notices, nativeMode)
+    const said = notesNow.length > 0 ? userNotesBlock(notesNow, asideNow) : '';
+    const heldParts = held ? buildHeldDeltaParts(held, plan, writesAllFailed(writes), hooks, notices, nativeMode) : undefined;
+    const deltaParts = heldParts
+      ? said ? { ...heldParts, tail: `${heldParts.tail}\n\n${said}` } : heldParts
+      : previous.length > 0 || said
+        ? buildDeltaParts(previous, stepsBeforeNotes, mustFinish, turnOptions.stalled, plan, writesAllFailed(writes), providerUrl, hooks, notices, nativeMode, said)
         : undefined;
     const transcript = session.transcript;
     const awaiting = nativeMode && transcript ? awaitingCalls(transcript) : [];
     const heldUnsaid = !held && heldFinish?.pending === true && awaiting.length === 1 && awaiting[0].name === 'finish';
     const callResults = deltaParts && awaiting.length > 0
-      ? heldUnsaid ? heldFinishNotAccepted(awaiting[0]) : resultsForCalls(awaiting, deltaParts)
+      ? asideNow ? awaiting.map((call) => ({ id: call.id, content: ANSWER_SET_ASIDE, isError: true }))
+        : heldUnsaid ? heldFinishNotAccepted(awaiting[0]) : resultsForCalls(awaiting, deltaParts)
       : null;
     const unanswerable = awaiting.length > 0 && callResults === null;
     let toolResults: readonly ByokToolResult[] = callResults ?? [];
@@ -1222,16 +1466,22 @@ export async function runAgent(
       resetByokTranscript(transcript, renderScratch(scratch, scratchSlots, scratchFit.budget, scratchFit.measure).length);
       sessionPrompt = undefined;
       toolResults = [];
+      const skillPage = await reloadedSkillPage(builtinCtx.skills, options.signal);
+      if (skillPage) {
+        promptOptions = { ...promptOptions, skillPage };
+        basePrompt = buildTurnPrompt(promptOptions);
+      }
     }
     options.onProgress?.({ stage: 'thinking' });
     options.onTrace?.({ kind: 'thinking', turn: nextStep, provider: providerLabel });
 
     const decisionStartedAt = Date.now();
+    const queued = { ms: 0 };
     let decision: AskJsonResult<AgentDecision>;
     try {
-      decision = await askJson<AgentDecision>({
+      decision = await meterQueueWaits(queued, () => askJson<AgentDecision>({
         basePrompt,
-        ...(transcript ? { basePromptHead: turnPromptHeadLength(basePrompt, promptOptions) } : {}),
+        ...(transcript ? { basePromptHeads: turnPromptHeads(basePrompt, promptOptions) } : {}),
         sessionPrompt,
         session,
         providerUrl,
@@ -1248,7 +1498,7 @@ export async function runAgent(
           options.onTrace?.({ kind: 'stage', turn: nextStep, label: 'repairing' });
         },
         signal: options.signal,
-      });
+      }));
     } catch (err) {
       if (nativeMode && err instanceof ByokToolsUnsupported) {
         nativeMode = false;
@@ -1271,7 +1521,8 @@ export async function runAgent(
       turn--;
       continue;
     }
-    const modelMs = Date.now() - decisionStartedAt;
+    const queuedMs = Math.round(queued.ms);
+    const modelMs = Math.max(0, Date.now() - decisionStartedAt - queuedMs);
 
     if (!lean && !heldFinish?.pending && decision.raw && decision.raw === lastRawDecision) {
       staleReads++;
@@ -1307,6 +1558,8 @@ export async function runAgent(
         sendLog(`↻ [Agent] turn ${turn}: no usable reply — going on to the next turn (${invalidTurns} in a row)`);
         ruleState = ruleStateBefore;
         if (held && heldFinish) heldFinish.pending = true;
+        unsaidNotes = notesNow;
+        answerSetAside = asideNow;
         continue;
       }
       break;
@@ -1351,6 +1604,11 @@ export async function runAgent(
         maxTurns = grown;
         options.onStepBudget?.(maxTurns);
       }
+    }
+
+    if ((action.action === 'deliver' || action.action === 'finish' || action.action === 'ask_user')
+      && setAsideForNotes(turn, mustFinish)) {
+      continue;
     }
 
     if (action.action === 'deliver') {
@@ -1401,6 +1659,7 @@ export async function runAgent(
         status: 'ok',
         at: new Date().toISOString(),
         modelMs,
+        ...(queuedMs > 0 ? { queuedMs } : {}),
       });
       options.onTrace?.({ kind: 'question', question, ...(choices ? { choices } : {}) });
       return { kind: 'question', question, ...(choices ? { choices } : {}), toolCalls, turns: turn, ...evidenceOut() };
@@ -1428,6 +1687,7 @@ export async function runAgent(
       changesSomething: (intent?.change.length ?? 0) > 0,
       planItems: plan.steps.length,
       skillLoaded: (builtinCtx.skills?.loaded.length ?? 0) > 0,
+      pageUnread: scratch.some((entry) => entry.observation.startsWith('ERROR') && namesPage(entry.config)),
     });
     let helpRefund = false;
     if (batched) {
@@ -1440,10 +1700,11 @@ export async function runAgent(
       const written = step === firstStep ? action.doing : undefined;
       const titled = written && !(options.rejectLatinDoing && !NON_LATIN_LETTER.test(written)) ? { doing: written } : {};
       const observation = `ERROR: ${item.error}`;
+      const notRun = item.overLimit ? { notRun: 'limit' as const } : {};
       options.onTrace?.({ kind: 'tool', turn: step, tool: item.tool, config, ...(thought ? { thought } : {}), ...titled });
-      sendLog(`⏭️ [Agent] turn ${turn} · step ${step}: ${item.tool} not run — ${maskSecrets(item.error, true)}`);
-      options.onTrace?.({ kind: 'observation', turn: step, tool: item.tool, status: 'error', preview: truncate(observation, 200) });
-      return { label: item.tool, config, thought, ...titled, observation, status: 'error', startedAt: Date.now(), ms: 0 };
+      sendLog(`⏭️ [Agent] turn ${turn} · step ${step}: ${item.tool} not run — ${maskSecrets(item.error.replace(/^not run:\s*/, ''), false)}`);
+      options.onTrace?.({ kind: 'observation', turn: step, tool: item.tool, status: 'error', preview: truncate(observation, 200), ...notRun });
+      return { label: item.tool, config, thought, ...titled, observation, status: 'error', ...notRun, startedAt: Date.now(), ms: 0 };
     };
 
     const executeCall = async (call: BatchCall, step: number): Promise<CallResult> => {
@@ -1461,7 +1722,7 @@ export async function runAgent(
       const serverName = call.action === 'call_mcp' ? findMcpServer(mcpIndex, call.server)?.serverName : undefined;
       options.onProgress?.(toolProgress(toolLabel, recordConfig, serverName));
       options.onTrace?.({ kind: 'tool', turn: step, tool: toolLabel, config: recordConfig, ...(thought ? { thought } : {}), ...titled });
-      sendLog(`🤖 [Agent] turn ${turn}${batched ? ` · step ${step}` : ''}: ${toolLabel} ${maskSecrets(JSON.stringify(recordConfig), true)}`);
+      sendLog(`🤖 [Agent] turn ${turn}${batched ? ` · step ${step}` : ''}: ${toolLabel} ${maskSecrets(JSON.stringify(recordConfig), false)}`);
 
       const settle = (observation: string, status: 'ok' | 'error', research?: ResearchProgress): CallResult => {
         options.onTrace?.({ kind: 'observation', turn: step, tool: toolLabel, status, preview: truncate(observation, 200) });
@@ -1475,6 +1736,10 @@ export async function runAgent(
         sendLog(`🔁 [Agent] skipped a repeat of ${toolLabel} (identical to step ${repeatedAt})`);
         const earlier = scratch[repeatedAt - 1];
         return settle(repeatObservation(toolLabel, repeatedAt, earlier ? earlier.deltaObservation || earlier.observation : undefined), 'error');
+      }
+      if (lyricsBarLlm(toolLabel, scratch.map((entry) => entry.tool))) {
+        sendLog('🎵 [Agent] llm not run: this run already looked the song up with lyrics_find');
+        return settle(LYRICS_LLM_REFUSAL, 'error');
       }
       if (call.action !== 'call_mcp' && isHelpTool(call.tool ?? '')) {
         if (helpCalls >= MAX_HELP_CALLS_PER_RUN) {
@@ -1508,16 +1773,7 @@ export async function runAgent(
           label: toolLabel, config: recordConfig, thought, ...titled, observation: '', status: 'ok', startedAt, ms: 0, deferred: outcome.deferred,
         };
       }
-      if (outcome.write) {
-        writes.attempted += 1;
-        if (outcome.landed) writes.succeeded += 1;
-      }
-      if (outcome.transientBlock) signatures.delete(signature);
-      if (!outcome.write) readsBeforeChange.add(signature);
-      if (outcome.landed) {
-        for (const read of readsBeforeChange) signatures.delete(read);
-        readsBeforeChange.clear();
-      }
+      settleBookkeeping(outcome, signature);
       return {
         ...settle(outcome.observation, outcome.status, outcome.research),
         ...(outcome.write ? { write: true, landed: outcome.landed } : {}),
@@ -1531,7 +1787,7 @@ export async function runAgent(
     const resources = items.map((item, index) => (isSkipped(item) ? `skipped:${index}` : batchResource(item, mcpIndex)));
     const llmCalls = resources.filter((resource) => resource === 'llm').length;
     const llmWidth = batched && !sequential && llmCalls > 0 ? llmConcurrency(providerUrl, isDelegateOnly(calls)) : 1;
-    helperBudgetMs = helperShareMs(remainingMs(), subtaskCapMs, llmCalls, llmWidth, MIN_TURN_BUDGET_MS);
+    subagentBudgetMs = subagentShareMs(remainingMs(), subagentCapMs, llmCalls, llmWidth, MIN_TURN_BUDGET_MS);
     const runInOrder = async (): Promise<CallResult[]> => {
       const done: CallResult[] = [];
       let changeFailed = false;
@@ -1578,6 +1834,8 @@ export async function runAgent(
         }
         const answeredTool = result.status === 'ok' ? connectorToolCalled(result.label, result.config) : undefined;
         if (answeredTool) workingTools.add(answeredTool);
+        const openedServer = result.status === 'ok' ? connectorWorkedWith(mcpIndex, result.label, result.config) : undefined;
+        if (openedServer) serversWorkedWith.add(openedServer);
         scratch.push({
           thought: result.thought,
           tool: result.label,
@@ -1585,19 +1843,21 @@ export async function runAgent(
           observation: stored,
           ...(forDelta === stored ? {} : { deltaObservation: forDelta }),
         });
-        const helped = helperSteps.get(step);
+        const helped = subagentSteps.get(step);
         options.onTurn?.({
           index: step,
           turn,
           thought: result.thought,
           ...(result.doing ? { doing: result.doing } : {}),
-          ...(helped ? { helperSteps: helped } : {}),
+          ...(helped ? { subagentSteps: helped } : {}),
           tool: result.label,
           config: result.config,
+          callKey: callKey(result.label, result.config),
           observation: stored,
           status: result.status,
+          ...(result.notRun ? { notRun: result.notRun } : {}),
           at: new Date(result.startedAt).toISOString(),
-          ...(index === 0 ? { modelMs } : {}),
+          ...(index === 0 ? { modelMs, ...(queuedMs > 0 ? { queuedMs } : {}) } : {}),
           toolMs: result.ms,
           ...(result.research ? { research: result.research } : {}),
         });
@@ -1642,7 +1902,7 @@ export async function runAgent(
         observation: '',
         status: 'ok',
         at: new Date().toISOString(),
-        ...(deferredAt === 0 ? { modelMs } : {}),
+        ...(deferredAt === 0 ? { modelMs, ...(queuedMs > 0 ? { queuedMs } : {}) } : {}),
       });
       options.onTrace?.({ kind: 'question', question: text.question, choices: [...text.choices] });
       return {
@@ -1660,7 +1920,8 @@ export async function runAgent(
     if (worked > 0) idleTurns = 0;
     else if (!results.every((result) => isHelpTool(result.label)) && noProgress(turn, mustFinish, 'every call failed')) break;
 
-    if (answersAsResearched(results[0], answerContext())) {
+    const noteWaits = !mustFinish && options.userNotes?.waiting() === true;
+    if (!noteWaits && answersAsResearched(results[0], answerContext())) {
       sendLog(`📤 [Agent] research step ${firstStep} answers the goal as written — no rewrite turn`);
       const memoryLines = action.action === 'call_tool' ? action.memory : undefined;
       const answer = results[0].answer ?? '';
@@ -1683,7 +1944,7 @@ export async function runAgent(
   }
   const synthesize = (ceiling: number): Promise<FinalAnswer> => synthesizeFinal(
     promptGoal, scratch, providerUrl, deps, synthTimeoutMs, lean, ceiling, scratchSlots, session, history, plan,
-    writesAllFailed(writes), renderActionLines(ledger.actions, 8), userMemory, chat, answerLanguage, readOnly, options.signal,
+    writesAllFailed(writes), renderActionLines(ledger.actions, 8), memoryForAnswer, chat, answerLanguage, readOnly, options.signal,
   );
   let final: FinalAnswer;
   try {

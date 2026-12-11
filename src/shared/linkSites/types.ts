@@ -3,7 +3,7 @@ import type { LineProductKind } from './lineStickerLinks';
 
 export type PostSiteId = 'x' | 'threads' | 'instagram' | 'facebook' | 'tiktok' | 'ptt' | 'dcard' | 'reddit' | 'weibo' | 'truthsocial'
   | 'bluesky' | 'mastodon' | 'linkedin' | 'pinterest' | 'tumblr' | 'zhihu' | 'douban' | 'ninegag' | 'px500' | 'snapchat' | 'odysee' | 'okru' | 'fourchan' | 'pixnet'
-  | 'vocus' | 'matters' | 'udnblog' | 'walkerland' | 'gamerhome' | 'ithelp' | 'hackmd' | 'ifoodie'
+  | 'vocus' | 'matters' | 'udnblog' | 'walkerland' | 'gamerhome' | 'ithelp' | 'hackmd' | 'ifoodie' | 'uniqlo' | 'gu'
   | 'appstore' | 'googleplay';
 export type VideoSiteId = 'youtube' | 'bilibili' | 'soundcloud' | 'vimeo' | 'netflix' | 'm3u8';
 export type StickerSiteId = 'linesticker' | 'kakaoemoticon';

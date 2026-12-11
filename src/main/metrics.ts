@@ -4,6 +4,7 @@ import { IPC } from '../shared/types';
 import type {
   DailyMetricCounts,
   KeyMetrics,
+  KeyTokenUsage,
   MetricDomain,
   MetricOutcome,
   MetricsSnapshot,
@@ -128,13 +129,18 @@ function keyEntry(bucket: Record<string, KeyMetrics>, keyId: string): KeyMetrics
   return existing;
 }
 
-export function recordKeyResult(keyId: string, outcome: MetricOutcome, tokens: TokenCounts | null): void {
+export function recordKeyResult(keyId: string, outcome: MetricOutcome, tokens: KeyTokenUsage | null): void {
   const domain = currentMetricDomain();
   mutate((today, total) => {
     for (const bucket of keyBuckets(today, total, domain)) {
       const entry = keyEntry(bucket, keyId);
       entry.requests[outcome] += 1;
-      if (tokens) addTokens(entry.tokens, toCount(tokens.input), toCount(tokens.output));
+      if (!tokens) continue;
+      const input = toCount(tokens.input);
+      addTokens(entry.tokens, input, toCount(tokens.output));
+      if (tokens.cachedInput === undefined) continue;
+      entry.cache.input += input;
+      entry.cache.read += Math.min(toCount(tokens.cachedInput), input);
     }
   }, `key/${outcome}`);
 }

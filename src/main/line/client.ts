@@ -1,6 +1,8 @@
 import { LineBotClient } from '@line/bot-sdk';
 import type { messagingApi } from '@line/bot-sdk';
 
+export const LINE_PUSH_MESSAGES_MAX = 5;
+
 export interface LineBotInfo {
   basicId: string;
   displayName: string;
@@ -11,6 +13,7 @@ export interface LineBotInfo {
 export interface LineClient {
   pushText: (userId: string, text: string) => Promise<void>;
   pushImage: (userId: string, imageUrl: string) => Promise<void>;
+  pushImages: (userId: string, imageUrls: readonly string[]) => Promise<void>;
   pushVideo: (userId: string, videoUrl: string, previewUrl: string) => Promise<void>;
   pushFlex: (userId: string, message: messagingApi.FlexMessage) => Promise<void>;
   replyText: (replyToken: string, text: string) => Promise<void>;
@@ -33,6 +36,12 @@ export function createLineClient(channelAccessToken: string): LineClient {
       await client.pushMessage({
         to: userId,
         messages: [{ type: 'image', originalContentUrl: imageUrl, previewImageUrl: imageUrl }],
+      });
+    },
+    pushImages: async (userId, imageUrls) => {
+      await client.pushMessage({
+        to: userId,
+        messages: imageUrls.slice(0, LINE_PUSH_MESSAGES_MAX).map((url) => ({ type: 'image', originalContentUrl: url, previewImageUrl: url })),
       });
     },
     pushVideo: async (userId, videoUrl, previewUrl) => {

@@ -16,6 +16,7 @@ import { attachmentMetaNames, threadTurnCount } from '../../shared/conversationD
 import type { TurnButton, TurnMeta } from '../../shared/conversationDoc';
 import type { MemoryNote } from '../../shared/userMemory';
 import type { TurnPostCard } from '../../shared/postCard';
+import type { TurnPlace } from '../../shared/placeLine';
 import { appendConversationTurn, loadConversation } from './conversationStore';
 import { dropFailedTurnsOfRun } from './failedTurns';
 
@@ -42,7 +43,9 @@ export interface CommandResult {
   files?: string[];
   chatMedia?: string[];
   xPost?: string;
+  place?: TurnPlace;
   postCard?: TurnPostCard;
+  needsDownloadTools?: boolean;
 }
 
 export function turnMetaFor(args: CommandResult): TurnMeta {
@@ -69,7 +72,9 @@ export function turnMetaFor(args: CommandResult): TurnMeta {
     ...(args.files?.length ? { fl: args.files.map((f) => f.replace(/-->/g, '--')) } : {}),
     ...(args.chatMedia?.length ? { mv: args.chatMedia.map((f) => f.replace(/-->/g, '--')) } : {}),
     ...(args.xPost ? { xp: args.xPost } : {}),
+    ...(args.place ? { pl: { ...args.place, u: args.place.u.replace(/-->/g, '--%3E') } } : {}),
     ...(args.postCard ? { pc: args.postCard } : {}),
+    ...(args.needsDownloadTools ? { dt: 1 as const } : {}),
   };
 }
 

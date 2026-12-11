@@ -1,5 +1,10 @@
 export type TemporalFilter = 'day' | 'week' | 'month' | 'none';
 
+export function parseRecent(raw: string | undefined): Exclude<TemporalFilter, 'none'> | undefined {
+  const value = (raw ?? '').trim().toLowerCase();
+  return value === 'day' || value === 'week' || value === 'month' ? value : undefined;
+}
+
 export const MAX_PLAN_QUERIES = 3;
 
 export interface QueryPlan {

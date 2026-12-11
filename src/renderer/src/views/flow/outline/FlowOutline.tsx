@@ -7,6 +7,7 @@ import { GroupHeader } from '../../../components/GroupHeader';
 import type { ProgressState } from '../../../components/ProgressMark';
 import { useScrollEdgeFade } from '../../../hooks/useScrollEdgeFade';
 import { deleteStepWithUndo } from '../deleteStep';
+import { useAgentSkillsStore } from '../../../store/agentSkillsStore';
 import { useFlowOutlineStore } from '../../../store/useFlowOutlineStore';
 import { useFlowStore } from '../../../store/useFlowStore';
 import { isComposingKey } from '../../../utils/imeKeys';
@@ -90,7 +91,12 @@ export const FlowOutline: React.FC<FlowOutlineProps> = ({ flow, flowId, t, issue
 
   const rows = useMemo(() => outlineRows(flow.steps), [flow.steps]);
   const byId = useMemo(() => new Map(flow.steps.map((step) => [step.id, step])), [flow.steps]);
-  const ctx = useMemo(() => summaryContext(flow, t, models, locale), [flow, t, models, locale]);
+  const namesSkill = flow.steps.some((step) => step.type === 'llm' && step.config.useTools === 'true' && !!step.config.skill);
+  const skills = useAgentSkillsStore((s) => s.skills);
+  useEffect(() => {
+    if (namesSkill) useAgentSkillsStore.getState().initialize();
+  }, [namesSkill]);
+  const ctx = useMemo(() => summaryContext(flow, t, models, locale, skills), [flow, t, models, locale, skills]);
   const texts = useMemo(() => new Map(rows.map((row) => [row.step.id, rowText(row, ctx)])), [rows, ctx]);
   const foldedSet = useMemo(() => new Set(folded ?? []), [folded]);
 

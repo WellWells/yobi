@@ -1,6 +1,10 @@
-export type MemoryCurateOp = 'merge' | 'rewrite' | 'remove';
+export type MemoryCurateOp = 'merge' | 'rewrite' | 'remove' | 'add';
 
 export const MEMORY_CURATE_OPS: readonly MemoryCurateOp[] = ['merge', 'rewrite', 'remove'];
+
+export const MEMORY_SPLIT_OPS: readonly MemoryCurateOp[] = ['add', 'rewrite'];
+
+export const MEMORY_SPLIT_SOURCE_MAX_CHARS = 12_000;
 
 export const MEMORY_CURATE_WHY_MAX_CHARS = 200;
 
@@ -56,6 +60,7 @@ export interface MemoryCurateProposeRequest {
   providerUrl: string;
   instruction?: string;
   feedback?: string;
+  text?: string;
 }
 
 export interface MemoryCuratePick {

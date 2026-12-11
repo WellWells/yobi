@@ -3,8 +3,8 @@ import type { XThread } from '../flow/skills/xPosts';
 import { createInstagramMcpServer, type InstagramServiceLike } from './instagramMcpServer';
 import { connectInProcess, type InProcessConnection } from '../mcp/inProcessServer';
 
-async function read(url: string): Promise<XThread> {
-  const page = await readInstagramLink(url);
+async function read(url: string, signal?: AbortSignal): Promise<XThread> {
+  const page = await readInstagramLink(url, signal);
   if (page.value) return page.value;
   throw new Error(page.status === 404
     ? `Instagram post not found (HTTP 404): ${url}`

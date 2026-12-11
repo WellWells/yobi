@@ -30,8 +30,7 @@ import {
 import { config } from './config';
 import { startPlacePhotos } from './mapPhotoDownload';
 import { deliverTempChatResult, isTempChatMode } from './tempChat';
-import { IPC, PROVIDER_ATTACHMENT_POLICIES, PROVIDER_LABELS, isByokTargetUrl, providerFromUrl } from '../shared/types';
-import { megabytesLabel } from '../shared/attachmentFormats';
+import { IPC, PROVIDER_LABELS, isByokTargetUrl } from '../shared/types';
 import { looksLikeImageRequest } from '../shared/imageRequest';
 import { providerSwitchNotice } from '../shared/providerFallback';
 import {
@@ -44,7 +43,7 @@ import type { ChatTurnEvent, Task } from '../shared/types';
 import { extractTitleMarker, pickConversationTitle } from '../shared/conversationTitle';
 import type { TurnMeta } from '../shared/conversationDoc';
 import { attachmentMetaNames } from '../shared/conversationDoc';
-import { estimateUsage } from '../shared/tokenEstimate';
+import { estimateUsage, tokenMetaFields } from '../shared/tokenEstimate';
 import { compactPreview } from '../shared/textBudget';
 import {
   sendLog,
@@ -168,7 +167,7 @@ async function runTask(task: Task, deps: TaskProcessorDeps): Promise<void> {
     recordTaskOutcome('chat', 'success', task);
 
     const usage = sent.usage
-      ? { input: sent.usage.input, output: sent.usage.output, exact: true }
+      ? { input: sent.usage.input, output: sent.usage.output, exact: true, cached: sent.usage.cachedInput }
       : estimateUsage(sent.outgoingPrompt, response);
 
     const sentAttachments = isByokTargetUrl(targetUrl)
@@ -182,9 +181,7 @@ async function runTask(task: Task, deps: TaskProcessorDeps): Promise<void> {
       t: new Date().toISOString(),
       d: Date.now() - t0,
       ...(attachedNames.length > 0 ? { a: attachedNames, af: attachedFiles } : {}),
-      ti: usage.input,
-      to: usage.output,
-      ...(usage.exact ? { tx: 1 as const } : {}),
+      ...tokenMetaFields(usage),
       ...(memoryNotes.length > 0 ? { mem: memoryNotes } : {}),
       ...(sentPrompt ? { sent: sentPrompt } : {}),
       ...(recap ? { rc: recap } : recapWanted ? {} : { rc: '' }),
@@ -347,23 +344,9 @@ async function runTask(task: Task, deps: TaskProcessorDeps): Promise<void> {
     const error = err as Error;
     const uploadFailure = parseUploadFailure(error.message ?? '');
     if (uploadFailure) {
-      const { phase } = uploadFailure;
-      const key = phase === 'not-signed-in'
-        ? 'attach.upload.notSignedIn'
-        : phase === 'gems-mode'
-          ? 'attach.upload.gemsMode'
-          : phase === 'rejected' || phase === 'unsupported-type'
-            ? 'attach.upload.rejected'
-            : phase === 'too-large'
-              ? 'attach.upload.tooLarge'
-              : 'attach.upload.failed';
-      const maxBytes = PROVIDER_ATTACHMENT_POLICIES[providerFromUrl(targetUrl)]?.maxFileBytes;
-      const message = t(strings, key, {
-        provider: providerLabel,
-        size: maxBytes ? megabytesLabel(maxBytes) : '',
-      });
+      const message = localizeUserFacingError(error.message, strings);
       sendWebNotification(t(strings, 'notify.chat.failure.title'), withFallbackNote(message), 'error');
-      sendLog(`[${id}] ⚠️ attachment upload failed: ${phase}`);
+      sendLog(`[${id}] ⚠️ attachment upload failed: ${uploadFailure.phase}`);
       await replyRemoteError(task, deps, { providerLabel, message });
       return;
     }

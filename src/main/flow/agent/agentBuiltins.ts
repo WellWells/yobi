@@ -11,14 +11,17 @@ import type { FlowRef } from '../flowEdit';
 import { FlowAbortError } from '../runtime';
 import { sendLog } from '../../helpers';
 import type { FlowExecutorDeps } from '../types';
-import { buildHoldReason, describeSavedFlow, holdingSave, oneTimeMomentPassed, sensitiveTypesOf } from './agentFlowShared';
+import { buildHoldReason, describeSavedFlow, fileStepsOutsideSandbox, holdingSave, oneTimeMomentPassed, sensitiveTypesOf } from './agentFlowShared';
 import type { SavedFlowState } from './agentFlowShared';
 import { localIsoMinute, oneTimeRunAt } from '../../../shared/flowRunAt';
 import type { FlowHold, FlowSaveRequest, FlowWriteConfirmRequest } from './agentFlowShared';
 import { runEditFlowTool } from './agentFlowEdit';
+import { REDIRECTED_CHANGE, wentRedirected } from './confirmUnanswered';
 import { RUN_FLOW_LINE, runRunFlowTool } from './agentFlowRun';
 import { DRAW_IMAGE_BRIEF, DRAW_IMAGE_LINE, runDrawImage } from './agentDrawImage';
 import type { DrawImage } from './agentDrawImage';
+import { IMAGE_SEARCH_BRIEF, IMAGE_SEARCH_LINE, runImageSearch } from './agentImageSearch';
+import type { SearchImages } from './agentImageSearch';
 import { AGODA_REVIEWS_BRIEF, AGODA_REVIEWS_LINE, runAgodaReviews } from './agentAgoda';
 import { EXPORT_FILE_BRIEF, EXPORT_FILE_LINE, runExportFile } from './agentExportFile';
 import type { ExportFile } from './agentExportFile';
@@ -30,12 +33,14 @@ import type { ResearchSource } from './agentCitations';
 import { USE_SKILL_LINE, runUseSkill } from './agentSkillTool';
 import type { SkillRunState } from './agentSkillTool';
 import { KB_SEARCH_LINE, knowledgeBrief, runKnowledgeSearch } from './agentKnowledge';
+import { isLegalTool, legalConfigKeys, legalRequiredFields, legalToolLine, runLegalTool } from './agentLegal';
+import type { LegalEvidence } from '../../legalResearch/legalEvidence';
 import type { KnowledgeScopeEntry } from './agentKnowledge';
 import type { SearchAsker } from '../../search/types';
 
 export type { FlowSaveRequest, FlowWriteConfirmRequest } from './agentFlowShared';
 
-export const AGENT_BUILTIN_TOOLS = ['assess_flow', 'build_flow', 'edit_flow', 'run_flow', 'delegate', 'draw_image', 'agoda_reviews', 'export_file', 'use_skill', 'movie_info', 'price_search', 'ai_usage', 'kb_search'] as const;
+export const AGENT_BUILTIN_TOOLS = ['assess_flow', 'build_flow', 'edit_flow', 'run_flow', 'delegate', 'draw_image', 'image_search', 'agoda_reviews', 'export_file', 'use_skill', 'movie_info', 'price_search', 'ai_usage', 'kb_search', 'statute', 'court_search', 'court_read', 'legal_source'] as const;
 
 export type AgentBuiltinTool = typeof AGENT_BUILTIN_TOOLS[number];
 
@@ -63,9 +68,12 @@ export interface BuiltinDeps extends AiUsageContext {
   signal?: AbortSignal;
   onStage?: (label: AgentStageLabel, detail?: string) => void;
   onBuild?: (event: FlowBuildEvent) => void;
-  runSubtask?: (task: string, step: number) => Promise<BuiltinOutcome>;
+  runSubagent?: (task: string, step: number) => Promise<BuiltinOutcome>;
+  legal?: LegalEvidence;
   drawImage?: DrawImage;
   drawCalls?: number;
+  searchImages?: SearchImages;
+  imageSearchCalls?: number;
   exportFile?: ExportFile;
   exportCalls?: number;
   officeServer?: string;
@@ -84,7 +92,7 @@ function budgetedDeps(ctx: BuiltinDeps): FlowExecutorDeps {
   return { ...ctx.deps, getResponseTimeoutMs: () => Math.max(MIN_BUILTIN_TIMEOUT_MS, ceiling) };
 }
 
-const DELEGATE_LINE = '- "delegate": Hand a READ-ONLY part that needs SEVERAL steps of its own (find, then read pages or messages) to a helper with a fresh context: one per independent part, sent together in "call_tools"; not for what one call answers. It never changes anything or asks the user. config keys: "task" (self-contained: what to find and what to report back, since it cannot see this conversation; REQUIRED) → returns: the helper\'s written findings.';
+const DELEGATE_LINE = '- "delegate": Hand a READ-ONLY part that needs SEVERAL steps (find, then read) to a subagent with a fresh context, one per independent part, together in "call_tools". A call you can already name goes in "call_tools" itself. It never changes anything or asks the user. config keys: "task" (self-contained, as it sees nothing else: what to find, what you already checked and found, what to report; REQUIRED) → returns: its written findings.';
 
 const FLOW_TOOL_LINES = [
   '- "assess_flow": Can Yobi AUTOMATE this as a saved flow, and how? Read-only. config keys: "goal" (what to automate, user\'s words; REQUIRED) → returns: verdict, outline, gaps, questions.',
@@ -100,11 +108,13 @@ export function buildBuiltinCatalog(
   includeDocuments = false,
   includeSkills = false,
   knowledge: readonly KnowledgeScopeEntry[] = [],
+  includeImageSearch = false,
 ): string {
   return [
     ...(includeFlows ? FLOW_TOOL_LINES : []),
     ...(includeDelegate ? [DELEGATE_LINE] : []),
     ...(includePictures ? [DRAW_IMAGE_BRIEF] : []),
+    ...(includeImageSearch ? [IMAGE_SEARCH_BRIEF] : []),
     ...(includeHotelReviews ? [AGODA_REVIEWS_BRIEF] : []),
     ...(includeDocuments ? [EXPORT_FILE_BRIEF] : []),
     ...(includeSkills ? [USE_SKILL_LINE] : []),
@@ -114,6 +124,7 @@ export function buildBuiltinCatalog(
 
 export function builtinToolEntry(tool: AgentBuiltinTool): string {
   if (tool === 'draw_image') return DRAW_IMAGE_LINE;
+  if (tool === 'image_search') return IMAGE_SEARCH_LINE;
   if (tool === 'agoda_reviews') return AGODA_REVIEWS_LINE;
   if (tool === 'export_file') return EXPORT_FILE_LINE;
   if (tool === 'delegate') return DELEGATE_LINE;
@@ -123,6 +134,7 @@ export function builtinToolEntry(tool: AgentBuiltinTool): string {
   if (tool === 'price_search') return PRICE_SEARCH_LINE;
   if (tool === 'ai_usage') return AI_USAGE_LINE;
   if (tool === 'kb_search') return KB_SEARCH_LINE;
+  if (isLegalTool(tool)) return legalToolLine(tool);
   return FLOW_TOOL_LINES.find((line) => line.startsWith(`- "${tool}"`)) ?? '';
 }
 
@@ -130,16 +142,19 @@ export function builtinRequiredFields(tool: AgentBuiltinTool): string[] {
   if (tool === 'delegate') return ['task'];
   if (tool === 'edit_flow') return ['change'];
   if (tool === 'draw_image') return ['prompt'];
+  if (tool === 'image_search') return ['query'];
   if (tool === 'agoda_reviews') return ['url'];
   if (tool === 'export_file') return ['format'];
   if (tool === 'use_skill') return ['skill'];
   if (tool === 'movie_info') return ['title'];
   if (tool === 'price_search') return ['query'];
+  if (isLegalTool(tool)) return legalRequiredFields(tool);
   return tool === 'assess_flow' || tool === 'build_flow' ? ['goal'] : [];
 }
 
 export function builtinConfigKeys(tool: AgentBuiltinTool): string[] {
   if (tool === 'draw_image') return ['prompt', 'provider'];
+  if (tool === 'image_search') return ['query', 'count'];
   if (tool === 'agoda_reviews') return ['url', 'question'];
   if (tool === 'export_file') return ['format', 'content', 'title', 'file', 'crop', 'width', 'track', 'burn'];
   if (tool === 'use_skill') return ['skill', 'file', 'page', 'run', 'args', 'stdin'];
@@ -147,6 +162,7 @@ export function builtinConfigKeys(tool: AgentBuiltinTool): string[] {
   if (tool === 'movie_info') return ['title', 'year', 'id'];
   if (tool === 'price_search') return ['query', 'exclude', 'minPrice', 'maxPrice', 'sort', 'limit', 'stores'];
   if (tool === 'kb_search') return ['query', 'base', 'files'];
+  if (isLegalTool(tool)) return legalConfigKeys(tool);
   return tool === 'edit_flow' ? ['change', 'flow'] : builtinRequiredFields(tool);
 }
 
@@ -258,6 +274,7 @@ async function runBuild(goal: string, ctx: BuiltinDeps): Promise<BuiltinOutcome>
 
   const holding = ctx.holdFlows ? holdingSave() : null;
   let heldRecipients: AgentFlowRecipient[] = [];
+  let asked: FlowWriteConfirmRequest | undefined;
   const report = buildReporter(ctx, holding !== null);
   const outcome = await runFlowBuild({
     goal,
@@ -278,15 +295,19 @@ async function runBuild(goal: string, ctx: BuiltinDeps): Promise<BuiltinOutcome>
       const stepTypes = flow.steps.map((step) => String(step.type));
       const runAt = oneTimeRunAt(flow);
       ctx.onStage?.('confirming');
-      return ctx.confirm({
+      asked = {
         kind: 'flow', flowName: flow.name, stepTypes, sensitiveTypes: sensitiveTypesOf(stepTypes),
         ...(recipients.length > 0 ? { recipients } : {}),
         ...(runAt ? { runAt: localIsoMinute(runAt) } : {}),
-      });
+      };
+      return ctx.confirm(asked);
     },
   });
 
   if (outcome.status === 'failed') {
+    if (outcome.error === BUILD_DECLINED && asked && wentRedirected(asked)) {
+      return { observation: REDIRECTED_CHANGE, status: 'error' };
+    }
     if (outcome.error === BUILD_DECLINED) {
       return {
         observation: 'ERROR: The user declined to save this flow. Do not retry it — ask what they want changed, or finish.',
@@ -301,7 +322,7 @@ async function runBuild(goal: string, ctx: BuiltinDeps): Promise<BuiltinOutcome>
 
   if (holding && ctx.holdFlows) {
     const { flow, report: { issues } } = outcome;
-    const off = buildHoldReason(flow, issues, ctx.holdFlows);
+    const off = buildHoldReason(flow, issues, ctx.holdFlows) ?? (await fileStepsOutsideSandbox(flow.steps) ? 'sensitive' : undefined);
     sendLog(`🧩 [Agent] holding flow "${flow.name}" (${flow.steps.length} steps) for the user's answer in the chat`);
     return {
       observation: '',
@@ -328,7 +349,7 @@ async function switchOnOneTime(
 ): Promise<{ flow: FlowDefinition; state: SavedFlowState }> {
   const review = { flow, state: { how: 'review' } as SavedFlowState };
   if (!oneTimeRunAt(flow) || !ctx.enableFlow) return review;
-  if (buildHoldReason(flow, issues, { owner: true })) return review;
+  if (buildHoldReason(flow, issues, { owner: true }) || await fileStepsOutsideSandbox(flow.steps)) return review;
   if (oneTimeMomentPassed(flow)) return { flow, state: { how: 'off', why: 'passed' } };
   const enabled = await ctx.enableFlow(flow.id);
   return enabled?.enabled ? { flow: enabled, state: { how: 'on' } } : { flow, state: { how: 'off', why: 'settings' } };
@@ -344,10 +365,11 @@ export async function runBuiltinTool(
   if (tool === 'delegate') {
     const task = (config.task ?? '').trim();
     if (!task) return { observation: 'ERROR: "task" is required.', status: 'error' };
-    if (!ctx.runSubtask) return { observation: 'ERROR: This run cannot hand off sub-tasks. Do the reading yourself.', status: 'error' };
-    return ctx.runSubtask(task, step);
+    if (!ctx.runSubagent) return { observation: 'ERROR: This run cannot hand off sub-tasks. Do the reading yourself.', status: 'error' };
+    return ctx.runSubagent(task, step);
   }
   if (tool === 'draw_image') return runDrawImage(config, ctx);
+  if (tool === 'image_search') return runImageSearch(config, ctx);
   if (tool === 'export_file') return runExportFile(config, ctx);
   if (tool === 'use_skill') {
     return ctx.skills ? runUseSkill(config, ctx.skills, ctx.signal) : { observation: 'ERROR: no skills are installed.', status: 'error' };
@@ -355,6 +377,7 @@ export async function runBuiltinTool(
   if (tool === 'movie_info') return runMovieInfo(config, movieInfoDeps(), ctx.signal);
   if (tool === 'price_search') return runPriceSearchTool(config, ctx.signal);
   if (tool === 'ai_usage') return runAiUsage(config, ctx);
+  if (isLegalTool(tool)) return runLegalTool(tool, config, ctx.legal, ctx.signal);
   if (tool === 'kb_search') {
     if (!ctx.knowledge?.length) return { observation: 'ERROR: no knowledge base is available to this run.', status: 'error' };
     return runKnowledgeSearch(config, {

@@ -19,7 +19,7 @@ import { keepConversationId, withConversationId } from '../../shared/conversatio
 import { keepPinState } from '../../shared/conversationPin';
 import { notionDocParts, writeNotionDoc } from '../../shared/notion/notionDoc';
 import { writeFileAtomic } from '../atomicWrite';
-import { conversationPathKey } from '../conversationPaths';
+import { createFileQueue } from '../fileQueue';
 import { newConversationId, recordConversationVersion } from '../history/conversationHistory';
 import { loadMarkdownHeadingAliases } from '../files';
 import { getLangCache, t } from '../i18n';
@@ -56,18 +56,7 @@ export async function loadConversation(filePath: string): Promise<LoadedConversa
   }
 }
 
-const fileChains = new Map<string, Promise<void>>();
-
-export function withConversationFile<T>(filePath: string, work: () => Promise<T>): Promise<T> {
-  const key = conversationPathKey(filePath);
-  const run = (fileChains.get(key) ?? Promise.resolve()).then(work);
-  const tail = run.then(() => undefined, () => undefined);
-  fileChains.set(key, tail);
-  void tail.then(() => {
-    if (fileChains.get(key) === tail) fileChains.delete(key);
-  });
-  return run;
-}
+export const withConversationFile = createFileQueue();
 
 export function appendConversationTurn(
   filePath: string,

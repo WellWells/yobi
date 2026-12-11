@@ -52,13 +52,21 @@ function toolResultContent(message: ByokChatMessage): BetaContentBlockParam[] {
   return message.content.trim() ? [...results, { type: 'text', text: message.content }] : results;
 }
 
-function sharedHead(content: string, head: number | undefined): number | undefined {
-  if (!head || head >= content.length) return undefined;
-  return content.slice(0, head).trim() && content.slice(head).trim() ? head : undefined;
+const MAX_HEAD_BREAKPOINTS = 2;
+
+function splitAtHeads(content: string, heads: readonly number[]): string[] {
+  const parts: string[] = [];
+  let start = 0;
+  for (const end of heads.slice(-MAX_HEAD_BREAKPOINTS)) {
+    if (end <= start || !content.slice(start, end).trim() || !content.slice(end).trim()) continue;
+    parts.push(content.slice(start, end));
+    start = end;
+  }
+  return [...parts, content.slice(start)];
 }
 
 export function anthropicRequestBody(
-  model: string, prompt: ByokPrompt, cachePrefix: boolean, tools?: readonly ByokToolSpec[], cacheHead?: number,
+  model: string, prompt: ByokPrompt, cachePrefix: boolean, tools?: readonly ByokToolSpec[], cacheHeads: readonly number[] = [],
 ): StreamParams {
   const messages: BetaMessageParam[] = byokMessages(prompt).map((message, index) => {
     const { role, content, images } = message;
@@ -66,18 +74,16 @@ export function anthropicRequestBody(
       return { role, content: message.native.message as BetaContentBlockParam[] };
     }
     if (message.toolResults?.length) return { role, content: toolResultContent(message) };
-    const head = cachePrefix && index === 0 && role === 'user' ? sharedHead(content, cacheHead) : undefined;
-    if (!images?.length && head === undefined) return { role, content };
+    const blocks = cachePrefix && index === 0 && role === 'user' ? splitAtHeads(content, cacheHeads) : [content];
+    if (!images?.length && blocks.length === 1) return { role, content };
     const parts: Exclude<BetaMessageContentParam, string> = (images ?? []).map((image) => ({
       type: 'image' as const,
       source: { type: 'base64' as const, media_type: image.mimeType as 'image/png', data: image.data },
     }));
-    if (head !== undefined) {
-      parts.push(
-        { type: 'text', text: content.slice(0, head), cache_control: { type: 'ephemeral' } },
-        { type: 'text', text: content.slice(head) },
-      );
-    } else if (content.trim()) parts.push({ type: 'text', text: content });
+    blocks.forEach((text, at) => {
+      if (!text.trim()) return;
+      parts.push({ type: 'text', text, ...(at < blocks.length - 1 ? { cache_control: { type: 'ephemeral' as const } } : {}) });
+    });
     return { role, content: parts };
   });
   const fallback = takesServerFallback(model);
@@ -255,7 +261,7 @@ export interface AnthropicChatRequest {
   model: string;
   prompt: ByokPrompt;
   cachePrefix: boolean;
-  cacheHead?: number;
+  cacheHeads?: readonly number[];
   tools?: readonly ByokToolSpec[];
   idleTimeoutMs: number;
   totalTimeoutMs: number;
@@ -304,7 +310,7 @@ export async function streamAnthropicChat(request: AnthropicChatRequest): Promis
   try {
     resetIdle();
     const stream = client.beta.messages.stream(
-      anthropicRequestBody(request.model, request.prompt, request.cachePrefix, request.tools, request.cacheHead),
+      anthropicRequestBody(request.model, request.prompt, request.cachePrefix, request.tools, request.cacheHeads),
       { signal: controller.signal },
     );
     for await (const event of stream) {

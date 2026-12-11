@@ -1,3 +1,5 @@
+import './useProjectTmp';
+import { appEnv } from './projectTmp';
 import { build, createServer, type Plugin, type ViteDevServer } from 'vite';
 import { spawn, type ChildProcess } from 'node:child_process';
 import * as fs from 'node:fs';
@@ -18,7 +20,7 @@ function launchElectron() {
   electronProcess?.kill();
   electronProcess = spawn(electronBin, ['out/main/entry.cjs'], {
     stdio: ['ignore', 'inherit', 'inherit'],
-    env: { ...process.env, ELECTRON_RENDERER_URL: rendererUrl },
+    env: appEnv({ ELECTRON_RENDERER_URL: rendererUrl }),
   });
 }
 

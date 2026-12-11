@@ -1,10 +1,11 @@
 import { BUILTIN_LINE_SERVER_ID, builtinLineServerConfig, builtinServerConfig } from './types';
 import { asksForYoutubeWords } from './lyricsInput';
 import { asksAboutLink } from './linkQuestion';
+import { asksForYoutubeVideos } from './linkSites/youtubeSearchLinks';
 import { mentionsXPlatform } from './xHandles';
 import { SITE_CONNECTOR_ROWS, siteConnectorServerId } from './siteConnectors';
 import type { SiteConnectorFlag, SiteConnectorSite } from './siteConnectors';
-import type { McpServerConfig } from './types';
+import type { McpServerConfig, SiteAccount } from './types';
 
 export const BUILTIN_THUNDERBIRD_SERVER_ID = 'builtin-thunderbird';
 
@@ -21,6 +22,10 @@ export const BUILTIN_TWLAW_SERVER_ID = 'builtin-twlaw';
 export const BUILTIN_YAHOO_REALTIME_SERVER_ID = 'builtin-yahoo-realtime';
 
 export const BUILTIN_LYRICS_SERVER_ID = 'builtin-lyrics';
+
+export const BUILTIN_MAPS_SERVER_ID = 'builtin-maps';
+
+export const BUILTIN_YOUTUBE_SERVER_ID = 'builtin-youtube';
 
 export const BUILTIN_MAIL_SERVER_ID = 'builtin-mail';
 
@@ -39,7 +44,7 @@ export const BUILTIN_YOBI_SERVER_ID = 'builtin-yobi';
 export type BuiltinConnectorFlag =
   | 'lineReaderEnabled' | 'thunderbirdEnabled' | 'xConnectorEnabled' | 'taiwanRailEnabled' | 'pttConnectorEnabled' | 'mailEnabled'
   | 'calendarEnabled' | 'translateConnectorEnabled' | 'pageConnectorEnabled' | 'officeConnectorEnabled' | 'yobiConnectorEnabled'
-  | 'taiwanLawEnabled' | 'yahooRealtimeEnabled' | 'lyricsConnectorEnabled' | SiteConnectorFlag;
+  | 'taiwanLawEnabled' | 'yahooRealtimeEnabled' | 'lyricsConnectorEnabled' | 'mapsConnectorEnabled' | 'youtubeConnectorEnabled' | SiteConnectorFlag;
 
 export interface BuiltinConnector {
   id: string;
@@ -52,7 +57,10 @@ export interface BuiltinConnector {
   qualified?: { name: string; keywords: readonly string[] };
   publicData?: true;
   anyPage?: true;
+  botBundle?: BotBundle;
 }
+
+export type BotBundle = 'chat' | 'web' | 'agent' | 'download';
 
 export const BUILTIN_CONNECTORS: readonly BuiltinConnector[] = [
   { id: BUILTIN_LINE_SERVER_ID, flag: 'lineReaderEnabled', descriptor: builtinLineServerConfig, keywords: [] },
@@ -68,6 +76,7 @@ export const BUILTIN_CONNECTORS: readonly BuiltinConnector[] = [
     descriptor: () => builtinServerConfig('x', 'X'),
     keywords: ['Twitter', 'tweet', 'tweets', 'x.com', '推特', 'X 平台', 'X平台'],
     mentionedIn: mentionsXPlatform,
+    botBundle: 'download',
   },
   {
     id: BUILTIN_RAIL_SERVER_ID,
@@ -80,6 +89,7 @@ export const BUILTIN_CONNECTORS: readonly BuiltinConnector[] = [
     ],
     falseFriends: [/[公汽客貨货機机校][車车]次/g],
     publicData: true,
+    botBundle: 'chat',
   },
   {
     id: BUILTIN_PTT_SERVER_ID,
@@ -87,6 +97,7 @@ export const BUILTIN_CONNECTORS: readonly BuiltinConnector[] = [
     descriptor: () => builtinServerConfig('ptt', 'PTT'),
     keywords: ['批踢踢'],
     publicData: true,
+    botBundle: 'chat',
   },
   {
     id: BUILTIN_TWLAW_SERVER_ID,
@@ -95,6 +106,7 @@ export const BUILTIN_CONNECTORS: readonly BuiltinConnector[] = [
     keywords: ['法條', '法条', '條文', '条文', '法規', '法规', '施行細則', '施行细则', '全國法規', '全国法规', 'Taiwan law', 'Taiwanese law'],
     falseFriends: [/[這这那哪一每幾几兩两某][條条]文/g, /合法[規规][範范]/g],
     publicData: true,
+    botBundle: 'chat',
   },
   {
     id: BUILTIN_YAHOO_REALTIME_SERVER_ID,
@@ -105,6 +117,7 @@ export const BUILTIN_CONNECTORS: readonly BuiltinConnector[] = [
       '日本推特', '日本的推特', '日本網友', '日本网友', '日本推友',
     ],
     publicData: true,
+    botBundle: 'chat',
   },
   {
     id: BUILTIN_LYRICS_SERVER_ID,
@@ -113,6 +126,28 @@ export const BUILTIN_CONNECTORS: readonly BuiltinConnector[] = [
     keywords: ['歌詞', '歌词', 'lyrics', 'lyric', 'LRCLIB'],
     mentionedIn: asksForYoutubeWords,
     publicData: true,
+    botBundle: 'chat',
+  },
+  {
+    id: BUILTIN_MAPS_SERVER_ID,
+    flag: 'mapsConnectorEnabled',
+    descriptor: () => builtinServerConfig('maps', 'Google Maps'),
+    keywords: ['Google 地圖', 'Google地圖', 'Google 地图', 'Google地图', 'GoogleMaps', 'Google Map', '谷歌地圖', '谷歌地图'],
+    publicData: true,
+    botBundle: 'chat',
+  },
+  {
+    id: BUILTIN_YOUTUBE_SERVER_ID,
+    flag: 'youtubeConnectorEnabled',
+    descriptor: () => builtinServerConfig('youtube', 'YouTube Search'),
+    keywords: ['search YouTube', 'searched YouTube'],
+    qualified: {
+      name: 'YouTube',
+      keywords: ['搜尋', '搜索', '留言', '评论', '最新影片', '最新视频', '熱門影片', '热门视频', 'comments', 'latest video', 'latest videos'],
+    },
+    mentionedIn: asksForYoutubeVideos,
+    publicData: true,
+    botBundle: 'chat',
   },
   {
     id: BUILTIN_MAIL_SERVER_ID,
@@ -133,6 +168,7 @@ export const BUILTIN_CONNECTORS: readonly BuiltinConnector[] = [
     flag: 'translateConnectorEnabled',
     descriptor: () => builtinServerConfig('translate', 'Free Translate'),
     keywords: ['免費翻譯', '免费翻译', 'free translation', '字幕檔', '字幕文件', 'subtitle file', '.srt', '.vtt'],
+    botBundle: 'chat',
   },
   {
     id: BUILTIN_PAGE_SERVER_ID,
@@ -142,6 +178,7 @@ export const BUILTIN_CONNECTORS: readonly BuiltinConnector[] = [
     mentionedIn: asksAboutLink,
     publicData: true,
     anyPage: true,
+    botBundle: 'web',
   },
   {
     id: BUILTIN_OFFICE_SERVER_ID,
@@ -151,6 +188,7 @@ export const BUILTIN_CONNECTORS: readonly BuiltinConnector[] = [
       'Excel', 'PowerPoint', '.xlsx', '.docx', '.pptx', 'xlsx', 'docx', 'pptx', '試算表', '电子表格', '工作表', '簡報檔', '演示文稿',
       'Word 檔', 'Word檔', 'Word 文件', 'Word文件', 'Word 文档', 'Word文档',
     ],
+    botBundle: 'agent',
   },
   {
     id: BUILTIN_YOBI_SERVER_ID,
@@ -168,6 +206,7 @@ export const BUILTIN_CONNECTORS: readonly BuiltinConnector[] = [
     descriptor: () => builtinServerConfig(row.site, row.label),
     keywords: row.keywords,
     site: row.site,
+    botBundle: 'download',
   })),
 ];
 
@@ -180,6 +219,8 @@ export const BUILTIN_CONNECTOR_TITLES: Readonly<Record<string, string>> = {
   [BUILTIN_TWLAW_SERVER_ID]: 'settings.mcp.twlaw.title',
   [BUILTIN_YAHOO_REALTIME_SERVER_ID]: 'settings.mcp.yahooRealtime.title',
   [BUILTIN_LYRICS_SERVER_ID]: 'settings.mcp.lyrics.title',
+  [BUILTIN_MAPS_SERVER_ID]: 'settings.mcp.maps.title',
+  [BUILTIN_YOUTUBE_SERVER_ID]: 'settings.mcp.youtube.title',
   [BUILTIN_MAIL_SERVER_ID]: 'settings.mcp.mail.title',
   [BUILTIN_CALENDAR_SERVER_ID]: 'settings.mcp.calendar.title',
   [BUILTIN_TRANSLATE_SERVER_ID]: 'settings.mcp.translate.title',
@@ -190,6 +231,20 @@ export const BUILTIN_CONNECTOR_TITLES: Readonly<Record<string, string>> = {
 };
 
 export const PUBLIC_DATA_CONNECTOR_IDS: readonly string[] = BUILTIN_CONNECTORS.filter((c) => c.publicData).map((c) => c.id);
+
+export function bundledConnectorIds(bundle: BotBundle): string[] {
+  return BUILTIN_CONNECTORS.filter((c) => c.botBundle === bundle).map((c) => c.id);
+}
+
+export function botBundleOf(id: string): BotBundle | undefined {
+  return findBuiltinConnector(id)?.botBundle;
+}
+
+export const DOWNLOADER_CONNECTOR_IDS: readonly string[] = bundledConnectorIds('download');
+
+export function siteAccountServerId(site: SiteAccount): string {
+  return site === 'x' ? BUILTIN_X_SERVER_ID : siteConnectorServerId(site);
+}
 
 export function findBuiltinConnector(id: string): BuiltinConnector | undefined {
   return BUILTIN_CONNECTORS.find((connector) => connector.id === id);

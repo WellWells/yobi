@@ -46,8 +46,6 @@ if ($env:YOBI_OCR_KIND -eq 'pdf') {
   $doc = Await ([Windows.Data.Pdf.PdfDocument]::LoadFromFileAsync($file)) ([Windows.Data.Pdf.PdfDocument])
   $count = [Math]::Min($doc.PageCount, [int]$env:YOBI_OCR_MAX_PAGES)
   [Console]::Out.WriteLine((ConvertTo-Json -Compress @{ pages = $doc.PageCount }))
-  # YOBI_OCR_PAGES: only these pages (1-based, comma-separated) — the scanned pages of a PDF whose
-  # other pages have a text layer; unset = every page.
   if ($env:YOBI_OCR_PAGES) {
     $list = @($env:YOBI_OCR_PAGES -split ',' | ForEach-Object { [int]$_ - 1 } | Where-Object { $_ -ge 0 -and $_ -lt $doc.PageCount })
   } else {

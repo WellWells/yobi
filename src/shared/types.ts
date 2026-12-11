@@ -15,6 +15,7 @@ import type { ResearchProgress } from './researchProgress';
 import type { MarkdownLabels } from './markdownLabels';
 import type { TelegramLargeUploadSnapshot } from './telegramUpload';
 import type { ConversationBusyReason } from './conversationMove';
+import type { PlaceAction } from './placeLine';
 
 export const PROVIDER_URLS = {
   gemini: 'https://gemini.google.com/',
@@ -780,6 +781,8 @@ export const IPC = {
   MEMORY_CURATE_CANCEL: 'memory:curate-cancel',
   MEMORY_CURATE_APPLY: 'memory:curate-apply',
   MEMORY_CURATE_UNDO: 'memory:curate-undo',
+  MEMORY_EXPORT_FILE: 'memory:export-file',
+  MEMORY_IMPORT_FILE: 'memory:import-file',
   AGENT_TRUSTED_COMMANDS_LIST: 'agent-trusted-commands:list',
   AGENT_TRUSTED_COMMANDS_REMOVE: 'agent-trusted-commands:remove',
   AGENT_TRUSTED_COMMANDS_CLEAR: 'agent-trusted-commands:clear',
@@ -800,6 +803,8 @@ export const IPC = {
   SKILLS_CHANGED: 'skills:changed',
   SKILLS_DRAFT: 'skills:draft',
   SKILLS_TRY: 'skills:try',
+  LEGAL_CONSULT: 'legal:consult',
+  LEGAL_CONSULT_CANCEL: 'legal:consult-cancel',
   SKILLS_DRAFT_CANCEL: 'skills:draft-cancel',
   SKILLS_DRAFT_PROGRESS: 'skills:draft-progress',
   SKILLS_DEFAULT_MODEL: 'skills:default-model',
@@ -946,6 +951,7 @@ export const IPC = {
   AGENT_RUN: 'agent:run',
   AGENT_TRACE: 'agent:trace',
   AGENT_CANCEL: 'agent:cancel',
+  AGENT_NOTE: 'agent:note',
   AGENT_RESUME: 'agent:resume',
   AGENT_LIST_RESUMABLE: 'agent:list-resumable',
   AGENT_GET_RUN: 'agent:get-run',
@@ -1043,6 +1049,16 @@ export interface KeyMetrics {
   requests: MetricCounts;
   tokens: TokenCounts;
   cooldowns: number;
+  cache: KeyCacheCounts;
+}
+
+export interface KeyCacheCounts {
+  read: number;
+  input: number;
+}
+
+export interface KeyTokenUsage extends TokenCounts {
+  cachedInput?: number;
 }
 
 export interface DomainMetrics {
@@ -1163,6 +1179,7 @@ export interface BackupImportResult {
   restored: BackupCategoryId[];
   failed?: BackupCategoryId[];
   stranded?: BackupStrandedCategory[];
+  flowsPaused?: number;
   snapshot?: SettingsSnapshot;
   error?: string;
 }
@@ -1190,6 +1207,7 @@ export interface QueueTaskItem {
   progress?: string;
   agentRunId?: string;
   clientToken?: string;
+  stopBy?: 'cancel' | 'skip';
 }
 
 export interface OutputFile {
@@ -2435,6 +2453,8 @@ export interface FlowExecutionResult {
   savedFiles?: string[];
   chatMedia?: string[];
   postCard?: string;
+  needsDownloadTools?: boolean;
+  toAgent?: string;
 }
 
 export interface FlowButton {
@@ -2482,6 +2502,8 @@ export const BUILTIN_AGENT_FLOW_ID = '__builtin:agent__';
 
 export const AGENT_ASK_TOOL = 'ask_user';
 
+export const AGENT_NOTE_TOOL = 'user_note';
+
 export interface AgentCommandResult {
   success: boolean;
   error?: string;
@@ -2491,6 +2513,7 @@ export interface AgentCommandResult {
   runId?: string;
   mcpServerIds?: string[];
   usedWeb?: boolean;
+  unreadNotes?: string[];
 }
 
 export interface AgentActionSummary {
@@ -2507,11 +2530,13 @@ export interface AgentActionSummary {
   verification?: { status: string; evidence: string };
 }
 
-export interface AgentHelperStep {
+export interface AgentSubagentStep {
   tool: string;
   param?: string;
   doing?: string;
   status?: 'ok' | 'error';
+  notRun?: 'limit';
+  callKey?: string;
 }
 
 export interface AgentTurnRecord {
@@ -2519,13 +2544,16 @@ export interface AgentTurnRecord {
   turn?: number;
   thought: string;
   doing?: string;
-  helperSteps?: AgentHelperStep[];
+  subagentSteps?: AgentSubagentStep[];
   tool: string;
   config: Record<string, string>;
+  callKey?: string;
   observation: string;
   status: 'ok' | 'error';
+  notRun?: 'limit';
   at?: string;
   modelMs?: number;
+  queuedMs?: number;
   toolMs?: number;
   research?: ResearchProgress;
 }
@@ -2569,7 +2597,23 @@ export interface BotPageForward {
   closing: string;
 }
 
+export interface PlaceCard {
+  link: string;
+  title: string;
+  text: string;
+  cover?: string;
+  actions: PlaceAction[];
+}
+
+export interface AnswerVideoList {
+  before: string;
+  text: string;
+  plain: string;
+  buttons: FlowButton[];
+}
+
 export interface AgentRunState {
+  videoList?: string;
   pendingLyrics?: string[];
   runId: string;
   goal: string;
@@ -2605,9 +2649,16 @@ export interface AgentRunState {
   result?: { title: string; content: string; completion?: AgentCompletion };
   error?: string;
   errorDetail?: string;
+  failure?: AgentRunFailureRecord;
+  usage?: { input: number; output: number; exact: boolean; cached?: number };
   metricCounted?: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface AgentRunFailureRecord {
+  kind: string;
+  status?: number;
 }
 
 export interface AgentRunSummary {
@@ -2635,9 +2686,9 @@ export type AgentTraceEvent =
   | { kind: 'plan'; steps: string[]; done: number[] }
   | { kind: 'stage'; turn: number; label: AgentStageLabel; detail?: string }
   | { kind: 'answered'; turn: number }
-  | { kind: 'helper'; turn: number; step: AgentHelperStep; helperStep?: number }
-  | { kind: 'research'; turn: number; progress: ResearchProgress; helperStep?: number }
-  | { kind: 'observation'; turn: number; tool: string; status: 'ok' | 'error'; preview: string }
+  | { kind: 'subagent'; turn: number; step: AgentSubagentStep; subagentStep?: number }
+  | { kind: 'research'; turn: number; progress: ResearchProgress; subagentStep?: number }
+  | { kind: 'observation'; turn: number; tool: string; status: 'ok' | 'error'; preview: string; notRun?: 'limit' }
   | { kind: 'synthesizing' }
   | { kind: 'done'; title: string }
   | { kind: 'question'; question: string; choices?: string[] }
@@ -2688,7 +2739,8 @@ export type FlowBuildIssueKind =
   | 'tooManyRecipients'
   | 'variable'
   | 'linePc'
-  | 'lineUnavailable';
+  | 'lineUnavailable'
+  | 'shellVariable';
 
 export interface FlowBuildIssue {
   kind: FlowBuildIssueKind;

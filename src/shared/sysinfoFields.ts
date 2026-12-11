@@ -1,4 +1,4 @@
-export type SysInfoCategory = 'system' | 'hardware' | 'network' | 'version';
+export type SysInfoCategory = 'system' | 'live' | 'hardware' | 'network' | 'version';
 
 export interface SysInfoFieldDef {
   readonly key: string;
@@ -15,6 +15,14 @@ export const SYSINFO_FIELDS: readonly SysInfoFieldDef[] = [
   { key: 'uptime', category: 'system' },
   { key: 'time', category: 'system' },
   { key: 'timeLocal', category: 'system' },
+  { key: 'cpuUsage', category: 'live' },
+  { key: 'gpuUsage', category: 'live' },
+  { key: 'gpuTemp', category: 'live' },
+  { key: 'gpuMemoryUsed', category: 'live' },
+  { key: 'battery', category: 'live' },
+  { key: 'batteryCharging', category: 'live' },
+  { key: 'deviceBatteries', category: 'live' },
+  { key: 'lowBatteryDevices', category: 'live' },
   { key: 'cpu', category: 'hardware' },
   { key: 'cpuSpeed', category: 'hardware' },
   { key: 'cpuCores', category: 'hardware' },
@@ -43,9 +51,16 @@ export const SYSINFO_FIELDS: readonly SysInfoFieldDef[] = [
   { key: 'chrome', category: 'version' },
 ];
 
-export const SYSINFO_CATEGORY_ORDER: readonly SysInfoCategory[] = ['system', 'hardware', 'network', 'version'];
+export const SYSINFO_CATEGORY_ORDER: readonly SysInfoCategory[] = ['system', 'live', 'hardware', 'network', 'version'];
+
+export const SYSINFO_LIVE_FIELDS: ReadonlySet<string> = new Set(
+  SYSINFO_FIELDS.filter((f) => f.category === 'live').map((f) => f.key),
+);
+
+export const DEFAULT_LOW_BATTERY_PERCENT = 20;
 
 export const SYSINFO_PROBE_FIELDS: ReadonlySet<string> = new Set([
+  ...SYSINFO_LIVE_FIELDS,
   'manufacturer',
   'cpuSpeed',
   'memoryType',

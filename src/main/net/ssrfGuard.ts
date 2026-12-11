@@ -1,8 +1,10 @@
 import * as dns from 'node:dns/promises';
 import * as net from 'node:net';
 
-function ipv6ToHextets(ip: string): number[] | null {
-  if (ip.includes('.')) return null;
+function ipv6ToHextets(address: string): number[] | null {
+  const ip = address.replace(/(\d+)\.(\d+)\.(\d+)\.(\d+)$/, (_all, a, b, c, d) => (
+    `${(Number(a) * 256 + Number(b)).toString(16)}:${(Number(c) * 256 + Number(d)).toString(16)}`
+  ));
   const halves = ip.split('::');
   if (halves.length > 2) return null;
   let parts: string[];
@@ -32,14 +34,13 @@ export function isBlockedAddress(ip: string): boolean {
   if (net.isIPv6(ip)) {
     const lower = ip.toLowerCase();
     if (lower === '::1' || lower === '::') return true;
-    if (lower.startsWith('fe80') || lower.startsWith('fc') || lower.startsWith('fd')) return true;
-    const dotted = lower.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-    if (dotted) return isBlockedAddress(dotted[1]);
+    if (/^fe[89ab]/.test(lower) || lower.startsWith('fc') || lower.startsWith('fd')) return true;
     const hextets = ipv6ToHextets(lower);
     if (hextets) {
       const mapped = hextets.slice(0, 5).every((h) => h === 0) && hextets[5] === 0xffff;
       const compat = hextets.slice(0, 6).every((h) => h === 0);
-      if (mapped || compat) {
+      const nat64 = hextets[0] === 0x64 && hextets[1] === 0xff9b && hextets.slice(2, 6).every((h) => h === 0);
+      if (mapped || compat || nat64) {
         const [h6, h7] = [hextets[6], hextets[7]];
         return isBlockedAddress(`${(h6 >> 8) & 0xff}.${h6 & 0xff}.${(h7 >> 8) & 0xff}.${h7 & 0xff}`);
       }
@@ -57,16 +58,36 @@ export class BlockedAddressError extends Error {
 }
 
 const MAX_GUARDED_REDIRECTS = 5;
+const HEADERS_FOR_ANY_SITE = ['accept', 'accept-language', 'content-type', 'mcp-protocol-version', 'user-agent', 'x-requested-with'];
+
+function sameSite(from: URL, to: URL): boolean {
+  return from.origin === to.origin || (from.host === to.host && from.protocol === 'http:' && to.protocol === 'https:');
+}
 
 export async function guardedFetch(input: string | URL, init?: RequestInit): Promise<Response> {
-  let url = typeof input === 'string' ? input : input.toString();
+  let url = new URL(input);
+  let request: RequestInit = { ...init, redirect: 'manual' };
   for (let hop = 0; hop <= MAX_GUARDED_REDIRECTS; hop++) {
-    await assertPublicHttpUrl(url);
-    const res = await fetch(url, { ...init, redirect: 'manual' });
-    if (res.status < 300 || res.status >= 400) return res;
+    await assertPublicHttpUrl(url.toString());
+    const res = await fetch(url.toString(), request);
+    if (res.status < 300 || res.status >= 400 || init?.redirect === 'manual') return res;
     const location = res.headers.get('location');
     if (!location) return res;
-    url = new URL(location, url).toString();
+    void res.body?.cancel().catch(() => {});
+    if (init?.redirect === 'error') throw new Error(`redirect refused: ${url.host}`);
+    const next = new URL(location, url);
+    if (url.protocol === 'https:' && next.protocol === 'http:') throw new Error(`redirect from https to http refused: ${next.host}`);
+    if (!sameSite(url, next)) {
+      const sent = new Headers(request.headers);
+      request = {
+        ...request,
+        headers: Object.fromEntries(HEADERS_FOR_ANY_SITE.flatMap((name) => {
+          const value = sent.get(name);
+          return value === null ? [] : [[name, value]];
+        })),
+      };
+    }
+    url = next;
   }
   throw new Error('Too many redirects');
 }

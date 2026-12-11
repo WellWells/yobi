@@ -1,5 +1,8 @@
+import { isAllowedAppleMapsHost, parseHttpUrl } from '../shared/placeLine';
 import { userAgentForUrl } from './userAgent';
 import { listingLines } from './mapPlaceFacts';
+
+export { isAllowedAppleMapsHost, isAppleMapsUrl } from '../shared/placeLine';
 
 const MAX_REDIRECT_HOPS = 4;
 const FETCH_TIMEOUT_MS = 20_000;
@@ -24,32 +27,6 @@ export interface ApplePlace {
   category: string;
   hours: string[];
   placeUrl: string;
-}
-
-function parseUrl(url: string): URL | null {
-  try {
-    const parsed = new URL(url.trim());
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
-export function isAllowedAppleMapsHost(hostname: string): boolean {
-  const host = hostname.toLowerCase();
-  return host === 'maps.apple' || host === 'maps.apple.com' || host === 'beta.maps.apple.com';
-}
-
-const PLACE_KEYS = ['place-id', 'auid', 'address', 'll', 'coordinate'];
-
-export function isAppleMapsUrl(url: string): boolean {
-  const parsed = parseUrl(url);
-  if (!parsed || !isAllowedAppleMapsHost(parsed.hostname)) return false;
-  const path = parsed.pathname.toLowerCase();
-  if (path.startsWith('/p/')) return path.length > 3;
-  if (parsed.hostname.toLowerCase() === 'maps.apple') return false;
-  if (path === '/place') return true;
-  return (path === '/' || path === '') && PLACE_KEYS.some((key) => parsed.searchParams.has(key));
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -144,7 +121,7 @@ export function parseApplePlace(html: string, pageUrl: string): ApplePlace | nul
   const address = asRecord(values.get('ADDRESS_OBJECT')?.addressObject);
   const info = asRecord(values.get('PLACE_INFO')?.placeInfo);
   const containment = asRecord(asRecord(values.get('CONTAINMENT_PLACE')?.containmentPlace)?.containmentLine);
-  const params = parseUrl(pageUrl)?.searchParams;
+  const params = parseHttpUrl(pageUrl)?.searchParams;
 
   const name = localized(entity?.name) || text(params?.get('name')) || text(params?.get('q'));
   const street = text(asArray(address?.formattedAddressLines)[0]) || text(params?.get('address'));

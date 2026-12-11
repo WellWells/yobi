@@ -2,7 +2,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult, type Tool } from '@modelcontextprotocol/sdk/types.js';
-import { DISPLAY_TEXT_META_KEY, DOCUMENTS_META_KEY, PICTURES_META_KEY } from './mcpTypes';
+import { DISPLAY_TEXT_META_KEY, DOCUMENTS_META_KEY, PICTURES_META_KEY, VIDEO_LIST_META_KEY } from './mcpTypes';
 
 const SERVER_VERSION = '1.0.0';
 
@@ -22,6 +22,10 @@ export class RelayedToolResult {
 
 export class ToolResultWithDisplayText {
   constructor(readonly value: unknown, readonly displayText: string) {}
+}
+
+export class ToolResultWithVideoList {
+  constructor(readonly value: unknown, readonly link: string) {}
 }
 
 export class ToolError extends Error {
@@ -60,6 +64,9 @@ export function createToolServer(spec: ToolServerSpec): ToolServer {
       }
       if (result instanceof ToolResultWithDisplayText) {
         return { content: [{ type: 'text', text: JSON.stringify(result.value) }], _meta: { [DISPLAY_TEXT_META_KEY]: result.displayText } };
+      }
+      if (result instanceof ToolResultWithVideoList) {
+        return { content: [{ type: 'text', text: JSON.stringify(result.value) }], _meta: { [VIDEO_LIST_META_KEY]: result.link } };
       }
       if (result instanceof ToolResultWithNotes) {
         return { content: [...notesBlock(result.notes), { type: 'text', text: JSON.stringify(result.value) }] };

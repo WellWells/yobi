@@ -70,6 +70,7 @@ export async function updateUserMemory<T>(
 ): Promise<{ state: UserMemoryState; result: T | null }> {
   return writes.runExclusive(async () => {
     const loaded = await readState();
+    if (loaded.unreadable) throw new Error('The memory file could not be read, so nothing was changed');
     const change = mutate(loaded.state);
     if (!change) return { state: loaded.state, result: null };
     if (loaded.corrupt) {

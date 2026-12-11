@@ -1,6 +1,7 @@
 import { facebookStoryLink, type FacebookStoryRef } from '../../../shared/facebookLinks';
 import { photoMedia, videoMedia, type FacebookPage } from './facebookMedia';
 import { arr, num, obj, str, type Json } from './jsonPick';
+import { manifestXmlDurationMs } from './metaMedia';
 import type { PostPicks, XMedia, XPost } from './xPosts';
 
 export const MAX_STORY_ITEMS = 20;
@@ -33,11 +34,8 @@ function bucketById(page: FacebookPage, id: string): Json | undefined {
 export function manifestDurationMs(media: Json): number {
   const result = obj(obj(media.videoDeliveryResponseFragment)?.videoDeliveryResponseResult);
   for (const manifest of arr(result?.dash_manifests)) {
-    const xml = str(obj(manifest)?.manifest_xml);
-    const match = /mediaPresentationDuration="PT(?:(\d+)H)?(?:(\d+)M)?(?:([\d.]+)S)?"/.exec(xml);
-    if (!match) continue;
-    const seconds = Number(match[1] ?? 0) * 3_600 + Number(match[2] ?? 0) * 60 + Number(match[3] ?? 0);
-    if (seconds > 0) return Math.round(seconds * 1_000);
+    const ms = manifestXmlDurationMs(str(obj(manifest)?.manifest_xml));
+    if (ms > 0) return ms;
   }
   return 0;
 }

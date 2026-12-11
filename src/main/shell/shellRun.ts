@@ -95,6 +95,16 @@ export function commandEnvironment(source: NodeJS.ProcessEnv = process.env): Nod
   return env;
 }
 
+const CREDENTIAL_ENV_NAME = /(?:API_?KEY|_KEY|TOKEN|SECRET|PASSWORD|PASSWD|_PAT|CREDENTIALS?)$/i;
+
+export function agentCommandEnvironment(extra: Record<string, string> = {}, source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env = commandEnvironment(source);
+  for (const key of Object.keys(env)) {
+    if (CREDENTIAL_ENV_NAME.test(key)) delete env[key];
+  }
+  return { ...env, ...extra };
+}
+
 export interface ShellRunOptions {
   shell: ResolvedShell;
   command: string;

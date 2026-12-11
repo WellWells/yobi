@@ -95,7 +95,7 @@ function keyConcurrencyRows(): SettingSpec[] {
   return config.byokInstances.map((key): SettingSpec => ({
     id: `models.requests_at_once.${key.id}`, section: 'models', kind: 'number',
     min: BYOK_CONCURRENCY_MIN, max: BYOK_CONCURRENCY_MAX,
-    about: `Model "${key.name}" (byok:${key.id}): how many requests it sends at the same time (higher runs /agent helpers, research and flows side by side; lower it on rate-limit errors)`,
+    about: `Model "${key.name}" (byok:${key.id}): how many requests it sends at the same time (higher runs /agent subagents, research and flows side by side; lower it on rate-limit errors)`,
     read: () => {
       const current = config.byokInstances.find((entry) => entry.id === key.id);
       return current ? resolveByokConcurrency(current.concurrency, current.providerType) : BYOK_CONCURRENCY_MIN;
@@ -124,7 +124,7 @@ function linkRows(): SettingSpec[] {
   const state = currentLinkRecognition();
   return [
     {
-      id: 'links.maps', section: 'links', about: 'A Google Maps link runs the place review analysis', kind: 'boolean',
+      id: 'links.maps', section: 'links', about: 'A map place link shows the place with buttons to analyze its reviews or see photos; with a question it is answered from the reviews', kind: 'boolean',
       read: () => currentLinkRecognition().maps,
       write: (on: boolean) => { applyLinkRecognition('maps', on); },
     },
@@ -135,13 +135,13 @@ function linkRows(): SettingSpec[] {
     })),
     {
       id: 'links.maps_photos', section: 'links', kind: 'boolean',
-      about: 'A Google Maps place link on its own is answered with the place\'s photos first, then the analysis',
+      about: 'A Google Maps place link on its own shows the place\'s cover photo and a button for more of its photos',
       read: () => linkAnalysis().mapsPhotos,
       write: (mapsPhotos: boolean) => { applyLinkAnalysis({ ...linkAnalysis(), mapsPhotos }); },
     },
     {
       id: 'links.maps_photo_count', section: 'links', kind: 'number', min: 1, max: MAPS_PHOTO_COUNT_MAX,
-      about: 'How many of the place\'s photos come with a Google Maps place link',
+      about: 'How many of a Google Maps place\'s photos are shown',
       read: () => linkAnalysis().mapsPhotoCount,
       write: (count: number) => { applyLinkAnalysis({ ...linkAnalysis(), mapsPhotoCount: Math.round(count) }); },
     },

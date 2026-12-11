@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import type { AgentCommandResult, AgentHelperStep, AgentRunSummary, AgentStageLabel, AgentTracePayload } from '../../../shared/types';
+import { AGENT_NOTE_TOOL } from '../../../shared/types';
+import type { AgentCommandResult, AgentSubagentStep, AgentRunSummary, AgentStageLabel, AgentTracePayload } from '../../../shared/types';
 import type { ResearchProgress } from '../../../shared/researchProgress';
 import { conversationMoveKey } from '../../../shared/conversationMove';
 import { readsAnyPage } from '../../../shared/builtinConnectors';
@@ -9,14 +10,15 @@ export interface AgentTraceTurn {
   tool?: string;
   config?: Record<string, string>;
   status: 'thinking' | 'running' | 'ok' | 'error';
+  notRun?: 'limit';
   preview?: string;
   thought?: string;
   doing?: string;
-  helperSteps?: AgentHelperStep[];
+  subagentSteps?: AgentSubagentStep[];
   provider?: string;
   stage?: { label: AgentStageLabel; detail?: string };
   research?: ResearchProgress;
-  researchOwner?: { helperStep: number; settled: boolean };
+  researchOwner?: { subagentStep: number; settled: boolean };
 }
 
 export interface AgentPlanState {
@@ -125,7 +127,7 @@ export function choiceAnswer(
   return pending?.runId === pick.runId ? pending : null;
 }
 
-export function withHelperStep(steps: readonly AgentHelperStep[] | undefined, step: AgentHelperStep): AgentHelperStep[] {
+export function withSubagentStep(steps: readonly AgentSubagentStep[] | undefined, step: AgentSubagentStep): AgentSubagentStep[] {
   const list = [...(steps ?? [])];
   if (!step.status) return [...list, step];
   const at = list.findIndex((entry) => !entry.status
@@ -135,22 +137,22 @@ export function withHelperStep(steps: readonly AgentHelperStep[] | undefined, st
   return list;
 }
 
-function helperPatch(row: AgentTraceTurn | undefined, step: AgentHelperStep, helperStep?: number): Partial<AgentTraceTurn> {
-  const helperSteps = withHelperStep(row?.helperSteps, step);
+function subagentPatch(row: AgentTraceTurn | undefined, step: AgentSubagentStep, subagentStep?: number): Partial<AgentTraceTurn> {
+  const subagentSteps = withSubagentStep(row?.subagentSteps, step);
   const owner = row?.researchOwner;
   if (step.status) {
-    return owner && !owner.settled && owner.helperStep === helperStep
-      ? { helperSteps, researchOwner: { ...owner, settled: true } }
-      : { helperSteps };
+    return owner && !owner.settled && owner.subagentStep === subagentStep
+      ? { subagentSteps, researchOwner: { ...owner, settled: true } }
+      : { subagentSteps };
   }
-  if (owner && !owner.settled) return { helperSteps };
-  return { helperSteps, stage: undefined, research: undefined, researchOwner: undefined };
+  if (owner && !owner.settled) return { subagentSteps };
+  return { subagentSteps, stage: undefined, research: undefined, researchOwner: undefined };
 }
 
-function researchPatch(progress: ResearchProgress, helperStep?: number): Partial<AgentTraceTurn> {
-  return helperStep === undefined
+function researchPatch(progress: ResearchProgress, subagentStep?: number): Partial<AgentTraceTurn> {
+  return subagentStep === undefined
     ? { research: progress, researchOwner: undefined }
-    : { research: progress, researchOwner: { helperStep, settled: false } };
+    : { research: progress, researchOwner: { subagentStep, settled: false } };
 }
 
 interface AgentRunStore {
@@ -159,7 +161,9 @@ interface AgentRunStore {
   plans: Record<string, AgentPlanState>;
   synthesizing: Record<string, true>;
   runViews: Record<string, AgentRunView>;
+  notes: Record<string, string[]>;
   pendingQuestion: AgentPendingQuestion | null;
+  addNote: (runId: string, text: string) => void;
   setResumable: (list: AgentRunSummary[]) => void;
   setPendingQuestion: (pending: AgentPendingQuestion | null) => void;
   setRunOpen: (runId: string, open: boolean) => void;
@@ -172,8 +176,10 @@ export const useAgentRunStore = create<AgentRunStore>((set) => ({
   plans: {},
   synthesizing: {},
   runViews: {},
+  notes: {},
   pendingQuestion: null,
 
+  addNote: (runId, text) => set((state) => ({ notes: { ...state.notes, [runId]: [...(state.notes[runId] ?? []), text] } })),
   setResumable: (list) => set({ resumable: list }),
   setPendingQuestion: (pending) => set({ pendingQuestion: pending }),
   setRunOpen: (runId, open) => set((state) => {
@@ -205,10 +211,12 @@ export const useAgentRunStore = create<AgentRunStore>((set) => ({
       const traces = { ...state.traces };
       const synthesizing = { ...state.synthesizing };
       const plans = { ...state.plans };
+      const notes = { ...state.notes };
       delete traces[runId];
       delete synthesizing[runId];
       delete plans[runId];
-      return { traces, synthesizing, plans, runViews };
+      delete notes[runId];
+      return { traces, synthesizing, plans, runViews, notes };
     }
     if (event.kind === 'started') {
       const open = state.runViews[runId]?.open;
@@ -235,11 +243,12 @@ export const useAgentRunStore = create<AgentRunStore>((set) => ({
         }
       : event.kind === 'stage' ? { stage: { label: event.label, ...(event.detail ? { detail: event.detail } : {}) } }
       : event.kind === 'answered' ? { stage: undefined }
-      : event.kind === 'research' ? researchPatch(event.progress, event.helperStep)
-      : event.kind === 'helper' ? helperPatch(turns[idx], event.step, event.helperStep)
+      : event.kind === 'research' ? researchPatch(event.progress, event.subagentStep)
+      : event.kind === 'subagent' ? subagentPatch(turns[idx], event.step, event.subagentStep)
       : {
         tool: event.tool,
         status: event.status,
+        ...(event.notRun ? { notRun: event.notRun } : {}),
         preview: event.preview,
         stage: undefined,
         ...(event.tool === 'delegate' ? { research: undefined, researchOwner: undefined } : {}),
@@ -247,12 +256,15 @@ export const useAgentRunStore = create<AgentRunStore>((set) => ({
     if (idx >= 0) turns[idx] = { ...turns[idx], ...patch };
     else turns.push({ turn: event.turn, status: 'thinking', ...patch });
     const title = event.kind === 'tool' ? event.doing
-      : event.kind === 'helper' && !event.step.status ? event.step.doing
+      : event.kind === 'subagent' && !event.step.status ? event.step.doing
       : undefined;
     const view = state.runViews[runId];
+    const waiting = state.notes[runId];
+    const read = event.kind === 'tool' && event.tool === AGENT_NOTE_TOOL && waiting?.length;
     return {
       traces: { ...state.traces, [runId]: turns },
       ...(title && view ? { runViews: { ...state.runViews, [runId]: { ...view, title } } } : {}),
+      ...(read ? { notes: { ...state.notes, [runId]: waiting.slice(1) } } : {}),
     };
   }),
 }));

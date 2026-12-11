@@ -186,7 +186,7 @@ const WRITE_TOOLS: Tool[] = [
     description:
       'Add JPEG or PNG photos to a LINE group album AS THE USER, or create an album: dry_run first, then the real call (the app asks). '
       + `${GROUPS} title creates a new album (file then adds photos to it); id adds file to an existing album (from line_get_albums). `
-      + 'file: up to 50 paths of .jpg, .jpeg or .png photos, each at most 20 MB, in the workspace folder (Downloads/Yobi), Documents, Downloads, Desktop or chat-media; a JPEG goes without its location (gps_removed). Videos cannot be added. '
+      + 'file: up to 50 paths of .jpg, .jpeg or .png photos, each at most 20 MB, local paths file_read may read (chat-media included); a JPEG goes without its location (gps_removed). Videos cannot be added. '
       + `Steps: (1) call with dry_run: true; (2) call again with the same arguments, without dry_run: ${ASKS}. `
       + 'One call spends at most 75 seconds on LINE\'s server. A call that stops part way still returns every file, with error and message at the top: status sent are in the album, never add them again; failed were not added; uncertain may have been (check line_get_albums with id first); not_sent were not tried (add them with id). '
       + `DUPLICATE_SEND: the same photos went to that album, or an album with that title was made, within 10 minutes; allow_duplicate only if the user really wants it again. ${BLOCKED}`,

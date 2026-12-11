@@ -155,6 +155,7 @@ export function registerFlowHandlers(ctx: IpcContext): void {
   const keepCommandLine = (
     sent: { storedFlowId: string; command: string; input: string; conversationPath: string },
     error: string,
+    needsDownloadTools = false,
   ): Promise<string | null> => {
     const flowId = typeof sent.storedFlowId === 'string' ? canonicalBuiltin(sent.storedFlowId, sent.input) : sent.storedFlowId;
     const turn = commandTurnFor(flowId, sent.command, sent.input);
@@ -163,6 +164,7 @@ export function registerFlowHandlers(ctx: IpcContext): void {
       prompt: turn.prompt,
       error,
       ...(turn.command ? { command: turn.command } : {}),
+      ...(needsDownloadTools ? { needsDownloadTools } : {}),
     });
   };
 
@@ -174,13 +176,13 @@ export function registerFlowHandlers(ctx: IpcContext): void {
     },
   ): Promise<ChatCommandResult> => {
     const { conversationPath } = sent;
-    if (outcome.filePath || !conversationPath || isTempChatMode()) return outcome;
+    if (outcome.filePath || outcome.result.toAgent || !conversationPath || isTempChatMode()) return outcome;
     if (!sent.ending.own()) return outcome;
     const { result } = outcome;
     let kept: string | null = null;
     if (!result.success && !sent.stopped) {
       const error = result.displayError ?? localizeUserFacingError(result.error ?? '', (await loadLanguageData(config.locale)) ?? {});
-      kept = await keepCommandLine({ ...sent, conversationPath }, error);
+      kept = await keepCommandLine({ ...sent, conversationPath }, error, result.needsDownloadTools);
     }
     if (!kept && !await discardEmptyConversation(conversationPath, sent.owner)) return outcome;
     sendToRenderer(IPC.FILE_LIST, await listOutputFiles());
@@ -256,6 +258,7 @@ export function registerFlowHandlers(ctx: IpcContext): void {
     } finally {
       if (stop) chatCommandStops.delete(progressId as string);
     }
+    if (flowResult.toAgent) return { result: flowResult };
 
     const finalOutput = (flowResult.finalOutput ?? '').trim();
     if (!flowResult.success || !finalOutput) {
@@ -310,6 +313,7 @@ export function registerFlowHandlers(ctx: IpcContext): void {
           ...(chatMedia.length > 0 ? { chatMedia } : {}),
           ...(xPost ? { xPost } : {}),
           ...(postCard ? { postCard } : {}),
+          ...(flowResult.needsDownloadTools ? { needsDownloadTools: true } : {}),
           startedAt,
         });
         return { result: flowResult };
@@ -331,6 +335,7 @@ export function registerFlowHandlers(ctx: IpcContext): void {
         ...(chatMedia.length > 0 ? { chatMedia } : {}),
         ...(xPost ? { xPost } : {}),
         ...(postCard ? { postCard } : {}),
+        ...(flowResult.needsDownloadTools ? { needsDownloadTools: true } : {}),
         startedAt,
       });
       sendToRenderer(IPC.FILE_LIST, await listOutputFiles());

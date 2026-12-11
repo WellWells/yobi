@@ -1,21 +1,17 @@
-# Project
 sessions/
 outputs/
 
-# Dependencies & Build
 node_modules/
 out/
 dist/
+/.vitest/
 
-# Generated at build time (bundled into packaged app via extraResources)
 THIRD-PARTY-LICENSES.txt
 
-# Environment
 .env
 .env.local
 .env.*.local
 
-# Logs & Caches
 *.log
 npm-debug.log*
 yarn-debug.log*
@@ -24,13 +20,11 @@ pnpm-debug.log*
 .eslintcache
 *.tsbuildinfo
 
-# System & Editor
 .DS_Store
 Thumbs.db
 .vscode/
 .idea/
 
-# Claude Code — local-only settings (never commit)
 .claude/settings.local.json
 
 config.json
@@ -40,28 +34,22 @@ mcp-auth.json
 bot-conversations.json
 bot-directory.json
 user-memory/
-# Version history of conversations and flows (the dev flow data dir is the repo root)
 /history/
-# What each Notion document last agreed on with its page (same flow data dir)
 /notion-sync/
-# Recently Deleted conversations (same flow data dir)
 /trash/
-# Done-flag of the one-time move of bot conversations into their folders (same flow data dir)
 /conversation-folders.json
-# Which flow is in which sidebar folder, and an unreadable copy set aside (same flow data dir)
 /flow-folders.json
 /flow-folders.json.bak
 flow-schedule-state.json
 data-keys.json
 secret-health.json
-# Calendar subscriptions — encrypted private .ics addresses (the dev config dir is the repo root)
 calendars.json
-# writeFileAtomic temp files left behind when a dev run is killed mid-write
+flows.corrupt-*.json
 .*.tmp
 
 flow-checkpoints
-# MTProto sign-in for big Telegram uploads (the dev config dir is the repo root)
 telegram-upload.session
-# Brainstorming mockups (superpowers visual companion)
 .superpowers/
 
+
+/.tmp/

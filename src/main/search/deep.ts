@@ -5,8 +5,7 @@ import { answerLanguageFor } from '../../shared/answerLanguage';
 import { languageForLocale } from '../../shared/localeLanguage';
 import { Semaphore } from '../flow/lanes';
 import { sendLog } from '../helpers';
-import { runByokCompletion } from '../providers/byokClient';
-import { yieldRunSlot } from '../flow/flowQueue';
+import { throwIfStopped } from '../flow/stopSignal';
 import { resendIfGeminiCapFell } from '../providers/geminiPromptTooLong';
 import { reserveForHistory, synthesisBudget, UNBOUNDED } from './budgets';
 import {
@@ -24,6 +23,7 @@ import { rankByQuality } from './hitQuality';
 import { planQuery } from './router';
 import { searchWeb, SerpChallengeError } from './serp';
 import { linkifyCitations, runWorkerCompletion, synthesize } from './synthesize';
+import { runByokSearchCompletion } from './byokCall';
 import type { SearchProgress } from './index';
 import type { SearchAsker, SearchOutcome, SerpHit, SourceDoc, TemporalFilter } from './types';
 
@@ -35,9 +35,7 @@ const BYOK_SOURCES_PER_QUESTION = 4;
 type Report = ((progress: SearchProgress) => void) | undefined;
 
 export function complete(prompt: string, targetUrl: string, label: string): Promise<string> {
-  if (isByokTargetUrl(targetUrl)) {
-    return yieldRunSlot(() => runByokCompletion(targetUrl, prompt, BYOK_CALL_TIMEOUT_MS)).then(({ response }) => response);
-  }
+  if (isByokTargetUrl(targetUrl)) return runByokSearchCompletion(prompt, targetUrl, BYOK_CALL_TIMEOUT_MS);
   return runWorkerCompletion(prompt, targetUrl, WEB_CALL_TIMEOUT_MS, label);
 }
 
@@ -68,6 +66,7 @@ async function searchQuestion(
   onProgress: Report,
 ): Promise<SerpHit[]> {
   const run = async (filter: TemporalFilter): Promise<SerpHit[]> => {
+    throwIfStopped();
     const queries = distinctQueries(question.queries);
     const lists = await Promise.all(queries.map((query) => {
       const slot = tally.slot++;
@@ -115,6 +114,7 @@ async function readQuestions(
   onProgress: Report,
   more: boolean,
 ): Promise<SourceDoc[][]> {
+  throwIfStopped();
   const targets = claimTargets(questions, hits, perQuestion, claimed);
   const count = targets.reduce((sum, list) => sum + Math.min(list.length, perQuestion), 0);
   onProgress?.(more ? { stage: 'fetchingMore', count } : { stage: 'fetching', count });
@@ -171,13 +171,16 @@ async function reviewFindings(question: string, findings: readonly Finding[], us
   }
 }
 
-function reportPrompt(question: string, findings: readonly Finding[], pool: readonly SourceDoc[], targetUrl: string, locale: string, history: string, language: string): string {
-  const budget = reserveForHistory(synthesisBudget(targetUrl), history).charsPlusBreaks;
+function reportPrompt(
+  question: string, findings: readonly Finding[], pool: readonly SourceDoc[], targetUrl: string, locale: string, history: string,
+  language: string, askerWords: string | undefined,
+): string {
+  const budget = reserveForHistory(synthesisBudget(targetUrl), [history, askerWords ?? ''].filter(Boolean).join('\n')).charsPlusBreaks;
   const share = budget === UNBOUNDED ? UNBOUNDED : Math.floor(budget / Math.max(1, findings.length));
   const fitted = share === UNBOUNDED
     ? findings
     : findings.map((finding) => ({ ...finding, text: truncateToCharsPlusBreaks(finding.text, share) }));
-  return buildDeepReportPrompt(question, fitted, pool, locale, history, new Date(), language);
+  return buildDeepReportPrompt(question, fitted, pool, locale, history, new Date(), language, askerWords);
 }
 
 export async function runDeepResearch(
@@ -187,11 +190,13 @@ export async function runDeepResearch(
   onProgress: Report,
   history = '',
   asker?: SearchAsker,
+  recent?: TemporalFilter,
 ): Promise<SearchOutcome> {
   const language = asker ? answerLanguageFor(asker.words, locale, asker.uiLanguage === true) : languageForLocale(locale);
   onProgress?.({ stage: 'outline', phases: ['plan', 'search', 'read', 'analyze', 'review', 'write'] });
   onProgress?.({ stage: 'planning', queries: [] });
-  const plan = await planDeep(query, targetUrl, locale, history);
+  const planned = await planDeep(query, targetUrl, locale, history);
+  const plan = recent ? { ...planned, temporal: recent } : planned;
   const question = plan.resolved?.trim() || query;
   const questions = plan.subquestions;
   sendLog(`🔬 [Deep] ${questions.length} sub-question(s), temporal=${plan.temporal}: ${JSON.stringify(questions.map((q) => q.question))}`);
@@ -235,12 +240,12 @@ export async function runDeepResearch(
   }
   onProgress?.({ stage: 'synthesizing' });
   sendLog(`🔬 [Deep] writing the report from ${all.length} finding(s) over ${pool.length} source(s)`);
-  let prompt = reportPrompt(question, all, pool, targetUrl, locale, history, language);
+  let prompt = reportPrompt(question, all, pool, targetUrl, locale, history, language, asker?.words);
   const raw = await resendIfGeminiCapFell(
     () => synthesize(prompt, targetUrl),
     (cap) => {
       sendLog(`🔬 [Deep] Gemini takes only ${cap} characters now — fitting the findings again`);
-      prompt = reportPrompt(question, all, pool, targetUrl, locale, history, language);
+      prompt = reportPrompt(question, all, pool, targetUrl, locale, history, language, asker?.words);
     },
   );
   const partiallyBlocked = tally.refused > 0;

@@ -2,7 +2,8 @@ import React, { useCallback, useState } from 'react';
 import { ActionIcon, Badge, Box, Group, Text, Tooltip } from '@mantine/core';
 import { Check, Copy, FileText, FolderOpen, Image, Pencil, X } from 'lucide-react';
 import type { TurnMeta } from '../../../../shared/conversationDoc';
-import { readStepTitle, readTurnButtons, readTurnFiles, readTurnMedia, readTurnXPost, revealTargets } from '../../../../shared/conversationDoc';
+import { readStepTitle, readTurnButtons, readTurnFiles, readTurnMedia, readTurnPlace, readTurnXPost, revealTargets } from '../../../../shared/conversationDoc';
+import { placeButtonLine } from '../../../../shared/placeLine';
 import { isUntypedBuiltinCommand } from '../../../../shared/imageRequest';
 import { isAccountLink, parseXMediaInput } from '../../../../shared/xMedia';
 import { TurnMedia } from './TurnMedia';
@@ -10,7 +11,7 @@ import { TurnPickTiles } from './TurnPickTiles';
 import { PostCardView } from './postCard/PostCardView';
 import { readPostCard } from '../../../../shared/postCard';
 import type { CaptureFormat, CaptureTurn } from '../../../../shared/types';
-import type { TokenUsage } from '../../../../shared/tokenEstimate';
+import { usageFromMeta } from '../../../../shared/tokenEstimate';
 import { useAppStore } from '../../store/appStore';
 import { useAgentRunStore, type AgentChoicePick } from '../../store/useAgentRunStore';
 import { fileApi } from '../../api/electronApi';
@@ -21,6 +22,7 @@ import { AppButton } from '../AppButton';
 import { TokenUsageLabel } from './TokenUsageLabel';
 import { chatModeLabelKeyForCommand } from '../../config/chatModes';
 import { MessageMarkdown } from './MessageMarkdown';
+import { DownloadToolsLink } from '../ytdl/DownloadToolsLink';
 import { TurnTrace } from './TurnTrace';
 import { MemoryNotes } from './MemoryNotes';
 import { ProviderSwitchNote } from './ProviderSwitchNote';
@@ -55,12 +57,13 @@ interface AssistantTurnProps {
   translatePath?: string;
   onTurnButton?: (commandLine: string) => void;
   onAnalyzeXPost?: (link: string) => void;
+  onPlaceButton?: (line: string) => void;
 }
 
 export const AssistantTurn = React.memo<AssistantTurnProps>(({
   response, meta, formattedTime, t, turnIndex, onCaptureAs, onChoose,
   editPath, editLocked = false, turnCount = 0, editedLabel = null, editUnsent = false, translatePath,
-  onTurnButton, onAnalyzeXPost,
+  onTurnButton, onAnalyzeXPost, onPlaceButton,
 }) => {
   const lyrics = typeof meta.lyrics === 'string' ? meta.lyrics : '';
   const visibleResponse = lyrics || response;
@@ -70,6 +73,7 @@ export const AssistantTurn = React.memo<AssistantTurnProps>(({
   const xPost = onAnalyzeXPost ? readTurnXPost(meta) : null;
   const xPostInput = xPost ? parseXMediaInput(xPost) : null;
   const xPostIsAccount = xPostInput ? isAccountLink(xPostInput) : false;
+  const place = onPlaceButton ? readTurnPlace(meta) : null;
   const postCard = readPostCard(meta.pc, response)?.card ?? null;
   const savedFiles = readTurnFiles(meta);
   const shownMedia = [...readTurnMedia(meta), ...savedFiles];
@@ -106,9 +110,7 @@ export const AssistantTurn = React.memo<AssistantTurnProps>(({
     })()
     : null;
 
-  const usage: TokenUsage | null = (typeof meta.ti === 'number' || typeof meta.to === 'number')
-    ? { input: meta.ti ?? 0, output: meta.to ?? 0, exact: meta.tx === 1 }
-    : null;
+  const usage = usageFromMeta(meta);
 
   const handleCopy = useCallback((): void => {
     void copy(visibleResponse);
@@ -288,7 +290,7 @@ export const AssistantTurn = React.memo<AssistantTurnProps>(({
 
       {pictureButtons.length > 0 && onTurnButton && <TurnPickTiles buttons={pictureButtons} onPress={onTurnButton} />}
 
-      {(flowButtons.length > 0 || xPost) && (
+      {(flowButtons.length > 0 || xPost || place) && (
         <Group gap={6} mt={10} wrap="wrap">
           {flowButtons.map((button) => (
             <AppButton
@@ -308,8 +310,15 @@ export const AssistantTurn = React.memo<AssistantTurnProps>(({
               {t(xPostIsAccount ? 'x.analyze.account' : 'x.analyze.button')}
             </AppButton>
           )}
+          {place?.actions.map((action) => (
+            <AppButton key={action} variant="light" size="compact-sm" onClick={() => onPlaceButton?.(placeButtonLine(place.link, action))}>
+              {t(action === 'analyze' ? 'placeCard.analyze' : 'placeCard.photos')}
+            </AppButton>
+          ))}
         </Group>
       )}
+
+      {meta.dt === 1 && <DownloadToolsLink t={t} mt={10} />}
 
       {savedFiles.length > 0 && (
         <Group gap={6} mt={10} wrap="wrap">

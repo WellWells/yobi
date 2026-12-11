@@ -30,6 +30,7 @@ import { readGamerHomeThread } from './gamerHomeReader';
 import { readIthelpThread } from './ithelpReader';
 import { readHackmdThread } from './hackmdReader';
 import { readIfoodieThread } from './ifoodieReader';
+import { readUniqloThread, uniqloNotFound } from './uniqloReader';
 import { readLinkedInThread } from './linkedInReader';
 import { readMastodonThread } from './mastodonReader';
 import { readNineGagThread } from './nineGagReader';
@@ -40,7 +41,7 @@ import { readPx500Thread } from './px500Reader';
 import { readSnapchatThread } from './snapchatReader';
 import { readTumblrThread } from './tumblrReader';
 import { readZhihuThread } from './zhihuReader';
-import { isSignedInOnly, threadForOthers } from './readAccess';
+import { isSignedInOnly, signInForSite, threadForOthers } from './readAccess';
 import type { ReadAccess, SignInUse } from './readAccess';
 import { readPostThread, type XRead } from './xReader';
 import type { XPost, XThread } from './xPosts';
@@ -119,6 +120,16 @@ export const SITE_READERS: Record<PostSiteId, SiteReader> = {
   ithelp: { read: readIthelpThread, fileStem: (post) => `ithelp-${post.id}` },
   hackmd: { read: readHackmdThread, fileStem: (post) => `hackmd-${post.id}`, keepMs: 4 * 60_000 },
   ifoodie: { read: readIfoodieThread, fileStem: (post) => `ifoodie-${post.id}` },
+  uniqlo: {
+    read: (link, { comments, signal }) => readUniqloThread(link, { comments, signal }),
+    fileStem: (post) => `uniqlo-${post.id}`,
+    notFound: uniqloNotFound,
+  },
+  gu: {
+    read: (link, { comments, signal }) => readUniqloThread(link, { comments, signal }),
+    fileStem: (post) => `gu-${post.id}`,
+    notFound: uniqloNotFound,
+  },
   appstore: {
     read: (link, { signal }) => readAppStoreThread(link, signal),
     fileStem: (post) => `appstore-${post.id}`,
@@ -174,14 +185,14 @@ export async function readLinkedThreadCached(
   signal: AbortSignal | undefined,
   access: Partial<ReadAccess>,
 ): Promise<CachedRead<XThread>> {
-  const signIn = signInFor(input, access?.signIn ?? 'none');
+  const signIn = signInFor(input, access);
   const read = await readThrough(threadReads, readKey(input, step, signIn), readTtl(input, step), () => readFresh(input, step, signal, access, signIn), { copy: (thread) => structuredClone(thread) });
   if (read.cached) sendLog(`♻️ [${siteName(input.source)}] ${input.id}: read a moment ago — not asking the site again`);
   return read;
 }
 
 export function forgetLinkedThread(input: XMediaInput, step: string, access: Partial<ReadAccess>): void {
-  threadReads.delete(readKey(input, step, signInFor(input, access?.signIn ?? 'none')));
+  threadReads.delete(readKey(input, step, signInFor(input, access)));
 }
 
 async function readFresh(
@@ -203,7 +214,8 @@ async function readFresh(
   return readForOthers(input, step, account, options);
 }
 
-function signInFor(input: XMediaInput, signIn: SignInUse): Exclude<SignInUse, 'posts'> {
+function signInFor(input: XMediaInput, access: Partial<ReadAccess> | undefined): Exclude<SignInUse, 'posts'> {
+  const signIn = signInForSite(access, SITE_READERS[input.source].account);
   if (signIn !== 'posts') return signIn;
   return isStoryLink(input) || isAccountLink(input) ? 'others' : 'full';
 }

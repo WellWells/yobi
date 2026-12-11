@@ -1,7 +1,7 @@
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { DEFAULT_AGENT_ASK_TTL_MINUTES, isByokTargetUrl, providerFromUrl } from '../shared/types';
-import type { AgentChatLine, AgentReplyContext, AgentRunState, BotPageForward, BotPlatform, BotRunKind } from '../shared/types';
+import type { AgentChatLine, AgentReplyContext, AgentRunState, AnswerVideoList, BotPageForward, BotPlatform, BotRunKind, PlaceCard } from '../shared/types';
 import type { MemoryNote } from '../shared/userMemory';
 import { config } from './config';
 import { executeAgentRun } from './chat/agentCommand';
@@ -28,7 +28,9 @@ import { getProviderLabel } from './providers';
 import type { FlowManager } from './flow';
 import { botChatMemoryResolver } from './chat/agentMemory';
 import { withMemoryNotes } from './memory';
-import { applyBotRunGrants, botAccessDeniedText, botChatApprovesConnectorChanges, botChatFlowBuilder, botChatRights, botRunConnectorScope } from './botPermissions';
+import {
+  applyBotRunGrants, botAccessDeniedText, botChatApprovesConnectorChanges, botChatFlowBuilder, botChatReadsAnywhere, botChatRights, botRunConnectorScope,
+} from './botPermissions';
 import { othersTextApprovals, othersTextRights, runCarriesOthersText } from './botPermissions/othersText';
 import { parseBotChatKey } from './memory/memoryContext';
 import { discloseBotConnectors, rememberBotConnectors } from './botConnectorScope';
@@ -56,6 +58,9 @@ export interface BotBuiltinRunResult {
   files?: string[];
   documents?: string[];
   pageForward?: BotPageForward;
+  placeCard?: PlaceCard;
+  videoList?: AnswerVideoList;
+  pictureUrls?: string[];
   leadPhotos?: string[];
   memoryNotes?: MemoryNote[];
 }
@@ -140,6 +145,15 @@ export function newConversationLabel(chatKey: string): Promise<string> {
   return botConversationFileLabel(chatKey).catch(() => '');
 }
 
+function chatVideoList(list: AnswerVideoList, notes: readonly MemoryNote[], strings: Strings): AnswerVideoList {
+  return {
+    ...list,
+    before: withMemoryNotes(withoutKbLinks(list.before), notes, (key, vars) => t(strings, key, vars)).trim(),
+    text: withoutKbLinks(list.text),
+    plain: withoutKbLinks(list.plain),
+  };
+}
+
 function toResult(
   outcome: AgentRunOutcome | SearchRunOutcome,
   targetUrl: string,
@@ -197,6 +211,9 @@ function toResult(
     ...(files.length > 0 ? { files } : {}),
     ...(documents.length > 0 ? { documents } : {}),
     ...('pageForward' in outcome && outcome.pageForward ? { pageForward: outcome.pageForward } : {}),
+    ...('placeCard' in outcome && outcome.placeCard ? { placeCard: outcome.placeCard } : {}),
+    ...(!awaitingAnswer && 'videoList' in outcome && outcome.videoList ? { videoList: chatVideoList(outcome.videoList, memoryNotes, strings) } : {}),
+    ...('pictureUrls' in outcome && outcome.pictureUrls?.length ? { pictureUrls: outcome.pictureUrls } : {}),
     ...(leadPhotos.length > 0 ? { leadPhotos } : {}),
     ...(!awaitingAnswer && memoryNotes.length > 0 ? { memoryNotes: [...memoryNotes] } : {}),
   };
@@ -224,19 +241,23 @@ function imageResult(outcome: ImageRunOutcome, strings: Strings, startedAt: numb
   };
 }
 
-type BotRunScope = Pick<AgentRunRequest, 'toolScope' | 'linkQuestions' | 'allowedMcpServerIds' | 'deniedMcpServerIds' | 'shellInChat' | 'shellTrustInChat' | 'connectorChangesInChat' | 'flowsInChat'>;
+type BotRunScope = Pick<AgentRunRequest, 'toolScope' | 'linkQuestions' | 'allowedMcpServerIds' | 'deniedMcpServerIds' | 'shellInChat' | 'shellTrustInChat' | 'connectorChangesInChat' | 'flowsInChat' | 'readAnywhere'>;
 
 interface BotChatApprovals {
   connectorChanges: boolean;
   flows: { owner: boolean; requester: { platform: BotPlatform; userId: string } } | null;
+  readAnywhere: boolean;
 }
 
 async function botChatApprovals(chatKey: string, othersText: boolean): Promise<BotChatApprovals> {
-  const [connectorChanges, builder] = await Promise.all([botChatApprovesConnectorChanges(chatKey), botChatFlowBuilder(chatKey)]);
+  const [connectorChanges, builder, readAnywhere] = await Promise.all([
+    botChatApprovesConnectorChanges(chatKey), botChatFlowBuilder(chatKey), botChatReadsAnywhere(chatKey),
+  ]);
   const parsed = parseBotChatKey(chatKey);
   return othersTextApprovals<BotChatApprovals>({
     connectorChanges,
     flows: builder && parsed ? { owner: builder.owner, requester: { platform: parsed.platform, userId: parsed.userId } } : null,
+    readAnywhere,
   }, othersText);
 }
 
@@ -273,6 +294,7 @@ function botRunScope(state: AgentRunState, approvals: BotChatApprovals, chatKey:
     ...(shell ? { shellInChat: true, ...(approvals.connectorChanges ? { shellTrustInChat: true } : {}) } : {}),
     ...changes,
     ...(flows ? { flowsInChat: flows } : {}),
+    ...(full && grants?.local === true && approvals.readAnywhere ? { readAnywhere: true } : {}),
   };
 }
 
@@ -392,6 +414,7 @@ export async function runBotBuiltinCommand(
       ...(request.replyTo ? { deliveredPrompt: promptWithReply(request.input, request.replyTo) } : {}),
       origin: 'bot',
       ...(request.modelNamed ? { modelNamed: true } : {}),
+      videoListButtons: rights.download,
       memory: othersText ? { surface: 'bot' } : botChatMemoryResolver(request.chatKey),
       ...botRunScope(state, await botChatApprovals(request.chatKey, othersText), request.chatKey),
       ...(fileLabel ? { fileLabel } : {}),
@@ -449,6 +472,7 @@ export async function resumeBotAgentAsk(
       strings,
       deliveredPrompt: answer || state.goal,
       origin: 'bot',
+      videoListButtons: rights.download,
       memory: othersText ? { surface: 'bot' } : botChatMemoryResolver(params.chatKey),
       ...botRunScope(state, await botChatApprovals(params.chatKey, othersText), params.chatKey),
       ...(params.onProgressText ? { onProgressText: params.onProgressText } : {}),

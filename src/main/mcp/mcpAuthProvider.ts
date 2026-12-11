@@ -1,7 +1,15 @@
 import { randomBytes } from 'node:crypto';
 import type { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
 import type { OAuthClientInformationFull, OAuthClientMetadata, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
+import { MCP_AUTH_DENIED_PREFIX, MCP_AUTH_NOT_A_WEB_PAGE } from './mcpErrors';
 import { clearAuthRecord, getAuthRecord, setAuthRecord } from './mcpTokenStore';
+
+const THIS_COMPUTER = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+function isSignInPage(url: URL): boolean {
+  if (url.protocol === 'https:') return true;
+  return url.protocol === 'http:' && THIS_COMPUTER.has(url.hostname);
+}
 
 export interface McpAuthProviderDeps {
   isInteractive: () => boolean;
@@ -67,6 +75,7 @@ export class McpAuthProvider implements OAuthClientProvider {
   }
 
   async redirectToAuthorization(authorizationUrl: URL): Promise<void> {
+    if (!isSignInPage(authorizationUrl)) throw new Error(`${MCP_AUTH_DENIED_PREFIX}${MCP_AUTH_NOT_A_WEB_PAGE}`);
     if (!this.deps.isInteractive()) {
       this.deps.onNeedsAuth();
       return;

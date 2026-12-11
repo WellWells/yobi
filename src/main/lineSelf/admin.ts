@@ -15,7 +15,7 @@ import {
   visibleGrantToggles,
 } from '../botPermissions/accountAdminPlan';
 import type { AccountActor, AccountAdminAction, AccountWrites, ManagedAccount } from '../botPermissions/accountAdminPlan';
-import { GROUP_GRANT_CANDIDATES, planGroupChange } from '../botPermissions/groupAdminPlan';
+import { groupCardToggles, planGroupChange } from '../botPermissions/groupAdminPlan';
 import type { ManagedGroup } from '../botPermissions/groupAdminPlan';
 import { parseBotCommand } from '../botChat/commands';
 import type { BotChatEvent } from '../botChat/types';
@@ -146,7 +146,7 @@ function groupList(groups: readonly ManagedGroup[], s: Record<string, string>, n
 
 function groupCard(group: ManagedGroup, isConnectorOn: (id: string) => boolean, s: Record<string, string>, notice?: string): LineSelfAdminMessage {
   const has = new Set(group.grants);
-  const buttons: Choices = GROUP_GRANT_CANDIDATES.flatMap((grant, index) => {
+  const buttons: Choices = groupCardToggles().flatMap(({ grant, index }) => {
     const connector = grant.startsWith(CONNECTOR_GRANT_PREFIX) ? grant.slice(CONNECTOR_GRANT_PREFIX.length) : '';
     if (connector && !has.has(grant) && !isConnectorOn(connector)) return [];
     return [{ label: `${has.has(grant) ? CHECKED : UNCHECKED} ${groupGrantLabel(grant, s)}`, line: `/groups t:${group.id}:${index}` }];

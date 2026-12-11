@@ -3,20 +3,20 @@ import { WORKSPACE_FOLDER, denyReasonForFileTool, getAgentFileRoots, resolveAgen
 import { applyAttachmentPolicy, type CallVerdict } from '../thunderbird/attachmentPolicy';
 import type { McpCallAccess } from './mcpTypes';
 
-const NO_LOCAL_DENIAL = (asked: string): string =>
+export const NO_LOCAL_DENIAL = (asked: string): string =>
   `access denied: "${asked}" — this chat may not read files on this computer. Only a file the user sent with this request, or one made in this run in ${WORKSPACE_FOLDER}, can be used here. Do not retry another path; tell the user.`;
 
-function samePath(a: string, b: string): boolean {
+export function samePath(a: string, b: string): boolean {
   const left = path.resolve(a);
   const right = path.resolve(b);
   return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right;
 }
 
 async function checkedPath(raw: string, access: McpCallAccess): Promise<{ path: string } | { denied: string }> {
-  const denied = await denyReasonForFileTool('file_read', { path: raw }, await getAgentFileRoots());
+  const denied = await denyReasonForFileTool('file_read', { path: raw }, await getAgentFileRoots(), access.readAnywhere === true);
   if (denied) return { denied };
   const abs = await resolveAgentReadPath(raw);
-  if (access.localFiles === false && !(access.ownFiles ?? []).some((own) => samePath(own, abs))) return { denied: NO_LOCAL_DENIAL(raw) };
+  if (access.localFiles === false && !(access.ownFiles ?? []).some((own) => path.isAbsolute(own) && samePath(own, abs))) return { denied: NO_LOCAL_DENIAL(raw) };
   return { path: abs };
 }
 

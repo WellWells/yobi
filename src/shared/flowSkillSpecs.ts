@@ -4,7 +4,8 @@ export type { SkillType };
 import { PROVIDER_URLS, UPLOAD_CAPABLE_PROVIDER_LABELS } from './types';
 import { DEFAULT_CAPTURE_PALETTE } from './capturePalettes';
 import { LINK_SITE_ROWS } from './linkSites/rows';
-import { SYSINFO_DEFAULT_FIELDS } from './sysinfoFields';
+import { IF_OPERATORS } from './ifCondition';
+import { DEFAULT_LOW_BATTERY_PERCENT, SYSINFO_DEFAULT_FIELDS } from './sysinfoFields';
 
 const VIDEO_SITE_LABELS = LINK_SITE_ROWS.filter((row) => row.shape === 'video').map((row) => row.label);
 const VIDEO_SITE_NAMES = VIDEO_SITE_LABELS.length > 1
@@ -23,6 +24,8 @@ export const DEFAULT_SKILL_CONFIG: Record<SkillType, Record<string, string>> = {
   browser_close: { page: '' },
   llm: {
     prompt: '',
+    useTools: 'false',
+    skill: '',
     provider: '',
     attachments: '',
     saveToHistory: 'false',
@@ -65,7 +68,7 @@ export const DEFAULT_SKILL_CONFIG: Record<SkillType, Record<string, string>> = {
   on_change: { value: '', withDiff: 'false' },
   break: {},
   continue: {},
-  sysinfo: { format: 'text', fields: SYSINFO_DEFAULT_FIELDS.join(',') },
+  sysinfo: { format: 'text', fields: SYSINFO_DEFAULT_FIELDS.join(','), lowBatteryPercent: String(DEFAULT_LOW_BATTERY_PERCENT) },
   http: { method: 'GET', url: '', headers: '', body: '' },
   youtube: { url: '', fallbackProvider: '' },
   youtube_subs: { channels: '', perChannel: '3', skipShorts: 'true' },
@@ -147,19 +150,21 @@ export const SKILL_SPECS: SkillSpec[] = [
     summary: 'Ask an AI once; keep .text and optionally export several file formats.',
     fields: [
       { key: 'prompt', desc: 'the prompt text; may embed {{variables}}', required: true },
-      { key: 'provider', desc: `provider URL, one of [${PROVIDER_URL_LIST}] or "" to use the default provider` },
-      { key: 'saveToHistory', desc: '"true"|"false" — also save the answer as a Markdown history file' },
-      { key: 'emitFailFlag', desc: '"true"|"false" — on failure set {{<outputKey>.isFailed}}=1 and continue instead of aborting' },
-      { key: 'useMemory', desc: '"true"|"false" — load this flow\'s memory into the prompt and let the model append to it via a "new_memory:" line' },
-      { key: 'useUserMemory', desc: '"true"|"false" — add what the user asked Yobi to remember about them (read-only); only when the result goes to the user themself' },
-      { key: 'attachments', desc: `local file paths, comma/newline-separated (e.g. {{file}}). Only this run's files or files in the app output folder. Upload supported by ${UPLOAD_CAPABLE_PROVIDER_LABELS}; others send only text` },
+      { key: 'useTools', desc: '"true" = it looks things up itself (web, installed skills); slow. Only when no other step gets the data or the user names a skill' },
+      { key: 'skill', desc: 'with useTools: the skill the user named' },
+      { key: 'provider', desc: `provider URL, one of [${PROVIDER_URL_LIST}] or "" = default` },
+      { key: 'saveToHistory', desc: '"true" also saves the answer as a Markdown history file' },
+      { key: 'emitFailFlag', desc: '"true" sets .isFailed=1 on failure and continues instead of aborting' },
+      { key: 'useMemory', desc: '"true" adds the flow memory to the prompt; the model appends to it with a "new_memory:" line' },
+      { key: 'useUserMemory', desc: '"true" adds what Yobi remembers about the user (read-only); only when the result goes to the user themself' },
+      { key: 'attachments', desc: `local file paths, comma/newline-separated (e.g. {{file}}): this run's files or ones in the app output folder. Uploads: ${UPLOAD_CAPABLE_PROVIDER_LABELS}; others send text only` },
       { key: 'exportFormat', desc: 'comma-separated png|webp|pdf (e.g. "png,pdf"); "" = text only' },
       { key: 'exportWidth', desc: '720 (phone)|1000 (standard)|1200 (wide); blank = Card style width' },
-      { key: 'exportTitle', desc: 'export heading; accepts {{variables}}; blank = the heading the answer opens with' },
-      { key: 'exportFileName', desc: 'output file name stem; blank auto-generates a unique name' },
-      { key: 'exportShowProvider', desc: '"true"|"false" — show the provider on the export (default "true")' },
-      { key: 'exportShowTimestamp', desc: '"true"|"false" — show the export time (default "true")' },
-      { key: 'palette', desc: `when exportFormat is set, the card colour theme by key — dark: aurora|mint|rose|ocean|sunset|forest|violet|steel|ember; light: dawn|mist|sand|sage|sky|peach|lavender|linen (blank = the user's Card style setting, which also sets background style and width)` },
+      { key: 'exportTitle', desc: 'export heading, accepts {{variables}}; blank = the heading the answer opens with' },
+      { key: 'exportFileName', desc: 'file name stem; blank = a unique name' },
+      { key: 'exportShowProvider', desc: '"false" hides the provider on the export' },
+      { key: 'exportShowTimestamp', desc: '"false" hides the export time' },
+      { key: 'palette', desc: `export colour theme — dark: aurora|mint|rose|ocean|sunset|forest|violet|steel|ember; light: dawn|mist|sand|sage|sky|peach|lavender|linen (blank = the user's Card style setting)` },
     ],
   },
   {
@@ -397,11 +402,12 @@ export const SKILL_SPECS: SkillSpec[] = [
   },
   {
     type: 'sysinfo',
-    brief: "Collect this computer's OS, CPU, memory, GPU, disk and network facts, including its public IP. Use for hardware reports and checks.",
-    summary: 'Collect local system/hardware/network info (OS, CPU, memory, GPU, motherboard, BIOS, disks, displays, network) — read WMI-free, so it works even when Windows WMI is broken. "json" format returns a grouped/nested document. Great as input for a following llm step to analyze.',
+    brief: "This computer's specs, network and public IP, and its live state: CPU/GPU usage, GPU temperature, laptop and Bluetooth device batteries.",
+    summary: 'Collect local system/hardware/network info (OS, CPU, memory, GPU, motherboard, BIOS, disks, displays, network) and its live state (usage, GPU temperature, batteries). "json" format returns a grouped/nested document. Great as input for a following llm step to analyze.',
     fields: [
-      { key: 'format', desc: '"text" (human-readable) | "json" (grouped/nested: system/cpu/memory/gpu/displays/motherboard/storage/network)' },
-      { key: 'fields', desc: `comma-separated field keys to collect — os,platform,hostname,manufacturer,locale,timezone,uptime,time,timeLocal,cpu,cpuSpeed,cpuCores (logical processors/threads, not physical cores),memoryTotal,memoryFree,memoryType,memoryModules,gpu,graphics,displays,motherboard,bios,disks,volumes,printers,localIp,publicIp,macAddress,gateway,netInterface,networkAdapters,dns,appVersion. Always list the fields you want; the standard local set is "${SYSINFO_DEFAULT_FIELDS.join(',')}". The deep-hardware fields (manufacturer,cpuSpeed,memoryType,memoryModules,graphics,displays,motherboard,bios,disks,volumes,printers,macAddress,gateway,netInterface,networkAdapters,dns) and publicIp are only collected when listed explicitly — they run extra hardware probes or an external network request.` },
+      { key: 'format', desc: '"text" (human-readable) | "json" (grouped/nested: system/live/cpu/memory/gpu/displays/motherboard/storage/network)' },
+      { key: 'fields', desc: `comma-separated keys; list every one you want. Standard set: "${SYSINFO_DEFAULT_FIELDS.join(',')}" (cpuCores = logical processors/threads). Hardware: manufacturer,cpuSpeed,memoryType,memoryModules,graphics,displays,motherboard,bios,disks,volumes,printers. Network: publicIp (asks an external service),macAddress,gateway,netInterface,networkAdapters,dns. Live: cpuUsage,gpuUsage (%),gpuTemp (°C),gpuMemoryUsed,battery (laptop %),batteryCharging,deviceBatteries (Bluetooth mouse, phone…),lowBatteryDevices (names of those connected at or below lowBatteryPercent)` },
+      { key: 'lowBatteryPercent', desc: `level for lowBatteryDevices, 1-100 (default "${DEFAULT_LOW_BATTERY_PERCENT}")` },
     ],
   },
   {
@@ -518,8 +524,8 @@ export const SKILL_SPECS: SkillSpec[] = [
     summary: 'Run the steps until the matching end_if only when the condition holds. Empty config aside from the comparison; no outputKey.',
     fields: [
       { key: 'left', desc: 'left value; may embed {{variables}}', required: true },
-      { key: 'operator', desc: '"is_true"|"is_false"|"equals"|"not_equals"|"contains"|"is_empty"', required: true },
-      { key: 'right', desc: 'right value for equals/not_equals/contains' },
+      { key: 'operator', desc: `${IF_OPERATORS.map((operator) => `"${operator}"`).join('|')}. *_than: bare numbers only`, required: true },
+      { key: 'right', desc: 'compared value' },
     ],
   },
   {
@@ -812,7 +818,7 @@ export const SKILL_OUTPUT: Record<SkillType, string> = {
   browser_open: '{{<outputKey>}} = the page handle id (pass it to browser_js / browser_close); {{<outputKey>.title}} = page title; {{<outputKey>.url}} = current URL.',
   browser_js: '{{<outputKey>}} = the value you `return` (objects JSON-stringified; undefined/null/empty give ""). A screenshot() path comes back via {{<outputKey>}} only — browser_js does NOT set {{file}}. With emitFailFlag="true", {{<outputKey>.isFailed}} = "0"/"1".',
   browser_close: '',
-  llm: '{{<outputKey>.text}} = answer text. .png/.webp/.pdf = files actually produced (unused = ""). .file = last export or "". {{<outputKey>}} = text, or last file (also {{file}}). Images too tall become PDF. emitFailFlag="true" adds .isFailed="0"/"1".',
+  llm: '{{<outputKey>.text}} = answer text. .png/.webp/.pdf = files actually produced (unused = ""). .file = last export or "". {{<outputKey>}} = text, or last file (also {{file}}). Images too tall become PDF. useTools: .isPartial="1" if unfinished. emitFailFlag="true" adds .isFailed="0"/"1".',
   clipboard: '{{<outputKey>}} = the clipboard text when action="read"; "" when action="write".',
   delay: '',
   notify: '',
@@ -836,7 +842,7 @@ export const SKILL_OUTPUT: Record<SkillType, string> = {
   end_if: '',
   break: '',
   continue: '',
-  sysinfo: '{{<outputKey>}} = the selected fields as ONE string (key:value lines for format="text", or a JSON document for format="json"); each selected field is ALSO exposed individually as {{<outputKey>.<field>}} (e.g. {{<outputKey>.locale}}, {{<outputKey>.cpu}}, {{<outputKey>.publicIp}}).',
+  sysinfo: '{{<outputKey>}} = the selected fields as ONE string (key:value lines for format="text", or a JSON document for format="json"); each selected field is ALSO exposed individually as {{<outputKey>.<field>}} (e.g. {{<outputKey>.locale}}, {{<outputKey>.cpu}}, {{<outputKey>.publicIp}}). cpuUsage, gpuUsage, gpuTemp and battery are bare numbers; a live field that could not be read is "".',
   http: '{{<outputKey>}} = the raw response body text (returned for ANY status code; "" for an empty url); NO sub-variables — if the body is JSON, parse it in a following js step before referencing fields.',
   youtube: '{{<outputKey>}} = the transcript ("" if no captions); {{<outputKey>.title}} = video title; {{<outputKey>.transcript}} = the transcript again (alias of the main output); {{<outputKey>.isFailed}} = "0"/"1"; {{<outputKey>.image}} = the thumbnail URL (usable as a bot attachment; still set when only captions fail, "" when the URL is not a valid YouTube link).',
   youtube_info: '{{<outputKey>}} = a short readable description (title, channel, length, available qualities, and the notice when downloads are limited) to show the user; sub-vars {{<outputKey>.url}} (canonical link), .videoId, .title, .channel, .duration ("12:34"), .image (cover URL, usable as a bot photo attachment), .quality ("" / "summary" / "best" / "mp3" / "srt" / a number such as "720"), .download (the quality only when it asks for a download, else "" — a stop step on it ends the menu and summary branches), .buttons (for a bot step\'s buttons field: "summary", each quality, "MP3", subtitles; ones only saved to the computer marked), .available (comma-separated quality numbers), .downloadReady ("1" when downloads can run now, "0" when the tools are missing or paused), .notice (one localized sentence to append when something limits the menu, else ""). With emitFailFlag="true", {{<outputKey>.isFailed}} = "0"/"1".',

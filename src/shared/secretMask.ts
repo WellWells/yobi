@@ -12,6 +12,9 @@ const STRUCTURED: SecretPattern[] = [
   { re: /\bAIza[0-9A-Za-z_-]{35}\b/g, label: 'TOKEN' },
   { re: /\bxox[baprs]-[0-9A-Za-z-]{10,}\b/g, label: 'TOKEN' },
   { re: /\bsk-[A-Za-z0-9_-]{20,}\b/g, label: 'TOKEN' },
+  { re: /\bxapp-\d-[0-9A-Za-z-]{10,}\b/g, label: 'TOKEN' },
+  { re: /(?<!\d)\d{8,10}:AA[\w-]{33}(?![\w-])/g, label: 'TOKEN' },
+  { re: /\b(?:gsk_|xai-|pplx-)[A-Za-z0-9]{20,}\b/g, label: 'TOKEN' },
   { re: /\b(?:ntn|secret)_[A-Za-z0-9]{40,}\b/g, label: 'TOKEN' },
   { re: /\bglpat-[A-Za-z0-9_-]{20,}\b/g, label: 'TOKEN' },
   { re: /\bdop_v1_[a-f0-9]{64}\b/g, label: 'TOKEN' },
@@ -31,7 +34,7 @@ const KEY_SHAPE: SecretPattern[] = [
     re: new RegExp(`^(\\s*(?:export\\s+)?[A-Za-z0-9_.-]*${CREDENTIAL_WORD}[A-Za-z0-9_.-]*\\s*=\\s*)(\\S{6,})$`, 'gim'),
     label: 'SECRET',
   },
-  { re: /\b(Authorization\s*:\s*(?:Bearer|Basic|Token)\s+)(\S{6,})/gi, label: 'SECRET' },
+  { re: /\b(Authorization\s*:\s*(?:Bearer|Basic|Token|Bot)\s+)(\S{6,})/gi, label: 'SECRET' },
   { re: /(\s--?(?:password|token|api[-_]?key|secret)[= ])(\S{6,})/gi, label: 'SECRET' },
   {
     re: new RegExp(`([?&]${CREDENTIAL_WORD}=)([^&\\s"']{6,})`, 'gi'),

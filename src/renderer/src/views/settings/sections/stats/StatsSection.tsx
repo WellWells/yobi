@@ -9,6 +9,8 @@ import { EmptyState } from '../../../../components/EmptyState';
 import { WebDialog } from '../../../../components/WebDialog';
 import { useAppStore } from '../../../../store/appStore';
 import { useSavedFlows } from '../../../../store/useSavedFlows';
+import { useFlowStore } from '../../../../store/useFlowStore';
+import { useFlowOutlineStore } from '../../../../store/useFlowOutlineStore';
 import { TAG_SETS } from '../../hooks/useSettingsNav';
 import { useMetrics } from '../../hooks/useMetrics';
 import { DEFAULT_RANGE_DAYS, RANGE_DAYS, SCOPES, aggregateStats, hasStoredStats } from './aggregate';
@@ -63,10 +65,19 @@ export const StatsSection = React.memo<Props>(({ metrics, t, showSection, sectio
 
   const inspectAll = useCallback(() => openLogsFiltered(['error', 'warning']), [openLogsFiltered]);
 
+  const setView = useAppStore((state) => state.setView);
+  const selectFlow = useFlowStore((state) => state.selectFlow);
+  const requestFind = useFlowOutlineStore((state) => state.requestFind);
+  const openStep = useCallback((row: StepRow) => {
+    selectFlow(row.flowId);
+    setView('flow');
+    requestFind({ flowId: row.flowId, target: { stepId: row.stepId }, query: '' });
+  }, [selectFlow, setView, requestFind]);
+
   const flowCards = (
     <>
       <FlowHealthCard stats={flowStats} t={t} onInspect={inspectStep} />
-      <StepIssuesCard stats={flowStats} t={t} onInspect={inspectStep} onInspectAll={inspectAll} />
+      <StepIssuesCard stats={flowStats} t={t} onInspect={inspectStep} onInspectAll={inspectAll} onOpenStep={openStep} />
       <DownloadsCard stats={stats} t={t} onInspectFailures={inspectFailures} />
     </>
   );

@@ -87,6 +87,7 @@ export interface FlowExecutorDeps {
     authorizedPaths?: string[],
     extras?: BotSendExtras,
   ) => Promise<void>;
+  editTelegramText?: (chatId: number, messageId: number, text: string, extras?: BotSendExtras) => Promise<void>;
   sendTelegramAlbum?: (
     chatId: number,
     filePaths: string[],
@@ -94,7 +95,13 @@ export interface FlowExecutorDeps {
     authorizedPaths?: string[],
     replyTo?: number,
   ) => Promise<void>;
+  telegramSendersUntil?: (signal: AbortSignal) => TelegramSenders;
 }
+
+export type TelegramSenders = Pick<
+  FlowExecutorDeps,
+  'sendTelegramMessage' | 'sendTelegramFile' | 'editTelegramVideo' | 'editTelegramText' | 'sendTelegramAlbum'
+>;
 
 export type TelegramSendAs = 'photo' | 'document' | 'auto' | 'video' | 'audio';
 

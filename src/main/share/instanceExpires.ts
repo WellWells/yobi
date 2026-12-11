@@ -1,3 +1,4 @@
+import { readCappedBody } from '../net/cappedBody';
 import { guardedFetch } from '../net/ssrfGuard';
 import { normalizeInstanceUrl } from './privatebin';
 import { clampShareExpire, normalizeShareExpireList, resolveShareExpires } from '../../shared/shareExpire';
@@ -29,8 +30,9 @@ export async function probeInstanceExpires(instanceUrl: string): Promise<ShareEx
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
     });
     if (!res.ok) return null;
-    const html = (await res.text()).slice(0, MAX_PROBE_BYTES);
-    const values = parseExpireOptions(html);
+    const html = await readCappedBody(res, MAX_PROBE_BYTES);
+    if (!html) return null;
+    const values = parseExpireOptions(html.toString('utf-8'));
     return values.length > 0 ? values : null;
   } catch {
     return null;

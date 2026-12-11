@@ -75,6 +75,10 @@ export function attachTelegramHandlers(
     const said = ctx.message ?? ctx.editedMessage;
     if (said && options.allowGroupCommands()) options.groupChat?.record(said);
     offerTelegramMessage(ctx, () => options.getBotToken?.() ?? '', options.onLog);
+    if (ctx.msg?.sender_chat?.type === 'channel' && chat?.type !== 'channel' && !ctx.msg.is_automatic_forward) {
+      options.onLog(`[telegram] message posted as channel ${ctx.msg.sender_chat.id} in ${chat?.id} — not answered`);
+      return;
+    }
     await next();
   });
   bot.use(conversations());

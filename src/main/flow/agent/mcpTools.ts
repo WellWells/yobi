@@ -1,4 +1,6 @@
-import { connectorHoldsUserData } from '../../../shared/mcpCatalog';
+import { unwrapSelfLinksDeep } from '../../../shared/markdownLinkUnwrap';
+import { didYouMean } from '../../../shared/nearestName';
+import { connectorHoldsUserData, connectorOpensAnyAddress, connectorReadsPrivate } from '../../../shared/mcpCatalog';
 import { isByokTargetUrl } from '../../../shared/types';
 import { clipLine } from '../../../shared/textBudget';
 import { promptCapFor } from '../../chat/conversationContext';
@@ -21,6 +23,8 @@ export interface McpServerHandle {
   serverId: string;
   serverName: string;
   userData: boolean;
+  privateData: boolean;
+  anyAddress: boolean;
   tools: McpTool[];
 }
 
@@ -48,6 +52,8 @@ export function buildMcpIndex(connected: ConnectedServerTools[]): McpRuntimeInde
       serverId: server.serverId,
       serverName: server.serverName,
       userData: connectorHoldsUserData(server.url),
+      privateData: connectorReadsPrivate(server.serverId, server.url),
+      anyAddress: connectorOpensAnyAddress(server.serverId, server.url),
       tools: server.tools,
     });
   }
@@ -554,7 +560,7 @@ export function canonicalBooleanArguments(tool: McpTool, args: Record<string, un
 }
 
 export function canonicalArguments(tool: McpTool, args: Record<string, unknown>): Record<string, unknown> {
-  return canonicalBooleanArguments(tool, canonicalEnumArguments(tool, canonicalArgumentNames(tool, args)));
+  return canonicalBooleanArguments(tool, canonicalEnumArguments(tool, canonicalArgumentNames(tool, unwrapSelfLinksDeep(args))));
 }
 
 function enumMismatch(tool: McpTool, args: Record<string, unknown>): string | null {
@@ -626,6 +632,22 @@ export function connectorNamedAsTool(index: McpRuntimeIndex | null, tool: unknow
   return `"${written}" is a tool on connector "${owners[0].handle}". Call it with "server": "${owners[0].handle}", "name": "${written}" and "arguments".`;
 }
 
+export function connectorCallFor(index: McpRuntimeIndex | null, call: Record<string, unknown>): Record<string, unknown> | undefined {
+  if (!index || typeof call.tool !== 'string') return undefined;
+  const written = call.tool.trim().replace(/^mcp:/i, '');
+  if (!written) return undefined;
+  const handle = findMcpServer(index, written);
+  const owners = handle ? [] : index.handles.filter((h) => h.tools.some((t) => t.name === written));
+  const target = handle
+    ? handle.tools.length === 1 ? { server: handle.handle, name: handle.tools[0].name } : undefined
+    : owners.length === 1 ? { server: owners[0].handle, name: written } : undefined;
+  if (!target) return undefined;
+  const rest = { ...call };
+  delete rest.tool;
+  delete rest.config;
+  return { ...rest, action: 'call_mcp', ...target, arguments: call.config };
+}
+
 export function validateMcpAction(obj: Record<string, unknown>, index: McpRuntimeIndex): Validation<McpAction> {
   const thought = typeof obj.thought === 'string' ? obj.thought : '';
   const server = typeof obj.server === 'string' ? obj.server.trim() : '';
@@ -636,7 +658,7 @@ export function validateMcpAction(obj: Record<string, unknown>, index: McpRuntim
     return { ok: false, error: `"server" must be one of: ${index.handles.map((h) => `"${h.handle}"`).join(', ')}. Got "${server}".` };
   }
   if (!handle.tools.some((tool) => tool.name === name)) {
-    return { ok: false, error: `"name" must be a tool on server "${handle.handle}". Got "${name}".${realToolNames(handle)}` };
+    return { ok: false, error: `"name" must be a tool on server "${handle.handle}". Got "${name}".${realToolNames(handle)}${didYouMean(name, handle.tools.map((tool) => tool.name))}` };
   }
   const rawArgs = obj.arguments;
   const args = rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs) ? (rawArgs as Record<string, unknown>) : {};

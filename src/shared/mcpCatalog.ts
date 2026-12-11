@@ -1,3 +1,4 @@
+import { PUBLIC_DATA_CONNECTOR_IDS, findBuiltinConnector, readsAnyPage } from './builtinConnectors';
 import { isSiteConnectorUrl } from './siteConnectors';
 
 export type McpAuthKind =
@@ -75,11 +76,21 @@ export function findCatalogEntry(url: string): McpCatalogEntry | undefined {
   return MCP_CATALOG.find((entry) => normalizeMcpUrl(entry.url) === target);
 }
 
+export function connectorReadsPrivate(id: string, url: string): boolean {
+  if (findBuiltinConnector(id)) return !PUBLIC_DATA_CONNECTOR_IDS.includes(id);
+  return findCatalogEntry(url ?? '')?.category !== 'docs';
+}
+
+export function connectorOpensAnyAddress(id: string, url: string): boolean {
+  return findBuiltinConnector(id) ? readsAnyPage(id) : !findCatalogEntry(url ?? '');
+}
+
 export function connectorHoldsUserData(url: string): boolean {
   const trimmed = (url ?? '').trim().toLowerCase();
   if (
     trimmed === 'builtin://x' || trimmed === 'builtin://ptt' || trimmed === 'builtin://translate' || trimmed === 'builtin://page'
-    || trimmed === 'builtin://twlaw' || trimmed === 'builtin://lyrics' || isSiteConnectorUrl(trimmed)
+    || trimmed === 'builtin://twlaw' || trimmed === 'builtin://lyrics' || trimmed === 'builtin://maps' || trimmed === 'builtin://youtube'
+    || isSiteConnectorUrl(trimmed)
   ) return false;
   if (trimmed.startsWith('builtin://')) return true;
   const entry = findCatalogEntry(trimmed);

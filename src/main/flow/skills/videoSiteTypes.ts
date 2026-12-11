@@ -4,6 +4,7 @@ import type { FetchLimit } from '../../downloader/streamTypes';
 import type { YtdlDownloadResult } from '../../youtubeDownload';
 import type { SizeLimit, YtdlChoice, YtdlDestination, YtdlPick, YtdlProgressSample } from '../../../shared/ytdl';
 import type { VideoRef } from '../../../shared/linkSites/types';
+import type { FlowButton } from '../../../shared/types';
 import type { VideoSeries } from '../../../shared/videoEpisodes';
 import type { ReadAccess } from './readAccess';
 import type { SubtitleCue } from './srt';
@@ -71,6 +72,12 @@ export interface VideoSiteBase {
   chatCover?(info: VideoInfo): Promise<string>;
   open?(ref: VideoRef): Promise<string>;
   search?(ref: VideoRef, signal?: AbortSignal, access?: Pick<ReadAccess, 'signIn'>): Promise<VideoSearchResult[]>;
+  searchList?(ref: VideoRef, plain: boolean, signal?: AbortSignal, access?: VideoReadAccess): Promise<VideoSearchList | null>;
+}
+
+export interface VideoSearchList {
+  text: string;
+  buttons: FlowButton[];
 }
 
 export interface VideoSearchResult {

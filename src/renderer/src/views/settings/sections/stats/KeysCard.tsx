@@ -1,14 +1,14 @@
 import React, { useMemo } from 'react';
 import { Box, Group, Stack, Text, Tooltip } from '@mantine/core';
-import { KeyRound, Snowflake, TriangleExclamationPoint } from 'lucide-react';
+import { KeyRound } from 'lucide-react';
 import { SectionCard, SectionTitle } from '../../components';
 import { formatTokenCount } from '../../../../../../shared/tokenEstimate';
 import { fillTemplate } from '../../../../../../shared/fillTemplate';
-import type { ByokInstanceSnapshot } from '../../../../../../shared/types';
+import type { ByokInstanceSnapshot, KeyCacheCounts } from '../../../../../../shared/types';
 import { byokModelLabel } from '../../../../../../shared/byokModelLabel';
 import { HelpDot } from './parts';
 import { OUTCOME_TEXT } from './colors';
-import { sumCounts } from './aggregate';
+import { formatShare, sumCounts } from './aggregate';
 import type { StatsAggregate } from './aggregate';
 import classes from './stats.module.css';
 
@@ -25,6 +25,7 @@ interface KeyRow {
   requests: number;
   failures: number;
   cooldowns: number;
+  cache: KeyCacheCounts;
   tokens: number;
   share: number;
 }
@@ -45,6 +46,7 @@ function buildRows(stats: StatsAggregate, instances: ByokInstanceSnapshot[]): Ke
       requests,
       failures: entry.requests.failure + entry.requests.timeout,
       cooldowns: entry.cooldowns,
+      cache: entry.cache,
       tokens: entry.tokens.input + entry.tokens.output,
       share: 0,
     });
@@ -53,18 +55,20 @@ function buildRows(stats: StatsAggregate, instances: ByokInstanceSnapshot[]): Ke
   return rows.sort((a, b) => b.requests - a.requests);
 }
 
-const Badge: React.FC<{ icon: React.ReactNode; label: string; value: number; color: string }> = ({
-  icon, label, value, color,
-}) => (
-  <Tooltip label={label} position="top">
-    <Group gap={4} wrap="nowrap" c={color} style={{ cursor: 'help' }}>
-      {icon}
-      <Text fz="var(--font-size-sm)" fw={600} style={{ fontVariantNumeric: 'tabular-nums' }}>
-        {value.toLocaleString()}
-      </Text>
-    </Group>
-  </Tooltip>
-);
+const Figure: React.FC<{ text: string; color?: string; hint?: string }> = ({ text, color, hint }) => {
+  const figure = (
+    <Text
+      fz="var(--font-size-sm)"
+      fw={color ? 600 : 400}
+      c={color ?? 'dimmed'}
+      style={{ fontVariantNumeric: 'tabular-nums', cursor: hint ? 'help' : undefined, whiteSpace: 'nowrap' }}
+    >
+      {text}
+    </Text>
+  );
+  if (!hint) return figure;
+  return <Tooltip label={hint} multiline maw={320} position="top">{figure}</Tooltip>;
+};
 
 export const KeysCard: React.FC<Props> = ({ stats, instances, t }) => {
   const rows = useMemo(() => buildRows(stats, instances), [stats, instances]);
@@ -88,24 +92,25 @@ export const KeysCard: React.FC<Props> = ({ stats, instances, t }) => {
               </Group>
               <Group gap={14} wrap="nowrap" style={{ flexShrink: 0 }}>
                 {row.cooldowns > 0 && (
-                  <Badge
-                    icon={<Snowflake size={13} />}
-                    label={t('settings.stats.keys.cooldowns')}
-                    value={row.cooldowns}
+                  <Figure
+                    text={fillTemplate(t('settings.stats.keys.cooldownCount'), { count: row.cooldowns.toLocaleString() })}
                     color={OUTCOME_TEXT.timeout}
+                    hint={t('settings.stats.keys.cooldowns')}
                   />
                 )}
                 {row.failures > 0 && (
-                  <Badge
-                    icon={<TriangleExclamationPoint size={13} />}
-                    label={t('settings.stats.keys.failures')}
-                    value={row.failures}
+                  <Figure
+                    text={fillTemplate(t('settings.stats.keys.failureCount'), { count: row.failures.toLocaleString() })}
                     color={OUTCOME_TEXT.failure}
                   />
                 )}
-                <Text fz="var(--font-size-sm)" c="dimmed" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                  {fillTemplate(t('settings.stats.keys.tokens'), { count: formatTokenCount(row.tokens) })}
-                </Text>
+                {row.cache.read > 0 && (
+                  <Figure
+                    text={fillTemplate(t('settings.stats.keys.cached'), { share: formatShare(row.cache.read, row.cache.input) })}
+                    hint={t('settings.stats.keys.cached.hint')}
+                  />
+                )}
+                <Figure text={fillTemplate(t('settings.stats.keys.tokens'), { count: formatTokenCount(row.tokens) })} />
                 <Group gap={4} wrap="nowrap" align="baseline" justify="flex-end" style={{ minWidth: 72 }}>
                   <Text
                     fz="var(--font-size-md)"

@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { FlowButton } from '../../shared/types';
 import { builtinFlowRight } from '../../shared/builtinFlowRight';
+import { PLACE_FLOW_ID } from '../../shared/placeLine';
 import { telegramCallbackData } from './callbackRouter';
 
 export const FLOW_BUTTON_CB_PREFIX = 'fb';
@@ -39,7 +40,7 @@ export function registerFlowButton(
 ): string {
   prune(now);
   const token = randomBytes(12).toString('base64url');
-  const shared = isAnalysisButton(owner.flowId, button.input);
+  const shared = owner.flowId === PLACE_FLOW_ID || isAnalysisButton(owner.flowId, button.input);
   live.set(token, {
     flowId: owner.flowId, input: button.input, chatId: owner.chatId, userId: owner.userId,
     expiresAt: now + (shared ? SHARED_BUTTON_TTL_MS : BUTTON_TTL_MS),

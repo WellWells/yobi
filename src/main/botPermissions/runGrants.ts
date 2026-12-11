@@ -4,7 +4,7 @@ import type { BotRights } from '../../shared/botPermissions';
 import type { AgentRunState } from '../../shared/types';
 import { isBotSelfAccount, parseBotChatKey } from '../memory/memoryContext';
 import { loadUserMemory } from '../memory/memoryStore';
-import { computeBotConnectorChanges, computeBotFlowAdmin, getBotRights } from './rights';
+import { computeBotConnectorChanges, computeBotFlowAdmin, computeBotReadsAnywhere, getBotRights } from './rights';
 
 type BotRunGrants = NonNullable<AgentRunState['botGrants']>;
 
@@ -19,6 +19,13 @@ export async function botChatApprovesConnectorChanges(chatKey: string): Promise<
   if (!parsed) return false;
   const state = await loadUserMemory().catch(() => null);
   return computeBotConnectorChanges(state, parsed.platform, parsed.userId, parsed.chatId);
+}
+
+export async function botChatReadsAnywhere(chatKey: string): Promise<boolean> {
+  const parsed = parseBotChatKey(chatKey);
+  if (!parsed) return false;
+  const state = await loadUserMemory().catch(() => null);
+  return computeBotReadsAnywhere(state, parsed.platform, parsed.userId, parsed.chatId);
 }
 
 export async function botChatFlowBuilder(chatKey: string): Promise<{ owner: boolean } | null> {

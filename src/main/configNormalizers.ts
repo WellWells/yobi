@@ -123,6 +123,8 @@ export function normalizeConfig(raw: unknown): Config {
     taiwanLawEnabled: obj.taiwanLawEnabled === true,
     yahooRealtimeEnabled: obj.yahooRealtimeEnabled === true,
     lyricsConnectorEnabled: obj.lyricsConnectorEnabled !== false,
+    mapsConnectorEnabled: obj.mapsConnectorEnabled !== false,
+    youtubeConnectorEnabled: obj.youtubeConnectorEnabled !== false,
     translateConnectorEnabled: obj.translateConnectorEnabled !== false,
     pageConnectorEnabled: obj.pageConnectorEnabled !== false,
     officeConnectorEnabled: obj.officeConnectorEnabled === true,

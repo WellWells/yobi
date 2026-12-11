@@ -36,10 +36,6 @@ void main() {
   p.x *= uSize.x / uSize.y;
   float t = uTime;
 
-  // The cloth: the plane is bent gently by two slow waves, so the sheets fold instead of sliding.
-  // Small bends: diagonal folds, not blobs that squirm. The waves are short enough that a window
-  // always holds a whole one (never a single sheet from edge to edge), and each sheet covers
-  // under half of its wave, so the page colour and two or three sheets show together.
   vec2 w = p + 0.1 * vec2(sin(p.y * 2.0 + t * 0.9), cos(p.x * 1.7 - t * 0.7));
 
   float a = 0.5 + 0.5 * sin(w.x * 2.4 + w.y * 1.7 + t * 0.6);
@@ -53,7 +49,6 @@ void main() {
   color = mix(color, uSheetC, smoothstep(0.55, 1.0, c) * 0.7);
   color = mix(color, uSheen, smoothstep(0.75, 1.0, crest) * ${BACKDROP_SHEEN_ALPHA.toFixed(2)});
 
-  // Dither: one 8-bit step of triangular noise, fixed per pixel, added before the colour is rounded.
   float noise = hash(gl_FragCoord.xy) + hash(gl_FragCoord.xy + 31.7) - 1.0;
   gl_FragColor = vec4(color + noise / 255.0, 1.0);
 }`;

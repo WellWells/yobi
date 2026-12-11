@@ -76,8 +76,22 @@ export async function isCloudflareChallengeActive(wc: WebContents, appSelector: 
   }
 }
 
-export const INJECTED_SLEEP_JS = `function sleep(ms) {
-    return new Promise(function(r) { setTimeout(r, ms); });
+export const PAGE_STOP_FLAG = '__yobiStopRequestedAt';
+
+export const PAGE_STOPPED_ERROR = 'YOBI_PAGE_STOPPED';
+
+export const INJECTED_SLEEP_JS = `var yobiScriptStartedAt = Date.now();
+  function stopRequested() {
+    var at = window[${JSON.stringify(PAGE_STOP_FLAG)}];
+    return typeof at === 'number' && at >= yobiScriptStartedAt;
+  }
+  function sleep(ms) {
+    return new Promise(function(r, j) {
+      setTimeout(function() {
+        if (stopRequested()) j(new Error(${JSON.stringify(`${PAGE_STOPPED_ERROR}: the page was told to stop`)}));
+        else r();
+      }, ms);
+    });
   }`;
 
 export const INJECTED_WAIT_FOR_JS = `function waitFor(conditionFn, label, timeout, interval) {
@@ -89,6 +103,11 @@ export const INJECTED_WAIT_FOR_JS = `function waitFor(conditionFn, label, timeou
       try { initial = conditionFn(); } catch(e) { initial = undefined; }
       if (initial) { resolve(initial); return; }
       var handle = setInterval(function() {
+        if (typeof stopRequested === 'function' && stopRequested()) {
+          clearInterval(handle);
+          reject(new Error(${JSON.stringify(`${PAGE_STOPPED_ERROR}: the page was told to stop`)}));
+          return;
+        }
         if (Date.now() - waitStart > timeout) {
           clearInterval(handle);
           reject(new Error('Timeout waiting for: ' + (label || 'condition')));

@@ -665,7 +665,7 @@ function sendAnthropicChat(
     model,
     prompt: historyFor(prompt, 'anthropic', model, tools !== undefined),
     cachePrefix: options.cachePrefix === true,
-    ...(options.cacheHead ? { cacheHead: options.cacheHead } : {}),
+    ...(options.cacheHeads?.length ? { cacheHeads: options.cacheHeads } : {}),
     ...(tools ? { tools } : {}),
     idleTimeoutMs,
     totalTimeoutMs: idleTimeoutMs * STREAM_TOTAL_TIMEOUT_FACTOR,
@@ -781,7 +781,7 @@ export async function callByokChat(
   }
   if (result.cutToolCall) sendLog(`⚠️ BYOK reply reached the output limit inside a "${result.cutToolCall}" call — its calls are not run`);
   if (result.usage) {
-    meterReported(result.usage.input, result.usage.output);
+    meterReported(result.usage.input, result.usage.output, result.usage.cachedInput);
     logCacheHit(result.usage);
   } else {
     meterText(byokPromptText(prompt), replyText(result.content, toolCalls));

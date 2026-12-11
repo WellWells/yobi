@@ -1,6 +1,7 @@
 import * as fs from 'node:fs/promises';
 import { spawnTool, toolEnv } from '../youtubeDownload/processTree';
 import { resolveYtdlTools } from '../youtubeDownload/toolState';
+import { ffmpegInput } from './ffmpegInput';
 
 export interface Mp3Tags {
   title: string;
@@ -36,8 +37,8 @@ export function mp3ExtractArgs(input: string, output: string, bitrateKbps: numbe
   const artist = tagText(tags.artist);
   return [
     '-hide_banner', '-loglevel', 'error', '-y',
-    '-i', input,
-    ...(tags.cover ? ['-i', tags.cover] : []),
+    ...ffmpegInput(input),
+    ...(tags.cover ? ffmpegInput(tags.cover) : []),
     '-map', '0:a:0',
     ...cover,
     '-c:a', 'libmp3lame', '-b:a', `${bitrateKbps}k`,

@@ -3,13 +3,14 @@ import {
   CONNECTOR_GRANT_PREFIX,
   connectorGrant,
   isAdminGrantable,
+  isBotGrant,
   isExplicitGrant,
   sortBotGrants,
 } from '../../shared/botPermissions';
 import type { BotApprovePairingResult, BotGrant } from '../../shared/botPermissions';
 import {
   BUILTIN_CALENDAR_SERVER_ID, BUILTIN_CONNECTORS, BUILTIN_OFFICE_SERVER_ID, BUILTIN_PAGE_SERVER_ID, BUILTIN_PTT_SERVER_ID, BUILTIN_TRANSLATE_SERVER_ID,
-  BUILTIN_TWLAW_SERVER_ID, BUILTIN_YAHOO_REALTIME_SERVER_ID, BUILTIN_LYRICS_SERVER_ID, BUILTIN_YOBI_SERVER_ID,
+  BUILTIN_TWLAW_SERVER_ID, BUILTIN_YAHOO_REALTIME_SERVER_ID, BUILTIN_LYRICS_SERVER_ID, BUILTIN_MAPS_SERVER_ID, BUILTIN_YOBI_SERVER_ID, BUILTIN_YOUTUBE_SERVER_ID,
 } from '../../shared/builtinConnectors';
 import { siteConnectorServerId } from '../../shared/siteConnectors';
 import { clipLine } from '../../shared/textBudget';
@@ -18,7 +19,9 @@ const LATER_CONNECTORS: readonly string[] = [BUILTIN_PTT_SERVER_ID, BUILTIN_CALE
 
 const CONNECTORS_AFTER_MANAGE: readonly string[] = [BUILTIN_TWLAW_SERVER_ID];
 
-const CONNECTORS_AFTER_ANALYZE: readonly string[] = [siteConnectorServerId('netflix'), siteConnectorServerId('zhihu'), BUILTIN_YAHOO_REALTIME_SERVER_ID, BUILTIN_LYRICS_SERVER_ID];
+const CONNECTORS_AFTER_ANALYZE: readonly string[] = [
+  siteConnectorServerId('netflix'), siteConnectorServerId('zhihu'), BUILTIN_YAHOO_REALTIME_SERVER_ID, BUILTIN_LYRICS_SERVER_ID, BUILTIN_MAPS_SERVER_ID, BUILTIN_YOUTUBE_SERVER_ID,
+];
 
 const NOT_CONNECTOR_GRANTS: readonly string[] = [BUILTIN_YOBI_SERVER_ID];
 
@@ -109,7 +112,7 @@ export function accountAuthority(actor: AccountActor, target: ManagedAccount): {
 }
 
 export function mayToggleGrant(actor: AccountActor, grant: BotGrant): boolean {
-  if (!ACCOUNT_GRANT_CANDIDATES.includes(grant)) return false;
+  if (!ACCOUNT_GRANT_CANDIDATES.includes(grant) || !isBotGrant(grant)) return false;
   return actor.owner || isAdminGrantable(grant);
 }
 

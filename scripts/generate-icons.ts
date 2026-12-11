@@ -1,3 +1,4 @@
+import './useProjectTmp';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 const pngToIco = (require('png-to-ico') as { default: (input: string | Buffer | string[]) => Promise<Buffer> }).default;

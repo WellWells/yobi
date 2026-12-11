@@ -70,6 +70,7 @@ interface PendingEntry {
   clientToken?: string;
   progress?: string;
   cancel: () => void;
+  stop?: () => void;
 }
 
 export class FlowQueue {
@@ -97,6 +98,7 @@ export class FlowQueue {
       progress: item.progress,
       agentRunId: item.agentRunId,
       clientToken: item.clientToken,
+      ...(item.status === 'running' && item.stop ? { stopBy: 'cancel' as const } : {}),
     }));
   }
 
@@ -113,6 +115,14 @@ export class FlowQueue {
     this.cancelled.add(taskId);
     this.removeEntry(taskId);
     entry.cancel();
+    return true;
+  }
+
+  stop(taskId: string): boolean {
+    if (this.cancelQueued(taskId)) return true;
+    const entry = this.pending.find((e) => e.id === taskId);
+    if (entry?.status !== 'running' || !entry.stop) return false;
+    entry.stop();
     return true;
   }
 
@@ -144,6 +154,7 @@ export class FlowQueue {
     clientToken?: string,
     pool: QueuePool = 'shared',
     conversation?: string,
+    stop?: () => void,
   ): Promise<T> {
     let resolveResult!: (result: T) => void;
     const resultPromise = new Promise<T>((res) => { resolveResult = res; });
@@ -156,6 +167,7 @@ export class FlowQueue {
       agentRunId,
       clientToken,
       cancel: () => resolveResult(makeErrorResult(new Error(QUEUE_CANCELLED))),
+      stop,
     });
     this.onChange?.();
 

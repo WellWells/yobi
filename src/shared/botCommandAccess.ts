@@ -3,7 +3,7 @@ import type { BotPlatform, FlowDefinition, SkillInstance, SkillType } from './ty
 import { parseBotPlatform } from './types';
 import { botStepTargets, splitTargets } from './botRecipients';
 import { HOTKEY_SELECTION_VAR } from './flowReferenceCheck';
-import { extractTemplateVariables } from './templateVariables';
+import { extractTemplateVariables, outsideShellVariables } from './templateVariables';
 
 export function normalizeAllowedUserIds(raw: readonly string[] | undefined): string[] {
   const seen = new Set<string>();
@@ -42,6 +42,8 @@ function stepReadsOwnerData(step: StepShape): boolean {
   }
   if (OWNER_DATA_STEP_TYPES.has(step.type) && !(step.type === 'clipboard' && (step.config?.action ?? '').trim() === 'write')) return true;
   if (step.type === 'llm' && !['', 'false'].includes((step.config?.useUserMemory ?? '').trim())) return true;
+  if (step.type === 'llm' && !['', 'false'].includes((step.config?.useTools ?? '').trim())) return true;
+  if (step.type === 'shell' && outsideShellVariables(step.config?.command).length > 0) return true;
   return referencesOwnerData(step.config);
 }
 

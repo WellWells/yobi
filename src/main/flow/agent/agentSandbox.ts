@@ -1,14 +1,20 @@
 import { existsSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import { app } from 'electron';
 import type { SkillType } from '../../../shared/types';
 import { getOutputDir } from '../../files';
 import { yobiDownloadsDir } from '../../downloadsCache';
-import { expandHome, resolveWritePath } from '../skills/fileOps';
+import { resolveWritePath } from '../skills/fileOps';
 import { sensitivePathReason } from './sensitivePaths';
 import { withTypographyFallback } from './agentPathTypography';
 import { chatMediaDir } from '../../chatMedia';
+import { isRemoteDrive } from './localVolumes';
+import { appPrivateDirs, driveRelativeReason, expandAgentPath, unexpandedVariableReason } from './readScope';
+import { isNonLocal, isWithinRoots, resolveReal } from './rootContainment';
+
+export { isWithinRoots, isWithinRootsReal } from './rootContainment';
 
 export const WORKSPACE_FOLDER = 'the workspace folder (Downloads/Yobi)';
 
@@ -50,10 +56,10 @@ function inNamedFolder(relative: string): string | null {
 }
 
 export async function resolveAgentReadPath(raw: string): Promise<string> {
-  const expanded = expandHome(raw.trim());
-  if (path.isAbsolute(expanded)) return withTypographyFallback(expanded);
+  const expanded = expandAgentPath(raw);
+  if (path.isAbsolute(expanded)) return (await isRemoteDrive(expanded)) ? expanded : withTypographyFallback(expanded);
   const named = inNamedFolder(expanded);
-  if (named) return withTypographyFallback(named);
+  if (named) return (await isRemoteDrive(named)) ? named : withTypographyFallback(named);
   const workspace = withTypographyFallback(path.join(workspacePath() || await getOutputDir(), expanded));
   if (existsSync(workspace)) return workspace;
   const older = withTypographyFallback(path.join(await getOutputDir(), expanded));
@@ -62,13 +68,13 @@ export async function resolveAgentReadPath(raw: string): Promise<string> {
 
 export async function resolveAgentWritePath(folderRaw: string, filenameRaw: string): Promise<string> {
   const workspace = workspacePath() || await getOutputDir();
-  const folder = expandHome(folderRaw.trim());
+  const folder = expandAgentPath(folderRaw);
   const filename = filenameRaw.trim();
   if (folder) {
     const base = path.isAbsolute(folder) ? folder : inNamedFolder(folder) ?? path.join(workspace, folder);
     return resolveWritePath(base, filename);
   }
-  const expanded = expandHome(filename);
+  const expanded = expandAgentPath(filename);
   const named = expanded && !path.isAbsolute(expanded) ? inNamedFolder(expanded) : null;
   if (named) return resolveWritePath(path.dirname(named), path.basename(named));
   return resolveWritePath(workspace, filename);
@@ -85,7 +91,10 @@ export async function agentNamedFolders(): Promise<Array<{ dir: string; name: st
     return dir ? [{ dir, name: folder.name }] : [];
   });
   const workspace = workspacePath();
-  return [...(workspace ? [{ dir: workspace, name: '.' }] : []), ...named, { dir: await getOutputDir(), name: '.' }];
+  return [
+    ...(workspace ? [{ dir: workspace, name: '.' }] : []), ...named, { dir: await getOutputDir(), name: '.' },
+    { dir: os.homedir(), name: '~' },
+  ];
 }
 
 function inside(dir: string, file: string): string | null {
@@ -104,9 +113,12 @@ export async function agentReadPathFor(file: string): Promise<string | null> {
     if (rel) return `${folder.name}/${rel}`;
   }
   const rel = inside(await getOutputDir(), file);
-  if (!rel || READ_FOLDERS[rel.split('/')[0].toLowerCase()]) return null;
-  if (workspace && existsSync(path.join(workspace, ...rel.split('/')))) return null;
-  return rel;
+  const shadowed = rel !== null && workspace !== '' && existsSync(path.join(workspace, ...rel.split('/')));
+  if (rel && !READ_FOLDERS[rel.split('/')[0].toLowerCase()] && !shadowed) return rel;
+  if (sensitivePathReason(file, await getAgentFileRoots(), appPrivateDirs())) return null;
+  const home = inside(os.homedir(), file);
+  if (home) return `~/${home}`;
+  return path.resolve(file).split(path.sep).join('/');
 }
 
 export async function withAgentReadPath(
@@ -130,43 +142,6 @@ export async function getAgentFileRoots(): Promise<string[]> {
 
 export async function getAgentWriteRoots(): Promise<string[]> {
   return [await agentWorkspaceDir()];
-}
-
-export function isWithinRoots(resolvedAbs: string, roots: string[]): boolean {
-  const target = path.resolve(resolvedAbs);
-  return roots.some((root) => {
-    const rel = path.relative(path.resolve(root), target);
-    return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
-  });
-}
-
-function isNonLocal(target: string): boolean {
-  const abs = path.resolve(target);
-  return abs.startsWith('\\\\') || abs.startsWith('//');
-}
-
-async function resolveReal(target: string): Promise<string> {
-  const abs = path.resolve(target);
-  let head = abs;
-  const tail: string[] = [];
-  for (;;) {
-    try {
-      const real = await fs.realpath(head);
-      return tail.length > 0 ? path.join(real, ...tail.reverse()) : real;
-    } catch {
-      const parent = path.dirname(head);
-      if (parent === head) return abs;
-      tail.push(path.basename(head));
-      head = parent;
-    }
-  }
-}
-
-export async function isWithinRootsReal(target: string, roots: readonly string[]): Promise<boolean> {
-  if (isNonLocal(target)) return false;
-  const realTarget = await resolveReal(target);
-  const realRoots = await Promise.all(roots.map((root) => resolveReal(root)));
-  return isWithinRoots(realTarget, realRoots);
 }
 
 export async function agentWorkspaceDir(): Promise<string> {
@@ -194,33 +169,50 @@ async function targetPathForTool(
 }
 
 const READ_DENIAL = `access denied: "%s" is outside the folders this agent may read (${WORKSPACE_FOLDER}, Documents, Downloads, Desktop, and chat-media for the chat's pictures). Do not retry it or a variation of it — ask the user to place the file in one of those folders, or use another tool.`;
-const WRITE_DENIAL = `access denied: this would write to "%s". You may only write inside ${WORKSPACE_FOLDER} — you can READ from Documents, Downloads and Desktop, but not write there. Do not retry it or a variation of it: leave "folder" blank to write to the workspace folder, and tell the user the path so they can move the file where they want it.`;
+const WRITE_DENIAL = `access denied: this would write to "%s". You may only write inside ${WORKSPACE_FOLDER}; other folders can be read, not written. Do not retry it or a variation of it: leave "folder" blank to write to the workspace folder, and tell the user the path so they can move the file where they want it.`;
+const NETWORK_DENIAL = `access denied: "%s" is not on this computer's own drives (a network or unreachable path). Do not retry it or a variation of it — ask the user to copy the file into ${WORKSPACE_FOLDER}, or use another tool.`;
+const SENSITIVE_DENIAL = (reason: string): string =>
+  `access denied: ${reason}. Do not retry it or a variation of it — tell the user what you needed and let them handle it themselves.`;
 
 export async function denyReasonForFileTool(
   tool: SkillType,
   config: Record<string, string>,
   roots: string[],
+  readAnywhere = false,
 ): Promise<string | null> {
+  const write = tool === 'file_write';
+  const rawFields = write ? [config.folder, config.filename] : tool === 'file_list' ? [config.directory] : tool === 'file_read' ? [config.path] : [];
+  const spelling = rawFields.map((raw) => (raw ? driveRelativeReason(raw) ?? unexpandedVariableReason(raw) : null)).find((reason) => reason !== null);
+  if (spelling) return spelling;
   const resolved = await targetPathForTool(tool, config);
   if (resolved === undefined) return null;
 
-  const write = tool === 'file_write';
+  const anywhere = readAnywhere && !write;
   const template = write ? WRITE_DENIAL : READ_DENIAL;
   const asked = write
     ? [config.folder, config.filename].map((part) => (part ?? '').trim()).filter(Boolean).join(' / ')
     : (config.path ?? config.directory ?? '').trim();
   const shown = asked || '(the default location)';
   const deny = (): string => template.replace('%s', shown);
+  const offDisk = (): string => (anywhere ? NETWORK_DENIAL.replace('%s', shown) : deny());
 
-  if (isNonLocal(resolved)) return deny();
+  if (isNonLocal(resolved)) return offDisk();
+  const realNamed = await Promise.all(roots.map((root) => resolveReal(root)));
+  const underNamed = isWithinRoots(resolved, roots) || isWithinRoots(resolved, realNamed);
+  if (!underNamed && await isRemoteDrive(resolved)) return offDisk();
 
-  const sensitive = sensitivePathReason(resolved, roots);
-  if (sensitive) {
-    return `access denied: ${sensitive}. Do not retry it or a variation of it — tell the user what you needed and let them handle it themselves.`;
-  }
+  const appPrivate = appPrivateDirs();
+  const sensitive = sensitivePathReason(resolved, roots, appPrivate);
+  if (sensitive) return SENSITIVE_DENIAL(sensitive);
 
-  const effectiveRoots = write ? await getAgentWriteRoots() : roots;
+  const realRoots = write ? await Promise.all((await getAgentWriteRoots()).map((root) => resolveReal(root))) : realNamed;
   const realTarget = await resolveReal(resolved);
-  const realRoots = await Promise.all(effectiveRoots.map((root) => resolveReal(root)));
+  if (isNonLocal(realTarget) && !isWithinRoots(realTarget, realRoots)) return offDisk();
+  if (realTarget !== resolved) {
+    const realPrivate = await Promise.all(appPrivate.map((dir) => resolveReal(dir)));
+    const sensitiveReal = sensitivePathReason(realTarget, [...realNamed, ...realRoots], [...appPrivate, ...realPrivate]);
+    if (sensitiveReal) return SENSITIVE_DENIAL(sensitiveReal);
+  }
+  if (anywhere) return null;
   return isWithinRoots(realTarget, realRoots) ? null : deny();
 }

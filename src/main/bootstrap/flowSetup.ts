@@ -20,6 +20,7 @@ import {
 import { loadLanguageData } from '../i18n';
 import { FlowManager } from '../flow';
 import { loadRecipientDirectory } from '../flow/botRecipientDirectory';
+import type { TelegramSenders } from '../flow/types';
 import { appQueueState, type QueueManager } from '../queueManager';
 import type { TelegramRuntime } from '../telegram';
 import type { LineRuntime } from '../line';
@@ -54,25 +55,29 @@ export function initFlowManager(deps: {
 }): FlowManager {
   const { queue, telegramRuntime, lineRuntime, socketBots } = deps;
 
+  const telegramSenders = (signal?: AbortSignal): TelegramSenders => ({
+    sendTelegramMessage: (chatId, text, extras) => telegramRuntime.sendProactive(chatId, text, extras, signal),
+    sendTelegramFile: (chatId, filePath, sendAs, caption, authorizedPaths, extras) => (
+      telegramRuntime.sendProactiveFile(chatId, filePath, sendAs, caption, authorizedPaths, extras, signal)
+    ),
+    editTelegramVideo: (chatId, messageId, filePath, caption, authorizedPaths, extras) => (
+      telegramRuntime.editProactiveVideo(chatId, messageId, filePath, caption, authorizedPaths, extras, signal)
+    ),
+    editTelegramText: (chatId, messageId, text, extras) => telegramRuntime.editProactiveText(chatId, messageId, text, extras, signal),
+    sendTelegramAlbum: (chatId, filePaths, caption, authorizedPaths, replyTo) => (
+      telegramRuntime.sendProactiveAlbum(chatId, filePaths, caption, authorizedPaths, replyTo, signal)
+    ),
+  });
+
   const flowManager = new FlowManager({
     getWorkerWin,
     ensureWorkerWin: () => ensureWorkerWindow(config.targetUrl),
     getTargetUrl: () => config.targetUrl,
     getResponseTimeoutMs: () => config.responseTimeout,
-    sendTelegramMessage: async (chatId, text, extras) => {
-      await telegramRuntime.sendProactive(chatId, text, extras);
-    },
+    ...telegramSenders(),
+    telegramSendersUntil: telegramSenders,
     deleteTelegramMessage: (chatId, messageId) => telegramRuntime.deleteMessage(chatId, messageId),
     telegramStickers: () => telegramRuntime.stickerApi(),
-    sendTelegramFile: async (chatId, filePath, sendAs, caption, authorizedPaths, extras) => {
-      await telegramRuntime.sendProactiveFile(chatId, filePath, sendAs, caption, authorizedPaths, extras);
-    },
-    editTelegramVideo: (chatId, messageId, filePath, caption, authorizedPaths, extras) => (
-      telegramRuntime.editProactiveVideo(chatId, messageId, filePath, caption, authorizedPaths, extras)
-    ),
-    sendTelegramAlbum: async (chatId, filePaths, caption, authorizedPaths, replyTo) => {
-      await telegramRuntime.sendProactiveAlbum(chatId, filePaths, caption, authorizedPaths, replyTo);
-    },
     sendLineMessage: async (userId, text) => {
       await lineRuntime.sendProactive(userId, text);
     },

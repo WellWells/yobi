@@ -46,6 +46,7 @@ import { useBotAccess } from './settings/hooks/useBotAccess';
 import { MemorySection } from './settings/sections/MemorySection';
 import { TAG_SETS, useSettingsNav } from './settings/hooks/useSettingsNav';
 import type { Category } from './settings/hooks/useSettingsNav';
+import { APP_CATEGORIES_START } from './settings/hooks/settingsSearch';
 import { GeneralSection } from './settings/sections/GeneralSection';
 import { ShortcutsSection } from './settings/sections/ShortcutsSection';
 import { AppearanceSection } from './settings/sections/AppearanceSection';
@@ -137,7 +138,7 @@ export const SettingsView: React.FC = () => {
   const [rootRef, compactNav] = useWidthBelow(SETTINGS_NAV_COMPACT_BELOW);
   useLayoutEffect(() => {
     contentRef.current?.scrollTo({ top: 0 });
-  }, [nav.activeCategory, nav.isSearching]);
+  }, [nav.activeCategory, nav.isSearching, nav.requestCount]);
 
   const secretScopes = useSecretHealthStore(useShallow((s) => s.failures.map((failure) => failure.scope)));
   const alertCategories = useMemo(
@@ -249,23 +250,26 @@ export const SettingsView: React.FC = () => {
   const activeNavKey = page === 'settings' ? (nav.isSearching ? '' : nav.activeCategory) : page;
   const firstNavKey = nav.navCategoryDefs[0]?.id ?? '';
   const tabbableNavKey = activeNavKey || firstNavKey;
+  const navDivider = compactNav ? <Divider orientation="vertical" my={6} mx={4} /> : <Divider my={4} />;
   const navEntries = (
     <>
       {nav.navCategoryDefs.map((cat) => (
-        <NavItem
-          tabbable={tabbableNavKey === cat.id}
-          key={cat.id}
-          icon={cat.icon}
-          label={cat.label}
-          active={page === 'settings' && !nav.isSearching && nav.activeCategory === cat.id}
-          hasMatch={nav.isSearching && nav.showCategory(cat.id)}
-          alert={alertCategories.has(cat.id)}
-          tab={compactNav}
-          onClick={() => { nav.setSearchQuery(''); nav.setActiveCategory(cat.id); setView('settings'); }}
-        />
+        <React.Fragment key={cat.id}>
+          {cat.id === APP_CATEGORIES_START && navDivider}
+          <NavItem
+            tabbable={tabbableNavKey === cat.id}
+            icon={cat.icon}
+            label={cat.label}
+            active={page === 'settings' && !nav.isSearching && nav.activeCategory === cat.id}
+            hasMatch={nav.isSearching && nav.showCategory(cat.id)}
+            alert={alertCategories.has(cat.id)}
+            tab={compactNav}
+            onClick={() => { nav.setSearchQuery(''); nav.setActiveCategory(cat.id); setView('settings'); }}
+          />
+        </React.Fragment>
       ))}
       {}
-      {compactNav ? <Divider orientation="vertical" my={6} mx={4} /> : <Divider my={4} />}
+      {navDivider}
       <NavItem
         icon={<ScrollText size={14} />}
         label={t('nav.logs')}
@@ -471,6 +475,15 @@ export const SettingsView: React.FC = () => {
             </>
           ))}
 
+          {categoryBlock('links', (
+            <>
+              {}
+              <YtdlToolsSetting t={t} visible={nav.showSection(TAG_SETS.ytdl, 'links')} sectionGap={SECTION_GAP} roster={botAccess.roster} />
+              <MapsLinkSetting analysis={analysis} t={t} visible={nav.showSection(TAG_SETS.maps, 'links')} sectionGap={SECTION_GAP} />
+              <LinkRecognitionSetting t={t} visible={nav.showSection(TAG_SETS.links, 'links')} sectionGap={SECTION_GAP} />
+            </>
+          ))}
+
           {categoryBlock('general', (
             <GeneralSection
               system={system}
@@ -500,14 +513,6 @@ export const SettingsView: React.FC = () => {
               showSection={(tags) => nav.showSection(tags, 'notifications')}
               sectionGap={SECTION_GAP}
             />
-          ))}
-
-          {categoryBlock('links', (
-            <>
-              <MapsLinkSetting analysis={analysis} t={t} visible={nav.showSection(TAG_SETS.maps, 'links')} sectionGap={SECTION_GAP} />
-              <LinkRecognitionSetting t={t} visible={nav.showSection(TAG_SETS.links, 'links')} sectionGap={SECTION_GAP} />
-              <YtdlToolsSetting t={t} visible={nav.showSection(TAG_SETS.ytdl, 'links')} sectionGap={SECTION_GAP} roster={botAccess.roster} />
-            </>
           ))}
 
           {categoryBlock('export', (

@@ -11,6 +11,7 @@ import { GroupHeader } from '../../../components/GroupHeader';
 import { SettingDivider } from '../../../components/SettingDivider';
 import { StatusLine } from '../../../components/StatusLine';
 import { LlmFieldLabel, LlmOption } from './LlmConfigHelp';
+import { LlmTools } from './LlmTools';
 import { buildCapturePaletteOptions, withCapturePalette } from './captureConfig';
 import { PAIR_FIELDS_FROM } from './fieldLayout';
 import { bareOutputUsers, withAnswerText } from './llmOutputUsers';
@@ -48,7 +49,8 @@ export const LlmConfig: React.FC<SkillConfigProps> = ({ step, onChange, t, inser
   const openSettingsCategory = useAppStore((s) => s.openSettingsCategory);
   const captureWidth = useExportSettingsStore((state) => state.capture.width);
   const loadExportSettings = useExportSettingsStore((state) => state.load);
-  const usesUserMemory = step.config.useUserMemory === 'true';
+  const usesTools = step.config.useTools === 'true';
+  const usesUserMemory = step.config.useUserMemory === 'true' && !usesTools;
   const userMemoryOff = useUserMemoryStore((s) => s.snapshot !== null && !s.snapshot.enabled);
   const exportWidth = (step.config.exportWidth ?? '').trim();
   const width = snapCaptureWidth(CAPTURE_WIDTHS.find((value) => String(value) === exportWidth) ?? captureWidth);
@@ -97,6 +99,7 @@ export const LlmConfig: React.FC<SkillConfigProps> = ({ step, onChange, t, inser
       resize="vertical"
       size="sm"
     />
+    <LlmTools step={step} onChange={onChange} t={t} />
     <Stack gap={4}>
       <SelectDropdown
         label={t('flow.skill.llm.provider')}
@@ -245,8 +248,10 @@ export const LlmConfig: React.FC<SkillConfigProps> = ({ step, onChange, t, inser
       hint={t('flow.skill.llm.useUserMemory.hint')}
       t={t}
       checked={usesUserMemory}
+      disabled={usesTools}
       onChange={(e) => onChange({ ...step.config, useUserMemory: e.currentTarget.checked ? 'true' : 'false' })}
     />
+    {usesTools && <Text fz="xs" c="var(--text-muted)">{t('flow.skill.llm.useUserMemory.tools')}</Text>}
     {usesUserMemory && userMemoryOff && (
       <Group gap={8} wrap="nowrap" align="flex-start" justify="space-between" data-llm-user-memory-off="">
         <StatusLine tone="warning">{t('flow.skill.llm.useUserMemory.off')}</StatusLine>

@@ -10,6 +10,15 @@ export function memoryNearlyFull(usedChars: number): boolean {
   return MEMORY_TOTAL_MAX_CHARS - usedChars < MEMORY_FULL_MARGIN_CHARS;
 }
 
+export function memoryRoomLeft(usedChars: number, replacing = 0): number {
+  return Math.max(0, MEMORY_TOTAL_MAX_CHARS - usedChars + replacing);
+}
+
+export function worthSplitting(text: string): boolean {
+  const lines = text.split(/\r?\n/).filter((line) => line.trim());
+  return lines.length > 1 || text.trim().length > MEMORY_ENTRY_MAX_CHARS;
+}
+
 export type UserMemorySource = 'chat' | 'agent' | 'bot' | 'manual';
 
 export interface UserMemoryEntry {
@@ -65,7 +74,7 @@ export const MEMORY_NOTE_KEYS: Record<MemoryNoteOp, string> = {
   review: 'memory.note.review',
 };
 
-export type MemoryEditFailure = 'empty' | 'tooLong' | 'full' | 'duplicate' | 'notFound';
+export type MemoryEditFailure = 'empty' | 'full' | 'duplicate' | 'notFound';
 
 export type MemoryEditResult =
   | { ok: true; snapshot: UserMemorySnapshot }

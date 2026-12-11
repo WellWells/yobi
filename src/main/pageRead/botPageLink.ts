@@ -14,6 +14,7 @@ import { isSingleUrl } from '../urlParser';
 import type { PageRead } from './pageReader';
 
 const PAGE_FORWARD_IMAGES_MAX = 4;
+const PRODUCT_FORWARD_IMAGES_MAX = 10;
 
 export type BotPageRead = { kind: 'forward'; page: PageRead } | { kind: 'agent'; linked: AgentLinkedPage };
 
@@ -89,7 +90,7 @@ export function pageForwardOf(page: PageRead, strings: Record<string, string>): 
   const heading = body.startsWith(page.title) ? page.author : page.title;
   return {
     link: page.url,
-    images: page.images.slice(0, PAGE_FORWARD_IMAGES_MAX),
+    images: page.images.slice(0, page.product ? PRODUCT_FORWARD_IMAGES_MAX : PAGE_FORWARD_IMAGES_MAX),
     opening: [heading, source].filter(Boolean).map(escapePostMarkdown).join('\n'),
     body: escapePostMarkdown(body),
     closing: [replies, page.archived?.url ?? page.url].filter(Boolean).join('\n'),

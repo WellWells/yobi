@@ -56,7 +56,6 @@ export async function requestFactoryReset(): Promise<void> {
 export async function applyPendingFactoryReset(): Promise<void> {
   const marker = getMarkerPath();
   if (!existsSync(marker)) return;
-  await fs.rm(marker, { force: true }).catch(() => {});
   sendLog('♻️ Applying scheduled factory reset on a clean boot...');
 
   try {
@@ -112,5 +111,7 @@ export async function applyPendingFactoryReset(): Promise<void> {
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'unknown error';
     sendLog(`⚠️ Factory reset hit an error (continuing startup): ${message}`);
+  } finally {
+    await fs.rm(marker, { force: true }).catch(() => {});
   }
 }

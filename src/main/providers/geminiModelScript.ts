@@ -109,7 +109,9 @@ export function buildGeminiModelPickerScript(target: GeminiPickerTarget | null):
   }
   function locked(row) { return row.getAttribute('aria-disabled') === 'true'; }
   function thinkingRow() {
-    var others = rows().filter(function(row) { return !row.hasAttribute('data-mode-id') && !row.matches(SIGN_IN_SEL); });
+    var others = rows().filter(function(row) {
+      return !row.hasAttribute('data-mode-id') && !row.matches(SIGN_IN_SEL) && row.getAttribute('aria-haspopup') !== 'true';
+    });
     return others.length === 1 ? others[0] : null;
   }
   function read() {

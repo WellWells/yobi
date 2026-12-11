@@ -240,6 +240,7 @@ export function createWorkerWindow(initialUrl: string, mode: WorkerWindowMode = 
   workerWin.showInactive();
   parkWindowOffscreen(workerWin);
 
+  watchWorkerHealth(workerWin);
   workerWin.on('move', () => rememberWorkerVisibleBounds());
   workerWin.on('resize', () => rememberWorkerVisibleBounds());
 
@@ -370,4 +371,12 @@ export async function showLoginWindowIfNeeded(
     t(strings, 'login.notify.body'),
     'warning',
   );
+}
+
+export function watchWorkerHealth(win: BrowserWindow): void {
+  win.webContents.on('render-process-gone', (_event, details) => {
+    sendLog(`💥 [Worker] page process gone: ${details.reason} (exit code ${details.exitCode})`);
+  });
+  win.on('unresponsive', () => sendLog('⏳ [Worker] page stopped responding'));
+  win.on('responsive', () => sendLog('✅ [Worker] page responding again'));
 }

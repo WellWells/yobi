@@ -5,6 +5,7 @@ import { parseBotPlatform } from '../../shared/types';
 import { SKILL_SPECS } from '../../shared/flowSkillSpecs';
 import { botStepTargets, LINE_SELF_MAX_RECIPIENTS, splitTargets } from '../../shared/botRecipients';
 import type { RecipientIssue } from '../../shared/botRecipients';
+import { variableRunAsCommand } from './shellValues';
 import { isPcAccount } from '../line/flowLineAccount';
 
 const REQUIRED_FIELDS = new Map<SkillType, string[]>(
@@ -92,6 +93,13 @@ function lineVariableIssues(steps: readonly SkillInstance[]): FlowBuildIssue[] {
   return issues;
 }
 
+function shellVariableIssues(steps: readonly SkillInstance[]): FlowBuildIssue[] {
+  return steps.flatMap((step, index): FlowBuildIssue[] => {
+    const name = step.type === 'shell' ? variableRunAsCommand(step.config) : null;
+    return name ? [{ kind: 'shellVariable', step: index + 1, skill: step.type, detail: name }] : [];
+  });
+}
+
 interface LineHere {
   linePc?: boolean;
   lineUnavailable?: boolean;
@@ -129,6 +137,7 @@ export function lintGeneratedFlow(
     ...setupIssues(flow.steps, blocked),
     ...recipientCapIssues(flow.steps),
     ...lineVariableIssues(flow.steps),
+    ...shellVariableIssues(flow.steps),
     ...lineUseIssues(flow.steps, line),
   ];
 }

@@ -13,11 +13,8 @@ import { getLangCache, localizeUserFacingError, t } from '../i18n';
 import { preparePromptForProvider, runAutomation } from '../providers';
 import { byokTargetTakesImages, runByokCompletion } from '../providers/byokClient';
 import { loadByokImages, withByokImages } from '../providers/byokImages';
-import { clickStopGeneration } from '../providers/stopGeneration';
-import { llmLane } from '../flow/lanes';
-import { FlowAbortError } from '../flow/runtime';
+import { workerTurn } from '../flow/workerTurn';
 import { ensureWorkerWindow } from '../windows';
-import { workerWindowUnavailable } from '../workerWindowError';
 import { KbAnalyzeQueue, KB_ANALYZE_ERROR_KEYS } from '../knowledge/kbAnalyze';
 import type { AnalyzeInput } from '../knowledge/kbAnalyze';
 import { deleteKbFiles, importIntoKb, joinKbFiles, readKbPreview, resolveKbFile } from '../knowledge/kbFiles';
@@ -46,22 +43,10 @@ async function askModel(model: string, prompt: string, input: AnalyzeInput, sign
     return response;
   }
   const attachments = input.kind === 'file' ? input.attachments : undefined;
-  const result = await llmLane.runExclusive(async () => {
-    if (signal.aborted) throw new FlowAbortError();
+  const result = await workerTurn(model, signal, () => ensureWorkerWindow(model, 'automation'), (win) => {
     const prepared = preparePromptForProvider(prompt, model);
-    const win = await ensureWorkerWindow(model, 'automation');
-    if (!win || win.isDestroyed()) throw workerWindowUnavailable();
-    const stopPage = (): void => {
-      if (!win.isDestroyed()) void clickStopGeneration(win.webContents, model);
-    };
-    signal.addEventListener('abort', stopPage, { once: true });
-    try {
-      return await runAutomation(win, prepared.prompt, KB_ANALYZE_TIMEOUT_MS, model, attachments);
-    } finally {
-      signal.removeEventListener('abort', stopPage);
-    }
+    return runAutomation(win, prepared.prompt, KB_ANALYZE_TIMEOUT_MS, model, attachments);
   });
-  if (signal.aborted) throw new FlowAbortError();
   return result.response;
 }
 

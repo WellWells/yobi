@@ -4,7 +4,7 @@ import AdmZip from 'adm-zip';
 import { sendLog } from '../helpers';
 import { importConfigFromJson } from '../config';
 import type { Config } from '../config';
-import { saveFlowsToDisk } from '../flow/flowPersistence';
+import { loadFlowsFromDisk, migrateLoadedFlows, saveFlowsToDisk } from '../flow/flowPersistence';
 import type {
   BackupCategoryId,
   BackupInspectItem,
@@ -23,6 +23,7 @@ import {
 import type { BackupManifest, CategoryDef } from './manifest';
 import { countCategoryItems } from './fsUtils';
 import { RestoreStrandedError, readIncomingFiles, replaceDirFiles } from './restoreDir';
+import { holdUnreviewedFlows } from './restoredFlows';
 import { resetFlowVersionCache } from '../flow/flowVersions';
 import { notionSyncRoot } from '../notion/notionSyncStore';
 import { FOLDER_STATE_FILE } from '../conversationFolderPaths';
@@ -39,6 +40,7 @@ interface ApplyBackupResult {
   failed: BackupCategoryId[];
   stranded: BackupStrandedCategory[];
   importedConfig: Config | null;
+  flowsPaused: number;
 }
 
 function countZipCategory(zip: AdmZip, def: CategoryDef): number {
@@ -107,20 +109,21 @@ async function restoreConfig(zip: AdmZip): Promise<Config | null> {
   return await importConfigFromJson(parsed);
 }
 
-async function restoreFlows(zip: AdmZip, deps: ApplyBackupDeps): Promise<boolean> {
+async function restoreFlows(zip: AdmZip, deps: ApplyBackupDeps): Promise<number | null> {
   const entry = zip.getEntry('flows.json');
-  if (!entry) return false;
+  if (!entry) return null;
   let parsed: unknown;
   try {
     parsed = JSON.parse(zip.readAsText(entry));
   } catch {
-    return false;
+    return null;
   }
-  if (!Array.isArray(parsed)) return false;
-  await saveFlowsToDisk(parsed as FlowDefinition[]);
+  if (!Array.isArray(parsed)) return null;
+  const { flows, paused } = holdUnreviewedFlows(migrateLoadedFlows(parsed as FlowDefinition[]), await loadFlowsFromDisk());
+  await saveFlowsToDisk(flows);
   await restoreFlowFolders(zip);
   await deps.reloadFlows();
-  return true;
+  return paused;
 }
 
 async function restoreFlowFolders(zip: AdmZip): Promise<void> {
@@ -157,11 +160,12 @@ export async function applyBackup(
   const failed: BackupCategoryId[] = [];
   const stranded: BackupStrandedCategory[] = [];
   let importedConfig: Config | null = null;
+  let flowsPaused = 0;
 
   const manifest = readManifest(zip);
   if (typeof manifest === 'string') {
     sendLog(`⚠️ Backup restore refused: ${manifest}`);
-    return { restored, failed, stranded, importedConfig };
+    return { restored, failed, stranded, importedConfig, flowsPaused };
   }
   const declared = new Set(manifestCategories(manifest));
 
@@ -174,7 +178,11 @@ export async function applyBackup(
           restored.push('config');
         }
       } else if (id === 'flows') {
-        if (await restoreFlows(zip, deps)) restored.push('flows');
+        const paused = await restoreFlows(zip, deps);
+        if (paused !== null) {
+          flowsPaused = paused;
+          restored.push('flows');
+        }
       } else if (await restoreDir(zip, CATEGORY_DEFS[id])) {
         if (id === 'history') resetFlowVersionCache();
         if (id === 'outputs') await fs.rm(notionSyncRoot(), { recursive: true, force: true }).catch(() => undefined);
@@ -188,5 +196,5 @@ export async function applyBackup(
     }
   }
 
-  return { restored, failed, stranded, importedConfig };
+  return { restored, failed, stranded, importedConfig, flowsPaused };
 }

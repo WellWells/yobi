@@ -1,4 +1,5 @@
-import type { AgentCompletion } from '../../../shared/types';
+import { saysSentToSignIn } from '../../net/signInPage';
+import type { AgentCompletion, AgentTurnRecord } from '../../../shared/types';
 
 export const COMPLETE: AgentCompletion = { status: 'complete' };
 
@@ -20,6 +21,18 @@ export function completionNotice(
   return completion.missing
     ? translate('agent.completion.limit', { missing: completion.missing })
     : translate('agent.completion.limitNoDetail');
+}
+
+export function unreadPageAsked(
+  goal: string,
+  turns: readonly Pick<AgentTurnRecord, 'tool' | 'config' | 'observation' | 'status'>[],
+  completion: AgentCompletion | undefined,
+): string | null {
+  if (completion?.status === 'partial') return null;
+  const at = turns.findIndex(({ tool, config, observation }) => tool === 'browser'
+    && !!config.url && goal.includes(config.url) && saysSentToSignIn(observation));
+  if (at < 0 || turns.slice(at + 1).some(({ tool, status }) => tool.startsWith('mcp:') && status === 'ok')) return null;
+  return turns[at].config.url;
 }
 
 export function withCompletionNotice(answer: string, notice: string | null): string {

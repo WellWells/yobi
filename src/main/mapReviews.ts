@@ -2,9 +2,11 @@ import { escapeRegExp } from '../shared/regex';
 import { decodeHtmlEntities } from './htmlEntities';
 import { userAgentForUrl } from './userAgent';
 
+export { isMapsUrl } from '../shared/placeLine';
+
 const BOQ_ENDPOINT = 'https://www.google.com/httpservice/web/PrivateLocalSearchUiDataService/GetLocalBoqProxy';
 
-const PAGE_SIZE = 10;
+const PAGE_SIZE = 60;
 const MAX_REDIRECT_HOPS = 4;
 const PER_FETCH_TIMEOUT_MS = 20_000;
 
@@ -33,20 +35,6 @@ export function isAllowedMapsHost(hostname: string): boolean {
   const host = hostname.toLowerCase();
   if (host === 'maps.app.goo.gl' || host === 'goo.gl') return true;
   return host === 'google.com' || host.endsWith('.google.com');
-}
-
-export function isMapsUrl(url: string): boolean {
-  let parsed: URL;
-  try {
-    parsed = new URL(url.trim());
-  } catch {
-    return false;
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
-  const host = parsed.hostname.toLowerCase();
-  if (host === 'maps.app.goo.gl' || host === 'maps.google.com') return true;
-  const isGoogle = host === 'google.com' || host.endsWith('.google.com');
-  return isGoogle && parsed.pathname.toLowerCase().startsWith('/maps');
 }
 
 export function extractPlaceId(url: string): string {
@@ -90,11 +78,13 @@ async function resolveMapsUrl(rawUrl: string): Promise<string> {
     if (!location) return current.href;
     current = new URL(location, current);
   }
-  return current.href;
+  if (isAllowedMapsHost(current.hostname) && extractPlaceId(current.href)) return current.href;
+  throw new Error('Google Maps link redirected too many times');
 }
 
 async function fetchMapsPageHtml(url: string): Promise<string> {
   const res = await fetch(url, {
+    redirect: 'manual',
     headers: fetchHeaders(url),
     signal: AbortSignal.timeout(PER_FETCH_TIMEOUT_MS),
   });
@@ -133,11 +123,12 @@ export function extractPlaceNameFromHtml(html: string, placeId: string): string 
   }
 }
 
-export function buildBoqUrl(placeId: string, sort: MapReviewSort, hl: string, pageToken = ''): string {
+export function buildBoqUrl(placeId: string, sort: MapReviewSort, hl: string, pageToken = '', pageSize = PAGE_SIZE): string {
   const sortOrder = SORT_ORDER[sort];
-  const request = pageToken
-    ? [null, sortOrder, null, null, null, null, null, null, null, null, null, [placeId], null, null, null, null, null, null, null, pageToken]
-    : [null, sortOrder, null, null, null, null, null, null, null, PAGE_SIZE, null, [placeId]];
+  const request = [
+    null, sortOrder, null, null, null, null, null, null, null, pageSize, null, [placeId],
+    ...(pageToken ? [null, null, null, null, null, null, null, pageToken] : []),
+  ];
   const reqpld = [null, [null, null, null, null, null, null, null, null, null, request]];
   return `${BOQ_ENDPOINT}?msc=gwsrpc&reqpld=${encodeURIComponent(JSON.stringify(reqpld))}&hl=${encodeURIComponent(hl)}`;
 }
@@ -230,8 +221,8 @@ export function parseBoqResponse(body: string): ReviewPage {
   return { reviews, nextToken };
 }
 
-async function fetchReviewPage(placeId: string, sort: MapReviewSort, hl: string, pageToken: string): Promise<ReviewPage> {
-  const boqUrl = buildBoqUrl(placeId, sort, hl, pageToken);
+async function fetchReviewPage(placeId: string, sort: MapReviewSort, hl: string, pageToken: string, pageSize: number): Promise<ReviewPage> {
+  const boqUrl = buildBoqUrl(placeId, sort, hl, pageToken, pageSize);
   const res = await fetch(boqUrl, {
     headers: fetchHeaders(boqUrl),
     signal: AbortSignal.timeout(PER_FETCH_TIMEOUT_MS),
@@ -244,7 +235,7 @@ async function fetchSortedReviews(placeId: string, sort: MapReviewSort, hl: stri
   const out: ParsedReview[] = [];
   let token = '';
   while (out.length < max) {
-    const page = await fetchReviewPage(placeId, sort, hl, token);
+    const page = await fetchReviewPage(placeId, sort, hl, token, Math.min(PAGE_SIZE, max));
     for (const node of page.reviews) {
       const parsed = parseReviewNode(node);
       if (parsed) out.push(parsed);

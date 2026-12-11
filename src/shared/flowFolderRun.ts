@@ -3,8 +3,6 @@ import { missingRequiredVariables } from './flowVariables';
 
 export type FlowBatchSkipReason = 'disabled' | 'needsInput' | 'needsSetup' | 'busy';
 
-export const FLOW_BATCH_SKIP_REASONS: readonly FlowBatchSkipReason[] = ['disabled', 'needsInput', 'needsSetup', 'busy'];
-
 const SELF_STARTING: ReadonlySet<TriggerType> = new Set<TriggerType>(['cron', 'manual', 'system']);
 
 export interface FlowBatchSkip {

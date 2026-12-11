@@ -41,6 +41,7 @@ import { useAgentRunStore } from '../../store/useAgentRunStore';
 import { endTarget, homeTarget } from '../../utils/composerKeys';
 import { isComposingKey } from '../../utils/imeKeys';
 import { withQuotedContext } from '../../utils/composerQuotes';
+import { draftWithReturned } from '../../utils/stoppedSends';
 import { collectPastedFiles, pasteMayHoldSystemFile } from '../../utils/pastedFiles';
 import { comboLabel } from '../../../../shared/shortcuts';
 import { isMac } from '../../utils/keyLabels';
@@ -233,7 +234,7 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
       });
     },
     restoreDraft: (text: string) => {
-      setPromptInput((current) => (current.trim() ? current : text));
+      setPromptInput((current) => draftWithReturned(current, text));
       promptInputRef.current?.focus();
     },
   }), []);

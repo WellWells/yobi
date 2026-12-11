@@ -284,8 +284,27 @@ export function aggregateFlowStats(
   return result;
 }
 
-export function flowSuccessRate(row: FlowRow): number {
-  return row.runTotal > 0 ? row.runs.success / row.runTotal : 0;
+export type HealthSegmentKind = 'clean' | 'partial' | 'failed';
+
+export interface HealthSegment {
+  kind: HealthSegmentKind;
+  width: number;
+}
+
+const MIN_SEGMENT_PERCENT = 1;
+
+export function healthSegments(row: FlowRow): HealthSegment[] {
+  if (row.runTotal <= 0) return [];
+  const partial = Math.min(row.degraded, row.runs.success);
+  const counts: [HealthSegmentKind, number][] = [
+    ['clean', row.runs.success - partial],
+    ['partial', partial],
+    ['failed', row.runs.failure + row.runs.timeout],
+  ];
+  const present = counts.filter(([, count]) => count > 0);
+  const raw = present.map(([, count]) => Math.max((count / row.runTotal) * 100, MIN_SEGMENT_PERCENT));
+  const sum = raw.reduce((total, width) => total + width, 0);
+  return present.map(([kind], index) => ({ kind, width: (raw[index] / sum) * 100 }));
 }
 
 export function formatDuration(ms: number): string {

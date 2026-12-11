@@ -16,6 +16,7 @@ import { getLangCache, t } from '../../i18n';
 import { ensureKnowledgeBaseFresh, knowledgeBaseIndex, onKbStatus } from '../../knowledge/kbStore';
 import { retrieveKbDocs } from '../../knowledge/kbRetrieve';
 import { FlowAbortError } from '../runtime';
+import { withStopSignal } from '../stopSignal';
 import type { ResearchSource } from './agentCitations';
 
 export interface KnowledgeScopeEntry {
@@ -275,7 +276,7 @@ export async function runKnowledgeSearch(cfg: Record<string, string>, ctx: Knowl
     ...(words ? { asker: words } : {}),
     ...(ctx.asker?.uiLanguage ? { uiLanguage: true } : {}),
   });
-  const answer = (await synthesize(prompt, ctx.providerUrl)).trim();
+  const answer = (await withStopSignal(ctx.signal, () => synthesize(prompt, ctx.providerUrl))).trim();
   if (ctx.signal?.aborted) throw new FlowAbortError();
   if (!answer) return { observation: 'ERROR: the answer from the knowledge base came back empty.', status: 'error' };
   return {

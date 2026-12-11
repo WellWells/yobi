@@ -1,4 +1,5 @@
 import { runWebSearch, SearchPipelineError } from '../../search';
+import { parseRecent } from '../../search/types';
 import {
   RESEARCH_FOREIGN_LANGUAGE_NOTE, SEARCH_BLOCKED_KEY, SEARCH_PARTIAL_BLOCK_NOTE, SearchBlockedError,
 } from '../../search/blocked';
@@ -12,6 +13,8 @@ import { EMPTY_RESEARCH, failResearch, finishResearch, reduceResearchProgress } 
 import type { ResearchProgress } from '../../../shared/researchProgress';
 import type { FlowExecutorDeps } from '../types';
 import { parseWebUrls } from './urlList';
+import { FlowAbortError } from '../runtime';
+import { stopSignal } from '../stopSignal';
 
 const MIN_SOURCES = 1;
 const MAX_SOURCES = 8;
@@ -65,6 +68,7 @@ export async function execResearch(
     const plannedQuestion = skillConfig.plannedQuestion === 'true';
     const outcome = await runWebSearch(
       query, providerUrl, config.locale, progress.onProgress, mode, maxSources, '', urls, plannedQuestion, deps.researchAsker,
+      parseRecent(skillConfig.recent),
     );
     sendLog(`🔬 [Flow] Research: ${outcome.sources.length} source(s) → ${outcome.answer.length} chars`);
     progress.finish(outcome.sources.map((doc) => doc.url));
@@ -81,6 +85,10 @@ export async function execResearch(
     });
   } catch (err) {
     progress.fail();
+    if (stopSignal()?.aborted) {
+      sendLog('⏹️ [Flow] Research stopped');
+      throw new FlowAbortError();
+    }
     const message = err instanceof SearchPipelineError
       ? t(getLangCache(), err.i18nKey)
       : err instanceof Error ? err.message : String(err);

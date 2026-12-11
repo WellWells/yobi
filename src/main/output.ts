@@ -4,7 +4,7 @@ import dayjs from 'dayjs';
 import { getUniquePath } from './files';
 import { cleanTitle } from '../shared/conversationTitle';
 import type { TurnMeta } from '../shared/conversationDoc';
-import { escapeSectionHeadings, stringifyMarker } from '../shared/conversationDoc';
+import { escapeSectionHeadings, stringifyMarker, withoutMarkerLines } from '../shared/conversationDoc';
 import { repairSplitTableRows } from '../shared/markdownTableRepair';
 import { isThreadMarkerLine } from '../shared/conversationHistory';
 import { botConversationFolder } from '../shared/conversationFolders';
@@ -59,11 +59,11 @@ export function buildOutputMarkdown({
     ...(turnMeta ? [`<!-- yobi:turn ${stringifyMarker(turnMeta)} -->`] : []),
     `## ${promptLabel}`,
     '',
-    escapeSectionHeadings(prompt, { prompt: promptLabel, response: responseLabel }),
+    escapeSectionHeadings(withoutMarkerLines(prompt), { prompt: promptLabel, response: responseLabel }),
     '',
     `## ${responseLabel}`,
     '',
-    repairSplitTableRows(response),
+    repairSplitTableRows(withoutMarkerLines(response)),
     '',
   ].join('\n');
 }

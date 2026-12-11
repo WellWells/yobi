@@ -17,9 +17,9 @@ import type { ConversationTurn } from '../../shared/conversationDoc';
 import { loadConversation } from './conversationStore';
 import { IMAGE_CONTEXT_TURNS, buildImagePrompt, pointsBack } from './imagePrompt';
 import { ensureWorkerWindow } from '../windows';
-import { workerWindowUnavailable } from '../workerWindowError';
-import { llmLane } from '../flow/lanes';
 import { yieldRunSlot } from '../flow/flowQueue';
+import { stopSignal, withStopSignal } from '../flow/stopSignal';
+import { workerTurn } from '../flow/workerTurn';
 import { busyUntilSettled } from '../conversationBusy';
 import { answerTextWithPictures, keepAnswerPictures } from './answerPictures';
 import { deliverCommandResultToTempChat, saveCommandOutput } from './commandOutput';
@@ -72,10 +72,8 @@ interface Drawn {
 }
 
 async function drawOnWeb(prompt: string, providerUrl: string): Promise<Drawn> {
-  return yieldRunSlot(() => llmLane.runExclusive(async () => {
+  return yieldRunSlot(() => workerTurn(providerUrl, stopSignal(), () => ensureWorkerWindow(config.targetUrl, 'automation'), async (worker) => {
     const prepared = preparePromptForProvider(prompt, providerUrl, { refuseCut: true });
-    const worker = await ensureWorkerWindow(config.targetUrl, 'automation');
-    if (!worker || worker.isDestroyed()) throw workerWindowUnavailable();
     const chatgpt = detectProvider(providerUrl) === 'chatgpt';
     const parkedOn = chatgptConversationId(worker.webContents.getURL());
     const result = await runAutomation(
@@ -214,7 +212,7 @@ export function runImageCommand(flowManager: FlowManager | undefined, request: I
     try {
       const earlier = await earlierTurns(conversationPath, tempChat);
       if (earlier.length > 0 && pointsBack(pagePrompt)) sendLog(`🧵 [Image] Sending the last ${Math.min(earlier.length, IMAGE_CONTEXT_TURNS)} turn(s) along as context`);
-      const drawn = await drawOnWeb(buildImagePrompt(pagePrompt, earlier), providerUrl);
+      const drawn = await withStopSignal(request.signal, () => drawOnWeb(buildImagePrompt(pagePrompt, earlier), providerUrl));
       if (request.signal?.aborted) return stopped();
       const { files } = drawn;
       if (files.length === 0) {
@@ -225,6 +223,7 @@ export function runImageCommand(flowManager: FlowManager | undefined, request: I
       sendLog(`✅ [Image] ${files.length} picture(s) from ${providerLabel} in ${((Date.now() - startedAt) / 1_000).toFixed(1)}s`);
       return await deliver(drawn, files);
     } catch (err: unknown) {
+      if (request.signal?.aborted) return stopped();
       const raw = err instanceof Error ? err.message : String(err);
       sendLog(`❌ [Image] ${raw}`);
       return { success: false, error: localizeUserFacingError(raw, strings), providerLabel };

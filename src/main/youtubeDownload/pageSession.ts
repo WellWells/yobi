@@ -23,7 +23,8 @@ export async function readYoutubePageSession(videoId: string, signal?: AbortSign
 
 export function pageSessionArgs(session: YoutubePageSession): string[] {
   const youtube = [
-    'player_skip=webpage,configs',
+    'player_client=visionos',
+    'player_skip=webpage',
     `visitor_data=${session.visitorData}`,
     ...(session.playerJsVersion ? [`player_js_version=${session.playerJsVersion}`] : []),
   ];

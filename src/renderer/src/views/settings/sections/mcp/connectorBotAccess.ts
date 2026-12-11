@@ -1,4 +1,5 @@
 import { connectorGrant } from '../../../../../../shared/botPermissions';
+import { botBundleOf } from '../../../../../../shared/builtinConnectors';
 import { anyBotEnabled, whoCanUse, whoCanUseText } from '../botPermissionsView';
 import type { BotRoster } from '../botPermissionsView';
 
@@ -16,7 +17,12 @@ export function connectorBotAccess(
   if (!anyBotEnabled(roster)) return { captions };
   let ownerOnlyAny = false;
   for (const id of serverIds) {
-    const who = whoCanUse(roster, connectorGrant(id));
+    const bundle = botBundleOf(id);
+    if (bundle === 'chat') {
+      captions.set(id, t('settings.mcp.botAccess.everyone'));
+      continue;
+    }
+    const who = whoCanUse(roster, bundle ?? connectorGrant(id));
     if (who.owner && who.labels.length === 0) {
       ownerOnlyAny = true;
       continue;

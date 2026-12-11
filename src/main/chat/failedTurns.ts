@@ -24,6 +24,7 @@ export interface FailedSend {
   attachments?: readonly string[];
   runId?: string;
   command?: string;
+  needsDownloadTools?: boolean;
   again?: boolean;
 }
 
@@ -81,6 +82,7 @@ export async function keepFailedQuestion(send: FailedSend): Promise<KeptQuestion
       ...(send.command ? { c: send.command } : {}),
       ...(names.length > 0 ? { a: names, af: files } : {}),
       ...(send.runId ? { r: send.runId } : {}),
+      ...(send.needsDownloadTools ? { dt: 1 as const } : {}),
     };
     const { runId } = send;
     let asked = prompt;

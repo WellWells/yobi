@@ -18,6 +18,7 @@ import { parseGamerHomeUrl } from './gamerHomeLinks';
 import { parseIthelpUrl } from './ithelpLinks';
 import { parseHackmdUrl } from './hackmdLinks';
 import { parseIfoodieUrl } from './ifoodieLinks';
+import { parseGuUrl, parseUniqloUrl } from './uniqloLinks';
 import { parseTumblrUrl } from './tumblrLinks';
 import { parseZhihuUrl } from './zhihuLinks';
 import type { PostRow, PostSiteId } from './types';
@@ -76,4 +77,6 @@ export const COMMUNITY_ROWS: readonly PostRow[] = [
   postRow({ id: 'ithelp', label: 'iT 邦幫忙', parse: parseIthelpUrl, region: 'tw' }),
   postRow({ id: 'hackmd', label: 'HackMD', parse: parseHackmdUrl }),
   postRow({ id: 'ifoodie', label: 'iFoodie', parse: parseIfoodieUrl, region: 'tw' }),
+  postRow({ id: 'uniqlo', label: 'UNIQLO', parse: parseUniqloUrl }),
+  postRow({ id: 'gu', label: 'GU', parse: parseGuUrl }),
 ];

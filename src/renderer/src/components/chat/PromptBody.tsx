@@ -1,7 +1,10 @@
 import React, { useMemo } from 'react';
-import { Stack, Text } from '@mantine/core';
+import { Box, Stack, Text } from '@mantine/core';
 import { splitQuotedPrompt } from '../../utils/composerQuotes';
+import { useTexRenderer, type TexRenderer } from '../../utils/katexRuntime';
+import { promptMathSegments, type PromptSegment } from '../../utils/promptMath';
 import { READING_TEXT_STYLE } from '../../styles/readingText';
+import styles from './PromptBody.module.css';
 
 interface PromptBodyProps {
   prompt: string;
@@ -10,8 +13,30 @@ interface PromptBodyProps {
 
 const TEXT_STYLE = { whiteSpace: 'pre-wrap', wordBreak: 'break-word', overflowWrap: 'anywhere' } as const;
 
+function renderSegments(segments: PromptSegment[], renderTex: TexRenderer): React.ReactNode[] {
+  return segments.map((segment, index) => {
+    if (segment.kind === 'text') return segment.value;
+    const html = renderTex(segment.tex, segment.display);
+    if (!html) return segment.source;
+    return (
+      <Box
+        key={index}
+        component="span"
+        className={segment.display ? styles.display : undefined}
+        dangerouslySetInnerHTML={{ __html: html }}
+      />
+    );
+  });
+}
+
 export const PromptBody = React.memo<PromptBodyProps>(({ prompt, fw }) => {
   const { quotes, message } = useMemo(() => splitQuotedPrompt(prompt), [prompt]);
+  const segments = useMemo(() => promptMathSegments(message), [message]);
+  const renderTex = useTexRenderer(segments.some((segment) => segment.kind === 'math'));
+  const content = useMemo(
+    () => (renderTex ? renderSegments(segments, renderTex) : message),
+    [renderTex, segments, message],
+  );
 
   const body = message ? (
     <Text
@@ -23,7 +48,7 @@ export const PromptBody = React.memo<PromptBodyProps>(({ prompt, fw }) => {
       c="var(--text-primary)"
       style={TEXT_STYLE}
     >
-      {message}
+      {content}
     </Text>
   ) : null;
 

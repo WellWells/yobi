@@ -1,3 +1,5 @@
+import { normalizeIntentText } from '../intentText';
+
 export interface NetflixLink {
   id: string;
   url: string;
@@ -6,11 +8,6 @@ export interface NetflixLink {
 const HOSTS = new Set(['netflix.com', 'www.netflix.com']);
 const ID = /^\d{4,12}$/;
 const TITLE_PATH = /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(?:watch|title)\/(\d{4,12})\/?$/i;
-
-export function isNetflixHost(host: string): boolean {
-  const h = host.toLowerCase();
-  return h === 'netflix.com' || h.endsWith('.netflix.com');
-}
 
 export function netflixWatchUrl(id: string): string {
   return `https://www.netflix.com/watch/${id}`;
@@ -22,6 +19,17 @@ export const NETFLIX_QUERY_MAX_CHARS = 80;
 export interface NetflixSearchLink {
   query: string;
   url: string;
+}
+
+const SEARCH_PICK_PARAM = 'yobi';
+const NOT_LISTED = 'none';
+
+export function netflixNotListedUrl(query: string): string {
+  return `${netflixSearchUrl(query)}&${SEARCH_PICK_PARAM}=${NOT_LISTED}`;
+}
+
+export function isNetflixNotListed(url: string): boolean {
+  return URL.canParse(url) && new URL(url).searchParams.get(SEARCH_PICK_PARAM) === NOT_LISTED;
 }
 
 export function netflixSearchUrl(query: string): string {
@@ -43,14 +51,16 @@ export function parseNetflixSearchUrl(token: string): NetflixSearchLink | null {
   }
   if (!HOSTS.has(url.hostname.toLowerCase()) || url.username || url.password || url.port) return null;
   if (!SEARCH_PATH.test(url.pathname) || url.searchParams.has('jbv')) return null;
-  return searchOf(url.searchParams.get('q') ?? '');
+  const search = searchOf(url.searchParams.get('q') ?? '');
+  return search && isNetflixNotListed(token) ? { ...search, url: netflixNotListedUrl(search.query) } : search;
 }
 
 const SEARCH_PHRASE = /^netflix[\s:：]+(\S.*)$/is;
+const QUESTION_END = /(?:\?|[嗎吗呢][.!。~]*)$/;
 
 export function netflixSearchPhrase(text: string): string | null {
   const words = SEARCH_PHRASE.exec(text.trim())?.[1] ?? '';
-  if (!words || /:\/\//.test(words)) return null;
+  if (!words || /:\/\//.test(words) || QUESTION_END.test(normalizeIntentText(words).trim())) return null;
   return searchOf(words)?.url ?? null;
 }
 

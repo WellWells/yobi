@@ -134,6 +134,16 @@ export function computeBotConnectorChanges(
   return isBotUserPaired(platform, id) && state !== null && isBotSelfAccount(state, platform, id);
 }
 
+export function computeBotReadsAnywhere(
+  state: UserMemoryState | null,
+  platform: BotPlatform,
+  userId: string,
+  chatId: string,
+): boolean {
+  const id = String(userId ?? '').trim();
+  return computeBotConnectorChanges(state, platform, id, chatId) && String(chatId ?? '').trim() === id;
+}
+
 export async function botFlowAdminAllowed(platform: BotPlatform, userId: string, chatId: string): Promise<boolean> {
   const state = await loadUserMemory().catch(() => null);
   return computeBotFlowAdmin(state, platform, userId, chatId);

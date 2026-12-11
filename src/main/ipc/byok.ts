@@ -95,12 +95,26 @@ function resetDanglingModelTargets(): void {
   saveConfig({ telegram: config.telegram, line: config.line, linkAnalysis });
 }
 
+function originOf(url: string): string {
+  try {
+    return new URL(url.trim()).origin;
+  } catch {
+    return '';
+  }
+}
+
+function savedKeyFor(instance: ByokInstance | undefined, baseUrl: string): string {
+  if (!instance) return '';
+  const origin = originOf(baseUrl);
+  return origin && origin === originOf(instance.baseUrl) ? instance.apiKey : '';
+}
+
 function resolveProbeKey(req: ByokConnectionProbe): string {
   const typed = (req?.apiKey ?? '').trim();
   if (typed) return typed;
   const id = (req?.id ?? '').trim();
   if (!id) return '';
-  return config.byokInstances.find((instance) => instance.id === id)?.apiKey ?? '';
+  return savedKeyFor(config.byokInstances.find((instance) => instance.id === id), req?.baseUrl ?? '');
 }
 
 export function registerByokHandlers(ctx: IpcContext): void {
@@ -130,11 +144,11 @@ export function registerByokHandlers(ctx: IpcContext): void {
 
     let savedId: string;
     if (existing) {
+      existing.apiKey = apiKeyInput || savedKeyFor(existing, baseUrl);
       existing.name = name;
       existing.providerType = providerType;
       existing.baseUrl = baseUrl;
       existing.model = model;
-      if (apiKeyInput) existing.apiKey = apiKeyInput;
       savedId = existing.id;
     } else {
       const instance: ByokInstance = {

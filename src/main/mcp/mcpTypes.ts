@@ -7,10 +7,12 @@ export const PICTURES_META_KEY = 'yobi/pictures';
 
 export const DOCUMENTS_META_KEY = 'yobi/documents';
 export const DISPLAY_TEXT_META_KEY = 'yobi/displayText';
+export const VIDEO_LIST_META_KEY = 'yobi/videoList';
 
 export interface McpCallAccess {
   localFiles?: boolean;
   ownFiles?: readonly string[];
+  readAnywhere?: boolean;
 }
 
 export interface McpToolResult {
@@ -19,6 +21,7 @@ export interface McpToolResult {
   isError: boolean;
   pictures?: string[];
   documents?: string[];
+  videoList?: string;
 }
 
 export interface McpAuthRecord {

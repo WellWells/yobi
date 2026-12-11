@@ -1,13 +1,14 @@
 import { FileOutput, Languages, Scale, ScrollText, Sunrise, WandSparkles, type LucideIcon } from 'lucide-react';
 import { BUILTIN_LYRICS_SERVER_ID } from '../../../../shared/builtinConnectors';
 import { buildFlowCronExpression } from '../../../../shared/flowSchedule';
+import { siteConnectorServerId } from '../../../../shared/siteConnectors';
 import { COMMON_CURRENCIES } from '../../../../shared/currencies';
 import { BOT_PLATFORMS, PROVIDER_URLS } from '../../../../shared/types';
 import type {
   FlowDefinition, FlowVariable, FlowVariableOption, MessageSourcePlatform, SkillInstance, SkillType, TriggerConfig,
 } from '../../../../shared/types';
 import { DEFAULT_SKILL_CONFIG } from '../../../../shared/flowSkillSchema';
-import { APP_WATCH_KIND_CODE, currencyPartCode, TESTFLIGHT_STATUS_CODE } from '../../../../shared/flowTemplateCode';
+import { APP_WATCH_KIND_CODE, currencyPartCode, NETFLIX_EPISODE_CODE, NETFLIX_LATEST_CODE, TESTFLIGHT_STATUS_CODE } from '../../../../shared/flowTemplateCode';
 import {
   languageDisplayName,
   promptLanguageName,
@@ -1265,6 +1266,48 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
         step('stop', { value: '{{var.chatId}}' }, t('flow.templates.priceWatch.step.stopDesktop')),
         step('end_if', {}, t('flow.skill.end_if')),
         step('bot', { chatId: '{{var.chatId}}', message: '{{msg}}', attachment: '', attachmentType: 'auto', emitFailFlag: 'false' }, t('flow.templates.step.bot'), 'bot_1'),
+      ],
+      ...timestamps(),
+    }),
+  },
+  {
+    key: 'netflix_watch',
+    category: 'follow',
+    titleKey: 'flow.templates.netflixWatch',
+    descKey: 'flow.templates.netflixWatch.desc',
+    primarySkill: 'mcp',
+    hue: 'red',
+    setupCount: 2,
+    build: (t): FlowDefinition => ({
+      id: makeId(),
+      name: t('flow.templates.netflixWatch'),
+      description: t('flow.templates.netflixWatch.desc'),
+      enabled: false,
+      trigger: intervalCron(6, 'hours'),
+      variables: [
+        { ...textVar('netflixUrl', t), placeholder: 'https://www.netflix.com/title/81712068' },
+        { ...chatVar(t), hint: t('flow.templates.netflixWatch.var.chatId.hint') },
+      ],
+      steps: [
+        step('mcp', {
+          ...DEFAULT_SKILL_CONFIG.mcp,
+          server: siteConnectorServerId('netflix'),
+          tool: 'netflix_series',
+          arguments: JSON.stringify({ url: '{{var.netflixUrl}}' }),
+          access: 'read',
+        }, t('flow.templates.netflixWatch.step.read'), 'series_1'),
+        step('js', { code: NETFLIX_LATEST_CODE }, t('flow.templates.netflixWatch.step.latest'), 'latest_1'),
+        step('stop', { value: '{{latest_1}}' }, t('flow.templates.netflixWatch.step.stopNone')),
+        step('on_change', { value: '{{latest_1}}' }, t('flow.templates.netflixWatch.step.compare'), 'changed_1'),
+        step('stop', { value: '{{changed_1}}' }, t('flow.templates.netflixWatch.step.stopSame')),
+        step('js', { code: NETFLIX_EPISODE_CODE }, t('flow.templates.netflixWatch.step.message'), 'episode_1'),
+        step('if', { left: '{{var.chatId}}', operator: 'is_empty', right: '' }, t('flow.templates.netflixWatch.step.ifDesktop')),
+        step('notify', { title: t('flow.templates.netflixWatch.notify.title'), body: '{{episode_1}}' }, t('flow.templates.netflixWatch.step.notify')),
+        step('stop', { value: '{{var.chatId}}' }, t('flow.templates.netflixWatch.step.stopDesktop')),
+        step('end_if', {}, t('flow.skill.end_if')),
+        step('bot', {
+          chatId: '{{var.chatId}}', message: `${t('flow.templates.netflixWatch.notify.title')}\n{{episode_1}}`, attachment: '', attachmentType: 'auto', emitFailFlag: 'false',
+        }, t('flow.templates.step.bot'), 'bot_1'),
       ],
       ...timestamps(),
     }),

@@ -256,3 +256,14 @@ export async function skillDirForShell(run: SkillRunState | undefined, raw: stri
   const dir = await skillDir(run, name);
   return dir ? { name, dir } : { error: `the skill "${name}" was removed while this run was going.` };
 }
+
+export async function reloadedSkillPage(run: SkillRunState | undefined, signal?: AbortSignal): Promise<string> {
+  const name = run?.loaded.at(-1);
+  if (!run || !name) return '';
+  try {
+    const { observation, status } = await runUseSkill({ skill: name }, run, signal);
+    return status === 'ok' ? observation : '';
+  } catch {
+    return '';
+  }
+}

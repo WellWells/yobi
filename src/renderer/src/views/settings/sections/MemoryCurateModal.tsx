@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Group, Loader, Stack, Text } from '@mantine/core';
-import { CalendarX, Check, Merge, Pencil, RotateCcw, Scale, Shrink, Sparkles, TriangleExclamationPoint, Undo2 } from 'lucide-react';
+import { CalendarX, Check, Download, Merge, Pencil, RotateCcw, Scale, Shrink, Sparkles, TriangleExclamationPoint, Undo2 } from 'lucide-react';
 import { AppButton } from '../../../components/AppButton';
 import { AppModal } from '../../../components/AppModal';
 import { AppTextarea } from '../../../components/AppTextarea';
+import { StatusLine } from '../../../components/StatusLine';
 import { ModelDropdown } from '../../../components/chat/ModelDropdown';
 import { userMemoryApi } from '../../../api/electronApi';
 import { Z_MODAL, Z_POPOVER } from '../../../config/zLayers';
@@ -12,6 +13,7 @@ import { MemoryCurateCard, cardPickValid } from './MemoryCurateCard';
 import type { CardPick } from './MemoryCurateCard';
 import { MEMORY_CURATE_PRESETS } from '../../../../../shared/memoryCurate';
 import type { MemoryCurateApplyResult, MemoryCurateDirection, MemoryCurateProposal } from '../../../../../shared/memoryCurate';
+import type { MemoryImportResult } from '../../../../../shared/memoryTransfer';
 import type { UserMemorySnapshot } from '../../../../../shared/userMemory';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
 
@@ -29,7 +31,10 @@ const DIRECTION_ICON: Record<MemoryCurateDirection, React.ReactNode> = {
 interface Props {
   open: boolean;
   focus: string;
+  source?: string;
+  imported?: MemoryImported | null;
   snapshot: UserMemorySnapshot;
+  onApplied?: () => void;
   onClose: () => void;
   t: (key: string) => string;
   locale: string;
@@ -37,14 +42,45 @@ interface Props {
 
 type Applied = Extract<MemoryCurateApplyResult, { ok: true }>;
 
-function initialPicks(proposal: MemoryCurateProposal): Record<string, CardPick> {
-  return Object.fromEntries(proposal.changes.map((change) => [
-    change.key,
-    { checked: change.sure, ...(change.text !== undefined ? { text: change.text } : {}) },
-  ]));
+export type MemoryImported = Omit<Extract<MemoryImportResult, { ok: true }>, 'ok'>;
+
+const REVIEW_LABELS = {
+  tidy: {
+    title: 'settings.memory.curate.title',
+    running: 'settings.memory.curate.running',
+    nothing: 'settings.memory.curate.nothing',
+    done: 'settings.memory.curate.done',
+  },
+  split: {
+    title: 'settings.memory.split.title',
+    running: 'settings.memory.split.running',
+    nothing: 'settings.memory.split.nothing',
+    done: 'settings.memory.split.done',
+  },
+  import: {
+    title: 'settings.memory.import.title',
+    running: 'settings.memory.split.running',
+    nothing: 'settings.memory.import.nothing',
+    done: 'settings.memory.import.done',
+  },
+} as const;
+
+function initialPicks(proposal: MemoryCurateProposal, room?: number): Record<string, CardPick> {
+  let left = room ?? Number.POSITIVE_INFINITY;
+  return Object.fromEntries(proposal.changes.map((change) => {
+    const length = change.text?.length ?? 0;
+    const checked = change.sure && length <= left;
+    if (checked && room !== undefined) left -= length;
+    return [change.key, { checked, ...(change.text !== undefined ? { text: change.text } : {}) }];
+  }));
 }
 
-export const MemoryCurateModal: React.FC<Props> = ({ open, focus, snapshot, onClose, t, locale }) => {
+export const MemoryCurateModal: React.FC<Props> = ({ open, focus, source = '', imported = null, snapshot, onApplied, onClose, t, locale }) => {
+  const importing = imported !== null;
+  const splitting = !importing && source.trim() !== '';
+  const kind = importing ? 'import' : splitting ? 'split' : 'tidy';
+  const label = (key: keyof typeof REVIEW_LABELS.tidy): string => t(REVIEW_LABELS[kind][key]);
+  const cardMaxChars = importing ? snapshot.maxChars : snapshot.entryMaxChars;
   const [screen, setScreen] = useState<Screen>('start');
   const [modelUrl, setModelUrl] = useState('');
   const [direction, setDirection] = useState<MemoryCurateDirection>('all');
@@ -58,41 +94,20 @@ export const MemoryCurateModal: React.FC<Props> = ({ open, focus, snapshot, onCl
   const [busy, setBusy] = useState(false);
   const requestSeq = useRef(0);
 
-  useEffect(() => {
-    if (!open) return;
-    requestSeq.current += 1;
-    setScreen('start');
-    setDirection(focus.trim() ? 'custom' : 'all');
-    setInstruction(focus);
-    setFeedback('');
-    setProposal(null);
-    setPicks({});
-    setError('');
-    setApplied(null);
-    setUndone(null);
-    let cancelled = false;
-    void userMemoryApi.getCurateModel().then((url) => {
-      if (!cancelled) setModelUrl(url);
-    }).catch(() => {});
-    return () => { cancelled = true; };
-  }, [open, focus]);
+  const directive = useMemo(() => {
+    if (splitting) return '';
+    return direction === 'custom'
+      ? instruction.trim()
+      : MEMORY_CURATE_PRESETS.find((preset) => preset.key === direction)?.instruction ?? '';
+  }, [splitting, direction, instruction]);
 
-  const handleClose = useCallback(() => {
-    requestSeq.current += 1;
-    if (screen === 'running') void userMemoryApi.cancelCuration();
-    onClose();
-  }, [screen, onClose]);
-
-  const directive = useMemo(() => (direction === 'custom'
-    ? instruction.trim()
-    : MEMORY_CURATE_PRESETS.find((preset) => preset.key === direction)?.instruction ?? ''), [direction, instruction]);
-
-  const run = useCallback(async (withFeedback: boolean) => {
+  const run = useCallback(async (withFeedback: boolean, url: string) => {
     const seq = ++requestSeq.current;
     setScreen('running');
     const result = await userMemoryApi.proposeCuration({
-      providerUrl: modelUrl,
+      providerUrl: url,
       instruction: directive,
+      ...(splitting ? { text: source } : {}),
       ...(withFeedback ? { feedback } : {}),
     }).catch((err: unknown) => ({ ok: false as const, reason: 'failed' as const, error: err instanceof Error ? err.message : String(err) }));
     if (seq !== requestSeq.current) return;
@@ -109,7 +124,46 @@ export const MemoryCurateModal: React.FC<Props> = ({ open, focus, snapshot, onCl
     }
     setError(result.reason === 'empty' ? t('settings.memory.empty') : result.error ?? '');
     setScreen('failed');
-  }, [modelUrl, directive, feedback, proposal, t]);
+  }, [directive, splitting, source, feedback, proposal, t]);
+
+  const runRef = useRef(run);
+  useEffect(() => { runRef.current = run; });
+  const roomRef = useRef(snapshot.maxChars - snapshot.usedChars);
+  useEffect(() => { roomRef.current = snapshot.maxChars - snapshot.usedChars; });
+  useEffect(() => {
+    if (!open) return;
+    requestSeq.current += 1;
+    setFeedback('');
+    setError('');
+    setApplied(null);
+    setUndone(null);
+    if (imported) {
+      setProposal(imported.proposal);
+      setPicks(initialPicks(imported.proposal, roomRef.current));
+      setScreen('review');
+      return;
+    }
+    setScreen(source.trim() ? 'running' : 'start');
+    setDirection(focus.trim() ? 'custom' : 'all');
+    setInstruction(focus);
+    setProposal(null);
+    setPicks({});
+    let cancelled = false;
+    void userMemoryApi.getCurateModel().then((url) => {
+      if (cancelled) return;
+      setModelUrl(url);
+      if (source.trim()) void runRef.current(false, url);
+    }).catch(() => {
+      if (!cancelled && source.trim()) setScreen('start');
+    });
+    return () => { cancelled = true; };
+  }, [open, focus, source, imported]);
+
+  const handleClose = useCallback(() => {
+    requestSeq.current += 1;
+    if (screen === 'running') void userMemoryApi.cancelCuration();
+    onClose();
+  }, [screen, onClose]);
 
   const cancelRun = useCallback(() => {
     requestSeq.current += 1;
@@ -119,11 +173,12 @@ export const MemoryCurateModal: React.FC<Props> = ({ open, focus, snapshot, onCl
 
   const changes = useMemo(() => proposal?.changes ?? [], [proposal]);
   const ticked = changes.filter((change) => picks[change.key]?.checked);
-  const canApply = ticked.length > 0 && ticked.every((change) => cardPickValid(change, picks[change.key], snapshot.entryMaxChars));
   const usedAfter = ticked.reduce((sum, change) => {
     const removed = change.before.reduce((total, item) => total + item.text.length, 0);
     return sum - removed + (change.op === 'remove' ? 0 : (picks[change.key]?.text ?? '').trim().length);
   }, snapshot.usedChars);
+  const overCap = usedAfter > snapshot.maxChars;
+  const canApply = ticked.length > 0 && !overCap && ticked.every((change) => cardPickValid(change, picks[change.key], cardMaxChars));
 
   const apply = useCallback(async () => {
     if (!proposal) return;
@@ -140,10 +195,11 @@ export const MemoryCurateModal: React.FC<Props> = ({ open, focus, snapshot, onCl
       }
       setApplied(result);
       setScreen('done');
+      if (result.applied > 0) onApplied?.();
     } finally {
       setBusy(false);
     }
-  }, [proposal, ticked, picks, t]);
+  }, [proposal, ticked, picks, t, onApplied]);
 
   const undo = useCallback(async () => {
     setBusy(true);
@@ -160,13 +216,25 @@ export const MemoryCurateModal: React.FC<Props> = ({ open, focus, snapshot, onCl
     <AppModal
       opened={open}
       onClose={handleClose}
-      title={t('settings.memory.curate.title')}
-      icon={<Sparkles size={16} />}
+      title={label('title')}
+      icon={importing ? <Download size={16} /> : <Sparkles size={16} />}
       size="lg"
       zIndex={Z_MODAL}
     >
       <Stack gap="md">
-        {screen === 'start' && (
+        {screen === 'start' && splitting && (
+          <Group justify="space-between" align="center">
+            <ModelDropdown value={modelUrl} onChange={setModelUrl} zIndex={Z_POPOVER} tooltipLabel={t('settings.memory.curate.model')} />
+            <Group gap="xs">
+              <AppButton variant="default" size="xs" onClick={handleClose}>{t('dialog.cancel')}</AppButton>
+              <AppButton variant="filled" size="xs" leftSection={<Sparkles size={14} />} disabled={!modelUrl} onClick={() => { void run(false, modelUrl); }}>
+                {t('settings.memory.split')}
+              </AppButton>
+            </Group>
+          </Group>
+        )}
+
+        {screen === 'start' && !splitting && (
           <>
             <Stack gap={2}>
               {[...MEMORY_CURATE_PRESETS.map((preset) => preset.key), 'custom' as const].map((key) => (
@@ -201,7 +269,7 @@ export const MemoryCurateModal: React.FC<Props> = ({ open, focus, snapshot, onCl
                   size="xs"
                   leftSection={<Sparkles size={14} />}
                   disabled={!modelUrl || (direction === 'custom' && !instruction.trim())}
-                  onClick={() => { void run(false); }}
+                  onClick={() => { void run(false, modelUrl); }}
                 >
                   {t('settings.memory.curate.start')}
                 </AppButton>
@@ -214,7 +282,7 @@ export const MemoryCurateModal: React.FC<Props> = ({ open, focus, snapshot, onCl
           <Group justify="space-between" align="center">
             <Group gap={8}>
               <Loader size="xs" />
-              <Text fz="var(--font-size-sm)" c="dimmed">{t('settings.memory.curate.running')}</Text>
+              <Text fz="var(--font-size-sm)" c="dimmed">{label('running')}</Text>
             </Group>
             <AppButton variant="default" size="xs" onClick={cancelRun}>{t('dialog.cancel')}</AppButton>
           </Group>
@@ -223,11 +291,11 @@ export const MemoryCurateModal: React.FC<Props> = ({ open, focus, snapshot, onCl
         {screen === 'review' && (
           <>
             {changes.length === 0
-              ? <Text fz="var(--font-size-sm)" c="dimmed">{t('settings.memory.curate.nothing')}</Text>
+              ? <Text fz="var(--font-size-sm)" c="dimmed">{label('nothing')}</Text>
               : (
                 <Stack gap={6}>
                   <Group justify="space-between" gap={8}>
-                    <Text fz="var(--font-size-sm)" c="dimmed">{count('settings.memory.curate.count', changes.length)}</Text>
+                    <Text fz="var(--font-size-sm)" c="dimmed">{count(importing ? 'settings.memory.import.count' : 'settings.memory.curate.count', changes.length)}</Text>
                     <Text fz="var(--font-size-sm)" c="dimmed">
                       {fillTemplate(t('settings.memory.curate.usage'), { before: snapshot.usedChars.toLocaleString(locale), after: Math.max(0, usedAfter).toLocaleString(locale) })}
                     </Text>
@@ -237,27 +305,38 @@ export const MemoryCurateModal: React.FC<Props> = ({ open, focus, snapshot, onCl
                       key={change.key}
                       change={change}
                       pick={picks[change.key] ?? { checked: false }}
-                      maxChars={snapshot.entryMaxChars}
+                      maxChars={cardMaxChars}
                       onChange={(pick) => setPicks((current) => ({ ...current, [change.key]: pick }))}
                       t={t}
                     />
                   ))}
+                  {overCap && (
+                    <StatusLine tone="warning">{fillTemplate(t('settings.memory.curate.overCap'), { max: snapshot.maxChars.toLocaleString(locale) })}</StatusLine>
+                  )}
                 </Stack>
               )}
+            {importing && changes.length > 0 && imported.duplicates > 0 && (
+              <Text fz="var(--font-size-sm)" c="dimmed">{count('settings.memory.import.duplicates', imported.duplicates)}</Text>
+            )}
             <Stack gap={6}>
-              <AppTextarea
-                value={feedback}
-                onChange={(event) => setFeedback(event.currentTarget.value)}
-                placeholder={t('settings.memory.curate.feedback')}
-                aria-label={t('settings.memory.curate.feedback')}
-                autosize
-                minRows={1}
-                maxRows={4}
-              />
-              <Group justify="space-between" align="center">
-                <AppButton variant="default" size="xs" leftSection={<RotateCcw size={13} />} disabled={!feedback.trim()} onClick={() => { void run(true); }}>
-                  {t('settings.memory.curate.repropose')}
-                </AppButton>
+              {}
+              {!importing && (
+                <AppTextarea
+                  value={feedback}
+                  onChange={(event) => setFeedback(event.currentTarget.value)}
+                  placeholder={t('settings.memory.curate.feedback')}
+                  aria-label={t('settings.memory.curate.feedback')}
+                  autosize
+                  minRows={1}
+                  maxRows={4}
+                />
+              )}
+              <Group justify={importing ? 'flex-end' : 'space-between'} align="center">
+                {!importing && (
+                  <AppButton variant="default" size="xs" leftSection={<RotateCcw size={13} />} disabled={!feedback.trim()} onClick={() => { void run(true, modelUrl); }}>
+                    {t('settings.memory.curate.repropose')}
+                  </AppButton>
+                )}
                 <Group gap="xs">
                   <AppButton variant="default" size="xs" onClick={handleClose}>{t('dialog.cancel')}</AppButton>
                   {changes.length > 0 && (
@@ -276,7 +355,7 @@ export const MemoryCurateModal: React.FC<Props> = ({ open, focus, snapshot, onCl
             <Text fz="var(--font-size-base)">
               {undone === true
                 ? t('settings.memory.curate.undone')
-                : applied.applied > 0 ? count('settings.memory.curate.done', applied.applied) : t('settings.memory.curate.none')}
+                : applied.applied > 0 ? fillTemplate(label('done'), { count: applied.applied.toLocaleString(locale) }) : t('settings.memory.curate.none')}
             </Text>
             {undone === false && <Text fz="var(--font-size-sm)" c="var(--warning-text)">{t('settings.memory.curate.undoFailed')}</Text>}
             {applied.skipped > 0 && <Text fz="var(--font-size-sm)" c="var(--warning-text)">{count('settings.memory.curate.skipped', applied.skipped)}</Text>}
@@ -302,7 +381,10 @@ export const MemoryCurateModal: React.FC<Props> = ({ open, focus, snapshot, onCl
             </Alert>
             <Group justify="flex-end" gap="xs">
               <AppButton variant="default" size="xs" onClick={handleClose}>{t('dialog.cancel')}</AppButton>
-              <AppButton variant="filled" size="xs" onClick={() => setScreen('start')}>{t('settings.memory.curate.retry')}</AppButton>
+              {}
+              {!importing && (
+                <AppButton variant="filled" size="xs" onClick={() => setScreen('start')}>{t('settings.memory.curate.retry')}</AppButton>
+              )}
             </Group>
           </Stack>
         )}

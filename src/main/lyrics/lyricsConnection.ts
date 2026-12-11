@@ -7,7 +7,8 @@ import { createLyricsService, foldScript, makeFold, type LyricsFetch, type Lyric
 import { fetchYoutubeLinkCard, fetchYoutubeVideoInfo } from '../youtubeVideoInfo';
 import { pickCaptionTrack, readYoutubeCaptions } from '../youtubeCaptions';
 import { cuesFromJson3, normalizeCues } from '../flow/skills/srt';
-import { findMusicRecording, readMusicLyrics } from './youtubeLyrics';
+import { findMusicRecording, findRenamedSong, readMusicLyrics } from './youtubeLyrics';
+import { namedTogether } from './renamedSong';
 import { readGenius } from './genius';
 import { resolveLyrics, type LyricsRequest, type LyricsSources } from './lyricsOutput';
 
@@ -55,6 +56,14 @@ export async function findLyrics(input: LyricsRequest, signal: AbortSignal) {
     },
     music: (query, id, stop) => readMusicLyrics(query, id, stop, fold),
     genius: (query, stop) => readGenius(query, stop, fold),
+    renamed: async (query, stop) => {
+      const song = await findRenamedSong(query, stop, fold);
+      if (!song) return null;
+      const { youtubeService } = await import('../youtube/youtubeSource');
+      const words = `${query.artist ?? ''} ${query.title}`.trim();
+      const { videos } = await youtubeService().search({ query: words, sort: 'relevance', offset: 0, limit: 10 }, stop);
+      return namedTogether(query.title, song.title, videos.map((video) => video.title), fold) ? song : null;
+    },
   };
   return resolveLyrics(input, sources, signal);
 }

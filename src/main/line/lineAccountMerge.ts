@@ -14,12 +14,13 @@ interface MergeRule {
   fallback: number;
   next?: string;
   ordered?: boolean;
+  byChat?: boolean;
 }
 
 export const ACROSS_ACCOUNTS: Readonly<Record<string, MergeRule>> = {
   line_list_chats: { at: 'last_message_at', limitArg: 'limit', fallback: 50, next: MORE },
   line_get_contacts: { limitArg: 'limit', fallback: DEFAULT_CONTACTS_LIMIT, next: MORE },
-  line_search_messages: { at: 'sent_at', limitArg: 'limit', fallback: 50, ordered: true },
+  line_search_messages: { at: 'sent_at', limitArg: 'limit', fallback: 50, ordered: true, byChat: true },
   line_find_file: { at: 'sent_at', limitArg: 'limit', fallback: DEFAULT_FIND_FILE_LIMIT, ordered: true },
   line_get_unread: { at: 'last_activity_at', limitArg: 'limit_chats', fallback: DEFAULT_UNREAD_CHATS, next: `raise ${TOOL_WORDS.limitChats}` },
 };
@@ -77,7 +78,7 @@ export function mergeAcross(tool: string, parts: readonly AccountPart[], args: R
   const asc = rule.ordered === true && orderArg(args.order) === 'asc';
   const merged = field ? mergeByTime(rows, (r) => r.ms, asc, limit) : rows.slice(0, limit);
   const fields = fieldsArg(tool, args.fields);
-  const note = rule.next ? limitNote(merged.length, limit, rule.next) : mergedPageNote(merged, field ?? '', limit, asc, fields !== null);
+  const note = rule.next ? limitNote(merged.length, limit, rule.next) : mergedPageNote(merged, field ?? '', limit, asc, fields !== null || rule.byChat === true);
   return { value: selectFields(merged.map((r) => r.row), fields), notes: note ? [note] : [] };
 }
 

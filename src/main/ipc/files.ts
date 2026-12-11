@@ -38,7 +38,7 @@ import { captureMarkdownDocument } from '../capture';
 import { writeCaptureToClipboard, writeFilesToClipboard, zipSingleFile } from '../captureClipboard';
 import { openWithChooser } from '../openWith';
 import { isAllowedFilePath, showSaveDialogForWin } from './context';
-import { isManagedPageWebContents } from '../flow/skills/browserPages';
+import { takePageCapture } from '../flow/skills/browserPages';
 
 let appIconCache: NativeImage | null = null;
 const fileIconCache = new Map<string, NativeImage>();
@@ -245,8 +245,8 @@ export function registerFileHandlers(): void {
   });
 
   ipcMain.handle(IPC.CAPTURE_PAGE, async (event, args: { name?: string }): Promise<string> => {
-    if (!isManagedPageWebContents(event.sender)) {
-      throw new Error('CAPTURE_PAGE is only available to flow browser pages');
+    if (!takePageCapture(event.sender)) {
+      throw new Error('CAPTURE_PAGE is only available to a flow page while its step runs');
     }
     const image = await event.sender.capturePage();
     const buffer = image.toPNG();

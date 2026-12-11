@@ -52,6 +52,10 @@ function quoted(text: string): string {
   return text.split('\n').map((line) => (line ? `> ${line}` : '>')).join('\n');
 }
 
+function linkAddress(href: string): string | null {
+  return /^(?:https?:\/\/|mailto:)/i.test(href) ? href.replace(/[<>]/g, encodeURIComponent) : null;
+}
+
 export function renderChatMarkdown(markdown: string, dialect: ChatDialect): string {
   const source = unfoldExpandableQuotes((markdown ?? '').replace(/\r\n?/g, '\n'));
   const renderer = new Renderer();
@@ -64,11 +68,17 @@ export function renderChatMarkdown(markdown: string, dialect: ChatDialect): stri
   renderer.codespan = ({ text }) => dialect.code(text);
   renderer.text = (token) => ('tokens' in token && token.tokens?.length ? inline(token.tokens) : dialect.escape(token.text));
   renderer.link = ({ href, tokens, autolink }) => {
-    if (autolink) return href;
+    const address = linkAddress(href);
     const label = inline(tokens).trim();
-    return !label || label === href ? href : dialect.link(label, href);
+    if (address === null) return label || dialect.escape(href);
+    return autolink || !label || label === href ? address : dialect.link(label, address);
   };
-  renderer.image = ({ href, text }) => (text.trim() ? dialect.link(text.trim(), href) : href);
+  renderer.image = ({ href, text }) => {
+    const address = linkAddress(href);
+    const label = dialect.escape(text.trim());
+    if (address === null) return label || dialect.escape(href);
+    return label ? dialect.link(label, address) : address;
+  };
   renderer.br = () => '\n';
   renderer.html = ({ text, block: isBlock }) => {
     const plain = htmlAsPlainText(text);

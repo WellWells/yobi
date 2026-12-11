@@ -96,6 +96,12 @@ export function makeFold(foldScript: ScriptFold): (value: string) => string {
   return (value) => foldScript(value.normalize('NFKC').toLowerCase()).replace(/[\s\p{P}\p{S}]/gu, '');
 }
 
+const TRAILING_BRACKET = /[(（[【［]([^()（）[\]【】［］]+)[)）\]】］]\s*$/u;
+
+export function bracketedTitle(title: string): string {
+  return TRAILING_BRACKET.exec(title)?.[1].trim() ?? '';
+}
+
 export function titleBase(title: string): string {
   let base = title;
   for (let i = 0; i < 3 && TITLE_EXTRA.test(base); i++) base = base.replace(TITLE_EXTRA, '');
@@ -166,7 +172,8 @@ export function matchRecords(query: LyricsQuery, records: readonly LyricsRecord[
   const titleHit = (record: LyricsRecord): boolean => {
     const full = fold(record.title);
     const base = fold(titleBase(record.title));
-    return titles.some((title) => title === full || title === base);
+    const other = fold(bracketedTitle(record.title));
+    return titles.some((title) => title === full || title === base || (other.length >= 2 && title === other));
   };
   const namedAs = (record: LyricsRecord): boolean => {
     const name = fold(record.artist);

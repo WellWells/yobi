@@ -15,6 +15,8 @@ import {
   type ChoicePress,
 } from '../botChat/buttons';
 import { pageAnalyzeChoice, pageForwardForChat } from '../botChat/pageForward';
+import { placeCardChoices } from '../botChat/placeCard';
+import { answerBeforeList, videoListChoices } from '../botChat/videoList';
 import { unfoldExpandableQuotes } from '../../shared/expandableQuote';
 import { DiscordGateway, type GatewaySocketFactory } from './gateway';
 import { DiscordApiError, createDiscordRest, type DiscordActionRow, type DiscordButton, type DiscordFile, type DiscordRest } from './rest';
@@ -220,9 +222,20 @@ export class DiscordRuntime extends SocketBotRuntime<DiscordTextEvent> {
       }), { markdown: true });
       return true;
     }
+    if (result.videoList) {
+      const before = answerBeforeList(result);
+      if (before) await this.pushResult(event, before);
+      await this.post(event.channelId, {
+        text: result.videoList.text,
+        buttons: videoListChoices(result.videoList),
+        ...(before ? {} : replyTo),
+      }, { markdown: true });
+      return true;
+    }
     await this.post(event.channelId, {
       text: result.text.trim() ? result.text : t(s, 'bot.chat.emptyResponse'),
       ...withAnswerFiles(result),
+      ...(result.placeCard ? { buttons: placeCardChoices(result.placeCard, s) } : {}),
       ...replyTo,
     }, { markdown: true });
     return true;

@@ -5,6 +5,7 @@ import { actsAsOwner, flowReadsOwnerData } from '../../../shared/botCommandAcces
 import { LINE_SELF_MAX_RECIPIENTS } from '../../../shared/botRecipients';
 import { formatLocalMoment, oneTimeRunAt } from '../../../shared/flowRunAt';
 import { SENSITIVE_STEP_TYPES } from '../flowRevision';
+import { denyReasonForFileTool, getAgentFileRoots } from './agentSandbox';
 
 export interface FlowWriteConfirmRequest {
   kind: 'flow';
@@ -20,6 +21,24 @@ export function sensitiveTypesOf(types: readonly string[]): string[] {
   return [...new Set(types.filter((type) => SENSITIVE_STEP_TYPES.has(type)))];
 }
 
+const FILE_STEP_FIELDS: Partial<Record<SkillType, readonly string[]>> = {
+  file_write: ['folder', 'filename'],
+  file_read: ['path'],
+  file_list: ['directory'],
+};
+
+export async function fileStepsOutsideSandbox(steps: readonly { type: SkillType | string; config: Record<string, string> }[]): Promise<boolean> {
+  const fileSteps = steps.filter((step) => FILE_STEP_FIELDS[step.type as SkillType]);
+  if (fileSteps.length === 0) return false;
+  const roots = await getAgentFileRoots();
+  for (const step of fileSteps) {
+    const fields = FILE_STEP_FIELDS[step.type as SkillType] ?? [];
+    if (fields.some((field) => (step.config[field] ?? '').includes('{{'))) return true;
+    if (await denyReasonForFileTool(step.type as SkillType, step.config, roots)) return true;
+  }
+  return false;
+}
+
 const ISSUE_TEXT: Record<FlowBuildIssue['kind'], (issue: FlowBuildIssue) => string> = {
   blank: (issue) => `step ${issue.step} (${issue.skill}) has no "${issue.detail}" — the user has to fill it in`,
   failsoft: (issue) => `step ${issue.step} (${issue.skill}) runs in a loop without fail-soft`,
@@ -30,6 +49,7 @@ const ISSUE_TEXT: Record<FlowBuildIssue['kind'], (issue: FlowBuildIssue) => stri
   variable: (issue) => `step ${issue.step} (${issue.skill}) fills "${issue.detail}" with a variable — the run refuses it until the user picks it in the step`,
   linePc: (issue) => `step ${issue.step} (${issue.skill}) uses LINE for PC, which is turned off or not on this computer — the user picks the LINE account in that step`,
   lineUnavailable: (issue) => `step ${issue.step} (${issue.skill}) uses LINE, which Yobi does not have on this platform yet (Windows only) — the flow cannot run here`,
+  shellVariable: (issue) => `step ${issue.step} (${issue.skill}) puts {{${issue.detail}}} where its text would be run as a command — the program has to be written out in the step`,
 };
 
 function renderIssueLines(issues: readonly FlowBuildIssue[]): string[] {

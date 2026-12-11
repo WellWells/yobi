@@ -2,9 +2,9 @@ import { namesToolId } from '../../../shared/agentStepLabel';
 import { isByokTargetUrl } from '../../../shared/types';
 import { byokConcurrencyCeiling } from '../../providers/byokClient';
 import { Semaphore } from '../lanes';
-import { CONFIRM_REQUIRED_TOOLS, HELPER_EXCLUDED_SKILLS, validateAgentAction } from './agentTools';
+import { CONFIRM_REQUIRED_TOOLS, SUBAGENT_EXCLUDED_SKILLS, validateAgentAction } from './agentTools';
 import type { AgentAction, AgentToolScope } from './agentTools';
-import { canonicalArguments, connectorNamedAsTool, resolveMcpTool, validateMcpAction } from './mcpTools';
+import { canonicalArguments, connectorCallFor, connectorNamedAsTool, resolveMcpTool, validateMcpAction } from './mcpTools';
 import type { McpAction, McpRuntimeIndex } from './mcpTools';
 import { resolveToolContract } from './contractRegistry';
 import { readDoing } from './agentDoing';
@@ -22,6 +22,7 @@ export interface SkippedCall {
   index: number;
   tool: string;
   error: string;
+  overLimit?: true;
 }
 
 export interface BatchAction {
@@ -40,7 +41,7 @@ export interface BatchAction {
 
 const ALONE_BUILTINS = new Set<string>(['assess_flow', 'build_flow', 'edit_flow', 'run_flow']);
 
-const CHANGE_BUILTINS = new Set<string>(['draw_image', 'export_file', ...HELPER_EXCLUDED_SKILLS]);
+const CHANGE_BUILTINS = new Set<string>(['draw_image', 'export_file', ...SUBAGENT_EXCLUDED_SKILLS]);
 
 export interface BatchValidationContext {
   scope: AgentToolScope;
@@ -101,7 +102,11 @@ function validateItem(item: unknown, index: number, ctx: BatchValidationContext)
     };
   }
   const checked = validateAgentAction({ action: 'call_tool', thought: '', tool: obj.tool, config: obj.config, doing: obj.doing }, false, ctx.scope);
-  if (!checked.ok) return itemError(index, connectorNamedAsTool(ctx.mcpIndex, obj.tool) ?? checked.error);
+  if (!checked.ok) {
+    const rerouted = connectorCallFor(ctx.mcpIndex, obj);
+    if (rerouted) return validateItem({ server: rerouted.server, name: rerouted.name, arguments: rerouted.arguments, doing: obj.doing, confirm: obj.confirm }, index, ctx);
+    return itemError(index, connectorNamedAsTool(ctx.mcpIndex, obj.tool) ?? checked.error);
+  }
   const tool = checked.value.tool ?? '';
   if (ALONE_BUILTINS.has(tool)) {
     return itemError(index, `"${tool}" cannot run alongside other calls — send it on its own with "call_tool".`);
@@ -135,6 +140,11 @@ function validateSingle(item: unknown, obj: Record<string, unknown>, ctx: BatchV
   }
   const checked = validateAgentAction({ ...bookkeeping, action: 'call_tool', tool: call.tool, config: call.config }, false, ctx.scope);
   if (checked.ok) return checked;
+  const rerouted = connectorCallFor(ctx.mcpIndex, call);
+  if (rerouted && ctx.mcpIndex) {
+    const asMcp = validateMcpAction({ ...bookkeeping, server: rerouted.server, name: rerouted.name, arguments: rerouted.arguments }, ctx.mcpIndex);
+    if (asMcp.ok) return asMcp;
+  }
   const hint = connectorNamedAsTool(ctx.mcpIndex, call.tool);
   return hint ? { ok: false, error: hint } : checked;
 }
@@ -179,6 +189,7 @@ export function validateBatchAction(
       skipped.push({
         index, tool: writtenName(item),
         error: `not run: "call_tools" holds at most ${limit} calls here${delegates} — send it again in your next step.`,
+        overLimit: true,
       });
       continue;
     }
@@ -229,8 +240,8 @@ export function delegateBatchLimit(providerUrl: string): number {
   return Math.min(MAX_DELEGATE_BATCH_BYOK, Math.max(MAX_BATCH_CALLS, llmConcurrency(providerUrl, true)));
 }
 
-export function helperShareMs(remainingMs: number, capMs: number, helpers: number, concurrency: number, floorMs: number): number {
-  const waves = Math.max(1, Math.ceil(helpers / Math.max(1, concurrency)));
+export function subagentShareMs(remainingMs: number, capMs: number, subagents: number, concurrency: number, floorMs: number): number {
+  const waves = Math.max(1, Math.ceil(subagents / Math.max(1, concurrency)));
   return Math.max(floorMs, Math.min(capMs, Math.floor(remainingMs / waves)));
 }
 

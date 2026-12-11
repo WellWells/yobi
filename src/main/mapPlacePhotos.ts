@@ -57,12 +57,14 @@ function collect(node: unknown, found: Candidate[]): void {
 
 export function placePhotosFromPreview(raw: string | null | undefined): string[] {
   if (!raw) return [];
-  let json: unknown;
   try {
-    json = JSON.parse(raw.replace(/^\)\]\}'\s*/, ''));
+    return placePhotosIn(JSON.parse(raw.replace(/^\)\]\}'\s*/, '')));
   } catch {
     return [];
   }
+}
+
+export function placePhotosIn(json: unknown): string[] {
   const found: Candidate[] = [];
   collect(json, found);
   const cover = found.reduce<Candidate | null>((best, c) => (c.shown > (best?.shown ?? 0) ? c : best), null);

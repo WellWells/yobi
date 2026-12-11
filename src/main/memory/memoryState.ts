@@ -48,7 +48,7 @@ export function normalizeMemoryState(raw: unknown): UserMemoryState {
     if (!item || typeof item !== 'object') continue;
     const entry = item as Record<string, unknown>;
     const id = typeof entry.id === 'string' ? entry.id.trim().toLowerCase() : '';
-    const text = typeof entry.text === 'string' ? cleanMemoryText(entry.text).slice(0, MEMORY_ENTRY_MAX_CHARS) : '';
+    const text = typeof entry.text === 'string' ? cleanMemoryText(entry.text).slice(0, MEMORY_TOTAL_MAX_CHARS) : '';
     if (!Number.isFinite(memoryIdNumber(id)) || !text || seen.has(id)) continue;
     seen.add(id);
     const createdAt = typeof entry.createdAt === 'string' ? entry.createdAt : new Date(0).toISOString();
@@ -101,7 +101,6 @@ export function addMemoryEntry(
 ): Outcome {
   const text = cleanMemoryText(rawText);
   if (!text) return { ok: false, reason: 'empty' };
-  if (text.length > MEMORY_ENTRY_MAX_CHARS) return { ok: false, reason: 'tooLong' };
   if (isDuplicate(state, text)) return { ok: false, reason: 'duplicate' };
   if (memoryUsedChars(state.entries) + text.length > MEMORY_TOTAL_MAX_CHARS) return { ok: false, reason: 'full' };
   const entry: UserMemoryEntry = {
@@ -125,7 +124,6 @@ export function editMemoryEntry(
   if (!current) return { ok: false, reason: 'notFound' };
   const text = cleanMemoryText(rawText);
   if (!text) return { ok: false, reason: 'empty' };
-  if (text.length > MEMORY_ENTRY_MAX_CHARS) return { ok: false, reason: 'tooLong' };
   if (isDuplicate(state, text, id)) return { ok: false, reason: 'duplicate' };
   if (memoryUsedChars(state.entries) - current.text.length + text.length > MEMORY_TOTAL_MAX_CHARS) {
     return { ok: false, reason: 'full' };

@@ -10,6 +10,7 @@ export const MCP_AUTH_STATE_MISMATCH = 'OAuth state mismatch — possible CSRF, 
 export const MCP_AUTH_MISSING_CODE = 'Authorization response missing the code';
 export const MCP_AUTH_TIMED_OUT = 'Timed out waiting for authorization';
 export const MCP_AUTH_CANCELLED = 'Authorization cancelled';
+export const MCP_AUTH_NOT_A_WEB_PAGE = 'the sign-in address the server gave is not an https page';
 
 export type McpAuthPageKey =
   | 'mcp.auth.success'

@@ -26,7 +26,7 @@ export const LYRICS_TOOLS: Tool[] = [
         youtube_url: { type: 'string', description: 'YouTube or YouTube Music video URL instead of a title' },
         captions_only: { type: 'boolean', description: 'Read the linked video’s own subtitle track only' },
         title: { type: 'string', description: 'Song title, official spelling in its original script' },
-        artist: { type: 'string', description: 'Artist or band; leave out when the user did not say and you are not sure' },
+        artist: { type: 'string', description: 'Artist or band. Whenever the user named one, pass it, even if it looks misspelled; leave out only when they named none' },
         title_aliases: { type: 'array', items: { type: 'string' }, description: 'Other names of the song: translated, romanized, original script' },
         artist_aliases: { type: 'array', items: { type: 'string' }, description: 'Other names of the artist' },
       },
@@ -71,8 +71,8 @@ function songView(song: LyricsSong): Record<string, unknown> {
 
 const NOTE_ONE = 'Confirmed. The words are shown directly in the chat. Give only the song and artist.';
 const NOTE_TITLE_ONLY = 'Found by the title alone, and LRCLIB does not rank by popularity, so the famous one may be missing: unless the user already named the artist, list what was found and ask them which artist they mean.';
-const NOTE_RESPELLED = 'Confirmed: the artist name was misspelled. Give its corrected spelling briefly.';
-const RETRY_SPELLING = 'If the title or artist may be misspelled or not the official name (heven → Heaven, jeni → JENNIE), call lyrics_find again with the official spelling before answering.';
+const NOTE_RESPELLED = 'Confirmed: the artist name was misspelled. The words are shown directly in the chat. Give only the song and artist, the name spelled correctly.';
+const RETRY_SPELLING = 'If the title or artist may be misspelled, translated or otherwise not the official name (heven → Heaven, jeni → JENNIE, a translated title → the original-language title), call lyrics_find again with the official name before answering.';
 const NOTE_OTHER = `No song with this title by that artist. ${RETRY_SPELLING} Otherwise the same title by other artists is listed: if one is plainly the artist the user meant under another name, give that song and say so; else ask the user which one they meant.`;
 const NOTE_NONE = `No song matched. ${RETRY_SPELLING} Otherwise ask the user, offering the near titles if one fits.`;
 

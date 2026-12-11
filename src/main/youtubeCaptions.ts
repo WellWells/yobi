@@ -38,7 +38,7 @@ export function captionsScript(track: YoutubeCaptionTrack, videoId: string): str
   return `(() => {
   const want = { lang: ${JSON.stringify(track.languageCode)}, asr: ${track.asr}, video: ${JSON.stringify(videoId)} };
   const s = window.__yobiCaptions
-    || (window.__yobiCaptions = { body: '', askedAt: 0, asked: 0, seen: 0, empty: 0, inFlight: 0, others: 0 });
+    || (window.__yobiCaptions = { body: '', askedAt: 0, asked: 0, seen: 0, empty: 0, refused: 0, inFlight: 0, others: 0 });
   const wanted = (raw) => {
     try {
       const url = new URL(raw, location.href);
@@ -57,17 +57,22 @@ export function captionsScript(track: YoutubeCaptionTrack, videoId: string): str
   if (!s.hooked) {
     s.hooked = true;
     const pageFetch = window.fetch;
+    const take = (text) => {
+      if (s.body || !text) return;
+      if (text.trim().charAt(0) === '{') s.body = text;
+      else s.refused++;
+    };
     const keep = (url, body) => {
       if (!body) s.empty++;
       if (s.body || !body) return;
       if (url.searchParams.get('fmt') === 'json3') {
-        s.body = body;
+        take(body);
         return;
       }
       url.searchParams.set('fmt', 'json3');
       pageFetch.call(window, url.href, { credentials: 'include' })
         .then((response) => response.text())
-        .then((text) => { if (text && !s.body) s.body = text; })
+        .then(take)
         .catch(() => {});
     };
     const started = () => {
@@ -105,7 +110,7 @@ export function captionsScript(track: YoutubeCaptionTrack, videoId: string): str
   if (s.body) return { body: s.body };
   const player = document.getElementById('movie_player');
   const ready = Boolean(player && typeof player.setOption === 'function');
-  const state = { player: ready, asked: s.asked, seen: s.seen, empty: s.empty, others: s.others, ad: Boolean(player && player.classList && player.classList.contains('ad-showing')) };
+  const state = { player: ready, asked: s.asked, seen: s.seen, empty: s.empty, refused: s.refused, others: s.others, ad: Boolean(player && player.classList && player.classList.contains('ad-showing')) };
   if (!ready || s.inFlight > 0 || Date.now() - s.askedAt < ${ASK_AGAIN_MS}) return state;
   s.askedAt = Date.now();
   s.asked++;
@@ -124,10 +129,16 @@ export function adWatch(since: number | null, showing: boolean, now: number): { 
   return now - since >= AD_PATIENCE_MS ? { since: null, reload: true } : { since, reload: false };
 }
 
+const REFUSALS_MAX = 3;
+
+export function captionsRefused(state: Json | null | undefined): boolean {
+  return num(state?.refused) >= REFUSALS_MAX;
+}
+
 function describeState(state: Json): string {
   if (state.player !== true) return 'no player on the page';
   const ad = state.ad === true ? ', an ad was showing' : '';
-  return `asked the player ${num(state.asked)} times, ${num(state.seen)} requests for the track, ${num(state.empty)} empty, ${num(state.others)} for another video${ad}`;
+  return `asked the player ${num(state.asked)} times, ${num(state.seen)} requests for the track, ${num(state.empty)} empty, ${num(state.refused)} refused, ${num(state.others)} for another video${ad}`;
 }
 
 function stopped(signal: AbortSignal): unknown {
@@ -190,6 +201,7 @@ async function readInWindow(videoId: string, track: YoutubeCaptionTrack, signal:
       const body = str(answer?.body);
       if (body) return JSON.parse(body) as unknown;
       if (answer) last = describeState(answer);
+      if (captionsRefused(answer)) throw new Error(`YouTube refused the ${track.languageCode} captions (${last})`);
       const ad = adWatch(adSince, answer?.ad === true, Date.now());
       adSince = ad.since;
       if (ad.reload) void win.loadURL(url).catch(() => {});

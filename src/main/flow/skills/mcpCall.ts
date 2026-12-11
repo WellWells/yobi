@@ -1,4 +1,6 @@
 import { BUILTIN_LYRICS_SERVER_ID } from '../../../shared/builtinConnectors';
+import { BUILTIN_LINE_SERVER_ID } from '../../../shared/types';
+import { FLAT_HITS_ARG } from '../../line/lineOutput';
 import type { McpToolResult } from '../../mcp/mcpTypes';
 import { clipLine } from '../../../shared/textBudget';
 import {
@@ -51,6 +53,10 @@ function clipOutput(text: string): { output: string; truncated: boolean } {
   return { output: `${text.slice(0, MCP_OUTPUT_MAX_CHARS)}\n\n${note}`, truncated: true };
 }
 
+function callArguments(serverId: string, toolName: string, args: Record<string, unknown>): Record<string, unknown> {
+  return serverId === BUILTIN_LINE_SERVER_ID && toolName === 'line_search_messages' ? { ...args, [FLAT_HITS_ARG]: true } : args;
+}
+
 export async function execMcp(
   config: Record<string, string>,
   signal?: AbortSignal,
@@ -99,7 +105,7 @@ export async function execMcp(
 
   let result: McpToolResult;
   try {
-    result = await registry.callTool(server.id, toolName, args, signal, access === 'read');
+    result = await registry.callTool(server.id, toolName, callArguments(server.id, toolName, args), signal, access === 'read');
   } catch (err) {
     if (signal?.aborted || !readsAsNotConnected(err)) throw err;
     throw new FlowUserError('flow.error.mcpNotConnected', { server: name }, `${name} could not be connected`);

@@ -1,5 +1,5 @@
 import { ipcMain } from 'electron';
-import { IPC } from '../../shared/types';
+import { buildByokGroupUrl, buildByokUrl, IPC, PROVIDER_URLS } from '../../shared/types';
 import { languageForLocale } from '../../shared/localeLanguage';
 import { SKILL_FILE, SKILL_MD_MAX_BYTES, isValidSkillName, parseSkillMarkdown } from '../../shared/agentSkills';
 import { DRAFT_CALL_BUDGET, SKILL_DRAFT_CONVERSATION_MAX, SKILL_DRAFT_REQUEST_MAX } from '../../shared/skillAuthoring';
@@ -264,7 +264,38 @@ export async function trySkill(raw: unknown): Promise<SkillTryResult> {
   }
 }
 
+function consultationTarget(value: unknown): value is string {
+  const targets: readonly string[] = [
+    ...Object.values(PROVIDER_URLS), ...config.byokInstances.map((instance) => buildByokUrl(instance.id)),
+    ...config.byokGroups.filter((group) => group.memberIds.length > 0).map((group) => buildByokGroupUrl(group.id)),
+  ];
+  return typeof value === 'string' && targets.includes(value);
+}
+
+function currentConsultationTarget(): string {
+  if (consultationTarget(config.targetUrl)) return config.targetUrl;
+  const current = URL.parse(config.targetUrl);
+  return Object.values(PROVIDER_URLS).find(known => new URL(known).origin === current?.origin) ?? '';
+}
+
 export function registerSkillAuthorHandlers(): void {
+  let legalConsultation: AbortController | undefined;
+  ipcMain.handle(IPC.LEGAL_CONSULT, async (_event, preview: unknown, provider: unknown, previous: unknown) => {
+    const url = provider === undefined ? currentConsultationTarget() : provider;
+    if (!consultationTarget(url)) return { ok: false, error: t(getLangCache(), 'legalIntake.pickModel') };
+    if (legalConsultation) return { ok: false, error: t(getLangCache(), 'legalIntake.busy') };
+    const controller = new AbortController();
+    legalConsultation = controller;
+    try {
+      const { runLegalAdvisor } = await import('../agentSkills/legalAdvisor');
+      return await runLegalAdvisor(preview, url, workerDeps(url), controller.signal, previous);
+    } catch (err) {
+      return { ok: false, error: localizeUserFacingError(err instanceof Error ? err.message : String(err), getLangCache()) };
+    } finally {
+      legalConsultation = undefined;
+    }
+  });
+  ipcMain.handle(IPC.LEGAL_CONSULT_CANCEL, () => legalConsultation?.abort());
   ipcMain.handle(IPC.SKILLS_DRAFT, (_event, raw: unknown) => draftSkill(raw));
   ipcMain.handle(IPC.SKILLS_TRY, (_event, raw: unknown) => trySkill(raw));
   ipcMain.handle(IPC.SKILLS_TEST, (_event, raw: unknown) => testSkill(raw));

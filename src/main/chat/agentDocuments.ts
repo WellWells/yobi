@@ -5,6 +5,8 @@ import type { AgentRunState } from '../../shared/types';
 import type { ConversationTurn } from '../../shared/conversationDoc';
 import type { ExportFile, ExportSourceKind, ExportedFile } from '../flow/agent/agentExportFile';
 import { agentReadPathFor, agentWorkspaceDir, denyReasonForFileTool, getAgentFileRoots, resolveAgentReadPath } from '../flow/agent/agentSandbox';
+import { sensitivePathReason } from '../flow/agent/sensitivePaths';
+import { appPrivateDirs } from '../flow/agent/readScope';
 import { FileToPdfError, fileToPdf } from '../pdf/fileToPdf';
 import { saveRunState } from '../flow/agent/agentRunStore';
 import { writeFileAtomic } from '../atomicWrite';
@@ -21,6 +23,12 @@ import { ConversionRefused, convertForRun } from './agentConversions';
 
 export interface AgentFileKeeping {
   transient?: boolean;
+  inPlace?: boolean;
+}
+
+export interface AgentExportAccess {
+  readsFiles: boolean;
+  readAnywhere?: boolean;
 }
 
 type Source = AnswerExportSource & { from: ExportSourceKind };
@@ -87,14 +95,13 @@ async function shownName(file: string): Promise<string> {
   return (await agentReadPathFor(file)) ?? path.basename(file);
 }
 
-async function readableFile(state: AgentRunState, asked: string, readsFiles: boolean): Promise<string | { refused: string }> {
-  if (!readsFiles && !(await isRunAttachment(state, asked))) {
+async function readableFile(state: AgentRunState, asked: string, access: AgentExportAccess): Promise<string | { refused: string }> {
+  if (!access.readsFiles && !(await isRunAttachment(state, asked))) {
     return { refused: 'Local files cannot be read in this chat, so a file cannot be converted here. Tell the user.' };
   }
   const abs = await resolveAgentReadPath(asked);
-  if (await denyReasonForFileTool('file_read', { path: abs }, await getAgentFileRoots())) {
-    return { refused: `"${asked}" is outside the folders you may read (the workspace folder (Downloads/Yobi), Documents, Downloads, Desktop, chat-media).` };
-  }
+  const denied = await denyReasonForFileTool('file_read', { path: asked }, await getAgentFileRoots(), access.readsFiles && access.readAnywhere === true);
+  if (denied) return { refused: denied };
   if (!existsSync(abs)) return { refused: `"${asked}" does not exist. Check the name with file_list; never use a different file instead.` };
   return abs;
 }
@@ -132,12 +139,12 @@ async function isRunAttachment(state: AgentRunState, asked: string): Promise<boo
   return (state.attachments ?? []).some(same);
 }
 
-export function agentFileExporter(state: AgentRunState, access: { readsFiles: boolean } = { readsFiles: false }, keeping: AgentFileKeeping = {}): ExportFile {
+export function agentFileExporter(state: AgentRunState, access: AgentExportAccess = { readsFiles: false }, keeping: AgentFileKeeping = {}): ExportFile {
   return async (request) => {
     const { format, content, title, files: asked } = request;
     const files: string[] = [];
     for (const name of asked) {
-      const abs = await readableFile(state, name, access.readsFiles);
+      const abs = await readableFile(state, name, access);
       if (typeof abs !== 'string') return abs;
       files.push(abs);
     }
@@ -187,11 +194,13 @@ function insideFolder(dir: string, file: string): boolean {
   return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
 }
 
-export function runDocuments(state: AgentRunState, dir?: string, workspace?: string): string[] {
+export function runDocuments(state: AgentRunState, dir?: string, workspace?: string, inPlace = false): string[] {
   const media = new Set(inChatMedia(state.documents, dir));
   const root = workspace ?? workspaceOrNull();
   const list: unknown[] = Array.isArray(state.documents) ? state.documents : [];
-  return list.filter((file): file is string => typeof file === 'string' && file !== '' && (media.has(file) || (root !== null && insideFolder(root, file))));
+  const beside = (file: string): boolean => inPlace && path.isAbsolute(file) && sensitivePathReason(file, [], appPrivateDirs()) === null;
+  return list.filter((file): file is string => typeof file === 'string' && file !== ''
+    && (media.has(file) || (root !== null && insideFolder(root, file)) || beside(file)));
 }
 
 export function keptDocumentName(runId: string, file: string): string {
@@ -206,7 +215,7 @@ export function agentDocumentKeeper(state: AgentRunState, keeping: AgentFileKeep
     const kept: string[] = [];
     for (const file of files) {
       try {
-        if (workspace && insideFolder(workspace, file)) {
+        if ((workspace && insideFolder(workspace, file)) || keeping.inPlace) {
           if (existsSync(file)) kept.push(path.resolve(file));
           continue;
         }

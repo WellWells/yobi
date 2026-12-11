@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Box, Group, Stack, Text } from '@mantine/core';
+import { Box, Stack, Text } from '@mantine/core';
 
 import { WebDialog } from '../../../components/WebDialog';
 import { BotUserPermissions, UnpairButton } from './BotUserPermissions';
@@ -43,25 +43,27 @@ export const LinePairedUsers: React.FC<Props> = ({ pairedUsers, access, onUnpair
           bg="var(--mantine-color-bg-tertiary)"
           style={{ border: '1px solid var(--mantine-color-default-border)', borderRadius: 'var(--radius-sm)' }}
         >
-          <Group justify="space-between" align="center" gap={8} wrap="nowrap">
-            <Stack gap={2} style={{ overflow: 'hidden' }}>
-              <Text fz="var(--font-size-sm)" fw={600} c="var(--mantine-color-default-color)">
-                {user.displayName || words.unknownName}
-              </Text>
-              <Text
-                fz="var(--font-size-sm)"
-                c="dimmed"
-                ff="var(--font-mono)"
-                style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}
-              >
-                {user.userId}
-              </Text>
-            </Stack>
-            {user.userId !== fixedUserId && <UnpairButton label={words.remove} onClick={() => setPending(user)} />}
-          </Group>
-          <Box mt={6}>
-            <BotUserPermissions access={access} userId={user.userId} t={t} />
-          </Box>
+          <BotUserPermissions
+            access={access}
+            userId={user.userId}
+            t={t}
+            title={(
+              <Stack gap={2} style={{ overflow: 'hidden' }}>
+                <Text fz="var(--font-size-sm)" fw={600} c="var(--mantine-color-default-color)">
+                  {user.displayName || words.unknownName}
+                </Text>
+                <Text
+                  fz="var(--font-size-sm)"
+                  c="dimmed"
+                  ff="var(--font-mono)"
+                  style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}
+                >
+                  {user.userId}
+                </Text>
+              </Stack>
+            )}
+            actions={user.userId !== fixedUserId && <UnpairButton label={words.remove} onClick={() => setPending(user)} />}
+          />
         </Box>
       ))}
 

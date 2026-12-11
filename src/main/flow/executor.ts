@@ -7,6 +7,9 @@ import type {
   SkillInstance,
   SkillType,
 } from '../../shared/types';
+import { isBuiltinFlowId } from '../../shared/builtinFlows';
+import { RUN_ARGV_KEY, resolveRunArgs } from './runArgs';
+import { SHELL_ENV_KEY, fillShellCommand, stepShell } from './shellValues';
 import { parseFlowButtons, withButtonImages } from '../../shared/ytdl';
 import type { FlowStepOutcome } from '../../shared/flowMetrics';
 import { METRIC_SILENT_STEP_TYPES } from '../../shared/flowMetrics';
@@ -44,14 +47,14 @@ import { executeSkill } from './skills';
 import { CAPTION_BUDGET_KEY, captionBudgetFor } from './captionBudget';
 import { resolveMcpArguments } from './skills/mcpCall';
 import { navigatePageBlank } from './skills/browserPages';
-import { signInUseOf } from './skills/readAccess';
-import { describeStepError, isPartlyDelivered, localizeStepError, markPartlyDelivered } from './userError';
+import { signInUseOf, signedInSitesOf } from './skills/readAccess';
+import { FlowUserError, describeStepError, isPartlyDelivered, localizeStepError, markPartlyDelivered } from './userError';
 import { getProviderLabel } from '../providers';
 import { PERPLEXITY_CLOUDFLARE_ERROR_NAME } from '../providers/perplexity';
 import { FLOW_VAR_PREFIX } from '../../shared/flowVariables';
 import { botStepTargets } from '../../shared/botRecipients';
 import { checkBlockStructure, describeBlockIssue } from '../../shared/flowBlockStructure';
-import { TRIGGER_IS_INPUT_VARIABLE, TRIGGER_IS_VIDEO_VARIABLE } from '../../shared/builtin/steps';
+import { TRIGGER_IS_INPUT_VARIABLE, TRIGGER_IS_TEXT_VARIABLE, TRIGGER_IS_VIDEO_VARIABLE } from '../../shared/builtin/steps';
 import { FAIL_SOFT_SKILLS } from '../../shared/flowFailSoft';
 import { currentSeenLedger, loopItemLink, runWithSeenLedger, SeenLedger, type SeenOutcome } from './seenLedger';
 
@@ -75,6 +78,8 @@ interface RunProgress {
   savedFiles?: string[];
   chatMedia?: string[];
   postCard?: string;
+  needsDownloadTools?: boolean;
+  toAgent?: string;
 }
 
 function noteStep(
@@ -202,7 +207,11 @@ export const INTERACTIVE_RUN_KEY = '__run.interactive';
 
 export const SIGNED_IN_RUN_KEY = '__run.signedIn';
 
+export const SIGNED_IN_SITES_RUN_KEY = '__run.signedInSites';
+
 export const BOT_RUN_KEY = '__run.bot';
+
+export const PUBLIC_WEB_RUN_KEY = '__run.publicWeb';
 
 const SEALED_KEY_PREFIXES = ['__run.', 'bot.trigger'] as const;
 
@@ -237,6 +246,14 @@ export async function resolveStepConfig(
   if (step.type === 'js' || step.type === 'browser_js') {
     resolvedConfig.code = interpolateCode(step.config.code ?? '', context);
   }
+  if (step.type === 'run') {
+    resolvedConfig[RUN_ARGV_KEY] = JSON.stringify(resolveRunArgs(step.config.args ?? '', (text) => interpolate(text, context)));
+  }
+  if (step.type === 'shell') {
+    const { command, env } = fillShellCommand(step.config.command ?? '', stepShell(resolvedConfig).syntax, (name) => context.get(name) ?? '');
+    resolvedConfig.command = command;
+    resolvedConfig[SHELL_ENV_KEY] = JSON.stringify(env);
+  }
   if (step.type === 'browser') {
     resolvedConfig.url = interpolateBrowserUrls(step.config.url ?? '', context);
     if (parseJsonStringArray(step.config.url ?? '')) resolvedConfig.__urlRows = 'true';
@@ -260,6 +277,7 @@ export async function resolveStepConfig(
     resolvedConfig.__triggerMessageId = context.get('bot.triggerMessageId') ?? '';
     resolvedConfig.__triggerIsInput = context.get(TRIGGER_IS_INPUT_VARIABLE) ?? '';
     resolvedConfig.__triggerIsVideo = context.get(TRIGGER_IS_VIDEO_VARIABLE) ?? '';
+    resolvedConfig.__triggerIsText = context.get(TRIGGER_IS_TEXT_VARIABLE) ?? '';
   }
   if (step.type === 'youtube_info' || step.type === 'youtube_download' || step.type === 'sticker_store') {
     resolvedConfig.__triggerPlatform = context.get('bot.triggerPlatform') ?? '';
@@ -278,6 +296,7 @@ export async function resolveStepConfig(
   if (LINK_READING_STEPS.has(step.type)) {
     const signIn = signInUseOf(context.get(SIGNED_IN_RUN_KEY));
     resolvedConfig.__signedIn = signIn === 'none' ? '' : signIn;
+    resolvedConfig.__signedInSites = signIn === 'none' ? '' : signedInSitesOf(context.get(SIGNED_IN_SITES_RUN_KEY)).join(',');
   }
   if (step.type === 'mcp') {
     resolvedConfig.arguments = resolveMcpArguments(step.config.arguments ?? '', context);
@@ -290,6 +309,9 @@ export async function resolveStepConfig(
   }
   if (step.type === 'llm') {
     resolvedConfig.__flowId = flowId;
+    resolvedConfig.useTools = step.config.useTools ?? '';
+    resolvedConfig.skill = step.config.skill ?? '';
+    resolvedConfig.__botRun = context.get(BOT_RUN_KEY) === '1' ? '1' : '';
     resolvedConfig.__attachmentAllowlist = JSON.stringify(getProducedFiles(context));
   }
   if (step.type === 'email_send') {
@@ -482,7 +504,7 @@ function markAbortedFromHere(
 function clearStepOutputFields(step: SkillInstance, context: Map<string, string>): void {
   if (!step.outputKey) return;
   if (step.type === 'llm') {
-    for (const field of ['text', 'file', 'png', 'webp', 'pdf']) {
+    for (const field of ['text', 'file', 'png', 'webp', 'pdf', 'isPartial']) {
       context.set(`${step.outputKey}.${field}`, '');
     }
   }
@@ -566,6 +588,7 @@ async function runRange(
         const shown = (subVars.chatMedia ?? '').split('\n').map((line) => line.trim()).filter(Boolean);
         progress.chatMedia = shown.length > 0 ? shown : undefined;
         progress.postCard = subVars.card?.trim() || undefined;
+        progress.needsDownloadTools = step.type === 'youtube_info' && subVars.toolsMissing === '1';
       }
       if ((step.type === 'youtube_download' || step.type === 'x_media' || step.type === 'sticker_store') && subVars.savedLocally === '1' && output) {
         progress.savedFiles = [...(progress.savedFiles ?? []), ...output.split('\n').filter(Boolean)];
@@ -589,6 +612,14 @@ async function runRange(
       if (depth === 0) progress.completed++;
       sendLog(`✅ [${trace}] ${stepLabel} — ${output.length} chars`);
       noteStep(flow.id, step, 'ok', startedAt);
+
+      if (subVars.toAgent && isBuiltinFlowId(flow.id)) {
+        for (let j = i + 1; j < flow.steps.length; j++) emitLog(onLog, flow.id, flow.steps[j].id, j, 'skipped');
+        sendLog(`🤝 [${trace}] ${stepLabel} has no answer — handing the request to the agent`);
+        progress.toAgent = subVars.toAgent;
+        progress.stopped = true;
+        return;
+      }
 
       if (step.type === 'loop' && i + 1 < endIndex) {
         i = await expandLoop(flow, i, endIndex, step, output, context, deps, onLog, progress, depth, trace, signal);
@@ -685,6 +716,7 @@ async function runRange(
         if (!isPartlyDelivered(err)) progress.retries++;
         progress.error = errorMsg;
         progress.displayError = describeStepError(err, progress.failedStep, strings);
+        progress.needsDownloadTools = err instanceof FlowUserError && err.key === 'flow.error.ytdlToolsMissing';
         return;
       }
       throw err;
@@ -818,6 +850,7 @@ async function runFlowSteps(
       totalSteps: flow.steps.length,
       completedAt: new Date().toISOString(),
       softFailures: progress.softFailures,
+      ...(progress.needsDownloadTools ? { needsDownloadTools: true } : {}),
     };
   }
 
@@ -842,5 +875,7 @@ async function runFlowSteps(
     ...(progress.savedFiles ? { savedFiles: progress.savedFiles } : {}),
     ...(progress.chatMedia ? { chatMedia: progress.chatMedia } : {}),
     ...(progress.postCard ? { postCard: progress.postCard } : {}),
+    ...(progress.needsDownloadTools ? { needsDownloadTools: true } : {}),
+    ...(progress.toAgent ? { toAgent: progress.toAgent } : {}),
   };
 }

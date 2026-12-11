@@ -5,10 +5,14 @@ import type { ShareTurnLabels } from './shareTurns';
 import type { MemoryNote } from './userMemory';
 import type { TurnPostCard } from './postCard';
 import type { TurnProviderSwitch } from './providerFallback';
-import { turnButtonCommands } from './builtinFlows';
+import { YTDL_CHAT_FLOW_ID, turnButtonCommands } from './builtinFlows';
+import { parseYoutubeSearchUrl } from './linkSites/youtubeSearchLinks';
+import { strictYoutubeVideoId } from './youtubeUrl';
 import { isStoryLink, parseXMediaInput } from './xMedia';
 import { isLocalFilePath, turnMediaKind } from './turnMedia';
+import { BUILTIN_AGENT_COMMAND } from './types';
 import { cleanRecap } from './recap';
+import { readPlaceButtons, type PlaceAction, type TurnPlace } from './placeLine';
 
 export interface ThreadMeta {
   v: 1;
@@ -67,6 +71,7 @@ export interface TurnMeta {
   ti?: number;
   to?: number;
   tx?: 1;
+  tc?: number;
   r?: string;
   st?: string;
   ch?: string[];
@@ -79,7 +84,9 @@ export interface TurnMeta {
   fl?: string[];
   mv?: string[];
   xp?: string;
+  pl?: TurnPlace;
   pc?: TurnPostCard;
+  dt?: 1;
   sh?: TurnShell;
   err?: string;
 }
@@ -122,6 +129,10 @@ export function readTurnXPost(meta: TurnMeta | undefined): string | null {
   if (typeof raw !== 'string') return null;
   const post = parseXMediaInput(raw.trim());
   return post && !post.prompt && !isStoryLink(post) ? post.url : null;
+}
+
+export function readTurnPlace(meta: TurnMeta | undefined): { link: string; actions: PlaceAction[] } | null {
+  return readPlaceButtons(meta?.pl);
 }
 
 export function readTurnFiles(meta: TurnMeta | undefined): string[] {
@@ -174,14 +185,21 @@ export interface TurnButton {
 
 const MAX_TURN_BUTTONS = 12;
 
+function isYoutubeListLine(line: string): boolean {
+  const [command, link, ...more] = line.split(' ');
+  if (command !== `/${YTDL_CHAT_FLOW_ID}` || !link || more.length > 0) return false;
+  return strictYoutubeVideoId(link) !== null || parseYoutubeSearchUrl(link) !== null;
+}
+
 export function readTurnButtons(meta: TurnMeta | undefined): TurnButton[] {
   const raw: unknown = meta?.bt;
   const command = (meta?.c ?? '').trim();
   if (!Array.isArray(raw) || !command) return [];
   const allowed = turnButtonCommands(command).map((c) => `/${c}`);
+  const agentTurn = command === BUILTIN_AGENT_COMMAND || Boolean(meta?.r);
   return raw
     .filter((b): b is TurnButton => Boolean(b) && typeof (b as TurnButton).l === 'string' && typeof (b as TurnButton).i === 'string')
-    .filter((b) => b.l.trim() && allowed.some((own) => b.i.trim() === own || b.i.trim().startsWith(`${own} `)))
+    .filter((b) => b.l.trim() && (allowed.some((own) => b.i.trim() === own || b.i.trim().startsWith(`${own} `)) || (agentTurn && isYoutubeListLine(b.i.trim()))))
     .slice(0, MAX_TURN_BUTTONS)
     .map((b) => {
       const [picture] = absolutePaths([b.p]);
@@ -510,11 +528,11 @@ export function appendTurn(
     `<!-- yobi:turn ${stringifyMarker(turn.meta ?? {})} -->`,
     `## ${labels.prompt}`,
     '',
-    escapeSectionHeadings(turn.prompt.trim(), labels),
+    escapeSectionHeadings(withoutMarkerLines(turn.prompt.trim()), labels),
     '',
     `## ${labels.response}`,
     '',
-    repairSplitTableRows(turn.response.trim()),
+    repairSplitTableRows(withoutMarkerLines(turn.response.trim())),
     '',
   ];
   return body ? [body, '', ...block].join('\n') : block.join('\n');

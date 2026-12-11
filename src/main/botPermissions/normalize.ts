@@ -5,6 +5,7 @@ import {
   LEGACY_PAIRED_GRANTS,
   normalizeGrantList,
   sortBotGrants,
+  upgradeBundledTokens,
 } from '../../shared/botPermissions';
 import type { BotGrant } from '../../shared/botPermissions';
 import type { BotPlatform } from '../../shared/types';
@@ -80,7 +81,7 @@ export function normalizeBotPermissions(source: BotPermissionsSource): Normalize
       malformedIds.add(id);
       continue;
     }
-    const grants = normalizeGrantList(rawGrants, source.platform);
+    const grants = normalizeGrantList(upgradeBundledTokens(rawGrants), source.platform);
     if (grants.length > 0) permissions[id] = grants;
   }
   if (malformedIds.size > 0) {

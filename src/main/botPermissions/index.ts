@@ -16,8 +16,11 @@ export {
   botFlowAllowed,
   computeBotConnectorChanges,
   computeBotFlowAdmin,
+  computeBotReadsAnywhere,
 } from './rights';
-export { applyBotRunGrants, botChatApprovesConnectorChanges, botRunConnectorScope, botChatFlowBuilder, botChatRights } from './runGrants';
+export {
+  applyBotRunGrants, botChatApprovesConnectorChanges, botChatReadsAnywhere, botRunConnectorScope, botChatFlowBuilder, botChatRights,
+} from './runGrants';
 export { botAccessDeniedText, botFlowDeniedText } from './denial';
 export { notifyBotGroupJoined } from './groupApproval';
 export {

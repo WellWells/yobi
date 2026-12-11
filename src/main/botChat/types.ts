@@ -29,7 +29,7 @@ export interface BotFlowCommandDef {
   allowedUserIds: string[];
 }
 
-export type BotFlowCommandResult = Pick<FlowExecutionResult, 'success' | 'error' | 'displayError' | 'aborted' | 'displayText'>;
+export type BotFlowCommandResult = Pick<FlowExecutionResult, 'success' | 'error' | 'displayError' | 'aborted' | 'displayText' | 'finalOutput' | 'toAgent'>;
 
 export interface BotPairingProfileInput {
   userId: string;

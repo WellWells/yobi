@@ -136,6 +136,7 @@ export interface FlowEditRequest {
   providerUrl?: string;
   words?: string;
   confirm?: (flow: FlowDefinition, diff: FlowDiff, recipients: AgentFlowRecipient[], paused: boolean) => Promise<boolean>;
+  pausesFor?: (next: FlowDefinition) => Promise<boolean>;
   onPhase?: (phase: 'understand' | 'build' | 'verify') => void;
   recipients?: RecipientDirectory;
   wording?: RecipientWording;
@@ -204,7 +205,8 @@ export async function runFlowEdit(request: FlowEditRequest): Promise<FlowEditOut
     sendsTo = flowRecipients(next, directory, touched);
   }
 
-  const paused = next.enabled && [...diff.added, ...diff.changed].some((ref) => SENSITIVE_STEP_TYPES.has(ref.type));
+  const paused = next.enabled && ([...diff.added, ...diff.changed].some((ref) => SENSITIVE_STEP_TYPES.has(ref.type))
+    || (await request.pausesFor?.(next)) === true);
   if (paused) next = { ...next, enabled: false };
 
   if (request.confirm && !(await request.confirm(next, diff, sendsTo, paused))) return { status: 'declined' };

@@ -5,7 +5,7 @@ export const BYOK_OBSERVATION_LIMIT = 16_000;
 
 export const AGENT_BYOK_TOKEN_BUDGET = 400_000;
 export const AGENT_BYOK_TOKEN_CEILING = 600_000;
-export const HELPER_BYOK_TOKEN_BUDGET = 200_000;
+export const SUBAGENT_BYOK_TOKEN_BUDGET = 200_000;
 
 export const BYOK_WINDOW_SIZING_MIN_TOKENS = 128_000;
 export const BYOK_WINDOW_TRANSCRIPT_SHARE = 0.25;
@@ -20,7 +20,7 @@ export const BYOK_SYNTH_WINDOW_SHARE = 0.4;
 export const BYOK_SYNTH_SCRATCH_MIN = 48_000;
 export const AGENT_BYOK_TOKEN_BUDGET_MAX = 1_500_000;
 export const AGENT_BYOK_TOKEN_CEILING_MAX = 2_000_000;
-export const HELPER_BYOK_TOKEN_BUDGET_MAX = 600_000;
+export const SUBAGENT_BYOK_TOKEN_BUDGET_MAX = 600_000;
 
 export interface ByokBudgets {
   scratchTotal: number;
@@ -29,7 +29,7 @@ export interface ByokBudgets {
   synthScratch: number;
   tokenBudget: number;
   tokenCeiling: number;
-  helperTokenBudget: number;
+  subagentTokenBudget: number;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -77,7 +77,7 @@ export function byokBudgets(contextTokens?: number): ByokBudgets {
       synthScratch: SYNTH_SCRATCH_BUDGET_LEAN,
       tokenBudget: AGENT_BYOK_TOKEN_BUDGET,
       tokenCeiling: AGENT_BYOK_TOKEN_CEILING,
-      helperTokenBudget: HELPER_BYOK_TOKEN_BUDGET,
+      subagentTokenBudget: SUBAGENT_BYOK_TOKEN_BUDGET,
     };
   }
   const scratchTotal = clamp(
@@ -100,6 +100,6 @@ export function byokBudgets(contextTokens?: number): ByokBudgets {
     synthScratch,
     tokenBudget: clamp(Math.round(AGENT_BYOK_TOKEN_BUDGET * scale), AGENT_BYOK_TOKEN_BUDGET, AGENT_BYOK_TOKEN_BUDGET_MAX),
     tokenCeiling: clamp(Math.round(AGENT_BYOK_TOKEN_CEILING * scale), AGENT_BYOK_TOKEN_CEILING, AGENT_BYOK_TOKEN_CEILING_MAX),
-    helperTokenBudget: clamp(Math.round(HELPER_BYOK_TOKEN_BUDGET * scale), HELPER_BYOK_TOKEN_BUDGET, HELPER_BYOK_TOKEN_BUDGET_MAX),
+    subagentTokenBudget: clamp(Math.round(SUBAGENT_BYOK_TOKEN_BUDGET * scale), SUBAGENT_BYOK_TOKEN_BUDGET, SUBAGENT_BYOK_TOKEN_BUDGET_MAX),
   };
 }

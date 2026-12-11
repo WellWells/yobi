@@ -1,0 +1,9 @@
+.display {
+  display: block;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.display :global(.katex-display) {
+  margin: 0.25em 0;
+}

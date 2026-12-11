@@ -1,12 +1,12 @@
 import React from 'react';
 import {
-  BookOpen, Briefcase, CalendarDays, Code, CreditCard, FileSpreadsheet, FileText, FolderGit2, SlidersHorizontal, GraduationCap, Languages, Library, LibraryBig, Mail, MessagesSquare, Music, Palette, Scale, Server, TrainFront, TrendingUp,
+  BookOpen, Briefcase, CalendarDays, Code, CreditCard, FileSpreadsheet, FileText, FolderGit2, SlidersHorizontal, GraduationCap, Languages, Library, LibraryBig, Mail, MapPin, MessagesSquare, Music, Palette, Scale, Server, TrainFront, TrendingUp,
 } from 'lucide-react';
 import {
   AirtableIcon, AsanaIcon, AtlassianIcon, BilibiliIcon, CloudflareIcon, DropboxIcon, FacebookIcon, FigmaIcon, GithubIcon,
   HuggingFaceIcon, InstagramIcon, IntercomIcon, LinearIcon, LineIcon, NeonIcon, NetflixIcon, NetlifyIcon, NotionIcon, PayPalIcon,
   SentryIcon, SquareIcon, StripeIcon, SupabaseIcon, ThreadsIcon, ThunderbirdIcon, VercelIcon, WebflowIcon, WixIcon,
-  XIcon, ZapierIcon, ZhihuIcon,
+  XIcon, YoutubeIcon, ZapierIcon, ZhihuIcon,
 } from './brandIcons';
 import type { BrandIcon } from './brandIcons';
 import { brandTint, readableTint, tileBackground } from './brandTints';
@@ -14,7 +14,7 @@ import { findCatalogEntry } from '../../../shared/mcpCatalog';
 import type { McpCatalogCategory, McpCatalogEntry } from '../../../shared/mcpCatalog';
 import {
   BUILTIN_CALENDAR_SERVER_ID, BUILTIN_MAIL_SERVER_ID, BUILTIN_OFFICE_SERVER_ID, BUILTIN_PAGE_SERVER_ID, BUILTIN_PTT_SERVER_ID, BUILTIN_RAIL_SERVER_ID, BUILTIN_THUNDERBIRD_SERVER_ID,
-  BUILTIN_TRANSLATE_SERVER_ID, BUILTIN_TWLAW_SERVER_ID, BUILTIN_X_SERVER_ID, BUILTIN_YAHOO_REALTIME_SERVER_ID, BUILTIN_LYRICS_SERVER_ID, BUILTIN_YOBI_SERVER_ID, findBuiltinConnectorByUrl,
+  BUILTIN_TRANSLATE_SERVER_ID, BUILTIN_TWLAW_SERVER_ID, BUILTIN_X_SERVER_ID, BUILTIN_YAHOO_REALTIME_SERVER_ID, BUILTIN_LYRICS_SERVER_ID, BUILTIN_MAPS_SERVER_ID, BUILTIN_YOBI_SERVER_ID, BUILTIN_YOUTUBE_SERVER_ID, findBuiltinConnectorByUrl,
 } from '../../../shared/builtinConnectors';
 import { SITE_CONNECTOR_ROWS, siteConnectorServerId } from '../../../shared/siteConnectors';
 import type { SiteConnectorSite } from '../../../shared/siteConnectors';
@@ -97,6 +97,8 @@ export const BUILTIN_MARKS: Record<string, BuiltinMark> = {
   [BUILTIN_TWLAW_SERVER_ID]: { icon: Scale, hex: '#A16207' },
   [BUILTIN_YAHOO_REALTIME_SERVER_ID]: { icon: TrendingUp, hex: '#FF0033' },
   [BUILTIN_LYRICS_SERVER_ID]: { icon: Music, hex: '#0F9488' },
+  [BUILTIN_MAPS_SERVER_ID]: { icon: MapPin, hex: '#188038' },
+  [BUILTIN_YOUTUBE_SERVER_ID]: { icon: YoutubeIcon, hex: '#FF0000' },
   [BUILTIN_MAIL_SERVER_ID]: { icon: Mail, hex: '#D44638' },
   [BUILTIN_CALENDAR_SERVER_ID]: { icon: CalendarDays, hex: '#7C3AED' },
   [BUILTIN_TRANSLATE_SERVER_ID]: { icon: Languages, hex: '#0F8B8D' },

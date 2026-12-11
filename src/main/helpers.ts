@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import type { UiNotificationPayload, WorkerAttention } from '../shared/types';
 import { canonicalProviderUrl, IPC, PROVIDER_URLS } from '../shared/types';
 import { appendLogLine, fileStamp } from './logFile';
+import { currentLogTag } from './logScope';
 import { relaunchArgs } from './relaunchFlag';
 
 export { isHttpUrl } from '../shared/webUrl';
@@ -66,7 +67,9 @@ export function relaunchApp(reason = 'restart requested'): void {
   setTimeout(() => app.quit(), 600);
 }
 
-export function sendLog(msg: string): void {
+export function sendLog(text: string): void {
+  const tag = currentLogTag();
+  const msg = tag ? `[${tag}] ${text}` : text;
   const now = new Date();
   const time = now.toLocaleTimeString('en-GB', { hour12: false });
   console.log(`[${time}] ${msg}`);

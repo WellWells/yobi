@@ -1,5 +1,6 @@
 import type { SkillInstance } from '../../shared/types';
 import { localizeUserFacingError, t } from '../i18n';
+import { PRIVATE_ADDRESS_REFUSAL } from '../net/publicWebScope';
 
 type Strings = Record<string, string>;
 
@@ -23,7 +24,9 @@ export function isPartlyDelivered(err: unknown): boolean {
 
 export function localizeStepError(err: unknown, strings: Strings): string {
   if (err instanceof FlowUserError) return t(strings, err.key, err.vars);
-  return localizeUserFacingError(err instanceof Error ? err.message : String(err), strings);
+  const message = err instanceof Error ? err.message : String(err);
+  if (message.includes(PRIVATE_ADDRESS_REFUSAL)) return t(strings, 'flow.error.privateAddress');
+  return localizeUserFacingError(message, strings);
 }
 
 export function stepDisplayName(step: Pick<SkillInstance, 'label' | 'type'>, strings: Strings): string {

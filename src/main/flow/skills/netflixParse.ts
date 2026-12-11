@@ -212,25 +212,43 @@ export interface NetflixSeries {
   at: { season: number; episode: number } | null;
 }
 
-export function readSeries(metadata: unknown, playing = ''): NetflixSeries | null {
+export interface NetflixCatalogue {
+  id: string;
+  name: string;
+  synopsis: string;
+  film: boolean;
+  seasons: Array<{ seq: number; title: string; year: number; episodes: Array<NetflixEpisode & { synopsis: string }> }>;
+}
+
+export function readCatalogue(metadata: unknown): NetflixCatalogue | null {
   const video = obj(obj(metadata)?.video);
   const name = str(video?.title);
   if (!video || !name) return null;
   const seasons = arr(video.seasons).map(obj).flatMap((season, index) => {
-    const episodes = arr(season?.episodes).map(obj).flatMap((episode): NetflixEpisode[] => {
+    const episodes = arr(season?.episodes).map(obj).flatMap((episode) => {
       const id = String(episode?.episodeId ?? episode?.id ?? '');
       return episode && /^\d+$/.test(id)
-        ? [{ id, seq: num(episode.seq), title: str(episode.title), durationS: num(episode.runtime) }]
+        ? [{ id, seq: num(episode.seq), title: str(episode.title), durationS: num(episode.runtime), synopsis: str(episode.synopsis) }]
         : [];
     });
-    const title = str(season?.title) || str(season?.shortName) || `S${num(season?.seq) || index + 1}`;
-    return episodes.length > 0 ? [{ title, episodes }] : [];
+    const seq = num(season?.seq) || index + 1;
+    const title = str(season?.title) || str(season?.shortName) || `S${seq}`;
+    return episodes.length > 0 ? [{ seq, title, year: num(season?.year), episodes }] : [];
   });
-  if (seasons.length === 0) return null;
-  const wanted = playing || String(video.currentEpisode ?? '');
+  return { id: String(video.id ?? ''), name, synopsis: str(video.synopsis), film: video.type !== 'show' && seasons.length === 0, seasons };
+}
+
+export function readSeries(metadata: unknown, playing = ''): NetflixSeries | null {
+  const catalogue = readCatalogue(metadata);
+  if (!catalogue || catalogue.seasons.length === 0) return null;
+  const seasons = catalogue.seasons.map((season) => ({
+    title: season.title,
+    episodes: season.episodes.map(({ synopsis: _synopsis, ...episode }): NetflixEpisode => episode),
+  }));
+  const wanted = playing || String(obj(obj(metadata)?.video)?.currentEpisode ?? '');
   const season = seasons.findIndex((s) => s.episodes.some((e) => e.id === wanted));
   const at = season < 0 ? null : { season, episode: seasons[season].episodes.findIndex((e) => e.id === wanted) };
-  return { name, seasons, at };
+  return { name: catalogue.name, seasons, at };
 }
 
 export interface NetflixSearchResult {

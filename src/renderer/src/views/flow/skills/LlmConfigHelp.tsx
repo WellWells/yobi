@@ -43,13 +43,14 @@ export function LlmFieldLabel({ htmlFor, ...help }: HelpProps & { htmlFor: strin
   );
 }
 
-export function LlmOption({ checked, onChange, ...help }: HelpProps & {
+export function LlmOption({ checked, disabled, onChange, ...help }: HelpProps & {
   checked: boolean;
+  disabled?: boolean;
   onChange: ChangeEventHandler<HTMLInputElement>;
 }) {
   return (
     <Group gap={6} wrap="nowrap">
-      <ToggleSwitch label={help.label} size="sm" checked={checked} onChange={onChange} />
+      <ToggleSwitch label={help.label} size="sm" checked={checked} disabled={disabled} onChange={onChange} />
       <LlmHelp {...help} />
     </Group>
   );

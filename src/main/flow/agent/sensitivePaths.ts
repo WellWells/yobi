@@ -1,39 +1,41 @@
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { SUBTITLE_FLAG_TOKENS, isLanguageTag } from '../../../shared/subtitleTags';
+import {
+  COMMAND_MARKERS, CONTENT_EXTENSIONS, CREDENTIAL_FILE_PATTERNS, CREDENTIAL_SEGMENTS, POSIX_SYSTEM_EXCEPTIONS,
+  SYSTEM_LITERALS, WINDOWS_SYSTEM_PATH, credentialDirs, systemRoots,
+} from './sensitivePathTables';
 
-const HOME = os.homedir();
+export { CONTENT_EXTENSIONS } from './sensitivePathTables';
+
+const WIN = (): boolean => process.platform === 'win32';
 
 function norm(p: string): string {
-  return path.resolve(p).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  const flat = path.resolve(p).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  if (!WIN()) return flat;
+  return flat
+    .replace(/^\/\/\?\/(?=[a-z]:)/, '')
+    .split('/')
+    .map((segment) => segment.replace(/[. ]+$/, '') || segment)
+    .join('/');
 }
 
-function underAny(target: string, roots: readonly string[]): string | null {
+function isUnder(target: string, root: string): boolean {
+  return target === root || target.startsWith(`${root}/`);
+}
+
+function underAny(target: string, roots: readonly (string | undefined)[]): boolean {
+  return roots.some((root) => !!root && isUnder(target, norm(root)));
+}
+
+function belowRoot(target: string, roots: readonly string[]): string {
+  let best = '';
   for (const root of roots) {
     if (!root) continue;
     const r = norm(root);
-    if (target === r || target.startsWith(`${r}/`)) return root;
+    if (isUnder(target, r) && r.length > best.length) best = r;
   }
-  return null;
-}
-
-function systemRoots(): string[] {
-  if (process.platform === 'win32') {
-    const env = process.env;
-    return [
-      env.SystemRoot ?? 'C:/Windows',
-      env.ProgramFiles ?? 'C:/Program Files',
-      env['ProgramFiles(x86)'] ?? 'C:/Program Files (x86)',
-      env.ProgramData ?? 'C:/ProgramData',
-      'C:/Windows',
-      'C:/Program Files',
-      'C:/Program Files (x86)',
-      'C:/ProgramData',
-      'C:/Recovery',
-      'C:/System Volume Information',
-    ];
-  }
-  return ['/etc', '/var', '/usr', '/bin', '/sbin', '/boot', '/proc', '/sys', '/dev', '/root',
-    '/System', '/Library', '/private/etc', '/private/var'];
+  return best ? target.slice(best.length) : target;
 }
 
 function dotSegment(target: string): string | null {
@@ -43,60 +45,77 @@ function dotSegment(target: string): string | null {
   return null;
 }
 
-function credentialDirs(): string[] {
-  const h = HOME;
-  const dirs: string[] = [];
-  if (process.platform === 'win32') {
-    const appData = process.env.APPDATA ?? `${h}/AppData/Roaming`;
-    const localAppData = process.env.LOCALAPPDATA ?? `${h}/AppData/Local`;
-    dirs.push(
-      `${appData}/gcloud`, `${appData}/gnupg`, `${appData}/Microsoft/Credentials`,
-      `${appData}/Microsoft/Protect`, `${localAppData}/Microsoft/Credentials`,
-      `${localAppData}/Google/Chrome/User Data`, `${localAppData}/Microsoft/Edge/User Data`,
-      `${appData}/Mozilla/Firefox/Profiles`,
-    );
-  } else {
-    dirs.push(`${h}/Library/Keychains`, `${h}/Library/Application Support/Google/Chrome`);
+const DEVICE_NAME = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$|clock\$)$/;
+
+function windowsNameReason(target: string): string | null {
+  if (target.replace(/^[a-z]:/, '').includes(':')) {
+    return 'the path names an alternate data stream (a ":" after the drive letter), not an ordinary file. The agent is not allowed to read or write one';
   }
-  return dirs;
+  const base = path.posix.basename(target);
+  if (DEVICE_NAME.test(base.split('.')[0].replace(/[ .]+$/, ''))) {
+    return `"${base}" is a reserved Windows device name (CON, NUL, COM1, ...), not a file, and opening it can hang. The agent is not allowed to open it`;
+  }
+  return null;
 }
 
-const CREDENTIAL_FILE_PATTERNS: readonly RegExp[] = [
-  /^credentials(\.json)?$/,
-  /^_netrc$/,
-  /^id_(rsa|dsa|ecdsa|ed25519)(\.pub)?$/,
-  /^known_hosts$/,
-  /^.*\.(pem|key|pfx|p12|jks|keystore|ppk|asc|gpg|kdbx)$/,
-  /^secrets?(\.(json|ya?ml|toml|ini|txt))?$/,
-  /^service[-_]?account.*\.json$/,
-  /^token(s)?(\.json)?$/,
-  /^(access|refresh)[-_]?token$/,
-  /^local state$/,
-  /^login data$/,
-  /^cookies(\.sqlite)?$/,
-  /^key[34]\.db$/, /^logins\.json$/,
-  /^sam$/, /^security$/, /^ntds\.dit$/,
-  /^unattend(\.xml)?$/, /^sysprep\.inf$/,
-];
+function isSystemLocation(target: string): boolean {
+  if (WIN()) return WINDOWS_SYSTEM_PATH.test(target) || underAny(target, systemRoots());
+  return underAny(target, systemRoots()) && !underAny(target, POSIX_SYSTEM_EXCEPTIONS);
+}
 
-function belowRoot(target: string, roots: readonly string[]): string {
-  let best = '';
-  for (const root of roots) {
-    if (!root) continue;
+const LIBRARY_SHARED: ReadonlySet<string> = new Set(['mobile documents', 'cloudstorage']);
+const MAC_LIBRARY = /(?:^|\/)users\/[^/]+\/library(?:\/([^/]*))?(?:\/|$)/;
+const WIN_APPDATA = /(?:^|\/)appdata\/(?:roaming|local|locallow)(?:\/|$)/;
+const WIN_LEGACY_APPDATA = /(?:^|\/)(?:application data|local settings)(?:\/|$)/;
+
+function inWideDenyRegion(target: string, appPrivate: readonly string[]): boolean {
+  if (underAny(target, [os.tmpdir(), ...appPrivate])) return true;
+  if (WIN()) {
+    return WIN_APPDATA.test(target) || WIN_LEGACY_APPDATA.test(target)
+      || underAny(target, [process.env.APPDATA, process.env.LOCALAPPDATA]);
+  }
+  const home = norm(os.homedir());
+  if (process.platform === 'darwin') {
+    const hit = MAC_LIBRARY.exec(target);
+    if (hit && !LIBRARY_SHARED.has(hit[1] ?? '')) return true;
+    if (isUnder(target, `${home}/library`)) {
+      return !LIBRARY_SHARED.has(target.slice(home.length + '/library/'.length).split('/')[0]);
+    }
+    return false;
+  }
+  return isUnder(target, `${home}/snap`);
+}
+
+function appPrivateReason(target: string, roots: readonly string[], appPrivate: readonly string[]): string | null {
+  if (!inWideDenyRegion(target, appPrivate)) return null;
+  const exempt = roots.some((root) => {
+    if (!root) return false;
     const r = norm(root);
-    if ((target === r || target.startsWith(`${r}/`)) && r.length > best.length) best = r;
-  }
-  return best ? target.slice(best.length) : target;
+    return isUnder(target, r) && inWideDenyRegion(r, appPrivate);
+  });
+  if (exempt) return null;
+  return 'this is an app data / system-reserved location (AppData, Library, the temp folder or this app\'s own data), where programs keep their settings, caches and saved sign-ins. The agent is not allowed to read or write anything under it';
 }
 
-export function sensitivePathReason(resolvedAbs: string, roots: readonly string[] = []): string | null {
+export function sensitivePathReason(
+  resolvedAbs: string,
+  roots: readonly string[] = [],
+  appPrivate: readonly string[] = [],
+): string | null {
   const target = norm(resolvedAbs);
 
-  if (underAny(target, systemRoots())) {
-    return 'this is an operating-system location. The agent is not allowed to read or write anywhere under the Windows, Program Files, ProgramData or equivalent system directories';
+  const windowsName = WIN() ? windowsNameReason(target) : null;
+  if (windowsName) return windowsName;
+
+  if (isSystemLocation(target)) {
+    return 'this is an operating-system location. The agent is not allowed to read or write anywhere under the Windows, Program Files, ProgramData, recovery or other system-reserved directories, on any drive';
   }
   if (underAny(target, credentialDirs())) {
     return 'this folder holds credentials (a browser or OS credential store). The agent is never allowed inside it';
+  }
+  const sessionStore = target.split('/').find((segment) => CREDENTIAL_SEGMENTS.has(segment));
+  if (sessionStore) {
+    return `"${sessionStore}" is an app's saved-session store (Telegram's tdata, a browser's Local Storage or IndexedDB), which holds sign-in tokens. The agent is never allowed inside it`;
   }
 
   const dot = dotSegment(belowRoot(target, roots));
@@ -104,36 +123,50 @@ export function sensitivePathReason(resolvedAbs: string, roots: readonly string[
     return `"${dot}" starts with a dot, so it is configuration rather than content — and configuration is where credentials live. The agent is not allowed to read or write any dot-prefixed file or folder`;
   }
 
-  const base = path.basename(target);
+  const base = path.posix.basename(target);
   if (CREDENTIAL_FILE_PATTERNS.some((re) => re.test(base))) {
     return `"${base}" is a credential file by name. The agent is not allowed to read or write it`;
   }
-  return null;
+  return appPrivateReason(target, roots, appPrivate);
 }
 
-const COMMAND_MARKERS: readonly { re: RegExp; reason: string }[] = [
-  { re: /(?:^|[\s"'=/\\])\.[A-Za-z0-9_][^\s"']*/, reason: 'it names a dot-prefixed file or folder, which is configuration and is where credentials live' },
-  { re: /\bid_(rsa|dsa|ecdsa|ed25519)\b/i, reason: 'it names an ssh private key' },
-  { re: /\bgit-credentials\b/i, reason: 'it names the git credential store' },
-  { re: /\b(login data|local state)\b/i, reason: 'it names a browser credential store' },
-  { re: /\bnetsh\b.*\bwlan\b.*\bshow\b.*\bprofile\b/i, reason: 'it exports wireless profiles, which can print network keys in clear text' },
-  { re: /\bcmdkey\b|\bvaultcmd\b/i, reason: 'it reads the Windows Credential Manager' },
-  { re: /\breg\b\s+(save|export)\b.*\bhk(lm|ey_local_machine)\\(sam|security|system)\b/i, reason: 'it exports a credential registry hive' },
-  { re: /\bhk(lm|ey_local_machine)\\(sam|security)\b/i, reason: 'it reads a credential registry hive' },
-  { re: /\bsystem32[\\/]config\b/i, reason: 'it reaches into the registry hive folder' },
-  { re: /\b(lsass|mimikatz|procdump)\b/i, reason: 'it targets the authentication subsystem' },
-  { re: /[\\/]etc[\\/](shadow|passwd|sudoers)\b/i, reason: 'it names a system credential file' },
-];
+const DOT_SEGMENT = /(^|[\s"'=/\\])(\.[A-Za-z0-9_][^\s"']*)/g;
+const DOT_REASON = 'it names a dot-prefixed file or folder, which is configuration and is where credentials live';
+const BARE_EXTENSION = /^\.([A-Za-z0-9_]+)$/;
+const DOT_INSIDE = /(?:^|[=\\/])\.[A-Za-z0-9_]/;
+const TYPE_PART = /^[a-z0-9_-]+$/;
 
-const SYSTEM_LITERALS: readonly { re: RegExp; reason: string }[] = [
-  { re: /\b[a-z]:[\\/]windows[\\/]/i, reason: 'it writes to or reads the Windows directory' },
-  { re: /\b[a-z]:[\\/]program files( \(x86\))?[\\/]/i, reason: 'it reaches into Program Files' },
-  { re: /\bsystem32\b/i, reason: 'it reaches into System32' },
-  { re: /\b%systemroot%|\b%windir%/i, reason: 'it reaches into the Windows directory' },
-];
+function namesTaggedType(piece: string): boolean {
+  const parts = piece.slice(1).toLowerCase().split('.');
+  if (parts.length < 2 || parts.length > 4) return false;
+  if (!parts.every((part) => TYPE_PART.test(part))) return false;
+  const last = parts[parts.length - 1];
+  return CONTENT_EXTENSIONS.has(last) && parts.slice(0, -1).every((part) =>
+    CONTENT_EXTENSIONS.has(part) || isLanguageTag(part) || SUBTITLE_FLAG_TOKENS.has(part));
+}
+
+function namesOnlyFileTypes(before: string, run: string): boolean {
+  if (before === '/' || before === '\\') return false;
+  return run.split(/[,;()]/).every((piece) => {
+    if (!piece) return true;
+    const ext = BARE_EXTENSION.exec(piece)?.[1];
+    if (ext) return CONTENT_EXTENSIONS.has(ext.toLowerCase());
+    if (piece.startsWith('.') && namesTaggedType(piece)) return true;
+    return !piece.startsWith('.') && !DOT_INSIDE.test(piece);
+  });
+}
+
+function namesDotSegment(command: string): boolean {
+  for (const match of command.matchAll(DOT_SEGMENT)) {
+    if (!namesOnlyFileTypes(match[1], match[2])) return true;
+  }
+  return false;
+}
 
 export function sensitiveCommandReason(command: string): string | null {
-  const hit = [...COMMAND_MARKERS, ...SYSTEM_LITERALS].find(({ re }) => re.test(command));
-  if (!hit) return null;
-  return `refused before it ran: ${hit.reason}. Credential stores and system directories are off limits to this agent. Do not retry it or a variation of it — if the user genuinely wants this, they have to do it themselves.`;
+  const reason = namesDotSegment(command)
+    ? DOT_REASON
+    : [...COMMAND_MARKERS, ...SYSTEM_LITERALS].find(({ re }) => re.test(command))?.reason;
+  if (!reason) return null;
+  return `refused before it ran: ${reason}. Credential stores and system directories are off limits to this agent. Do not retry it or a variation of it — if the user genuinely wants this, they have to do it themselves.`;
 }

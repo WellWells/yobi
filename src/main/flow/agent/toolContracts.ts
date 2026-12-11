@@ -201,6 +201,14 @@ export function failedResult(detail: string, tool: string): InterpretedResult {
   };
 }
 
+export function uncertainResult(detail: string, tool: string): InterpretedResult {
+  return {
+    outcome: 'uncertain',
+    summary: `the request was sent but no answer came back ("${clipLine(detail, 200)}"), so it may or may not have happened; check before sending it again`,
+    notice: { key: 'agent.outcome.noAnswer', vars: { tool } },
+  };
+}
+
 export type UnsentReason = 'notConnected' | 'notSent';
 
 export const UNSENT_NOTICE_KEYS: Readonly<Record<UnsentReason, string>> = {

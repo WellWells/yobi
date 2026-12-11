@@ -4,7 +4,7 @@ import { BUILTIN_CONNECTOR_TITLES } from '../../shared/builtinConnectors';
 import { CONNECTOR_GRANT_PREFIX } from '../../shared/botPermissions';
 import { clipLine } from '../../shared/textBudget';
 import type { BotGroupGrant } from '../../shared/botPermissions';
-import { GROUP_GRANT_CANDIDATES, planGroupChange } from '../botPermissions/groupAdminPlan';
+import { groupCardToggles, planGroupChange } from '../botPermissions/groupAdminPlan';
 import type { GroupCardAction, ManagedGroup } from '../botPermissions/groupAdminPlan';
 import type { TelegramCommandOptions, TelegramContext } from './commandHandlers';
 
@@ -116,7 +116,7 @@ export function groupCardView(group: ManagedGroup, env: GroupCardEnv, options: {
     rows.push([{ text: t(strings, 'telegram.groups.btn.allow'), callback_data: groupAdminCallbackData({ op: 'allow', chatId: group.id }) }]);
   } else {
     const has = new Set(group.grants);
-    GROUP_GRANT_CANDIDATES.forEach((grant, index) => {
+    groupCardToggles().forEach(({ grant, index }) => {
       const connector = grant.startsWith(CONNECTOR_GRANT_PREFIX) ? grant.slice(CONNECTOR_GRANT_PREFIX.length) : '';
       if (connector && !has.has(grant) && !env.isConnectorOn(connector)) return;
       rows.push([{

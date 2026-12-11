@@ -7,7 +7,7 @@ import type { XMedia, XPost, XThread } from '../flow/skills/xPosts';
 export const INSTAGRAM_SERVER_NAME = 'Instagram';
 
 export interface InstagramServiceLike {
-  read: (url: string) => Promise<XThread>;
+  read: (url: string, signal?: AbortSignal) => Promise<XThread>;
 }
 
 const COMMENTS_MAX = 40;
@@ -77,7 +77,7 @@ function optionalString(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
 }
 
-async function dispatch(service: InstagramServiceLike, name: string, args: Record<string, unknown>): Promise<unknown> {
+async function dispatch(service: InstagramServiceLike, name: string, args: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
   switch (name) {
     case 'instagram_post': {
       const raw = optionalString(args.url);
@@ -85,7 +85,7 @@ async function dispatch(service: InstagramServiceLike, name: string, args: Recor
       if (!ref || (ref.kind !== 'post' && ref.kind !== 'share')) {
         throw new Error(`Not an Instagram post URL: '${raw}'. Expected https://www.instagram.com/p/<code>/ or /reel/<code>/; use instagram_stories for a story.`);
       }
-      const thread = await service.read(ref.url);
+      const thread = await service.read(ref.url, signal);
       const comments = thread.replies.slice(0, limitOf(args.max_comments, 20, COMMENTS_MAX));
       return {
         post: postView(thread.focal),
@@ -105,7 +105,7 @@ async function dispatch(service: InstagramServiceLike, name: string, args: Recor
       }
       const url = ref.kind === 'story' ? instagramStoryLink(ref.author, ref.id, 'one')
         : ref.kind === 'profile' ? instagramStoriesLink(ref.author) : ref.url;
-      const thread = await service.read(url);
+      const thread = await service.read(url, signal);
       return {
         account: `@${thread.focal.author}`,
         ...(thread.focal.text ? { title: thread.focal.text } : {}),
@@ -122,6 +122,6 @@ export function createInstagramMcpServer(service: InstagramServiceLike): ToolSer
   return createToolServer({
     name: INSTAGRAM_SERVER_NAME,
     tools: INSTAGRAM_TOOLS,
-    dispatch: (name, args) => dispatch(service, name, args),
+    dispatch: (name, args, signal) => dispatch(service, name, args, signal),
   });
 }

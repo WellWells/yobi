@@ -8,6 +8,7 @@ import { LYRICS_TAB, READ_RESULTS, resultsSettled, SHOW_LYRICS, waitFor } from '
 import type { LyricsQuery, MusicResult } from './lyricsService';
 import { songFromVideo, type LyricsDocument } from './lyricsOutput';
 import { sendLog } from '../helpers';
+import { pickRenamedSong } from './renamedSong';
 
 const PAUSE_MEDIA = `document.addEventListener('play', event => {
   if (event.target instanceof HTMLMediaElement) event.target.pause();
@@ -71,6 +72,16 @@ export function findMusicRecording(query: LyricsQuery, signal: AbortSignal, fold
     const song = rows.find(isSong);
     const videoId = song && strictYoutubeVideoId(song.href);
     return song?.artist && videoId ? { title: song.title, artist: song.artist, videoId } : null;
+  })), stop);
+}
+
+export function findRenamedSong(query: LyricsQuery, signal: AbortSignal, fold: (value: string) => string) {
+  const stop = AbortSignal.any([signal, AbortSignal.timeout(25_000)]);
+  return raceAbort(youtubeLane.runExclusive(() => withMusicWindow(stop, async (contents, current) => {
+    const credited = (row: MusicResult): boolean => Boolean(pickRenamedSong(query, [row], fold) && strictYoutubeVideoId(row.href));
+    const rows = await searchRows(contents, current, `${query.artist ?? ''} ${query.title}`.trim(), credited);
+    const song = pickRenamedSong(query, rows.filter((row) => strictYoutubeVideoId(row.href)), fold);
+    return song?.artist ? { title: song.title, artist: song.artist } : null;
   })), stop);
 }
 

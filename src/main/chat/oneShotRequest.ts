@@ -1,11 +1,10 @@
 import { config, saveConfig } from '../config';
 import { llmLane } from '../flow/lanes';
-import { FlowAbortError } from '../flow/runtime';
 import { getLangCache, localizeUserFacingError } from '../i18n';
 import { preparePromptForProvider, runAutomation } from '../providers';
 import { runByokCompletion } from '../providers/byokClient';
 import { ensureWorkerWindow } from '../windows';
-import { workerWindowUnavailable } from '../workerWindowError';
+import { workerTurn } from '../flow/workerTurn';
 import type { OneShotIo, OneShotPhase } from './oneShot';
 
 export function quickActionModelUrl(): string {
@@ -24,12 +23,10 @@ export function oneShotIo(signal: AbortSignal, onProgress: (phase: OneShotPhase)
     signal,
     onProgress,
     laneBusy: () => llmLane.busy,
-    runBrowser: (providerUrl, prompt, onStart) => llmLane.runExclusive(async () => {
-      if (signal.aborted) throw new FlowAbortError();
+    runBrowser: (providerUrl, prompt, onStart) => workerTurn(providerUrl, signal, () => {
       onStart();
-      const worker = await ensureWorkerWindow(providerUrl, 'automation');
-      if (!worker || worker.isDestroyed()) throw workerWindowUnavailable();
-      if (signal.aborted) throw new FlowAbortError();
+      return ensureWorkerWindow(providerUrl, 'automation');
+    }, async (worker) => {
       const prepared = preparePromptForProvider(prompt, providerUrl, { refuseCut: true });
       const automated = await runAutomation(worker, prepared.prompt, config.responseTimeout, providerUrl);
       return automated.response;

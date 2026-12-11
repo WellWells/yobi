@@ -9,6 +9,7 @@ import { DEEPSEEK_SEND_REFUSED } from './providers/deepseekReadScript';
 import { parseGeminiPromptTooLong } from './providers/geminiPromptTooLong';
 import { GEMINI_SIGNED_OUT_PROMPT_CAP } from './providers/geminiSignInState';
 import { WORKER_WINDOW_UNAVAILABLE } from './workerWindowError';
+import { PRIVATE_ADDRESS_REFUSAL } from './net/publicWebScope';
 import { ATTACHMENT_HAS_NUL, ATTACHMENT_NETWORK_PATH, ATTACHMENT_OUTSIDE_OUTPUT } from './attachmentGuard';
 import { NATIVE_CORE_UNAVAILABLE_TEXT } from './line/nativeContract';
 import {
@@ -33,8 +34,10 @@ import {
   MCP_UNKNOWN_SERVER,
   MCP_URL_NEEDS_HTTPS,
 } from './mcp/mcpErrors';
-import type { PromptPreferences } from '../shared/types';
-import { BYOK_IMAGE_PROVIDER_LABELS } from '../shared/types';
+import { parseUploadFailure } from './providers/fileDrop';
+import type { PromptPreferences, Provider } from '../shared/types';
+import { BYOK_IMAGE_PROVIDER_LABELS, PROVIDER_ATTACHMENT_POLICIES, PROVIDER_LABELS } from '../shared/types';
+import { megabytesLabel } from '../shared/attachmentFormats';
 
 export function isValidLocaleTag(tag: string): boolean {
   return /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/.test(tag);
@@ -156,6 +159,25 @@ function localizeMcpError(raw: string, strings: Record<string, string>): string 
   return t(strings, 'main.error.mcpInvalidUrl', { error: detail });
 }
 
+const UPLOAD_PHASE_KEYS: Record<string, string> = {
+  'not-signed-in': 'attach.upload.notSignedIn',
+  'gems-mode': 'attach.upload.gemsMode',
+  rejected: 'attach.upload.rejected',
+  'unsupported-type': 'attach.upload.rejected',
+  'too-large': 'attach.upload.tooLarge',
+};
+
+export function localizeUploadFailure(raw: string, strings: Record<string, string>): string | null {
+  const upload = parseUploadFailure(raw);
+  if (!upload) return null;
+  const provider = upload.provider as Provider;
+  const maxBytes = PROVIDER_ATTACHMENT_POLICIES[provider]?.maxFileBytes;
+  return t(strings, UPLOAD_PHASE_KEYS[upload.phase] ?? 'attach.upload.failed', {
+    provider: PROVIDER_LABELS[provider] ?? upload.provider,
+    size: maxBytes ? megabytesLabel(maxBytes) : '',
+  });
+}
+
 function localizeKnownError(raw: string, strings: Record<string, string>): string | null {
   const exactMap: Record<string, string> = {
     [MAP_REPORT_PROMPT_TOO_LONG]: t(strings, 'linkAnalysis.error.promptTooLong'),
@@ -198,6 +220,8 @@ function localizeKnownError(raw: string, strings: Record<string, string>): strin
   };
   if (exactMap[raw]) return exactMap[raw];
 
+  const attachment = localizeUploadFailure(raw, strings);
+  if (attachment) return attachment;
   const mcp = localizeMcpError(raw, strings);
   if (mcp) return mcp;
   const upload = mtprotoErrorKey(raw);
@@ -218,6 +242,7 @@ function localizeKnownError(raw: string, strings: Record<string, string>): strin
   const flowOverChars = parseFlowTooLongToRevise(raw);
   if (flowOverChars !== null) return t(strings, 'main.error.flowTooLongToRevise', { chars: flowOverChars.toLocaleString('en-US') });
   if (TELEGRAM_CHAT_NOT_FOUND_RE.test(raw)) return t(strings, 'main.error.telegramChatNotFound');
+  if (raw.includes(PRIVATE_ADDRESS_REFUSAL)) return t(strings, 'main.error.privateAddress');
   if (PAGE_READ_TIMEOUT_RE.test(raw)) return t(strings, 'main.error.pageReadTimeout');
   const verify = SITE_VERIFICATION_RE.exec(raw);
   if (verify) {

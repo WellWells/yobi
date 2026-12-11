@@ -5,7 +5,9 @@ import type { FlowEditOutcome } from '../flowEdit';
 import type { EditTarget, FlowRef } from '../flowEdit';
 import type { FlowExecutorDeps } from '../types';
 import { sendLog } from '../../helpers';
-import { describeSavedEdit, holdingSave, ownerOnlyReason, sensitiveTypesOf } from './agentFlowShared';
+import { describeSavedEdit, fileStepsOutsideSandbox, holdingSave, ownerOnlyReason, sensitiveTypesOf } from './agentFlowShared';
+import { sameStep } from '../flowRevision';
+import { REDIRECTED_CHANGE, wentRedirected } from './confirmUnanswered';
 import type { FlowHold, FlowSaveRequest, FlowWriteConfirmRequest } from './agentFlowShared';
 
 export interface FlowEditToolContext {
@@ -45,9 +47,10 @@ export function targetError(query: string, target: Exclude<EditTarget, { kind: '
 
 function heldEdit(original: FlowDefinition, outcome: Extract<FlowEditOutcome, { status: 'saved' }>, hold: FlowHold, recipients: AgentFlowRecipient[]): FlowSaveRequest {
   const { diff } = outcome;
-  const ownerPause = !outcome.paused && outcome.flow.enabled ? ownerOnlyReason(outcome.flow, hold) : undefined;
-  const flow = ownerPause ? { ...outcome.flow, enabled: false } : outcome.flow;
-  const off: AgentPendingFlowHold | undefined = outcome.paused ? 'sensitive' : ownerPause;
+  const actsOnComputer = sensitiveTypesOf([...diff.added, ...diff.changed].map((ref) => ref.type)).length > 0;
+  const ownerPause = !actsOnComputer && (outcome.paused || outcome.flow.enabled) ? ownerOnlyReason(outcome.flow, hold) : undefined;
+  const flow = ownerPause && outcome.flow.enabled ? { ...outcome.flow, enabled: false } : outcome.flow;
+  const off: AgentPendingFlowHold | undefined = ownerPause ?? (outcome.paused ? 'sensitive' : undefined);
   sendLog(`🧩 [Agent] holding the change to "${flow.name}" for the user's answer in the chat`);
   return {
     kind: 'flowSave',
@@ -80,6 +83,7 @@ export async function runEditFlowTool(config: Record<string, string>, ctx: FlowE
   const original = target.flow;
   const holding = ctx.hold ? holdingSave() : null;
   let heldRecipients: AgentFlowRecipient[] = [];
+  let asked: FlowWriteConfirmRequest | undefined;
   const outcome = await runFlowEdit({
     flow: original,
     change,
@@ -89,6 +93,7 @@ export async function runEditFlowTool(config: Record<string, string>, ctx: FlowE
     ...(ctx.providerUrl ? { providerUrl: ctx.providerUrl } : {}),
     ...(ctx.recipients ? { recipients: ctx.recipients } : {}),
     onPhase: (phase) => ctx.onStage?.(PHASE_STAGE[phase]),
+    pausesFor: (next) => fileStepsOutsideSandbox(next.steps.filter((step) => !original.steps.some((before) => before.id === step.id && sameStep(before, step)))),
     confirm: async (next, diff, recipients, paused) => {
       if (holding) {
         heldRecipients = recipients;
@@ -96,7 +101,7 @@ export async function runEditFlowTool(config: Record<string, string>, ctx: FlowE
       }
       if (!ctx.confirm) return false;
       ctx.onStage?.('confirming');
-      return ctx.confirm({
+      asked = {
         kind: 'flow',
         flowName: next.name,
         stepTypes: next.steps.map((step) => String(step.type)),
@@ -111,7 +116,8 @@ export async function runEditFlowTool(config: Record<string, string>, ctx: FlowE
           enabled: next.enabled,
           ...(paused ? { paused } : {}),
         },
-      });
+      };
+      return ctx.confirm(asked);
     },
   });
 
@@ -126,6 +132,7 @@ export async function runEditFlowTool(config: Record<string, string>, ctx: FlowE
     case 'unchanged':
       return { observation: 'ERROR: The revised flow came out the same as the saved one, so nothing was saved. Ask the user what exactly should change.', status: 'error' };
     case 'declined':
+      if (asked && wentRedirected(asked)) return { observation: REDIRECTED_CHANGE, status: 'error' };
       return { observation: 'ERROR: The user declined these changes. Do not retry — ask what they want changed instead, or finish.', status: 'error' };
     case 'failed':
       return { observation: `ERROR: ${outcome.error}`, status: 'error' };

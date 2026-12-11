@@ -1,10 +1,12 @@
 import type { McpTool } from '../../mcp/mcpTypes';
 import {
   BUILTIN_CALENDAR_SERVER_ID, BUILTIN_MAIL_SERVER_ID, BUILTIN_OFFICE_SERVER_ID, BUILTIN_PTT_SERVER_ID, BUILTIN_RAIL_SERVER_ID, BUILTIN_THUNDERBIRD_SERVER_ID, BUILTIN_X_SERVER_ID,
-  BUILTIN_TWLAW_SERVER_ID, BUILTIN_YAHOO_REALTIME_SERVER_ID, BUILTIN_LYRICS_SERVER_ID, BUILTIN_YOBI_SERVER_ID,
+  BUILTIN_TWLAW_SERVER_ID, BUILTIN_YAHOO_REALTIME_SERVER_ID, BUILTIN_LYRICS_SERVER_ID, BUILTIN_MAPS_SERVER_ID, BUILTIN_YOBI_SERVER_ID, BUILTIN_YOUTUBE_SERVER_ID,
 } from '../../../shared/builtinConnectors';
 import { YAHOO_REALTIME_NOTES } from './connectors/yahooRealtimeContract';
 import { LYRICS_NOTES } from './connectors/lyricsContract';
+import { MAPS_NOTES } from './connectors/mapsContract';
+import { YOUTUBE_NOTES } from './connectors/youtubeContract';
 import { TW_LAW_NOTES } from './connectors/twLawContract';
 import { YOBI_CONTRACTS } from './connectors/yobiContract';
 import { BUILTIN_LINE_SERVER_ID } from '../../../shared/types';
@@ -35,6 +37,8 @@ const CONNECTORS: Readonly<Record<string, ConnectorContracts>> = {
   [BUILTIN_TWLAW_SERVER_ID]: { tools: {}, notes: TW_LAW_NOTES },
   [BUILTIN_YAHOO_REALTIME_SERVER_ID]: { tools: {}, notes: YAHOO_REALTIME_NOTES },
   [BUILTIN_LYRICS_SERVER_ID]: { tools: {}, notes: LYRICS_NOTES },
+  [BUILTIN_MAPS_SERVER_ID]: { tools: {}, notes: MAPS_NOTES },
+  [BUILTIN_YOUTUBE_SERVER_ID]: { tools: {}, notes: YOUTUBE_NOTES },
   [BUILTIN_MAIL_SERVER_ID]: { tools: MAIL_CONTRACTS, notes: MAIL_NOTES },
   [BUILTIN_CALENDAR_SERVER_ID]: { tools: CALENDAR_CONTRACTS, notes: CALENDAR_NOTES },
   [BUILTIN_LINE_SERVER_ID]: { tools: LINE_CONTRACTS, notes: LINE_NOTES },

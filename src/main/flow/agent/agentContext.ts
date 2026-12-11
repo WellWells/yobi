@@ -5,7 +5,7 @@ import type { ConversationDoc, ConversationTurn } from '../../../shared/conversa
 import { isByokTargetUrl } from '../../../shared/types';
 import { getTempChatConversation } from '../../tempChat';
 import { sendLog } from '../../helpers';
-import { INSTRUCTION_EST } from './agentPrompts';
+import { INSTRUCTION_EST, SCRATCH_TOTAL_BUDGET } from './agentPrompts';
 import { agentReadPathFor } from './agentSandbox';
 
 export const SHOWN_FILES_HEADING = 'FILES SHOWN WITH THIS ANSWER (on this computer; a tool that takes a file path can use them):';
@@ -27,7 +27,11 @@ export async function turnsWithShownFiles(turns: readonly ConversationTurn[]): P
 
 export const SAFETY_MARGIN = 1_200;
 export const AGENT_HISTORY_MIN = 800;
-const AGENT_HISTORY_MAX = 12_000;
+export const AGENT_HISTORY_MAX = 12_000;
+
+export function byokHistoryMax(scratchTotal: number): number {
+  return Math.max(AGENT_HISTORY_MAX, Math.round(AGENT_HISTORY_MAX * (scratchTotal / SCRATCH_TOTAL_BUDGET)));
+}
 
 export const MCP_CATALOG_RESERVE = 4_000;
 
@@ -36,8 +40,9 @@ export function agentHistoryBudget(
   catalogLen: number,
   goalLen: number,
   mcpReserve = 0,
+  byokMax = AGENT_HISTORY_MAX,
 ): number {
-  if (isByokTargetUrl(providerUrl)) return AGENT_HISTORY_MAX;
+  if (isByokTargetUrl(providerUrl)) return byokMax;
   const budget = promptCapFor(providerUrl) - INSTRUCTION_EST - catalogLen - goalLen - SAFETY_MARGIN - mcpReserve;
   if (budget < AGENT_HISTORY_MIN) return 0;
   return Math.min(budget, AGENT_HISTORY_MAX);
@@ -76,12 +81,13 @@ export async function buildAgentHistory(args: {
   catalogLen: number;
   goalLen: number;
   mcpReserve?: number;
+  byokMax?: number;
 }): Promise<string> {
-  const { conversationPath, providerUrl, catalogLen, goalLen, mcpReserve = 0 } = args;
+  const { conversationPath, providerUrl, catalogLen, goalLen, mcpReserve = 0, byokMax } = args;
   const temporaryChat = args.temporaryChat === true;
   if (!conversationPath && !temporaryChat) return '';
 
-  const budget = agentHistoryBudget(providerUrl, catalogLen, goalLen, mcpReserve);
+  const budget = agentHistoryBudget(providerUrl, catalogLen, goalLen, mcpReserve, byokMax);
   if (budget <= 0) {
     sendLog('🧠 [Agent] The provider\'s input limit leaves no room for conversation history — running without it');
     return '';

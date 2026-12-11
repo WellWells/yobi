@@ -8,11 +8,13 @@ import {
 import { FlowUserError } from '../userError';
 import {
   ALL_COMMENTS, COMMENTS_QUERY, commentsRequestBody, isQueryError, readBundleUrls, readCommentPage, readCommentsQuery, readPageTokens,
-  unknownProviders, type CommentsQuery,
+  readRelayQuery, readReplyPage, REPLIES_QUERY, repliesRequestBody, unknownProviders,
+  type CommentThread, type CommentsQuery, type PageTokens,
 } from './facebookComments';
 import {
   photoPostId, postPhotoIds, readFacebookPage, readPhotoLinkPage, readPhotoPage, readPostPage, readVideoPage, type FacebookRead,
 } from './facebookPosts';
+import { feedbackCounts } from './facebookFeed';
 import { readStoryBucket, storyBucketPost } from './facebookStories';
 import type { Json } from './jsonPick';
 import { notForOthersError, signedInOnlyError } from './readAccess';
@@ -24,18 +26,22 @@ const ORIGIN = 'https://www.facebook.com';
 const GRAPHQL_URL = `${ORIGIN}/api/graphql/`;
 
 const MAX_COMMENTS = 40;
-const MAX_COMMENT_PAGES = 6;
+export const COMMENTS_CAP = 300;
+const UNPAUSED_COMMENT_PAGES = 4;
 const MAX_PHOTO_PAGES = 10;
 const MAX_BUNDLES = 40;
 
 const QUERY_MISS_RETRY_MS = 10 * 60_000;
 
 let commentsQuery: CommentsQuery | null = null;
+let repliesQuery: CommentsQuery | null = null;
+const REPLIES_SEARCH_AFTER = 6;
 let queryMissUntil = 0;
 let fallbackMissUntil = 0;
 
 export function resetFacebookCommentsQuery(): void {
   commentsQuery = null;
+  repliesQuery = null;
   queryMissUntil = 0;
   fallbackMissUntil = 0;
 }
@@ -54,36 +60,41 @@ async function page(url: string, signedIn: boolean, signal: AbortSignal | undefi
   });
 }
 
-async function queryInBundles(html: string, signal: AbortSignal | undefined): Promise<CommentsQuery | null> {
+async function queryInBundles(html: string, signal: AbortSignal | undefined, deadline: number): Promise<CommentsQuery | null> {
+  let query: CommentsQuery | null = null;
+  let after = 0;
   for (const url of readBundleUrls(html).slice(0, MAX_BUNDLES)) {
+    if (query && (repliesQuery || after++ >= REPLIES_SEARCH_AFTER)) break;
+    if (Date.now() >= deadline) break;
     try {
       const { status, text } = await fetchRawResponse(url, { headers: { 'User-Agent': userAgentForUrl(url) }, signal });
-      const query = status < 400 ? readCommentsQuery(text) : null;
-      if (query) return query;
+      if (status >= 400) continue;
+      query ??= readCommentsQuery(text);
+      repliesQuery ??= readRelayQuery(text, REPLIES_QUERY);
     } catch {
       signal?.throwIfAborted();
     }
   }
-  return null;
+  return query;
 }
 
-async function findCommentsQuery(html: string, fallbackUrl: string, signal: AbortSignal | undefined): Promise<CommentsQuery | null> {
+async function findCommentsQuery(html: string, fallbackUrl: string, signal: AbortSignal | undefined, deadline: number): Promise<CommentsQuery | null> {
   if (commentsQuery) return commentsQuery;
   let query: CommentsQuery | null = null;
   let ownMissed = false;
   if (Date.now() >= queryMissUntil) {
-    query = await queryInBundles(html, signal);
+    query = await queryInBundles(html, signal, deadline);
     ownMissed = !query;
   }
-  if (!query && fallbackUrl && Date.now() >= fallbackMissUntil) {
+  if (!query && fallbackUrl && Date.now() >= fallbackMissUntil && Date.now() < deadline) {
     const fallback = await page(fallbackUrl, false, signal).catch(() => {
       signal?.throwIfAborted();
       return null;
     });
-    if (fallback && fallback.status < 400) query = await queryInBundles(fallback.text, signal);
-    if (!query) fallbackMissUntil = Date.now() + QUERY_MISS_RETRY_MS;
+    if (fallback && fallback.status < 400) query = await queryInBundles(fallback.text, signal, deadline);
+    if (!query && Date.now() < deadline) fallbackMissUntil = Date.now() + QUERY_MISS_RETRY_MS;
   }
-  if (ownMissed && !query) queryMissUntil = Date.now() + QUERY_MISS_RETRY_MS;
+  if (ownMissed && !query && Date.now() < deadline) queryMissUntil = Date.now() + QUERY_MISS_RETRY_MS;
   commentsQuery = query;
   const unknown = query ? unknownProviders(query) : [];
   if (unknown.length) sendLog(`📘 [Facebook] The comments query asks for variables Yobi has no value for, sent as false: ${unknown.join(', ')}`);
@@ -102,44 +113,107 @@ interface CommentsSource {
   fallbackUrl: string;
 }
 
-async function readComments(source: CommentsSource, signedIn: boolean, signal: AbortSignal | undefined): Promise<XPost[]> {
+async function postQuery(name: string, body: string, lsd: string, signedIn: boolean, signal: AbortSignal | undefined): Promise<string | null> {
+  try {
+    const { text } = await fetchRawResponse(GRAPHQL_URL, {
+      headers: {
+        'User-Agent': userAgentForUrl(GRAPHQL_URL),
+        Accept: '*/*',
+        'X-FB-LSD': lsd,
+        'X-FB-Friendly-Name': name,
+        'Sec-Fetch-Site': 'same-origin',
+        'Sec-Fetch-Mode': 'cors',
+        'Sec-Fetch-Dest': 'empty',
+      },
+      origin: ORIGIN,
+      validateRedirectHost: stayOnFacebook,
+      post: { contentType: 'application/x-www-form-urlencoded', body },
+      ...(signedIn ? { cookiesFrom: siteSession('facebook') } : {}),
+      signal,
+    });
+    return text;
+  } catch (err) {
+    signal?.throwIfAborted();
+    sendLog(`📘 [Facebook] ${name} unreadable: ${err instanceof Error ? err.message : String(err)}`);
+    return null;
+  }
+}
+
+async function pauseAfter(requests: number, signal: AbortSignal | undefined): Promise<void> {
+  if (requests < UNPAUSED_COMMENT_PAGES) return;
+  await new Promise((resolve) => setTimeout(resolve, 400 + Math.floor(Math.random() * 600)));
+  signal?.throwIfAborted();
+}
+
+interface ReplyRead {
+  tokens: PageTokens;
+  user: string;
+  signedIn: boolean;
+  postLink: string;
+  signal: AbortSignal | undefined;
+  deadline: number;
+}
+
+async function withReplies(comments: XPost[], threads: CommentThread[], room: number, read: ReplyRead, requestsSoFar: number): Promise<XPost[]> {
+  const query = repliesQuery;
+  if (!query || room <= 0 || threads.length === 0) return comments;
+  const byComment = new Map<string, XPost[]>();
+  const seen = new Set(comments.map((c) => c.id));
+  let requests = requestsSoFar;
+  let left = room;
+  for (const thread of threads) {
+    let cursor = '';
+    const replies: XPost[] = [];
+    for (let pageIndex = 0; left > 0 && Date.now() < read.deadline && pageIndex < Math.ceil(thread.replyCount / 5) + 1; pageIndex++) {
+      await pauseAfter(requests++, read.signal);
+      const text = await postQuery(REPLIES_QUERY, repliesRequestBody({ query, thread, cursor, tokens: read.tokens, user: read.user }), read.tokens.lsd, read.signedIn, read.signal);
+      const answer = text === null ? null : readReplyPage(text, read.postLink, thread.commentId);
+      if (!answer) {
+        if (text !== null && isQueryError(text)) {
+          repliesQuery = null;
+          sendLog(`📘 [Facebook] The replies query was refused: ${text.slice(0, 200)}`);
+          return interleave(comments, byComment);
+        }
+        break;
+      }
+      const fresh = answer.comments.filter((c) => !seen.has(c.id)).slice(0, left);
+      for (const c of fresh) seen.add(c.id);
+      replies.push(...fresh);
+      left -= fresh.length;
+      cursor = answer.cursor;
+      if (!cursor || fresh.length === 0) break;
+    }
+    if (replies.length) byComment.set(thread.commentId, replies);
+    if (left <= 0 || Date.now() >= read.deadline) break;
+  }
+  return interleave(comments, byComment);
+}
+
+function interleave(comments: XPost[], byComment: ReadonlyMap<string, XPost[]>): XPost[] {
+  return comments.flatMap((c) => [c, ...(byComment.get(c.id) ?? [])]);
+}
+
+async function readComments(source: CommentsSource, signedIn: boolean, max: number, replies: boolean, signal: AbortSignal | undefined, deadline: number): Promise<XPost[]> {
   const { html, feedbackId, postLink } = source;
+  const maxPages = Math.ceil(max / 5) + 2;
   const tokens = readPageTokens(html);
   if (!feedbackId || !tokens.lsd) return [];
-  const query = await findCommentsQuery(html, source.fallbackUrl, signal);
+  const query = await findCommentsQuery(html, source.fallbackUrl, signal, deadline);
   if (!query) {
     sendLog('📘 [Facebook] The comments query was not in the page\'s bundles — reading the post without comments');
     return [];
   }
   const user = signedIn ? await signedInUser() : '0';
   const out: XPost[] = [];
+  const threads: CommentThread[] = [];
   const seen = new Set<string>();
   let cursor = '';
   let order = ALL_COMMENTS;
-  for (let pageIndex = 0; pageIndex < MAX_COMMENT_PAGES && out.length < MAX_COMMENTS; pageIndex++) {
-    let text: string;
-    try {
-      ({ text } = await fetchRawResponse(GRAPHQL_URL, {
-        headers: {
-          'User-Agent': userAgentForUrl(GRAPHQL_URL),
-          Accept: '*/*',
-          'X-FB-LSD': tokens.lsd,
-          'X-FB-Friendly-Name': COMMENTS_QUERY,
-          'Sec-Fetch-Site': 'same-origin',
-          'Sec-Fetch-Mode': 'cors',
-          'Sec-Fetch-Dest': 'empty',
-        },
-        origin: ORIGIN,
-        validateRedirectHost: stayOnFacebook,
-        post: { contentType: 'application/x-www-form-urlencoded', body: commentsRequestBody({ query, feedbackId, cursor, tokens, user, order }) },
-        ...(signedIn ? { cookiesFrom: siteSession('facebook') } : {}),
-        signal,
-      }));
-    } catch (err) {
-      signal?.throwIfAborted();
-      sendLog(`📘 [Facebook] Comments page ${pageIndex + 1} unreadable: ${err instanceof Error ? err.message : String(err)}`);
-      break;
-    }
+  let requests = 0;
+  for (let pageIndex = 0; pageIndex < maxPages && out.length < max && Date.now() < deadline; pageIndex++) {
+    await pauseAfter(requests++, signal);
+    const text = await postQuery(COMMENTS_QUERY, commentsRequestBody({ query, feedbackId, cursor, tokens, user, order }), tokens.lsd, signedIn, signal);
+    if (text === null) break;
     const answer = readCommentPage(text, postLink);
     if (!answer) {
       if (isQueryError(text)) {
@@ -155,10 +229,15 @@ async function readComments(source: CommentsSource, signedIn: boolean, signal: A
     const fresh = answer.comments.filter((c) => !seen.has(c.id));
     for (const c of fresh) seen.add(c.id);
     out.push(...fresh);
+    threads.push(...answer.threads.filter((t) => fresh.some((c) => c.id === t.commentId)));
     cursor = answer.cursor;
     if (!cursor || (fresh.length === 0 && answer.comments.length > 0)) break;
   }
-  return out.slice(0, MAX_COMMENTS);
+  const comments = out.slice(0, max);
+  if (!replies) return comments;
+  if (!repliesQuery && threads.length) sendLog('📘 [Facebook] The replies query was not in the page\'s bundles — comments read without their replies');
+  const kept = threads.filter((t) => comments.some((c) => c.id === t.commentId));
+  return withReplies(comments, kept, max - comments.length, { tokens, user, signedIn, postLink, signal, deadline }, requests);
 }
 
 async function readPhotoPages(ids: readonly string[], signal: AbortSignal | undefined): Promise<Map<string, Json[]>> {
@@ -214,6 +293,9 @@ interface PageRead extends XRead<XThread> {
 
 interface ReadOptions {
   comments: boolean;
+  maxComments?: number;
+  replies?: boolean;
+  deadline?: number;
   signal?: AbortSignal;
   signedIn?: boolean;
 }
@@ -272,14 +354,31 @@ async function readWith(ref: FacebookRef, signedIn: boolean, options: ReadOption
     postLink: focal.link,
     fallbackUrl: target.kind === 'reel' || (target.kind === 'video' && signedIn) ? facebookVideoLink(target.id) : '',
   };
+  const maxComments = Math.max(1, Math.min(options.maxComments ?? MAX_COMMENTS, COMMENTS_CAP));
+  const deadline = options.deadline ?? Infinity;
   const replies = options.comments
-    ? await readComments(source, signedIn, signal).catch((err: unknown) => {
+    ? await readComments(source, signedIn, maxComments, options.replies === true, signal, deadline).catch((err: unknown) => {
       signal?.throwIfAborted();
       sendLog(`📘 [Facebook] Comments unreadable: ${err instanceof Error ? err.message : String(err)}`);
       return [];
     })
     : [];
-  return { status, value: { focal: { ...focal, replyCount: Math.max(focal.replyCount, replies.length) }, replies }, wall: false };
+  const counts = feedbackCounts(read.feedbackId ? facebookPage.byId.get(read.feedbackId) ?? [] : []);
+  return {
+    status,
+    value: {
+      focal: {
+        ...focal,
+        replyCount: Math.max(focal.replyCount, counts.comments, replies.length),
+        likeCount: Math.max(focal.likeCount, counts.reactions),
+        shareCount: counts.shares,
+        reactionKinds: counts.reactionKinds,
+      },
+      replies,
+      ...(options.comments && replies.length < maxComments && Date.now() >= deadline ? { cut: true as const } : {}),
+    },
+    wall: false,
+  };
 }
 
 function signInRequired(url: string, allowed: boolean): FlowUserError {

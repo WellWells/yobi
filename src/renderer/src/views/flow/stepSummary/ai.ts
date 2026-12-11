@@ -45,12 +45,16 @@ const llm: Summarizer = (step, ctx) => {
   const formats = parseLlmExportFormats(step.config.exportFormat).map((format) => format.toUpperCase());
   const exported = formats.length > 0 ? t(ctx, 'flow.summary.llm.export', { formats: list(ctx, formats) }) : undefined;
   const source = sourceOf(ctx, prompt, value(step, 'attachments'));
-  if (!prompt) return unset(ctx, 'llm', ['prompt'], parts(source, model, exported));
+  const skill = step.config.useTools === 'true' ? value(step, 'skill') : '';
+  const skillName = skill && ctx.lookup?.skillName?.(skill);
+  const tools = step.config.useTools === 'true' ? skillName || skill || t(ctx, 'flow.summary.llm.tools') : undefined;
+  if (!prompt) return unset(ctx, 'llm', ['prompt'], parts(source, tools, model, exported));
   const task = taskSentence(prompt);
   const summary = isNamed(step, ctx.t)
-    ? ok(step.label.trim(), parts(task, source, model, exported))
-    : ok(task, parts(source, model, exported));
+    ? ok(step.label.trim(), parts(task, source, tools, model, exported))
+    : ok(task, parts(source, tools, model, exported));
   if (ctx.modelLabel && provider && isByokTargetUrl(provider) && !model) return flagged(summary, 'error', t(ctx, 'flow.summary.llm.keyMissing'));
+  if (skill && ctx.lookup?.skillName && !skillName) return flagged(summary, 'error', t(ctx, 'flow.summary.llm.skillMissing', { skill }));
   return summary;
 };
 

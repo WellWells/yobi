@@ -29,6 +29,7 @@ interface Props {
   t: Translate;
   onInspect: (row: StepRow) => void;
   onInspectAll: () => void;
+  onOpenStep: (row: StepRow) => void;
 }
 
 const STATUS_COLOR: Record<FailureStatus, string> = {
@@ -121,7 +122,12 @@ const LogButton: React.FC<{ t: Translate; onClick: () => void }> = ({ t, onClick
   <AppButton variant="default" size="xs" onClick={onClick}>{t('settings.stats.flow.viewLog')}</AppButton>
 );
 
-const IssueRow: React.FC<{ row: StepRow; t: Translate; onInspect: (row: StepRow) => void }> = ({ row, t, onInspect }) => {
+const IssueRow: React.FC<{
+  row: StepRow;
+  t: Translate;
+  onInspect: (row: StepRow) => void;
+  onOpenStep: (row: StepRow) => void;
+}> = ({ row, t, onInspect, onOpenStep }) => {
   const { title, skill } = useStepLabelParts(row.label, row.type, t);
   const shown = row.messages.find((sample) => sample.reason === row.ownReason) ?? row.messages[0];
   const reasons = (Object.entries(row.reasons) as [FlowErrorReason, number][]).sort((a, b) => b[1] - a[1]);
@@ -192,7 +198,13 @@ const IssueRow: React.FC<{ row: StepRow; t: Translate; onInspect: (row: StepRow)
           ))}
         </DetailBlock>
       )}
-      <LogButton t={t} onClick={() => onInspect(row)} />
+      {}
+      <Group gap={8}>
+        <LogButton t={t} onClick={() => onInspect(row)} />
+        <AppButton variant="default" size="xs" onClick={() => onOpenStep(row)}>
+          {t('settings.stats.flow.openStep')}
+        </AppButton>
+      </Group>
     </FailureRow>
   );
 };
@@ -228,7 +240,7 @@ const IncidentLine: React.FC<{ row: IncidentRow; t: Translate; onInspectAll: () 
   </FailureRow>
 );
 
-export const StepIssuesCard: React.FC<Props> = ({ stats, t, onInspect, onInspectAll }) => {
+export const StepIssuesCard: React.FC<Props> = ({ stats, t, onInspect, onInspectAll, onOpenStep }) => {
   const [showAll, setShowAll] = useState(false);
   const shown = showAll ? stats.issues : stats.issues.slice(0, TOP_ISSUES);
   const open = stats.incidents.filter((row) => row.status !== 'recovered');
@@ -272,7 +284,7 @@ export const StepIssuesCard: React.FC<Props> = ({ stats, t, onInspect, onInspect
         <Box>
           {open.map(incidentLine)}
           {shown.map((row) => (
-            <IssueRow key={`${row.flowId}:${row.stepId}`} row={row} t={t} onInspect={onInspect} />
+            <IssueRow key={`${row.flowId}:${row.stepId}`} row={row} t={t} onInspect={onInspect} onOpenStep={onOpenStep} />
           ))}
           {over.map(incidentLine)}
           {stats.issues.length > TOP_ISSUES && (

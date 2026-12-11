@@ -3,12 +3,13 @@ import { PROVIDER_URLS } from '../shared/types';
 import type { FeedCandidate } from '../shared/types';
 import { isHttpUrl } from '../shared/webUrl';
 import { pictureLinkOf } from '../shared/pictureLink';
-import { loadPageHtml, loadPageResult, fetchRawText, fetchRawResponse, ensureHttpScheme } from './pageLoader';
+import { loadPageResult, fetchRawText, fetchRawResponse, ensureHttpScheme } from './pageLoader';
 import type { PageLoadResult } from './pageLoader';
 import { runParserBlocks, runCssSelector, parseRssFeed, extractFeedLinks } from './parserBlocks';
 import type { ParserBlock, ParserBlockType, RssFeedItem } from './parserBlocks';
 import { isYoutubeUrl, fetchYoutubeVideo } from './youtubeTranscript';
-import { isPlaceLink, splitMapsQuestion } from './mapQuestion';
+import { splitMapsQuestion } from './mapQuestion';
+import { placeLineOf } from '../shared/placeLine';
 import { resolveMapsPrompt } from './mapUrlPrompt';
 import { resolveAgodaPrompt, splitAgodaQuestion } from './agodaUrlPrompt';
 import { isAgodaHotelUrl } from './agodaReviews';
@@ -20,6 +21,7 @@ import { fenceUntrusted } from '../shared/promptFencing';
 import { withPromptLanguage } from '../shared/promptLanguage';
 import { config } from './config';
 import { isVerificationWall, VerificationWallError } from './net/verificationWall';
+import { SignInPageError, sentToSignIn } from './net/signInPage';
 
 export { fetchRawText, fetchRawResponse, ensureHttpScheme, runParserBlocks, runCssSelector, parseRssFeed, extractFeedLinks, withVideoSlots };
 export type { ParserBlock, ParserBlockType, RssFeedItem };
@@ -107,7 +109,9 @@ export async function fetchAndParse(url: string, options?: FetchAndParseOptions)
     return rawHtmlOf(await loadPageResult(url), url, options.maxChars);
   }
 
-  const html = await loadPageHtml(url);
+  const { html, finalUrl } = await loadPageResult(url);
+  const textWanted = !options?.parserBlocks?.length && !options?.xmlMode;
+  if (textWanted && finalUrl && sentToSignIn(url, finalUrl)) throw new SignInPageError(url);
 
   if (options?.parserBlocks && options.parserBlocks.length > 0) {
     const parserOutput = runParserBlocks(html, url, options.parserBlocks, options?.xmlMode);
@@ -292,8 +296,10 @@ export function pinsProvider(resolved: ResolvedPrompt): boolean {
   return Boolean(resolved.forceProviderUrl) && !resolved.map;
 }
 
-export async function resolveUrlPrompt(text: string, ctx: UrlPromptContext): Promise<ResolvedPrompt> {
+export async function resolveUrlPrompt(typed: string, ctx: UrlPromptContext): Promise<ResolvedPrompt> {
   const maps = mapsLinksRecognized();
+  const place = maps ? placeLineOf(typed) : null;
+  const text = place ? place.link : typed;
   if (!isSingleUrl(text)) {
     const asked = maps ? splitMapsQuestion(text) : null;
     if (asked) return await resolveMapsPrompt(asked.url, asked.question, ctx) ?? { prompt: text };
@@ -304,9 +310,9 @@ export async function resolveUrlPrompt(text: string, ctx: UrlPromptContext): Pro
 
   if (isYoutubeUrl(text)) return resolveYoutubePrompt(text, ctx);
 
-  if (maps && isPlaceLink(text)) {
-    const maps = await resolveMapsPrompt(text.trim(), '', ctx);
-    if (maps) return maps;
+  if (place) {
+    const report = await resolveMapsPrompt(place.link, '', { ...ctx, withPhotos: place.action === null });
+    if (report) return report;
   }
 
   if (ctx.hotelReviews && isAgodaHotelUrl(text)) {

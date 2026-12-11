@@ -11,7 +11,7 @@ import { callLineAccountTool, LINE_ACCOUNT_TOOL_NAMES, LINE_ACCOUNT_TOOLS, type 
 import { replyToArgument } from './lineSendReply';
 import { fieldsArg, fieldsParam, selectFields, selects } from './lineFields';
 import { callLineDownload, callLinePreview, LINE_MEDIA_TOOLS } from './lineMediaTools';
-import { shapeReadMessages, shapeUnreadChats } from './lineOutput';
+import { FLAT_HITS_ARG, groupHitsByChat, shapeReadMessages, shapeUnreadChats } from './lineOutput';
 import { callLineReadTool, LINE_READ_TOOL_DEFS } from './lineReadTools';
 import { checkMaxThreads, readHistory, readUnreadChats, type OnlineDeps } from './lineReadTool';
 import { parseLineRange } from './lineTimeRange';
@@ -124,7 +124,7 @@ export const LINE_TOOLS: Tool[] = withAccount([
         file: {
           type: 'array',
           items: { type: 'string' },
-          description: 'Optional: paths of files on this computer to send, in order (up to 50; in the workspace folder (Downloads/Yobi), Documents, Downloads, Desktop or chat-media)',
+          description: 'Optional: paths of files on this computer to send, in order (up to 50; any file file_read may read, chat-media included)',
         },
         as_file: { type: 'boolean', description: 'Send photos and videos in file as files (default false)' },
         as_voice: { type: 'boolean', description: 'Send each file in file as a voice message: AAC sound in an MP4 (.m4a) file (default false)' },
@@ -373,6 +373,14 @@ function lineToolError(err: unknown): Error {
   return new ToolError(err.code, message, candidates.length > 0 ? { candidates } : {});
 }
 
+function shownToModel(name: string, args: Record<string, unknown>, result: unknown): unknown {
+  if (name !== 'line_search_messages' || args[FLAT_HITS_ARG] === true || fieldsArg(name, args.fields)) return result;
+  const noted = result instanceof ToolResultWithNotes;
+  const hits = noted ? result.value : result;
+  if (!Array.isArray(hits)) return result;
+  return withNotes(groupHitsByChat(hits as object[]), noted ? result.notes : []);
+}
+
 export function createLineMcpServer(accounts: LineAccountsLike & LineAccountToolHost): ToolServer {
   return createToolServer({
     name: SERVER_NAME,
@@ -380,7 +388,7 @@ export function createLineMcpServer(accounts: LineAccountsLike & LineAccountTool
     dispatch: async (name, args, signal) => {
       try {
         if (LINE_ACCOUNT_TOOL_NAMES.has(name)) return await callLineAccountTool(accounts, name, args);
-        return await routeTool(accounts, name, args, signal, dispatch);
+        return shownToModel(name, args, await routeTool(accounts, name, args, signal, dispatch));
       } catch (err) {
         throw lineToolError(err);
       }

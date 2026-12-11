@@ -1,5 +1,5 @@
 import { fillTemplate } from '../../../../../../shared/fillTemplate';
-import type { SkillIssue, SkillRuntime, SkillSaveResult } from '../../../../../../shared/agentSkills';
+import type { AgentSkillView, SkillIssue, SkillRuntime, SkillSaveResult } from '../../../../../../shared/agentSkills';
 import type { ScriptRunResult, SkillCheckIssue } from '../../../../../../shared/skillAuthoring';
 
 type T = (key: string) => string;
@@ -36,4 +36,8 @@ const RUNTIME_LABEL: Record<SkillRuntime, string> = {
 
 export function runtimeLabels(needs: readonly SkillRuntime[]): string[] {
   return needs.map((need) => RUNTIME_LABEL[need]);
+}
+
+export function bundledSkillName(skill: AgentSkillView, t: (key: string) => string): string {
+  return skill.bundled ? t(`settings.skills.bundled.${skill.bundled.interfaceId}.name`) : skill.name;
 }

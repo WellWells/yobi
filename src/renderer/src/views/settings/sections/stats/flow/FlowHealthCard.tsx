@@ -5,8 +5,8 @@ import { SectionCard, SectionTitle } from '../../../components';
 import { EmptyState } from '../../../../../components/EmptyState';
 import { OUTCOME_COLORS, OUTCOME_TEXT } from '../colors';
 import { formatShare } from '../aggregate';
-import { flowSuccessRate, formatDuration } from './aggregate';
-import type { FlowRow, FlowStatsAggregate, StepRow } from './aggregate';
+import { formatDuration, healthSegments } from './aggregate';
+import type { FlowRow, FlowStatsAggregate, HealthSegmentKind, StepRow } from './aggregate';
 import { useStepLabelParts } from './stepLabel';
 import { fillTemplate } from '../../../../../../../shared/fillTemplate';
 import classes from '../stats.module.css';
@@ -134,7 +134,7 @@ export const FlowLine: React.FC<{
               fz="var(--font-size-md)"
               fw={600}
               c={row.runs.success === row.runTotal ? OUTCOME_TEXT.success : 'var(--mantine-color-text)'}
-              style={{ minWidth: 44, textAlign: 'right' }}
+              style={{ minWidth: 52, textAlign: 'right' }}
             >
               {formatShare(row.runs.success, row.runTotal)}
             </Text>
@@ -151,21 +151,34 @@ export const FlowLine: React.FC<{
       </Box>
     </Collapse>
 
-    <Box
+    <HealthBar row={row} />
+  </Stack>
+);
+
+const SEGMENT_COLORS: Record<HealthSegmentKind, string> = {
+  clean: OUTCOME_COLORS.success,
+  partial: OUTCOME_COLORS.timeout,
+  failed: OUTCOME_COLORS.failure,
+};
+
+const HealthBar: React.FC<{ row: FlowRow }> = ({ row }) => {
+  const segments = healthSegments(row);
+  return (
+    <Group
       h={3}
       mt={6}
       mx={6}
+      gap={0}
+      wrap="nowrap"
       bg="var(--mantine-color-bg-tertiary)"
       style={{ borderRadius: 2, overflow: 'hidden' }}
     >
-      <Box
-        h={3}
-        w={`${Math.max(flowSuccessRate(row) * 100, row.runTotal > 0 ? 1 : 0)}%`}
-        bg={row.runs.success === row.runTotal ? OUTCOME_COLORS.success : OUTCOME_COLORS.timeout}
-      />
-    </Box>
-  </Stack>
-);
+      {segments.map((segment) => (
+        <Box key={segment.kind} h={3} w={`${segment.width}%`} bg={SEGMENT_COLORS[segment.kind]} style={{ flexShrink: 0 }} />
+      ))}
+    </Group>
+  );
+};
 
 export const FlowHealthCard: React.FC<Props> = ({ stats, t, onInspect }) => {
   const [openId, setOpenId] = useState<string | null>(null);

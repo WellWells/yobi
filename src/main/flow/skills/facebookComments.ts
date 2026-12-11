@@ -1,9 +1,14 @@
 import { facebookHandleOf, isFacebookHost } from '../../../shared/facebookLinks';
+import { countOf } from './facebookFeed';
 import { arr, num, obj, str, type Json } from './jsonPick';
 import type { XPost } from './xPosts';
 
 export const COMMENTS_QUERY = 'CommentsListComponentsPaginationQuery';
-const QUERY_MODULE_RE = new RegExp(`__d\\("${COMMENTS_QUERY}_facebookRelayOperation",\\[\\],\\(function\\([^)]*\\)\\{[a-z]\\.exports="(\\d{6,25})"`);
+export const REPLIES_QUERY = 'Depth1CommentsListPaginationQuery';
+
+function queryModuleRe(name: string): RegExp {
+  return new RegExp(`__d\\("${name}_facebookRelayOperation",\\[\\],\\(function\\([^)]*\\)\\{[a-z]\\.exports="(\\d{6,25})"`);
+}
 
 export const ALL_COMMENTS = 'RANKED_UNFILTERED_CHRONOLOGICAL_REPLIES_INTENT_V1';
 
@@ -28,7 +33,9 @@ export function readBundleUrls(html: string): string[] {
   return [...new Set(urls)];
 }
 
-const PROVIDED_RE = new RegExp(`name:"${COMMENTS_QUERY}",operationKind:"query",text:null,providedVariables:\\{([^}]*)\\}`);
+function providedRe(name: string): RegExp {
+  return new RegExp(`name:"${name}",operationKind:"query",text:null,providedVariables:\\{([^}]*)\\}`);
+}
 
 const PROVIDER_VALUES: Readonly<Record<string, unknown>> = {
   CometUFICommentAutoTranslationType: 'AUTO_TRANSLATE',
@@ -43,12 +50,16 @@ export interface CommentsQuery {
   providers: readonly string[];
 }
 
-export function readCommentsQuery(js: string): CommentsQuery | null {
-  const id = QUERY_MODULE_RE.exec(js)?.[1];
+export function readRelayQuery(js: string, name: string): CommentsQuery | null {
+  const id = queryModuleRe(name).exec(js)?.[1];
   if (!id) return null;
-  const provided = PROVIDED_RE.exec(js)?.[1] ?? '';
+  const provided = providedRe(name).exec(js)?.[1] ?? '';
   const providers = [...provided.matchAll(/__relay_internal__pv__(\w+?)relayprovider:/g)].map((match) => match[1]);
   return { id, providers };
+}
+
+export function readCommentsQuery(js: string): CommentsQuery | null {
+  return readRelayQuery(js, COMMENTS_QUERY);
 }
 
 export function unknownProviders(query: CommentsQuery): string[] {
@@ -69,6 +80,66 @@ export interface CommentsRequest {
   order: string;
 }
 
+interface RelayCall {
+  name: string;
+  query: CommentsQuery;
+  tokens: PageTokens;
+  user: string;
+  variables: Record<string, unknown>;
+}
+
+function relayRequestBody(call: RelayCall): string {
+  return new URLSearchParams({
+    av: call.user,
+    __user: call.user,
+    __a: '1',
+    ...(call.tokens.dtsg ? { fb_dtsg: call.tokens.dtsg } : {}),
+    lsd: call.tokens.lsd,
+    fb_api_caller_class: 'RelayModern',
+    fb_api_req_friendly_name: call.name,
+    server_timestamps: 'true',
+    variables: JSON.stringify({ ...call.variables, ...providedVariables(call.query.providers) }),
+    doc_id: call.query.id,
+  }).toString();
+}
+
+export interface CommentThread {
+  commentId: string;
+  feedbackId: string;
+  expansionToken: string;
+  replyCount: number;
+}
+
+export interface RepliesRequest {
+  query: CommentsQuery;
+  thread: CommentThread;
+  cursor: string;
+  tokens: PageTokens;
+  user: string;
+}
+
+export function repliesRequestBody(request: RepliesRequest): string {
+  return relayRequestBody({
+    name: REPLIES_QUERY,
+    query: request.query,
+    tokens: request.tokens,
+    user: request.user,
+    variables: {
+      clientKey: null,
+      expansionToken: request.thread.expansionToken || null,
+      feedLocation: 'TAHOE',
+      focusCommentID: null,
+      repliesAfterCount: null,
+      repliesAfterCursor: request.cursor || null,
+      repliesBeforeCount: null,
+      repliesBeforeCursor: null,
+      scale: 1,
+      useDefaultActor: false,
+      id: request.thread.feedbackId,
+    },
+  });
+}
+
 export function commentsRequestBody(request: CommentsRequest): string {
   const variables = {
     commentsAfterCount: -1,
@@ -82,33 +153,14 @@ export function commentsRequestBody(request: CommentsRequest): string {
     targetDialect: null,
     useDefaultActor: false,
     id: request.feedbackId,
-    ...providedVariables(request.query.providers),
   };
-  return new URLSearchParams({
-    av: request.user,
-    __user: request.user,
-    __a: '1',
-    ...(request.tokens.dtsg ? { fb_dtsg: request.tokens.dtsg } : {}),
-    lsd: request.tokens.lsd,
-    fb_api_caller_class: 'RelayModern',
-    fb_api_req_friendly_name: COMMENTS_QUERY,
-    server_timestamps: 'true',
-    variables: JSON.stringify(variables),
-    doc_id: request.query.id,
-  }).toString();
+  return relayRequestBody({ name: COMMENTS_QUERY, query: request.query, tokens: request.tokens, user: request.user, variables });
 }
 
 export interface CommentPage {
   comments: XPost[];
   cursor: string;
-}
-
-function countOf(value: unknown): number {
-  const text = str(value).replace(/,/g, '');
-  const match = /^(\d+(?:\.\d+)?)([KkMm])?$/.exec(text);
-  if (!match) return num(value);
-  const scale = match[2] ? (match[2].toLowerCase() === 'k' ? 1_000 : 1_000_000) : 1;
-  return Math.round(Number(match[1]) * scale);
+  threads: CommentThread[];
 }
 
 function commentLink(node: Json, postLink: string): string {
@@ -120,7 +172,7 @@ function commentLink(node: Json, postLink: string): string {
   }
 }
 
-function readComment(value: unknown, postLink: string): XPost | null {
+function readComment(value: unknown, postLink: string, inReplyTo = ''): XPost | null {
   const node = obj(value);
   const author = obj(node?.author);
   const text = str(obj(node?.body)?.text);
@@ -137,11 +189,47 @@ function readComment(value: unknown, postLink: string): XPost | null {
     image: '',
     replyCount: num(obj(feedback?.replies_fields)?.total_count),
     likeCount: countOf(obj(feedback?.reactors)?.count_reduced),
-    inReplyTo: '',
+    inReplyTo,
     isRepost: false,
     media: [],
     quoteMedia: [],
   };
+}
+
+function readThread(value: unknown, comment: XPost): CommentThread | null {
+  const feedback = obj(obj(value)?.feedback);
+  const feedbackId = str(feedback?.id);
+  if (comment.replyCount <= 0 || !feedbackId) return null;
+  return {
+    commentId: comment.id,
+    feedbackId,
+    expansionToken: str(obj(feedback?.expansion_info)?.expansion_token),
+    replyCount: comment.replyCount,
+  };
+}
+
+function readEdges(edges: unknown, postLink: string, inReplyTo: string): Pick<CommentPage, 'comments' | 'threads'> {
+  const comments: XPost[] = [];
+  const threads: CommentThread[] = [];
+  for (const edge of arr(edges)) {
+    const node = obj(edge)?.node;
+    const comment = readComment(node, postLink, inReplyTo);
+    if (!comment) continue;
+    comments.push(comment);
+    const thread = readThread(node, comment);
+    if (thread) threads.push(thread);
+  }
+  return { comments, threads };
+}
+
+function answerLines(text: string): unknown[] {
+  return text.split('\n').flatMap((line) => {
+    try {
+      return [JSON.parse(line) as unknown];
+    } catch {
+      return [];
+    }
+  });
 }
 
 export function isQueryError(text: string): boolean {
@@ -154,19 +242,27 @@ export function isQueryError(text: string): boolean {
 }
 
 export function readCommentPage(text: string, postLink: string): CommentPage | null {
-  for (const line of text.split('\n')) {
-    let body: unknown;
-    try {
-      body = JSON.parse(line);
-    } catch {
-      continue;
-    }
+  for (const body of answerLines(text)) {
     const comments = obj(obj(obj(obj(obj(body)?.data)?.node)?.comment_rendering_instance_for_feed_location)?.comments);
     if (!comments) continue;
     const pageInfo = obj(comments.page_info);
     return {
-      comments: arr(comments.edges).map((edge) => readComment(obj(edge)?.node, postLink)).filter((c): c is XPost => c !== null),
+      ...readEdges(comments.edges, postLink, ''),
       cursor: pageInfo?.has_next_page === true ? str(pageInfo.end_cursor) : '',
+    };
+  }
+  return null;
+}
+
+export function readReplyPage(text: string, postLink: string, commentId: string): CommentPage | null {
+  for (const body of answerLines(text)) {
+    const replies = obj(obj(obj(obj(body)?.data)?.node)?.replies_connection);
+    if (!replies) continue;
+    const pageInfo = obj(replies.page_info);
+    return {
+      comments: readEdges(replies.edges, postLink, commentId).comments,
+      cursor: pageInfo?.has_next_page === true ? str(pageInfo.end_cursor) : '',
+      threads: [],
     };
   }
   return null;

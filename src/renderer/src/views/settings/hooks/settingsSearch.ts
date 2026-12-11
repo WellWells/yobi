@@ -62,10 +62,10 @@ export const CATEGORY_TAG_MAP: Record<Category, (keyof typeof TAG_SETS)[]> = {
   skills: ['skills'],
   permissions: ['trustedCommands', 'trustedConnectors', 'agentRules'],
   bots: ['telegram', 'line', 'lineSelf', 'discord', 'slack', 'bots'],
+  links: ['ytdl', 'maps', 'links'],
   general: ['language', 'tray', 'editor'],
   appearance: ['theme', 'reading'],
   notifications: ['notify'],
-  links: ['maps', 'links', 'ytdl'],
   export: ['quickExport', 'cardStyle', 'shareLink'],
   shortcuts: ['shortcuts', 'hotkey'],
   stats: ['stats'],
@@ -73,6 +73,8 @@ export const CATEGORY_TAG_MAP: Record<Category, (keyof typeof TAG_SETS)[]> = {
 };
 
 export const CATEGORY_IDS = Object.keys(CATEGORY_TAG_MAP) as Category[];
+
+export const APP_CATEGORIES_START: Category = 'general';
 
 export const DEFAULT_SETTINGS_CATEGORY: Category = 'accounts';
 

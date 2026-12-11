@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Badge, Button, Chip, Group, Menu, Pill, Stack, Text, Tooltip } from '@mantine/core';
 import type { MenuProps } from '@mantine/core';
-import { Plus, Search, Unlink } from 'lucide-react';
+import { Check, Plus, Search, Unlink } from 'lucide-react';
 import { AppButton } from '../../../components/AppButton';
 import { WebDialog } from '../../../components/WebDialog';
 import { Z_POPOVER } from '../../../config/zLayers';
-import { GRANT_LIMIT_KEYS, addGrant, defaultGrantMenuGroups, grantChips, grantMenuGroups, removeGrant } from './botPermissionsView';
+import { GRANT_LIMIT_KEYS, defaultGrantMenuGroups, grantChips, grantMenuGroups, removeGrant, toggleGrant } from './botPermissionsView';
 import type { GrantItem, GrantLimit, GrantMenuGroup } from './botPermissionsView';
 import type { BotAccessControls } from '../hooks/useBotAccessControls';
 import type { BotGrant } from '../../../../../shared/botPermissions';
@@ -21,6 +21,8 @@ interface Props {
   access: BotAccessControls;
   userId: string;
   t: (key: string) => string;
+  title?: React.ReactNode;
+  actions?: React.ReactNode;
 }
 
 export const GRANT_MENU_MIDDLEWARES: NonNullable<MenuProps['middlewares']> = {
@@ -35,6 +37,16 @@ export const GRANT_MENU_MIDDLEWARES: NonNullable<MenuProps['middlewares']> = {
 };
 
 export const GRANT_MENU_DROPDOWN_STYLE: React.CSSProperties = { overflowY: 'auto', overscrollBehavior: 'contain' };
+
+export const GRANT_MENU_PROPS: Partial<MenuProps> = {
+  position: 'bottom-end',
+  withinPortal: true,
+  zIndex: Z_POPOVER,
+  shadow: 'md',
+  middlewares: GRANT_MENU_MIDDLEWARES,
+  closeOnItemClick: false,
+  checkIcon: <Check size={14} />,
+};
 
 const LimitTags: React.FC<{ limits: readonly GrantLimit[]; t: (key: string) => string }> = ({ limits, t }) => (
   <>
@@ -64,10 +76,8 @@ export function matchesGrant(entry: { grant: string; label: string }, query: str
   return `${entry.label} ${entry.grant}`.normalize('NFKC').toLowerCase().includes(query.trim().normalize('NFKC').toLowerCase());
 }
 
-const BotGrantEditor: React.FC<EditorProps> = ({ grants, chips, groups, onChange, leading, t }) => {
-  const [query, setQuery] = useState('');
-  const filtered = groups.map((group) => ({ ...group, items: group.items.filter((entry) => matchesGrant(entry, query)) })).filter((group) => group.items.length);
-  return <Group gap={6} wrap="wrap" align="center">
+const GrantChipRow: React.FC<Omit<EditorProps, 'groups'>> = ({ grants, chips, onChange, leading, t }) => (
+  <Group gap={6} wrap="wrap" align="center">
     {leading}
 
     {chips.map((chip) => (
@@ -98,9 +108,15 @@ const BotGrantEditor: React.FC<EditorProps> = ({ grants, chips, groups, onChange
         </Pill>
       </Tooltip>
     ))}
+  </Group>
+);
 
-    {groups.length > 0 && (
-      <Menu onOpen={() => setQuery('')} position="bottom-start" withinPortal zIndex={Z_POPOVER} shadow="md" middlewares={GRANT_MENU_MIDDLEWARES}>
+const BotGrantMenu: React.FC<Pick<EditorProps, 'grants' | 'groups' | 'onChange' | 't'>> = ({ grants, groups, onChange, t }) => {
+  const [query, setQuery] = useState('');
+  const filtered = groups.map((group) => ({ ...group, items: group.items.filter((entry) => matchesGrant(entry, query)) })).filter((group) => group.items.length);
+  if (groups.length === 0) return null;
+  return (
+      <Menu {...GRANT_MENU_PROPS} onOpen={() => setQuery('')}>
         <Menu.Target>
           <Button variant="subtle" size="compact-xs" leftSection={<Plus size={12} />}>
             {t('settings.bot.perm.add')}
@@ -121,7 +137,12 @@ const BotGrantEditor: React.FC<EditorProps> = ({ grants, chips, groups, onChange
               {group.items.map((entry) => {
                 const ownLimits = entry.limits.filter((limit) => !group.limits.includes(limit));
                 return (
-                  <Menu.Item key={entry.grant} onClick={() => onChange(addGrant(grants, entry.grant))}>
+                  <Menu.CheckboxItem
+                    key={entry.grant}
+                    checked={entry.checked}
+                    disabled={entry.covered}
+                    onChange={(checked) => onChange(toggleGrant(grants, entry.grant, checked))}
+                  >
                     <Group gap={6} wrap="nowrap">
                       <Text fz="var(--font-size-sm)" c="var(--mantine-color-default-color)">{entry.label}</Text>
                       <LimitTags limits={ownLimits} t={t} />
@@ -129,16 +150,25 @@ const BotGrantEditor: React.FC<EditorProps> = ({ grants, chips, groups, onChange
                     {entry.description && (
                       <Text fz="var(--font-size-xs)" c="var(--text-muted)" lh={1.4}>{entry.description}</Text>
                     )}
-                  </Menu.Item>
+                  </Menu.CheckboxItem>
                 );
               })}
             </React.Fragment>
           ))}
         </Menu.Dropdown>
       </Menu>
-    )}
-  </Group>;
+  );
 };
+
+export const GrantRowHeader: React.FC<{ title: React.ReactNode; menu: React.ReactNode; actions?: React.ReactNode }> = ({ title, menu, actions }) => (
+  <Group justify="space-between" align="center" gap={8} wrap="nowrap">
+    {title}
+    <Group gap={4} wrap="nowrap" style={{ flexShrink: 0 }}>
+      {menu}
+      {actions}
+    </Group>
+  </Group>
+);
 
 export const UnpairButton: React.FC<{ label: string; onClick: () => void }> = ({ label, onClick }) => (
   <AppButton
@@ -187,7 +217,7 @@ const BotUserDownloadCap: React.FC<{ platform: string; userId: string; t: (key: 
   );
 };
 
-export const BotUserPermissions: React.FC<Props> = ({ access, userId, t }) => {
+export const BotUserPermissions: React.FC<Props> = ({ access, userId, t, title, actions }) => {
   const [confirmOwner, setConfirmOwner] = useState(false);
   const grants = access.grantsFor(userId);
   const isOwner = access.isOwner(userId);
@@ -201,13 +231,15 @@ export const BotUserPermissions: React.FC<Props> = ({ access, userId, t }) => {
   const groups = useMemo(() => grantMenuGroups(grants, view), [grants, view]);
   const ownerLook = ownerToggleLook(isOwner);
 
+  const onChange = (next: BotGrant[]): void => access.setGrants(userId, next);
+
   return (
     <Stack gap={6}>
-      <BotGrantEditor
+      <GrantRowHeader title={title} menu={<BotGrantMenu grants={grants} groups={groups} onChange={onChange} t={t} />} actions={actions} />
+      <GrantChipRow
         grants={grants}
         chips={chips}
-        groups={groups}
-        onChange={(next) => access.setGrants(userId, next)}
+        onChange={onChange}
         t={t}
         leading={(
           <Chip
@@ -263,14 +295,19 @@ export const BotDefaultGrants: React.FC<{ access: BotAccessControls; t: (key: st
   return (
     <Stack gap={6}>
       <Stack gap={2}>
-        <Text fz="var(--font-size-sm)" fw={600} c="var(--mantine-color-default-color)">
-          {t('settings.bot.perm.defaults.title')}
-        </Text>
+        <GrantRowHeader
+          title={(
+            <Text fz="var(--font-size-sm)" fw={600} c="var(--mantine-color-default-color)">
+              {t('settings.bot.perm.defaults.title')}
+            </Text>
+          )}
+          menu={<BotGrantMenu grants={grants} groups={groups} onChange={access.setDefaultGrants} t={t} />}
+        />
         <Text fz="var(--font-size-sm)" c="dimmed" lh={1.6}>
           {hint ?? t('settings.bot.perm.defaults.hint')}
         </Text>
       </Stack>
-      <BotGrantEditor grants={grants} chips={chips} groups={groups} onChange={access.setDefaultGrants} t={t} />
+      <GrantChipRow grants={grants} chips={chips} onChange={access.setDefaultGrants} t={t} />
       {chips.length === 0 && (
         <Text fz="var(--font-size-sm)" c="dimmed">{t('settings.bot.perm.defaults.none')}</Text>
       )}

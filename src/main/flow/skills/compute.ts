@@ -3,47 +3,24 @@ import { access } from 'node:fs/promises';
 import { Worker } from 'node:worker_threads';
 import { sendLog } from '../../helpers';
 import { FlowUserError } from '../userError';
+import { runArgumentsOf } from '../runArgs';
 import { RANDOM_DEFAULT_MAX, RANDOM_DEFAULT_MIN, RANDOM_MAX_COUNT } from '../../../shared/flowRandom';
 import { JS_PARAM_NAMES, isInjectableIdentifier } from '../../../shared/jsStep';
 import { DEFAULT_STEP_TIMEOUT_MS } from '../../../shared/flowStepTimeout';
 
-export function parseArgs(input: string): string[] {
-  const out: string[] = [];
-  let token = '';
-  let started = false;
-  let i = 0;
-  while (i < input.length) {
-    const ch = input[i];
-    if (/\s/.test(ch)) {
-      if (started) out.push(token);
-      token = '';
-      started = false;
-      i++;
-      continue;
-    }
-    const apostrophe = ch === "'" && started && /[\p{L}\p{N}]/u.test(input[i - 1]);
-    started = true;
-    const opensQuote = ch === '"' || (ch === "'" && !apostrophe);
-    const close = opensQuote ? input.indexOf(ch, i + 1) : -1;
-    if (close === -1) {
-      token += ch;
-      i++;
-      continue;
-    }
-    token += input.slice(i + 1, close);
-    i = close + 1;
-  }
-  if (started) out.push(token);
-  return out;
-}
+export { parseArgs } from '../runArgs';
+
+const CMD_SYNTAX = /[&|<>^%!"\r\n]/;
 
 export async function execRun(config: Record<string, string>): Promise<string> {
   const path = (config.path ?? '').trim();
   if (!path) return '';
-  const argv = parseArgs(config.args ?? '');
+  const args = runArgumentsOf(config);
+  const argv = args.map((arg) => arg.value);
   const commandLine = argv.length > 0 ? `${path} ${argv.join(' ')}` : path;
-  const viaLauncher = (process.platform === 'darwin' && path.toLowerCase().endsWith('.app'))
-    || (process.platform === 'win32' && /\.(bat|cmd)$/i.test(path));
+  const batchFile = process.platform === 'win32' && /\.(bat|cmd)$/i.test(path);
+  if (batchFile && args.some((arg) => arg.filled && CMD_SYNTAX.test(arg.value))) throw batchArgumentError(path);
+  const viaLauncher = batchFile || (process.platform === 'darwin' && path.toLowerCase().endsWith('.app'));
   if (viaLauncher && isAbsoluteLaunchPath(path) && !(await pathExists(path))) {
     sendLog(`⚠️ [Flow] Launch failed for "${path}": not found`);
     throw runLaunchError(path, 'ENOENT', 'not found');
@@ -54,7 +31,7 @@ export async function execRun(config: Record<string, string>): Promise<string> {
     if (process.platform === 'darwin' && path.toLowerCase().endsWith('.app')) {
       const openArgs = argv.length > 0 ? ['-a', path, '--args', ...argv] : ['-a', path];
       child = spawn('open', openArgs, { detached: true, stdio: 'ignore' });
-    } else if (process.platform === 'win32' && /\.(bat|cmd)$/i.test(path)) {
+    } else if (batchFile) {
       child = spawn('cmd.exe', ['/c', path, ...argv], { detached: true, stdio: 'ignore', windowsHide: false });
     } else {
       child = spawn(path, argv, { detached: true, stdio: 'ignore', windowsHide: false });
@@ -90,6 +67,14 @@ async function pathExists(path: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+function batchArgumentError(path: string): FlowUserError {
+  return new FlowUserError(
+    'flow.error.runBatchArgument',
+    { path },
+    `run: a value holds characters cmd.exe reads as commands (& | < > ^ % ! "), so it was not passed to ${path}`,
+  );
 }
 
 function runLaunchError(path: string, code: unknown, detail: string): FlowUserError {

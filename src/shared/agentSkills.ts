@@ -186,6 +186,7 @@ export interface BundledSkillView {
   updateAvailable: boolean;
   modified: boolean;
   revisions: BundledSkillRevision[];
+  inFlows: boolean;
 }
 
 export interface BundledSkillChange {

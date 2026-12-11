@@ -106,6 +106,8 @@ export async function downloadSkillArchive(url: string, dest: string, fetchImpl:
   }
 }
 
+const UNSAFE_ENTRY_NAME = /[:*?"<>|\x00-\x1f]/;
+
 function isLinkEntry(entry: AdmZip.IZipEntry): boolean {
   return ((entry.attr >>> 16) & 0o170000) === 0o120000;
 }
@@ -113,8 +115,9 @@ function isLinkEntry(entry: AdmZip.IZipEntry): boolean {
 export async function extractSkillArchive(
   zipFile: string,
   destDir: string,
-  options: { stripTop?: boolean; within?: string } = {},
+  options: { stripTop?: boolean; within?: string; maxBytes?: number } = {},
 ): Promise<void> {
+  const maxBytes = options.maxBytes ?? SKILL_UNPACK_MAX_BYTES;
   let zip: AdmZip;
   try {
     zip = new AdmZip(zipFile);
@@ -134,13 +137,14 @@ export async function extractSkillArchive(
       if (!rel.toLowerCase().startsWith(`${within.toLowerCase()}/`)) continue;
       rel = rel.slice(within.length + 1);
     }
-    if (!rel || rel.split('/').some((part) => isSkippedName(part))) continue;
+    if (!rel || UNSAFE_ENTRY_NAME.test(rel) || rel.split('/').some((part) => isSkippedName(part))) continue;
     total += entry.header.size;
-    if (total > SKILL_UNPACK_MAX_BYTES) throw new SkillArchiveError('tooLarge', 'unpacked size');
+    if (total > maxBytes) throw new SkillArchiveError('tooLarge', 'unpacked size');
     wanted.push({ entry, rel });
   }
   if (wanted.length === 0) throw new SkillArchiveError('notFound', within || 'empty archive');
   await fs.mkdir(destDir, { recursive: true });
+  let written = 0;
   for (const { entry, rel } of wanted) {
     const dest = safeResolveWithin(destDir, rel);
     if (!dest || dest === path.resolve(destDir)) continue;
@@ -150,6 +154,8 @@ export async function extractSkillArchive(
     } catch (err) {
       throw new SkillArchiveError('badArchive', err instanceof Error ? err.message : String(err));
     }
+    written += data.length;
+    if (written > maxBytes) throw new SkillArchiveError('tooLarge', 'unpacked size');
     await fs.mkdir(path.dirname(dest), { recursive: true });
     await fs.writeFile(dest, data);
   }

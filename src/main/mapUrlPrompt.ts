@@ -29,6 +29,7 @@ export interface MapsPromptContext {
   targetUrl: string;
   onLog: (message: string) => void;
   preserveTarget?: boolean;
+  withPhotos?: boolean;
 }
 
 export interface MapsPrompt {
@@ -94,7 +95,7 @@ function fitPlacePrompt(
   return { text, kept: reviews.length };
 }
 
-function shownPhotos(photos: readonly string[], question: string): string[] {
+export function shownPhotos(photos: readonly string[], question = ''): string[] {
   const prefs = { ...DEFAULT_LINK_ANALYSIS, ...config.linkAnalysis };
   return question || !prefs.mapsPhotos ? [] : photos.slice(0, prefs.mapsPhotoCount);
 }
@@ -163,7 +164,7 @@ export async function resolveMapsPrompt(url: string, question: string, ctx: Maps
     const title = data.place
       ? fillTemplate(langData['mapReviews.title'] ?? 'Reviews: {{place}}', { place: data.place })
       : undefined;
-    const photos = shownPhotos(data.photos, question);
+    const photos = ctx.withPhotos === false ? [] : shownPhotos(data.photos, question);
     return {
       prompt, displayPrompt, title, map: { url: data.placeUrl, place: data.place },
       ...(targetUrl !== ctx.targetUrl ? { forceProviderUrl: targetUrl } : {}),

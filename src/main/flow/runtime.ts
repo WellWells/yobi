@@ -4,6 +4,7 @@ import { FlowUserError } from './userError';
 import { findMatchingMarker } from '../../shared/flowBlockStructure';
 import { raceAbort } from '../promiseRace';
 import { automationHardTimeoutMs } from '../providers/automationExecutor';
+import { ifOperatorOf, plainNumber } from '../../shared/ifCondition';
 import { clampIntField } from './skills/numberField';
 import { DEFAULT_STEP_TIMEOUT_MS } from '../../shared/flowStepTimeout';
 
@@ -192,12 +193,15 @@ function isTruthyValue(value: string): boolean {
   return v !== '' && v !== '0' && v.toLowerCase() !== 'false';
 }
 
+function compareNumbers(left: string, right: string): number {
+  return (plainNumber(left) ?? Number.NaN) - (plainNumber(right) ?? Number.NaN);
+}
+
 export function execIf(config: Record<string, string>): string {
   const left = (config.left ?? '').trim();
   const right = (config.right ?? '').trim();
-  const operator = config.operator ?? 'is_true';
   let result: boolean;
-  switch (operator) {
+  switch (ifOperatorOf(config.operator)) {
     case 'is_true':
       result = isTruthyValue(left);
       break;
@@ -210,14 +214,18 @@ export function execIf(config: Record<string, string>): string {
     case 'not_equals':
       result = left !== right;
       break;
+    case 'greater_than':
+      result = compareNumbers(left, right) > 0;
+      break;
+    case 'less_than':
+      result = compareNumbers(left, right) < 0;
+      break;
     case 'contains':
       result = right !== '' && left.includes(right);
       break;
     case 'is_empty':
       result = left === '';
       break;
-    default:
-      result = isTruthyValue(left);
   }
   return result ? 'true' : 'false';
 }

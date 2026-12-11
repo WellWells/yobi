@@ -26,7 +26,10 @@ import {
 import { telegramMessageChunks } from './longMessage';
 import { pageAnalyzeChoice, pageForwardFolded } from '../botChat/pageForward';
 import { PAGE_ANALYZE_FLOW_ID } from '../../shared/pageAnalyzeLine';
-import type { BotPageForward } from '../../shared/types';
+import { PLACE_FLOW_ID } from '../../shared/placeLine';
+import { placeCardChoices } from '../botChat/placeCard';
+import { YTDL_FLOW_ID } from '../../shared/builtinFlows';
+import type { AnswerVideoList, BotPageForward, PlaceCard } from '../../shared/types';
 import { TELEGRAM_MESSAGE_MAX } from '../../shared/botMessageLimits';
 import { unfoldExpandableQuotes } from '../../shared/expandableQuote';
 import type { AgentAskShown, BotBuiltinRunResult } from '../botBuiltinCommands';
@@ -59,17 +62,18 @@ import type { Message } from 'grammy/types';
 
 const TELEGRAM_MSG_LIMIT = TELEGRAM_MESSAGE_MAX;
 const TELEGRAM_RESULT_MAX = 2600;
-const COMPACT_CHUNK_CHARS = 3000;
+export const COMPACT_CHUNK_CHARS = 3000;
 const COMPACT_MAX_MESSAGES = 3;
 
 export interface TelegramMessagingContext {
-  getBot: () => Bot<TelegramContext> | null;
+  getBot: () => Pick<Bot<TelegramContext>, 'api' | 'token'> | null;
   getStrings: () => Record<string, string>;
   onLog: (message: string) => void;
   isPollerActive: () => boolean;
   onAgentAskShown?: (target: TelegramReplyTarget, shown: AgentAskShown) => void;
   pendingAgentAskRunId?: (chatId: number, userId: number) => string | null;
   webpToJpeg?: WebpDecoder;
+  signal?: AbortSignal;
 }
 
 type TelegramInlineKeyboard = {
@@ -228,8 +232,9 @@ export function videoMeta(probe: MediaProbe | null): VideoMeta {
 export async function largeFileId(mctx: TelegramMessagingContext, chatId: number, file: LargeUploadFile): Promise<string> {
   if (!largeUploadReady()) throw new Error(TELEGRAM_LARGE_UPLOAD_NOT_READY);
   try {
-    return await uploadLargeFile(chatId, file);
+    return await uploadLargeFile(chatId, file, mctx.signal);
   } catch (err: unknown) {
+    mctx.signal?.throwIfAborted();
     mctx.onLog(`[telegram] large upload of ${file.path} failed: ${String(err)}`);
     if (err instanceof Error && err.message.startsWith(MTPROTO_ERROR_PREFIX)) throw err;
     throw new Error(TELEGRAM_LARGE_UPLOAD_FAILED);
@@ -835,6 +840,10 @@ export async function sendBuiltinReply(
     await sendPageForward(mctx, target, result.pageForward);
     return true;
   }
+  if (result.placeCard) {
+    await sendPlaceCard(mctx, target, result.placeCard, result.files?.[0]);
+    return true;
+  }
   if (result.question) return sendQuestionReply(mctx, target, result, result.question);
   if (result.verbatim) return sendVerbatimReply(mctx, target, result);
   if (result.awaitingAnswer) return sendPlainQuestion(mctx, target, result.text);
@@ -863,6 +872,30 @@ async function sendPageForward(mctx: TelegramMessagingContext, target: TelegramR
     ...(!quoted && target.requestMessageId ? { replyTo: target.requestMessageId } : {}),
   });
   await deleteQueuedMessage(mctx, target);
+}
+
+async function sendPlaceCard(mctx: TelegramMessagingContext, target: TelegramReplyTarget, card: PlaceCard, cover: string | undefined): Promise<void> {
+  const extras: BotSendExtras = {
+    buttons: {
+      flowId: PLACE_FLOW_ID,
+      userId: target.userId,
+      items: placeCardChoices(card, mctx.getStrings()).map(({ label, line }) => ({ label, input: line })),
+    },
+    ...(target.requestMessageId ? { replyTo: target.requestMessageId } : {}),
+  };
+  const covered = cover
+    ? await sendProactiveFile(mctx, target.chatId, cover, 'photo', card.text, [cover], extras).then(() => true, () => false)
+    : false;
+  if (!covered) await sendProactive(mctx, target.chatId, card.text, extras);
+  await deleteQueuedMessage(mctx, target);
+}
+
+export async function sendVideoList(mctx: TelegramMessagingContext, target: TelegramReplyTarget, list: AnswerVideoList, quoted: boolean): Promise<void> {
+  await sendProactive(mctx, target.chatId, list.text, {
+    ...(list.buttons.length > 0 ? { buttons: { flowId: YTDL_FLOW_ID, userId: target.userId, items: list.buttons } } : {}),
+    ...(!quoted && target.requestMessageId ? { replyTo: target.requestMessageId } : {}),
+  });
+  if (!quoted) await deleteQueuedMessage(mctx, target);
 }
 
 async function sendQuestionReply(
@@ -1008,7 +1041,7 @@ async function sendCompactReply(
   }
 }
 
-function renderCompactChunk(chunk: string): string {
+export function renderCompactChunk(chunk: string): string {
   let source = chunk;
   let html = formatResponseForTelegramHtml(source);
   while (!telegramHtmlFits(html, TELEGRAM_MSG_LIMIT) && source.length > 32) {

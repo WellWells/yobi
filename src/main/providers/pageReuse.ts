@@ -1,5 +1,6 @@
 import type { WebContents } from 'electron';
 import { navigateAndWait, sleep } from './common';
+import { withTimeout } from '../promiseRace';
 import { providerFromUrl } from '../../shared/types';
 import type { Provider } from '../../shared/types';
 import {
@@ -200,8 +201,12 @@ export const PAGE_REUSE: Record<Provider, PageReusePolicy> = {
   },
 };
 
-async function probe(wc: WebContents, expression: string): Promise<boolean> {
-  return (await wc.executeJavaScript(expression, false)) === true;
+export const PROBE_TIMEOUT_MS = 5_000;
+
+export async function probe(wc: WebContents, expression: string): Promise<boolean> {
+  const answer = await withTimeout(wc.executeJavaScript(expression, false), PROBE_TIMEOUT_MS,
+    () => new Error(`the page did not answer a probe within ${PROBE_TIMEOUT_MS / 1_000} s`));
+  return answer === true;
 }
 
 async function canReusePage(

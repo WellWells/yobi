@@ -3,7 +3,6 @@ import * as path from 'node:path';
 import type { KnowledgeBase } from '../../shared/knowledgeBase';
 import type { KnowledgeStatus } from '../../shared/knowledgeStatus';
 import { KbIndex, KB_INDEX_SCHEMA_VERSION } from './kbIndex';
-import type { KbHit } from './kbIndex';
 import { syncKbFolder } from './kbSync';
 import type { KbSyncResult } from './kbSync';
 
@@ -134,10 +133,6 @@ export function syncKnowledgeBase(kb: KnowledgeBase, opts: KbSyncCallOptions): P
 export async function ensureKnowledgeBaseFresh(kb: KnowledgeBase, opts: KbSyncCallOptions): Promise<void> {
   const status = kbStatus(kb);
   if (running.has(kb.id) || Date.now() - status.syncedAt > KB_FRESH_MS) await syncKnowledgeBase(kb, opts);
-}
-
-export function searchKnowledgeBase(kb: KnowledgeBase, queries: readonly string[], limit: number): KbHit[] {
-  return openIndex(kb).search(queries, limit);
 }
 
 export function knowledgeBaseIndex(kb: KnowledgeBase): KbIndex {

@@ -11,7 +11,9 @@ import type { AgentSkillView, SkillOrigin, SkillSaveResult } from '../../shared/
 import { SKILL_STATE_FILE, skillsRoot } from './skillPaths';
 import { copySkillFiles, findSkillFile, readSkillFolder } from './skillFiles';
 import type { SkillFileScan } from './skillFiles';
-import { bundledSkillStatuses, defaultDisabledBundledSkills, ensureBundledSkills, hiddenBundledSkills, isBundledSkill } from './bundledSkills';
+import {
+  bundledSkillStatuses, bundledSkillsOutsideFlows, defaultDisabledBundledSkills, ensureBundledSkills, hiddenBundledSkills, isBundledSkill,
+} from './bundledSkills';
 
 export interface SkillState {
   enabled: boolean;
@@ -121,20 +123,29 @@ export interface AgentSkillEntry {
 }
 
 export async function listAgentSkills(): Promise<AgentSkillEntry[]> {
+  return (await readSkillEntries()).filter(({ enabled }) => enabled).map(({ enabled: _enabled, ...entry }) => entry);
+}
+
+export async function listFlowSkills(): Promise<(AgentSkillEntry & { enabled: boolean })[]> {
+  const outside = await bundledSkillsOutsideFlows();
+  return (await readSkillEntries()).filter((entry) => !outside.has(entry.name));
+}
+
+async function readSkillEntries(): Promise<(AgentSkillEntry & { enabled: boolean })[]> {
   await ensureBundledSkills();
   const state = await readState();
-  const entries: AgentSkillEntry[] = [];
+  const entries: (AgentSkillEntry & { enabled: boolean })[] = [];
   const hidden = await hiddenBundledSkills();
   const defaultDisabled = await defaultDisabledBundledSkills();
   for (const folder of await skillFolders()) {
     const enabled = state[folder]?.enabled ?? !defaultDisabled.has(folder);
-    if (!enabled || hidden.has(folder)) continue;
+    if (hidden.has(folder)) continue;
     const file = await findSkillFile(path.join(skillsRoot(), folder));
     if (!file) continue;
     try {
       const parsed = parseSkillMarkdown(await fs.readFile(file, 'utf8'), folder);
       if (hasFatalIssue(parsed.issues)) continue;
-      entries.push({ name: folder, trigger: skillTriggerText(parsed), modelInvocable: parsed.modelInvocable });
+      entries.push({ name: folder, trigger: skillTriggerText(parsed), modelInvocable: parsed.modelInvocable, enabled });
     } catch {
     }
   }

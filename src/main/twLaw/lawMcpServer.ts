@@ -2,6 +2,8 @@ import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { createToolServer, type ToolServer } from '../mcp/inProcessServer';
 import type { ArticleRow, LawIndex, LawRow } from './lawIndex';
 import { datasetDate, lawUrl, parseArticleSpec, splitLawAndArticles, ymd } from './lawText';
+import { readLaborEdition } from './lawEditions';
+import { readWageAdjustments } from './lawWages';
 
 export const LAW_SERVER_NAME = 'Taiwan Law';
 
@@ -46,6 +48,7 @@ export const LAW_TOOLS: Tool[] = [
       type: 'object',
       properties: {
         law: { type: 'string', description: 'The law name or short name; "民法第184條" also works' },
+        as_of: { type: 'string', description: 'Event date YYYY-MM-DD: read the published edition of 勞動基準法, 勞工退休金條例 or 勞資爭議處理法 on or before this date. Requires articles. Check effective dates separately.' },
         articles: {
           type: 'string',
           description: 'Article numbers: one (24, 184-1, 第184條之1), a list (24、32) or a range (1~5, 第24條至第26條). Leave out for the outline',
@@ -53,7 +56,7 @@ export const LAW_TOOLS: Tool[] = [
       },
       required: ['law'],
     },
-    annotations: { title: 'Read Taiwan law articles', ...READ_ONLY },
+    annotations: { title: 'Read Taiwan law articles', ...READ_ONLY, openWorldHint: true },
   },
   {
     name: 'tw_law_search',
@@ -84,6 +87,12 @@ export const LAW_TOOLS: Tool[] = [
     },
     annotations: { title: 'Recently amended Taiwan laws', ...READ_ONLY },
   },
+  {
+    name: 'tw_law_wages',
+    description: 'Read Taiwan Ministry of Labor minimum wage adjustments effective by the event date. Returns official monthly/hourly wording for that period.',
+    inputSchema: { type: 'object', properties: { as_of: { type: 'string', description: 'Event date YYYY-MM-DD' } }, required: ['as_of'] },
+    annotations: { title: 'Read Taiwan minimum wage adjustments', ...READ_ONLY, openWorldHint: true },
+  },
 ];
 
 function requireString(value: unknown, field: string): string {
@@ -93,6 +102,15 @@ function requireString(value: unknown, field: string): string {
 
 function optionalString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}
+
+function articleNumbers(value: unknown): string | undefined {
+  if (value == null || typeof value === 'string') return optionalString(value);
+  const items = Array.isArray(value) ? value : [value];
+  if (!items.length || !items.every((item) => (typeof item === 'string' && item.trim()) || Number.isSafeInteger(item))) {
+    throw new Error('Use an article number, a list of numbers, or a range.');
+  }
+  return items.join('、');
 }
 
 function numberArg(value: unknown): number | undefined {
@@ -206,7 +224,8 @@ async function find(deps: LawMcpDeps, args: Record<string, unknown>): Promise<un
 async function articles(deps: LawMcpDeps, args: Record<string, unknown>): Promise<unknown> {
   const typed = requireString(args.law, 'law');
   const split = splitLawAndArticles(typed);
-  const spec = optionalString(args.articles) ?? split.articles;
+  const spec = articleNumbers(args.articles) ?? split.articles;
+  if (args.as_of !== undefined) return readLaborEdition(split.law, requireString(args.as_of, 'as_of'), spec || '');
   const index = await deps.index();
   const law = resolveLaw(index, split.law);
   const head = {
@@ -345,6 +364,8 @@ async function dispatch(deps: LawMcpDeps, name: string, args: Record<string, unk
       return search(deps, args);
     case 'tw_law_recent':
       return recent(deps, args);
+    case 'tw_law_wages':
+      return readWageAdjustments(requireString(args.as_of, 'as_of'));
     default:
       throw new Error(`Unknown tool: ${name}`);
   }

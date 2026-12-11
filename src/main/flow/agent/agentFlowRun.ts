@@ -2,6 +2,7 @@ import type { FlowDefinition, FlowExecutionResult } from '../../../shared/types'
 import { resolveEditTarget } from '../flowEdit';
 import type { FlowRef } from '../flowEdit';
 import { sendLog } from '../../helpers';
+import { maskSecrets } from './secretMask';
 import { ownerOnlyReason, sensitiveTypesOf } from './agentFlowShared';
 import type { FlowHold } from './agentFlowShared';
 import { targetError } from './agentFlowEdit';
@@ -27,12 +28,12 @@ export function describeRun(flow: FlowDefinition, result: FlowExecutionResult): 
   const name = `"${flow.name}"`;
   if (result.aborted) return `The test run of ${name} was stopped before it finished (${result.completedSteps} of ${result.totalSteps} steps ran).`;
   if (!result.success) {
-    const reason = result.error ?? 'unknown error';
+    const reason = maskSecrets(result.error ?? 'unknown error', false);
     return `The test run of ${name} FAILED after ${result.completedSteps} of ${result.totalSteps} steps: ${reason}. Tell the user what failed and how to fix it; do not run it again unless they ask.`;
   }
   const lines = [`The test run of ${name} finished: all ${result.totalSteps} steps ran.${flow.enabled ? '' : ' The flow is still switched off; it runs by itself only once the user switches it on.'}`];
-  if (result.softFailures) lines.push(`${result.softFailures} step(s) failed and were skipped: ${result.softFailureError ?? ''}`.trim());
-  const output = preview(result.finalOutput ?? '');
+  if (result.softFailures) lines.push(`${result.softFailures} step(s) failed and were skipped: ${maskSecrets(result.softFailureError ?? '', false)}`.trim());
+  const output = preview(maskSecrets(result.finalOutput ?? '', false));
   if (output) lines.push(`Last output: ${output}`);
   return lines.join('\n');
 }

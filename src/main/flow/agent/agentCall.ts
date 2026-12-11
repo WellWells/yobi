@@ -8,11 +8,14 @@ import { appStoreAgentRules } from '../skills/appStore';
 import { FlowAbortError, resolveStepTimeoutMs, withStepTimeout } from '../runtime';
 import { sendLog } from '../../helpers';
 import { SearchBlockedError } from '../../search/blocked';
+import { SignInPageError } from '../../net/signInPage';
+import { REDIRECTED_CHANGE, UNANSWERED_CHANGE, wentRedirected, wentUnanswered } from './confirmUnanswered';
 import type { SearchAsker } from '../../search/types';
 import type { McpRegistry } from '../../mcp';
 import type { McpCallAccess } from '../../mcp/mcpTypes';
 import { officeViaConnector, shellRunsOfficecli } from '../../office/officeCommand';
-import { WORKSPACE_FOLDER, agentReadPathFor, denyReasonForFileTool, withAgentReadPath, withAgentWritePath } from './agentSandbox';
+import { WORKSPACE_FOLDER, agentReadPathFor, denyReasonForFileTool, resolveAgentReadPath, withAgentReadPath, withAgentWritePath } from './agentSandbox';
+import { fileReadSizeReason } from './readScope';
 import { sensitiveCommandReason } from './sensitivePaths';
 import { isElevated } from './elevation';
 import { maskSecrets } from './secretMask';
@@ -24,12 +27,15 @@ import type { AgentBuiltinTool, BuiltinDeps, FlowSaveRequest, FlowWriteConfirmRe
 import { FILES_NOT_DELIVERED, executeMcpProposal } from './mcpAction';
 import { NO_POST_MEDIA, planAgentDownload } from './agentDownload';
 import type { McpConfirmRequest } from './mcpAction';
+import { findMcpServer } from './mcpTools';
 import type { McpAction, McpRuntimeIndex } from './mcpTools';
+import { refusedAddressObservation } from './addressRule';
+import type { AddressRule, RuledCall } from './addressRule';
 import { CONFIRM_REQUIRED_TOOLS } from './agentTools';
 import type { AgentAction } from './agentTools';
 import type { EvidenceLedger } from './evidenceLedger';
 import type { GoalIntent } from './actionGate';
-import { chatQuestionRefusal, shellTextDenyReason, shellWaitDenyReason } from './shellApproval';
+import { chatQuestionRefusal, shellLengthDenyReason, shellTextDenyReason, shellWaitDenyReason } from './shellApproval';
 import type { ShellApprovalText } from './shellApproval';
 import { isTrustedBy, plainCommandFacts, shellTrustFor, splitPlainCommandFor } from './shellTrust';
 import type { PlainCommandFacts, ShellTrust, TrustContext, TrustKey } from './shellTrust';
@@ -52,7 +58,7 @@ export interface ShellConfirmRequest {
 export type AgentConfirmRequest = McpConfirmRequest | FlowWriteConfirmRequest | ShellConfirmRequest;
 
 
-const WRITE_TOOLS = new Set<SkillType>(['shell', 'file_write', 'youtube_download']);
+export const WRITE_TOOLS = new Set<SkillType>(['shell', 'file_write', 'youtube_download']);
 
 const LOCAL_SOURCE_TOOLS = new Set<SkillType>(['file_read', 'clipboard', 'sysinfo', 'shell']);
 
@@ -75,6 +81,8 @@ async function shellDenyReason(config: Record<string, string>): Promise<string |
   if (textReason) return textReason;
   const waitReason = shellWaitDenyReason(config.command ?? '');
   if (waitReason) return waitReason;
+  const lengthReason = shellLengthDenyReason(config.command ?? '');
+  if (lengthReason) return lengthReason;
   if (await isElevated()) {
     return 'refused: this app is running with administrator rights, and a command started from here would inherit them. The agent will not run shell commands as administrator. Do not retry it — tell the user to restart the app normally if they want you to run commands.';
   }
@@ -120,7 +128,7 @@ export async function runTool(
   if (tool === 'llm' || tool === 'shell') {
     return executeSkill(tool, AGENT_STEP_ID, config, deps, timeoutMs, signal);
   }
-  if (tool === 'youtube_download' || tool === 'x_media') {
+  if (tool === 'youtube_download' || tool === 'x_media' || tool === 'research') {
     const own = new AbortController();
     const stop = (): void => own.abort();
     if (signal?.aborted) stop();
@@ -164,16 +172,19 @@ export interface CallContext {
   deferChanges?: boolean | readonly string[];
   builtins: BuiltinDeps;
   fileRoots: string[];
+  readAnywhere?: boolean;
   workspaceDir: string;
   remainingMs: () => number;
   keepPictures?: (files: readonly string[]) => Promise<void>;
-  keepDisplayText?: (text: string) => void;
+  keepDisplayText?: (text: string, result?: string) => void;
+  keepVideoList?: (link: string) => void;
   keepDocuments?: (files: readonly string[]) => Promise<void>;
   deliversFiles?: boolean;
   callAccess?: () => McpCallAccess;
   officeServer?: string;
   onTrace?: (event: AgentTraceEvent) => void;
   signal?: AbortSignal;
+  addresses?: AddressRule;
   citations?: CitationPool;
   asker?: SearchAsker;
 }
@@ -241,19 +252,50 @@ function outcome(observation: string, status: 'ok' | 'error', write = false, lan
   return { observation, status, write, landed, transientBlock: false };
 }
 
-export async function savedFileObservation(file: string, keep: ((files: readonly string[]) => Promise<void>) | undefined, extra = '', delivered = true): Promise<string> {
-  return savedFilesObservation([file], keep, extra, delivered);
-}
-
 export async function savedFilesObservation(files: readonly string[], keep: ((files: readonly string[]) => Promise<void>) | undefined, extra = '', delivered = true): Promise<string> {
   await keep?.(files).catch(() => undefined);
-  const shown = await Promise.all(files.map(async (file) => `"${(await agentReadPathFor(file)) ?? path.basename(file)}"`));
+  const names = await Promise.all(files.map(async (file) => (await agentReadPathFor(file)) ?? path.basename(file)));
+  const shown = names.map((name) => `"${name}"`);
   const them = shown.length === 1 ? 'it' : 'them';
   const delivery = delivered ? `${shown.length === 1 ? 'It goes' : 'They go'} out with your answer by itself.` : FILES_NOT_DELIVERED;
-  return `Saved ${shown.join(', ')} in ${WORKSPACE_FOLDER}; other tools take ${them} by that path. ${delivery}${extra}`;
+  const where = names.some((name) => /^(?:~\/|[A-Za-z]:\/|\/)/.test(name)) ? '' : ` in ${WORKSPACE_FOLDER}`;
+  return `Saved ${shown.join(', ')}${where}; other tools take ${them} by that path. ${delivery}${extra}`;
 }
 
 export async function runCall(
+  ctx: CallContext,
+  action: AgentAction | McpAction,
+  recordConfig: Record<string, string>,
+  step: number,
+  signature: string,
+): Promise<CallOutcome> {
+  const name = action.action === 'call_mcp' ? `mcp:${action.name}` : action.tool ?? '';
+  const ruled: RuledCall = {
+    tool: name,
+    config: recordConfig,
+    ...(action.action === 'call_mcp' ? { server: findMcpServer(ctx.mcpIndex, action.server) ?? null } : {}),
+  };
+  const address = ctx.addresses?.refused(ruled);
+  if (address) {
+    sendLog(`🔒 [Agent] ${name}: not opened — an address the run was never given, after reading private data`);
+    const observation = refusedAddressObservation(address);
+    ctx.addresses?.settled(ruled, observation);
+    return { ...outcome(observation, 'error'), transientBlock: true };
+  }
+  try {
+    const result = await runCallUnguarded(ctx, action, recordConfig, step, signature);
+    if (!result.deferred) ctx.addresses?.settled(ruled, result.observation);
+    return result;
+  } catch (err) {
+    if (err instanceof FlowAbortError) throw err;
+    const message = err instanceof Error ? err.message : String(err);
+    sendLog(`⚠️ [Agent] ${name} threw: ${maskSecrets(message, true)}`);
+    const isWrite = action.action !== 'call_mcp' && WRITE_TOOLS.has((action.tool ?? '') as SkillType);
+    return outcome(`ERROR: ${name} failed: ${maskSecrets(message, false)}`, 'error', isWrite);
+  }
+}
+
+async function runCallUnguarded(
   ctx: CallContext,
   action: AgentAction | McpAction,
   recordConfig: Record<string, string>,
@@ -279,6 +321,7 @@ export async function runCall(
       onStage: (label) => stage(label),
       ...(ctx.keepPictures ? { keepPictures: ctx.keepPictures } : {}),
       ...(ctx.keepDisplayText ? { keepDisplayText: ctx.keepDisplayText } : {}),
+      ...(ctx.keepVideoList ? { keepVideoList: ctx.keepVideoList } : {}),
       ...(ctx.keepDocuments ? { keepDocuments: ctx.keepDocuments } : {}),
       ...(ctx.callAccess ? { callAccess: ctx.callAccess } : {}),
       ...(ctx.deliversFiles === false ? { deliversFiles: false } : {}),
@@ -311,6 +354,7 @@ export async function runCall(
     if (result.deferred) return { ...outcome('', 'ok'), deferred: result.deferred };
     if (result.status === 'error') sendLog(`⚠️ [Agent] ${toolName}: ${result.observation.slice(0, 160)}`);
     if (result.sources?.length && ctx.citations) {
+      for (const source of result.sources) ctx.addresses?.seen(source.link);
       const { text, cited } = ctx.citations.absorb(result.observation, result.sources);
       return outcome([text, sourcesLine(cited)].filter(Boolean).join('\n'), result.status);
     }
@@ -328,7 +372,10 @@ export async function runCall(
   const isWrite = WRITE_TOOLS.has(tool);
   const denyReason = tool === 'shell'
     ? await shellDenyReason(recordConfig)
-    : await denyReasonForFileTool(tool, recordConfig, ctx.fileRoots);
+    : await denyReasonForFileTool(tool, recordConfig, ctx.fileRoots, ctx.readAnywhere === true)
+      ?? (tool === 'file_read' && recordConfig.path?.trim()
+        ? await fileReadSizeReason(await resolveAgentReadPath(recordConfig.path), recordConfig.path.trim())
+        : null);
   if (denyReason) {
     sendLog(`🔒 [Agent] blocked ${tool}: ${denyReason}`);
     return outcome(`ERROR: ${denyReason}`, 'error', isWrite);
@@ -359,12 +406,21 @@ export async function runCall(
       return { ...outcome('', 'ok'), deferred };
     } else {
       const segments = splitPlainCommandFor(request.command, request.interpreter, process.platform);
-      const approved = await ctx.askUser({
+      const asked = {
         ...request,
         ...(action.doing ? { summary: action.doing } : {}),
         ...(segments ? { facts: plainCommandFacts(segments) } : {}),
         ...grantFacts(trust),
-      });
+      };
+      const approved = await ctx.askUser(asked);
+      if (!approved && wentRedirected(asked)) {
+        sendLog(`🔒 [Agent] the user wrote instead of answering a ${tool} call — not run`);
+        return outcome(REDIRECTED_CHANGE, 'error');
+      }
+      if (!approved && wentUnanswered(asked)) {
+        sendLog(`🔒 [Agent] a ${tool} call went unanswered — not run`);
+        return outcome(UNANSWERED_CHANGE.replace('Nothing was sent', 'Nothing was run'), 'error', isWrite);
+      }
       if (!approved) {
         sendLog(`🔒 [Agent] the user declined a ${tool} call`);
         return outcome('ERROR: The user declined to run this command. Do not retry it or a variation of it — take a different approach, or finish and tell them what you needed to run.', 'error', isWrite);
@@ -379,12 +435,15 @@ export async function runCall(
         ...(process.platform === 'win32' ? {} : { shell: shellInterpreter(recordConfig) }),
         cwd: ctx.workspaceDir,
         ...(skill ? { skillDir: skill.dir } : {}),
+        agentRun: 'true',
       }
     : tool === 'file_write'
       ? { ...(await withAgentWritePath(recordConfig)), noClobber: 'true' }
       : tool === 'research'
         ? { ...recordConfig, plannedQuestion: 'true' }
-        : await withAgentReadPath(tool, recordConfig);
+        : tool === 'file_list'
+          ? { ...(await withAgentReadPath(tool, recordConfig)), detail: 'true' }
+          : await withAgentReadPath(tool, recordConfig);
   let research: ResearchProgress | undefined;
   const progressDeps: FlowExecutorDeps = {
     ...ctx.deps,
@@ -400,6 +459,7 @@ export async function runCall(
     const raw = await runTool(ran, execConfig, progressDeps, ctx.remainingMs(), ctx.signal, trust ?? undefined);
     const unwrapped = unwrapStepOutput(ran, raw);
     if (tool === 'research' && ctx.citations) {
+      for (const source of parseResearchSources(unwrapped.subVars.sources)) ctx.addresses?.seen(source.link);
       const researched = researchOutcome(unwrapped.output, unwrapped.subVars, ctx.citations);
       ctx.ledger.addObservation(researched.observation);
       return withResearch(researched);
@@ -427,6 +487,13 @@ export async function runCall(
     }
     const message = err instanceof Error ? err.message : String(err);
     sendLog(`⚠️ [Agent] ${tool} failed: ${maskSecrets(message, true)}`);
-    return withResearch(outcome(`ERROR: ${maskSecrets(message, LOCAL_SOURCE_TOOLS.has(tool))}${notFoundHint(tool, err)}`, 'error', isWrite));
+    return withResearch(outcome(`ERROR: ${maskSecrets(message, LOCAL_SOURCE_TOOLS.has(tool))}${notFoundHint(tool, err)}${signInHint(err, ctx.mcpIndex)}`, 'error', isWrite));
   }
+}
+
+export function signInHint(err: unknown, index: McpRuntimeIndex): string {
+  if (!(err instanceof SignInPageError)) return '';
+  const own = index.handles.filter((server) => server.userData).map((server) => server.handle);
+  if (own.length === 0) return '';
+  return `\nIf this page is the user's own data in one of their connected services (${own.join(', ')}), read it with call_mcp on that server instead.`;
 }

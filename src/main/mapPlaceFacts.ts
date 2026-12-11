@@ -1,3 +1,5 @@
+import { at } from './maps/googleJson';
+
 export interface PlaceFacts {
   address: string;
   phone: string;
@@ -24,27 +26,43 @@ function text(value: unknown, max = 400): string {
   return typeof value === 'string' && value.trim().length <= max ? value.trim() : '';
 }
 
-function at(node: unknown, ...path: number[]): unknown {
-  let current = node;
-  for (const index of path) {
-    if (!Array.isArray(current)) return undefined;
-    current = current[index];
-  }
-  return current;
+const DAY_MINUTES = 1_440;
+
+function minutesOf(time: unknown): number | null {
+  if (!Array.isArray(time)) return null;
+  const [hour, minute] = [time[0] ?? 0, time[1] ?? 0];
+  return typeof hour === 'number' && typeof minute === 'number' ? hour * 60 + minute : null;
 }
 
-function clock(time: unknown): string | null {
-  if (!Array.isArray(time) || typeof time[0] !== 'number') return null;
-  const minutes = typeof time[1] === 'number' ? time[1] : 0;
-  return `${String(time[0]).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
+function clock(minutes: number): string {
+  return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+}
+
+export function slotMinutes(slot: unknown): { from: number; to: number } | null {
+  const from = minutesOf(at(slot, 1, 0));
+  const to = minutesOf(at(slot, 1, 1));
+  if (from === null || to === null) return null;
+  return { from, to: to <= from ? to + DAY_MINUTES : to };
 }
 
 function slotText(slot: unknown): string {
-  const span = at(slot, 1);
-  const from = clock(at(span, 0));
-  const to = clock(at(span, 1));
-  if (from && to) return from === '00:00' && to === '24:00' ? 'open 24 hours' : `${from}–${to}`;
-  return text(at(slot, 0), 60);
+  const span = slotMinutes(slot);
+  if (!span) return text(at(slot, 0), 60);
+  if (span.from === 0 && span.to === DAY_MINUTES) return 'open 24 hours';
+  return `${clock(span.from)}–${clock(span.to > DAY_MINUTES ? span.to - DAY_MINUTES : span.to)}`;
+}
+
+function dateText(date: unknown): string {
+  const parts = [at(date, 0), at(date, 1), at(date, 2)];
+  return parts.every((part) => typeof part === 'number') ? parts.map((part) => String(part).padStart(2, '0')).join('-') : '';
+}
+
+function exceptionNote(day: unknown, weekday: string): string {
+  const date = dateText(at(day, 2));
+  if (!date) return '';
+  const holiday = text(at(day, 6, 1), 80);
+  if (at(day, 4) === 1) return ` (set for ${date} only, ${holiday ? `${holiday}, ` : ''}not the usual ${weekday} hours)`;
+  return holiday ? ` (${date} is ${holiday}, hours may differ)` : '';
 }
 
 export function googleWeeklyHours(days: unknown): string[] {
@@ -55,7 +73,8 @@ export function googleWeeklyHours(days: unknown): string[] {
     const slots = at(day, 3);
     if (typeof weekday !== 'number' || weekday < 1 || weekday > 7 || !Array.isArray(slots)) continue;
     const spans = slots.map(slotText).filter(Boolean);
-    if (spans.length > 0 && !byWeekday.has(weekday)) byWeekday.set(weekday, spans.join(', '));
+    if (spans.length === 0 || byWeekday.has(weekday)) continue;
+    byWeekday.set(weekday, `${spans.join(', ')}${exceptionNote(day, WEEKDAY_NAMES[weekday - 1])}`);
   }
   if (byWeekday.size === 0) return [];
   return WEEKDAY_NAMES.flatMap((name, i) => {

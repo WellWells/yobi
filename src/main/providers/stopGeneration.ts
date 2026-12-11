@@ -1,6 +1,7 @@
 import type { WebContents } from 'electron';
 import { providerFromUrl } from '../../shared/types';
 import type { Provider } from '../../shared/types';
+import { PAGE_STOP_FLAG } from './common';
 import { GEMINI_STOP_SELECTOR } from './geminiReadScript';
 import { CLAUDE_STOP_SELECTOR } from './claudeSendScript';
 import { PPLX_STOP_ICON_ID, pplxInComposerBox } from './perplexityReadScript';
@@ -10,6 +11,7 @@ const CHATGPT_STOP_BUTTON_SELECTOR = 'button[data-testid="stop-button"]';
 
 function clickExpression(findStop: string): string {
   return `(function () {
+  window[${JSON.stringify(PAGE_STOP_FLAG)}] = Date.now();
   function usable(b) { return !!b && !b.disabled && b.getAttribute('aria-disabled') !== 'true'; }
   var stop = (function () { ${findStop} })();
   if (!usable(stop)) return false;

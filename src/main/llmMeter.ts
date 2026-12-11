@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type { MetricDomain, MetricOutcome, TokenCounts } from '../shared/types';
+import type { KeyTokenUsage, MetricDomain, MetricOutcome } from '../shared/types';
 import { classifyFailure } from './metricsNormalize';
 import { GEMINI_PROMPT_TOO_LONG } from './providers/geminiPromptTooLong';
 
@@ -16,7 +16,7 @@ export function currentMetricDomain(): MetricDomain | null {
 export interface LlmMeterSinks {
   onRequest: (domain: MetricDomain, outcome: MetricOutcome) => void;
   onRun: (domain: MetricDomain, outcome: MetricOutcome) => void;
-  onKeyResult: (keyId: string, outcome: MetricOutcome, tokens: TokenCounts | null) => void;
+  onKeyResult: (keyId: string, outcome: MetricOutcome, tokens: KeyTokenUsage | null) => void;
   onKeyCooldown: (keyId: string) => void;
 }
 
@@ -58,7 +58,7 @@ export function noteRunOutcome(domain: MetricDomain, outcome: MetricOutcome): vo
 export function noteKeyResult(
   keyId: string | undefined,
   outcome: MetricOutcome,
-  tokens: TokenCounts | null = null,
+  tokens: KeyTokenUsage | null = null,
 ): void {
   if (keyId) sinks?.onKeyResult(keyId, outcome, tokens);
 }

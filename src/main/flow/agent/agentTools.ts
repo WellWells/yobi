@@ -1,15 +1,19 @@
 import * as os from 'node:os';
+import { didYouMean } from '../../../shared/nearestName';
 import * as path from 'node:path';
 import { AGENT_HELP_TOOL } from '../../../shared/agentStepLabel';
 import type { SkillType } from '../../../shared/types';
 import { SKILL_SPECS, SKILLS_WITHOUT_OUTPUT_KEY } from '../../../shared/flowSkillSchema';
 import type { SkillSpec } from '../../../shared/flowSkillSchema';
-import { unwrapMarkdownLink } from '../../../shared/markdownLinkUnwrap';
+import { unwrapMarkdownLink, unwrapSelfLinks, unwrapSelfLinksDeep } from '../../../shared/markdownLinkUnwrap';
+import { SYSINFO_DEFAULT_FIELDS, SYSINFO_LIVE_FIELDS } from '../../../shared/sysinfoFields';
 import {
   AGENT_BUILTIN_TOOLS, buildBuiltinCatalog, builtinConfigKeys, builtinRequiredFields, builtinToolEntry, isBuiltinTool,
 } from './agentBuiltins';
+import { sendLog } from '../../helpers';
 import type { AgentBuiltinTool } from './agentBuiltins';
 import type { KnowledgeScopeEntry } from './agentKnowledge';
+import { isLegalTool, LEGAL_TOOLS, legalToolMeant } from './agentLegal';
 import { readDoing } from './agentDoing';
 import { readPlanFields, readStepBudget } from './agentPrompts';
 import { readIntent } from './actionGate';
@@ -57,6 +61,7 @@ export interface AgentToolScope {
   hotelReviews?: boolean;
   documents?: boolean;
   agentSkills?: boolean;
+  skillTools?: false;
   knowledge?: readonly KnowledgeScopeEntry[];
 }
 
@@ -87,13 +92,17 @@ export function withHotelReviewCapability(scope: AgentToolScope, enabled: boolea
   return enabled ? { ...rest, hotelReviews: true } : rest;
 }
 
-export const HELPER_EXCLUDED_SKILLS: ReadonlySet<SkillType> = new Set<SkillType>(['shell', 'file_write', 'youtube_download', 'notify', 'clipboard']);
+export function withMapsConnector(scope: AgentToolScope, held: boolean): AgentToolScope {
+  return held ? { ...scope, skills: scope.skills.filter((skill) => skill !== 'gmap_reviews') } : scope;
+}
+
+export const SUBAGENT_EXCLUDED_SKILLS: ReadonlySet<SkillType> = new Set<SkillType>(['shell', 'file_write', 'youtube_download', 'notify', 'clipboard']);
 
 export const CONFIRM_REQUIRED_TOOLS: ReadonlySet<string> = new Set<SkillType>(['shell']);
 
 export function readOnlyScope(scope: AgentToolScope): AgentToolScope {
   return {
-    skills: scope.skills.filter((skill) => !HELPER_EXCLUDED_SKILLS.has(skill)),
+    skills: scope.skills.filter((skill) => !SUBAGENT_EXCLUDED_SKILLS.has(skill)),
     builtins: false,
     delegate: false,
     ...(scope.knowledge?.length ? { knowledge: scope.knowledge } : {}),
@@ -101,7 +110,7 @@ export function readOnlyScope(scope: AgentToolScope): AgentToolScope {
 }
 
 export function skillTestScope(): AgentToolScope {
-  return { skills: AGENT_ALLOWED_SKILLS.filter((skill) => !HELPER_EXCLUDED_SKILLS.has(skill)), builtins: false, agentSkills: true };
+  return { skills: AGENT_ALLOWED_SKILLS.filter((skill) => !SUBAGENT_EXCLUDED_SKILLS.has(skill)), builtins: false, agentSkills: true };
 }
 
 export const FULL_TOOL_SCOPE: AgentToolScope = {
@@ -120,7 +129,7 @@ export const WEB_SKILLS: readonly SkillType[] = ['search', 'research', 'browser'
 const WEB_SKILL_SET = new Set<SkillType>(WEB_SKILLS);
 
 export function isWebTool(tool: string): boolean {
-  return WEB_SKILL_SET.has(tool as SkillType) || tool === 'agoda_reviews' || tool === 'movie_info' || tool === 'price_search';
+  return WEB_SKILL_SET.has(tool as SkillType) || tool === 'agoda_reviews' || tool === 'image_search' || tool === 'movie_info' || tool === 'price_search' || isLegalTool(tool);
 }
 
 export function withWebCapability(scope: AgentToolScope, enabled: boolean): AgentToolScope {
@@ -155,6 +164,10 @@ export const BOT_CHAT_TOOL_SCOPE: AgentToolScope = {
   skills: ['search', 'research', 'browser', 'youtube', 'gmap_reviews', 'weather', 'air_quality', 'stock', 'forex', 'almanac', 'tw_invoice', 'app_store', 'random'],
   builtins: false,
 };
+
+export function flowStepScope(botRun: boolean): AgentToolScope {
+  return { skills: [...BOT_CHAT_TOOL_SCOPE.skills, ...(botRun ? [] : ['sysinfo' as const])], builtins: false, agentSkills: true };
+}
 
 export type AgentScopeFailure = 'not-connected' | 'no-room';
 
@@ -196,13 +209,13 @@ const BRIEF_ONLY_SET = new Set<SkillType>(AGENT_BRIEF_ONLY_TOOLS);
 
 // SECURITY: the workspace/sandbox wording must survive into these tier-1 briefs. A model
 const AGENT_TOOL_BRIEFS: Partial<Record<SkillType, string>> = {
-  search: 'Web search: a ranked JSON list of {title, link, snippet}, no page content. Use it for a link to open or pass on; for an answer, research.',
-  file_read: 'Read a text or PDF file in the workspace folder (Downloads/Yobi), Documents, Downloads or Desktop only; a guessed path is refused, so call file_list first.',
-  file_list: "List a folder's files (non-recursive) in the workspace folder (Downloads/Yobi), Documents, Downloads or Desktop only, to learn a file's name.",
+  search: 'Web search: a ranked JSON list of {title, link, snippet}, no page content. For a link to open or pass on; for an answer, research. "recent" day/week/month for news.',
+  file_read: 'Read a text or PDF file anywhere on this PC (relative = workspace) except system, credential or dot folders; call file_list first, never guess a path.',
+  file_list: "List a folder's files and subfolders with size and date, anywhere file_read reaches (relative path = workspace).",
   stock: 'Stock/index quotes, several comma-separated symbols: AAPL, Taiwan 2330.TW/.TWO, ^TWII. "period" (6mo, ytd) adds history; "date" a day\'s close.',
   forex: 'Exchange rate + converted amount; "period" (3mo) adds history, "date" a day\'s rate.',
   weather: 'Weather now and today\'s range; "date" (tomorrow, +N, A..B) = hourly rain, feels-like, wind; "hours" 13-18. Taiwan places in Chinese, others English.',
-  sysinfo: "This computer's OS, CPU, memory, GPU, local IP. Only when named in fields: publicIp, disks, displays, printers, bios, macAddress, dns and other hardware/network details.",
+  sysinfo: "This computer's OS, CPU, RAM, GPU, local IP, deviceBatteries, battery, gpuTemp, gpuUsage, cpuUsage (no CPU temp). Only in fields: publicIp, disks, printers, more hardware/network.",
   file_write: 'Save text as a file in the workspace folder (Downloads/Yobi), "folder" blank; elsewhere is refused. "filename" needs its extension (.md, .srt).',
   youtube: "A video link's words as plain text (no time codes) + its title.",
   youtube_download: 'Save a video or social post link (X, Instagram, Bluesky…) to the workspace folder (Downloads/Yobi): "quality" "720"/"best", "mp3" sound, "srt" timed subtitles.',
@@ -216,16 +229,18 @@ const AGENT_TOOL_BRIEFS: Partial<Record<SkillType, string>> = {
 const AGENT_TOOL_HIDDEN_FIELDS: Partial<Record<SkillType, ReadonlySet<string>>> = {
   youtube_download: new Set(['destination', 'folder']),
   youtube: new Set(['fallbackProvider']),
+  llm: new Set(['skill']),
 };
 
 const AGENT_HIDDEN_FIELDS = new Set<string>([
   'attachments',
-  'emitFailFlag', 'includeImage', 'provider', 'saveToHistory', 'useMemory', 'useUserMemory',
+  'emitFailFlag', 'includeImage', 'provider', 'saveToHistory', 'useMemory', 'useUserMemory', 'useTools',
   'exportFormat', 'exportWidth', 'exportTitle', 'exportFileName', 'exportShowProvider', 'exportShowTimestamp', 'palette',
 ]);
 
 export const AGENT_FIELD_DEFAULTS: Partial<Record<SkillType, Record<string, string>>> = {
   research: { depth: 'quick' },
+  sysinfo: { fields: [...SYSINFO_DEFAULT_FIELDS, ...SYSINFO_LIVE_FIELDS].join(',') },
 };
 
 const AGENT_TOOL_DOCS: Partial<Record<SkillType, { summary: string; output?: string; fields?: Record<string, string> }>> = {
@@ -239,11 +254,11 @@ const AGENT_TOOL_DOCS: Partial<Record<SkillType, { summary: string; output?: str
     output: "a JSON array of {title, link, snippet} ranked by relevance ('[]' if nothing matched); snippet is the result-page summary and may be empty.",
   },
   research: {
-    summary: 'Research a focused QUESTION and return a cited answer in ONE step. Prefer this for evidence. Repeat only for a distinct missing fact; after weak results change keywords or read a specific source with browser/urls, rather than rephrasing the same request.',
+    summary: 'Research a focused QUESTION and return a cited answer in ONE step. Prefer this for evidence. Repeat only for a distinct missing fact; after weak results change keywords or read a source with browser/urls, not a rephrase.',
     output: 'a written answer with [n] source numbers and a SOURCES line naming their pages.',
     fields: {
       urls: 'read exactly these pages instead of searching (links the user pasted or an earlier step found): a JSON array or comma/newline list',
-      depth: '"quick" (default: 5 pages + result summaries, fast) or "standard" (several query angles, up to 12 pages, slow) — standard only to dig further once a quick one came back thin',
+      depth: '"quick" (default: 5 pages, fast) or "standard" (up to 12 pages, slow) — standard only once a quick one came back thin',
     },
   },
   youtube: {
@@ -264,20 +279,20 @@ const AGENT_TOOL_DOCS: Partial<Record<SkillType, { summary: string; output?: str
     output: "the model's answer text.",
   },
   file_read: {
-    summary: "Read a local text or PDF file. Only files inside your workspace are allowed — the workspace folder (Downloads/Yobi) and your Documents, Downloads, and Desktop folders; any other path (home dotfiles like ~/.ssh, system folders) is refused. Use / as the separator (e.g. Documents/notes.txt). If unsure of the name, call file_list first — a guessed path is refused, not corrected.",
+    summary: "Read a local text or PDF file anywhere on this computer. Refused: system folders, credential and dot folders (~/.ssh), app data (AppData, ~/Library), key or password files, and network paths. A relative path is in the workspace folder (Downloads/Yobi); Documents/, Downloads/ and Desktop/ at the start name those folders. Use / as the separator (e.g. Documents/notes.txt, ~/Videos/Show/ep1.srt, D:/Media/notes.txt). If unsure of the name, call file_list first — a guessed path is refused, not corrected.",
     output: "the file's text (empty if the path is blank); each PDF page follows a '--- page N ---' line.",
   },
   file_list: {
-    summary: "List the files in a local directory (non-recursive, files only). Only directories inside your workspace are allowed — the workspace folder (Downloads/Yobi) and your Documents, Downloads, and Desktop folders; any other path is refused. Use / as the separator (e.g. Documents).",
-    output: 'a JSON array of {title, link} where title = file name and link = full path.',
+    summary: "List the files in a local directory (non-recursive; subfolders included), anywhere file_read may read; the same locations are refused. Use / as the separator (e.g. Documents, or ~/Videos/Show).",
+    output: 'a JSON array of {title, link, type ("folder" or "file"), size (bytes, files only), modified} with folders first; project: "git" marks a folder that is a code repository; a first {insideProject: path} means the listed folder is inside that repository; a last {omitted: N} means N more were not listed.',
   },
   clipboard: {
     summary: 'Read from or write to the system clipboard.',
     output: "the clipboard text when action='read'; empty when action='write'.",
   },
   sysinfo: {
-    summary: "Collect local system / hardware / network info (OS, CPU, GPU, memory, system language, local IP, uptime, time, app versions). The public (external) IP is collected only when fields lists publicIp — use this, not a web search or a shell command.",
-    output: "one string (key:value lines for format='text', or a JSON document for format='json'); each collected field is also provided as an individual sub-field (e.g. locale, cpu, publicIp). cpuCores counts logical processors (threads), not physical cores.",
+    summary: "Collect local system / hardware / network info (OS, CPU, GPU, memory, system language, local IP, uptime, time) and its live state: cpuUsage, gpuUsage, gpuTemp, gpuMemoryUsed, battery, batteryCharging, deviceBatteries (Bluetooth), lowBatteryDevices. With fields, only the keys it lists. No CPU temperature: Windows gives it to administrator drivers only, so say that instead of trying a shell command. The public (external) IP is collected only when fields lists publicIp — use this, not a web search or a shell command.",
+    output: "one string (key:value lines for format='text', or a JSON document for format='json'); each collected field is also provided as an individual sub-field (e.g. locale, cpu, publicIp). cpuCores counts logical processors (threads), not physical cores. A live value: 'none' = no such hardware, 'not available' = not reported, 'unknown' = the read failed. '(not connected, last known)' = the level from when that device was last in use, not now.",
   },
   weather: {
     summary: 'Get the weather for a place NAME (Open-Meteo, no API key). Without date/hours: current conditions plus today\'s high/low and rain chance. With "date" and/or "hours": per-day summaries and an hourly table in the place\'s local time — forecast up to 14 days ahead, model data up to 92 days back, at most 16 days per call. Keep a Taiwan place in Chinese as given (e.g. "高雄鳳山"); name other places in English.',
@@ -315,7 +330,7 @@ const AGENT_TOOL_DOCS: Partial<Record<SkillType, { summary: string; output?: str
     output: "the command's stdout, trimmed — or its stderr when stdout is empty. A non-zero exit comes back as an ERROR observation carrying the message.",
   },
   file_write: {
-    summary: 'Write text to a local file and return its path, which the other file tools take. Only the workspace folder (Downloads/Yobi) is allowed — Documents, Downloads and Desktop can be read but not written, and any other destination is refused, not corrected. Leave "folder" blank to write there; parent folders are created for you. Give "filename" the extension its content needs (.md, .csv, .json, .srt for subtitles; none = .txt). Use it to save something the user asked to keep — not to stash notes for yourself between steps.',
+    summary: 'Write text to a local file and return its path, which the other file tools take. Only the workspace folder (Downloads/Yobi) is allowed — every other folder can be read but not written, and any other destination is refused, not corrected. Leave "folder" blank to write there; parent folders are created for you. Give "filename" the extension its content needs (.md, .csv, .json, .srt for subtitles; none = .txt). Use it to save something the user asked to keep — not to stash notes for yourself between steps.',
   },
 };
 
@@ -327,8 +342,12 @@ function sanitizeFieldDesc(desc: string): string {
     .trim();
 }
 
+const RECENT_FIELD = { key: 'recent', desc: '"day"/"week"/"month": only that recent, for news' };
+
 const AGENT_EXTRA_FIELDS: Partial<Record<SkillType, SkillSpec['fields']>> = {
+  search: [RECENT_FIELD],
   research: [
+    RECENT_FIELD,
     { key: 'answer', desc: '"false" if more steps follow it; "true" if it alone answers the GOAL (its answer goes to the user as is)' },
   ],
   shell: [
@@ -386,19 +405,22 @@ function renderBriefToolLine(spec: SkillSpec): string {
 
 function helpToolLine(): string {
   return [
-    `- "${AGENT_HELP_TOOL}": Look up another tool's FULL entry — its optional config keys and its exact output —`,
-    'before calling it. config keys: "tool" (the name of the tool to look up; REQUIRED)',
-    "→ returns: that tool's complete catalog entry.",
+    `- "${AGENT_HELP_TOOL}": Another tool's FULL entry (optional config keys, exact output), before calling it.`,
+    'config keys: "tool" (its name; REQUIRED) → returns: that entry.',
   ].join(' ');
 }
 
 function optsFooter(): string {
-  return `A line marked ${OPTS_MARKER} shows only its REQUIRED config; call "${AGENT_HELP_TOOL}" first if you need that tool's optional settings or its exact output shape.`;
+  return `A line marked ${OPTS_MARKER} shows only its REQUIRED config; call "${AGENT_HELP_TOOL}" first for its optional settings or exact output shape.`;
 }
 
 function specsForAgent(scope: AgentToolScope = FULL_TOOL_SCOPE): SkillSpec[] {
   const allowed = new Set<SkillType>(scope.skills);
   return SKILL_SPECS.filter((spec) => allowed.has(spec.type));
+}
+
+export function scopeHasImageSearch(scope: AgentToolScope): boolean {
+  return scope.pictures === true && scope.skills.includes('search');
 }
 
 export function scopeHasFlowTools(scope: AgentToolScope): boolean {
@@ -408,7 +430,9 @@ export function scopeHasFlowTools(scope: AgentToolScope): boolean {
 function builtinNames(scope: AgentToolScope): AgentBuiltinTool[] {
   const flows = scopeHasFlowTools(scope);
   return AGENT_BUILTIN_TOOLS.filter((tool) => {
+    if (scope.skillTools === false && SKILL_NAMED_TOOLS.includes(tool)) return false;
     if (tool === 'draw_image') return scope.pictures === true;
+    if (tool === 'image_search') return scopeHasImageSearch(scope);
     if (tool === 'agoda_reviews') return scope.hotelReviews === true;
     if (tool === 'export_file') return scope.documents === true;
     if (tool === 'kb_search') return (scope.knowledge?.length ?? 0) > 0;
@@ -416,12 +440,13 @@ function builtinNames(scope: AgentToolScope): AgentBuiltinTool[] {
     if (tool === 'movie_info') return scope.agentSkills === true && scope.skills.includes('browser');
     if (tool === 'price_search') return scope.agentSkills === true;
     if (tool === 'ai_usage') return scope.agentSkills === true && scope.skills.includes('shell') && scope.skills.includes('sysinfo');
+    if (isLegalTool(tool)) return scope.agentSkills === true && scope.skills.includes('browser');
     if (!scope.builtins) return false;
     return tool === 'delegate' ? scope.delegate === true : flows;
   });
 }
 
-const SKILL_NAMED_TOOLS: readonly AgentBuiltinTool[] = ['movie_info', 'price_search', 'ai_usage'];
+const SKILL_NAMED_TOOLS: readonly AgentBuiltinTool[] = ['movie_info', 'price_search', 'ai_usage', ...LEGAL_TOOLS];
 
 export function skillNamedTools(scope: AgentToolScope): Record<string, string> {
   const callable = builtinNames(scope);
@@ -437,6 +462,7 @@ function builtinCatalogFor(scope: AgentToolScope): string {
     scope.documents === true,
     scope.agentSkills === true,
     scope.knowledge ?? [],
+    scopeHasImageSearch(scope),
   );
 }
 
@@ -529,6 +555,12 @@ export function readMemoryLines(obj: Record<string, unknown>): { memory?: string
   return lines.length > 0 ? { memory: lines.join('\n') } : {};
 }
 
+export function withMemoryLines(content: string, obj: Record<string, unknown>): string {
+  const held = new Set(content.split(/\r?\n/).map((line) => line.trim()));
+  const fresh = (readMemoryLines(obj).memory ?? '').split('\n').filter((line) => line && !held.has(line));
+  return fresh.length > 0 ? `${content}\n\n${fresh.join('\n')}` : content;
+}
+
 const MAX_CHOICES = 4;
 const MAX_CHOICE_CHARS = 120;
 
@@ -596,7 +628,13 @@ export { unwrapMarkdownLink };
 
 const URL_VALUED_KEYS = new Set(['url', 'link']);
 
+const URL_LIST_KEYS = new Set(['urls']);
+
 function coerceConfigValue(value: unknown, key: string): string {
+  if (URL_LIST_KEYS.has(key)) {
+    if (typeof value === 'string') return unwrapSelfLinks(value);
+    if (Array.isArray(value)) return JSON.stringify(unwrapSelfLinksDeep(value));
+  }
   if (typeof value === 'string') return URL_VALUED_KEYS.has(key) ? unwrapMarkdownLink(value) : value;
   if (typeof value === 'number' || typeof value === 'boolean') return String(value);
   if (value === null || value === undefined) return '';
@@ -676,18 +714,18 @@ export function validateAgentAction(
     return {
       ok: true,
       value: {
-        thought, action: 'finish', title: answer.value.title, content: answer.value.content,
+        thought, action: 'finish', title: answer.value.title, content: withMemoryLines(answer.value.content, obj),
         ...readCompletion(obj), ...readPlanFields(obj), ...readStepBudget(obj), ...readIntent(obj),
         ...(isImplicitFinish(obj) ? { implicit: true } : {}),
       },
     };
   }
 
-  const tool = typeof obj.tool === 'string' ? obj.tool : '';
+  const tool = legalToolMeant(typeof obj.tool === 'string' ? obj.tool : '');
   const names = toolNames(scope);
   const rejectTool: Validation<AgentAction> = {
     ok: false,
-    error: `"tool" must be one of: ${names.join(', ')}. Got "${tool}".`,
+    error: `"tool" must be one of: ${names.join(', ')}. Got "${tool}".${didYouMean(tool, names)}`,
   };
   if (!isAllowedTool(tool) && !isBuiltinTool(tool) && !isHelpTool(tool)) return rejectTool;
   if (WEB_SKILL_SET.has(tool as SkillType) && !names.includes(tool)) {
@@ -707,18 +745,26 @@ export function validateAgentAction(
     return { ok: false, error: 'Tool "ai_usage" accepts no config fields.' };
   }
   const config: Record<string, string> = {};
+  const dropped: string[] = [];
   for (const [key, value] of Object.entries((rawConfig as Record<string, unknown>) ?? {})) {
-    if (!allowed.has(key)) continue;
+    if (!allowed.has(key)) {
+      dropped.push(key);
+      continue;
+    }
     config[key] = coerceConfigValue(value, key);
   }
 
   const missing = requiredFieldsFor(tool).filter((key) => !(config[key] ?? '').trim());
   if (missing.length > 0) {
+    const ignored = dropped.length > 0
+      ? ` Not fields of "${tool}" (ignored): ${dropped.join(', ')}. Its fields: ${[...allowed].join(', ')}.`
+      : '';
     return {
       ok: false,
-      error: `Tool "${tool}" is missing required config field(s): ${missing.join(', ')}.`,
+      error: `Tool "${tool}" is missing required config field(s): ${missing.join(', ')}.${ignored}`,
     };
   }
+  if (dropped.length > 0) sendLog(`🧹 [Agent] ${tool}: ignored config key(s) it does not have: ${dropped.join(', ')}`);
 
   return {
     ok: true,

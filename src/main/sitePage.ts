@@ -76,7 +76,7 @@ const SITE_PAGES = {
   dcard: { reader: 'persist:dcard-reader', blocks: isDcardHeavyRequest, chromeIdentity: true },
   reddit: { reader: 'persist:reddit-reader', blocks: ({ url }: SitePageRequest) => isRedditMediaRequest(url), chromeIdentity: true },
   vimeo: { reader: 'vimeo-reader', blocks: ({ url }: SitePageRequest) => isVimeoMediaRequest(url), chromeIdentity: true },
-  agoda: { reader: 'agoda-reader', blocks: isDcardHeavyRequest, chromeIdentity: true },
+  agoda: { reader: 'agoda-reader', blocks: isDcardHeavyRequest, chromeIdentity: true, whileLoading: true },
   zhihu: {
     reader: 'persist:zhihu-reader',
     account: SIGN_IN_PARTITIONS.zhihu,

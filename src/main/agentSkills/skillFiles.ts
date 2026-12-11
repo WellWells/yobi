@@ -6,12 +6,13 @@ import {
 } from '../../shared/agentSkills';
 import type { ParsedSkill, SkillIssue, SkillRuntime, SkillSummaryView } from '../../shared/agentSkills';
 
-const SKIPPED_NAMES = new Set(['.git', '.hg', '.svn', '__pycache__', 'node_modules', '.venv', 'venv', '.DS_Store', 'Thumbs.db', 'desktop.ini', '.idea', '.vscode']);
+const SKIPPED_NAMES = new Set(['.git', '.hg', '.svn', '__pycache__', 'node_modules', '.venv', 'venv', '.ds_store', 'thumbs.db', 'desktop.ini', '.idea', '.vscode']);
 
 const ARCHIVE_EXTENSIONS = new Set(['zip', 'tar', 'gz', 'tgz', 'bz2', 'xz', 'zst']);
 
 export function isSkippedName(name: string): boolean {
-  return SKIPPED_NAMES.has(name) || name.endsWith('.pyc');
+  const lower = name.toLowerCase();
+  return SKIPPED_NAMES.has(lower) || lower.endsWith('.pyc');
 }
 
 export interface SkillFile {

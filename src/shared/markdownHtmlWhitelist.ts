@@ -6,7 +6,7 @@ const BARE_TAG = /^<(\/?)([a-zA-Z]+)\s*>$/;
 const BR_TAG = /^<br\s*\/?>$/i;
 const ANY_TAG = /<!--[\s\S]*?-->|<[^<>]*>/g;
 const COMMENT = /^<!--[\s\S]*?-->$/;
-const ONLY_COMMENTS = /^\s*(?:<!--[\s\S]*?-->\s*)+$/;
+const ONLY_COMMENTS = /^\s*(?:<!--(?:(?!-->)[\s\S])*-->\s*)+$/;
 
 export interface BareTag {
   name: string;

@@ -338,6 +338,11 @@ function sealOrKeep(plaintext: string, keep: string): string {
   return keep;
 }
 
+function sameByokHost(a: { baseUrl?: string }, b: { baseUrl?: string }): boolean {
+  const host = (url = ''): string => (URL.canParse(url) ? new URL(url).origin : url.trim());
+  return host(a.baseUrl) === host(b.baseUrl);
+}
+
 function writeSecret(plaintext: string, previousEncrypted: string, at: SecretFailure): string {
   if (!plaintext) return previousEncrypted;
   clearSecretFailures(at.scope, at.id, at.field);
@@ -422,7 +427,7 @@ function saveConfig(cfg: Partial<Config>): void {
     ...instanceRest,
     apiKeyEncrypted: writeSecret(
       apiKey,
-      previousStoredByok.find((entry) => entry.id === instanceRest.id)?.apiKeyEncrypted ?? '',
+      previousStoredByok.find((entry) => entry.id === instanceRest.id && sameByokHost(entry, instanceRest))?.apiKeyEncrypted ?? '',
       { scope: 'byok', id: instanceRest.id, field: 'apiKey', label: instanceRest.name },
     ),
   }));
@@ -629,7 +634,7 @@ async function importConfigFromJson(raw: unknown): Promise<Config | null> {
   }
   for (const instance of normalized.byokInstances) {
     if (!instance.apiKey) {
-      instance.apiKey = config.byokInstances.find((existing) => existing.id === instance.id)?.apiKey ?? '';
+      instance.apiKey = config.byokInstances.find((existing) => existing.id === instance.id && sameByokHost(existing, instance))?.apiKey ?? '';
     }
   }
   if (!Array.isArray(rawConfig.byokGroups)) {

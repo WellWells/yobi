@@ -18,18 +18,8 @@ import {
   BUILTIN_CALENDAR_SERVER_ID,
   BUILTIN_CONNECTOR_TITLES,
   BUILTIN_MAIL_SERVER_ID,
-  BUILTIN_OFFICE_SERVER_ID,
-  BUILTIN_PAGE_SERVER_ID,
-  BUILTIN_PTT_SERVER_ID,
-  BUILTIN_RAIL_SERVER_ID,
   BUILTIN_THUNDERBIRD_SERVER_ID,
-  BUILTIN_TRANSLATE_SERVER_ID,
-  BUILTIN_TWLAW_SERVER_ID,
-  BUILTIN_X_SERVER_ID,
-  BUILTIN_YAHOO_REALTIME_SERVER_ID,
-  BUILTIN_LYRICS_SERVER_ID,
 } from '../../../../../shared/builtinConnectors';
-import { SITE_CONNECTOR_ROWS, siteConnectorServerId } from '../../../../../shared/siteConnectors';
 import { BOT_PLATFORM_NAMES, BUILTIN_LINE_SERVER_ID, SOCKET_BOT_PLATFORMS } from '../../../../../shared/types';
 import type {
   BotBuiltinCommandKey,
@@ -51,9 +41,7 @@ export interface BotConnectorOption {
 }
 
 const BUILTIN_ORDER: readonly string[] = [
-  BUILTIN_LINE_SERVER_ID, BUILTIN_THUNDERBIRD_SERVER_ID, BUILTIN_X_SERVER_ID, BUILTIN_RAIL_SERVER_ID, BUILTIN_PTT_SERVER_ID, BUILTIN_TWLAW_SERVER_ID,
-  BUILTIN_YAHOO_REALTIME_SERVER_ID, BUILTIN_LYRICS_SERVER_ID, BUILTIN_MAIL_SERVER_ID, BUILTIN_CALENDAR_SERVER_ID, BUILTIN_TRANSLATE_SERVER_ID, BUILTIN_PAGE_SERVER_ID, BUILTIN_OFFICE_SERVER_ID,
-  ...SITE_CONNECTOR_ROWS.map((row) => siteConnectorServerId(row.site)),
+  BUILTIN_LINE_SERVER_ID, BUILTIN_THUNDERBIRD_SERVER_ID, BUILTIN_MAIL_SERVER_ID, BUILTIN_CALENDAR_SERVER_ID,
 ];
 
 export function botConnectorOptions(
@@ -85,11 +73,16 @@ export interface GrantItem {
   limits: GrantLimit[];
 }
 
+export interface GrantMenuItem extends GrantItem {
+  checked: boolean;
+  covered: boolean;
+}
+
 export interface GrantMenuGroup {
   key: GrantGroupKey;
   label: string;
   limits: GrantLimit[];
-  items: GrantItem[];
+  items: GrantMenuItem[];
 }
 
 function connectorIdOf(grant: BotGrant): string | null {
@@ -179,27 +172,36 @@ export function grantChips(grants: readonly BotGrant[], input: GrantViewInput): 
 
 export function grantMenuGroups(grants: readonly BotGrant[], input: GrantViewInput): GrantMenuGroup[] {
   const has = new Set<BotGrant>(grants);
-  const offer = (grant: BotGrant): boolean => !has.has(grant) && isGrantAvailableOn(grant, input.platform);
   const groups: GrantMenuGroup[] = [];
-  const push = (key: GrantGroupKey, labelKey: string, candidates: BotGrant[]): void => {
-    const items = candidates.filter(offer).map((grant) => menuItem(grant, input));
+  const row = (grant: BotGrant, covered: boolean): GrantMenuItem => ({ ...menuItem(grant, input), checked: covered || has.has(grant), covered });
+  const push = (key: GrantGroupKey, labelKey: string, candidates: { grant: BotGrant; covered: boolean }[]): void => {
+    const items = candidates
+      .filter((candidate) => isGrantAvailableOn(candidate.grant, input.platform))
+      .map((candidate) => row(candidate.grant, candidate.covered));
     if (items.length > 0) groups.push({ key, label: input.t(labelKey), limits: sharedLimits(items), items });
   };
+  const own = (list: BotGrant[]) => list.map((grant) => ({ grant, covered: false }));
   if (!input.isOwner) {
-    push('commands', 'settings.bot.perm.group.commands', ['web']);
-    push('links', 'settings.bot.perm.group.links', ['download', 'preview', 'analyze']);
-    push('agent', 'settings.bot.perm.group.agent', ['agent', 'local', 'shell']);
-    const singles = has.has(ALL_CONNECTORS_GRANT)
-      ? []
-      : input.connectors.map((option) => connectorGrant(option.id));
-    push('connectors', 'settings.bot.perm.group.connectors', [ALL_CONNECTORS_GRANT, ...singles]);
-    if (!has.has('admin')) push('knowledge', 'settings.bot.perm.group.knowledge', (input.knowledge ?? []).map((option) => knowledgeGrant(option.id)));
+    push('commands', 'settings.bot.perm.group.commands', own(['web']));
+    push('links', 'settings.bot.perm.group.links', own(['download', 'preview', 'analyze']));
+    push('agent', 'settings.bot.perm.group.agent', own(['agent', 'local', 'shell']));
+    const allConnectors = has.has(ALL_CONNECTORS_GRANT);
+    push('connectors', 'settings.bot.perm.group.connectors', [
+      { grant: ALL_CONNECTORS_GRANT, covered: false },
+      ...input.connectors.map((option) => ({ grant: connectorGrant(option.id), covered: allConnectors })),
+    ]);
+    const admin = has.has('admin');
+    push('knowledge', 'settings.bot.perm.group.knowledge', (input.knowledge ?? []).map((option) => ({ grant: knowledgeGrant(option.id), covered: admin })));
   } else {
-    push('links', 'settings.bot.perm.group.links', ['preview']);
-    push('agent', 'settings.bot.perm.group.agent', ['shell']);
+    push('links', 'settings.bot.perm.group.links', own(['preview']));
+    push('agent', 'settings.bot.perm.group.agent', own(['shell']));
   }
-  push('manage', 'settings.bot.perm.group.manage', input.isOwner ? ['admin'] : ['admin', 'manage']);
+  push('manage', 'settings.bot.perm.group.manage', own(input.isOwner ? ['admin'] : ['admin', 'manage']));
   return groups;
+}
+
+export function toggleGrant(grants: readonly BotGrant[], grant: BotGrant, checked: boolean): BotGrant[] {
+  return checked ? addGrant(grants, grant) : removeGrant(grants, grant);
 }
 
 export function defaultGrantMenuGroups(grants: readonly BotGrant[], input: GrantViewInput): GrantMenuGroup[] {

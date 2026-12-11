@@ -7,7 +7,8 @@ import type {
   ByokImage, ByokNativeReply, ByokPrompt, ByokToolCall, ByokToolResult, ByokToolSpec,
 } from '../../providers/byokClient';
 import { withByokImages } from '../../providers/byokImages';
-import { llmLane } from '../lanes';
+import { yieldRunSlot } from '../flowQueue';
+import { LaneWaitAborted, llmLane } from '../lanes';
 import { FlowAbortError } from '../runtime';
 import type { FlowExecutorDeps } from '../types';
 import { sendLog } from '../../helpers';
@@ -27,6 +28,7 @@ export interface ProviderSession {
   attachments?: string[];
   transcript?: ByokTranscript;
   images?: readonly ByokImage[];
+  onQueued?: (ms: number) => void;
 }
 
 export function createProviderSession(
@@ -61,6 +63,26 @@ export async function runProviderText(
   return (await providerReply(providerUrl, prompt, deps, timeoutMs, signal, session)).text;
 }
 
+async function askWithSlotLent<T>(
+  session: ProviderSession | undefined,
+  send: (asking: <R>(ask: () => Promise<R>) => Promise<R>) => Promise<T>,
+): Promise<T> {
+  const queuedAt = Date.now();
+  let askedMs = 0;
+  try {
+    return await yieldRunSlot(() => send(async (ask) => {
+      const startedAt = Date.now();
+      try {
+        return await ask();
+      } finally {
+        askedMs = Date.now() - startedAt;
+      }
+    }));
+  } finally {
+    session?.onQueued?.(Date.now() - queuedAt - askedMs);
+  }
+}
+
 async function providerReply(
   providerUrl: string,
   prompt: ByokPrompt,
@@ -78,7 +100,7 @@ async function providerReply(
       signal.addEventListener('abort', onExternalAbort, { once: true });
     }
     try {
-      const { response, truncated, toolCalls, native, cutToolCall } = await runByokCompletion(
+      const { response, truncated, toolCalls, native, cutToolCall } = await askWithSlotLent(session, (asking) => asking(() => runByokCompletion(
         providerUrl,
         withByokImages(prompt, session?.images),
         timeoutMs,
@@ -87,11 +109,11 @@ async function providerReply(
           ? {
             cachePrefix: true,
             conversationId: session.transcript.id,
-            ...(session.transcript.head ? { cacheHead: session.transcript.head } : {}),
+            ...(session.transcript.heads?.length ? { cacheHeads: session.transcript.heads } : {}),
             ...(tools?.length ? { tools } : {}),
           }
           : {},
-      );
+      )));
       return {
         text: response,
         ...(truncated === true ? { truncated: true } : {}),
@@ -107,7 +129,7 @@ async function providerReply(
   if (typeof prompt !== 'string') throw new Error('A multi-turn prompt is only sent to a BYOK provider');
   const resumeThread = session?.threadUrl ?? undefined;
   const uploads = resumeThread ? undefined : session?.attachments;
-  const result = await llmLane.runExclusive(async () => {
+  const result = await askWithSlotLent(session, (asking) => llmLane.runExclusive(() => asking(async () => {
     if (signal?.aborted) throw new FlowAbortError();
     const prepared = preparePromptForProvider(prompt, providerUrl);
     const win = deps.ensureWorkerWin ? await deps.ensureWorkerWin() : deps.getWorkerWin();
@@ -121,6 +143,9 @@ async function providerReply(
     } finally {
       signal?.removeEventListener('abort', stopPage);
     }
+  }), signal)).catch((err: unknown) => {
+    if (err instanceof LaneWaitAborted || signal?.aborted) throw new FlowAbortError();
+    throw err;
   });
   if (signal?.aborted) throw new FlowAbortError();
   if (session) {
@@ -257,7 +282,7 @@ export function rejectedReplyPreview(raw: string): string {
 
 export interface AskJsonOptions<T> {
   basePrompt: string;
-  basePromptHead?: number;
+  basePromptHeads?: readonly number[];
   providerUrl: string;
   deps: FlowExecutorDeps;
   timeoutMs: number;
@@ -312,8 +337,8 @@ async function askInTranscript<T>(opts: AskStructuredOptions<T>, transcript: Byo
   const delta = transcript.messages.length > 0 ? opts.sessionPrompt : undefined;
   if (delta === undefined) {
     transcript.messages = [];
-    if (opts.basePromptHead) transcript.head = opts.basePromptHead;
-    else delete transcript.head;
+    if (opts.basePromptHeads?.length) transcript.heads = opts.basePromptHeads;
+    else delete transcript.heads;
   }
   let messages = openTurn(transcript, delta ?? opts.basePrompt, delta === undefined ? undefined : opts.toolResults);
   const tools = opts.tools?.length ? opts.tools : undefined;

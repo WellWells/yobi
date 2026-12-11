@@ -7,6 +7,8 @@ import { AppModal } from './AppModal';
 import { TOP_ROW_HEIGHT } from './PanelToolbar';
 
 export const SETTINGS_DIALOG_MAX_WIDTH = 1_120;
+export const SETTINGS_DIALOG_MAX_HEIGHT = 880;
+const MAX_HEIGHT = rem(SETTINGS_DIALOG_MAX_HEIGHT);
 export const SETTINGS_DIALOG_MARGIN = 24;
 const SIDE_MARGIN = `clamp(${SETTINGS_DIALOG_MARGIN / 2}px, 2.5vw, ${SETTINGS_DIALOG_MARGIN}px)`;
 
@@ -67,13 +69,13 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({ opened, onClose,
       zIndex={Z_SETTINGS}
       styles={{
         inner: {
-          paddingTop: rem(TOP_ROW_HEIGHT),
+          paddingTop: `max(${rem(TOP_ROW_HEIGHT)}, (100dvh - ${MAX_HEIGHT}) / 2)`,
           paddingBottom: SETTINGS_DIALOG_MARGIN,
           paddingInline: SIDE_MARGIN,
         },
         content: {
           flex: `0 0 min(${SETTINGS_DIALOG_MAX_WIDTH}px, 100%)`,
-          height: `calc(100dvh - ${rem(TOP_ROW_HEIGHT)} - ${SETTINGS_DIALOG_MARGIN}px)`,
+          height: `min(${MAX_HEIGHT}, 100dvh - ${rem(TOP_ROW_HEIGHT)} - ${SETTINGS_DIALOG_MARGIN}px)`,
           maxHeight: 'none',
           display: 'flex',
           flexDirection: 'column',

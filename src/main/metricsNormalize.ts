@@ -2,6 +2,7 @@ import type {
   DailyMetricCounts,
   DomainMetrics,
   DownloadCounts,
+  KeyCacheCounts,
   KeyMetrics,
   MetricCounts,
   MetricOutcome,
@@ -22,7 +23,7 @@ export function zeroDomain(): DomainMetrics {
 }
 
 export function zeroKey(): KeyMetrics {
-  return { requests: zeroCounts(), tokens: zeroTokens(), cooldowns: 0 };
+  return { requests: zeroCounts(), tokens: zeroTokens(), cooldowns: 0, cache: { read: 0, input: 0 } };
 }
 
 export function emptyDailyEntry(): DailyMetricCounts {
@@ -100,7 +101,14 @@ function normalizeKey(raw: unknown): KeyMetrics {
     requests: normalizeCounts(obj.requests),
     tokens: normalizeTokens(obj.tokens),
     cooldowns: toCount(obj.cooldowns),
+    cache: normalizeCache(obj.cache),
   };
+}
+
+function normalizeCache(raw: unknown): KeyCacheCounts {
+  const obj = asObject(raw);
+  const input = toCount(obj.input);
+  return { read: Math.min(toCount(obj.read), input), input };
 }
 
 const DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;

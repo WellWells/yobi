@@ -8,9 +8,11 @@ export function stepDisplayName(step: SkillInstance, translate: (key: string) =>
   return label || skill;
 }
 
+const FORMER_NAMES: Partial<Record<SkillType, readonly string[]>> = { llm: ['LLM 提示', 'LLM Prompt'] };
+
 export function isNamed(step: SkillInstance, translate: (key: string) => string): boolean {
   const label = step.label.trim();
-  return label !== '' && label !== translate(`flow.skill.${step.type}`);
+  return label !== '' && label !== translate(`flow.skill.${step.type}`) && !FORMER_NAMES[step.type]?.includes(label);
 }
 
 export function t(ctx: StepSummaryContext, key: string, vars?: Readonly<Record<string, string | number>>): string {

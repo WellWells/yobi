@@ -3,7 +3,7 @@ name: ai-usage
 description: Check AI account usage limits and reset times through AgentSwap on the computer running Yobi. Use for "AI 額度", "Claude 還剩多少", "Codex 用量", "什麼時候重置", or checking this computer's AI subscriptions. Covers Claude Code, Codex and Antigravity CLI.
 metadata:
   author: Yobi
-  version: "1.0.0"
+  version: "1.0.1"
 ---
 
 # AI Usage

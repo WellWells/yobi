@@ -4,7 +4,32 @@ import { chatMediaDir } from '../chatMedia';
 import type { DrawImage } from '../flow/agent/agentDrawImage';
 import { saveRunState } from '../flow/agent/agentRunStore';
 import { agentReadPathFor } from '../flow/agent/agentSandbox';
+import type { SearchImages } from '../flow/agent/agentImageSearch';
+import { searchImages } from '../search/imageSearch';
+import { sendLog } from '../helpers';
+import { config } from '../config';
+import { keepFoundPictures } from './foundPictures';
 import { drawPicturesForAgent } from './imageCommand';
+
+export function agentImageFinder(state: AgentRunState): SearchImages {
+  const shown = new Set<string>();
+  return async (query, count, signal) => {
+    const hits = await searchImages(query, config.locale, signal);
+    const found = await keepFoundPictures(hits, count, { skip: shown, ...(signal ? { signal } : {}) });
+    sendLog(`🖼️ [Image search] "${query}" — ${hits.length} result(s), ${found.length} photo(s) kept`);
+    for (const picture of found) shown.add(picture.hit.image);
+    if (found.length > 0) {
+      state.pictures = [...(state.pictures ?? []), ...found.map((picture) => picture.file)];
+      state.updatedAt = new Date().toISOString();
+      await saveRunState(state);
+    }
+    const pictures = await Promise.all(found.map(async (picture) => {
+      const readPath = await agentReadPathFor(picture.file);
+      return { title: picture.hit.title, page: picture.hit.page, ...(readPath ? { path: readPath } : {}) };
+    }));
+    return { pictures, results: hits.length };
+  };
+}
 
 export function agentPictureDrawer(state: AgentRunState): DrawImage {
   return async (prompt, provider) => {

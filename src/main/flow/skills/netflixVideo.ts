@@ -34,7 +34,7 @@ function needsSignIn(): FlowUserError {
   return new FlowUserError('flow.error.videoSubtitlesNeedSignIn', { site: site() }, 'Netflix is read only with the account signed in under Settings');
 }
 
-function pageGate(profileId: string): string {
+export function pageGate(profileId: string): string {
   return `${SKIP_LEFT_PAGE}
   var state = window.__yobiNetflix;
   if (/(^|\\/)(login|title)(\\/|$)/i.test(location.pathname)) return 'signedOut';
@@ -78,7 +78,6 @@ export function readyProbe(profileId: string): string {
   var watching = /\\/watch\\//i.test(location.pathname);
   var who = watching ? ${PAGE_PROFILE} : null;
   if (who && who.id !== ${JSON.stringify(profileId)}) return 'otherProfile';
-  // Only the title's player page: the home page's billboard player gets manifests too.
   if (watching && state && state.manifests.length > 0) return 'ready';
   if (document.readyState === 'complete' && !watching) return 'away:' + location.pathname;
   return null;
@@ -167,11 +166,19 @@ export interface NetflixRead {
 
 type TrackPick = (tracks: readonly NetflixTextTrack[], playerTrackId: string) => NetflixTextTrack | null;
 
-async function waitForManifest(page: SitePage, ref: VideoRef, profileId: string): Promise<void> {
+export async function titleMetadata(page: SitePage, id: string): Promise<Record<string, unknown> | undefined> {
+  const metadata = obj(parseJson(await page.evaluate(metadataScript(id))));
+  if (metadata?.status === 404 || (metadata?.status === 200 && !obj(obj(metadata.body)?.video))) {
+    throw new FlowUserError('flow.error.videoNotFound', { site: site() }, `Netflix has no title ${id} for this account`);
+  }
+  return metadata;
+}
+
+export async function waitAsProfile(page: SitePage, url: string, probe: string): Promise<void> {
   let reopened = 0;
   let switched = false;
   for (;;) {
-    const state = String(await page.waitFor(readyProbe(profileId), MANIFEST_WAIT_MS));
+    const state = String(await page.waitFor(probe, MANIFEST_WAIT_MS));
     if (state === 'ready') return;
     if (state === 'signedOut') {
       markNetflixSignedOut();
@@ -183,13 +190,13 @@ async function waitForManifest(page: SitePage, ref: VideoRef, profileId: string)
     if (state === 'otherProfile') {
       if (switched) throw new Error('Netflix kept another profile than the one chosen at sign-in');
       switched = true;
-      sendLog('👤 [Netflix] The title opened as another profile; picking the one chosen at sign-in');
+      sendLog('👤 [Netflix] The page opened as another profile; picking the one chosen at sign-in');
       await page.evaluate(leavePageFor(NETFLIX_PROFILES_URL)).catch(() => {});
       continue;
     }
-    if (reopened >= (switched ? 2 : 1)) throw new Error(`Netflix did not open the title's player page (${state})`);
+    if (reopened >= (switched ? 2 : 1)) throw new Error(`Netflix did not open ${url} (${state})`);
     reopened++;
-    await page.evaluate(leavePageFor(ref.url)).catch(() => {});
+    await page.evaluate(leavePageFor(url)).catch(() => {});
   }
 }
 
@@ -207,11 +214,8 @@ async function readPage(page: SitePage, ref: VideoRef, pick: TrackPick | null, p
     markNetflixSignedOut();
     throw needsSignIn();
   }
-  const metadata = obj(parseJson(await page.evaluate(metadataScript(ref.id))));
-  if (metadata?.status === 404 || (metadata?.status === 200 && !obj(obj(metadata.body)?.video))) {
-    throw new FlowUserError('flow.error.videoNotFound', { site: site() }, `Netflix has no title ${ref.id} for this account`);
-  }
-  await waitForManifest(page, ref, profileId);
+  const metadata = await titleMetadata(page, ref.id);
+  await waitAsProfile(page, ref.url, readyProbe(profileId));
   const first = manifestOf(await pageManifests(page), '');
   if (!first) throw new Error('the player page gave no manifest');
   const named = readTitle(metadata?.body, first.movieId);
@@ -264,7 +268,7 @@ export async function searchNetflix(ref: VideoRef, signal?: AbortSignal, access?
   return found.slice(0, SEARCH_RESULTS_MAX).map(({ id, title }) => ({ url: netflixWatchUrl(id), title }));
 }
 
-async function inNetflixPage<T>(
+export async function inNetflixPage<T>(
   url: string,
   signal: AbortSignal | undefined,
   unreadable: string,

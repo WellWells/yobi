@@ -1,6 +1,7 @@
 import { BUILTIN_YOBI_SERVER_ID, readsAnyPage } from '../shared/builtinConnectors';
 import { matchConnectorKeywords } from '../shared/connectorKeywords';
 import { pageAnalyzeLink } from '../shared/pageAnalyzeLine';
+import { placeLineOf } from '../shared/placeLine';
 import type { KeywordCandidate } from '../shared/connectorKeywords';
 import { reachableOnSend } from '../shared/mcpConnectOnUse';
 import type { BotConnectorRights } from '../shared/botPermissions';
@@ -17,13 +18,17 @@ export interface BotConnectorDisclosure {
 }
 
 export function withheldBotConnectors(text: string, views: readonly McpServerView[], rights: BotConnectorRights): string[] {
-  if (rights === 'all' || pageAnalyzeLink(text)) return [];
+  if (rights === 'all' || isLinkButtonLine(text)) return [];
   const candidates = views
     .filter((view) => view.agentEnabled !== false && !granted(rights, view.id))
     .filter((view) => view.id !== BUILTIN_YOBI_SERVER_ID && !readsAnyPage(view.id))
     .map((view) => ({ id: view.id, name: view.name, url: view.url, connected: true }));
   const named = new Set(matchConnectorKeywords(text, candidates));
   return candidates.filter((candidate) => named.has(candidate.id)).map((candidate) => candidate.name);
+}
+
+function isLinkButtonLine(text: string): boolean {
+  return pageAnalyzeLink(text) !== null || Boolean(placeLineOf(text)?.action);
 }
 
 function granted(rights: BotConnectorRights, id: string): boolean {
@@ -41,7 +46,7 @@ export function pickBotConnectors(
   kept: readonly string[],
   candidates: readonly KeywordCandidate[],
 ): Omit<BotConnectorDisclosure, 'withheld'> {
-  const named = pageAnalyzeLink(text) ? [] : matchConnectorKeywords(text, candidates);
+  const named = isLinkButtonLine(text) ? [] : matchConnectorKeywords(text, candidates);
   const reachable = new Set(candidates.filter((candidate) => candidate.connected).map((candidate) => candidate.id));
   const ids = [...new Set([...kept.filter((id) => reachable.has(id)), ...named])];
   const added = named.filter((id) => !kept.includes(id) && !readsAnyPage(id));

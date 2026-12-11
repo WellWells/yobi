@@ -7,7 +7,7 @@ const ALNUM = /[0-9A-Za-z]/;
 const DIGIT = /[0-9]/;
 const SPACE = /\s/;
 
-const BODY_VETO = /[\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef\u0000\n]|\]\(/;
+export const BODY_VETO = /[\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef\u0000\n]|\]\(/;
 
 function findCodeSpanEnd(line: string, from: number, length: number): number {
   let index = from;

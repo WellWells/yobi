@@ -24,6 +24,7 @@ export interface ModelOption {
   url: string;
   icon: ModelIcon;
   shortLabel?: string;
+  destinations?: string[];
   imageInput?: true;
 }
 
@@ -70,13 +71,16 @@ export function makeByokModelOption(instance: ByokInstanceSnapshot): ModelOption
 }
 
 export function makeByokGroupModelOption(group: ByokGroupSnapshot, instances: readonly ByokInstanceSnapshot[]): ModelOption {
-  const takesImages = group.memberIds.some((memberId) => {
-    const member = instances.find((instance) => instance.id === memberId);
-    return member ? byokTypeTakesImages(member.providerType) : false;
+  const members = instances.filter((instance) => group.memberIds.includes(instance.id));
+  const takesImages = members.some((member) => byokTypeTakesImages(member.providerType));
+  const destinations = members.map((member) => {
+    const host = URL.canParse(member.baseUrl) ? new URL(member.baseUrl).host : member.providerType;
+    return [member.name, host, member.model].filter(Boolean).join(' · ');
   });
   return {
     label: group.name,
     url: buildByokGroupUrl(group.id),
+    destinations: [...new Set(destinations)],
     icon: Layers,
     ...(takesImages ? { imageInput: true as const } : {}),
   };

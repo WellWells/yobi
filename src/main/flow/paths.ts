@@ -32,6 +32,9 @@ export const CHECKPOINT_KINDS = [
 
 export type CheckpointKind = (typeof CHECKPOINT_KINDS)[number];
 
+const STEP_FILE_NAME_RE = /^[^\\/:*?"<>|\x00-\x1f]{1,100}$/;
+
 export function getCheckpointPath(kind: CheckpointKind, stepId: string): string {
+  if (typeof stepId !== 'string' || !STEP_FILE_NAME_RE.test(stepId) || !stepId.trim()) throw new Error('Invalid step id');
   return path.join(getFlowDataDir(), 'flow-checkpoints', `${kind}-${stepId}.json`);
 }

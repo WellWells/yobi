@@ -79,9 +79,10 @@ export function stepSubfields(s: SkillInstance): string[] {
   switch (s.type) {
     case 'llm': {
       const formats = parseLlmExportFormats(s.config.exportFormat);
-      if (formats.length === 0) return ['text', ...failFlag];
+      const flags = [...(s.config.useTools === 'true' ? ['isPartial'] : []), ...failFlag];
+      if (formats.length === 0) return ['text', ...flags];
       const files = [...new Set([...formats, ...(formats.some((format) => format !== 'pdf') ? ['pdf'] : [])])];
-      return ['text', 'file', ...files, ...failFlag];
+      return ['text', 'file', ...files, ...flags];
     }
     case 'research': return [...failFlag, 'sources', 'count', 'note'];
     case 'youtube': return ['title', 'isFailed', 'image'];
@@ -184,6 +185,7 @@ function outputHint(step: SkillInstance, name: string, t: (key: string) => strin
     }
     if (subfield === 'text') return t('flow.insertData.answerText');
     if (subfield === 'file') return t('flow.insertData.answerFile');
+    if (subfield === 'isPartial') return t('flow.insertData.answerPartial');
     if (isCaptureFormat(subfield)) {
       if (subfield === 'pdf' && !parseLlmExportFormats(step.config.exportFormat).includes('pdf')) return t('flow.insertData.answerPdfFallback');
       return fillTemplate(t('flow.insertData.answerFormat'), { format: subfield.toUpperCase() });

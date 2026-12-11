@@ -1,11 +1,10 @@
 import { OUTPUT_KEY_RE } from '../../../../../shared/flowValidation';
+import { ifNeedsRight, ifOperatorOf } from '../../../../../shared/ifCondition';
 import { cut, flagged, isNamed, ok, outputPart, parts, t, unset, value, wholeRef } from './core';
 import { refsIn, sourceOf } from './refs';
 import { innermostLoop, placeOf, type StepPlace } from './structure';
 import type { StepSummary, StepSummaryContext, Summarizer } from './types';
 
-const IF_OPERATORS = new Set(['is_true', 'is_false', 'equals', 'not_equals', 'contains', 'is_empty']);
-const NEEDS_RIGHT = new Set(['equals', 'not_equals', 'contains']);
 export const RESERVED_NAMES = new Set(['clipboard', 'timestamp', 'selection', 'input', 'file', 'var', 'bot', 'flow']);
 
 function at(ctx: StepSummaryContext, index: number): StepSummaryContext {
@@ -26,9 +25,9 @@ function loopWhat(config: Record<string, string>, ctx: StepSummaryContext): stri
 function ifWhat(config: Record<string, string>, ctx: StepSummaryContext): string | null {
   const left = (config.left ?? '').trim();
   if (!left) return null;
-  const operator = IF_OPERATORS.has(config.operator ?? '') ? config.operator : 'is_true';
+  const operator = ifOperatorOf(config.operator);
   const vars = { left: cut(left, 32), op: t(ctx, `flow.skill.if.op.${operator}`), right: cut(config.right ?? '', 24) };
-  return t(ctx, NEEDS_RIGHT.has(operator) ? 'flow.summary.if.compare' : 'flow.summary.if.test', vars);
+  return t(ctx, ifNeedsRight(operator) ? 'flow.summary.if.compare' : 'flow.summary.if.test', vars);
 }
 
 function structureIssue(ctx: StepSummaryContext, place: StepPlace, type: string): string | undefined {

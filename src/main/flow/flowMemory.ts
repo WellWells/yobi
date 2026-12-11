@@ -53,6 +53,11 @@ export function buildMemoryAugmentedPrompt(
   return renderAugmentedPrompt(basePrompt, capped);
 }
 
+export function renderFlowMemorySection(entries: string[]): string {
+  const lines = entries.slice(-FLOW_MEMORY_MAX_ENTRIES).map((entry) => `- ${entry}`);
+  return ['MEMORY (what earlier runs of this flow noted):', ...(lines.length > 0 ? lines : ['(no memory yet)']), MEMORY_PROTOCOL].join('\n');
+}
+
 export function parseAndStripNewMemory(response: string): { cleaned: string; newMemory: string | null } {
   const matches = [...response.matchAll(/^[ \t]*new_memory:[ \t]*(.+)$/gim)];
   const newMemory = matches.length > 0 ? matches[matches.length - 1][1].trim() : '';

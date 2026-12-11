@@ -7,6 +7,11 @@ export { withoutUnseen } from '../../../shared/agentStepLabel';
 
 export const SHELL_COMMAND_MAX = 8_000;
 
+export function shellLengthDenyReason(command: string): string | null {
+  if (command.length <= SHELL_COMMAND_MAX) return null;
+  return `refused: the command is ${command.length} characters, over the ${SHELL_COMMAND_MAX}-character limit, so it was not shown to the user and did not run. Split the work into shorter commands and send them one at a time.`;
+}
+
 export const BOT_QUESTION_TEXT_MAX = Math.min(TELEGRAM_MESSAGE_MAX, LINE_TEXT_MAX);
 
 export const BOT_QUESTION_HINT_RESERVE = 200;

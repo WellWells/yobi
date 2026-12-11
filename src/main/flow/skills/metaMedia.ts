@@ -60,6 +60,13 @@ function unsizedImage(media: Json): string {
   return cdnUrl(obj(arr(obj(media.image_versions2)?.candidates)[0])?.url) || cdnUrl(media.display_uri);
 }
 
+export function manifestXmlDurationMs(xml: string): number {
+  const match = /mediaPresentationDuration="PT(?:(\d+)H)?(?:(\d+)M)?(?:([\d.]+)S)?"/.exec(xml);
+  if (!match) return 0;
+  const seconds = Number(match[1] ?? 0) * 3_600 + Number(match[2] ?? 0) * 60 + Number(match[3] ?? 0);
+  return seconds > 0 ? Math.round(seconds * 1_000) : 0;
+}
+
 export function mediaItem(media: Json): XMedia | null {
   const copies = photoCopies(media);
   const width = num(media.original_width);
@@ -72,7 +79,7 @@ export function mediaItem(media: Json): XMedia | null {
     return [{ url, bitrate: 0, width: num(obj(v)?.width) || width, height: num(obj(v)?.height) || height }];
   });
   const image = copies[0]?.url || unsizedImage(media);
-  const durationMs = Math.round(num(media.video_duration) * 1_000);
+  const durationMs = Math.round(num(media.video_duration) * 1_000) || manifestXmlDurationMs(str(media.video_dash_manifest));
   if (variants.length > 0) return { kind: 'video', image, width, height, durationMs, variants, copies };
   if (num(media.media_type) === 1 && image) return { kind: 'photo', image, width, height, durationMs: 0, variants: [], copies };
   return null;

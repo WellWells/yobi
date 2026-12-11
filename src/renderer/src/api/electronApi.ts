@@ -33,6 +33,7 @@ import type {
   MemoryCurateProposeRequest,
   MemoryCurateProposeResult,
 } from '../../../shared/memoryCurate';
+import type { MemoryExportFileResult, MemoryImportResult } from '../../../shared/memoryTransfer';
 import type { WritingToolsProgress, WritingToolsRequest, WritingToolsResult } from '../../../shared/writingTools';
 import type {
   FlowSortApplyResult,
@@ -664,6 +665,8 @@ export const userMemoryApi = {
   applyCuration: (proposalId: string, picks: MemoryCuratePick[]): Promise<MemoryCurateApplyResult> =>
     window.electronAPI.applyMemoryCuration(proposalId, picks),
   undoCuration: (): Promise<{ ok: boolean }> => window.electronAPI.undoMemoryCuration(),
+  exportFile: (): Promise<MemoryExportFileResult> => window.electronAPI.exportUserMemoryFile(),
+  importFile: (): Promise<MemoryImportResult> => window.electronAPI.importUserMemoryFile(),
 };
 
 export const writingToolsApi = {
@@ -909,6 +912,7 @@ export const agentApi = {
   resume: (runId: string, answer?: string, providerUrl?: string): Promise<AgentCommandResult> =>
     window.electronAPI.resumeAgentRun(runId, answer, providerUrl),
   cancel: (runId: string, takeBack?: boolean): Promise<boolean> => window.electronAPI.cancelAgentRun(runId, takeBack),
+  note: (runId: string, text: string): Promise<boolean> => window.electronAPI.noteAgentRun(runId, text),
   listResumable: (): Promise<AgentRunSummary[]> => window.electronAPI.listResumableAgentRuns(),
   getRun: (runId: string): Promise<AgentRunState | null> => window.electronAPI.getAgentRun(runId),
   discard: (runId: string): Promise<boolean> => window.electronAPI.discardAgentRun(runId),

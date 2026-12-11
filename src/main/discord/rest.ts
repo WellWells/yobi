@@ -73,6 +73,7 @@ export interface DiscordRest {
   ): Promise<void>;
 }
 
+const SUPPRESS_EMBEDS = 1 << 2;
 const NO_PINGS = { parse: [] as never[], replied_user: false };
 
 export function createDiscordRest(token: string, fetchImpl: FetchLike = fetch as unknown as FetchLike): DiscordRest {
@@ -109,7 +110,8 @@ export function createDiscordRest(token: string, fetchImpl: FetchLike = fetch as
     return data as T;
   }
 
-  const withNoPings = (payload: DiscordMessagePayload): DiscordMessagePayload => ({ allowed_mentions: NO_PINGS, ...payload });
+  const asSent = (payload: DiscordMessagePayload): DiscordMessagePayload & { flags: number } =>
+    ({ allowed_mentions: NO_PINGS, ...payload, flags: SUPPRESS_EMBEDS });
 
   return {
     getMe: () => request<DiscordUser>('GET', '/users/@me'),
@@ -122,11 +124,11 @@ export function createDiscordRest(token: string, fetchImpl: FetchLike = fetch as
       dmChannels.set(userId, channel.id);
       return channel.id;
     },
-    sendMessage: (channelId, payload) => request<{ id: string }>('POST', `/channels/${encodeURIComponent(channelId)}/messages`, withNoPings(payload)),
+    sendMessage: (channelId, payload) => request<{ id: string }>('POST', `/channels/${encodeURIComponent(channelId)}/messages`, asSent(payload)),
     sendFiles: (channelId, payload, files) => {
       const form = new FormData();
       form.append('payload_json', JSON.stringify({
-        ...withNoPings(payload),
+        ...asSent(payload),
         attachments: files.map((file, index) => ({ id: index, filename: file.name })),
       }));
       files.forEach((file, index) => {

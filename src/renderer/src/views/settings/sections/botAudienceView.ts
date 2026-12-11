@@ -1,5 +1,4 @@
 import { GROUP_CAPABILITIES } from '../../../../../shared/botCapabilities';
-import { PUBLIC_DATA_CONNECTOR_IDS } from '../../../../../shared/builtinConnectors';
 import {
   CONNECTOR_GRANT_PREFIX, PRESELECTED_GROUP_GRANTS, connectorGrant, isBotGroupGrant, isPrivateGroupGrant, normalizeGroupGrantList,
 } from '../../../../../shared/botPermissions';
@@ -100,7 +99,7 @@ export function groupGrantItem(grant: BotGroupGrant, connectors: readonly BotCon
     case 'web':
       return { grant, label: t('settings.bot.perm.grant.web'), description: t('settings.bot.group.grant.web.desc') };
     case 'download':
-      return { grant, label: t('settings.bot.perm.grant.download'), description: t('settings.bot.perm.grant.download.desc') };
+      return { grant, label: t('settings.bot.perm.grant.download'), description: t('settings.bot.group.grant.download.desc') };
     case 'analyze':
       return { grant, label: t('settings.bot.perm.grant.analyze'), description: t('settings.bot.perm.grant.analyze.desc') };
     default: {
@@ -118,15 +117,18 @@ export function groupGrantChips(grants: readonly BotGroupGrant[], connectors: re
   return normalizeGroupGrantList(grants).map((grant) => groupGrantItem(grant, connectors, t));
 }
 
-export function groupGrantMenu(grants: readonly BotGroupGrant[], connectors: readonly BotConnectorOption[], t: Translate): GroupGrantItem[] {
+export interface GroupGrantMenuItem extends GroupGrantItem {
+  checked: boolean;
+}
+
+export function groupGrantMenu(grants: readonly BotGroupGrant[], connectors: readonly BotConnectorOption[], t: Translate): GroupGrantMenuItem[] {
   const has = new Set(grants);
   const switchedOn = connectors.map((option) => connectorGrant(option.id)).filter(isBotGroupGrant);
   const candidates: BotGroupGrant[] = [
     ...GROUP_CAPABILITIES,
-    ...PUBLIC_DATA_CONNECTOR_IDS.map(connectorGrant).filter((grant) => switchedOn.includes(grant)),
     ...switchedOn.filter(isPrivateGroupGrant),
   ];
-  return candidates.filter((grant) => !has.has(grant)).map((grant) => groupGrantItem(grant, connectors, t));
+  return candidates.map((grant) => ({ ...groupGrantItem(grant, connectors, t), checked: has.has(grant) }));
 }
 
 export function allowGroupGrants(): BotGroupGrant[] {
