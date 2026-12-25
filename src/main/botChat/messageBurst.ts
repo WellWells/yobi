@@ -5,6 +5,8 @@ export const BURST_HOLD_MAX_MS = 10 * 60_000;
 
 export interface MessageBurst<T> {
   add: (key: string, line: T) => boolean;
+  drop: (key: string) => boolean;
+  cut: (key: string) => void;
   dispose: () => number;
 }
 
@@ -73,6 +75,21 @@ export function createMessageBurst<T>(
       pending.set(key, entry);
       schedule(key, entry);
       return true;
+    },
+    drop: (key) => {
+      working.delete(key);
+      const held = pending.get(key);
+      if (!held) return false;
+      clearTimeout(held.timer);
+      pending.delete(key);
+      return true;
+    },
+    cut: (key) => {
+      const held = pending.get(key);
+      if (!held) return;
+      held.quiet = true;
+      working.delete(key);
+      release(key);
     },
     dispose: () => {
       disposed = true;

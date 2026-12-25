@@ -5,9 +5,11 @@ import { TitleBar } from './components/TitleBar';
 import { AppBackdrop } from './components/AppBackdrop';
 import { AgentConfirmDialog } from './components/AgentConfirmDialog';
 import { TextContextMenu } from './components/textContextMenu/TextContextMenu';
+import { SidebarDrawerBack } from './components/SidebarDrawer';
 import { ViewBoundary } from './components/ViewBoundary';
 import { ChatView } from './views/ChatView';
 import { onIdle } from './utils/idle';
+import { onceNothingIsWritten } from './utils/openEditors';
 import { useShallow } from 'zustand/react/shallow';
 import { SettingsDialog } from './components/SettingsDialog';
 import { Z_MODAL_CONFIRM } from './config/zLayers';
@@ -41,7 +43,10 @@ const SettingsHost = React.memo(({ settingsEpoch }: { settingsEpoch: number }) =
 SettingsHost.displayName = 'SettingsHost';
 
 export const App: React.FC = () => {
-  const shown = useAppStore(drawnView);
+  const wanted = useAppStore(drawnView);
+  const [flowReady, setFlowReady] = useState(false);
+  const markFlowReady = useCallback(() => setFlowReady(true), []);
+  const shown = wanted === 'flow' && !flowReady ? 'chat' : wanted;
   const { isReady, t } = useI18nStore(useShallow((s) => ({ isReady: s.isReady, t: s.t })));
   const [showCloseDialog, setShowCloseDialog] = useState(false);
   const [closeRemember, setCloseRemember] = useState(false);
@@ -67,7 +72,7 @@ export const App: React.FC = () => {
   const [settingsEpoch, setSettingsEpoch] = useState(0);
   useEffect(() => settingsApi.onSettingsChanged(() => {
     void reloadSettingsFromConfig();
-    setSettingsEpoch((epoch) => epoch + 1);
+    onceNothingIsWritten(() => setSettingsEpoch((epoch) => epoch + 1));
   }), []);
 
   useEffect(() => {
@@ -82,7 +87,7 @@ export const App: React.FC = () => {
 
   if (!isReady) {
     return (
-      <Flex direction="column" h="100vh" bg="var(--mantine-color-body)" align="center" justify="center" style={{ overflow: 'hidden' }}>
+      <Flex direction="column" h="var(--app-height, 100dvh)" top="var(--app-page-top, 0)" pos="relative" bg="var(--mantine-color-body)" align="center" justify="center" style={{ overflow: 'hidden' }}>
         <Loader size="md" color="var(--mantine-color-accent)" />
       </Flex>
     );
@@ -90,7 +95,7 @@ export const App: React.FC = () => {
 
   return (
     <MarkdownLabelsContext.Provider value={markdownLabels}>
-    <Flex direction="column" h="100vh" bg="var(--mantine-color-body)" pos="relative" style={{ overflow: 'hidden', isolation: 'isolate' }}>
+    <Flex direction="column" h="var(--app-height, 100dvh)" top="var(--app-page-top, 0)" p="0 var(--safe-right) 0 var(--safe-left)" bg="var(--mantine-color-body)" pos="relative" style={{ overflow: 'hidden', isolation: 'isolate' }}>
       {}
       <AppBackdrop />
       <Flex flex={1} style={{ overflow: 'hidden' }}>
@@ -98,11 +103,11 @@ export const App: React.FC = () => {
           <ChatView />
         </Box>
         <Box display={shown === 'flow' ? 'flex' : 'none'} flex={1} style={{ overflow: 'hidden' }}>
-          <ViewBoundary><MemoFlowView /></ViewBoundary>
+          <ViewBoundary onReady={markFlowReady}><MemoFlowView /></ViewBoundary>
         </Box>
       </Flex>
 
-      <TitleBar />
+      <SidebarDrawerBack />
 
       {}
       <SettingsHost settingsEpoch={settingsEpoch} />
@@ -191,6 +196,9 @@ export const App: React.FC = () => {
         />
       </Modal>
     </Flex>
+
+    {}
+    <TitleBar />
     </MarkdownLabelsContext.Provider>
   );
 };

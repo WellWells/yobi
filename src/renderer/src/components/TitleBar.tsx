@@ -1,22 +1,25 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Box, Flex, Group } from '@mantine/core';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Box, Flex } from '@mantine/core';
 import { useMediaQuery } from '@mantine/hooks';
 import { useShallow } from 'zustand/react/shallow';
 import { drawnView, isMainView, useAppStore } from '../store/appStore';
 import { useI18nStore } from '../store/i18nStore';
-import { AppWindow, ListOrdered } from 'lucide-react';
+import { AppWindow } from 'lucide-react';
 import { agentApi, flowApi, systemApi } from '../api/electronApi';
 import { useAgentRunStore } from '../store/useAgentRunStore';
+import { useHandheld } from '../hooks/useHandheld';
 import { useFlowBuildStore } from '../store/useFlowBuildStore';
 import { isMac } from '../utils/keyLabels';
+import { isWebClient } from '../utils/webClient';
 import { CAPTION_ROW, statusWrapperStyle } from './titlebar/constants';
 import { MacWindowControls, WindowsControls } from './titlebar/WindowControls';
+import { QueuePill } from './titlebar/QueuePill';
 import { QueuePopover } from './titlebar/QueuePopover';
+import { useQueueActions } from './titlebar/useQueueActions';
 import { TOP_ROW_HEIGHT, ToolbarIconButton } from './PanelToolbar';
 import { AppButton } from './AppButton';
 import { useCaptionStore } from '../store/captionStore';
 import styles from './TitleBar.module.css';
-import { fillTemplate } from '../../../shared/fillTemplate';
 import { useSystemTextScale } from '../styles/systemTextScale';
 
 export const WORKER_LABEL_MIN_WINDOW = 1_050;
@@ -38,27 +41,25 @@ function usePublishedWidth(ref: React.RefObject<HTMLElement | null>, variable: s
 }
 
 export const TitleBar: React.FC = () => {
-  const { status, queue, currentView, overBackdrop } = useAppStore(
+  const { queue, currentView, overBackdrop } = useAppStore(
     useShallow((s) => ({
-      status: s.status,
       queue: s.queue,
       currentView: drawnView(s),
       overBackdrop: !isMainView(s.currentView),
     })),
   );
   const t = useI18nStore((s) => s.t);
+  const web = isWebClient();
   const textScale = useSystemTextScale();
   const wideWindow = useMediaQuery(`(min-width: ${WORKER_LABEL_MIN_WINDOW * textScale}px)`, true, { getInitialValueInEffect: false });
   const narrowPane = useCaptionStore((s) => s.narrowIn.includes(currentView));
   const workerLabelled = wideWindow && !narrowPane;
-  const agentTraces = useAgentRunStore((state) => state.traces);
+  const handheld = useHandheld();
 
   useEffect(() => agentApi.onTrace((payload) => useAgentRunStore.getState().applyTrace(payload)), []);
   useEffect(() => flowApi.onBuildProgress((payload) => useFlowBuildStore.getState().applyBuild(payload)), []);
-  const handleCancelAgent = useCallback((runId: string): void => { void agentApi.cancel(runId); }, []);
+  const queueActions = useQueueActions();
   const [queuePopoverOpen, setQueuePopoverOpen] = useState(false);
-  const [cancelingTaskIds, setCancelingTaskIds] = useState<Record<string, boolean>>({});
-  const [isForceSkipping, setIsForceSkipping] = useState(false);
   const [popoverPos, setPopoverPos] = useState<{ top: number; right: number }>({ top: 52, right: 6 });
   const queuePopoverCloseTimerRef = useRef<number | null>(null);
   const statusBadgeRef = useRef<HTMLDivElement>(null);
@@ -85,9 +86,7 @@ export const TitleBar: React.FC = () => {
     }
   }, []);
 
-  const isProcessing = status === 'processing';
-  const hasQueueItems = queue.total > 0;
-  const queuePending = Math.max(queue.total - queue.current, 0);
+  const hasQueueItems = queue.total > 0 && !handheld;
 
   useEffect(() => {
     if (!hasQueueItems) {
@@ -118,41 +117,15 @@ export const TitleBar: React.FC = () => {
     }, 140);
   };
 
-  const handleCancelQueueTask = useCallback(async (taskId: string): Promise<void> => {
-    setCancelingTaskIds((prev) => ({ ...prev, [taskId]: true }));
-    try {
-      await window.electronAPI.cancelQueueTask(taskId);
-    } finally {
-      setCancelingTaskIds((prev) => {
-        const next = { ...prev };
-        delete next[taskId];
-        return next;
-      });
-    }
-  }, []);
-
-  const handleForceSkipActiveTask = useCallback(async (taskId: string): Promise<void> => {
-    setIsForceSkipping(true);
-    try {
-      await window.electronAPI.forceSkipActiveTask(taskId);
-    } finally {
-      setIsForceSkipping(false);
-    }
-  }, []);
-
-  const statusLabel = isProcessing
-    ? fillTemplate(t('status.processing'), { count: String(queue.total) })
-    : fillTemplate(t('status.queuePending'), { count: String(queuePending) });
-
   return (
     <>
-      {isMac && (
+      {isMac && !web && (
         <Flex ref={trafficLightsRef} {...CAPTION_ROW} h={TOP_ROW_HEIGHT} align="center" className={`${styles.caption} ${styles.trafficLights}`}>
           <MacWindowControls t={t} focused={windowFocused} />
         </Flex>
       )}
       {}
-      <Flex ref={clusterRef} {...CAPTION_ROW} h={TOP_ROW_HEIGHT} pr={isMac ? 10 : 0} align="center" gap={6} className={`${styles.caption} ${styles.cluster}`} data-over-backdrop={overBackdrop || undefined}>
+      <Flex ref={clusterRef} {...CAPTION_ROW} h={TOP_ROW_HEIGHT} pr={web ? (hasQueueItems ? 10 : 0) : isMac ? 10 : 0} align="center" gap={6} className={`${styles.caption} ${styles.cluster}`} data-over-backdrop={overBackdrop || undefined}>
         {}
         {hasQueueItems && (
           <Box
@@ -161,29 +134,13 @@ export const TitleBar: React.FC = () => {
             onMouseEnter={openQueuePopover}
             onMouseLeave={closeQueuePopoverSoon}
           >
-            <Group
-              ref={statusBadgeRef}
-              gap={6}
-              px={12}
-              h={30}
-              className={styles.statusBadge}
-              data-tone={isProcessing ? 'processing' : 'queued'}
-            >
-              <Box component="span" w={7} h={7} display="inline-block" className={styles.statusDot} />
-              <ListOrdered size={12} />
-              {statusLabel}
-            </Group>
+            <QueuePill ref={statusBadgeRef} />
 
             {queuePopoverOpen && (
               <QueuePopover
                 pos={popoverPos}
+                {...queueActions}
                 items={queue.items}
-                cancelingTaskIds={cancelingTaskIds}
-                isForceSkipping={isForceSkipping}
-                onCancelTask={handleCancelQueueTask}
-                onForceSkip={handleForceSkipActiveTask}
-                agentTraces={agentTraces}
-                onCancelAgent={handleCancelAgent}
                 onMouseEnter={openQueuePopover}
                 onMouseLeave={closeQueuePopoverSoon}
                 t={t}
@@ -193,7 +150,7 @@ export const TitleBar: React.FC = () => {
         )}
 
         {}
-        {workerLabelled ? (
+        {!web && (workerLabelled ? (
           <AppButton
             variant="subtle"
             size="xs"
@@ -207,9 +164,9 @@ export const TitleBar: React.FC = () => {
           </AppButton>
         ) : (
           <ToolbarIconButton icon={AppWindow} label={t('titlebar.worker.open')} onClick={() => systemApi.showWorker()} />
-        )}
+        ))}
 
-        {!isMac && <WindowsControls t={t} focused={windowFocused} />}
+        {!isMac && !web && <WindowsControls t={t} focused={windowFocused} />}
       </Flex>
     </>
   );

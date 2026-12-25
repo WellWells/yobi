@@ -1,8 +1,7 @@
 import { pathToFileURL } from 'node:url';
 import type { Session } from 'electron';
 import { PAGE_READER_PARTITIONS } from './downloadGuard';
-
-export const AI_WORKER_PARTITION = 'persist:gemini';
+import { WORKER_PARTITION } from './workerPartition';
 
 const WORKER_REFUSED: ReadonlySet<string> = new Set([
   'openExternal',
@@ -40,7 +39,7 @@ export function refusePagePermissions(
   onLog: (message: string) => void,
 ): void {
   for (const partition of PAGE_READER_PARTITIONS) guard(fromPartition(partition), () => false, onLog);
-  guard(fromPartition(AI_WORKER_PARTITION), (permission) => !WORKER_REFUSED.has(permission), onLog);
+  guard(fromPartition(WORKER_PARTITION), (permission) => !WORKER_REFUSED.has(permission), onLog);
 }
 
 function guard(session: Session, allows: (permission: string) => boolean, onLog: (message: string) => void): void {

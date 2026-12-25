@@ -32,11 +32,13 @@ export function formatLeg(leg: PlannedLeg, full = true): Record<string, unknown>
     ...(q.fare !== undefined ? { fare_ntd: q.fare } : {}),
     ...(q.singleTicket !== undefined && q.singleTicket !== q.fare ? { single_ticket_ntd: q.singleTicket } : {}),
     ...(full && q.tickets?.length ? { other_tickets_ntd: Object.fromEntries(q.tickets.map((t) => [t.kind, t.ntd])) } : {}),
-    ...(q.minutes !== undefined ? { ride_min: q.minutes } : {}),
+    ...(q.minutes !== undefined ? { ride_min: q.quickest ? `not published for the direct trains: ${q.minutes} or more` : q.minutes } : {}),
     ...(q.route ? { route: q.route } : {}),
+    ...(q.quickest ? { quickest_way: { route: q.quickest.route ?? 'not read just now', ...(q.minutes !== undefined ? { ride_min: q.minutes } : {}) } } : {}),
     ...(q.departures?.length ? { next: q.departures.slice(0, MAX_DEPARTURES_SHOWN).map(departureText) } : {}),
     ...(q.firstTrain ? { first_train: clockText(q.firstTrain) } : {}),
     ...(q.lastTrain ? { last_train: clockText(q.lastTrain) } : {}),
+    ...(q.caution ? { caution: q.caution } : {}),
     ...(full && q.notes?.length ? { notes: q.notes } : {}),
   };
 }
@@ -46,6 +48,7 @@ export function formatOption(option: PlannedOption, full = true): Record<string,
   const concessions = option.legs.length > 1 && option.legs.every((leg) => leg.quote)
     ? concessionTotals(option.legs.map((leg) => ({ network: leg.network, tickets: leg.quote?.tickets })), option.discounted)
     : {};
+  const byQuickestWay = option.legs.some((leg) => leg.quote?.quickest);
   return {
     ...(changes.length > 0 ? { change_at: changes } : {}),
     ...(option.cardFare !== undefined ? { total_card_fare_ntd: option.cardFare } : {}),
@@ -53,8 +56,8 @@ export function formatOption(option: PlannedOption, full = true): Record<string,
     ...(option.ticketFare !== undefined && option.legs.length > 1 && option.ticketFare !== option.cardFare
       ? { total_single_tickets_ntd: option.ticketFare } : {}),
     ...(Object.keys(concessions).length > 0 ? { total_concession_ntd: concessions } : {}),
-    ...(option.ridingMin !== undefined ? { riding_min: option.ridingMin } : {}),
-    ...(option.estimatedMin !== undefined && option.legs.length > 1 ? { with_changes_about_min: option.estimatedMin } : {}),
+    ...(option.ridingMin !== undefined && !byQuickestWay ? { riding_min: option.ridingMin } : {}),
+    ...(option.estimatedMin !== undefined && option.legs.length > 1 ? { [byQuickestWay ? 'with_changes_at_least_min' : 'with_changes_about_min']: option.estimatedMin } : {}),
     legs: option.legs.map((leg) => formatLeg(leg, full)),
   };
 }
@@ -73,7 +76,8 @@ export function fareNotes(options: readonly PlannedOption[]): string[] {
     notes.push('Taipei Metro and the airport MRT give no transfer discount between them.');
   }
   if (options.some((option) => option.legs.length > 1)) {
-    notes.push(`with_changes_about_min allows ${TRANSFER_ALLOWANCE_MIN} min per change for walking and waiting; it is an estimate, not a timetable.`);
+    notes.push(`with_changes_about_min allows ${TRANSFER_ALLOWANCE_MIN} min per change for walking and waiting; it is an estimate, not a timetable.${
+      options.some((option) => option.legs.some((leg) => leg.quote?.quickest)) ? ' with_changes_at_least_min counts a leg by its quickest_way: the direct trains listed for it may take longer.' : ''}`);
   }
   return notes;
 }

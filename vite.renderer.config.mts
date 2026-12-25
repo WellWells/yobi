@@ -45,6 +45,7 @@ export default defineConfig({
         main: resolve(import.meta.dirname, 'src/renderer/index.html'),
         capture: resolve(import.meta.dirname, 'src/renderer/capture.html'),
         prompt: resolve(import.meta.dirname, 'src/renderer/prompt.html'),
+        web: resolve(import.meta.dirname, 'src/renderer/web.html'),
       },
       output: {
         manualChunks(id: string) {

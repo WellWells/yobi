@@ -28,7 +28,7 @@ export const FILE_REFIRE_WINDOW_MS = 60_000;
 export const FILE_VANISH_GRACE_MS = 5_000;
 export const MAX_PENDING_FILE_RUNS = 20;
 
-export type FileFire = (flowId: string, filePath: string) => Promise<unknown>;
+export type FileFire = (flowId: string, filePath: string, stillWanted: () => boolean) => Promise<unknown>;
 
 export function fileRunContext(filePath: string): Record<string, string> {
   return {
@@ -64,6 +64,13 @@ interface FolderWatch {
   scanAgain: boolean;
   rescanTimer: NodeJS.Timeout | null;
   recheckTimer: NodeJS.Timeout | null;
+}
+
+function covers(watch: FolderWatch, filePath: string): boolean {
+  const rel = path.relative(watch.folder, filePath);
+  if (!rel || path.isAbsolute(rel) || rel.split(path.sep)[0] === '..') return false;
+  if (!watch.recursive && rel.includes(path.sep)) return false;
+  return matchesWatchPattern(path.basename(filePath), watch.patterns);
 }
 
 interface FlowRunQueue {
@@ -139,11 +146,6 @@ export class FileTriggers {
       }
       this.queues.delete(flowId);
     });
-  }
-
-  watchesFiles(flowId: string): boolean {
-    const queue = this.queues.get(flowId);
-    return queue !== undefined && !queue.detached;
   }
 
   clear(): void {
@@ -393,6 +395,11 @@ export class FileTriggers {
     this.pump(watch.flowId, queue);
   }
 
+  private stillWatchedFor(flowId: string, queue: FlowRunQueue, filePath: string): boolean {
+    if (queue.detached || this.queues.get(flowId) !== queue) return false;
+    return [...this.watches.values()].some((watch) => watch.flowId === flowId && covers(watch, filePath));
+  }
+
   private pump(flowId: string, queue: FlowRunQueue): void {
     if (queue.busy || queue.detached) return;
     const filePath = queue.files.shift();
@@ -400,7 +407,7 @@ export class FileTriggers {
     queue.busy = true;
     sendLog(`📂 [Flow] New file "${path.basename(filePath)}" — running "${queue.flowName}"`);
     void Promise.resolve()
-      .then(() => this.fire(flowId, filePath))
+      .then(() => this.fire(flowId, filePath, () => this.stillWatchedFor(flowId, queue, filePath)))
       .catch((err: unknown) => {
         sendLog(`⚠️ [Flow] Run for "${filePath}" failed to start: ${err instanceof Error ? err.message : String(err)}`);
       })

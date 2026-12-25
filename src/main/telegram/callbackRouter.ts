@@ -15,6 +15,18 @@ export function telegramCallbackData(prefix: string, payload: string): string {
   return data;
 }
 
+export async function answerPress(
+  ctx: TelegramContext,
+  onLog: (message: string) => void,
+  answer?: { text: string; show_alert?: boolean },
+): Promise<void> {
+  try {
+    await (answer ? ctx.answerCallbackQuery(answer) : ctx.answerCallbackQuery());
+  } catch (err: unknown) {
+    onLog(`[telegram] could not acknowledge a button press: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
 export class TelegramCallbackRouter {
   private readonly handlers = new Map<string, TelegramCallbackHandler>();
 

@@ -1,5 +1,7 @@
 import { SITE_ACCOUNTS, SITE_ACCOUNT_LABELS } from '../../../shared/types';
 import type { SiteAccount } from '../../../shared/types';
+import { siteAccountServerId } from '../../../shared/builtinConnectors';
+import { standingNow } from '../../botChat/botWork';
 import { FlowUserError } from '../userError';
 import type { XThread } from './xPosts';
 
@@ -20,8 +22,21 @@ export function signedInSitesOf(list: string | undefined): SiteAccount[] {
   return SITE_ACCOUNTS.filter((site) => named.has(site));
 }
 
+const SIGN_IN_USES: readonly SignInUse[] = ['none', 'others', 'posts', 'full'];
+
 export function readAccessOf(config: Readonly<Record<string, string>>): ReadAccess {
-  return { interactive: config.__interactive === '1', signIn: signInUseOf(config.__signedIn), sites: signedInSitesOf(config.__signedInSites) };
+  const interactive = config.__interactive === '1';
+  const signIn = signInUseOf(config.__signedIn);
+  const sites = signedInSitesOf(config.__signedInSites);
+  const now = standingNow();
+  if (!now) return { interactive, signIn, sites };
+  const most: SignInUse = now.flowAdmin ? 'full' : now.admin ? 'posts' : 'others';
+  const { connectors } = now.rights;
+  return {
+    interactive,
+    signIn: SIGN_IN_USES.indexOf(signIn) > SIGN_IN_USES.indexOf(most) ? most : signIn,
+    sites: sites.filter((site) => connectors === 'all' || (connectors !== 'none' && connectors.includes(siteAccountServerId(site)))),
+  };
 }
 
 export function signInForSite(access: Partial<ReadAccess> | undefined, site: SiteAccount | undefined): SignInUse {

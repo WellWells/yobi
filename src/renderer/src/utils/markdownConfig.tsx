@@ -1,10 +1,11 @@
-import React, { createContext, useContext, useId, useMemo } from 'react';
+import React, { createContext, use, useContext, useId, useMemo } from 'react';
 import ReactMarkdown, { defaultUrlTransform, type Components, type ExtraProps, type Options } from 'react-markdown';
 import { Box } from '@mantine/core';
 import { Image } from 'lucide-react';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import remarkBreaks from 'remark-breaks';
+import remarkCjkFriendly from 'remark-cjk-friendly/parseOnly';
 import { ShikiCodeBlock } from '../components/ShikiCodeBlock';
 import { MermaidBlock } from '../components/chat/MermaidBlock';
 import { isMermaidLanguage } from '../../../shared/mermaidFences';
@@ -14,6 +15,7 @@ import type { MarkdownLabels } from '../../../shared/markdownLabels';
 import { citationHost } from '../../../shared/citations';
 import { isHttpUrl } from '../../../shared/webUrl';
 import { isKbCitationUrl } from '../../../shared/knowledgeBase';
+import { OpenKbCitationContext } from './kbCitationLink';
 import { MarkdownBoundary, PlainText } from './markdownFallback';
 import { useKatexPlugins } from './katexRuntime';
 import { rehypeTightTableColumns } from './markdownTableColumns';
@@ -30,6 +32,7 @@ export const MarkdownLabelsContext = createContext<MarkdownLabels | null>(null);
 function buildRemarkPlugins(labels: MarkdownLabels | null): NonNullable<Options['remarkPlugins']> {
   return [
     remarkGfm,
+    remarkCjkFriendly,
     [remarkAlerts, { labels }],
     [remarkMath, { singleDollarTextMath: false }],
     remarkBreaks,
@@ -145,14 +148,15 @@ const InPageLink: React.FC<React.ComponentPropsWithoutRef<'a'> & { href: string 
   return <a {...props} href={href} onClick={handleClick} />;
 };
 
-export const ExternalLink: React.FC<React.ComponentPropsWithoutRef<'a'> & ExtraProps> = ({ node: _node, href, onClick, ...props }) => {
+export const ExternalLink: React.FC<React.ComponentPropsWithRef<'a'> & ExtraProps> = ({ node: _node, href, onClick, ...props }) => {
   if (href?.startsWith('#')) return <InPageLink {...props} href={href} onClick={onClick} />;
+  const openKbCitation = use(OpenKbCitationContext);
   const handleClick: React.MouseEventHandler<HTMLAnchorElement> = (event) => {
     onClick?.(event);
     if (event.defaultPrevented || !href) return;
     if (isKbCitationUrl(href)) {
       event.preventDefault();
-      void window.electronAPI.kbOpenCitation(href);
+      openKbCitation(href);
       return;
     }
     if (!isHttpUrl(href)) return;

@@ -619,7 +619,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-golang.org/x/crypto v0.59.0
+golang.org/x/crypto v0.60.0
 https://cs.opensource.google/go/x/crypto
 ================================================================================
 
@@ -652,7 +652,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-golang.org/x/net v0.63.0
+golang.org/x/net v0.64.0
 https://cs.opensource.google/go/x/net
 ================================================================================
 

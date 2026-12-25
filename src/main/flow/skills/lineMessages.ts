@@ -17,23 +17,26 @@ import {
   type TranscriptKeep,
   type TranscriptLabels,
 } from './lineTranscript';
+import { readUnreadChats } from './lineUnreadChats';
 import { envelope } from './dataSources';
+import { loadNewsMemory, saveNewsMemory } from './newsMemory';
 import { config as appConfig } from '../../config';
 import { sendLog } from '../../helpers';
 import { getLangCache, t } from '../../i18n';
 import { detectProvider, PROVIDER_PROMPT_POLICIES } from '../../providers';
 import type { FlowExecutorDeps } from '../types';
 import { FlowUserError } from '../userError';
-import type { ChatSummary, MessageHit, SearchOptions } from '../../line/reader';
+import type { ChatSummary, MessageHit, ReaderAccess, SearchOptions } from '../../line/reader';
 import type { ParsedMessage } from '../../line/schema';
 import { MAX_LIMIT, saneLimit } from '../../line/schema';
-import { appLinePcInUse, flowLineAccount, resolveAppLineAccount } from '../../line/flowLineAccount';
+import { appLinePcInUse, appPcNow, flowLineAccount, resolveAppLineAccount } from '../../line/flowLineAccount';
 import { lineLoginEndedError } from '../../line/errors';
 import { linePcMissing, writtenLineAccount } from './lineStepAccount';
 
 export interface LineReaderLike {
   listChats(opts?: { query?: string; chatType?: string; limit?: number }): ChatSummary[];
   searchMessages(opts?: SearchOptions): MessageHit[];
+  access(): ReaderAccess;
 }
 
 export interface LineReadErrorLabels {
@@ -47,8 +50,11 @@ export interface LineReadDeps {
   store: CheckpointStore<LineWatermarkFile>;
   labels: TranscriptLabels;
   errorLabels: LineReadErrorLabels;
+  cutNotes: { older: string; later: string };
+  moreChatsNote?: string;
   maxChars: number;
   now: () => Date;
+  staleNote?: () => Promise<string>;
   log?: (message: string) => void;
 }
 
@@ -85,6 +91,9 @@ function resolveOne(chats: ChatSummary[], wanted: string, labels: LineReadErrorL
 
 function resolveChats(reader: LineReaderLike, raw: string, labels: LineReadErrorLabels): ResolvedChat[] {
   const wanted = raw.split(',').map((entry) => entry.trim()).filter(Boolean);
+  if (wanted.length === 0 && raw.trim()) {
+    throw new FlowUserError('flow.error.listOnlySeparators', { value: raw.trim() }, `line_read: "${raw.trim()}" names no chat`);
+  }
   if (wanted.length === 0) return [];
   const chats = reader.listChats({ limit: MAX_LIMIT });
   const seen = new Set<string>();
@@ -183,29 +192,39 @@ export async function runLineRead(
   const sinceLastRun = config.sinceLastRun === 'true';
   const nowDate = deps.now();
   const nowMs = nowDate.getTime();
-  const range = resolveLineRange(config, nowDate);
+  const preset = (config.range ?? '').trim() || 'all';
+  const catchesUp = preset === 'weekly' && !sinceLastRun;
+  const saved = sinceLastRun || catchesUp ? await loadNewsMemory(deps.store, stepId) : null;
+  const previousFile = readWatermarkFile(saved);
+  const range = resolveLineRange(config, nowDate, previousFile.readAt ? Date.parse(previousFile.readAt) : null);
+  const isRolling = ['last7d', 'weekly', 'last30d'].includes(preset);
 
   const reader = await deps.getReader();
-  const targets = resolveChats(reader, config.chat ?? '', deps.errorLabels);
-  const global = targets.length === 0;
+  const named = resolveChats(reader, config.chat ?? '', deps.errorLabels);
+  const staleNote = (await deps.staleNote?.()) ?? '';
 
-  const previousFile = sinceLastRun ? readWatermarkFile(await deps.store.load(stepId)) : { chats: {} };
   const hadMemory = Object.keys(previousFile.chats).length > 0;
   const keep: TranscriptKeep = sinceLastRun ? 'oldest' : 'newest';
 
-  const keys = global ? [GLOBAL_WATERMARK_KEY] : targets.map((target) => target.chatId);
-  const reads = keys.map((key) => {
+  const unreadRead = preset === 'unread'
+    ? await readUnreadChats(reader.access(), { chatIds: named.map((chat) => chat.chatId), query, limit, sinceLastRun, previous: previousFile.chats })
+    : null;
+  const unread = unreadRead?.chats ?? null;
+  const targets = unread ?? named;
+  const global = !unread && named.length === 0;
+  const keys = global ? [GLOBAL_WATERMARK_KEY] : named.map((chat) => chat.chatId);
+  const reads = unread?.map(({ chatId, previous, fresh, more }) => ({ key: chatId, previous, fresh, more })) ?? keys.map((key) => {
     const previous = sinceLastRun ? previousFile.chats[key] ?? null : null;
     const fetched = fetchMessages(reader, {
       chatId: global ? null : key,
       query,
-      limit,
-      range,
+      limit: Math.min(limit + 1, MAX_LIMIT),
+      range: previous && isRolling ? { sinceMs: null, untilMs: null } : range,
       previous,
       nowMs,
     });
-    const fresh = sinceLastRun ? pickUnreported(fetched, previous, limit) : fetched;
-    return { key, previous, fresh };
+    const wanted = sinceLastRun ? pickUnreported(fetched, previous) : fetched;
+    return { key, previous, fresh: previous ? wanted.slice(0, limit) : wanted.slice(-limit), more: wanted.length > limit };
   });
   const batches: ChatBatch[] = reads.map(({ fresh }, index) => ({
     name: global ? '' : targets[index].chatName,
@@ -213,10 +232,27 @@ export async function runLineRead(
     keep,
   }));
 
-  const { output, kept } = assemble(batches, { targets, global, hadMemory, sinceLastRun, deps, log });
+  const comesNext = (dropped: number): boolean => sinceLastRun && (dropped > 0 || reads.some(({ previous, more }) => more && (previous !== null || unread !== null)));
+  const isCut = (dropped: number): boolean => dropped > 0 || (preset !== 'all' && reads.some(({ more }) => more));
+  const cutNote = (dropped: number): string => (comesNext(dropped) ? deps.cutNotes.later : isCut(dropped) ? deps.cutNotes.older : '');
+  const moreChats = unreadRead?.moreChats && deps.moreChatsNote ? fill(deps.moreChatsNote, { count: String(targets.length) }) : '';
+  const noteFor = (count: number, dropped: number): string => [
+    staleNote, ...(count > 0 ? [fill(cutNote(dropped), { count: String(count) }), moreChats] : []),
+  ].filter(Boolean).join('\n');
+  const { output, kept } = assemble(batches, { targets, global, hadMemory, sinceLastRun, noteFor, deps, log });
   if (sinceLastRun) {
     const nowIso = new Date(nowMs).toISOString();
-    await deps.store.save(stepId, { chats: nextWatermarks(reads, kept, keep, nowIso) });
+    const next = {
+      chats: {
+        ...(unread ? recentWatermarks(previousFile.chats, nowMs) : {}),
+        ...nextWatermarks(reads, kept, keep, nowIso, staleNote !== ''),
+      },
+    };
+    await saveNewsMemory(deps.store, stepId, saved, next, { news: reads.flatMap(({ key }, index) => (kept[index] > 0 ? [`${key} ${next.chats[key].lastTs}`] : [])).join() });
+  } else if (catchesUp) {
+    const newest = Math.max(0, ...reads.flatMap(({ fresh }) => fresh.map(messageTs)));
+    const readAt = staleNote === '' ? nowDate.toISOString() : newest > 0 ? new Date(newest + 1_000).toISOString() : '';
+    if (readAt) await saveNewsMemory(deps.store, stepId, saved, { chats: {}, readAt }, { news: kept.some((count) => count > 0) ? 'weekly' : '' });
   }
 
   return envelope(...output);
@@ -227,14 +263,25 @@ function nextWatermarks(
   kept: number[],
   keep: TranscriptKeep,
   nowIso: string,
+  stale: boolean,
 ): Record<string, LineWatermark> {
   const next: Record<string, LineWatermark> = {};
   reads.forEach(({ key, previous, fresh }, index) => {
     const delivered = keptMessages(fresh, kept[index], keep);
-    if (previous === null && delivered.length === 0 && fresh.length > 0) return;
+    if (previous === null && delivered.length === 0 && (fresh.length > 0 || stale)) return;
     next[key] = advanceWatermark(previous, delivered, nowIso);
   });
   return next;
+}
+
+const WATERMARK_KEPT_MS = 30 * 86_400_000;
+const WATERMARKS_KEPT = 300;
+
+function recentWatermarks(chats: Record<string, LineWatermark>, nowMs: number): Record<string, LineWatermark> {
+  return Object.fromEntries(Object.entries(chats)
+    .filter(([, { updatedAt }]) => nowMs - Date.parse(updatedAt) <= WATERMARK_KEPT_MS)
+    .sort(([, a], [, b]) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+    .slice(0, WATERMARKS_KEPT));
 }
 
 interface AssembleContext {
@@ -242,6 +289,7 @@ interface AssembleContext {
   global: boolean;
   hadMemory: boolean;
   sinceLastRun: boolean;
+  noteFor: (count: number, dropped: number) => string;
   deps: LineReadDeps;
   log: (message: string) => void;
 }
@@ -278,6 +326,7 @@ function assemble(
     firstAt: shown[0]?.sent_at ?? '',
     lastAt: shown[shown.length - 1]?.sent_at ?? '',
     isFirstRun: ctx.sinceLastRun && !ctx.hadMemory ? '1' : '0',
+    note: ctx.noteFor(plan.kept, plan.dropped),
   }];
   return { output, kept: plan.sections.map((section) => section.kept) };
 }
@@ -302,9 +351,22 @@ function transcriptLabels(): TranscriptLabels {
     file: t(strings, 'lineRead.placeholder.file'),
     location: t(strings, 'lineRead.placeholder.location'),
     contact: t(strings, 'lineRead.placeholder.contact'),
+    unsent: t(strings, 'lineRead.placeholder.unsent'),
+    event: t(strings, 'lineRead.placeholder.event'),
     other: t(strings, 'lineRead.placeholder.other'),
     me: t(strings, 'lineRead.speaker.me'),
   };
+}
+
+function cutNotes(): LineReadDeps['cutNotes'] {
+  const strings = getLangCache();
+  return { older: t(strings, 'lineRead.note.older'), later: t(strings, 'lineRead.note.later') };
+}
+
+function pcStaleNote(since: number | null): string {
+  if (since === null) return '';
+  const time = new Date(since).toLocaleString('sv-SE', { hour12: false }).slice(0, 16);
+  return t(getLangCache(), 'lineRead.note.stale', { time });
 }
 
 export async function execLineRead(
@@ -313,6 +375,7 @@ export async function execLineRead(
   deps: FlowExecutorDeps,
 ): Promise<string> {
   let giveBack: (() => void) | undefined;
+  let staleNote = async (): Promise<string> => '';
   try {
     return await runLineRead(config, stepId, {
       getReader: async () => {
@@ -323,9 +386,11 @@ export async function execLineRead(
             'the LINE connector is off — enable it in Settings before a flow can read LINE messages',
           );
         }
-        const account = await flowLineAccount(writtenLineAccount(config), resolveAppLineAccount, appLinePcInUse);
-        const { getSharedLineAccounts, getSharedLineService } = await import('../../line/sharedService');
+        const account = await flowLineAccount(writtenLineAccount(config), resolveAppLineAccount, appLinePcInUse, appPcNow);
+        const { getSharedLineAccounts, getSharedLineService, linePcStaleSince } = await import('../../line/sharedService');
+        if (!account) staleNote = async () => pcStaleNote(await linePcStaleSince());
         if (!account) return getSharedLineService().getReader().catch(async (err: unknown) => { throw await linePcMissing(err); });
+        if (account.forPc) sendLog(`[line_read] LINE for PC is signed out; reading the same LINE user's account signed in from Yobi (${account.name})`);
         const registry = getSharedLineAccounts();
         if (account.signedOut && account.ended) throw lineLoginEndedError();
         if (!account.signedOut) {
@@ -339,8 +404,11 @@ export async function execLineRead(
       store: lineWatermarkStore,
       labels: transcriptLabels(),
       errorLabels: errorLabels(),
+      cutNotes: cutNotes(),
+      moreChatsNote: t(getLangCache(), 'lineRead.note.moreChats'),
       maxChars: charBudgetFor(PROVIDER_PROMPT_POLICIES[detectProvider(deps.getTargetUrl())]),
       now: () => new Date(),
+      staleNote: () => staleNote(),
       log: sendLog,
     });
   } finally {

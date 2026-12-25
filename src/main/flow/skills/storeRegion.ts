@@ -1,9 +1,10 @@
 import { app } from 'electron';
 import { config } from '../../config';
-import { getLangCache, t } from '../../i18n';
+import { t } from '../../i18n';
 import { isTaiwanUser } from '../../userRegion';
 import { FlowUserError } from '../userError';
 import type { PlayLabels } from './playPosts';
+import { askerLocale, askerStrings } from '../../askerLanguage';
 
 const STOREFRONT = /^[a-z]{2}$/;
 
@@ -40,11 +41,11 @@ export function playLanguageFor(locale: string): string {
 
 export function playReadUrl(id: string, region: string): string {
   const gl = (region || currentStorefront()).toUpperCase();
-  return `https://play.google.com/store/apps/details?id=${encodeURIComponent(id)}&hl=${playLanguageFor(config.locale || 'en-US')}&gl=${gl}`;
+  return `https://play.google.com/store/apps/details?id=${encodeURIComponent(id)}&hl=${playLanguageFor(askerLocale() || 'en-US')}&gl=${gl}`;
 }
 
 export function playLabels(): PlayLabels {
-  const strings = getLangCache();
+  const strings = askerStrings();
   return {
     free: t(strings, 'flow.play.free'),
     installs: (count) => t(strings, 'flow.play.installs', { count }),

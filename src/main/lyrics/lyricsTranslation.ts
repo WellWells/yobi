@@ -6,8 +6,9 @@ import { engineLanguage } from '../translate/engineLanguages';
 import { createTranslator } from '../translate/translateService';
 import type { TranslateLanguage } from '../../shared/translateLanguages';
 import { config } from '../config';
-import { getLangCache, t } from '../i18n';
+import { t } from '../i18n';
 import { sendLog } from '../helpers';
+import { askerStrings } from '../askerLanguage';
 
 interface LyricsForTranslation {
   text: string;
@@ -36,7 +37,7 @@ export async function lyricsTranslationReply(
   intent: NonNullable<ReturnType<typeof lyricsTranslationIntent>>, previous: LyricsForTranslation | undefined,
   readAllowed: boolean, translateAllowed: boolean, signal: AbortSignal,
 ): Promise<{ answer: string; displayText?: string } | null> {
-  const strings = getLangCache();
+  const strings = askerStrings();
   if (!intent.lookup && !previous) return intent.refersToLyrics ? { answer: t(strings, 'lyrics.needTitle') } : null;
   if (intent.quotes.length && !intent.quotes.every((quote) => previous?.text.includes(quote))) return { answer: t(strings, 'lyrics.needTitle') };
   if (!readAllowed) return { answer: t(strings, 'bot.access.denied', { capability: t(strings, 'settings.mcp.lyrics.title') }) };
@@ -70,7 +71,7 @@ const translate = createTranslator({ fetchFn: (url, init) => fetch(url, init) })
 
 export async function translateLyricsText(text: string, to: TranslateLanguage, signal: AbortSignal): Promise<string> {
   const target = engineLanguage(to);
-  if (!target || config.translateConnectorEnabled === false) throw new Error(t(getLangCache(), 'lyrics.translateAccess'));
+  if (!target || config.translateConnectorEnabled === false) throw new Error(t(askerStrings(), 'lyrics.translateAccess'));
   signal.throwIfAborted();
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
   const stamps = lines.map((line) => /^(?:\[\d+:\d{2}(?:[.:]\d+)?\]\s*)+/u.exec(line)?.[0] ?? '');
@@ -81,6 +82,6 @@ export async function translateLyricsText(text: string, to: TranslateLanguage, s
     return result.lines.map((line, i) => `${stamps[i]}${line}`).join('\n');
   } catch {
     signal.throwIfAborted();
-    throw new Error(t(getLangCache(), 'lyrics.translateFailed'));
+    throw new Error(t(askerStrings(), 'lyrics.translateFailed'));
   }
 }

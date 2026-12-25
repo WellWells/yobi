@@ -20,6 +20,7 @@ const VARIABLE_FIELD_IS_USER_DATA: Record<keyof FlowVariable, boolean> = {
   options: false,
   min: false,
   max: false,
+  maxItems: false,
   multiline: false,
   placeholder: false,
   pickTarget: false,
@@ -66,6 +67,7 @@ const TRIGGER_FIELD_IS_USER_DATA: Record<keyof TriggerConfig, boolean> = {
   watchSubfolders: false,
   messagePlatform: false,
   messageChats: true,
+  messageAccount: true,
   messageKeyword: false,
 };
 
@@ -80,6 +82,55 @@ function stripTrigger(trigger: TriggerConfig, steps: FlowDefinition['steps']): T
   }
   for (const field of USER_DATA_TRIGGER_FIELDS) delete out[field];
   return out;
+}
+
+const HIDDEN_TRIGGER_FIELDS = USER_DATA_TRIGGER_FIELDS.filter((field) => field !== 'botAllowedUserIds');
+
+function isBlank(value: unknown): boolean {
+  return value === undefined || value === null || value === '' || (Array.isArray(value) && value.length === 0);
+}
+
+export function hidesTriggerFields(triggers: readonly TriggerConfig[]): boolean {
+  return triggers.some((trigger) => HIDDEN_TRIGGER_FIELDS.some((field) => !isBlank(trigger[field])));
+}
+
+function shownSettings(trigger: Record<string, unknown>): string {
+  const hidden = new Set<string>([...HIDDEN_TRIGGER_FIELDS, 'botAllowedUserIds', 'botAccess', 'id']);
+  return JSON.stringify(Object.keys(trigger).filter((key) => !hidden.has(key) && !isBlank(trigger[key])).sort().map((key) => [key, trigger[key]]));
+}
+
+export function shownTriggerId(index: number): string {
+  return `t${index + 1}`;
+}
+
+export function withHiddenTriggerFields(written: readonly unknown[], saved: readonly TriggerConfig[]): unknown[] {
+  const replies = written.map((raw) => (typeof raw === 'object' && raw !== null ? raw as Record<string, unknown> : null));
+  const left = new Set(saved.keys());
+  const from = new Map<number, TriggerConfig>();
+  const nobodys = new Set<number>();
+  const settle = (fits: (reply: Record<string, unknown>, trigger: TriggerConfig, place: number) => boolean): void => {
+    for (const anywhere of [false, true]) {
+      replies.forEach((reply, index) => {
+        if (!reply || from.has(index) || nobodys.has(index)) return;
+        const place = [...left].find((at) => (anywhere || at === index) && fits(reply, saved[at], at));
+        if (place === undefined) return;
+        left.delete(place);
+        from.set(index, saved[place]);
+      });
+    }
+  };
+  const sameKind = (reply: Record<string, unknown>, trigger: TriggerConfig): boolean =>
+    trigger.type === reply.type && trigger.messagePlatform === reply.messagePlatform;
+  settle((reply, _trigger, place) => reply.id === shownTriggerId(place));
+  if (saved.length > 1) replies.forEach((reply, index) => { if (!isBlank(reply?.id) && !from.has(index)) nobodys.add(index); });
+  settle((reply, trigger) => shownSettings({ ...trigger }) === shownSettings(reply));
+  settle(sameKind);
+  return replies.map((reply, index) => {
+    const own = from.get(index);
+    if (!reply || !own || !sameKind(reply, own)) return written[index];
+    const kept = HIDDEN_TRIGGER_FIELDS.filter((field) => !isBlank(own[field]) && isBlank(reply[field]));
+    return kept.length > 0 ? { ...reply, ...Object.fromEntries(kept.map((field) => [field, own[field]])) } : reply;
+  });
 }
 
 export function stripTriggerUserIds(flow: FlowDefinition): FlowDefinition {

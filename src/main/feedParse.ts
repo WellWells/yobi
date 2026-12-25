@@ -136,3 +136,8 @@ export function parseRssFeed(rawXml: string, feedUrl?: string): RssFeedItem[] {
   const items = parseRssItems($xml, feedUrl);
   return items.length > 0 ? items : parseAtomEntries($xml, feedUrl);
 }
+
+export function isFeedDocument(rawXml: string): boolean {
+  const $root = load(rawXml, { xmlMode: true }).root();
+  return $root.children('rss, rdf\\:RDF').children('channel').length > 0 || $root.children('feed').length > 0;
+}

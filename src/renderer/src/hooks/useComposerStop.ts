@@ -1,9 +1,7 @@
-import { useCallback, useEffect } from 'react';
-import type { RefObject } from 'react';
+import { useCallback } from 'react';
 import { NEW_CONVERSATION_KEY, useAppStore } from '../store/appStore';
 import { agentApi, flowApi, promptApi, shellApi } from '../api/electronApi';
-import type { PromptInputAreaHandle } from '../components/chat/PromptInputArea';
-import { markSendStopped, onStoppedPrompt, stopTargetFor } from '../utils/stoppedSends';
+import { markSendStopped, stopTargetFor } from '../utils/stoppedSends';
 import type { StopTarget } from '../utils/stoppedSends';
 
 function sendStop(target: StopTarget): Promise<boolean> {
@@ -15,14 +13,12 @@ function sendStop(target: StopTarget): Promise<boolean> {
   }
 }
 
-export function useComposerStop(promptAreaRef: RefObject<PromptInputAreaHandle | null>): (() => void) | undefined {
+export function useComposerStop(): (() => void) | undefined {
   const newest = useAppStore((s) => s.pendingTurns[s.selectedFile?.path ?? NEW_CONVERSATION_KEY]?.at(-1));
   const target = stopTargetFor(newest);
   const kind = target?.kind;
   const sendId = target?.sendId;
   const runId = target?.kind === 'agent' ? target.runId : undefined;
-
-  useEffect(() => onStoppedPrompt((prompt) => promptAreaRef.current?.restoreDraft(prompt)), [promptAreaRef]);
 
   const stop = useCallback((): void => {
     if (!kind || !sendId) return;

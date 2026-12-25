@@ -1,6 +1,6 @@
 import { loadConversation } from '../../chat/conversationStore';
 import { measureFor, packReplayPrompt, promptCapFor } from '../../chat/conversationContext';
-import { readTurnFiles, readTurnMedia } from '../../../shared/conversationDoc';
+import { readThreadSummary, readTurnFiles, readTurnMedia } from '../../../shared/conversationDoc';
 import type { ConversationDoc, ConversationTurn } from '../../../shared/conversationDoc';
 import { isByokTargetUrl } from '../../../shared/types';
 import { getTempChatConversation } from '../../tempChat';
@@ -54,10 +54,10 @@ export function historyFromDoc(
   measure: (text: string) => number,
 ): string {
   if (budget <= 0) return '';
-  const summarizedTurns = doc.thread.summarizedTurns ?? 0;
+  const { summary, rest } = readThreadSummary(doc);
   return packReplayPrompt({
-    turns: doc.turns.slice(summarizedTurns),
-    summary: doc.thread.summary ?? '',
+    turns: rest,
+    summary,
     newPrompt: '',
     budget,
     measure,

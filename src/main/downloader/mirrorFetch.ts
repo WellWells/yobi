@@ -58,7 +58,7 @@ export class MirrorLinks {
           const response = await base(address, init);
           if (response.status < 400) {
             await failed?.body?.cancel().catch(() => {});
-            if (address !== url) this.answered.set(url, address);
+            this.answered.set(url, address);
             return response;
           }
           this.giveUp(address, `answered ${response.status}`, next);

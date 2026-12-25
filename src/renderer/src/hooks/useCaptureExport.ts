@@ -5,6 +5,7 @@ import { useI18nStore } from '../store/i18nStore';
 import { systemApi } from '../api/electronApi';
 import { useExportSettingsStore } from '../store/exportSettingsStore';
 import { formatCardTime } from '../../../shared/captureCard';
+import { fillTemplate } from '../../../shared/fillTemplate';
 import { plainNotionTitle } from '../../../shared/notion/notionDisplay';
 import {
   CAPTURE_PALETTES,
@@ -14,6 +15,8 @@ import {
 } from './captureTheme';
 import { buildTurnCaptureRequest } from './captureRequest';
 import type { CaptureLook } from './captureRequest';
+import { useChartStore } from '../store/chartStore';
+import { useWidgetStore } from '../store/widgetStore';
 import { captureLookFrom, captureTurnsFor, conversationCaptureRequest, exportDefaultNames } from './conversationCapture';
 import type { NoticeLevel } from './useUiNotifications';
 import type {
@@ -32,7 +35,6 @@ export type ExportToast = {
   message: string;
   level?: NoticeLevel;
   filePath?: string;
-  fileName?: string;
 } | null;
 
 export function useCaptureExport(setExportToast: (toast: ExportToast) => void) {
@@ -51,6 +53,7 @@ export function useCaptureExport(setExportToast: (toast: ExportToast) => void) {
   const loadExportSettings = useExportSettingsStore((s) => s.load);
 
   const [captureDialogOpen, setCaptureDialogOpen] = useState(false);
+  const [imageCompression, setImageCompression] = useState('');
   const [captureTitle, setCaptureTitle] = useState('');
   const [captureFileName, setCaptureFileName] = useState('');
   const [captureBusy, setCaptureBusy] = useState(false);
@@ -105,6 +108,9 @@ export function useCaptureExport(setExportToast: (toast: ExportToast) => void) {
   const captureBackground = captureLook.background;
   const captureCardTheme = captureLook.cardTheme;
 
+  const charts = useChartStore(useShallow((s) => ({ stock: s.stock, compare: s.compare })));
+  const widgets = useWidgetStore((s) => s.shown);
+  const chartViews = useMemo(() => ({ ...charts, widgets }), [charts, widgets]);
   const captureTurns = useMemo<CaptureTurn[]>(
     () => captureTurnsFor(conversation, parsedBlocks, locale, t),
     [conversation, parsedBlocks, locale, t],
@@ -117,12 +123,12 @@ export function useCaptureExport(setExportToast: (toast: ExportToast) => void) {
     return conversationCaptureRequest(
       { content: fileContent, blocks: parsedBlocks, conversation, title, fileName: captureFileName.trim() },
       {
-        look: captureLook, format: captureFormat, range: captureRange, showPrompt: captureShowPrompt, locale, t,
+        look: captureLook, format: captureFormat, range: captureRange, showPrompt: captureShowPrompt, locale, t, chartViews,
       },
     );
   }, [
     fileContent, selectedFile, parsedBlocks, captureTitle, captureRange, captureFormat, t, conversation,
-    captureShowPrompt, captureFileName, locale, captureLook,
+    captureShowPrompt, captureFileName, locale, captureLook, chartViews,
   ]);
 
   const handleCaptureImage = useCallback(async (mode: 'save' | 'copy') => {
@@ -133,12 +139,12 @@ export function useCaptureExport(setExportToast: (toast: ExportToast) => void) {
     try {
       const result = await systemApi.captureMarkdownDocument({
         ...captureRequest,
-        options: { ...captureRequest.options, mode },
+        options: { ...captureRequest.options, mode, imageCompression },
       });
       if (result.canceled) return;
       if (!result.ok) {
         setExportToast({
-          message: result.error ? `${t('capture.failed')}: ${result.error}` : t('capture.failed'),
+          message: result.error ? fillTemplate(t('capture.failedBecause'), { error: result.error }) : t('capture.failed'),
           level: 'error',
         });
         return;
@@ -152,7 +158,7 @@ export function useCaptureExport(setExportToast: (toast: ExportToast) => void) {
         return;
       }
       const fileName = result.filePath.split(/[\\/]/).pop() || result.filePath;
-      setExportToast({ message: t('capture.savedPrefix'), filePath: result.filePath, fileName });
+      setExportToast({ message: fillTemplate(t('capture.saved'), { name: fileName }), filePath: result.filePath });
       setCaptureDialogOpen(false);
     } catch {
       setExportToast({ message: t('capture.failed'), level: 'error' });
@@ -160,7 +166,7 @@ export function useCaptureExport(setExportToast: (toast: ExportToast) => void) {
       setCaptureBusy(false);
       setCaptureBusyMode(null);
     }
-  }, [captureRequest, t, setExportToast]);
+  }, [captureRequest, imageCompression, t, setExportToast]);
 
   const captureTurnAs = useCallback(async (
     format: CaptureFormat,
@@ -180,7 +186,7 @@ export function useCaptureExport(setExportToast: (toast: ExportToast) => void) {
       }));
       if (result.ok) return true;
       setExportToast({
-        message: result.error ? `${t('capture.failed')}: ${result.error}` : t('capture.failed'),
+        message: result.error ? fillTemplate(t('capture.failedBecause'), { error: result.error }) : t('capture.failed'),
         level: 'error',
       });
       return false;
@@ -192,6 +198,7 @@ export function useCaptureExport(setExportToast: (toast: ExportToast) => void) {
 
   return {
     captureDialogOpen, setCaptureDialogOpen,
+    imageCompression, setImageCompression,
     captureFormat, setCaptureFormat,
     capturePaletteKey, setCapturePaletteKey,
     captureBackgroundStyle, setCaptureBackgroundStyle,

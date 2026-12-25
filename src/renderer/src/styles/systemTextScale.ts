@@ -20,7 +20,7 @@ function subscribe(listener: () => void): () => void {
 function getScale(): number { return currentPercent / 100; }
 
 export function useSystemTextScale(): number {
-  return useSyncExternalStore(subscribe, getScale);
+  return useSyncExternalStore(subscribe, getScale, getScale);
 }
 
 export function connectSystemTextScale(api: {

@@ -83,3 +83,19 @@ export function lowBatteryNames(devices: readonly DeviceBattery[], threshold: nu
     .map((device) => device.name)
     .sort(byName);
 }
+
+export interface DeviceBatteryRow {
+  name: string;
+  percent: number;
+  state: 'low' | 'ok';
+}
+
+export function deviceBatteryRows(devices: readonly DeviceBattery[], threshold: number): DeviceBatteryRow[] {
+  const lowest = new Map<string, number>();
+  for (const { name, percent, connected } of devices) {
+    if (connected) lowest.set(name, Math.min(percent, lowest.get(name) ?? percent));
+  }
+  return [...lowest]
+    .map(([name, percent]): DeviceBatteryRow => ({ name, percent, state: percent <= threshold ? 'low' : 'ok' }))
+    .sort((a, b) => byName(a.name, b.name));
+}

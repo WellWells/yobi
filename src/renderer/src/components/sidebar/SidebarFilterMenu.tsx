@@ -1,5 +1,6 @@
 import React from 'react';
-import { Box, Group, Menu as MMenu, Text } from '@mantine/core';
+import { Box, Group, Text } from '@mantine/core';
+import { Menu as MMenu } from '../AppMenu';
 import { CalendarDays, ListFilter } from 'lucide-react';
 import { CONVERSATION_SORTS, isConversationSort } from '../../../../shared/sidebarView';
 import type { ModelIcon } from '../../config/models';

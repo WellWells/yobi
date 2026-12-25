@@ -1,6 +1,7 @@
 import { fetchApplePlace, type ApplePlace } from './appleMaps';
 import { findGooglePlace, type GoogleMatch } from './mapGoogleMatch';
 import { PLACE_CACHE_MAX, PLACE_CACHE_TTL_MS } from './mapPlaceCache';
+import { SharedWork } from './sharedWork';
 
 export interface AppleLookup {
   apple: ApplePlace;
@@ -9,7 +10,7 @@ export interface AppleLookup {
 }
 
 const lookups = new Map<string, AppleLookup>();
-const inFlight = new Map<string, Promise<AppleLookup>>();
+const searching = new SharedWork<AppleLookup>();
 
 function remember(key: string, lookup: AppleLookup): void {
   lookups.delete(key);
@@ -21,28 +22,26 @@ function remember(key: string, lookup: AppleLookup): void {
   }
 }
 
-async function lookUp(url: string, hl: string, onLog?: (message: string) => void): Promise<AppleLookup> {
-  const apple = await fetchApplePlace(url, hl);
+async function lookUp(url: string, hl: string, onLog?: (message: string) => void, signal?: AbortSignal): Promise<AppleLookup> {
+  const apple = await fetchApplePlace(url, hl, signal);
   onLog?.(`Apple Maps: "${apple.name || apple.address}" — looking it up on Google Maps`);
-  const google = await findGooglePlace(apple, onLog);
+  const google = await findGooglePlace(apple, onLog, signal);
   return { apple, google, fetchedAt: Date.now() };
 }
 
-export async function lookUpApplePlace(url: string, hl: string, onLog?: (message: string) => void): Promise<AppleLookup> {
+export async function lookUpApplePlace(
+  url: string,
+  hl: string,
+  onLog?: (message: string) => void,
+  signal?: AbortSignal,
+): Promise<AppleLookup> {
   const key = `${url.trim()}|${hl}`;
   const known = lookups.get(key);
   if (known && Date.now() - known.fetchedAt <= PLACE_CACHE_TTL_MS) {
     remember(key, known);
     return known;
   }
-  const pending = inFlight.get(key);
-  if (pending) return pending;
-  const fetching = lookUp(url, hl, onLog)
-    .then((lookup) => {
-      if (lookup.google) remember(key, lookup);
-      return lookup;
-    })
-    .finally(() => inFlight.delete(key));
-  inFlight.set(key, fetching);
-  return fetching;
+  const lookup = await searching.run(key, (shared) => lookUp(url, hl, onLog, shared), signal);
+  if (lookup.google) remember(key, lookup);
+  return lookup;
 }

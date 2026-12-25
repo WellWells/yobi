@@ -1,9 +1,11 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Box, Menu, Text } from '@mantine/core';
+import { Box, Text } from '@mantine/core';
+import { Menu } from '../../AppMenu';
 import { Bot, Search } from 'lucide-react';
 import {
   filterTranslateLanguages, languageDisplayName, translateMenuLanguages, type TranslateLanguage,
 } from '../../../../../shared/translateLanguages';
+import { useHandheld } from '../../../hooks/useHandheld';
 import { useI18nStore } from '../../../store/i18nStore';
 import { useTranslateStore } from '../../../store/translateStore';
 import { useWritingToolsStore } from '../../../store/writingToolsStore';
@@ -12,7 +14,7 @@ import { ModelMenuItems } from '../ModelMenuItems';
 import { ensureWritingModel } from '../writingToolsActions';
 import {
   clearMenuActive, isComposingKey, isMenuNavKey, isTypingKey, menuDropdownOf, menuItemsOf, moveMenuActive,
-  pickMenuActive, setMenuActive, watchSubmenuKeyboardFocus,
+  OVER_SEARCH, pickMenuActive, setMenuActive, watchSubmenuKeyboardFocus,
 } from './menuSearchNav';
 import { useProviderLabel } from './useTurnTranslation';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
@@ -32,6 +34,7 @@ const MODEL_DROPDOWN_STYLE = { maxHeight: 320, overflowY: 'auto' } as const;
 export const LanguageMenuItems: React.FC<LanguageMenuItemsProps> = ({
   defaultTag, onPick, microsoft, subPosition = 'right-start', searchFocus = 'open', t,
 }) => {
+  const handheld = useHandheld();
   const locale = useI18nStore((s) => s.locale);
   const recent = useTranslateStore((s) => s.recent);
   const modelUrl = useWritingToolsStore((s) => s.modelUrl);
@@ -88,9 +91,26 @@ export const LanguageMenuItems: React.FC<LanguageMenuItemsProps> = ({
 
   const searchLabel = t('chat.translate.menu.search');
 
+  const translator = microsoft ? <Menu.Label>{t('lyrics.translator')}</Menu.Label> : (
+    <Menu.Sub position={subPosition}>
+      <Menu.Sub.Target>
+        <Menu.Sub.Item leftSection={<Bot size={14} />} {...(handheld ? OVER_SEARCH : {})}>
+          <Text inherit truncate={!handheld} maw={handheld ? undefined : 220}>
+            {fillTemplate(t('chat.translate.menu.model'), { model: providerLabel(modelUrl) || '…' })}
+          </Text>
+        </Menu.Sub.Item>
+      </Menu.Sub.Target>
+      <Menu.Sub.Dropdown style={MODEL_DROPDOWN_STYLE} backAfterPick>
+        <ModelMenuItems value={modelUrl} onChange={chooseModel} />
+      </Menu.Sub.Dropdown>
+    </Menu.Sub>
+  );
+
   return (
     <>
-      <Box p={4} pb={2}>
+      {}
+      {handheld && <>{translator}<Menu.Divider /></>}
+      <Box p={handheld ? 0 : 4} pb={handheld ? 10 : 2}>
         <AppTextInput
           ref={inputRef}
           value={query}
@@ -99,13 +119,13 @@ export const LanguageMenuItems: React.FC<LanguageMenuItemsProps> = ({
           placeholder={searchLabel}
           aria-label={searchLabel}
           leftSection={<Search size={14} />}
-          data-autofocus={searchFocus === 'open' || undefined}
+          data-autofocus={(searchFocus === 'open' && !handheld) || undefined}
           data-mantine-stop-propagation
         />
       </Box>
       <Box
-        mah={LIST_MAX_HEIGHT}
-        style={{ overflowY: 'auto' }}
+        mah={handheld ? undefined : LIST_MAX_HEIGHT}
+        style={handheld ? undefined : { overflowY: 'auto' }}
         onKeyDown={redirectTyping}
         onMouseMove={(event) => clearMenuActive(menuDropdownOf(event.currentTarget))}
       >
@@ -122,19 +142,7 @@ export const LanguageMenuItems: React.FC<LanguageMenuItemsProps> = ({
           </>
         )}
       </Box>
-      <Menu.Divider />
-      {microsoft ? <Menu.Label>{t('lyrics.translator')}</Menu.Label> : <Menu.Sub position={subPosition}>
-        <Menu.Sub.Target>
-          <Menu.Sub.Item leftSection={<Bot size={14} />}>
-            <Text inherit truncate maw={220}>
-              {fillTemplate(t('chat.translate.menu.model'), { model: modelUrl ? providerLabel(modelUrl) : '…' })}
-            </Text>
-          </Menu.Sub.Item>
-        </Menu.Sub.Target>
-        <Menu.Sub.Dropdown style={MODEL_DROPDOWN_STYLE}>
-          <ModelMenuItems value={modelUrl} onChange={chooseModel} />
-        </Menu.Sub.Dropdown>
-      </Menu.Sub>}
+      {!handheld && <><Menu.Divider />{translator}</>}
     </>
   );
 };

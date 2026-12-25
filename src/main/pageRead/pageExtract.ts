@@ -2,7 +2,7 @@ import { load, type CheerioAPI } from 'cheerio';
 import type { AnyNode } from 'domhandler';
 import type { PageSite } from '../../shared/pageSites';
 import { readArticle } from '../search/articleReader';
-import { MIN_ARTICLE_CHARS, isDiscussionPage } from '../search/pageText';
+import { MIN_ARTICLE_CHARS, isDiscussionPage } from '../search/discussionPage';
 import { extractPublishedAt } from '../search/publishedAt';
 import { MAX_CONTENT_CHARS, parseHtml } from '../urlParser';
 
@@ -10,6 +10,7 @@ const MIN_BODY_CHARS = 60;
 const EXCERPT_RATIO = 0.6;
 const MIN_HEADING_CHARS = 6;
 export const MIN_COMPLETE_CHARS = 400;
+export const MIN_SITE_COMPLETE_CHARS = 200;
 
 const NEVER_TEXT = 'script, style, noscript, iframe, figure, figcaption, form, button, svg, video, audio';
 const BLOCKS = 'p, div, li, h1, h2, h3, h4, h5, h6, blockquote, pre, tr, section, article';
@@ -154,14 +155,17 @@ function siteBody($: CheerioAPI, site: PageSite | null): string {
   return '';
 }
 
-function readerBody(html: string, isArticle: boolean): string {
+export type ReaderFailure = (reason: string) => void;
+
+function readerBody(html: string, isArticle: boolean, onFail?: ReaderFailure): string {
   try {
     const content = readArticle(html, { skipArticleCheck: isArticle })?.content;
     if (!content) return '';
     const $ = load(`<body>${content}</body>`);
     const body = $('body').get(0);
     return body ? textOf($, body) : '';
-  } catch {
+  } catch (err) {
+    onFail?.(err instanceof Error ? err.message : String(err));
     return '';
   }
 }
@@ -173,10 +177,10 @@ function pageTitle($: CheerioAPI, structured: StructuredArticle | null): string 
   return heading.length >= MIN_HEADING_CHARS ? heading : $('title').first().text().trim();
 }
 
-function articleBody($: CheerioAPI, html: string, site: PageSite | null, structured: StructuredArticle | null): PageBody {
+function articleBody($: CheerioAPI, html: string, site: PageSite | null, structured: StructuredArticle | null, onFail?: ReaderFailure): PageBody {
   const fromSite = siteBody($, site);
   if (fromSite) return { text: fromSite, method: 'site' };
-  const fromReader = readerBody(html, true);
+  const fromReader = readerBody(html, true, onFail);
   const fromData = cleanText(structured?.body ?? '');
   return fromData.length < fromReader.length * EXCERPT_RATIO
     ? { text: fromReader, method: 'reader view' }
@@ -192,13 +196,13 @@ function callsItselfArticle($: CheerioAPI, structured: StructuredArticle | null)
   return structured !== null || asText($('meta[property="og:type"]').attr('content')).toLowerCase() === 'article';
 }
 
-function bodyByItsOwnAccount($: CheerioAPI, html: string, url: string, structured: StructuredArticle | null): PageBody {
+function bodyByItsOwnAccount($: CheerioAPI, html: string, url: string, structured: StructuredArticle | null, onFail?: ReaderFailure): PageBody {
   if (isDiscussionPage(html, url)) return wholePage(html, url, true);
   if (callsItselfArticle($, structured)) {
-    const article = articleBody($, html, null, structured);
+    const article = articleBody($, html, null, structured, onFail);
     return article.text.length >= MIN_BODY_CHARS ? article : wholePage(html, url, false);
   }
-  const text = readerBody(html, false);
+  const text = readerBody(html, false, onFail);
   return text.length >= MIN_ARTICLE_CHARS ? { text, method: 'reader view' } : wholePage(html, url, false);
 }
 
@@ -237,11 +241,11 @@ function withoutTemplates(html: string): string {
   return $.html();
 }
 
-export function extractPageText(raw: string, url: string, site: PageSite | null): PageText | null {
+export function extractPageText(raw: string, url: string, site: PageSite | null, onFail?: ReaderFailure): PageText | null {
   const html = withoutTemplates(raw);
   const $ = load(html);
   const structured = structuredArticle($);
-  const body = site ? articleBody($, html, site, structured) : bodyByItsOwnAccount($, html, url, structured);
+  const body = site ? articleBody($, html, site, structured, onFail) : bodyByItsOwnAccount($, html, url, structured, onFail);
   if (body.text.length < MIN_BODY_CHARS) return null;
   if (body.method === 'whole page' && body.text.length < MIN_ARTICLE_CHARS && showsNextToNothing(html, url)) return null;
   return withinCap({

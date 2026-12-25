@@ -1,9 +1,10 @@
-import { getLangCache, t } from '../../i18n';
+import { t } from '../../i18n';
 import { splitProtocolTail } from '../../chat/recapLine';
 import { checkLegalAnswer } from '../../legalResearch/legalAnswer';
 import type { LegalEvidence } from '../../legalResearch/legalEvidence';
 import { sendLog } from '../../helpers';
 import type { CitationSource } from '../../../shared/citations';
+import { askerStrings } from '../../askerLanguage';
 
 export function legalReply(answer: string, evidence: LegalEvidence, userWords: string, known: (n: number) => boolean = () => true): string {
   const { body: whole, tail } = splitProtocolTail(answer);
@@ -15,7 +16,7 @@ export function legalReply(answer: string, evidence: LegalEvidence, userWords: s
   for (const { sentence, reason } of checked.dropped) {
     sendLog(`⚖️ [Legal] removed (${reason}): ${sentence.length > 120 ? `${sentence.slice(0, 120)}…` : sentence}`);
   }
-  const strings = getLangCache();
+  const strings = askerStrings();
   const notes = [
     checked.removed ? t(strings, 'agent.legal.removed', { count: String(checked.removed) }) : '',
     t(strings, 'agent.legal.disclaimer'),

@@ -82,6 +82,7 @@ export function shouldShowRecap(state: RecapState, ctx: RecapContext & { current
     return ctx.recap.at === armed.at ? 'recap' : null;
   }
   if (!ctx.recap || ctx.recap.at !== armed.at) return null;
+  if (ctx.recap.behind) return null;
   if (ctx.turnCount < RECAP_MIN_TURNS || ctx.pending) return null;
   return state.dismissed.has(recapKey(armed.path, armed.at)) ? null : 'recap';
 }

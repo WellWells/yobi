@@ -5,9 +5,13 @@ import { useI18nStore } from '../store/i18nStore';
 import { updateStatus, useUpdateStore } from '../store/useUpdateStore';
 import { Bug, Download, Info, Newspaper, RefreshCw, Scale, Store } from 'lucide-react';
 import { GithubIcon } from '../config/brandIcons';
+import { AtComputer } from '../components/AtComputer';
 import { SectionCard } from '../components/SectionCard';
 import { GroupHeader } from '../components/GroupHeader';
 import { GITHUB_ISSUES_URL, GITHUB_REPO_URL, howItWorksUrl } from '../config/projectLinks';
+import { ListCard, ListRow } from '../components/ListCard';
+import { SectionTitle } from '../components/SectionTitle';
+import { useHandheld } from '../hooks/useHandheld';
 import styles from './AboutView.module.css';
 import { fillTemplate } from '../../../shared/fillTemplate';
 
@@ -33,6 +37,14 @@ export const AboutView = React.memo(() => {
 
   const isChinese = locale.toLowerCase().includes('zh');
   const blogUrl = isChinese ? 'https://wellstsai.com/' : 'https://wellstsai.com/en/';
+
+  const handheld = useHandheld();
+  const links = [
+    { label: t('about.blog'), icon: Newspaper, url: blogUrl },
+    { label: t('about.github'), icon: GithubIcon, url: GITHUB_REPO_URL },
+    { label: t('about.reportIssue'), icon: Bug, url: GITHUB_ISSUES_URL },
+    { label: t('about.disclosure.title'), icon: Info, url: howItWorksUrl(locale) },
+  ];
 
   const statusTitle = {
     ready: fillTemplate(t('settings.update.ready'), { version: newVersion ?? '' }),
@@ -71,58 +83,47 @@ export const AboutView = React.memo(() => {
           <Text component="span" className={styles.heroVersion}>
             {appVersion ? `v${appVersion}` : '...'}
           </Text>
-          <Group gap={8} justify="center" mt="lg">
-            <Button
-              onClick={() => void window.electronAPI.openExternalUrl(blogUrl)}
-              variant="outline"
-              size="xs"
-              radius="md"
-              leftSection={<Newspaper size={13} />}
-            >
-              {t('about.blog')}
-            </Button>
-            <Button
-              onClick={() => void window.electronAPI.openExternalUrl(GITHUB_REPO_URL)}
-              variant="outline"
-              size="xs"
-              radius="md"
-              leftSection={<GithubIcon size={13} />}
-            >
-              {t('about.github')}
-            </Button>
-            <Button
-              onClick={() => void window.electronAPI.openExternalUrl(GITHUB_ISSUES_URL)}
-              variant="outline"
-              size="xs"
-              radius="md"
-              leftSection={<Bug size={13} />}
-            >
-              {t('about.reportIssue')}
-            </Button>
-            <Button
-              onClick={() => void window.electronAPI.openExternalUrl(howItWorksUrl(locale))}
-              variant="outline"
-              size="xs"
-              radius="md"
-              leftSection={<Info size={13} />}
-            >
-              {t('about.disclosure.title')}
-            </Button>
-          </Group>
+          {!handheld && (
+            <Group gap={8} justify="center" mt="lg">
+              {links.map(({ label, icon: Icon, url }) => (
+                <Button
+                  key={url}
+                  onClick={() => void window.electronAPI.openExternalUrl(url)}
+                  variant="outline"
+                  size="xs"
+                  radius="md"
+                  leftSection={<Icon size={13} />}
+                >
+                  {label}
+                </Button>
+              ))}
+            </Group>
+          )}
         </Box>
 
         <Box mb={20}>
           <SectionCard>
-            <Text fz="var(--font-size-base)" c="var(--mantine-color-default-color)" lh={1.75}>
+            <Text fz="var(--font-size-base)" c="var(--mantine-color-default-color)" lh={handheld ? 1.5 : 1.75}>
               {t('about.desc')}
             </Text>
           </SectionCard>
         </Box>
 
+        {handheld && (
+          <Box mb={20}>
+            <ListCard>
+              {links.map(({ label, icon: Icon, url }) => (
+                <ListRow key={url} kind="link" icon={<Icon size={20} />} label={label} onClick={() => void window.electronAPI.openExternalUrl(url)} />
+              ))}
+            </ListCard>
+          </Box>
+        )}
+
         <Box>
-          <GroupHeader label={t('about.group.update')} />
+          {!handheld && <GroupHeader label={t('about.group.update')} />}
 
           <SectionCard style={{ marginBottom: 12 }}>
+            {handheld && <SectionTitle icon={null} label={t('about.group.update')} />}
             {isStoreBuild ? (
               <Group justify="space-between" align="center" wrap="nowrap">
                 <Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
@@ -163,6 +164,7 @@ export const AboutView = React.memo(() => {
                   )}
                 </Stack>
 
+                <AtComputer as="word">
                 {status === 'ready' ? (
                   <Button
                     size="xs"
@@ -196,26 +198,30 @@ export const AboutView = React.memo(() => {
                     {t('settings.update.check')}
                   </Button>
                 )}
+                </AtComputer>
               </Group>
             )}
           </SectionCard>
         </Box>
 
         <Box>
-          <Divider mt={8} mb={16} />
+          {!handheld && <Divider mt={8} mb={16} />}
           <Stack gap={6} align="center">
-            <Text fz="var(--font-size-sm)" c="dimmed">
-              Copyright © 2026 WellsTsai. Licensed under the MIT License.
+            {}
+            <Text fz="var(--font-size-sm)" c="dimmed" ta="center">
+              Copyright © 2026 WellsTsai.{handheld ? <br /> : ' '}Licensed under the MIT License.
             </Text>
-            <Button
-              variant="subtle"
-              color="gray"
-              size="xs"
-              leftSection={<Scale size={13} />}
-              onClick={() => void window.electronAPI.openThirdPartyLicenses()}
-            >
-              {t('about.licenses.viewAll')}
-            </Button>
+            <AtComputer as="nothing">
+              <Button
+                variant="subtle"
+                color="gray"
+                size="xs"
+                leftSection={<Scale size={13} />}
+                onClick={() => void window.electronAPI.openThirdPartyLicenses()}
+              >
+                {t('about.licenses.viewAll')}
+              </Button>
+            </AtComputer>
           </Stack>
         </Box>
 

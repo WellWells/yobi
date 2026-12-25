@@ -1,6 +1,6 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import { SKILL_FILE, parseSkillMarkdown, skillBodyForAgent } from '../../../shared/agentSkills';
+import { SKILL_FILE, parseSkillMarkdown, skillBodyForAgent, skillCatalogLine } from '../../../shared/agentSkills';
 import { installedSkillDir } from '../../agentSkills/skillStore';
 import type { AgentSkillEntry } from '../../agentSkills/skillStore';
 import { scanSkillFiles } from '../../agentSkills/skillFiles';
@@ -77,7 +77,7 @@ export function renderSkillCatalog(listed: readonly AgentSkillEntry[], budget: n
   let cut = listed.length;
   for (const [index, entry] of listed.entries()) {
     const allowance = Math.max(DESCRIPTION_FLOOR, share - entry.name.length - 5);
-    const line = `- ${entry.name}: ${clip(entry.trigger, allowance)}`;
+    const line = skillCatalogLine(entry.name, clip(entry.trigger, allowance));
     if (used + line.length + 1 > room) {
       cut = index;
       break;

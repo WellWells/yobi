@@ -10,7 +10,7 @@ function tryParse(text: string): unknown | undefined {
   }
 }
 
-function stripTrailingCommas(text: string): string {
+export function stripTrailingCommas(text: string): string {
   let out = '';
   let inString = false;
   let escaped = false;
@@ -112,7 +112,7 @@ export function parseJsonLenient(text: string): { value: unknown; repaired: bool
   return trimmed ? attemptParse(trimmed) : undefined;
 }
 
-function scanBalanced(text: string, start: number): string | null {
+export function scanBalanced(text: string, start: number): string | null {
   const open = text[start];
   const close = open === '{' ? '}' : ']';
   let depth = 0;

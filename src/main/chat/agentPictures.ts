@@ -7,14 +7,14 @@ import { agentReadPathFor } from '../flow/agent/agentSandbox';
 import type { SearchImages } from '../flow/agent/agentImageSearch';
 import { searchImages } from '../search/imageSearch';
 import { sendLog } from '../helpers';
-import { config } from '../config';
 import { keepFoundPictures } from './foundPictures';
 import { drawPicturesForAgent } from './imageCommand';
+import { askerLocale } from '../askerLanguage';
 
 export function agentImageFinder(state: AgentRunState): SearchImages {
   const shown = new Set<string>();
   return async (query, count, signal) => {
-    const hits = await searchImages(query, config.locale, signal);
+    const hits = await searchImages(query, askerLocale(), signal);
     const found = await keepFoundPictures(hits, count, { skip: shown, ...(signal ? { signal } : {}) });
     sendLog(`🖼️ [Image search] "${query}" — ${hits.length} result(s), ${found.length} photo(s) kept`);
     for (const picture of found) shown.add(picture.hit.image);

@@ -8,10 +8,9 @@ import type {
   FlowExecutionResult,
   QueueTaskItem,
 } from '../../shared/types';
-import { compactPreview } from '../../shared/textBudget';
 import { withPromptLanguage } from '../../shared/promptLanguage';
 import { normalizeStoryStyle, storyPrompt } from '../../shared/storyPrompts';
-import { BOT_RUN_KEY, INTERACTIVE_RUN_KEY, PUBLIC_WEB_RUN_KEY, SIGNED_IN_RUN_KEY, SIGNED_IN_SITES_RUN_KEY, executeFlow } from './executor';
+import { BOT_RUN_KEY, INTERACTIVE_RUN_KEY, PUBLIC_WEB_RUN_KEY, SCRATCH_RUN_KEY, SIGNED_IN_RUN_KEY, SIGNED_IN_SITES_RUN_KEY, executeFlow } from './executor';
 import { signInMarkForRun } from '../botPermissions/signedInReads';
 import { closeRunPages } from './skills/browserPages';
 import { runFlowBuild } from './flowBuild';
@@ -19,8 +18,9 @@ import { runFlowEdit } from './flowEdit';
 import type { FlowEditOutcome } from './flowEdit';
 import { sendBuildEvent } from './flowBuildBroadcast';
 import type { FlowClarification } from '../../shared/flowSkillSchema';
-import type { FlowExecutorDeps } from './types';
-import { getWorkerAttention, sendLog, sendToRenderer, sendWebNotification } from '../helpers';
+import type { FlowExecutorDeps, KeptFlowIds } from './types';
+import { withClipboardHidden } from '../clipboardPrivacy';
+import { getWorkerAttention, sendLog, sendToRenderer } from '../helpers';
 import { config } from '../config';
 import { buildBuiltinWithAnalysisTarget } from '../linkAnalysis';
 import { getLangCache, localizeUserFacingError, t } from '../i18n';
@@ -32,7 +32,7 @@ import { publicWebOnlyIf } from '../net/publicWebScope';
 import { IPC, BOT_COMMAND_RE } from '../../shared/types';
 import { builtinById, isBuiltinFlowId } from '../../shared/builtinFlows';
 import type { BuiltinBuildContext } from '../../shared/builtinFlows';
-import { normalizeCronTrigger, shouldNormalizeCronTrigger } from '../../shared/flowSchedule';
+import { normalizeCronTrigger, onceDueAt, resolveScheduleMode, shouldNormalizeCronTrigger } from '../../shared/flowSchedule';
 import { cloneFlowVariables, missingRequiredVariables, sanitizeFlowVariables } from '../../shared/flowVariables';
 import { createEntityId, flowsFileUnread, loadFlowsFromDisk, saveFlowsToDisk } from './flowPersistence';
 import { pruneOrphanCheckpoints } from './checkpoint';
@@ -51,13 +51,15 @@ import { sameFlowContent } from '../../shared/flowVersions';
 import type { FlowSaveOrigin, FlowVersionRestoreResult, FlowVersionView } from '../../shared/flowVersions';
 import { FlowTriggerRegistry } from './flowTriggers';
 import type { TriggerFire } from './flowTriggers';
-import { FailureStreaks, flowNoticeId, startedOnItsOwn } from './runNotices';
+import { FailureStreaks, notifyOnceInterrupted, notifyRunOutcome } from './runNotices';
 import { shouldDeleteAfterRun } from '../../shared/flowDeleteAfterRun';
 import { FILE_TRIGGER_NAME_VAR } from '../../shared/flowFileTrigger';
 import { flushScheduleState, loadScheduleState, patchTriggerState, pruneScheduleState } from './scheduleState';
 import { FlowQueue, QUEUE_CANCELLED } from './flowQueue';
-import { llmLane } from './lanes';
+import { Mutex, llmLane } from './lanes';
 import { conversationPathKey } from '../conversationPaths';
+import { currentWebCaller } from '../webClient/webCaller';
+import { browserRuns, switchedOnHereOnly, versionReachesOut } from '../webClient/webGuards';
 import { launchedByRelaunch } from '../relaunchFlag';
 import { botCommandAccessMode, normalizeAllowedUserIds, readsOwnerData } from '../../shared/botCommandAccess';
 import type { BotCommandAccessMode } from '../../shared/botCommandAccess';
@@ -95,7 +97,17 @@ export interface FlowBotCommandDef {
 
 type FlowExecutionSource = 'ui' | 'bot' | 'system' | 'chat';
 
+interface QueuedRunOptions {
+  fire?: TriggerFire;
+  onStepProgress?: (progress: StepProgress) => void;
+  stopSignal?: AbortSignal;
+  runInputs?: Record<string, string>;
+  stillWanted?: () => boolean;
+  refused?: () => Promise<string | null>;
+}
+
 const ALREADY_RUNNING = 'Flow is already running';
+const NO_LONGER_WANTED = 'No longer wanted';
 
 export class FlowManager {
   private flows: FlowDefinition[] = [];
@@ -104,11 +116,14 @@ export class FlowManager {
   private _runEndWaiters = new Map<string, Array<() => void>>();
   private _abortControllers = new Map<string, AbortController>();
   private _onBotCommandsChanged: (() => void) | null = null;
+  private replaced = new Map<string, number>();
+  private replacing: Promise<unknown> | null = null;
+  private readonly changes = new Mutex();
   private triggers = new FlowTriggerRegistry((flowId, extraContext, fire) => {
     if (fire?.systemEvent && !this.admitSystemFire(flowId, fire.systemEvent)) return;
-    if (fire?.file) return this.runForFile(flowId, extraContext, fire);
-    if (fire?.message) return this.runForMessages(flowId, extraContext, fire);
-    const { result } = this.createQueueExecution(flowId, extraContext, 'ui', fire);
+    if (fire?.file) return this.runForFile(flowId, extraContext, fire, fire.file);
+    if (fire?.message) return this.runForMessages(flowId, extraContext, fire, fire.message);
+    const result = this.runWhileOn(flowId, extraContext, fire);
     const onceKey = fire?.onceKey;
     if (onceKey) void result.finally(() => patchTriggerState(onceKey, { onceUnfinished: undefined }));
     return result;
@@ -116,7 +131,7 @@ export class FlowManager {
   private queue = new FlowQueue();
   private failureStreaks = new FailureStreaks();
 
-  constructor(deps: FlowExecutorDeps) {
+  constructor(deps: FlowExecutorDeps, private readonly keptElsewhere: () => Promise<KeptFlowIds | null> = async () => ({ flowIds: [], stepIds: [] })) {
     this.deps = deps;
   }
 
@@ -127,12 +142,13 @@ export class FlowManager {
       await saveFlowsToDisk(this.flows);
     }
     await loadScheduleState();
-    if (!flowsFileUnread()) pruneScheduleState(this.flows.map((flow) => flow.id));
+    const elsewhere = flowsFileUnread() ? null : await this.keptElsewhere();
+    if (elsewhere) pruneScheduleState([...this.flows.map((flow) => flow.id), ...elsewhere.flowIds]);
     this.triggers.registerAll(this.flows);
     for (const flow of this.triggers.takeInterruptedOnce()) notifyOnceInterrupted(flow);
     if (launchedByRelaunch()) sendLog('📋 [Flow] Yobi restarted itself — startup triggers skipped');
     else this.triggers.fireStartup();
-    if (this.flows.length > 0) this.pruneFlowData();
+    if (this.flows.length > 0) void this.pruneFlowData();
     sendLog(`📋 [Flow] Loaded ${this.flows.length} flow(s)`);
   }
 
@@ -142,16 +158,46 @@ export class FlowManager {
     sendLog('🛑 [Flow] Shut down — all triggers unregistered');
   }
 
-  private pruneFlowData(): void {
-    const activeStepIds = new Set<string>();
-    for (const flow of this.flows) {
-      for (const step of flow.steps) activeStepIds.add(step.id);
-    }
-    const flowIds = new Set(this.flows.map((flow) => flow.id));
-    void versionedStepIds().then((kept) => {
-      for (const id of kept) activeStepIds.add(id);
-      void pruneOrphanCheckpoints(activeStepIds);
-      pruneFlowMetrics(flowIds, activeStepIds);
+  private pruneFlowData(): Promise<void> {
+    return this.changes.runExclusive(async () => {
+      const [versioned, elsewhere] = await Promise.all([versionedStepIds(), this.keptElsewhere()]);
+      if (!elsewhere) return;
+      const activeStepIds = new Set([...versioned, ...elsewhere.stepIds, ...this.flows.flatMap((flow) => flow.steps.map((step) => step.id))]);
+      pruneFlowMetrics(new Set([...this.flows.map((flow) => flow.id), ...elsewhere.flowIds]), activeStepIds);
+      await pruneOrphanCheckpoints(activeStepIds);
+    }).catch((err: unknown) => {
+      sendLog(`⚠️ [Flow] Could not clear what belonged to deleted flows: ${err instanceof Error ? err.message : String(err)}`);
+    });
+  }
+
+  private async put(next: FlowDefinition[]): Promise<void> {
+    await saveFlowsToDisk(next);
+    const before = this.flows;
+    this.flows = next;
+    const had = new Set(before);
+    const has = new Set(next);
+    for (const flow of before) if (!has.has(flow)) this.triggers.unregister(flow);
+    for (const flow of next) if (!had.has(flow) && flow.enabled) this.triggers.register(flow);
+  }
+
+  replaceAll(flows: readonly FlowDefinition[]): Promise<void> {
+    return this.changes.runExclusive(async () => {
+      const outgoing = this.flows;
+      this.releaseTriggers();
+      this.flows = flows.map((flow) => this.normalizeFlow(flow));
+      const written = saveFlowsToDisk(this.flows);
+      this.replacing = written.catch(() => undefined);
+      try {
+        await written;
+        this.cancelQueuedForChanged(outgoing);
+      } catch (err: unknown) {
+        this.releaseTriggers();
+        this.flows = outgoing;
+        this.triggers.registerAll(outgoing);
+        throw err;
+      } finally {
+        this.replacing = null;
+      }
     });
   }
 
@@ -159,17 +205,21 @@ export class FlowManager {
     this.triggers.unregisterAll(this.flows);
   }
 
-  async reload(): Promise<void> {
+  resume(): void {
     resetFlowVersionCache();
-    this.triggers.unregisterAll(this.flows);
-    const loadedFlows = await loadFlowsFromDisk();
-    this.flows = loadedFlows.map((flow) => this.normalizeFlow(flow));
-    if (JSON.stringify(this.flows) !== JSON.stringify(loadedFlows)) {
-      await saveFlowsToDisk(this.flows);
-    }
+    this.releaseTriggers();
     this.triggers.registerAll(this.flows);
     this._onBotCommandsChanged?.();
-    sendLog(`📋 [Flow] Reloaded ${this.flows.length} flow(s) from disk`);
+    sendLog(`📋 [Flow] ${this.flows.length} restored flow(s) in place`);
+  }
+
+  private cancelQueuedForChanged(outgoing: readonly FlowDefinition[]): void {
+    for (const flow of outgoing) {
+      const now = this.flows.find((f) => f.id === flow.id);
+      if (now && now.enabled === flow.enabled && sameFlowContent(now, flow)) continue;
+      this.replaced.set(flow.id, (this.replaced.get(flow.id) ?? 0) + 1);
+      if (this.queue.cancelQueuedForFlow(flow.id)) sendLog(`⏹️ [Flow] "${flow.name}" was replaced — its waiting run is not carried out`);
+    }
   }
 
   getAll(): FlowDefinition[] {
@@ -241,37 +291,38 @@ export class FlowManager {
     return { ...flow, enabled: false };
   }
 
-  async save(flow: FlowDefinition, origin: FlowSaveOrigin = { source: 'user' }): Promise<FlowDefinition> {
-    const normalizedFlow = this.gateEnabled(this.normalizeFlow(flow));
-    const idx = this.flows.findIndex((f) => f.id === flow.id);
-    normalizedFlow.updatedAt = new Date().toISOString();
-    const previous = idx >= 0 ? this.flows[idx] : undefined;
-    const hadBotTrigger = idx >= 0 ? this.flowHasBotTrigger(this.flows[idx]) : false;
+  save(flow: FlowDefinition, origin: FlowSaveOrigin = { source: 'user' }): Promise<FlowDefinition> {
+    return this.change(flow.id, () => flow, origin);
+  }
 
-    if (idx >= 0) {
-      this.triggers.unregister(this.flows[idx]);
-      this.flows[idx] = normalizedFlow;
-    } else {
-      normalizedFlow.createdAt = normalizedFlow.createdAt || new Date().toISOString();
-      this.flows.push(normalizedFlow);
-    }
-
-    if (normalizedFlow.enabled) {
-      this.triggers.register(normalizedFlow);
-    }
-
-    await saveFlowsToDisk(this.flows);
-    await recordFlowSave(previous, normalizedFlow, origin);
+  async change<T extends FlowDefinition | null>(
+    flowId: string,
+    make: (current: FlowDefinition | undefined) => T | Promise<T>,
+    origin: FlowSaveOrigin,
+  ): Promise<T> {
+    const done = await this.changes.runExclusive(async () => {
+      const replaced = this.flows.find((f) => f.id === flowId);
+      const wanted = await make(replaced);
+      if (!wanted) return null;
+      const now = new Date().toISOString();
+      const saved: FlowDefinition = { ...this.gateEnabled(this.normalizeFlow(wanted)), updatedAt: now };
+      if (!replaced) saved.createdAt ||= now;
+      await this.put(replaced ? this.flows.map((f) => (f === replaced ? saved : f)) : [...this.flows, saved]);
+      await recordFlowSave(replaced, saved, origin);
+      return { previous: replaced, saved };
+    });
+    if (!done) return null as T;
+    const { previous, saved: normalizedFlow } = done;
     if (previous && (previous.enabled !== normalizedFlow.enabled || !sameFlowContent(previous, normalizedFlow))) {
-      this.failureStreaks.clear(flow.id);
+      this.failureStreaks.clear(flowId);
     }
 
-    if (this.flowHasBotTrigger(normalizedFlow) || hadBotTrigger) {
+    if (this.flowHasBotTrigger(normalizedFlow) || (previous && this.flowHasBotTrigger(previous))) {
       this._onBotCommandsChanged?.();
     }
 
-    this.pruneFlowData();
-    return normalizedFlow;
+    void this.pruneFlowData();
+    return normalizedFlow as T;
   }
 
   async listVersions(flowId: string): Promise<FlowVersionView[] | null> {
@@ -281,82 +332,82 @@ export class FlowManager {
   }
 
   async restoreVersion(flowId: string, vid: string): Promise<FlowVersionRestoreResult> {
-    const current = this.flows.find((f) => f.id === flowId);
-    const version = current ? await getFlowVersion(flowId, vid) : null;
-    if (!current || !version) return { ok: false, reason: 'missing' };
-    const { flow, paused } = restoredFlowFrom(current, version.flow);
-    const saved = await this.save(flow, { source: 'restore', restoredFrom: vid });
+    const version = await getFlowVersion(flowId, vid);
+    if (!version) return { ok: false, reason: 'missing' };
+    let paused = false;
+    const saved = await this.change(flowId, async (current) => {
+      if (!current) return null;
+      const restored = restoredFlowFrom(current, version.flow);
+      if (currentWebCaller() && await versionReachesOut(current, restored.flow)) throw new Error(t(getLangCache(), 'web.refused.here'));
+      paused = restored.paused;
+      return restored.flow;
+    }, { source: 'restore', restoredFrom: vid });
+    if (!saved) return { ok: false, reason: 'missing' };
     sendToRenderer(IPC.FLOW_UPDATED, saved);
     sendLog(`🕘 [Flow] "${saved.name}" restored to an earlier version${paused ? ', switched off for review' : ''}`);
     return { ok: true, flow: saved, paused };
   }
 
-  async delete(flowId: string): Promise<boolean> {
-    const idx = this.flows.findIndex((f) => f.id === flowId);
-    if (idx < 0) return false;
-    const hadBotTrigger = this.flowHasBotTrigger(this.flows[idx]);
-    this.triggers.unregister(this.flows[idx]);
-    this.flows.splice(idx, 1);
-    await saveFlowsToDisk(this.flows);
-    await deleteFlowMemory([flowId], this.flows.map((f) => f.id));
-    await deleteFlowVersions([flowId]);
-    if (hadBotTrigger) {
-      this._onBotCommandsChanged?.();
-    }
-    this.pruneFlowData();
-    return true;
+  delete(flowId: string): Promise<boolean> {
+    return this.deleteMany([flowId]);
   }
 
-  async deleteMany(flowIds: string[]): Promise<boolean> {
+  async deleteMany(flowIds: string[], only: (flow: FlowDefinition) => boolean = () => true): Promise<boolean> {
     const idSet = new Set(flowIds);
-    const removed = this.flows.filter((f) => idSet.has(f.id));
+    const removed = await this.changes.runExclusive(async () => {
+      const going = this.flows.filter((f) => idSet.has(f.id) && only(f));
+      if (going.length === 0) return going;
+      await this.put(this.flows.filter((f) => !going.includes(f)));
+      await deleteFlowMemory(going.map((f) => f.id), this.flows.map((f) => f.id));
+      await deleteFlowVersions(going.map((f) => f.id));
+      return going;
+    });
     if (removed.length === 0) return false;
-    let hadBotTrigger = false;
-    for (const flow of removed) {
-      if (this.flowHasBotTrigger(flow)) hadBotTrigger = true;
-      this.triggers.unregister(flow);
-    }
-    this.flows = this.flows.filter((f) => !idSet.has(f.id));
-    await saveFlowsToDisk(this.flows);
-    await deleteFlowMemory(removed.map((f) => f.id), this.flows.map((f) => f.id));
-    await deleteFlowVersions(removed.map((f) => f.id));
-    if (hadBotTrigger) {
+    if (removed.some((flow) => this.flowHasBotTrigger(flow))) {
       this._onBotCommandsChanged?.();
     }
-    this.pruneFlowData();
+    void this.pruneFlowData();
     return true;
   }
 
   async setEnabledMany(flowIds: string[], enabled: boolean): Promise<FlowDefinition[]> {
     const idSet = new Set(flowIds);
-    let hadBotTrigger = false;
-    for (const flow of this.flows) {
-      if (!idSet.has(flow.id) || flow.enabled === enabled) continue;
-      const missing = enabled ? missingRequiredVariables(flow) : [];
-      if (missing.length > 0) {
-        const names = missing.map((v) => v.label || v.key).join(', ');
-        sendLog(`🚫 [Flow] Flow "${flow.name}" cannot be enabled — missing required settings: ${names}`);
-        continue;
+    const switched = await this.changes.runExclusive(async () => {
+      if (enabled && currentWebCaller()) {
+        for (const flow of this.flows) {
+          if (idSet.has(flow.id) && await switchedOnHereOnly(flow)) throw new Error(t(getLangCache(), 'web.refused.here'));
+        }
       }
-      this.triggers.unregister(flow);
-      flow.enabled = enabled;
-      flow.updatedAt = new Date().toISOString();
-      this.failureStreaks.clear(flow.id);
-      if (enabled) this.triggers.register(flow);
-      if (this.flowHasBotTrigger(flow)) hadBotTrigger = true;
-    }
-    await saveFlowsToDisk(this.flows);
-    if (hadBotTrigger) {
+      const changed: FlowDefinition[] = [];
+      const next = this.flows.map((flow) => {
+        if (!idSet.has(flow.id) || flow.enabled === enabled) return flow;
+        const wanted = this.gateEnabled({ ...flow, enabled, updatedAt: new Date().toISOString() });
+        if (wanted.enabled !== enabled) return flow;
+        changed.push(wanted);
+        return wanted;
+      });
+      if (changed.length > 0) await this.put(next);
+      return changed;
+    });
+    for (const flow of switched) this.failureStreaks.clear(flow.id);
+    if (switched.some((flow) => this.flowHasBotTrigger(flow))) {
       this._onBotCommandsChanged?.();
     }
     return this.flows;
   }
 
-  async duplicate(flowId: string): Promise<FlowDefinition | null> {
-    const idx = this.flows.findIndex((f) => f.id === flowId);
-    if (idx < 0) return null;
-    const source = this.flows[idx];
-    const duplicated: FlowDefinition = {
+  duplicate(flowId: string): Promise<FlowDefinition | null> {
+    return this.changes.runExclusive(async () => {
+      const source = this.flows.find((f) => f.id === flowId);
+      if (!source) return null;
+      const duplicated = this.copyOf(source);
+      await this.put(this.flows.flatMap((flow) => (flow === source ? [flow, duplicated] : [flow])));
+      return duplicated;
+    });
+  }
+
+  private copyOf(source: FlowDefinition): FlowDefinition {
+    return {
       ...source,
       id: createEntityId(),
       enabled: false,
@@ -377,24 +428,22 @@ export class FlowManager {
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
-    this.flows.splice(idx + 1, 0, duplicated);
-    await saveFlowsToDisk(this.flows);
-    return duplicated;
   }
 
-  async reorder(orderedIds: string[]): Promise<FlowDefinition[]> {
-    const byId = new Map(this.flows.map((f) => [f.id, f]));
-    const next: FlowDefinition[] = [];
-    for (const id of orderedIds) {
-      const flow = byId.get(id);
-      if (flow) { next.push(flow); byId.delete(id); }
-    }
-    for (const flow of this.flows) {
-      if (byId.has(flow.id)) next.push(flow);
-    }
-    this.flows.splice(0, this.flows.length, ...next);
-    await saveFlowsToDisk(this.flows);
-    return this.flows;
+  reorder(orderedIds: string[]): Promise<FlowDefinition[]> {
+    return this.changes.runExclusive(async () => {
+      const byId = new Map(this.flows.map((f) => [f.id, f]));
+      const next: FlowDefinition[] = [];
+      for (const id of orderedIds) {
+        const flow = byId.get(id);
+        if (flow) { next.push(flow); byId.delete(id); }
+      }
+      for (const flow of this.flows) {
+        if (byId.has(flow.id)) next.push(flow);
+      }
+      await this.put(next);
+      return this.flows;
+    });
   }
 
   setQueueChangeCallback(cb: () => void): void {
@@ -467,9 +516,7 @@ export class FlowManager {
     flowId: string,
     extraContext?: Record<string, string>,
     source: FlowExecutionSource = 'ui',
-    fire?: TriggerFire,
-    onStepProgress?: (progress: StepProgress) => void,
-    stopSignal?: AbortSignal,
+    { fire, onStepProgress, stopSignal, runInputs, stillWanted, refused }: QueuedRunOptions = {},
   ): { taskId: string; result: Promise<FlowExecutionResult> } {
     const flow = this.flowById(flowId);
     const taskId = createEntityId();
@@ -494,7 +541,7 @@ export class FlowManager {
       };
     }
 
-    const missing = missingRequiredVariables(flow);
+    const missing = missingRequiredVariables(flow, runInputs);
     if (missing.length > 0) {
       const names = missing.map((v) => v.label || v.key).join(', ');
       sendLog(`🚫 [Flow] Flow "${flow.name}" is missing required settings: ${names}`);
@@ -514,17 +561,35 @@ export class FlowManager {
       [SIGNED_IN_SITES_RUN_KEY]: _signedInSites,
       [BOT_RUN_KEY]: _botRun,
       [PUBLIC_WEB_RUN_KEY]: _publicWeb,
-      ...callerContext
+      [SCRATCH_RUN_KEY]: _scratch,
+      ...givenContext
     } = extraContext ?? {};
+    const callerContext = runInputs && Object.keys(runInputs).length > 0
+      ? { ...givenContext, ...runInputs, [SCRATCH_RUN_KEY]: '1' }
+      : givenContext;
     const runContext = source === 'chat'
       ? { ...callerContext, [INTERACTIVE_RUN_KEY]: '1' }
       : source === 'bot' ? { ...callerContext, [BOT_RUN_KEY]: '1' } : callerContext;
     const stop = new AbortController();
+    const asReplaced = this.replaced.get(flowId);
+    const byBrowser = currentWebCaller() !== undefined;
     const runSignal = stopSignal ? AbortSignal.any([stop.signal, stopSignal]) : stop.signal;
     const result = this.queue.enqueue(
       taskId,
       `[Flow] ${flow.name || flowId}`,
-      async () => this.execute(flowId, await withRunMarks(runContext, source === 'bot'), fire, onStepProgress, runSignal),
+      async () => {
+        const context = await withRunMarks(runContext, source === 'bot');
+        for (;;) {
+          while (this.replacing) await this.replacing;
+          if (this.replaced.get(flowId) !== asReplaced) throw new Error(QUEUE_CANCELLED);
+          const asked = this.flows.find((f) => f.id === flowId);
+          const why = refused ? await refused() : byBrowser && !await browserRuns(flowId, this.flows) ? t(getLangCache(), 'web.refused.here') : null;
+          if (why) return this.failureResult(flowId, 'No longer allowed', flow.steps.length, why);
+          if (!this.replacing && this.flows.find((f) => f.id === flowId) === asked) break;
+        }
+        if (stillWanted?.() === false) return this.failureResult(flowId, NO_LONGER_WANTED, flow.steps.length);
+        return this.execute(flowId, context, fire, onStepProgress, runSignal);
+      },
       (err) => {
         const message = err instanceof Error ? err.message : String(err);
         if (message !== QUEUE_CANCELLED) return this.failureResult(flowId, message, flow.steps.length);
@@ -547,18 +612,21 @@ export class FlowManager {
     flowId: string,
     extraContext?: Record<string, string>,
     source: FlowExecutionSource = 'ui',
+    runInputs?: Record<string, string>,
   ): Promise<FlowExecutionResult> {
-    return this.createQueueExecution(flowId, extraContext, source).result;
+    return this.createQueueExecution(flowId, extraContext, source, { runInputs }).result;
   }
 
   queueExecutionWithId(
     flowId: string,
     extraContext?: Record<string, string>,
     source: FlowExecutionSource = 'ui',
-    onStepProgress?: (progress: StepProgress) => void,
+    onStepProgress?: QueuedRunOptions['onStepProgress'],
     stopSignal?: AbortSignal,
+    runInputs?: Record<string, string>,
+    refused?: QueuedRunOptions['refused'],
   ): { taskId: string; result: Promise<FlowExecutionResult> } {
-    const execution = this.createQueueExecution(flowId, extraContext, source, undefined, onStepProgress, stopSignal);
+    const execution = this.createQueueExecution(flowId, extraContext, source, { onStepProgress, stopSignal, runInputs, refused });
     stopSignal?.addEventListener('abort', () => { this.cancelQueuedTask(execution.taskId); }, { once: true });
     return execution;
   }
@@ -581,14 +649,15 @@ export class FlowManager {
     if (!this.flows.some((flow) => flow.id === flowId)) return null;
     await this.setEnabledMany([flowId], true);
     const flow = this.flows.find((candidate) => candidate.id === flowId) ?? null;
-    if (flow) sendToRenderer(IPC.FLOW_UPDATED, flow);
+    if (flow) sendToRenderer(IPC.FLOWS_CHANGED);
     return flow;
   }
 
   async replaceFlowFromAgent(candidate: FlowDefinition): Promise<FlowDefinition> {
-    const current = this.flows.find((flow) => flow.id === candidate.id);
-    if (!current) throw new Error('That flow no longer exists, so the change was not saved');
-    const saved = await this.save({ ...candidate, enabled: current.enabled && candidate.enabled }, { source: 'ai-edit' });
+    const saved = await this.change(candidate.id, (current) => {
+      if (!current) throw new Error('That flow no longer exists, so the change was not saved');
+      return { ...candidate, enabled: current.enabled && candidate.enabled };
+    }, { source: 'ai-edit' });
     sendToRenderer(IPC.FLOW_UPDATED, saved);
     return saved;
   }
@@ -686,7 +755,11 @@ export class FlowManager {
     return removedFromQueue;
   }
 
-  async execute(
+  execute(...args: Parameters<FlowManager['executeNow']>): Promise<FlowExecutionResult> {
+    return withClipboardHidden(() => this.executeNow(...args));
+  }
+
+  private async executeNow(
     flowId: string,
     extraContext?: Record<string, string>,
     fire?: TriggerFire,
@@ -714,8 +787,8 @@ export class FlowManager {
     const stopRun = (): void => controller.abort();
     if (stopSignal?.aborted) controller.abort();
     else stopSignal?.addEventListener('abort', stopRun, { once: true });
-    const event: FlowExecutionEvent = { flowId, name: flow.name };
-    sendToRenderer(IPC.FLOW_EXECUTION_STARTED, event);
+    const event: FlowExecutionEvent = { flowId, name: flow.name, runId: createEntityId() };
+    sendToRenderer(IPC.FLOW_EXECUTION_STARTED, { ...event, steps: flow.steps } satisfies FlowExecutionEvent);
     let outcome: FlowExecutionEvent['outcome'] = 'failed';
 
     try {
@@ -735,9 +808,9 @@ export class FlowManager {
       ));
       outcome = result.aborted ? 'stopped' : result.success ? 'succeeded' : 'failed';
       this.recordRunMetrics(result);
-      const deleted = fire?.oneTimeSchedule === true && await this.deleteAfterOneTimeRun(flowId, result);
-      this.notifyRunOutcome(flow, result, deleted, fire);
-      return result;
+      const deleted = fire?.oneTimeSchedule === true && await this.deleteAfterOneTimeRun(flowId, result, fire.scheduledFlow ?? flow);
+      notifyRunOutcome(this.failureStreaks, flow, result, deleted, fire);
+      return { ...result, runId: event.runId };
     } finally {
       stopSignal?.removeEventListener('abort', stopRun);
       closeRunPages(flowId);
@@ -746,7 +819,7 @@ export class FlowManager {
       const waiters = this._runEndWaiters.get(runKey) ?? [];
       this._runEndWaiters.delete(runKey);
       for (const wake of waiters) wake();
-      sendToRenderer(IPC.FLOW_EXECUTION_ENDED, { flowId, name: flow.name, outcome } satisfies FlowExecutionEvent);
+      sendToRenderer(IPC.FLOW_EXECUTION_ENDED, { ...event, outcome } satisfies FlowExecutionEvent);
       this.blankWorkerWhenIdle();
     }
   }
@@ -761,16 +834,37 @@ export class FlowManager {
     return true;
   }
 
+  private async runWhileOn(
+    flowId: string,
+    extraContext: Record<string, string> | undefined,
+    fire: TriggerFire | undefined,
+  ): Promise<FlowExecutionResult> {
+    const onNow = (): FlowDefinition | undefined => this.flows.find((flow) => flow.id === flowId && flow.enabled);
+    const stillWanted = (): boolean => {
+      const flow = onNow();
+      return flow !== undefined && (fire?.onceDue === undefined || [flow.trigger, ...(flow.extraTriggers ?? [])].some((trigger) => (
+        trigger.type === 'cron' && resolveScheduleMode(trigger) === 'once' && onceDueAt(trigger)?.getTime() === fire.onceDue
+      )));
+    };
+    const result = await this.createQueueExecution(flowId, extraContext, 'ui', { fire, stillWanted }).result;
+    if (result.error === NO_LONGER_WANTED) {
+      const why = onNow() ? 'its schedule was changed' : 'was switched off';
+      sendLog(`⏹️ [Flow] "${this.flowById(flowId)?.name ?? flowId}" ${why} while its run waited — not run`);
+    }
+    return result;
+  }
+
   private runForFile(
     flowId: string,
     extraContext: Record<string, string> | undefined,
     fire: TriggerFire,
+    stillWanted: () => boolean,
   ): Promise<FlowExecutionResult | undefined> {
     const fileName = extraContext?.[FILE_TRIGGER_NAME_VAR] ?? '';
     return this.runWhenFree(flowId, extraContext, fire, {
-      stillWanted: () => this.triggers.watchesFiles(flowId),
+      stillWanted,
       waiting: `📂 [Flow] "${fileName}" waits for the run of "${this.flowById(flowId)?.name ?? flowId}" in progress`,
-      dropped: `📂 [Flow] "${fileName}" waited for a flow that stopped watching — not run`,
+      dropped: `📂 [Flow] "${fileName}" waited for a flow that no longer watches for it — not run`,
     });
   }
 
@@ -778,12 +872,13 @@ export class FlowManager {
     flowId: string,
     extraContext: Record<string, string> | undefined,
     fire: TriggerFire,
+    stillWanted: () => boolean,
   ): Promise<FlowExecutionResult | undefined> {
     const name = this.flowById(flowId)?.name ?? flowId;
     return this.runWhenFree(flowId, extraContext, fire, {
-      stillWanted: () => this.triggers.hearsMessages(flowId),
+      stillWanted,
       waiting: `💬 [Flow] messages wait for the run of "${name}" in progress`,
-      dropped: `💬 [Flow] messages waited for "${name}", which stopped listening — not run`,
+      dropped: `💬 [Flow] messages waited for "${name}", which stopped listening to that chat — not run`,
     });
   }
 
@@ -793,11 +888,11 @@ export class FlowManager {
     fire: TriggerFire,
     how: { stillWanted: () => boolean; waiting: string; dropped: string },
   ): Promise<FlowExecutionResult | undefined> {
-    let waited = false;
+    let told = false;
     for (;;) {
       if (this._running.has(flowId)) {
-        if (!waited) sendLog(how.waiting);
-        waited = true;
+        if (!told) sendLog(how.waiting);
+        told = true;
         await new Promise<void>((resolve) => {
           const list = this._runEndWaiters.get(flowId);
           if (list) list.push(resolve);
@@ -805,22 +900,24 @@ export class FlowManager {
         });
         continue;
       }
-      if (waited && !how.stillWanted()) {
+      const result = how.stillWanted()
+        ? await this.createQueueExecution(flowId, extraContext, 'ui', { fire, stillWanted: how.stillWanted }).result
+        : undefined;
+      if (!result || result.error === NO_LONGER_WANTED) {
         sendLog(how.dropped);
         return undefined;
       }
-      const result = await this.createQueueExecution(flowId, extraContext, 'ui', fire).result;
       if (result.error !== ALREADY_RUNNING) return result;
-      waited = true;
     }
   }
 
-  private async deleteAfterOneTimeRun(flowId: string, result: FlowExecutionResult): Promise<boolean> {
-    const current = this.flows.find((f) => f.id === flowId);
-    if (!current || !shouldDeleteAfterRun(current, result)) return false;
-    await this.delete(flowId);
+  private async deleteAfterOneTimeRun(flowId: string, result: FlowExecutionResult, scheduled: FlowDefinition): Promise<boolean> {
+    const deleted = await this.deleteMany([flowId], (current) => (
+      shouldDeleteAfterRun(current, result) && current.enabled === scheduled.enabled && sameFlowContent(current, scheduled)
+    ));
+    if (!deleted) return false;
     sendToRenderer(IPC.FLOW_REMOVED, flowId);
-    sendLog(`🗑️ [Flow] One-time flow "${current.name}" ran and was deleted`);
+    sendLog(`🗑️ [Flow] One-time flow "${scheduled.name}" ran and was deleted`);
     return true;
   }
 
@@ -836,77 +933,6 @@ export class FlowManager {
       at: result.completedAt,
       message: result.success ? result.softFailureError : (result.displayError ?? result.error),
     });
-  }
-
-  private notifyRunOutcome(
-    flow: FlowDefinition,
-    result: FlowExecutionResult,
-    deleted: boolean,
-    fire: TriggerFire | undefined,
-  ): void {
-    if (result.aborted) return;
-    const strings = getLangCache();
-    const builtin = isBuiltinFlowId(flow.id);
-    const noticeId = builtin ? undefined : flowNoticeId(flow.id);
-    if (deleted) {
-      this.failureStreaks.clear(flow.id);
-      sendWebNotification(
-        t(strings, 'notify.flow.deletedAfterRun.title'),
-        t(strings, 'notify.flow.deletedAfterRun.body', { flow: flow.name }),
-        'success',
-        undefined,
-        noticeId,
-      );
-      return;
-    }
-    const softFailures = result.softFailures ?? 0;
-    if (result.success && softFailures > 0) {
-      this.failureStreaks.clear(flow.id);
-      if (!config.notifyEvents.flowFailure && !config.notifyEvents.flowSuccess) return;
-      sendWebNotification(
-        t(strings, 'notify.flow.partial.title'),
-        t(strings, 'notify.flow.partial.body', {
-          flow: flow.name,
-          count: String(softFailures),
-          error: compactPreview(result.softFailureError ?? '', 90),
-        }),
-        'warning',
-        undefined,
-        noticeId,
-      );
-    } else if (result.success) {
-      const failedRuns = this.failureStreaks.succeeded(flow.id);
-      if (failedRuns > 0 && config.notifyEvents.flowFailure) {
-        sendWebNotification(
-          t(strings, 'notify.flow.recovered.title'),
-          t(strings, 'notify.flow.recovered.body', { flow: flow.name, count: String(failedRuns) }),
-          'success',
-          undefined,
-          noticeId,
-        );
-      } else if (config.notifyEvents.flowSuccess) {
-        sendWebNotification(
-          t(strings, 'notify.flow.success.title'),
-          t(strings, 'notify.flow.success.body', { flow: flow.name }),
-          'success',
-          undefined,
-          noticeId,
-        );
-      }
-    } else if (config.notifyEvents.flowFailure && config.notifyOnComplete) {
-      const message = result.displayError ?? localizeUserFacingError(result.error ?? '', strings);
-      if (!builtin && !this.failureStreaks.failed(flow.id, message, startedOnItsOwn(fire))) {
-        sendLog(`🔕 [Flow] "${flow.name}" failed the same way again — not notified`);
-        return;
-      }
-      sendWebNotification(
-        t(strings, 'notify.flow.failure.title'),
-        t(strings, 'notify.flow.failure.body', { flow: flow.name, error: compactPreview(message, 90) }),
-        'error',
-        undefined,
-        noticeId,
-      );
-    }
   }
 
   private normalizeFlow(flow: FlowDefinition): FlowDefinition {
@@ -927,15 +953,4 @@ export class FlowManager {
     if (variablesNeedNorm) next.variables = variables;
     return next;
   }
-}
-
-function notifyOnceInterrupted(flow: FlowDefinition): void {
-  const strings = getLangCache();
-  sendWebNotification(
-    t(strings, 'notify.flow.onceInterrupted.title'),
-    t(strings, 'notify.flow.onceInterrupted.body', { flow: flow.name }),
-    'error',
-    undefined,
-    flowNoticeId(flow.id),
-  );
 }

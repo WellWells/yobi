@@ -1,6 +1,8 @@
 import React from 'react';
 import { Select } from '@mantine/core';
 import type { SelectProps } from '@mantine/core';
+import { useHandheld } from '../hooks/useHandheld';
+import { PhoneSelect } from './PhoneSelect';
 import { Z_POPOVER } from '../config/zLayers';
 import type { AccessibleNameProps } from './a11y';
 
@@ -12,6 +14,14 @@ export type SelectDropdownProps = Omit<SelectProps, 'data' | 'onChange' | 'label
   onChange: (value: string) => void;
 } & AccessibleNameProps;
 
+function forPhone(props: Partial<SelectProps>): Omit<React.ComponentProps<typeof PhoneSelect>, 'value' | 'options' | 'onChange'> {
+  const { id, label, description, error, placeholder, leftSection, required, withAsterisk, w, maw, miw, flex, mt, mb, style } = props;
+  return {
+    id, label, description, error, placeholder, leftSection, required, withAsterisk, w, maw, miw, flex, mt, mb, style,
+    'aria-label': props['aria-label'], 'aria-labelledby': props['aria-labelledby'],
+  };
+}
+
 export const SelectDropdown: React.FC<SelectDropdownProps> = ({
   value,
   options,
@@ -19,7 +29,12 @@ export const SelectDropdown: React.FC<SelectDropdownProps> = ({
   disabled,
   styles,
   ...rest
-}) => (
+}) => {
+  const handheld = useHandheld();
+  if (handheld && !rest.searchable && !rest.renderOption) {
+    return <PhoneSelect {...forPhone(rest)} value={value} options={options} onChange={onChange} onPointerDown={rest.onDropdownOpen} disabled={disabled} />;
+  }
+  return (
   <Select
     value={value}
     data={options}
@@ -48,4 +63,5 @@ export const SelectDropdown: React.FC<SelectDropdownProps> = ({
     }}
     {...rest}
   />
-);
+  );
+};

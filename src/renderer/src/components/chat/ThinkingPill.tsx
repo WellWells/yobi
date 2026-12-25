@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Menu } from '@mantine/core';
-import { Lightbulb } from 'lucide-react';
+import { Menu } from '../AppMenu';
 import { useAppStore } from '../../store/appStore';
 import { useI18nStore } from '../../store/i18nStore';
 import { loginRequiredProviderForUrl } from '../../../../shared/types';
@@ -8,6 +7,7 @@ import {
   thinkingControl,
   thinkingLevelLabel,
   thinkingPillLabel,
+  type ThinkingControl,
   type ThinkingLevelProvider,
   type ThinkingProvider,
 } from '../../config/thinkingControl';
@@ -19,19 +19,18 @@ import { chooseChatgptModel } from './ChatgptModelMenu';
 
 const MENU_Z = 20;
 
-function setThinking(provider: ThinkingProvider, on: boolean): void {
+export function setThinking(provider: ThinkingProvider, on: boolean): void {
   if (provider === 'gemini') chooseGeminiModel({ extendedThinking: on });
   else if (provider === 'claude') chooseClaudeModel({ thinking: on });
   else chooseChatgptModel({ thinking: on });
 }
 
-function setLevel(provider: ThinkingLevelProvider, id: string): void {
+export function setThinkingLevel(provider: ThinkingLevelProvider, id: string): void {
   if (provider === 'claude') chooseClaudeModel({ effort: id });
   else chooseChatgptModel({ effort: id });
 }
 
-export const ThinkingPill: React.FC<{ url: string; menuDirection: MenuDirection }> = ({ url, menuDirection }) => {
-  const t = useI18nStore((s) => s.t);
+export function useThinkingControl(url: string): ThinkingControl {
   const gemini = useAppStore((s) => s.geminiModels);
   const claude = useAppStore((s) => s.claudeModels);
   const chatgpt = useAppStore((s) => s.chatgptModels);
@@ -39,29 +38,26 @@ export const ThinkingPill: React.FC<{ url: string; menuDirection: MenuDirection 
     const provider = loginRequiredProviderForUrl(url);
     return provider !== null && s.accountStatuses[provider] === false;
   });
+  return thinkingControl(url, { gemini, claude, chatgpt, signedOut });
+}
+
+export const ThinkingPill: React.FC<{ url: string; menuDirection: MenuDirection }> = ({ url, menuDirection }) => {
+  const t = useI18nStore((s) => s.t);
   const [open, setOpen] = useState(false);
   useEffect(() => setOpen(false), [url]);
 
-  const control = thinkingControl(url, { gemini, claude, chatgpt, signedOut });
+  const control = useThinkingControl(url);
   const label = thinkingPillLabel(control, t);
-  const icon = <Lightbulb size={14} />;
 
-  if (control.kind !== 'menu') {
-    const on = control.kind === 'toggle' && control.on;
+  if (control.kind === 'none') return null;
+  if (control.kind === 'toggle') {
     return (
       <ComposerPill
-        variant="subtle"
-        icon={icon}
         label={label}
         chevron={false}
-        collapsible
         open={false}
-        accent={on}
-        aria-pressed={control.kind === 'toggle' ? on : undefined}
-        disabled={control.kind === 'none'}
-        onClick={() => {
-          if (control.kind === 'toggle') setThinking(control.provider, !control.on);
-        }}
+        aria-pressed={control.on}
+        onClick={() => setThinking(control.provider, !control.on)}
       />
     );
   }
@@ -86,12 +82,8 @@ export const ThinkingPill: React.FC<{ url: string; menuDirection: MenuDirection 
     >
       <Menu.Target>
         <ComposerPill
-          variant="subtle"
-          icon={icon}
           label={label}
-          collapsible
           open={open}
-          accent={control.active}
           onClick={() => setOpen((current) => !current)}
         />
       </Menu.Target>
@@ -108,7 +100,7 @@ export const ThinkingPill: React.FC<{ url: string; menuDirection: MenuDirection 
           </>
         )}
         <Menu.Label>{t('chat.thinkingMode.effort')}</Menu.Label>
-        <Menu.RadioGroup value={control.level} onChange={(id) => setLevel(provider, id)}>
+        <Menu.RadioGroup value={control.level} onChange={(id) => setThinkingLevel(provider, id)}>
           {control.levels.map((level) => (
             <Menu.RadioItem key={level.id} value={level.id} closeMenuOnClick>
               {thinkingLevelLabel(provider, level, t)}

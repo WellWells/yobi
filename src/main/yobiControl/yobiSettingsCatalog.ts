@@ -1,10 +1,10 @@
 import {
-  AGENT_ASK_TTL_MAX_MINUTES, AGENT_ASK_TTL_MIN_MINUTES, BYOK_CONCURRENCY_MAX, BYOK_CONCURRENCY_MIN, DEFAULT_LINK_ANALYSIS,
-  MAPS_PHOTO_COUNT_MAX, MAPS_PHOTO_STANDARD_SIDE, MAX_CAPTURE_MARGIN, MAX_CAPTURE_WIDTH, MAX_CARD_OPACITY, MIN_CARD_OPACITY,
+  AGENT_ASK_TTL_MAX_MINUTES, AGENT_ASK_TTL_MIN_MINUTES, BOT_PLATFORMS, BYOK_CONCURRENCY_MAX, BYOK_CONCURRENCY_MIN, DEFAULT_LINK_ANALYSIS,
+  BOT_PLATFORM_NAMES, MAPS_PHOTO_COUNT_MAX, MAPS_PHOTO_STANDARD_SIDE, MAX_CAPTURE_MARGIN, MAX_CAPTURE_WIDTH, MAX_CARD_OPACITY, MIN_CARD_OPACITY,
   MIN_CAPTURE_WIDTH, PROVIDERS, resolveByokConcurrency,
 } from '../../shared/types';
-import type { HotkeyBindResult, LinkAnalysisPreferences, NotifyEventPrefs, PromptPreferences } from '../../shared/types';
-import { THEME_DEFS } from '../../shared/themes';
+import type { BotPlatform, HotkeyBindResult, LinkAnalysisPreferences, NotifyEventPrefs, PromptPreferences } from '../../shared/types';
+import { PICKABLE_THEMES } from '../../shared/themes';
 import { READING_FONTS, readingPrefsFromConfig } from '../../shared/readingPrefs';
 import { CAPTURE_BACKGROUND_STYLES, CAPTURE_DIRECTIONS, CAPTURE_PALETTES } from '../../shared/capturePalettes';
 import { BOT_DOWNLOAD_CAP_CHOICES, DOWNLOADS_KEEP_CHOICES, normalizeBotDownloadCap, normalizeDownloadsKeep } from '../../shared/downloads';
@@ -13,6 +13,7 @@ import { BUILTIN_CONNECTORS } from '../../shared/builtinConnectors';
 import { PROMPT_TEMPLATE_MAX_CHARS } from '../../shared/promptAuthor';
 import { STORY_STYLES, normalizeStoryStyle } from '../../shared/storyPrompts';
 import { config, getHiddenSources } from '../config';
+import { compressionOptions } from '../../shared/imageTools';
 import { EDITOR_PRESET_IDS } from '../editorPresets';
 import { currentLinkRecognition } from '../linkRecognition';
 import { getMcpRegistry } from '../mcp';
@@ -20,13 +21,17 @@ import {
   applyBotByokCommands, applyBuiltinCommands, applyCaptureSettings, applyCloseToTray, applyHiddenSources, applyHotkey, applyLaunchAtStartupSetting,
   applyLayoutMode, applyLinkAnalysis, applyLinkRecognition, applyLocale, applyMarkdownZoom, applyMetricsEnabled,
   applyNotifyEvents, applyNotifyOnComplete, applyPlainFlag, applyPromptPreferences, applyProviderCommands, applyQuickExport, applyReadingPrefs,
-  applyRegionHotkey, applyResponseTimeout, applyStoryStyle, applyTheme, applyYoutubePrompt,
+  applyRegionHotkey, applyResponseTimeout, applyStoryStyle, applyTelegramReplaceLink, applyTheme, applyYoutubePrompt, setBotEnabled,
 } from '../ipc/settingsApply';
 import { applyEditorSettings } from '../ipc/composerEditor';
 import { applyShareSettings } from '../ipc/share';
 import { applyByokConcurrency } from '../ipc/byok';
+import { applyMemoryEnabled } from '../ipc/memory';
+import { loadUserMemory } from '../memory/memoryStore';
 import { setBotDownloadCap, setDownloadsKeep } from '../ipc/ytdl';
 import { listLanguagePacks } from '../ipc/locale';
+import { flowsSendingThrough } from './botFlows';
+import { getYobiControlHost } from './yobiControlHost';
 import type { SettingSpec } from './yobiSettings';
 
 const CUSTOM_INSTRUCTIONS_MAX = 4_000;
@@ -73,6 +78,48 @@ async function setKeyCommandsOn(list: string[]): Promise<void> {
   await applyBotByokCommands(Object.fromEntries(keyCommandChoices()
     .filter((choice) => !on.has(choice))
     .map((choice) => [choice.slice(choice.indexOf(':') + 1), false])));
+}
+
+const BOT_ROW_IDS: Readonly<Record<BotPlatform, string>> = {
+  telegram: 'telegram', line: 'line', discord: 'discord', slack: 'slack', lineSelf: 'line_pc',
+};
+
+function botHasSignIn(platform: BotPlatform): boolean {
+  switch (platform) {
+    case 'telegram': return Boolean(config.telegram.botToken.trim());
+    case 'line': return Boolean(config.line.channelAccessToken.trim() && config.line.channelSecret.trim());
+    case 'discord': return Boolean(config.discord.botToken.trim());
+    case 'slack': return Boolean(config.slack.botToken.trim() && config.slack.appToken.trim());
+    case 'lineSelf': return true;
+  }
+}
+
+function botRow(platform: BotPlatform): SettingSpec {
+  return {
+    id: `bots.${BOT_ROW_IDS[platform]}`, section: 'bots', kind: 'boolean',
+    about: platform === 'lineSelf'
+      ? 'The LINE PC bot, which answers as the user, is on; it can only be turned off here, and only on the computer'
+      : `The ${BOT_PLATFORM_NAMES[platform]} bot is on; changed only on the computer, never from a bot chat`,
+    read: () => config[platform].enabled,
+    check: (on: boolean, caller) => {
+      if (on === config[platform].enabled) return null;
+      if (caller.bot || caller.phone) return `cannot be changed from a ${caller.bot ? 'bot chat' : 'phone'}, only on the computer. Say whether the bot is on now, and that the user changes it in Yobi on the computer: Settings › Bot Integrations`;
+      if (!on) return null;
+      if (platform === 'lineSelf') return 'answers as the user, so only the user turns it on, in Settings';
+      return botHasSignIn(platform) ? null : 'has no sign-in saved yet; the user sets it up in Settings first';
+    },
+    sideEffect: (on: boolean) => {
+      const count = on ? 0 : flowsSendingThrough(platform, getYobiControlHost()?.listFlows() ?? []).length;
+      if (count === 0) return null;
+      return {
+        key: 'settings',
+        value: `${count} flows that are on send through the ${BOT_PLATFORM_NAMES[platform]} bot and will fail to send`,
+        valueKey: 'agent.mcp.confirm.botOffFlows',
+        vars: { bot: BOT_PLATFORM_NAMES[platform], count: String(count) },
+      };
+    },
+    write: async (on: boolean) => { await setBotEnabled(platform, on); },
+  };
 }
 
 function notifyRow(key: keyof NotifyEventPrefs, id: string, about: string): SettingSpec {
@@ -128,8 +175,15 @@ function linkRows(): SettingSpec[] {
       read: () => currentLinkRecognition().maps,
       write: (on: boolean) => { applyLinkRecognition('maps', on); },
     },
+    {
+      id: 'links.sites', section: 'links', kind: 'boolean',
+      about: 'Links to the sites below (not maps) run Yobi\'s built-in readers; off, every such link is an ordinary message, and each site keeps its own switch for when this is on again',
+      read: () => currentLinkRecognition().sitesOn,
+      write: (on: boolean) => { applyLinkRecognition('sites', on); },
+    },
     ...state.sites.map(({ site }): SettingSpec => ({
-      id: `links.${site}`, section: 'links', about: `A ${site} link runs Yobi's built-in reader for it`, kind: 'boolean',
+      id: `links.${site}`, section: 'links', kind: 'boolean',
+      about: `A ${site} link runs Yobi's built-in reader for it${state.sitesOn ? '' : ' (no effect while links.sites is off)'}`,
       read: () => currentLinkRecognition().sites.find((entry) => entry.site === site)?.on ?? false,
       write: (on: boolean) => { applyLinkRecognition(site, on); },
     })),
@@ -160,11 +214,13 @@ function linkAnalysis(): LinkAnalysisPreferences {
 
 export async function buildSettingsCatalog(): Promise<SettingSpec[]> {
   const languages = await listLanguagePacks();
+  let memoryOn = (await loadUserMemory()).enabled;
   return [
     {
       id: 'models.hidden', section: 'models', kind: 'list', choices: hiddenChoices,
       about: 'Models hidden from the model pickers (providers, byok:<key id>, byokgroup:<group id>)',
       read: hiddenList,
+      check: (list: string[]) => (hiddenChoices().every((id) => list.includes(id)) ? 'must leave at least one model shown' : null),
       write: (list: string[]) => setHidden(list),
     },
     {
@@ -175,7 +231,7 @@ export async function buildSettingsCatalog(): Promise<SettingSpec[]> {
     },
     {
       id: 'models.switch_when_no_answer', section: 'models', kind: 'boolean',
-      about: 'When an AI gives no answer, send the message to the next signed-in AI (chat and hotkey)',
+      about: 'When an AI gives no answer, send the message to the next signed-in AI (chat and hotkey); a recording Gemini\'s page cannot hear goes to a saved Gemini key',
       read: () => config.providerFallback,
       write: (on: boolean) => applyPlainFlag('providerFallback', on),
     },
@@ -226,7 +282,20 @@ export async function buildSettingsCatalog(): Promise<SettingSpec[]> {
       about: 'Seconds to wait for an AI site\'s answer before giving up', read: () => Math.round(config.responseTimeout / 1000),
       write: (seconds: number) => (applyResponseTimeout(Math.round(seconds) * 1000) ? undefined : 'not a number of seconds'),
     },
+    {
+      id: 'memory.enabled', section: 'memory', kind: 'boolean',
+      about: 'Yobi remembers things about the user and uses them in its answers; off keeps what is already remembered but does not use or add to it',
+      read: () => memoryOn,
+      write: async (on: boolean) => { memoryOn = (await applyMemoryEnabled(on)).enabled; },
+    },
     ...connectorRows(),
+    ...BOT_PLATFORMS.map(botRow),
+    {
+      id: 'bots.telegram_replace_link', section: 'bots', kind: 'boolean',
+      about: 'In Telegram, the answer to a pasted link takes the place of the message with the link',
+      read: () => config.telegram.replaceLinkMessage,
+      write: (on: boolean) => applyTelegramReplaceLink(on),
+    },
     {
       id: 'bots.search_command', section: 'bots', kind: 'boolean',
       about: 'The bots\' built-in web search command is on', read: () => config.builtinCommands.search.enabled,
@@ -256,6 +325,22 @@ export async function buildSettingsCatalog(): Promise<SettingSpec[]> {
       write: async (minutes: number) => { await applyBuiltinCommands({ ...config.builtinCommands, askTtlMinutes: minutes }); },
     },
     {
+      id: 'bots.image_tools', section: 'bots', kind: 'boolean',
+      about: 'Offline /image commands in chat and bots',
+      read: () => config.builtinCommands.imageToolsEnabled !== false,
+      write: async (on: boolean) => { await applyBuiltinCommands({ ...config.builtinCommands, imageToolsEnabled: on }); },
+    },
+    {
+      id: 'bots.image_compression', section: 'bots', kind: 'text', maxLength: 16,
+      about: 'Image file delivery: original, optimized, max or a size such as 500KB',
+      read: () => config.builtinCommands.imageCompression ?? 'optimized',
+      write: async (raw: string) => {
+        const imageCompression = raw || 'optimized';
+        if (!compressionOptions(imageCompression)) return 'Choose original, optimized, max or a file size such as 500KB';
+        await applyBuiltinCommands({ ...config.builtinCommands, imageCompression });
+      },
+    },
+    {
       id: 'general.language', section: 'general', kind: 'choice', choices: () => languages,
       about: 'Yobi\'s interface language', read: () => config.locale,
       write: (locale: string) => (applyLocale(locale, true) ? undefined : 'no such language'),
@@ -278,7 +363,7 @@ export async function buildSettingsCatalog(): Promise<SettingSpec[]> {
       write: (choice: string) => { applyEditorSettings({ choice: choice === EDITOR_AUTO ? '' : choice }); },
     },
     {
-      id: 'appearance.theme', section: 'appearance', kind: 'choice', choices: () => ['auto', ...Object.keys(THEME_DEFS)],
+      id: 'appearance.theme', section: 'appearance', kind: 'choice', choices: () => ['auto', ...PICKABLE_THEMES],
       about: 'Colour theme (auto follows the system)', read: () => config.theme,
       write: (theme: string) => (applyTheme(theme) ? undefined : 'no such theme'),
     },

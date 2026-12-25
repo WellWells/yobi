@@ -1,14 +1,13 @@
 import React, { useState } from 'react';
 import { Box, Collapse, Group, Stack, Text, Tooltip, UnstyledButton } from '@mantine/core';
 import { ChevronRight, CircleCheck, TriangleExclamationPoint } from 'lucide-react';
-import { SectionCard, SectionTitle } from '../../../components';
 import { AppButton } from '../../../../../components/AppButton';
 import { EmptyState } from '../../../../../components/EmptyState';
 import { formatRunTimeShort, formatTimeOfDay } from '../../../../../../../shared/flowSchedule';
 import { fillTemplate } from '../../../../../../../shared/fillTemplate';
 import { toIsoDate } from '../../../../../../../shared/localTime';
 import type { FlowErrorReason } from '../../../../../../../shared/flowMetrics';
-import { HelpDot } from '../parts';
+import { HelpDot, StatCard } from '../parts';
 import { OUTCOME_TEXT } from '../colors';
 import { formatShare } from '../aggregate';
 import { useStepLabelParts } from './stepLabel';
@@ -65,7 +64,7 @@ const FailureRow: React.FC<FailureRowProps> = ({ title, detail, status, count, s
         w="100%"
         px={6}
         py={10}
-        className={classes.legendAction}
+        className={`${classes.legendAction} ${classes.edge}`}
         style={{ borderRadius: 'var(--radius)', display: 'block' }}
       >
         <Group gap={CHEVRON_GAP} wrap="nowrap" align="flex-start">
@@ -83,7 +82,7 @@ const FailureRow: React.FC<FailureRowProps> = ({ title, detail, status, count, s
           </Box>
           <Stack gap={4} flex={1} miw={0}>
             <Group justify="space-between" gap={12} wrap="nowrap">
-              <Group gap={7} wrap="nowrap" miw={0}>
+              <Group gap={7} wrap="nowrap" miw={0} className={classes.split}>
                 <Text fz="var(--font-size-base)" fw={600} c="var(--mantine-color-text)" truncate>{title}</Text>
                 {detail && <Text fz="var(--font-size-sm)" c="dimmed" truncate>{detail}</Text>}
               </Group>
@@ -93,7 +92,7 @@ const FailureRow: React.FC<FailureRowProps> = ({ title, detail, status, count, s
                 </Text>
               )}
             </Group>
-            <Group justify="space-between" gap={12} wrap="nowrap">
+            <Group justify="space-between" gap={12} wrap="nowrap" className={classes.split}>
               <Group gap={10} wrap="nowrap" miw={0}>{second}</Group>
               <Text fz="var(--font-size-sm)" c="var(--mantine-color-text)" style={{ ...NUMERIC, flexShrink: 0 }}>
                 {count}
@@ -249,15 +248,7 @@ export const StepIssuesCard: React.FC<Props> = ({ stats, t, onInspect, onInspect
     <IncidentLine key={`${row.reason}:${row.from.getTime()}`} row={row} t={t} onInspectAll={onInspectAll} />
   );
   return (
-    <SectionCard>
-      <Group gap={7} align="center" mb={10} wrap="nowrap">
-        <SectionTitle
-          icon={<TriangleExclamationPoint size={15} />}
-          label={t('settings.stats.flow.issues.title')}
-          mb={0}
-        />
-        <HelpDot hint={t('settings.stats.flow.issues.hint')} />
-      </Group>
+    <StatCard icon={<TriangleExclamationPoint size={15} />} title={t('settings.stats.flow.issues.title')} hint={t('settings.stats.flow.issues.hint')}>
 
       <Group gap={16} wrap="wrap" mb={stats.totalFailures > 0 ? 4 : 10}>
         <Group gap={5} wrap="nowrap">
@@ -300,6 +291,6 @@ export const StepIssuesCard: React.FC<Props> = ({ stats, t, onInspect, onInspect
       ) : (
         <EmptyState icon={CircleCheck} label={t('settings.stats.flow.issues.empty')} />
       )}
-    </SectionCard>
+    </StatCard>
   );
 };

@@ -4,6 +4,7 @@ import { TriangleExclamationPoint } from 'lucide-react';
 import { fillTemplate } from '../../../../shared/fillTemplate';
 import type { FlowDefinition } from '../../../../shared/types';
 import { useI18nStore } from '../../store/i18nStore';
+import { listNames } from '../../utils/listNames';
 import type { FlowAttention } from './flowSidebarRows';
 
 interface FlowAttentionMarkProps extends FlowAttention {
@@ -11,12 +12,7 @@ interface FlowAttentionMarkProps extends FlowAttention {
 }
 
 function names(flows: readonly FlowDefinition[], t: (key: string) => string, locale: string): string {
-  const list = flows.map((flow) => flow.name || t('flow.flowName'));
-  try {
-    return new Intl.ListFormat(locale, { type: 'conjunction' }).format(list);
-  } catch {
-    return list.join(', ');
-  }
+  return listNames(flows.map((flow) => flow.name || t('flow.flowName')), locale);
 }
 
 export const FlowAttentionMark: React.FC<FlowAttentionMarkProps> = ({ attention, running, t }) => {

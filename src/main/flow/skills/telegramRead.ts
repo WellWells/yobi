@@ -1,6 +1,8 @@
 import { DEFAULT_TELEGRAM_READ_RANGE, isTelegramReadRange, type TelegramReadRange } from '../../../shared/telegramReadRange';
 import { detectProvider, PROVIDER_PROMPT_POLICIES } from '../../providers';
+import { fillTemplate } from '../../../shared/fillTemplate';
 import { sendLog } from '../../helpers';
+import { getLangCache, t } from '../../i18n';
 import type { FlowExecutorDeps } from '../types';
 import { FlowUserError } from '../userError';
 import { envelope } from './dataSources';
@@ -11,6 +13,7 @@ export interface TelegramReadDeps {
   log: Pick<GroupChatLog, 'ready' | 'groups' | 'messagesBetween'>;
   knownGroups: () => Promise<Array<{ id: number; title: string }>>;
   maxChars: number;
+  cutNote: string;
   now: () => Date;
   report?: (message: string) => void;
 }
@@ -165,6 +168,7 @@ export async function runTelegramRead(config: Record<string, string>, deps: Tele
     firstAt: dates.length > 0 ? stampOf(dates[0]) : '',
     lastAt: dates.length > 0 ? stampOf(dates[dates.length - 1]) : '',
     messageLinks,
+    note: total > count ? fillTemplate(deps.cutNote, { count: String(count) }) : '',
   });
 }
 
@@ -177,6 +181,7 @@ export async function execTelegramRead(config: Record<string, string>, deps: Flo
       .filter((contact) => contact.chatType === 'group' || contact.chatType === 'supergroup')
       .map((contact) => ({ id: Number(contact.id), title: contact.title ?? '' })),
     maxChars: charBudgetFor(PROVIDER_PROMPT_POLICIES[detectProvider(deps.getTargetUrl())]),
+    cutNote: t(getLangCache(), 'lineRead.note.older'),
     now: () => new Date(),
     report: sendLog,
   });

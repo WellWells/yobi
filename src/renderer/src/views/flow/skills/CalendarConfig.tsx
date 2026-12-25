@@ -1,112 +1,71 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Group, Input, Stack, Text } from '@mantine/core';
-import { Settings } from 'lucide-react';
-import { AppButton } from '../../../components/AppButton';
+import React from 'react';
+import { Stack, Text } from '@mantine/core';
 import { AppNumberInput } from '../../../components/AppNumberInput';
-import { AppSegmentedControl } from '../../../components/AppSegmentedControl';
+import { CalendarPicker } from '../../../components/CalendarPicker';
 import { SelectDropdown } from '../../../components/SelectDropdown';
 import { ToggleSwitch } from '../../../components/ToggleSwitch';
-import { calendarApi } from '../../../api/electronApi';
-import { useAppStore } from '../../../store/appStore';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
 import {
-  CALENDAR_STEP_RANGES, DEFAULT_CALENDAR_MAX_EVENTS, MAX_CALENDAR_MAX_EVENTS, calendarNameKey,
+  CALENDAR_STEP_RANGES, DEFAULT_CALENDAR_MAX_EVENTS, DEFAULT_CALENDAR_MINUTES, MAX_CALENDAR_MAX_EVENTS, MAX_CALENDAR_MINUTES,
 } from '../../../../../shared/calendars';
-import type { CalendarStepRange, CalendarSummary } from '../../../../../shared/calendars';
+import type { CalendarStepRange } from '../../../../../shared/calendars';
 import type { SkillConfigProps } from './types';
-
-const ALL_CALENDARS = '*all';
 
 export function calendarRange(raw: string | undefined): CalendarStepRange {
   return CALENDAR_STEP_RANGES.find((range) => range === raw) ?? 'today';
 }
 
-export function shownCalendar(calendars: readonly CalendarSummary[], value: string): string {
-  const named = calendars.find((calendar) => calendarNameKey(calendar.name) === calendarNameKey(value))?.id;
-  if (named) return named;
-  if (value) return value;
-  if (calendars.length > 1) return ALL_CALENDARS;
-  return calendars[0]?.id ?? '';
-}
-
 export const CalendarConfig: React.FC<SkillConfigProps> = ({ step, onChange, t }) => {
-  const currentView = useAppStore((s) => s.currentView);
-  const openSettingsCategory = useAppStore((s) => s.openSettingsCategory);
-  const [calendars, setCalendars] = useState<CalendarSummary[] | null>(null);
-
-  useEffect(() => {
-    if (currentView !== 'flow') return;
-    void calendarApi.list().then(setCalendars);
-  }, [currentView]);
-
-  const list = useMemo(() => calendars ?? [], [calendars]);
-  const value = (step.config.calendar ?? '').trim();
-  const options = useMemo(() => {
-    const known = list.map((calendar) => ({
-      value: calendar.id,
-      label: calendar.account ? fillTemplate(t('flow.skill.calendar.calendar.ofAccount'), { name: calendar.name, account: calendar.account }) : calendar.name,
-    }));
-    const all = list.length > 1 ? [{ value: ALL_CALENDARS, label: t('flow.skill.calendar.calendar.all') }] : [];
-    const matches = list.some((calendar) => calendar.id === value || calendarNameKey(calendar.name) === calendarNameKey(value));
-    return value && !matches ? [...all, ...known, { value, label: value }] : [...all, ...known];
-  }, [list, value, t]);
   const range = calendarRange(step.config.range);
-  const none = calendars !== null && calendars.length === 0 && !value;
 
   return (
     <Stack gap="xs">
-      {none ? (
-        <Group gap={8} wrap="nowrap" align="center">
-          <Text fz="sm" c="var(--warning-text)" style={{ flex: 1 }}>{t('flow.skill.calendar.calendar.none')}</Text>
-          <AppButton
-            variant="default"
-            size="compact-xs"
-            leftSection={<Settings size={12} />}
-            onClick={() => openSettingsCategory('connectors')}
-            style={{ flexShrink: 0 }}
-          >
-            {t('flow.setup.openSettings')}
-          </AppButton>
-        </Group>
-      ) : (
-        <Stack gap={4}>
-          <SelectDropdown
-            label={t('flow.skill.calendar.calendar')}
-            placeholder={t('flow.skill.calendar.calendar.placeholder')}
-            options={options}
-            value={shownCalendar(list, value) || null}
-            onChange={(next) => onChange({ ...step.config, calendar: next === ALL_CALENDARS ? '' : next })}
-            size="sm"
-          />
-          <Text fz="xs" c="var(--text-muted)">{t('flow.skill.calendar.calendar.hint')}</Text>
-        </Stack>
-      )}
+      <CalendarPicker
+        value={(step.config.calendar ?? '').trim()}
+        onChange={(calendar) => onChange({ ...step.config, calendar })}
+        t={t}
+        label={t('flow.skill.calendar.calendar')}
+        hint={t('flow.skill.calendar.calendar.hint')}
+      />
 
-      <Group gap="xs" align="flex-end" wrap="wrap">
-        <Input.Wrapper label={t('flow.skill.calendar.range')}>
-          <AppSegmentedControl
-            value={range}
-            onChange={(next) => onChange({ ...step.config, range: next })}
-            options={CALENDAR_STEP_RANGES.map((item) => ({ value: item, label: t(`flow.skill.calendar.range.${item}`) }))}
-            fullWidth={false}
-            size="sm"
-          />
-        </Input.Wrapper>
-        {range === 'days' && (
+      <SelectDropdown
+        label={t('flow.skill.calendar.range')}
+        options={CALENDAR_STEP_RANGES.map((item) => ({ value: item, label: t(`flow.skill.calendar.range.${item}`) }))}
+        value={range}
+        onChange={(next) => onChange({ ...step.config, range: next })}
+        size="sm"
+      />
+      {range === 'days' && (
+        <AppNumberInput
+          label={t('flow.skill.calendar.days')}
+          value={step.config.days ?? '7'}
+          onChange={(v) => onChange({ ...step.config, days: v === '' ? '' : String(v) })}
+          size="sm"
+          w={160}
+          min={1}
+          max={31}
+          step={1}
+          allowDecimal={false}
+          allowNegative={false}
+        />
+      )}
+      {range === 'soon' && (
+        <Stack gap={4}>
           <AppNumberInput
-            label={t('flow.skill.calendar.days')}
-            value={step.config.days ?? '7'}
-            onChange={(v) => onChange({ ...step.config, days: v === '' ? '' : String(v) })}
+            label={t('flow.skill.calendar.minutes')}
+            value={step.config.minutes ?? String(DEFAULT_CALENDAR_MINUTES)}
+            onChange={(v) => onChange({ ...step.config, minutes: v === '' ? '' : String(v) })}
             size="sm"
-            w={120}
+            w={160}
             min={1}
-            max={31}
+            max={MAX_CALENDAR_MINUTES}
             step={1}
             allowDecimal={false}
             allowNegative={false}
           />
-        )}
-      </Group>
+          <Text fz="xs" c="var(--text-muted)">{t('flow.skill.calendar.minutes.hint')}</Text>
+        </Stack>
+      )}
       <AppNumberInput
         label={t('flow.skill.calendar.maxEvents')}
         value={step.config.maxEvents ?? String(DEFAULT_CALENDAR_MAX_EVENTS)}

@@ -3,7 +3,7 @@ import { detectProvider } from '../providers';
 import type { ByokUsage } from '../providers/byokClient';
 import type { GeneratedImage } from '../providers/generatedImages';
 import { isByokTargetUrl } from '../../shared/types';
-import { readMapPlaceRef, threadTurnCount } from '../../shared/conversationDoc';
+import { readMapPlaceRef, readThreadSummary, threadTurnCount } from '../../shared/conversationDoc';
 import { currentRecap } from '../../shared/recap';
 import type { ConversationDoc, MapPlaceRef, ThreadMeta, TurnMeta } from '../../shared/conversationDoc';
 import { unsentEditedTurns } from '../../shared/editedReplies';
@@ -57,6 +57,11 @@ export async function planConversationSend(args: {
   return planTurn({ ...args, doc: loaded.doc });
 }
 
+function withoutSummary(thread: ThreadMeta): ThreadMeta {
+  const { summary: _summary, summarizedTurns: _covered, ...rest } = thread;
+  return { ...rest, v: 1 };
+}
+
 export async function planTurn(args: {
   doc: ConversationDoc;
   targetUrl: string;
@@ -80,7 +85,7 @@ export async function planTurn(args: {
         promptToSend: editNote ? `${editNote}\n\n${userPrompt}` : userPrompt,
         expectThreadUrl: doc.thread.threadUrl,
         turnMeta: { m: 'native' },
-        thread: doc.thread,
+        thread: readThreadSummary(doc).summary ? doc.thread : withoutSummary(doc.thread),
         previousTurnCount,
         ...(edited.length > 0 ? { editedReplies: edited.length } : {}),
         ...(recap ? { recap } : {}),
@@ -90,8 +95,7 @@ export async function planTurn(args: {
   const mode: ContextMode = 'replay';
 
   const { budget, measure } = contextBudgetFor(targetUrl, config.byokContextBudgetChars);
-  let summary = doc.thread.summary ?? '';
-  let summarizedTurns = doc.thread.summarizedTurns ?? 0;
+  let { summary, covered: summarizedTurns } = readThreadSummary(doc);
 
   const place = readMapPlaceRef(doc.thread);
   const preamble = place && args.placeContext
@@ -139,11 +143,7 @@ export async function planTurn(args: {
       ...(packed.droppedTurns > 0 ? { dropped: packed.droppedTurns } : {}),
       ...(summarizedTurns > 0 ? { summarized: summarizedTurns } : {}),
     },
-    thread: {
-      ...doc.thread,
-      v: 1,
-      ...(summary ? { summary, summarizedTurns } : {}),
-    },
+    thread: { ...withoutSummary(doc.thread), ...(summary ? { summary, summarizedTurns } : {}) },
     previousTurnCount,
     ...(recap ? { recap } : {}),
   };

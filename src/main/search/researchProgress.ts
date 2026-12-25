@@ -121,7 +121,8 @@ export function reduceResearchProgress(progress: ResearchProgress, event: Search
     case 'summarized':
       return update(progress, 'summarize', (phase) => ({
         done: (phase.done ?? 0) + 1,
-        dropped: (phase.dropped ?? 0) + (event.kept ? 0 : 1),
+        dropped: (phase.dropped ?? 0) + (event.outcome === 'irrelevant' ? 1 : 0),
+        ...(event.outcome === 'failed' ? { failed: (phase.failed ?? 0) + 1 } : {}),
       }));
     case 'synthesizing':
       return start(progress, 'write');

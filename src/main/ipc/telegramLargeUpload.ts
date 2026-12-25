@@ -2,7 +2,7 @@ import { ipcMain } from 'electron';
 import { IPC } from '../../shared/types';
 import { isTelegramApiHash, parseTelegramApiId } from '../../shared/telegramUpload';
 import type { TelegramLargeUploadInput, TelegramLargeUploadResult } from '../../shared/telegramUpload';
-import { config, markTelegramApiHashResolved, saveConfig } from '../config';
+import { clearStoredSecret, config, saveConfig } from '../config';
 import { sendLog } from '../helpers';
 import { getLangCache, localizeUserFacingError, t } from '../i18n';
 import { getTelegramLargeUploader } from '../telegram/mtproto';
@@ -36,7 +36,6 @@ export function registerTelegramLargeUploadHandlers(): void {
       return { ok: false, message: t(getLangCache(), 'settings.telegram.largeUpload.bothNeeded') };
     }
     const changed = parsed.apiId !== config.telegram.apiId || parsed.apiHash !== config.telegram.apiHash;
-    markTelegramApiHashResolved();
     config.telegram.apiId = parsed.apiId;
     config.telegram.apiHash = parsed.apiHash;
     saveConfig({ telegram: config.telegram });
@@ -46,9 +45,8 @@ export function registerTelegramLargeUploadHandlers(): void {
   });
 
   ipcMain.handle(IPC.CLEAR_TELEGRAM_LARGE_UPLOAD, async (): Promise<TelegramLargeUploadResult> => {
-    markTelegramApiHashResolved();
+    clearStoredSecret('telegram', '', 'apiHash');
     config.telegram.apiId = 0;
-    config.telegram.apiHash = '';
     saveConfig({ telegram: config.telegram });
     await getTelegramLargeUploader()?.forget();
     sendLog('Telegram large-upload credentials cleared');

@@ -1,3 +1,4 @@
+import { asksAboutTaiwanLife, asksAboutTaiwanShare, inAnySentence } from './taiwanIntent';
 import { BUILTIN_LINE_SERVER_ID, builtinLineServerConfig, builtinServerConfig } from './types';
 import { asksForYoutubeWords } from './lyricsInput';
 import { asksAboutLink } from './linkQuestion';
@@ -18,6 +19,12 @@ export const BUILTIN_RAIL_SERVER_ID = 'builtin-rail';
 export const BUILTIN_PTT_SERVER_ID = 'builtin-ptt';
 
 export const BUILTIN_TWLAW_SERVER_ID = 'builtin-twlaw';
+
+export const BUILTIN_TWSTOCK_SERVER_ID = 'builtin-twstock';
+
+export const BUILTIN_TWLIFE_SERVER_ID = 'builtin-twlife';
+
+export const BUILTIN_TWCOMPANY_SERVER_ID = 'builtin-twcompany';
 
 export const BUILTIN_YAHOO_REALTIME_SERVER_ID = 'builtin-yahoo-realtime';
 
@@ -44,6 +51,7 @@ export const BUILTIN_YOBI_SERVER_ID = 'builtin-yobi';
 export type BuiltinConnectorFlag =
   | 'lineReaderEnabled' | 'thunderbirdEnabled' | 'xConnectorEnabled' | 'taiwanRailEnabled' | 'pttConnectorEnabled' | 'mailEnabled'
   | 'calendarEnabled' | 'translateConnectorEnabled' | 'pageConnectorEnabled' | 'officeConnectorEnabled' | 'yobiConnectorEnabled'
+  | 'taiwanStockEnabled' | 'taiwanLifeEnabled' | 'taiwanCompanyEnabled'
   | 'taiwanLawEnabled' | 'yahooRealtimeEnabled' | 'lyricsConnectorEnabled' | 'mapsConnectorEnabled' | 'youtubeConnectorEnabled' | SiteConnectorFlag;
 
 export interface BuiltinConnector {
@@ -105,6 +113,32 @@ export const BUILTIN_CONNECTORS: readonly BuiltinConnector[] = [
     descriptor: () => builtinServerConfig('twlaw', 'Taiwan Law'),
     keywords: ['法條', '法条', '條文', '条文', '法規', '法规', '施行細則', '施行细则', '全國法規', '全国法规', 'Taiwan law', 'Taiwanese law'],
     falseFriends: [/[這这那哪一每幾几兩两某][條条]文/g, /合法[規规][範范]/g],
+    publicData: true,
+    botBundle: 'chat',
+  },
+  {
+    id: BUILTIN_TWSTOCK_SERVER_ID,
+    flag: 'taiwanStockEnabled',
+    descriptor: () => builtinServerConfig('twstock', 'Taiwan Stocks'),
+    keywords: ['證交所', '證券交易所', '櫃買中心'],
+    mentionedIn: (text) => inAnySentence(text, asksAboutTaiwanShare),
+    publicData: true,
+    botBundle: 'chat',
+  },
+  {
+    id: BUILTIN_TWLIFE_SERVER_ID,
+    flag: 'taiwanLifeEnabled',
+    descriptor: () => builtinServerConfig('twlife', 'Taiwan Daily Life'),
+    keywords: [],
+    mentionedIn: (text) => inAnySentence(text, asksAboutTaiwanLife),
+    publicData: true,
+    botBundle: 'chat',
+  },
+  {
+    id: BUILTIN_TWCOMPANY_SERVER_ID,
+    flag: 'taiwanCompanyEnabled',
+    descriptor: () => builtinServerConfig('twcompany', 'Taiwan Company Check'),
+    keywords: ['統一編號', '统一编号', '統編', '稅籍', '税籍', '拒絕往來廠商', '拒绝往来厂商'],
     publicData: true,
     botBundle: 'chat',
   },
@@ -194,7 +228,7 @@ export const BUILTIN_CONNECTORS: readonly BuiltinConnector[] = [
     id: BUILTIN_YOBI_SERVER_ID,
     flag: 'yobiConnectorEnabled',
     descriptor: () => builtinServerConfig('yobi', 'Yobi Control'),
-    keywords: ['Yobi 設定', 'Yobi設定', 'Yobi 设置', 'Yobi设置', 'Yobi settings', '重新啟動 Yobi', '重啟 Yobi', '重启 Yobi', 'restart Yobi'],
+    keywords: ['Yobi 設定', 'Yobi設定', 'Yobi 设置', 'Yobi设置', 'Yobi settings', '重新啟動 Yobi', '重啟 Yobi', '重启 Yobi', 'restart Yobi', 'LINE PC Bot'],
     qualified: {
       name: 'Yobi',
       keywords: ['預設模型', '预设模型', '默认模型', 'default model', '檢查更新', '检查更新', '重設統計', '重置统计'],
@@ -217,6 +251,9 @@ export const BUILTIN_CONNECTOR_TITLES: Readonly<Record<string, string>> = {
   [BUILTIN_RAIL_SERVER_ID]: 'settings.mcp.rail.title',
   [BUILTIN_PTT_SERVER_ID]: 'settings.mcp.ptt.title',
   [BUILTIN_TWLAW_SERVER_ID]: 'settings.mcp.twlaw.title',
+  [BUILTIN_TWSTOCK_SERVER_ID]: 'settings.mcp.twstock.title',
+  [BUILTIN_TWLIFE_SERVER_ID]: 'settings.mcp.twlife.title',
+  [BUILTIN_TWCOMPANY_SERVER_ID]: 'settings.mcp.twcompany.title',
   [BUILTIN_YAHOO_REALTIME_SERVER_ID]: 'settings.mcp.yahooRealtime.title',
   [BUILTIN_LYRICS_SERVER_ID]: 'settings.mcp.lyrics.title',
   [BUILTIN_MAPS_SERVER_ID]: 'settings.mcp.maps.title',
@@ -248,6 +285,21 @@ export function siteAccountServerId(site: SiteAccount): string {
 
 export function findBuiltinConnector(id: string): BuiltinConnector | undefined {
   return BUILTIN_CONNECTORS.find((connector) => connector.id === id);
+}
+
+export type ConnectorRef = Pick<McpServerConfig, 'id' | 'name'>;
+
+export function connectorTitle(server: ConnectorRef, t: (key: string) => string): string {
+  const key = BUILTIN_CONNECTOR_TITLES[server.id];
+  return key ? t(key) : server.name;
+}
+
+export function connectorToolTitle(serverId: string, tool: { name: string; title?: string }, t: (key: string) => string): string {
+  if (findBuiltinConnector(serverId)) {
+    const title = t(`settings.mcp.tool.${tool.name}`);
+    if (title !== `settings.mcp.tool.${tool.name}`) return title;
+  }
+  return tool.title || tool.name;
 }
 
 export const ANY_PAGE_CONNECTOR_IDS: readonly string[] = BUILTIN_CONNECTORS.filter((c) => c.anyPage).map((c) => c.id);

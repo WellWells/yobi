@@ -2,225 +2,18 @@ import { fencedLines } from './markdownFences';
 import { repairSplitTableRows } from './markdownTableRepair';
 import { buildShareTurns } from './shareTurns';
 import type { ShareTurnLabels } from './shareTurns';
-import type { MemoryNote } from './userMemory';
-import type { TurnPostCard } from './postCard';
-import type { TurnProviderSwitch } from './providerFallback';
-import { YTDL_CHAT_FLOW_ID, turnButtonCommands } from './builtinFlows';
-import { parseYoutubeSearchUrl } from './linkSites/youtubeSearchLinks';
-import { strictYoutubeVideoId } from './youtubeUrl';
-import { isStoryLink, parseXMediaInput } from './xMedia';
-import { isLocalFilePath, turnMediaKind } from './turnMedia';
-import { BUILTIN_AGENT_COMMAND } from './types';
-import { cleanRecap } from './recap';
-import { readPlaceButtons, type PlaceAction, type TurnPlace } from './placeLine';
+import { isFailedTurn, readTurnAttachments } from './conversationDocMeta';
+import type { ThreadMeta, TurnMeta, ConversationTurn } from './conversationDocMeta';
 
-export interface ThreadMeta {
-  v: 1;
-  id?: string;
-  provider?: string;
-  threadUrl?: string;
-  threadTurns?: number;
-  threadAt?: string;
-  summary?: string;
-  summarizedTurns?: number;
-  mcp?: string[];
-  kb?: string[];
-  kbOnly?: boolean;
-  kbFiles?: Record<string, string[]>;
-  web?: boolean;
-  agent?: boolean;
-  map?: MapPlaceRef;
-  notion?: NotionLink;
-  pinned?: boolean;
-}
-
-export interface NotionLink {
-  server: string;
-  page: string;
-  url: string;
-  icon?: string;
-  at: string;
-}
-
-export interface MapPlaceRef {
-  url: string;
-  place: string;
-}
-
-export function readMapPlaceRef(thread: ThreadMeta): MapPlaceRef | undefined {
-  const raw: unknown = thread.map;
-  if (!raw || typeof raw !== 'object') return undefined;
-  const { url, place } = raw as Record<string, unknown>;
-  if (typeof url !== 'string' || !/^https?:\/\//i.test(url) || typeof place !== 'string') return undefined;
-  return { url, place };
-}
-
-export interface TurnMeta {
-  lyrics?: string;
-  p?: string;
-  t?: string;
-  d?: number;
-  m?: 'native' | 'replay';
-  fb?: 1;
-  sw?: TurnProviderSwitch;
-  c?: string;
-  a?: string[];
-  af?: string[];
-  dropped?: number;
-  summarized?: number;
-  ti?: number;
-  to?: number;
-  tx?: 1;
-  tc?: number;
-  r?: string;
-  st?: string;
-  ch?: string[];
-  mem?: MemoryNote[];
-  sent?: string;
-  rc?: string;
-  ed?: string;
-  tr?: TurnTranslation;
-  bt?: TurnButton[];
-  fl?: string[];
-  mv?: string[];
-  xp?: string;
-  pl?: TurnPlace;
-  pc?: TurnPostCard;
-  dt?: 1;
-  sh?: TurnShell;
-  err?: string;
-}
-
-export interface TurnShell {
-  s: string;
-  w: string;
-  to?: string;
-  x?: number;
-  k?: 1;
-}
-
-const STEP_TITLE_MAX = 60;
-
-export function readStepTitle(meta: Pick<TurnMeta, 'st'> | undefined): string | null {
-  const title: unknown = meta?.st;
-  return typeof title === 'string' ? cleanRecap(title, STEP_TITLE_MAX) || null : null;
-}
-
-const TURN_FAILURE_MAX = 600;
-
-export function readTurnFailure(meta: Pick<TurnMeta, 'err'> | undefined): string | null {
-  const reason: unknown = meta?.err;
-  if (typeof reason !== 'string') return null;
-  return [...reason.trim()].slice(0, TURN_FAILURE_MAX).join('');
-}
-
-export function isFailedTurn(turn: Pick<ConversationTurn, 'response' | 'meta'>): boolean {
-  return !turn.response.trim() && readTurnFailure(turn.meta) !== null;
-}
-
-export function threadTurnCount(turns: readonly ConversationTurn[]): number {
-  return turns.reduce((count, turn) => count + (isFailedTurn(turn) ? 0 : 1), 0);
-}
-
-const MAX_TURN_FILES = 20;
-
-export function readTurnXPost(meta: TurnMeta | undefined): string | null {
-  const raw: unknown = meta?.xp;
-  if (typeof raw !== 'string') return null;
-  const post = parseXMediaInput(raw.trim());
-  return post && !post.prompt && !isStoryLink(post) ? post.url : null;
-}
-
-export function readTurnPlace(meta: TurnMeta | undefined): { link: string; actions: PlaceAction[] } | null {
-  return readPlaceButtons(meta?.pl);
-}
-
-export function readTurnFiles(meta: TurnMeta | undefined): string[] {
-  return absolutePaths(meta?.fl);
-}
-
-export function revealTargets(files: readonly string[]): string[] {
-  const seen = new Set<string>();
-  return files.filter((file) => {
-    const folder = file.replace(/[\\/][^\\/]*$/, '');
-    if (seen.has(folder)) return false;
-    seen.add(folder);
-    return true;
-  });
-}
-
-export function readTurnMedia(meta: TurnMeta | undefined): string[] {
-  return absolutePaths(meta?.mv);
-}
-
-function absolutePaths(raw: unknown): string[] {
-  if (!Array.isArray(raw)) return [];
-  return raw
-    .filter((f): f is string => typeof f === 'string' && isLocalFilePath(f))
-    .slice(0, MAX_TURN_FILES);
-}
-
-export interface TurnAttachment {
-  name: string;
-  path?: string;
-}
-
-export function readTurnAttachments(meta: Pick<TurnMeta, 'a' | 'af'> | undefined): TurnAttachment[] {
-  const names: unknown = meta?.a;
-  if (!Array.isArray(names)) return [];
-  const files: unknown = meta?.af;
-  const paths: unknown[] = Array.isArray(files) ? files : [];
-  return names.flatMap((name: unknown, index): TurnAttachment[] => {
-    if (typeof name !== 'string' || !name) return [];
-    const [file] = absolutePaths([paths[index]]);
-    return [file ? { name, path: file } : { name }];
-  });
-}
-
-export interface TurnButton {
-  l: string;
-  i: string;
-  p?: string;
-}
-
-const MAX_TURN_BUTTONS = 12;
-
-function isYoutubeListLine(line: string): boolean {
-  const [command, link, ...more] = line.split(' ');
-  if (command !== `/${YTDL_CHAT_FLOW_ID}` || !link || more.length > 0) return false;
-  return strictYoutubeVideoId(link) !== null || parseYoutubeSearchUrl(link) !== null;
-}
-
-export function readTurnButtons(meta: TurnMeta | undefined): TurnButton[] {
-  const raw: unknown = meta?.bt;
-  const command = (meta?.c ?? '').trim();
-  if (!Array.isArray(raw) || !command) return [];
-  const allowed = turnButtonCommands(command).map((c) => `/${c}`);
-  const agentTurn = command === BUILTIN_AGENT_COMMAND || Boolean(meta?.r);
-  return raw
-    .filter((b): b is TurnButton => Boolean(b) && typeof (b as TurnButton).l === 'string' && typeof (b as TurnButton).i === 'string')
-    .filter((b) => b.l.trim() && (allowed.some((own) => b.i.trim() === own || b.i.trim().startsWith(`${own} `)) || (agentTurn && isYoutubeListLine(b.i.trim()))))
-    .slice(0, MAX_TURN_BUTTONS)
-    .map((b) => {
-      const [picture] = absolutePaths([b.p]);
-      return { l: b.l, i: b.i, ...(picture && turnMediaKind(picture) === 'image' ? { p: picture } : {}) };
-    });
-}
-
-export interface TurnTranslation {
-  to: string;
-  text: string;
-  h: string;
-  by: 'ai' | 'opencc' | 'microsoft';
-  p?: string;
-  at: string;
-  unmatched?: true;
-}
-
-export function promptAsSent(turn: ConversationTurn): string {
-  const sent: unknown = turn.meta.sent;
-  return typeof sent === 'string' && sent.trim() ? sent : turn.prompt;
-}
+export {
+  readMapPlaceRef, readThreadSummary, readStepTitle, readTurnFailure, isFailedTurn, threadTurnCount, readTurnXPost,
+  readTurnPlace, readTurnFiles, revealTargets, readTurnMedia, readTurnAttachments, readTurnButtons,
+  promptAsSent, attachmentMetaNames, latestTurnProvider,
+} from './conversationDocMeta';
+export type {
+  ThreadMeta, NotionLink, MapPlaceRef, TurnMeta, TurnShell, TurnAttachment, TurnButton, TurnTranslation,
+  ConversationTurn,
+} from './conversationDocMeta';
 
 const MARKER_UNSAFE = new RegExp('[<>\\u2028\\u2029]', 'g');
 
@@ -231,23 +24,11 @@ export function stringifyMarker(value: object): string {
   );
 }
 
-export function attachmentMetaNames(paths: readonly string[]): string[] {
-  return paths
-    .map((entry) => (entry.split(/[\\/]/).pop() ?? '').replace(/-->/g, '--').trim())
-    .filter(Boolean);
-}
-
 export interface ConversationHeadingAliases {
   provider: Set<string>;
   time: Set<string>;
   prompt: Set<string>;
   response: Set<string>;
-}
-
-export interface ConversationTurn {
-  prompt: string;
-  response: string;
-  meta: TurnMeta;
 }
 
 export interface ConversationDoc {
@@ -355,21 +136,47 @@ export function extractTurnMetas(raw: string): TurnMeta[] {
   for (let i = 0; i < lines.length; i++) {
     if (fenced[i]) continue;
     const match = MARKER_RE.exec(lines[i].trim());
-    if (match?.[1] === 'turn') metas.push(parseMarkerJson(match[2]) as TurnMeta);
+    if (match?.[1] === 'turn') metas.push(readTurnMeta(match[2]));
   }
   return metas;
 }
 
-function parseMarkerJson(json: string | null): Record<string, unknown> {
+type MarkerKind = 'thread' | 'turn';
+
+const THREAD_TEXT_FIELDS = ['id', 'provider', 'threadUrl', 'threadAt', 'summary'] as const satisfies readonly (keyof ThreadMeta)[];
+const THREAD_LIST_FIELDS = ['mcp', 'kb'] as const satisfies readonly (keyof ThreadMeta)[];
+const TURN_TEXT_FIELDS = ['p', 't', 'c', 'r'] as const satisfies readonly (keyof TurnMeta)[];
+
+function isReadable(kind: MarkerKind, key: string, value: unknown): boolean {
+  const text: readonly string[] = kind === 'thread' ? THREAD_TEXT_FIELDS : TURN_TEXT_FIELDS;
+  const lists: readonly string[] = kind === 'thread' ? THREAD_LIST_FIELDS : [];
+  if (text.includes(key)) return typeof value === 'string';
+  if (lists.includes(key)) return Array.isArray(value) && value.every((item) => typeof item === 'string');
+  return true;
+}
+
+function readMarker(kind: MarkerKind, json: string | null): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(parseMarkerJson(json) ?? {}).filter(([key, value]) => isReadable(kind, key, value)));
+}
+
+function readTurnMeta(json: string | null): TurnMeta {
+  return readMarker('turn', json) as TurnMeta;
+}
+
+function parseMarkerJson(json: string | null): Record<string, unknown> | null {
   if (!json) return {};
   try {
     const parsed: unknown = JSON.parse(json);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : {};
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
   } catch {
-    return {};
+    return null;
   }
+}
+
+function markerFor(kind: MarkerKind, meta: object, json: string | null = null): string {
+  const unread = Object.entries(parseMarkerJson(json) ?? {})
+    .filter(([key, value]) => !isReadable(kind, key, value) && (meta as Record<string, unknown>)[key] === undefined);
+  return `<!-- yobi:${kind} ${stringifyMarker({ ...meta, ...Object.fromEntries(unread) })} -->`;
 }
 
 function sectionValue(lines: string[], scanned: ScannedLine[], headingIdx: number): string | null {
@@ -439,7 +246,7 @@ export function parseConversationDoc(
     if (info.heading === 'time' && timeIdx < 0) timeIdx = i;
   }
 
-  const rawThread = parseMarkerJson(threadIdx >= 0 ? scanned[threadIdx].markerJson : null);
+  const rawThread = readMarker('thread', threadIdx >= 0 ? scanned[threadIdx].markerJson : null);
   const thread: ThreadMeta = { ...(rawThread as Omit<ThreadMeta, 'v'>), v: 1 };
 
   const turns: ConversationTurn[] = locateTurns(lines, scanned).map(({ start, markerLine, responseIdx, end }) => {
@@ -448,9 +255,7 @@ export function parseConversationDoc(
     const response = responseIdx >= 0
       ? unescapeSectionHeadings(lines.slice(responseIdx + 1, end).join('\n').trim())
       : '';
-    const meta = markerLine >= 0
-      ? (parseMarkerJson(scanned[markerLine].markerJson) as TurnMeta)
-      : {};
+    const meta = markerLine >= 0 ? readTurnMeta(scanned[markerLine].markerJson) : {};
     return { prompt, response, meta };
   });
 
@@ -463,12 +268,8 @@ export function parseConversationDoc(
   };
 }
 
-export function latestTurnProvider(turns: readonly ConversationTurn[]): string | null {
-  for (let i = turns.length - 1; i >= 0; i--) {
-    const provider: unknown = turns[i].meta.p;
-    if (typeof provider === 'string' && provider.trim()) return provider.trim();
-  }
-  return null;
+export function visibleTurnText(turn: ConversationTurn): string {
+  return [turn.prompt, ...readTurnAttachments(turn.meta).map(({ name }) => name), turn.response].join('\n');
 }
 
 export function visibleConversationText(
@@ -476,15 +277,7 @@ export function visibleConversationText(
   aliases: ConversationHeadingAliases,
   doc: ConversationDoc = parseConversationDoc(raw, aliases),
 ): string {
-  if (doc.turns.length > 0) {
-    const attachments = (meta: TurnMeta): string[] => (Array.isArray(meta.a)
-      ? meta.a.filter((name): name is string => typeof name === 'string')
-      : []);
-    return [
-      doc.title ?? '',
-      ...doc.turns.flatMap((turn) => [turn.prompt, ...attachments(turn.meta), turn.response]),
-    ].join('\n');
-  }
+  if (doc.turns.length > 0) return [doc.title ?? '', ...doc.turns.map(visibleTurnText)].join('\n');
   const lines = splitLines(withoutBom(raw));
   const scanned = scan(lines, aliases);
   const kept: string[] = [];
@@ -525,7 +318,7 @@ export function appendTurn(
 ): string {
   const body = raw.replace(/\s+$/, '');
   const block = [
-    `<!-- yobi:turn ${stringifyMarker(turn.meta ?? {})} -->`,
+    markerFor('turn', turn.meta ?? {}),
     `## ${labels.prompt}`,
     '',
     escapeSectionHeadings(withoutMarkerLines(turn.prompt.trim()), labels),
@@ -542,10 +335,6 @@ export function withoutMarkerLines(text: string): string {
   const lines = splitLines(text);
   const fenced = fencedLines(lines);
   return lines.filter((line, i) => fenced[i] || !MARKER_RE.test(line.trim())).join('\n');
-}
-
-function turnMarkerLine(meta: TurnMeta): string {
-  return `<!-- yobi:turn ${stringifyMarker(meta)} -->`;
 }
 
 export function replaceTurnResponse(
@@ -575,10 +364,10 @@ function withTurnResponse(
 
   const inserts = new Map<number, string>();
   if (target.markerLine >= 0) {
-    lines[target.markerLine] = turnMarkerLine(meta);
+    lines[target.markerLine] = markerFor('turn', meta, scanned[target.markerLine].markerJson);
   } else {
     spans.slice(index).forEach((span, offset) => {
-      if (span.markerLine < 0) inserts.set(span.start, turnMarkerLine(offset === 0 ? meta : {}));
+      if (span.markerLine < 0) inserts.set(span.start, markerFor('turn', offset === 0 ? meta : {}));
     });
   }
 
@@ -622,12 +411,14 @@ function withTurnMeta(
   const target = spans[index];
   if (!target) return null;
   if (target.markerLine >= 0) {
-    lines[target.markerLine] = turnMarkerLine(meta);
+    const { markerJson } = scanned[target.markerLine];
+    if (!parseMarkerJson(markerJson)) return null;
+    lines[target.markerLine] = markerFor('turn', meta, markerJson);
     return lines.join('\n');
   }
   const inserts = new Map<number, string>();
   spans.slice(index).forEach((span, offset) => {
-    if (span.markerLine < 0) inserts.set(span.start, turnMarkerLine(offset === 0 ? meta : {}));
+    if (span.markerLine < 0) inserts.set(span.start, markerFor('turn', offset === 0 ? meta : {}));
   });
   return lines.flatMap((line, i) => {
     const marker = inserts.get(i);
@@ -725,15 +516,22 @@ export function hasThreadMetaAnchor(raw: string): boolean {
   return scanned.some((info, index) => info.marker === 'thread' || (!info.fenced && H1_RE.test(lines[index])));
 }
 
+export function isThreadMarkerBare(raw: string): boolean {
+  const lines = splitLines(withoutBom(raw));
+  const json = scan(lines, NO_HEADING_ALIASES).find((info) => info.marker === 'thread')?.markerJson ?? null;
+  return Object.keys(parseMarkerJson(json) ?? {}).every((key) => key === 'v');
+}
+
 export function writeThreadMeta(raw: string, meta: ThreadMeta): string {
-  const line = `<!-- yobi:thread ${stringifyMarker({ ...meta, v: 1 })} -->`;
   return withLeadingBom(raw, (body) => {
     const lines = splitLines(body);
     const scanned = scan(lines, NO_HEADING_ALIASES);
 
     const existing = scanned.findIndex((info) => info.marker === 'thread');
+    const json = existing >= 0 ? scanned[existing].markerJson : null;
+    const line = markerFor('thread', { ...meta, v: 1 }, json);
     if (existing >= 0) {
-      lines[existing] = line;
+      lines.splice(existing, parseMarkerJson(json) ? 1 : 0, line);
       return lines.join('\n');
     }
 

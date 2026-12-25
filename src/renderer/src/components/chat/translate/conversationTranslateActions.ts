@@ -1,9 +1,8 @@
-import { startTransition } from 'react';
 import type { ConversationTranslateResult } from '../../../../../shared/translate';
 import type { TranslateLanguage } from '../../../../../shared/translateLanguages';
-import { fileApi, translateApi } from '../../../api/electronApi';
+import { translateApi } from '../../../api/electronApi';
+import { openConversationFile } from '../../../hooks/openConversationFile';
 import { showAppNotice } from '../../../hooks/useUiNotifications';
-import { useAppStore } from '../../../store/appStore';
 import { useI18nStore } from '../../../store/i18nStore';
 import { useTranslateStore } from '../../../store/translateStore';
 import { ensureWritingModel } from '../writingToolsActions';
@@ -24,18 +23,6 @@ function ensureSubscribed(): void {
   });
 }
 
-async function openFile(filePath: string): Promise<void> {
-  const files = await fileApi.getList();
-  const app = useAppStore.getState();
-  app.setFiles(files);
-  const file = files.find((candidate) => candidate.path === filePath);
-  if (!file) return;
-  app.selectFile(file);
-  const content = await fileApi.getContent(filePath);
-  if (useAppStore.getState().selectedFile?.path !== filePath) return;
-  startTransition(() => useAppStore.getState().setFileContent(content));
-}
-
 export async function translateConversation(path: string, to: TranslateLanguage): Promise<void> {
   const store = useTranslateStore.getState();
   if (store.conversation) return;
@@ -50,7 +37,7 @@ export async function translateConversation(path: string, to: TranslateLanguage)
   const { t } = useI18nStore.getState();
 
   if (result.ok) {
-    await openFile(result.filePath);
+    await openConversationFile(result.filePath);
     const message = result.keptOriginal > 0
       ? fillTemplate(t('chat.translate.conversation.doneKept'), { count: String(result.keptOriginal) })
       : t('chat.translate.conversation.done');

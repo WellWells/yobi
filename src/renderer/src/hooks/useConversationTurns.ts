@@ -1,33 +1,30 @@
-import { startTransition, useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import type { ChatTurnEvent, ShellOutputEvent, ShellRunReply } from '../../../shared/types';
 import { attachmentMetaNames } from '../../../shared/conversationDoc';
-import { fileApi, promptApi, ipcEvents, shellApi } from '../api/electronApi';
+import { promptApi, ipcEvents, shellApi } from '../api/electronApi';
 import { NEW_CONVERSATION_KEY, useAppStore } from '../store/appStore';
 import { remapPathValues, useConversationMoves } from '../store/conversationMoves';
 import { conversationForSend } from './conversationForSend';
-import { pendingPromptOf } from './useCommandTurn';
-import { consumeSendStopped, giveBackStoppedPrompt } from '../utils/stoppedSends';
+import { showLanded } from './openConversationFile';
+import { newSendId } from '../utils/sendId';
+import type { SendOrigin } from '../utils/sendOrigin';
+import { consumeSendStopped } from '../utils/stoppedSends';
 
 export interface SendTurnRequest {
   prompt: string;
   targetUrl: string;
   attachments?: string[];
-}
-
-let sendCounter = 0;
-function nextSendId(): string {
-  sendCounter += 1;
-  return `send-${Date.now()}-${sendCounter}`;
+  from?: SendOrigin;
 }
 
 export function useConversationTurns(onError: (message: string) => void) {
   const originBySendId = useRef(new Map<string, string>());
   useConversationMoves((moves) => remapPathValues(originBySendId.current, moves));
 
-  const sendTurn = useCallback(({ prompt, targetUrl, attachments }: SendTurnRequest): void => {
+  const sendTurn = useCallback(({ prompt, targetUrl, attachments, from }: SendTurnRequest): void => {
     void (async () => {
-      const conversationPath = await conversationForSend(prompt);
-      const sendId = nextSendId();
+      const conversationPath = await conversationForSend(prompt, from);
+      const sendId = newSendId('send');
       const attached = attachmentMetaNames(attachments ?? []);
       originBySendId.current.set(sendId, conversationPath);
       useAppStore.getState().addPendingTurn(
@@ -41,15 +38,28 @@ export function useConversationTurns(onError: (message: string) => void) {
         sendId,
         ...(conversationPath ? { conversationPath } : {}),
         ...(attachments && attachments.length > 0 ? { attachments } : {}),
+      }).catch(() => {
+        if (originBySendId.current.delete(sendId)) useAppStore.getState().giveBackSend(sendId);
       });
     })();
+  }, []);
+
+  const askApart = useCallback(async (prompt: string, targetUrl: string, attachments: string[], from: string): Promise<string | null> => {
+    const sendId = newSendId('send');
+    originBySendId.current.set(sendId, from);
+    try {
+      return await promptApi.triggerWithOptions({ prompt, targetUrl, sendId, ...(attachments.length > 0 ? { attachments, attachmentsIfThere: true } : {}) });
+    } catch (err: unknown) {
+      originBySendId.current.delete(sendId);
+      throw err;
+    }
   }, []);
 
   const runShell = useCallback(({ command, targetUrl }: { command: string; targetUrl: string }): void => {
     void (async () => {
       const record = `! ${command}`;
       const conversationPath = await conversationForSend(record);
-      const sendId = nextSendId();
+      const sendId = newSendId('send');
       originBySendId.current.set(sendId, conversationPath);
       useAppStore.getState().addPendingTurn(
         conversationPath || NEW_CONVERSATION_KEY,
@@ -63,7 +73,7 @@ export function useConversationTurns(onError: (message: string) => void) {
       }).catch((): ShellRunReply => ({ ok: false, error: '' }));
       if (reply.ok) return;
       originBySendId.current.delete(sendId);
-      useAppStore.getState().clearPendingTurn(sendId);
+      useAppStore.getState().giveBackSend(sendId);
       if (reply.error) onError(reply.error);
     })();
   }, [onError]);
@@ -85,7 +95,7 @@ export function useConversationTurns(onError: (message: string) => void) {
     });
   }), []);
 
-  return { sendTurn, runShell };
+  return { sendTurn, askApart, runShell };
 }
 
 async function handleChatTurn(
@@ -93,13 +103,14 @@ async function handleChatTurn(
   origins: Map<string, string>,
   onError: (message: string) => void,
 ): Promise<void> {
+  if (!origins.has(event.sendId)) return;
   const store = useAppStore.getState();
   const origin = origins.get(event.sendId);
   origins.delete(event.sendId);
 
   if (event.stopped) {
     consumeSendStopped(event.sendId);
-    if (!event.kept) giveBackStoppedPrompt(pendingPromptOf(event.sendId));
+    if (!event.kept) store.giveBackSend(event.sendId);
   } else if (event.phase === 'error') {
     onError(event.error ?? '');
   }
@@ -114,21 +125,5 @@ async function handleChatTurn(
     return;
   }
 
-  const latest = await fileApi.getList();
-  const stillHere = (useAppStore.getState().selectedFile?.path ?? '') === (origin ?? '');
-  store.setFiles(latest);
-
-  const file = latest.find((candidate) => candidate.path === event.conversationPath);
-  if (!stillHere || !file) {
-    if (file) store.markFileUnread(file.path);
-    store.clearPendingTurn(event.sendId);
-    return;
-  }
-
-  useAppStore.getState().selectFile(file);
-  const content = await fileApi.getContent(file.path);
-  startTransition(() => {
-    useAppStore.getState().setFileContent(content);
-    useAppStore.getState().clearPendingTurn(event.sendId);
-  });
+  await showLanded(event.sendId, origin, event.conversationPath);
 }

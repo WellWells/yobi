@@ -1,5 +1,6 @@
 import React from 'react';
-import { Box, Group, Menu } from '@mantine/core';
+import { Box, Group } from '@mantine/core';
+import { Menu } from '../AppMenu';
 import { ToggleSwitch } from '../ToggleSwitch';
 
 const HIDE_INDICATOR = { itemIndicator: { display: 'none' } } as const;
@@ -13,17 +14,17 @@ interface MenuChoiceItemProps {
   rightSection?: React.ReactNode;
   style?: React.CSSProperties;
   closeMenuOnClick?: boolean;
-  onMouseEnter?: () => void;
-  onFocus?: () => void;
+  onPointerEnter?: React.PointerEventHandler<HTMLElement>;
+  onFocus?: React.FocusEventHandler<HTMLElement>;
   ref?: React.Ref<HTMLButtonElement>;
   children: React.ReactNode;
 }
 
 export function MenuChoiceItem({
-  kind, checked, onClick, icon, iconTop = false, rightSection, style, closeMenuOnClick, onMouseEnter, onFocus, ref, children,
+  kind, checked, onClick, icon, iconTop = false, rightSection, style, closeMenuOnClick, onPointerEnter, onFocus, ref, children,
 }: MenuChoiceItemProps): React.ReactElement {
   const content = (
-    <Group gap="var(--mantine-spacing-xs)" wrap="nowrap" align={iconTop ? 'flex-start' : 'center'}>
+    <Group gap="var(--mantine-spacing-xs)" wrap="nowrap" align={iconTop ? 'flex-start' : 'center'} data-menu-choice="">
       <Box display="flex" mt={iconTop ? 2 : 0} style={{ flexShrink: 0 }}>{icon}</Box>
       <Box flex={1} miw={0}>{children}</Box>
     </Group>
@@ -32,7 +33,7 @@ export function MenuChoiceItem({
     ref,
     checked,
     onClick,
-    onMouseEnter,
+    onPointerEnter,
     onFocus,
     rightSection,
     style,

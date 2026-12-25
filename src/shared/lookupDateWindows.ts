@@ -31,6 +31,20 @@ function presetStart(raw: string, today: string): string | null {
   return addYears(today, -n);
 }
 
+const ANY_TODAY = ['2000-01-01', '2100-01-01'] as const;
+
+export function readsAsHistoryPeriod(raw: string): boolean {
+  const today = localToday(new Date());
+  const span = splitSpan(raw);
+  if (!span) return (presetStart(raw.trim(), today) ?? parseDay(raw, today)) !== null;
+  if (parseDay(span[0], today) === null || parseDay(span[1], today) === null) return false;
+  return !ANY_TODAY.every((day) => (parseDay(span[0], day) as string) > (parseDay(span[1], day) as string));
+}
+
+export function readsAsDay(raw: string): boolean {
+  return parseDay(raw, localToday(new Date())) !== null;
+}
+
 export function readHistoryWindow(config: Record<string, string>, now: Date): HistoryWindow {
   const periodRaw = (config.period ?? '').trim();
   const dateRaw = (config.date ?? '').trim();

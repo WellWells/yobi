@@ -1,3 +1,5 @@
+import { searchForm } from './kbTokens';
+
 export interface KnowledgeBase {
   id: string;
   name: string;
@@ -106,21 +108,45 @@ export function isKbCitationUrl(url: string): boolean {
   return parseKbCitationUrl(url) !== null;
 }
 
-function fold(text: string): string {
-  return text.normalize('NFKC').toLowerCase();
+export function nameForm(text: string): string {
+  return searchForm(text.normalize('NFKC')).trim();
+}
+
+interface Named {
+  name: string;
+  aliases?: readonly string[];
+}
+
+const CLOSER_FORMS = [
+  (text: string): string => text.normalize('NFKC').trim().toLowerCase(),
+  (text: string): string => text.trim().toLowerCase(),
+];
+
+export function basesByName<T extends Named>(
+  text: string,
+  bases: readonly T[],
+  matches: (text: string, name: string) => boolean,
+  typed = text,
+): T[] {
+  const namesOf = (base: T): string[] => [base.name, ...(base.aliases ?? [])];
+  let found = bases.flatMap(namesOf).filter((name) => matches(nameForm(text), nameForm(name)));
+  for (const form of CLOSER_FORMS) {
+    const closer = new Set(found.filter((name) => matches(form(typed), form(name))));
+    const answered = new Set([...closer].map(nameForm));
+    found = found.filter((name) => closer.has(name) || !answered.has(nameForm(name)));
+  }
+  return bases.filter((base) => namesOf(base).some((name) => found.includes(name)));
 }
 
 const LATIN_ONLY = /^[\p{Script=Latin}\p{N}\s_-]+$/u;
 
 function mentions(text: string, name: string): boolean {
-  const needle = fold(name);
-  if ([...needle].length < 2) return false;
-  if (!LATIN_ONLY.test(needle)) return text.includes(needle);
-  const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if ([...name].length < 2) return false;
+  if (!LATIN_ONLY.test(name)) return text.includes(name);
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'u').test(text);
 }
 
 export function knowledgeBasesNamedIn(text: string, bases: readonly KnowledgeBase[]): string[] {
-  const folded = fold(text);
-  return bases.filter((base) => [base.name, ...base.aliases].some((name) => mentions(folded, name))).map((base) => base.id);
+  return basesByName(text, bases, mentions).map((base) => base.id);
 }

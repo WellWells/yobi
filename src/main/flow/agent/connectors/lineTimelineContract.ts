@@ -1,10 +1,10 @@
-import { clipLine } from '../../../../shared/textBudget';
 import { ALBUM_ID_NAMES, NOTE_ID_NAMES, timelineArg } from '../../../line/lineTimelineArgs';
-import { asRecord, boundaryForRisk, confirmForRisk, embeddedError, failedResult, parseJsonValue } from '../toolContracts';
+import { asRecord, boundaryForRisk, confirmForRisk, detailNotice, embeddedError, parseJsonValue, quotedForModel } from '../toolContracts';
 import type { Args, DescribedRow, Fact, InterpretedResult, LedgerView, ToolContract, ToolRisk } from '../toolContracts';
 import {
-  accountKey, accountRows, digest16, errorMessage, escapeText, extractSendFacts, interpretRows, isDryRun, recipientRow, shownLine, shownList, str,
+  accountKey, accountRows, digest16, escapeText, extractSendFacts, interpretRows, isDryRun, recipientRow, shownList, str, textRow, writeError,
 } from './lineContractParts';
+import { chatAndSender } from './lineSendCheck';
 
 type WriteTool = 'line_add_note' | 'line_comment_note' | 'line_edit_note' | 'line_delete_note' | 'line_add_album_photos' | 'line_delete_album';
 
@@ -80,59 +80,58 @@ function idRow(valueKey: string, id: string, key: DescribedRow['key'] = 'content
 }
 
 function contentRows(tool: WriteTool, args: Args, ledger: LedgerView): DescribedRow[] {
-  if (tool === 'line_add_note' || tool === 'line_comment_note') return [{ key: 'content', value: shownLine(str(args.message)) }];
+  if (tool === 'line_add_note' || tool === 'line_comment_note') return [textRow('content', str(args.message))];
   if (tool === 'line_add_album_photos') {
     const files = listOf(args.file);
     return [
-      str(args.title) ? { key: 'content', value: shownLine(str(args.title)) } : idRow('agent.mcp.confirm.lineAlbumId', idOf(tool, args)),
+      str(args.title) ? textRow('content', str(args.title)) : idRow('agent.mcp.confirm.lineAlbumId', idOf(tool, args)),
       ...(files.length > 0 ? [{ key: 'items' as const, value: shownList(files) }] : []),
     ];
   }
   const known = ledger.fact(TARGET_FACT, targetKey(tool, args))?.fields;
   if (tool === 'line_edit_note') {
     const previous: DescribedRow = known?.previous
-      ? { key: 'previous', value: shownLine(known.previous) }
+      ? textRow('previous', known.previous)
       : idRow('agent.mcp.confirm.lineNoteId', idOf(tool, args), 'previous');
-    return [previous, { key: 'content', value: shownLine(str(args.message)) }];
+    return [previous, textRow('content', str(args.message))];
   }
   if (tool === 'line_delete_note') {
-    if (known?.text) return [{ key: 'content', value: shownLine(known.text) }];
+    if (known?.text) return [textRow('content', known.text)];
     return [commentOf(args) ? idRow('agent.mcp.confirm.lineCommentId', commentOf(args)) : idRow('agent.mcp.confirm.lineNoteId', idOf(tool, args))];
   }
   const photos = photosOf(args);
   const count = known?.photo_count && photos.length === 0 ? ` (${known.photo_count})` : '';
   const album: DescribedRow = known?.title
-    ? { key: 'content', value: shownLine(`${known.title}${count}`) }
+    ? textRow('content', `${known.title}${count}`)
     : idRow('agent.mcp.confirm.lineAlbumId', idOf(tool, args));
   return [album, ...(photos.length > 0 ? [{ key: 'items' as const, value: shownList(photos) }] : [])];
 }
 
-function interpretAlbumAdd(plan: Record<string, unknown>): InterpretedResult {
+function interpretAlbumAdd(plan: Record<string, unknown>, text: string): InterpretedResult {
   const files = (Array.isArray(plan.files) ? plan.files : []).map((f) => asRecord(f) ?? {});
   const sent = files.filter((f) => f.status === 'sent').length;
   const uncertain = files.filter((f) => f.status === 'uncertain').length;
   const made = plan.action === 'album_create' && plan.sent === true;
   const error = str(plan.message) || str(plan.error);
   if (!error) return { outcome: 'succeeded', summary: `${made ? 'created the album and ' : ''}added ${sent} photos; never add them again` };
-  if (sent === 0 && uncertain === 0 && !made) return failedResult(error, 'line_add_album_photos');
+  if (sent === 0 && uncertain === 0 && !made) return writeError(text, 'line_add_album_photos');
   const unknown = uncertain > 0
     ? `; ${uncertain} with status uncertain may already be in the album: check with line_get_albums with id before adding them again`
     : '';
-  const summary = `${made ? 'created the album, ' : ''}added ${sent} of ${files.length} photos, then stopped: ${clipLine(error, 200)}; photos with status sent are in the album — never add them again${unknown}`;
-  return { outcome: 'partial', summary, notice: { key: 'agent.outcome.partial', vars: { tool: 'line_add_album_photos', detail: clipLine(error, 200) } } };
+  const summary = `${made ? 'created the album, ' : ''}added ${sent} of ${files.length} photos, then stopped: ${quotedForModel(error, 200)}; photos with status sent are in the album — never add them again${unknown}`;
+  return { outcome: 'partial', summary, notice: detailNotice('agent.outcome.partial', 'line_add_album_photos', error, 200) };
 }
 
 function interpretWrite(tool: WriteTool, text: string, isError: boolean): InterpretedResult {
-  if (isError) return failedResult(errorMessage(text), tool);
-  const embedded = embeddedError(text);
+  if (isError) return writeError(text, tool);
   const plan = asRecord(parseJsonValue(text));
   if (plan?.dry_run === true) return { outcome: 'succeeded', summary: 'previewed; nothing was changed' };
-  if (plan && tool === 'line_add_album_photos') return interpretAlbumAdd(plan);
+  if (plan && tool === 'line_add_album_photos') return interpretAlbumAdd(plan, text);
   if (plan?.sent === true && plan.error) {
-    const detail = clipLine(str(plan.message) || str(plan.error), 200);
-    return { outcome: 'partial', summary: `LINE did part of it: ${detail}`, notice: { key: 'agent.outcome.partial', vars: { tool, detail } } };
+    const detail = str(plan.message) || str(plan.error);
+    return { outcome: 'partial', summary: `LINE did part of it: ${quotedForModel(detail, 200)}`, notice: detailNotice('agent.outcome.partial', tool, detail, 200) };
   }
-  if (embedded) return failedResult(embedded, tool);
+  if (embeddedError(text)) return writeError(text, tool);
   if (plan?.sent === true) return { outcome: 'succeeded', summary: 'LINE did it; do not repeat it' };
   return { outcome: 'succeeded', summary: '' };
 }
@@ -153,6 +152,7 @@ function writeContract(tool: WriteTool): ToolContract {
     risk,
     boundary: (args) => boundaryForRisk(risk(args)),
     confirm: (args) => confirmForRisk(risk(args)),
+    standsFor: (args, context) => chatAndSender(tool, withTo(args), context),
     interpret: (text, isError) => interpretWrite(tool, text, isError),
     targetKey: (raw) => {
       const args = withTo(raw);

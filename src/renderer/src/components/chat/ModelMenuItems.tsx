@@ -1,5 +1,6 @@
 import React, { Fragment, useCallback } from 'react';
-import { Badge, Group, Menu } from '@mantine/core';
+import { Badge, Group } from '@mantine/core';
+import { Menu } from '../AppMenu';
 import { Check } from 'lucide-react';
 import { useProviderModels } from '../../hooks/useProviderModels';
 import { useAppStore } from '../../store/appStore';
@@ -15,9 +16,10 @@ import { MenuChoiceItem } from './MenuChoiceItem';
 interface ModelMenuItemsProps {
   value: string;
   onChange: (url: string) => void;
+  groupNames?: boolean;
 }
 
-export const ModelMenuItems: React.FC<ModelMenuItemsProps> = ({ value, onChange }) => {
+export const ModelMenuItems: React.FC<ModelMenuItemsProps> = ({ value, onChange, groupNames = true }) => {
   const { sections } = useProviderModels(value);
   const accountStatuses = useAppStore((state) => state.accountStatuses);
   const geminiModels = useAppStore((state) => state.geminiModels);
@@ -39,7 +41,7 @@ export const ModelMenuItems: React.FC<ModelMenuItemsProps> = ({ value, onChange 
     <>
       {sections.map((section) => (
         <Fragment key={section.label ?? 'providers'}>
-          {section.label && <Menu.Label>{section.label}</Menu.Label>}
+          {groupNames && section.label && <Menu.Label>{section.label}</Menu.Label>}
           {section.models.map((model) => {
             const Icon = model.icon;
             const isSelected = value === model.url;

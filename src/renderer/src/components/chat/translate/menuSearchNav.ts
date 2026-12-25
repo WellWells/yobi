@@ -51,10 +51,12 @@ export function watchSubmenuKeyboardFocus(input: HTMLElement): () => void {
   };
 }
 
+export const OVER_SEARCH = { 'data-over-search': '' } as const;
+
 export function menuItemsOf(dropdown: HTMLElement | null): HTMLElement[] {
   if (!dropdown) return [];
   return Array.from(dropdown.querySelectorAll<HTMLElement>(ITEM_SELECTOR))
-    .filter((item) => item.closest('[data-menu-dropdown]') === dropdown);
+    .filter((item) => item.closest('[data-menu-dropdown]') === dropdown && !item.hasAttribute('data-over-search'));
 }
 
 export function clearMenuActive(dropdown: HTMLElement | null): void {

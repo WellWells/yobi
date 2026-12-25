@@ -7,6 +7,8 @@ import { useI18nStore } from '../store/i18nStore';
 import { secretFailureCategory } from '../store/secretHealthStore';
 import { announce } from '../store/announcerStore';
 import type { UiNotificationPayload } from '../../../shared/types';
+import { fileButton } from '../utils/deviceFiles';
+import { isWebClient } from '../utils/webClient';
 
 export type NoticeLevel = NonNullable<UiNotificationPayload['level']>;
 
@@ -28,6 +30,7 @@ export interface AppNotice {
   filePath?: string;
   action?: UiNotificationPayload['action'];
   undo?: { label: string; run: () => void };
+  button?: { label: string; run: () => void };
 }
 
 const windowNoticeIds = new Set<string>();
@@ -45,13 +48,22 @@ function runPayloadAction(action: NonNullable<UiNotificationPayload['action']>):
     useAppStore.getState().openSettingsCategory('bots');
     return;
   }
+  if (action.id === 'open-connector-settings') {
+    useAppStore.getState().openSettingsCategory('connectors');
+    return;
+  }
+  if (action.id === 'open-device-settings') {
+    useAppStore.getState().openSettingsCategory('phone');
+    return;
+  }
   useAppStore.getState().openSettingsCategory(secretFailureCategory());
 }
 
 function noticeBody(detail: string | undefined, notice: AppNotice, getId: () => string): React.ReactNode {
   const { t } = useI18nStore.getState();
-  const { filePath, action, undo } = notice;
-  if (undo) {
+  const { filePath, action } = notice;
+  const own = notice.undo ?? notice.button;
+  if (own) {
     return (
       <Stack gap={8}>
         {detail ? <Text fz="var(--font-size-sm)">{detail}</Text> : null}
@@ -61,10 +73,10 @@ function noticeBody(detail: string | undefined, notice: AppNotice, getId: () => 
             size="compact-xs"
             onClick={() => {
               notifications.hide(getId());
-              undo.run();
+              own.run();
             }}
           >
-            {undo.label}
+            {own.label}
           </Button>
         </Group>
       </Stack>
@@ -91,12 +103,14 @@ function noticeBody(detail: string | undefined, notice: AppNotice, getId: () => 
       <Group gap={8}>
         {filePath ? (
           <>
-            <Button variant="default" size="compact-xs" onClick={() => void fileApi.showInFolder(filePath)}>
-              {t('capture.toast.openFolder')}
+            <Button variant="default" size="compact-xs" onClick={() => fileButton().run(filePath)}>
+              {t(isWebClient() ? fileButton().labelKey : 'capture.toast.openFolder')}
             </Button>
-            <Button size="compact-xs" onClick={() => void fileApi.openPath(filePath)}>
-              {t('capture.toast.openNow')}
-            </Button>
+            {!isWebClient() && (
+              <Button size="compact-xs" onClick={() => void fileApi.openPath(filePath)}>
+                {t('capture.toast.openNow')}
+              </Button>
+            )}
           </>
         ) : null}
         {action ? (
@@ -112,7 +126,7 @@ function noticeBody(detail: string | undefined, notice: AppNotice, getId: () => 
 
 export function showAppNotice(notice: AppNotice): string {
   const level = notice.level ?? 'success';
-  const hasActions = Boolean(notice.filePath || notice.action);
+  const hasActions = Boolean(notice.filePath || notice.action || notice.button);
   const hasButtons = hasActions || Boolean(notice.undo);
   const heading = notice.title ?? notice.message;
   const detail = notice.title ? notice.message : undefined;

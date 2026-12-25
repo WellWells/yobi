@@ -9,10 +9,12 @@ import { readManyCalendars } from '../../calendar/calendarEvents';
 import { calendarFreshness } from '../../calendar/calendarFreshness';
 import type { CalendarEventRead } from '../../calendar/calendarEvents';
 import {
-  DEFAULT_CALENDAR_DAYS, MAX_CALENDAR_DAYS, calendarWindow, formatEventLine, localDateLabel, localMidnight, toEventRecord,
+  DEFAULT_CALENDAR_DAYS, MAX_CALENDAR_DAYS, calendarWindow, formatEventLine, localDateLabel, localMidnight, soonWindow, toEventRecord,
 } from '../../calendar/calendarFormat';
 import type { CalendarWindow } from '../../calendar/calendarFormat';
-import { DEFAULT_CALENDAR_MAX_EVENTS, MAX_CALENDAR_MAX_EVENTS } from '../../../shared/calendars';
+import {
+  DEFAULT_CALENDAR_MAX_EVENTS, DEFAULT_CALENDAR_MINUTES, MAX_CALENDAR_MAX_EVENTS, MAX_CALENDAR_MINUTES,
+} from '../../../shared/calendars';
 
 export interface CalendarStepDeps {
   freshen: () => Promise<string[]>;
@@ -45,14 +47,20 @@ export async function runCalendarStep(
   const outOfDate = await deps.freshen();
   if (outOfDate.length > 0) deps.log(`📅 [Flow] Calendar list not refreshed for ${outOfDate.length} account(s); using the last one`);
   const calendars = resolveOrThrow(deps.findCalendar(ref), ref);
-  const days = clampIntField(config.days, DEFAULT_CALENDAR_DAYS, 1, MAX_CALENDAR_DAYS);
   const maxEvents = clampIntField(config.maxEvents, DEFAULT_CALENDAR_MAX_EVENTS, 1, MAX_CALENDAR_MAX_EVENTS);
-  const window = calendarWindow((config.range ?? '').trim(), days, deps.now());
+  const range = (config.range ?? '').trim();
+  const now = deps.now();
+  const soon = range === 'soon'
+    ? soonWindow(clampIntField(config.minutes, DEFAULT_CALENDAR_MINUTES, 1, MAX_CALENDAR_MINUTES), now)
+    : null;
+  const window = soon?.window ?? calendarWindow(range, clampIntField(config.days, DEFAULT_CALENDAR_DAYS, 1, MAX_CALENDAR_DAYS), now);
 
-  const all = await deps.readEvents(calendars, window, signal);
+  const read = await deps.readEvents(calendars, window, signal);
+  const all = soon ? read.filter(soon.starts) : read;
   const events = all.slice(0, maxEvents);
   const names = calendars.map((calendar) => calendar.name).join(', ');
-  deps.log(`📅 [Flow] Calendar "${names}": ${all.length} event(s) from ${localDateLabel(window.start)}${all.length > events.length ? `, kept the first ${events.length}` : ''}`);
+  const lastDay = localDateLabel(soon?.last ?? localMidnight(window.end, -1));
+  deps.log(`📅 [Flow] Calendar "${names}": ${all.length} event(s) ${soon ? 'about to start' : `from ${localDateLabel(window.start)}`}${all.length > events.length ? `, kept the first ${events.length}` : ''}`);
 
   const several = calendars.length > 1;
   return envelope(JSON.stringify(events.map((event) => ({ ...toEventRecord(event, deps.labels.untitled), calendar: event.calendarName }))), {
@@ -60,7 +68,7 @@ export async function runCalendarStep(
     count: String(events.length),
     calendar: names,
     from: localDateLabel(window.start),
-    to: localDateLabel(localMidnight(window.end, -1)),
+    to: lastDay,
   });
 }
 

@@ -13,7 +13,6 @@ export const ResponseBlock = React.memo<ResponseBlockProps>(({ response, Markdow
     style={{
       flex: 1,
       ...READING_TEXT_STYLE,
-      lineHeight: 1.75,
       color: 'var(--text-primary)',
     }}
   >

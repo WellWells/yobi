@@ -63,9 +63,8 @@ export const useExportSettingsStore = create<ExportSettingsState>((set, get) => 
   },
 
   patchCapture: (changes) => {
-    const next = { ...get().capture, ...changes };
-    set({ capture: next });
-    void settingsApi.updateCaptureSettings(next);
+    set({ capture: { ...get().capture, ...changes } });
+    void settingsApi.updateCaptureSettings(changes);
   },
 
   patchQuick: (changes) => {

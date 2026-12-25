@@ -143,16 +143,17 @@ export function appleListingLines(place: ApplePlace): string[] {
   return listingLines({ name, category, address, phone, website, hours });
 }
 
-async function fetchPlacePage(url: string, hl: string): Promise<{ url: string; html: string }> {
+async function fetchPlacePage(url: string, hl: string, stop?: AbortSignal): Promise<{ url: string; html: string }> {
   let current = new URL(url.trim());
   for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
     if (!isAllowedAppleMapsHost(current.hostname) || (current.protocol !== 'https:' && current.protocol !== 'http:')) {
       throw new Error(`not an Apple Maps URL: ${current.hostname}`);
     }
+    const limit = AbortSignal.timeout(FETCH_TIMEOUT_MS);
     const res = await fetch(current.href, {
       redirect: 'manual',
       headers: { 'User-Agent': userAgentForUrl(current.href), 'Accept-Language': hl, Accept: 'text/html' },
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      signal: stop ? AbortSignal.any([stop, limit]) : limit,
     });
     const location = res.headers.get('location');
     if (res.status >= 300 && res.status < 400 && location) {
@@ -167,8 +168,8 @@ async function fetchPlacePage(url: string, hl: string): Promise<{ url: string; h
   throw new Error('Apple Maps link redirected too many times');
 }
 
-export async function fetchApplePlace(url: string, hl: string): Promise<ApplePlace> {
-  const page = await fetchPlacePage(url, hl);
+export async function fetchApplePlace(url: string, hl: string, signal?: AbortSignal): Promise<ApplePlace> {
+  const page = await fetchPlacePage(url, hl, signal);
   const place = parseApplePlace(page.html, page.url);
   if (!place) throw new Error('no place on the Apple Maps page — share a specific place, not a search');
   return place;

@@ -188,3 +188,22 @@
     grid-row: 2;
   }
 }
+
+.count {
+  white-space: nowrap;
+}
+
+@media (pointer: coarse) and (max-width: 899px) {
+  .logText,
+  .logTime {
+    font-size: var(--font-size-xs);
+  }
+
+  .panel .levels {
+    flex-wrap: wrap;
+  }
+
+  .levels .count {
+    margin-inline-start: auto;
+  }
+}

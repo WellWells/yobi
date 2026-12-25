@@ -4,7 +4,8 @@ import { byokConcurrencyCeiling } from '../../providers/byokClient';
 import { Semaphore } from '../lanes';
 import { CONFIRM_REQUIRED_TOOLS, SUBAGENT_EXCLUDED_SKILLS, validateAgentAction } from './agentTools';
 import type { AgentAction, AgentToolScope } from './agentTools';
-import { canonicalArguments, connectorCallFor, connectorNamedAsTool, resolveMcpTool, validateMcpAction } from './mcpTools';
+import { RUN_LEVEL_FIELDS, fieldsBeside, toolWrittenAsAction } from './looseCalls';
+import { canonicalArguments, connectorCallFor, connectorHintFor, resolveMcpTool, validateMcpAction } from './mcpTools';
 import type { McpAction, McpRuntimeIndex } from './mcpTools';
 import { resolveToolContract } from './contractRegistry';
 import { readDoing } from './agentDoing';
@@ -78,12 +79,21 @@ function itemError<T>(index: number, message: string): Validation<T> {
 
 const NOT_AN_OBJECT = 'each call must be an object — {"tool", "config"} or {"server", "name", "arguments"}.';
 
+function withoutRunLevel(item: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(item).filter(([key]) => !(RUN_LEVEL_FIELDS as readonly string[]).includes(key)));
+}
+
+function toolFieldsBeside(item: Record<string, unknown>): Record<string, unknown> {
+  const { memory: _memory, ...beside } = fieldsBeside(item);
+  return beside;
+}
+
 function validateItem(item: unknown, index: number, ctx: BatchValidationContext): Validation<CheckedItem> {
   if (typeof item !== 'object' || item === null || Array.isArray(item)) return itemError(index, NOT_AN_OBJECT);
-  const obj = item as Record<string, unknown>;
+  const obj = toolWrittenAsAction(item as Record<string, unknown>) ?? item as Record<string, unknown>;
   if (typeof obj.server === 'string') {
     if (!ctx.mcpIndex) return itemError(index, 'this run has no MCP tools, so a call has no "server".');
-    const checked = validateMcpAction({ server: obj.server, name: obj.name, arguments: obj.arguments, doing: obj.doing, confirm: obj.confirm }, ctx.mcpIndex);
+    const checked = validateMcpAction(withoutRunLevel(obj), ctx.mcpIndex);
     if (!checked.ok) return itemError(index, checked.error);
     const resolved = resolveMcpTool(ctx.mcpIndex, checked.value.server, checked.value.name);
     if (!resolved) return { ok: true, value: { call: checked.value, change: true, confirmable: true, target: null } };
@@ -101,11 +111,11 @@ function validateItem(item: unknown, index: number, ctx: BatchValidationContext)
       },
     };
   }
-  const checked = validateAgentAction({ action: 'call_tool', thought: '', tool: obj.tool, config: obj.config, doing: obj.doing }, false, ctx.scope);
+  const checked = validateAgentAction({ ...toolFieldsBeside(obj), action: 'call_tool', thought: '', tool: obj.tool, config: obj.config, doing: obj.doing }, false, ctx.scope);
   if (!checked.ok) {
     const rerouted = connectorCallFor(ctx.mcpIndex, obj);
-    if (rerouted) return validateItem({ server: rerouted.server, name: rerouted.name, arguments: rerouted.arguments, doing: obj.doing, confirm: obj.confirm }, index, ctx);
-    return itemError(index, connectorNamedAsTool(ctx.mcpIndex, obj.tool) ?? checked.error);
+    if (rerouted) return validateItem(rerouted, index, ctx);
+    return itemError(index, connectorHintFor(ctx.mcpIndex, obj) ?? checked.error);
   }
   const tool = checked.value.tool ?? '';
   if (ALONE_BUILTINS.has(tool)) {
@@ -129,23 +139,20 @@ function batchRuleError(checked: CheckedItem, index: number, lastIndex: number, 
 
 function validateSingle(item: unknown, obj: Record<string, unknown>, ctx: BatchValidationContext): Validation<BatchCall> {
   if (typeof item !== 'object' || item === null || Array.isArray(item)) return itemError(0, NOT_AN_OBJECT);
-  const call = item as Record<string, unknown>;
+  const call = toolWrittenAsAction(item as Record<string, unknown>) ?? item as Record<string, unknown>;
   const bookkeeping = {
     thought: obj.thought, plan: obj.plan, plan_done: obj.plan_done, steps_needed: obj.steps_needed, intent: obj.intent,
     doing: call.doing ?? obj.doing,
   };
   if (typeof call.server === 'string') {
     if (!ctx.mcpIndex) return itemError(0, 'this run has no MCP tools, so a call has no "server".');
-    return validateMcpAction({ ...bookkeeping, server: call.server, name: call.name, arguments: call.arguments }, ctx.mcpIndex);
+    return validateMcpAction({ ...call, ...bookkeeping }, ctx.mcpIndex);
   }
-  const checked = validateAgentAction({ ...bookkeeping, action: 'call_tool', tool: call.tool, config: call.config }, false, ctx.scope);
+  const checked = validateAgentAction({ ...toolFieldsBeside(call), ...bookkeeping, action: 'call_tool', tool: call.tool, config: call.config }, false, ctx.scope);
   if (checked.ok) return checked;
   const rerouted = connectorCallFor(ctx.mcpIndex, call);
-  if (rerouted && ctx.mcpIndex) {
-    const asMcp = validateMcpAction({ ...bookkeeping, server: rerouted.server, name: rerouted.name, arguments: rerouted.arguments }, ctx.mcpIndex);
-    if (asMcp.ok) return asMcp;
-  }
-  const hint = connectorNamedAsTool(ctx.mcpIndex, call.tool);
+  if (rerouted && ctx.mcpIndex) return validateMcpAction({ ...rerouted, ...bookkeeping }, ctx.mcpIndex);
+  const hint = connectorHintFor(ctx.mcpIndex, call);
   return hint ? { ok: false, error: hint } : checked;
 }
 

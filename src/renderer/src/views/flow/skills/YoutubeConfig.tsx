@@ -5,6 +5,7 @@ import { SelectDropdown } from '../../../components/SelectDropdown';
 import { useGeminiChoices } from './useGeminiChoices';
 import { isValidVideoUrlOrVar, videoSiteOf } from './validation';
 import type { SkillConfigProps } from './types';
+import { pickerUrl } from '../../../../../shared/types';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
 
 export function youtubeFallbackShown(url: string): 'yes' | 'variable' | 'no' {
@@ -18,17 +19,10 @@ export function youtubeFallbackShown(url: string): 'yes' | 'variable' | 'no' {
 export const YoutubeConfig: React.FC<SkillConfigProps> = ({ step, onChange, t }) => {
   const url = step.config.url ?? '';
   const urlError = !isValidVideoUrlOrVar(url);
-  const fallback = step.config.fallbackProvider ?? '';
+  const fallback = pickerUrl(step.config.fallbackProvider ?? '');
   const fallbackShown = youtubeFallbackShown(url);
 
-  const { groups, keys, loaded } = useGeminiChoices(fallback);
-  const noKey = loaded && groups.length === 0 && keys.length === 0;
-
-  const fallbackOptions = [
-    { value: '', label: t('flow.skill.youtube.fallback.none') },
-    ...(groups.length > 0 ? [{ group: t('settings.byok.group.title'), items: groups }] : []),
-    ...(keys.length > 0 ? [{ group: t('settings.byok.title'), items: keys }] : []),
-  ];
+  const { options, noKey, problem } = useGeminiChoices(fallback, t);
   let fallbackDesc = t('flow.skill.youtube.fallback.desc');
   if (fallbackShown === 'variable') fallbackDesc = t('flow.skill.youtube.fallback.desc.youtubeOnly');
   if (noKey) fallbackDesc = t('flow.skill.youtube.fallback.needKey');
@@ -49,9 +43,10 @@ export const YoutubeConfig: React.FC<SkillConfigProps> = ({ step, onChange, t })
         <SelectDropdown
           label={t('flow.skill.youtube.fallback')}
           description={fallbackDesc}
-          options={fallbackOptions}
+          options={[{ value: '', label: t('flow.skill.youtube.fallback.none') }, ...options]}
           value={fallback}
           onChange={(value) => onChange({ ...step.config, fallbackProvider: value })}
+          error={problem ? t(problem === 'removed' ? 'flow.skill.youtube.fallback.missing' : 'flow.skill.youtube.fallback.noGemini') : undefined}
           disabled={noKey && !fallback}
           size="sm"
         />

@@ -1,3 +1,4 @@
+import { AsyncResource } from 'node:async_hooks';
 import { getLangCache, t } from '../i18n';
 
 export type QuitKeep = (reason: string) => Promise<unknown> | null;
@@ -7,9 +8,10 @@ const keeps = new Set<QuitKeep>();
 let quitHeld = false;
 
 export function keepQuestionAtQuit(keep: QuitKeep): () => void {
-  keeps.add(keep);
+  const asAsker = AsyncResource.bind(keep);
+  keeps.add(asAsker);
   return () => {
-    keeps.delete(keep);
+    keeps.delete(asAsker);
   };
 }
 

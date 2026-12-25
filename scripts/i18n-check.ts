@@ -47,7 +47,7 @@ function extractKeysFromSource(src: string): string[] {
 
 function extractDynamicPrefixes(sources: string[]): Set<string> {
   const prefixes = new Set<string>();
-  const re = /\bt(?:g)?\(\s*(?:[\w.$?]+\s*,\s*)?`([a-z][a-zA-Z0-9._-]*)\$\{/g;
+  const re = /\b(?:tg?|say)\(\s*(?:[\w.$?]+\s*,\s*)?`([a-z][a-zA-Z0-9._-]*)\$\{/g;
   for (const src of sources) {
     re.lastIndex = 0;
     let m: RegExpExecArray | null;

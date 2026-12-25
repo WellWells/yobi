@@ -1,5 +1,6 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { Alert, Box, Flex, Group, Menu as MMenu, Stack, Tooltip } from '@mantine/core';
+import { Alert, Box, Flex, Group, Stack, Tooltip } from '@mantine/core';
+import { Menu as MMenu } from '../../components/AppMenu';
 import { CloudUpload, ExternalLink, Info, Pencil, RefreshCw, Sparkles } from 'lucide-react';
 import type { ConversationDoc } from '../../../../shared/conversationDoc';
 import { notionBlockRanges } from '../../../../shared/notion/notionBlocks';
@@ -93,7 +94,7 @@ export const DocumentView: React.FC<DocumentViewProps> = ({
   return (
     <Flex flex={1} miw={0} bg="var(--page-bg)" style={{ overflow: 'hidden' }}>
     <Stack component="main" data-region="main" gap={0} flex={1} miw={0} pos="relative" style={{ overflow: 'hidden' }}>
-      <ChatHeaderRow atWindowEdge={!assistantOpen}>
+      <ChatHeaderRow named atWindowEdge={!assistantOpen}>
         <HeaderTitleField {...titleEdit} t={t} icon={NotionIcon} extra={<SyncStatusLabel line={line} t={t} />} />
         {}
         <Group gap={6} wrap="nowrap" ml="auto" style={{ flexShrink: 0 }}>
@@ -198,7 +199,7 @@ export const DocumentView: React.FC<DocumentViewProps> = ({
                 actionsTarget={editActionsSlot}
               />
             ) : (
-              <Box className="md-content md-response" data-find-scope style={{ ...READING_TEXT_STYLE, lineHeight: 1.75, color: 'var(--text-primary)' }}>
+              <Box className="md-content md-response" data-find-scope style={{ ...READING_TEXT_STYLE, color: 'var(--text-primary)' }}>
                 <MessageMarkdown notion>{body}</MessageMarkdown>
               </Box>
             )}

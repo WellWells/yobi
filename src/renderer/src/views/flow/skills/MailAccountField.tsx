@@ -86,7 +86,7 @@ export const MailAccountField: React.FC<Props> = ({ value, onChange, purpose, t 
   );
   const expiredLine = expired.length > 0 && (
     <StatusLine tone="warning">
-      {fillTemplate(t('flow.skill.mail.account.signInExpired'), { address: expired.map((account) => account.user).join('、') })}
+      {fillTemplate(t('flow.skill.mail.account.signInExpired'), { address: expired.map((account) => account.user).join(t('common.listSeparator')) })}
     </StatusLine>
   );
 

@@ -1,5 +1,6 @@
 export const ALSO_NAMED = 'x-also-named';
 export const ENUM_ALIASES = 'x-enum-aliases';
+export const JOINED_FROM = 'x-joined-from';
 
 export function aliasKey(value: string): string {
   return value.normalize('NFKC').toLowerCase().replace(/[\s_-]+/g, '');

@@ -7,7 +7,7 @@ import { MemoryCurateModal } from './MemoryCurateModal';
 import type { MemoryImported } from './MemoryCurateModal';
 import { MemoryTransferMenu } from './MemoryTransferMenu';
 import { AppButton } from '../../../components/AppButton';
-import { useAppStore } from '../../../store/appStore';
+import { openFromCategory } from '../../../store/settingsPlaceStore';
 import { WebDialog } from '../../../components/WebDialog';
 import { EmptyState } from '../../../components/EmptyState';
 import { GroupHeader } from '../../../components/GroupHeader';
@@ -19,6 +19,7 @@ import { MemoryEntryForm } from './MemoryEntryForm';
 import { MemoryComposer } from './MemoryComposer';
 import { ownerAccountLabels } from './botPermissionsView';
 import type { BotRoster } from './botPermissionsView';
+import { useOpenEditor } from '../../../utils/openEditors';
 import { memoryNearlyFull, memoryRoomLeft } from '../../../../../shared/userMemory';
 import type { UserMemoryEntry } from '../../../../../shared/userMemory';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
@@ -41,11 +42,12 @@ const EntryRow: React.FC<{
   t: (key: string) => string;
   onRequestDelete: (entry: UserMemoryEntry) => void;
 }> = ({ entry, memory, usedChars, t, onRequestDelete }) => {
-  const editing = memory.formTarget === entry.id;
+  const editing = memory.formTarget?.id === entry.id;
   const maxChars = memoryRoomLeft(usedChars, entry.text.length);
   return (
-    <Box>
+    <Box data-setting="item">
       <Group
+        data-setting-box=""
         justify="space-between"
         align="flex-start"
         gap={8}
@@ -63,7 +65,7 @@ const EntryRow: React.FC<{
         </Text>
         <Group gap={4} wrap="nowrap">
           <Tooltip label={t('settings.memory.edit')} position="top">
-            <ActionIcon variant="subtle" size={26} aria-label={t('settings.memory.edit')} onClick={() => memory.openForm(entry.id)}>
+            <ActionIcon variant="subtle" size={26} aria-label={t('settings.memory.edit')} onClick={() => memory.openForm(entry)}>
               <Pencil size={13} />
             </ActionIcon>
           </Tooltip>
@@ -97,7 +99,7 @@ export const MemorySection: React.FC<Props> = ({
   const [confirmClear, setConfirmClear] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<UserMemoryEntry | null>(null);
   const [curate, setCurate] = useState<{ focus: string; source?: string; imported?: MemoryImported } | null>(null);
-  const [composerKey, setComposerKey] = useState(0);
+  useOpenEditor(curate !== null);
   const curateRequest = useUserMemoryStore((s) => s.curateRequest);
   const snapshot = memory.snapshot;
 
@@ -169,7 +171,6 @@ export const MemorySection: React.FC<Props> = ({
           </Stack>
 
           <MemoryComposer
-            key={composerKey}
             usedChars={snapshot.usedChars}
             onAdd={memory.add}
             onSplit={(text) => setCurate({ focus: '', source: text })}
@@ -192,8 +193,8 @@ export const MemorySection: React.FC<Props> = ({
           </Stack>
 
           {snapshot.entries.length > 0 && (
-            <Group justify="flex-end" gap={8}>
-              <AppButton variant="outline" color="red" size="xs" leftSection={<Trash size={13} />} onClick={() => setConfirmClear(true)}>
+            <Group data-setting="action" justify="flex-end" gap={8}>
+              <AppButton data-danger variant="outline" color="red" size="xs" leftSection={<Trash size={13} />} onClick={() => setConfirmClear(true)}>
                 {t('settings.memory.clear')}
               </AppButton>
             </Group>
@@ -222,7 +223,7 @@ export const MemorySection: React.FC<Props> = ({
               variant="default"
               size="xs"
               style={{ flexShrink: 0 }}
-              onClick={() => useAppStore.getState().openSettingsCategory('bots')}
+              onClick={() => openFromCategory('memory', 'bots')}
             >
               {t('settings.memory.bots.open')}
             </AppButton>
@@ -240,7 +241,7 @@ export const MemorySection: React.FC<Props> = ({
         onConfirm={() => {
           const target = confirmDelete;
           setConfirmDelete(null);
-          if (target) void memory.remove(target.id);
+          if (target) void memory.remove(target).then(setConfirmDelete);
         }}
         onCancel={() => setConfirmDelete(null)}
       />
@@ -262,7 +263,10 @@ export const MemorySection: React.FC<Props> = ({
         source={curate?.source ?? ''}
         imported={curate?.imported ?? null}
         snapshot={snapshot}
-        onApplied={() => { if (curate?.source) setComposerKey((key) => key + 1); }}
+        onApplied={() => {
+          const { draft, setDraft } = useUserMemoryStore.getState();
+          if (curate?.source && draft === curate.source) setDraft('');
+        }}
         onClose={() => setCurate(null)}
         t={t}
         locale={locale}

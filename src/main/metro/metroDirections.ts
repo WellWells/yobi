@@ -26,7 +26,7 @@ function trtcLines(): LineOrder[] {
     { line: 'G', codes: main('G') },
     { line: 'G', codes: ['G03', 'G03A'] },
     { line: 'O', codes: main('O', (n) => n < 50) },
-    { line: 'O', codes: ['O12', ...main('O', (n) => n >= 50)] },
+    { line: 'O', codes: main('O', (n) => n <= 12 || n >= 50) },
     { line: 'BL', codes: main('BL') },
     { line: 'Y', codes: main('Y') },
   ];
@@ -42,6 +42,20 @@ const LINES: Readonly<Record<MetroNetwork, readonly LineOrder[]>> = {
   krtc: [{ line: 'R', codes: KRTC_LINE_ORDER.R }, { line: 'O', codes: KRTC_LINE_ORDER.O }],
   klrt: [{ line: 'C', codes: KLRT_RING, ring: true }],
 };
+
+const lineLetters = (code: string): string => code.replace(/\d.*$/u, '');
+
+function along(codes: readonly string[], from: string, to: string): string[] {
+  const [start, stop] = [codes.indexOf(from), codes.indexOf(to)];
+  if (start < 0 || stop < 0) return [];
+  return start <= stop ? codes.slice(start, stop + 1) : codes.slice(stop, start + 1).reverse();
+}
+
+export function trainPath(network: MetroNetwork, from: readonly string[], end: string): string[] {
+  const start = from.find((code) => lineLetters(code) === lineLetters(end));
+  if (!start || start === end) return [];
+  return LINES[network].map(({ codes }) => along(codes, start, end)).find((path) => path.length > 0) ?? [];
+}
 
 export interface Direction {
   line: string;

@@ -1,7 +1,8 @@
 import type { FlowDefinition, SkillInstance, SkillType } from '../../../shared/types';
 import { DEFAULT_SKILL_CONFIG, SKILLS_WITHOUT_OUTPUT_KEY } from '../../../shared/flowSkillSchema';
-import { findMatchingMarker, loopVarName } from '../../../shared/flowBlockStructure';
-import { renameReferences } from '../../../shared/flowOutputRename';
+import { checkBlockStructure, findMatchingMarker, loopVarName } from '../../../shared/flowBlockStructure';
+import { renameOutputReferences, renameReferences } from '../../../shared/flowOutputRename';
+import { escapeRegExp } from '../../../shared/regex';
 
 export { renameReferences };
 
@@ -194,6 +195,92 @@ export function findLoopSource(steps: SkillInstance[], before: number): SkillIns
 
 const MAIN_OWNED_FIELDS: ReadonlySet<string> = new Set(['updatedAt']);
 
+const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+function inOrder(picked: ReadonlyMap<string, SkillInstance>, first: SkillInstance[], second: SkillInstance[]): SkillInstance[] {
+  const ids = first.filter(({ id }) => picked.has(id)).map(({ id }) => id);
+  let after = -1;
+  second.forEach(({ id }, index) => {
+    if (!picked.has(id)) return;
+    const at = ids.indexOf(id);
+    if (at >= 0) {
+      after = at;
+      return;
+    }
+    const opener = findMatchingMarker(second, index);
+    if (opener >= 0 && opener < index) after = Math.max(...second.slice(opener, index).map((inside) => ids.indexOf(inside.id)));
+    after += 1;
+    ids.splice(after, 0, id);
+  });
+  return ids.map((id) => picked.get(id)!);
+}
+
+function blocksAround(steps: SkillInstance[]): Map<string, string[]> {
+  const open: string[] = [];
+  return new Map(steps.map(({ id, type }) => {
+    if (type === 'end_loop' || type === 'end_if') open.pop();
+    const around = [...open];
+    if (type === 'loop' || type === 'if') open.push(id);
+    return [id, around];
+  }));
+}
+
+function keepsBlocks(merged: SkillInstance[], here: SkillInstance[], base: SkillInstance[], saved: SkillInstance[]): boolean {
+  const [mine, before, theirs] = [blocksAround(here), blocksAround(base), blocksAround(saved)];
+  return [...blocksAround(merged)].every(([id, now]) => {
+    const [a, b] = [mine.get(id) ?? theirs.get(id) ?? [], theirs.get(id) ?? mine.get(id) ?? []];
+    const was = before.get(id) ?? [];
+    return now.every((block) => a.includes(block) || b.includes(block))
+      && [...a, ...b].every((block) => now.includes(block) || (was.includes(block) && !(a.includes(block) && b.includes(block))));
+  });
+}
+
+const outputNames = (steps: SkillInstance[]): Map<string, string> => new Map(steps.map(({ id, outputKey }) => [id, outputKey?.trim() ?? '']));
+
+function namedApart(merged: SkillInstance[], here: SkillInstance[], base: SkillInstance[], saved: SkillInstance[], edited: ReadonlySet<string>): SkillInstance[] | null {
+  const [mine, before, theirs] = [outputNames(here), outputNames(base), outputNames(saved)];
+  let steps = merged;
+  for (const { id } of merged.filter((step) => edited.has(step.id))) {
+    const name = mine.get(id);
+    const clash = name && theirs.get(id) !== name && merged.some((other) => !edited.has(other.id) && theirs.get(other.id) === name && mine.get(other.id) !== name);
+    if (!clash) continue;
+    if ([...before.values()].includes(name)) return null;
+    const [, stem, count] = /^(.*)_(\d+)$/.exec(name) ?? [undefined, name, '1'];
+    const next = nextFreeOutputKey(stem, steps, Number(count) + 1);
+    const read = renameOutputReferences(steps, name, next);
+    steps = steps.map((step, at) => {
+      if (!edited.has(step.id)) return step;
+      return step.id === id ? { ...read[at], outputKey: next } : read[at];
+    });
+    const stillRead = new RegExp(`(?<![\\p{L}\\p{N}_])${escapeRegExp(name)}(?![\\p{L}\\p{N}_])`, 'u');
+    if (steps.some((step) => edited.has(step.id) && Object.values(step.config).some((value) => typeof value === 'string' && stillRead.test(value)))) return null;
+  }
+  return steps;
+}
+
+function mergeSteps(here: SkillInstance[], base: SkillInstance[], saved: SkillInstance[]): SkillInstance[] {
+  const byId = (steps: SkillInstance[]): Map<string, SkillInstance> => new Map(steps.map((step) => [step.id, step]));
+  const [mine, before, theirs] = [byId(here), byId(base), byId(saved)];
+  if (same(saved, base) || mine.size < here.length || theirs.size < saved.length) return here;
+
+  const edited = new Set<string>();
+  here.forEach((step, index) => {
+    if (same(step, before.get(step.id))) return;
+    edited.add(step.id);
+    const marker = findMatchingMarker(here, index);
+    if (marker >= 0) edited.add(here[marker].id);
+  });
+  const picked = byId([
+    ...here.filter(({ id }) => edited.has(id) || theirs.has(id)).map((step) => (edited.has(step.id) ? step : theirs.get(step.id)!)),
+    ...saved.filter(({ id }) => !mine.has(id) && !before.has(id)),
+  ]);
+  const moved = !same(here.filter(({ id }) => before.has(id)).map(({ id }) => id), base.filter(({ id }) => mine.has(id)).map(({ id }) => id));
+  const orders = [inOrder(picked, here, saved), inOrder(picked, saved, here)];
+  if (!moved && here.every(({ id }) => before.has(id))) orders.reverse();
+  const merged = orders.find((steps) => !checkBlockStructure(steps) && keepsBlocks(steps, here, base, saved));
+  return (merged && namedApart(merged, here, base, saved, edited)) ?? here;
+}
+
 export function mergeSaveReply(current: FlowDefinition, sent: FlowDefinition, saved: FlowDefinition): FlowDefinition {
   const cur = current as unknown as Record<string, unknown>;
   const req = sent as unknown as Record<string, unknown>;
@@ -201,9 +288,10 @@ export function mergeSaveReply(current: FlowDefinition, sent: FlowDefinition, sa
   const keys = [...Object.keys(reply), ...Object.keys(cur).filter((k) => !(k in reply))];
   const merged: Record<string, unknown> = {};
   for (const key of keys) {
-    const edited = !MAIN_OWNED_FIELDS.has(key) && JSON.stringify(cur[key]) !== JSON.stringify(req[key]);
+    const edited = !MAIN_OWNED_FIELDS.has(key) && !same(cur[key], req[key]);
     const value = edited ? cur[key] : reply[key];
     if (value !== undefined) merged[key] = value;
+    if (edited && key === 'steps') merged.steps = mergeSteps(current.steps, sent.steps, saved.steps);
   }
   return merged as unknown as FlowDefinition;
 }

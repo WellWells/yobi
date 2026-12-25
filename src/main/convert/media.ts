@@ -7,6 +7,7 @@ import { resolveYtdlTools } from '../youtubeDownload/toolState';
 import { AudioExtractError, extractMp3 } from '../downloader/extractAudio';
 import { ffmpegInput, listsOtherFiles } from '../downloader/ffmpegInput';
 import { writeFileAtomic } from '../atomicWrite';
+import { sendLog } from '../helpers';
 
 export class MediaConvertError extends Error {
   constructor(message: string) {
@@ -193,6 +194,7 @@ export async function muxSubtitles(video: string, subtitle: string, output: stri
     const size = result.code === 0 ? (await fs.stat(output).catch(() => null))?.size ?? 0 : 0;
     if (size === 0) {
       const how = options.burn ? 'drawn into' : 'added to';
+      sendLog(`⚠️ [export] subtitles not ${how} the video: ${result.stderr.trim().split(/\r?\n/)[0] || `FFmpeg exit ${result.code}`}`);
       throw new MediaConvertError(`The subtitles could not be ${how} "${path.basename(video)}"${result.timedOut ? ' in time' : ''} (the video or the subtitle file may not be one FFmpeg reads). Tell the user.`);
     }
   } finally {

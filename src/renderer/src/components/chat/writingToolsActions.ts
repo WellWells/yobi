@@ -1,7 +1,7 @@
 import type { WritingAction, WritingContext, WritingToolsResult } from '../../../../shared/writingTools';
 import { writingToolsApi } from '../../api/electronApi';
 import { reloadOpenConversation } from '../../hooks/useReloadOpenConversation';
-import { NEW_CONVERSATION_KEY, useAppStore } from '../../store/appStore';
+import { NEW_CONVERSATION_KEY, isModelGone, useAppStore } from '../../store/appStore';
 import { draftKey, useAnswerEditStore } from '../../store/answerEditStore';
 import { useI18nStore } from '../../store/i18nStore';
 import { rewriteBusy, useWritingToolsStore, type RewriteJob, type RewriteTarget } from '../../store/writingToolsStore';
@@ -89,7 +89,8 @@ function failureMessage(result: Extract<WritingToolsResult, { ok: false }>): str
 
 export async function ensureWritingModel(): Promise<string> {
   const store = useWritingToolsStore.getState();
-  if (store.modelChosen && store.modelUrl) return store.modelUrl;
+  if (isModelGone(useAppStore.getState(), store.modelUrl)) useWritingToolsStore.setState({ modelUrl: '', modelChosen: false });
+  else if (store.modelChosen && store.modelUrl) return store.modelUrl;
   const url = await writingToolsApi.getModel().catch(() => '');
   const now = useWritingToolsStore.getState();
   if (url && !now.modelChosen) now.setModelUrl(url);

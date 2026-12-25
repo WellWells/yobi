@@ -10,11 +10,15 @@ import { ChatRecipientPicker } from '../../components/ChatRecipientPicker';
 import { SelectDropdown } from '../../components/SelectDropdown';
 import { systemApi, scraperApi } from '../../api/electronApi';
 import { FeedUrlField } from './FeedUrlField';
+import { accountOfLineChat } from './setupQuestions';
 import { FeedPreview } from './FeedPreview';
 import { FeedSkipField } from './FeedSkipField';
+import { PriceOptionField } from './PriceOptionField';
 import { rssStepFeedUrl, rssStepSkippingBy } from '../../../../shared/feedSkip';
 import { showsFeedPreview } from '../../../../shared/feedPreview';
-import { recipientPlatform, variableValuePatch } from '../../../../shared/flowVariables';
+import { priceQueryFor } from '../../../../shared/pricePage';
+import { isUnreadableNumber, numberBound, recipientPlatform, settingProblem, variableValuePatch } from '../../../../shared/flowVariables';
+import { plainNumber } from '../../../../shared/ifCondition';
 import type { FlowVariable, SkillInstance } from '../../../../shared/types';
 import { fillTemplate } from '../../../../shared/fillTemplate';
 
@@ -30,18 +34,26 @@ export interface VariableFieldProps {
   error?: string;
 }
 
-function toBound(raw: string | undefined): number | undefined {
-  if (raw === undefined || raw.trim() === '') return undefined;
-  const n = Number(raw);
-  return Number.isFinite(n) ? n : undefined;
+
+function problemText(variable: FlowVariable, t: (k: string) => string): string | undefined {
+  switch (settingProblem(variable)) {
+    case 'blank': return t('flow.variables.required');
+    case 'notNumber': return t('flow.variables.number.invalid');
+    case 'outOfRange': {
+      const { min, max } = variable;
+      if (min && max) return fillTemplate(t('flow.variables.number.range'), { min, max });
+      return min ? fillTemplate(t('flow.variables.number.min'), { min }) : fillTemplate(t('flow.variables.number.max'), { max: max ?? '' });
+    }
+    case 'tooMany': return variable.maxItems === '1' ? t('flow.variables.items.one') : fillTemplate(t('flow.variables.items.max'), { max: variable.maxItems ?? '' });
+    default: return undefined;
+  }
 }
 
 export const VariableField: React.FC<VariableFieldProps> = ({
   variable, onChange, t, asQuestion = false, onBeforeNavigate, allVariables, onChangeMany, steps, error: errorOverride,
 }) => {
   const label = asQuestion ? (variable.question?.trim() || variable.label) : variable.label;
-  const isBlank = !variable.value.trim();
-  const error = errorOverride ?? (variable.required && isBlank ? t('flow.variables.required') : undefined);
+  const error = errorOverride ?? problemText(variable, t);
 
   const pickPath = useCallback(async (mode: 'file' | 'folder') => {
     const picked = await systemApi.selectPath({ mode });
@@ -90,9 +102,11 @@ export const VariableField: React.FC<VariableFieldProps> = ({
   if (variable.type === 'lineChat') {
     return (
       <LineChatPicker
+        account={accountOfLineChat(variable.key, steps ?? [])}
         value={variable.value}
         onChange={onChange}
         label={label}
+        {...(variable.required ? { placeholder: t('flow.trigger.message.chats.placeholder') } : {})}
         hint={variable.hint}
       />
     );
@@ -120,16 +134,15 @@ export const VariableField: React.FC<VariableFieldProps> = ({
   }
 
   if (variable.type === 'number') {
-    const numeric = Number(variable.value);
-    const isNumeric = variable.value.trim() !== '' && Number.isFinite(numeric);
-    if (variable.value.trim() !== '' && !isNumeric) {
+    const numeric = plainNumber(variable.value);
+    if (isUnreadableNumber(variable, variable.value)) {
       return (
         <Stack gap={4}>
           <AppTextInput
             label={label}
             value={variable.value}
             onChange={(e) => onChange(e.currentTarget.value)}
-            error={t('flow.variables.number.invalid')}
+            error={error}
             size="sm"
             tone="body"
             mono
@@ -142,10 +155,10 @@ export const VariableField: React.FC<VariableFieldProps> = ({
       <Stack gap={4}>
         <AppNumberInput
           label={label}
-          value={isNumeric ? numeric : ''}
+          value={numeric ?? ''}
           onChange={(next) => onChange(next === '' ? '' : String(next))}
-          min={toBound(variable.min)}
-          max={toBound(variable.max)}
+          min={numberBound(variable.min)}
+          max={numberBound(variable.max)}
           size="sm"
           error={error}
         />
@@ -218,6 +231,11 @@ export const VariableField: React.FC<VariableFieldProps> = ({
         t={t}
       />
     );
+  }
+
+  const priced = steps ? priceQueryFor(steps, variable.key, allVariables ?? []) : null;
+  if (priced !== null) {
+    return <PriceOptionField query={priced} value={variable.value} onChange={onChange} label={label} hint={variable.hint} t={t} />;
   }
 
   if (variable.multiline) {

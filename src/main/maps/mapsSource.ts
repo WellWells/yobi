@@ -1,13 +1,12 @@
 import { isAllowedMapsHost } from '../mapReviews';
+import { aboutPlace, type MapsAnswer, type PageQuestion } from '../mapsPageAnswer';
 import { parseGoogleJson } from './googleJson';
 
-export interface MapsAnswer {
-  status: number;
-  text: string;
-  finalUrl: string;
-}
+export type { MapsAnswer } from '../mapsPageAnswer';
 
 export type MapsFetch = (url: string, signal?: AbortSignal) => Promise<MapsAnswer>;
+
+export type PageAnswerFetch = (pageUrl: string, question: PageQuestion, signal?: AbortSignal) => Promise<MapsAnswer | null>;
 
 export const GOOGLE_ORIGIN = 'https://www.google.com';
 
@@ -17,6 +16,11 @@ function isPassingRefusal(status: number): boolean {
   return status === 400 || status >= 500;
 }
 
+function throwIfRefused({ status, finalUrl }: MapsAnswer): void {
+  if (status !== 429 && !new URL(finalUrl).pathname.startsWith('/sorry')) return;
+  throw new Error('Google is asking this network for a human check and refused the request. Try again later; another Maps call now will be refused too.');
+}
+
 export async function readMapsPage(fetch: MapsFetch, url: string, signal?: AbortSignal): Promise<MapsAnswer> {
   if (!isAllowedMapsHost(new URL(url).hostname)) throw new Error(`Not a Google Maps link: ${url}`);
   let answer = await fetch(url, signal);
@@ -24,9 +28,7 @@ export async function readMapsPage(fetch: MapsFetch, url: string, signal?: Abort
     signal?.throwIfAborted();
     answer = await fetch(url, signal);
   }
-  if (answer.status === 429 || new URL(answer.finalUrl).pathname.startsWith('/sorry')) {
-    throw new Error('Google is asking this network for a human check and refused the request. Try again later; another Maps call now will be refused too.');
-  }
+  throwIfRefused(answer);
   if (answer.status !== 200) throw new Error(`Google Maps returned HTTP ${answer.status}.`);
   return answer;
 }
@@ -42,24 +44,34 @@ export async function readMapsJson(fetch: MapsFetch, url: string, signal?: Abort
   return parsed;
 }
 
-export function preloadedUrl(html: string, kind: 'place' | 'directions'): string | null {
-  const match = new RegExp(`/maps/preview/${kind}\\?[^"'\\s<>\\\\]+`).exec(html);
+export async function readPageAnswer(
+  pageAnswer: PageAnswerFetch,
+  pageUrl: string,
+  question: PageQuestion,
+  signal?: AbortSignal,
+): Promise<unknown[]> {
+  signal?.throwIfAborted();
+  const answer = await pageAnswer(pageUrl, question, signal);
+  signal?.throwIfAborted();
+  if (!answer) throw new Error(UNREADABLE);
+  throwIfRefused(answer);
+  const parsed = answer.status === 200 ? parseGoogleJson(answer.text) : null;
+  if (!Array.isArray(parsed)) throw new Error(UNREADABLE);
+  return parsed;
+}
+
+function preloadedUrl(html: string): string | null {
+  const match = /\/maps\/preview\/place\?[^"'\s<>\\]+/.exec(html);
   return match ? `${GOOGLE_ORIGIN}${match[0].replace(/&amp;/g, '&')}` : null;
 }
 
-const PAGE_LOADS_MAX = 3;
-
-export async function readPreloaded(
+export async function readPlaceJson(
   fetch: MapsFetch,
-  pageUrl: string,
-  kind: 'place' | 'directions',
+  pageAnswer: PageAnswerFetch,
+  { pageUrl, id }: { pageUrl: string; id: string },
   signal?: AbortSignal,
 ): Promise<unknown[]> {
-  for (let load = 0; load < PAGE_LOADS_MAX; load++) {
-    const url = preloadedUrl((await readMapsPage(fetch, pageUrl, signal)).text, kind);
-    const root = url ? await readArray(fetch, url, signal) : null;
-    if (root) return root;
-    signal?.throwIfAborted();
-  }
-  throw new Error(UNREADABLE);
+  const url = preloadedUrl((await readMapsPage(fetch, pageUrl, signal)).text);
+  const root = url && !new URL(url).searchParams.has('sig') ? await readArray(fetch, url, signal) : null;
+  return root ?? readPageAnswer(pageAnswer, pageUrl, { kind: 'place', about: aboutPlace(id) }, signal);
 }

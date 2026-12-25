@@ -3,7 +3,7 @@ import * as path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { hasFatalIssue } from '../../shared/agentSkills';
 import type { BundledSkillChange, SkillSaveResult } from '../../shared/agentSkills';
-import { copySkillFiles, readSkillFolder, scanSkillFiles } from './skillFiles';
+import { copySkillFiles, moveSkillFolder, readSkillFolder, scanSkillFiles } from './skillFiles';
 import type { SkillFileScan } from './skillFiles';
 import { bundledSkillCatalog, skillHash } from './bundledSkillCatalog';
 import {
@@ -57,18 +57,18 @@ export async function replaceBundledSkill(root: string, name: string, scan: Skil
         await fs.mkdir(path.dirname(moved), { recursive: true });
         revisions.unshift({ id, version: previous.version, hash: previous.hash, createdAt: new Date().toISOString(), ...(content ? { content } : {}) });
       }
-      await fs.rename(dest, moved);
+      await moveSkillFolder(dest, moved);
     }
     dropped = revisions.slice(BUNDLED_REVISIONS_MAX);
     revisions = revisions.slice(0, BUNDLED_REVISIONS_MAX);
-    await fs.rename(incoming, dest);
+    await moveSkillFolder(incoming, dest);
     activated = true;
     const next: BundledRecord = { version, hash, revisions, ...(held ? { held: true } : {}) };
     await writeBundledState(root, { ...state, [name]: next });
     state[name] = next;
   } catch (error) {
-    if (activated) await fs.rename(dest, incoming).catch(() => undefined);
-    if (moved) await fs.rename(moved, dest).catch(() => undefined);
+    if (activated) await moveSkillFolder(dest, incoming).catch(() => undefined);
+    if (moved) await moveSkillFolder(moved, dest).catch(() => undefined);
     if (discard) await fs.rm(discard, { recursive: true, force: true }).catch(() => undefined);
     throw error;
   } finally {

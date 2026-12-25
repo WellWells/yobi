@@ -1,6 +1,8 @@
-import React, { useEffect } from 'react';
-import { Box, Menu } from '@mantine/core';
+import React, { useEffect, useState } from 'react';
+import { Box } from '@mantine/core';
 import { Z_CONTEXT_MENU } from '../config/zLayers';
+import { useHandheld } from '../hooks/useHandheld';
+import { Menu } from './AppMenu';
 
 export interface MenuAnchor {
   x: number;
@@ -12,12 +14,29 @@ export interface ContextMenuPortalProps {
   position: MenuAnchor | null;
   onClose: () => void;
   children: React.ReactNode;
+  title?: string;
   trapFocus?: boolean;
   dropdownRef?: React.Ref<HTMLDivElement>;
   onEscape?: () => void;
 }
 
-export const ContextMenuPortal: React.FC<ContextMenuPortalProps> = ({
+export function useLastOpened<T>(menu: T | null): T | null {
+  const [last, setLast] = useState(menu);
+  if (menu !== null && menu !== last) setLast(menu);
+  return menu ?? last;
+}
+
+export const ContextMenuPortal: React.FC<ContextMenuPortalProps> = (props) => (
+  useHandheld() ? <ContextSheet {...props} /> : <ContextMenu {...props} />
+);
+
+const ContextSheet: React.FC<ContextMenuPortalProps> = ({ position, onClose, children, title, dropdownRef }) => (
+  <Menu opened={position !== null} onChange={(opened) => { if (!opened) onClose(); }}>
+    <Menu.Dropdown ref={dropdownRef} title={title}>{children}</Menu.Dropdown>
+  </Menu>
+);
+
+const ContextMenu: React.FC<ContextMenuPortalProps> = ({
   position,
   onClose,
   children,
@@ -49,13 +68,11 @@ export const ContextMenuPortal: React.FC<ContextMenuPortalProps> = ({
   return (
     <Box
       pos="fixed"
-      top={position.y - height}
-      left={position.x}
-      style={{ zIndex: Z_CONTEXT_MENU }}
+      style={{ top: position.y - height, left: position.x, zIndex: Z_CONTEXT_MENU }}
       onMouseDown={(e) => e.stopPropagation()}
     >
       <Menu opened withinPortal={false} position="bottom-start" offset={0} zIndex={Z_CONTEXT_MENU} trapFocus={trapFocus}>
-        <Menu.Target><Box w={0} h={height} /></Menu.Target>
+        <Menu.Target><Box w={0} style={{ height }} /></Menu.Target>
         <Menu.Dropdown ref={dropdownRef}>{children}</Menu.Dropdown>
       </Menu>
     </Box>

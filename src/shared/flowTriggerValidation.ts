@@ -1,11 +1,11 @@
 import type { TriggerConfig } from './types';
-import { BOT_COMMAND_RE, SYSTEM_EVENTS } from './types';
+import { BOT_COMMAND_RE, BOT_OWN_COMMANDS, SYSTEM_EVENTS } from './types';
 import type { SystemEvent } from './types';
 import { parseCronToScheduleFields } from './flowSchedule';
 import { isSchedulableCron } from './cronSyntax';
 import { isUsableWatchFolder, parseWatchPatterns } from './flowFileTrigger';
 import { oneTimeTriggerFromRunAt } from './flowRunAt';
-import { MAX_MESSAGE_CHATS, isMessageSourcePlatform, messageKeywords, messageTriggerChats } from './flowMessageTrigger';
+import { MAX_MESSAGE_CHATS, isMessageSourcePlatform, messageKeywords, messageTriggerAccount, messageTriggerChats } from './flowMessageTrigger';
 
 export type TriggerValidationResult =
   | { ok: true; trigger: TriggerConfig }
@@ -59,10 +59,21 @@ function validateMessageTrigger(tr: Record<string, unknown>): TriggerValidationR
   if (messageChats.length > MAX_MESSAGE_CHATS) {
     return { ok: false, error: `Message trigger lists ${messageChats.length} chats — at most ${MAX_MESSAGE_CHATS}` };
   }
+  const named = tr.messageAccount ?? '';
+  const messageAccount = typeof named === 'string' ? messageTriggerAccount({ messagePlatform: platform, messageAccount: named }) : null;
+  if (messageAccount === null || messageAccount.includes('{{')) {
+    return { ok: false, error: 'Message trigger "messageAccount" must be a LINE account\'s label or email, not a {{variable}}' };
+  }
   const messageKeyword = messageKeywords(typeof tr.messageKeyword === 'string' ? tr.messageKeyword : '').join(', ');
   return {
     ok: true,
-    trigger: { type: 'message', messagePlatform: platform, messageChats, ...(messageKeyword ? { messageKeyword } : {}) },
+    trigger: {
+      type: 'message',
+      messagePlatform: platform,
+      messageChats,
+      ...(messageAccount ? { messageAccount } : {}),
+      ...(messageKeyword ? { messageKeyword } : {}),
+    },
   };
 }
 
@@ -98,6 +109,9 @@ export function validateTrigger(raw: unknown): TriggerValidationResult {
       return { ok: false, error: `Invalid ${commandKey} "${command}" — commands must start with a lowercase letter and use only a-z, 0-9 and _ (max 32 chars)` };
     }
     if (tr.type === 'bot') {
+      if (BOT_OWN_COMMANDS.includes(command)) {
+        return { ok: false, error: `botCommand "${command}" is the bot's own command — use another name` };
+      }
       return {
         ok: true,
         trigger: {

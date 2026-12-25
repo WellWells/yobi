@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { updateApi } from '../api/electronApi';
+import { isWebClient } from '../utils/webClient';
 import type { UpdateAvailablePayload } from '../../../shared/types';
 
 interface UpdateState {
@@ -111,16 +112,17 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
       }),
     ];
 
+    const checkFirst = (): void => {
+      if (!isWebClient()) void get().checkForUpdates();
+    };
     void updateApi
       .getUpdateSource()
       .then((source) => {
         const isStoreBuild = source === 'store';
         set({ isStoreBuild });
-        if (!isStoreBuild) void get().checkForUpdates();
+        if (!isStoreBuild) checkFirst();
       })
-      .catch(() => {
-        void get().checkForUpdates();
-      });
+      .catch(checkFirst);
   },
 
   checkForUpdates: async () => {

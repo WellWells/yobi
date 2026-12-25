@@ -7,6 +7,10 @@ import { fillTemplate } from '../../../../../shared/fillTemplate';
 import { LlmOption } from './LlmConfigHelp';
 import { PAIR_FIELDS_FROM } from './fieldLayout';
 import type { SkillConfigProps } from './types';
+import { paramOf, readFlag } from '../../../../../shared/actions';
+import type { ParamKey } from '../../../../../shared/actions';
+
+const label = (key: ParamKey<'translate'>): string => paramOf('translate', key).labelKey;
 
 export function TranslateConfig({ step, onChange, t }: SkillConfigProps) {
   const locale = useI18nStore((s) => s.locale);
@@ -20,7 +24,7 @@ export function TranslateConfig({ step, onChange, t }: SkillConfigProps) {
   return (
     <Stack gap="xs">
       <AppTextarea
-        label={t('flow.skill.translate.text')}
+        label={t(label('text'))}
         placeholder={t('flow.skill.translate.text.placeholder')}
         value={step.config.text ?? ''}
         onChange={(e) => onChange({ ...step.config, text: e.currentTarget.value })}
@@ -33,7 +37,7 @@ export function TranslateConfig({ step, onChange, t }: SkillConfigProps) {
       {}
       <SimpleGrid type="container" cols={{ base: 1, [PAIR_FIELDS_FROM]: 2 }} spacing="xs" verticalSpacing="xs">
         <SelectDropdown
-          label={t('flow.skill.translate.from')}
+          label={t(label('from'))}
           options={[{ value: 'auto', label: t('flow.skill.translate.auto') }, ...languages]}
           value={step.config.from || 'auto'}
           onChange={(from) => onChange({ ...step.config, from: from === 'auto' ? '' : from })}
@@ -41,7 +45,7 @@ export function TranslateConfig({ step, onChange, t }: SkillConfigProps) {
           size="sm"
         />
         <SelectDropdown
-          label={t('flow.skill.translate.to')}
+          label={t(label('to'))}
           placeholder={t('flow.skill.translate.to.placeholder')}
           options={languages}
           value={step.config.to || null}
@@ -53,10 +57,10 @@ export function TranslateConfig({ step, onChange, t }: SkillConfigProps) {
       </SimpleGrid>
       <Text fz="xs" c="var(--text-muted)">{t('flow.skill.translate.hint')}</Text>
       <LlmOption
-        label={t('flow.skill.translate.emitFailFlag')}
+        label={t(label('emitFailFlag'))}
         hint={fillTemplate(t('flow.skill.translate.emitFailFlag.hint'), { flag: `{{${step.outputKey}.isFailed}}` })}
         t={t}
-        checked={step.config.emitFailFlag === 'true'}
+        checked={readFlag(paramOf('translate', 'emitFailFlag'), step.config.emitFailFlag)}
         onChange={(e) => onChange({ ...step.config, emitFailFlag: e.currentTarget.checked ? 'true' : 'false' })}
       />
     </Stack>

@@ -9,6 +9,7 @@ import { resolveConversationPath } from '../conversationIndex';
 import type { MarkdownOptions } from '../output';
 import { getOutputDir } from '../files';
 import { sendLog } from '../helpers';
+import { isPersonsFile } from '../people/peoplePaths';
 import { deliverTempChatResult } from '../tempChat';
 import { tokenMetaFields } from '../../shared/tokenEstimate';
 import type { TokenUsage } from '../../shared/tokenEstimate';
@@ -16,6 +17,9 @@ import { attachmentMetaNames, threadTurnCount } from '../../shared/conversationD
 import type { TurnButton, TurnMeta } from '../../shared/conversationDoc';
 import type { MemoryNote } from '../../shared/userMemory';
 import type { TurnPostCard } from '../../shared/postCard';
+import { STOCK_CHARTS_PER_TURN, type TurnStockChart } from '../../shared/stockChart';
+import { WEATHER_CHARTS_PER_TURN, type TurnWeatherChart } from '../../shared/weatherChart';
+import { WIDGETS_PER_TURN, type TurnWidget } from '../../shared/widgets/turnWidgets';
 import type { TurnPlace } from '../../shared/placeLine';
 import { appendConversationTurn, loadConversation } from './conversationStore';
 import { dropFailedTurnsOfRun } from './failedTurns';
@@ -41,10 +45,15 @@ export interface CommandResult {
   startedAt?: number;
   buttons?: TurnButton[];
   files?: string[];
+  imageSources?: number[];
+  imageRetries?: string[];
   chatMedia?: string[];
   xPost?: string;
   place?: TurnPlace;
   postCard?: TurnPostCard;
+  stockCharts?: TurnStockChart[];
+  weatherCharts?: TurnWeatherChart[];
+  widgets?: TurnWidget[];
   needsDownloadTools?: boolean;
 }
 
@@ -70,10 +79,15 @@ export function turnMetaFor(args: CommandResult): TurnMeta {
     ...(args.recap !== undefined ? { rc: args.recap } : {}),
     ...(buttons.length > 0 ? { bt: buttons } : {}),
     ...(args.files?.length ? { fl: args.files.map((f) => f.replace(/-->/g, '--')) } : {}),
+    ...(args.imageSources?.length ? { im: args.imageSources } : {}),
+    ...(args.imageRetries?.some(Boolean) ? { ir: args.imageRetries } : {}),
     ...(args.chatMedia?.length ? { mv: args.chatMedia.map((f) => f.replace(/-->/g, '--')) } : {}),
     ...(args.xPost ? { xp: args.xPost } : {}),
     ...(args.place ? { pl: { ...args.place, u: args.place.u.replace(/-->/g, '--%3E') } } : {}),
     ...(args.postCard ? { pc: args.postCard } : {}),
+    ...(args.stockCharts?.length ? { sc: args.stockCharts.slice(0, STOCK_CHARTS_PER_TURN) } : {}),
+    ...(args.weatherCharts?.length ? { wc: args.weatherCharts.slice(0, WEATHER_CHARTS_PER_TURN).map((chart) => ({ ...chart, n: chart.n.replace(/-->/g, '--') })) } : {}),
+    ...(args.widgets?.length ? { wg: args.widgets.slice(0, WIDGETS_PER_TURN) } : {}),
     ...(args.needsDownloadTools ? { dt: 1 as const } : {}),
   };
 }
@@ -128,6 +142,7 @@ export async function saveCommandOutput(args: CommandResult): Promise<string> {
       }
       return target;
     } catch (err: unknown) {
+      if (isPersonsFile(conversationPath)) throw err;
       const detail = err instanceof Error ? err.message : String(err);
       sendLog(`⚠️ Could not append the command result to its conversation (${detail}) — saving as a new file`);
     }

@@ -45,16 +45,14 @@ export function rewindConversation(args: PromptRewindRequest): Promise<PromptRew
 
     const cut = truncateTurnsFrom(raw, aliases, args.turnIndex);
     if (cut === null) return { ok: false, reason: 'failed' };
-    let next = writeThreadMeta(
+    const versioned = withConversationId(writeThreadMeta(
       withRestartedTitle(cut, args.turnIndex, args.text),
       threadAfterRewind(doc.thread, args.turnIndex),
-    );
-    const versioned = withConversationId(next, newConversationId);
-    if (versioned) {
-      next = versioned.raw;
-      await recordConversationVersion(versioned.id, raw, 'edit');
-    }
-    await writeFileAtomic(args.filePath, next);
-    return { ok: true, content: next };
+    ), newConversationId);
+    if (!versioned) return { ok: false, reason: 'failed' };
+    const kept = await recordConversationVersion(versioned.id, raw, 'edit');
+    if (kept === 'skipped' || kept === 'failed') return { ok: false, reason: 'failed' };
+    await writeFileAtomic(args.filePath, versioned.raw);
+    return { ok: true, content: versioned.raw };
   });
 }

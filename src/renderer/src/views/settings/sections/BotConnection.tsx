@@ -17,10 +17,19 @@ const STATUS_COLOR: Readonly<Record<ConnectionStatus, string>> = {
   idle: 'var(--mantine-color-dimmed)',
 };
 
-export const BotStatusLight: React.FC<{ status?: ConnectionStatus; enabled: boolean; t: (key: string) => string }> = ({ status = 'idle', enabled, t }) => (
+interface LightProps {
+  status?: ConnectionStatus;
+  enabled: boolean;
+  runningLabel?: string;
+  t: (key: string) => string;
+}
+
+export const BotStatusLight: React.FC<LightProps> = ({ status = 'idle', enabled, runningLabel, t }) => (
   <Group gap={6} align="center" display={enabled ? 'flex' : 'none'}>
     <Box w={7} h={7} bg={STATUS_COLOR[status]} style={{ borderRadius: '50%', flexShrink: 0 }} />
-    <Text fz="var(--font-size-sm)" fw={600} c={STATUS_COLOR[status]}>{t(`settings.bot.status.${status}`)}</Text>
+    <Text fz="var(--font-size-sm)" fw={600} c={STATUS_COLOR[status]}>
+      {status === 'running' && runningLabel ? runningLabel : t(`settings.bot.status.${status}`)}
+    </Text>
   </Group>
 );
 

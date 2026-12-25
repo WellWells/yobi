@@ -1,8 +1,9 @@
+import { sendChatTurn } from './chat/chatRuns';
 import { getProviderLabel, isLoginRequiredError } from './providers';
 import { answerTextWithPictures, keepAnswerPictures, sendAnswerToTelegram } from './chat/answerPictures';
 import { providerNamesItsThread, sendTaskTo } from './chat/taskSend';
 import { resolveTaskChatContext } from './chat/taskChatContext';
-import { throwIfStopped, wasStopped } from './chat/taskStop';
+import { taskStopSignal, throwIfStopped, wasStopped } from './chat/taskStop';
 import { appendOrCreateConversation } from './chat/conversationPersist';
 import { resolveTaskMemory, settleTaskMemory } from './chat/taskMemory';
 import { wantsRecap } from './chat/recapPrompt';
@@ -30,6 +31,7 @@ import {
 import { config } from './config';
 import { startPlacePhotos } from './mapPhotoDownload';
 import { deliverTempChatResult, isTempChatMode } from './tempChat';
+import { isRecordingFile } from '../shared/attachmentFormats';
 import { IPC, PROVIDER_LABELS, isByokTargetUrl } from '../shared/types';
 import { looksLikeImageRequest } from '../shared/imageRequest';
 import { providerSwitchNotice } from '../shared/providerFallback';
@@ -39,7 +41,7 @@ import {
   sendWithProviderFallback,
   taskMayFallBack,
 } from './providerFallback';
-import type { ChatTurnEvent, Task } from '../shared/types';
+import type { Task } from '../shared/types';
 import { extractTitleMarker, pickConversationTitle } from '../shared/conversationTitle';
 import type { TurnMeta } from '../shared/conversationDoc';
 import { attachmentMetaNames } from '../shared/conversationDoc';
@@ -51,6 +53,7 @@ import {
   sendWebNotification,
   isMainWindowFocused,
 } from './helpers';
+import { isCurrentConversation } from './botChat/botWork';
 import { setBotConversation } from './botConversations';
 import { keptAttachmentPaths } from './chat/turnAttachments';
 import { deleteTempAttachments } from './telegram/fileDownload';
@@ -83,7 +86,7 @@ async function runTask(task: Task, deps: TaskProcessorDeps): Promise<void> {
   let providerLabel = getProviderLabel(targetUrl);
   let fallbackNote = '';
 
-  const chatContext = resolveTaskChatContext(task, isTempChatMode());
+  const chatContext = resolveTaskChatContext(task, task.temporaryChat ?? isTempChatMode());
 
   sendLog(`[${id}] 📤 ${task.source ?? 'ui'} → ${providerLabel}${chatContext.conversationPath ? ' (follow-up)' : ''}: "${preview}"`);
 
@@ -95,7 +98,7 @@ async function runTask(task: Task, deps: TaskProcessorDeps): Promise<void> {
   try {
     const t0 = Date.now();
     sendLog(`[${id}] ⏳ Sending to ${providerLabel}...`);
-    const placePhotos = startPlacePhotos(task);
+    const placePhotos = startPlacePhotos(task, taskStopSignal(task));
 
     const sendContext = {
       task,
@@ -109,6 +112,7 @@ async function runTask(task: Task, deps: TaskProcessorDeps): Promise<void> {
     const candidateNeeds = {
       hidden: config.hiddenProviders,
       attachmentCount: task.attachments?.length ?? 0,
+      recording: task.attachments?.some(isRecordingFile) ?? false,
       imageRequest: mayFallBack && looksLikeImageRequest(promptForOutput),
       temporary: chatContext.temporary,
     };
@@ -264,20 +268,22 @@ async function runTask(task: Task, deps: TaskProcessorDeps): Promise<void> {
       }
       conversationPath = written;
 
-      if (task.sessionKey) await setBotConversation(task.sessionKey, conversationPath);
+      if (task.sessionKey && isCurrentConversation(task.sessionKey, task.sessionConversation)) {
+        await setBotConversation(task.sessionKey, conversationPath);
+      }
 
       sendToRenderer(IPC.FILE_LIST, await listOutputFiles());
     }
 
     if (claimChatTurnReport(task)) {
-      sendToRenderer(IPC.CHAT_TURN, {
+      sendChatTurn({
         sendId: task.sendId ?? '',
         conversationPath,
         phase: 'done',
         prompt: promptForOutput,
         response,
         meta: turnMeta,
-      } satisfies ChatTurnEvent);
+      });
     }
 
     if (task.source === 'hotkey' && task.clipboardFingerprint !== undefined) {
@@ -303,12 +309,13 @@ async function runTask(task: Task, deps: TaskProcessorDeps): Promise<void> {
       );
     }
 
-    if (claimRemoteReply(task)) {
+    if (!wasStopped(task) && claimRemoteReply(task)) {
       const remoteResponse = withMemoryNotes(response, memoryNotes, (key, vars) => t(getLangCache(), key, vars));
       const replyTarget = task.replyTarget;
       if (replyTarget) {
-        const sendText = (): Promise<void> => telegramRuntime.sendTaskSuccess(replyTarget, remoteResponse, memoryNotes);
-        await sendAnswerToTelegram(telegramRuntime, replyTarget, remoteResponse, pictures, getLangCache(), sendText);
+        const sender = telegramRuntime.answering(taskStopSignal(task));
+        const sendText = (): Promise<void> => sender.sendTaskSuccess(replyTarget, remoteResponse, memoryNotes);
+        await sendAnswerToTelegram(sender, replyTarget, remoteResponse, pictures, getLangCache(), sendText);
       }
       if (task.lineReplyTarget) {
         await lineRuntime.sendTaskSuccess(task.lineReplyTarget.chatId, remoteResponse);
@@ -345,7 +352,9 @@ async function runTask(task: Task, deps: TaskProcessorDeps): Promise<void> {
     const uploadFailure = parseUploadFailure(error.message ?? '');
     if (uploadFailure) {
       const message = localizeUserFacingError(error.message, strings);
-      sendWebNotification(t(strings, 'notify.chat.failure.title'), withFallbackNote(message), 'error');
+      if (config.notifyEvents.chatFailure && claimLocalNotification(task)) {
+        sendWebNotification(t(strings, 'notify.chat.failure.title'), withFallbackNote(message), 'error');
+      }
       sendLog(`[${id}] ⚠️ attachment upload failed: ${uploadFailure.phase}`);
       await replyRemoteError(task, deps, { providerLabel, message });
       return;

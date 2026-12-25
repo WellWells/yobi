@@ -43,7 +43,7 @@ export const PromptBody = React.memo<PromptBodyProps>(({ prompt, fw }) => {
       className="selectable"
       ff={READING_TEXT_STYLE.fontFamily}
       fz={READING_TEXT_STYLE.fontSize}
-      lh={1.7}
+      lh={READING_TEXT_STYLE.lineHeight}
       fw={fw}
       c="var(--text-primary)"
       style={TEXT_STYLE}

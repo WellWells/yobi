@@ -16,6 +16,7 @@ import type { MarkdownBlocks } from '../utils/parseMarkdownBlocks';
 import { totalTokenLabel, turnTokenLabel } from '../utils/captureTokens';
 import { captureBackgroundCss, paletteCardTheme } from './captureTheme';
 import type { CaptureBackgroundStyle, CaptureDirection } from './captureTheme';
+import { chartsToCapture, type ChartViews } from '../store/chartStore';
 import { buildCaptureRequest } from './captureRequest';
 import type { CaptureLook } from './captureRequest';
 
@@ -50,6 +51,7 @@ export function captureTurnsFor(
   blocks: MarkdownBlocks | null,
   locale: string,
   t: Translate,
+  views?: ChartViews,
 ): CaptureTurn[] {
   const docProvider = blocks?.provider || '';
   const docTime = formatCardTime(blocks?.time || '', locale);
@@ -61,6 +63,7 @@ export function captureTurnsFor(
       provider: turn.meta.p || docProvider,
       timestamp: formatCardTime(turn.meta.t ?? '', locale) || docTime,
       tokens: turnTokenLabel(turn.meta, t),
+      ...chartsToCapture(turn.meta, views),
     }));
   }
   if (!blocks?.prompt && !blocks?.response) return [];
@@ -92,6 +95,7 @@ export interface ConversationCaptureChoice {
   showPrompt: boolean;
   locale: string;
   t: Translate;
+  chartViews?: ChartViews;
 }
 
 export function readableCaptureSource(source: ConversationCaptureSource, t: Translate): ConversationCaptureSource {
@@ -136,7 +140,7 @@ export function conversationCaptureRequest(
     summary: '',
     provider: blocks.provider || '',
     timestamp: formatCardTime(blocks.time || '', choice.locale),
-    turns: captureTurnsFor(conversation, blocks, choice.locale, choice.t),
+    turns: captureTurnsFor(conversation, blocks, choice.locale, choice.t, choice.chartViews),
     tokensTotal: totalTokenLabel(choice.range === 'last' ? turnMetas.slice(-1) : turnMetas, choice.t),
   });
 }

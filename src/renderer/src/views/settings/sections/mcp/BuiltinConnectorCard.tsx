@@ -1,5 +1,6 @@
 import React from 'react';
 import { Badge, Box, Group, Loader, Stack, Text } from '@mantine/core';
+import { AtComputer } from '../../../../components/AtComputer';
 import { ToggleSwitch } from '../../../../components/ToggleSwitch';
 import { ConnectorTile } from './ConnectorTile';
 import { findBuiltinConnector } from '../../../../../../shared/builtinConnectors';
@@ -42,6 +43,8 @@ export const BuiltinConnectorCard: React.FC<Props> = ({
       p={12}
       h="100%"
       className={classes.card}
+      data-setting="item"
+      data-mark="tile"
       data-interactive={interactive || undefined}
       style={{
         border: '1px solid var(--border)',
@@ -94,19 +97,19 @@ export const BuiltinConnectorCard: React.FC<Props> = ({
 
       {setup && enabled && !connected && !pending && (
         <Box mt={10} pl={40}>
-          {setup}
+          <AtComputer as="text">{setup}</AtComputer>
         </Box>
       )}
 
       {enabled && whenOn && (
         <Box mt={10} pl={40} onClick={(e) => e.stopPropagation()}>
-          {whenOn}
+          <AtComputer as="text">{whenOn}</AtComputer>
         </Box>
       )}
 
       {footer && (
         <Box mt={10} pl={40} onClick={(e) => e.stopPropagation()}>
-          {footer}
+          <AtComputer as="text">{footer}</AtComputer>
         </Box>
       )}
     </Box>

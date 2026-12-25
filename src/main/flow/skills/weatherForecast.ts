@@ -1,9 +1,12 @@
 import { FlowUserError } from '../userError';
-import { dateAtOffset, weekdayOf } from './dateSpan';
+import { addDays, dateAtOffset, weekdayOf } from './dateSpan';
 import {
   FORECAST_AHEAD_DAYS, FORECAST_MAX_SPAN_DAYS, FORECAST_PAST_DAYS, readForecastWindow, type ForecastRequest,
 } from '../../../shared/lookupDateWindows';
 import { offsetFromZone, utcOffsetLabel } from './quoteTime';
+import { dominantCode } from '../../../shared/weatherCodes';
+import { daySpans, readWeatherChart, type TurnWeatherChart, type WeatherRow } from '../../../shared/weatherChart';
+import type { CwaDay, CwaForecast, CwaHour } from './cwaForecast';
 
 const WMO_CODE_TEXT: Record<number, string> = {
   0: 'Clear sky', 1: 'Mainly clear', 2: 'Partly cloudy', 3: 'Overcast',
@@ -11,7 +14,7 @@ const WMO_CODE_TEXT: Record<number, string> = {
   51: 'Light drizzle', 53: 'Moderate drizzle', 55: 'Dense drizzle',
   56: 'Light freezing drizzle', 57: 'Dense freezing drizzle',
   61: 'Slight rain', 63: 'Moderate rain', 65: 'Heavy rain',
-  66: 'Light freezing rain', 67: 'Heavy freezing rain',
+  66: 'Light freezing rain', 67: 'Heavy freezing rain', 68: 'Rain or snow',
   71: 'Slight snow', 73: 'Moderate snow', 75: 'Heavy snow', 77: 'Snow grains',
   80: 'Slight rain showers', 81: 'Moderate rain showers', 82: 'Violent rain showers',
   85: 'Slight snow showers', 86: 'Heavy snow showers',
@@ -22,15 +25,7 @@ export function wmoText(code: number): string {
   return WMO_CODE_TEXT[code] ?? `code ${code}`;
 }
 
-const SEVERITY_GROUPS: ReadonlyArray<readonly number[]> = [
-  [0], [1], [2], [3], [45, 48], [51], [53],
-  [61, 66, 71, 80, 85, 77, 56], [63, 73, 81, 55], [65, 67, 75, 82, 86, 57], [95], [96], [99],
-];
-const SEVERITY = new Map<number, number>(SEVERITY_GROUPS.flatMap((codes, rank) => codes.map((code) => [code, rank + 1] as const)));
-
-export function severityOf(code: number): number {
-  return SEVERITY.get(code) ?? 0;
-}
+export { dominantCode, severityOf } from '../../../shared/weatherCodes';
 
 export { FORECAST_AHEAD_DAYS, FORECAST_MAX_SPAN_DAYS, FORECAST_PAST_DAYS, type ForecastRequest };
 
@@ -106,19 +101,62 @@ function minOf(values: Array<number | null>): number | null {
   return xs.length ? Math.min(...xs) : null;
 }
 
-export function dominantCode(codes: Array<number | null>): number | null {
-  const counts = new Map<number, number>();
-  for (const code of present(codes)) counts.set(code, (counts.get(code) ?? 0) + 1);
-  let best: number | null = null;
-  for (const [code, count] of counts) {
-    if (best === null) { best = code; continue; }
-    const diff = severityOf(code) - severityOf(best);
-    if (diff > 0 || (diff === 0 && count > (counts.get(best) ?? 0))) best = code;
-  }
-  return best;
+const DAYTIME = [6, 17] as const;
+
+function scaleTo(hours: readonly Hour[], range: { high: number; low: number }): (temp: number, hour: number) => number {
+  const [low, high] = [minOf(hours.map((h) => h.temp)) ?? 0, maxOf(hours.map((h) => h.temp)) ?? 0];
+  const [first, last] = [hours[0]?.hour ?? 0, hours.at(-1)?.hour ?? 0];
+  if (high === low) return (_, hour) => (last === first ? range.low : range.high - ((range.high - range.low) * (hour - first)) / (last - first));
+  const scale = (range.high - range.low) / (high - low);
+  return (temp) => range.low + (temp - low) * scale;
 }
 
-function hoursOf(data: HourlyForecast, req: ForecastRequest): Hour[] {
+function fitDay(hours: readonly Hour[], day: CwaDay, before: CwaDay | undefined): Hour[] {
+  const [first, last] = DAYTIME;
+  const small = scaleTo(hours, day);
+  const daytime = scaleTo(hours.filter((h) => h.hour >= first && h.hour <= last), day.day);
+  const evening = scaleTo(hours.filter((h) => h.hour > last), day.night);
+  return hours.map((h) => {
+    const [fit, code] = h.hour < first ? [small, before?.night.code] : h.hour <= last ? [daytime, day.day.code] : [evening, day.night.code];
+    const temp = h.temp === null ? null : fit(h.temp, h.hour);
+    return {
+      ...h, temp, feels: temp === null || h.feels === null || h.temp === null ? null : h.feels + temp - h.temp,
+      code: code ?? h.code,
+    };
+  });
+}
+
+interface LaidForecast {
+  hours: Hour[];
+  modelChance: string[];
+  modelOnly: string[];
+  unlisted: string[];
+}
+
+function withOfficial(hours: readonly Hour[], cwa: CwaForecast, req: ForecastRequest, now: { date: string; hour: number }): LaidForecast {
+  const laid: LaidForecast = { hours: [], modelChance: [], modelOnly: [], unlisted: [] };
+  const official = (h: { date: string; hour: number }): CwaHour | undefined => cwa.hours.get(`${h.date} ${String(h.hour).padStart(2, '0')}`);
+  for (const date of new Set(hours.map((h) => h.date))) {
+    const day = hours.filter((h) => h.date === date);
+    const clearPassed = (h: Hour): Hour => (date === now.date && h.hour < now.hour ? { ...h, rain: null, code: req.endHour < now.hour ? h.code : null } : h);
+    const isAsked = date >= req.from && date <= req.to;
+    const range = date < now.date || (date === now.date && cwa.hours.size > 0) ? undefined : cwa.days.get(date);
+    if (date >= now.date && official({ date, hour: req.endHour })) {
+      if (isAsked && day.some((h) => h.hour >= req.startHour && h.hour <= req.endHour && !official(h))) laid.unlisted.push(date);
+      laid.hours.push(...day.map((h) => {
+        const said = official(h);
+        if (!said) return { ...h, rain: null, code: null };
+        return { ...h, temp: said.temp, feels: said.feels ?? h.feels, rain: said.chance, code: said.code ?? h.code, wind: said.wind ?? h.wind };
+      }).map(clearPassed));
+    } else {
+      if (isAsked) (range ? laid.modelChance : laid.modelOnly).push(date);
+      laid.hours.push(...(range ? fitDay(day, range, cwa.days.get(addDays(date, -1))) : day).map(clearPassed));
+    }
+  }
+  return laid;
+}
+
+function hoursOf(data: HourlyForecast): Hour[] {
   const h = data.hourly ?? {};
   const zone = data.timezone ?? '';
   const fallback = data.utc_offset_seconds ?? 0;
@@ -129,7 +167,6 @@ function hoursOf(data: HourlyForecast, req: ForecastRequest): Hour[] {
     const local = new Date((ts + offset) * 1_000).toISOString();
     const date = local.slice(0, 10);
     const hour = Number(local.slice(11, 13));
-    if (date < req.from || date > req.to || hour < req.startHour || hour > req.endHour) return;
     hours.push({
       date, hour, offset,
       temp: num(h.temperature_2m?.[i]), feels: num(h.apparent_temperature?.[i]),
@@ -150,18 +187,54 @@ export function rowStep(hours: Array<{ hour: number }>, startHour: number, days:
 const DAY_COLS = ['date', 'weekday', 'kind', 'condition', 'high', 'low', 'feelsHigh', 'feelsLow', 'rainChanceMax', 'precipTotal', 'wetHours', 'windMax', 'gustMax'];
 const HOUR_COLS = ['hour', 'temp', 'feelsLike', 'rainChance', 'precip', 'wind', 'gust', 'code'];
 
+const AMOUNT_COLS: ReadonlySet<string> = new Set(['precipTotal', 'wetHours', 'precip']);
+
 export interface ForecastContext {
   displayName: string;
   imperial: boolean;
   nowSec: number;
+  cwa?: CwaForecast | null;
 }
 
-export function forecastResult(data: HourlyForecast, req: ForecastRequest, ctx: ForecastContext): { output: string; subVars: Record<string, string> } | null {
-  const hours = hoursOf(data, req);
-  if (hours.length === 0) return null;
+const CWA_NAME = 'Central Weather Administration (Taiwan)';
+
+function chartOf(hours: readonly Hour[], ctx: ForecastContext, modelDays: readonly string[] | null): TurnWeatherChart | null {
+  return readWeatherChart({
+    v: 1, n: ctx.displayName.slice(0, 120), u: ctx.imperial ? '°F' : '°C', p: ctx.imperial ? 'inch' : 'mm',
+    h: hours.map((h): WeatherRow => [Number(h.date.replaceAll('-', '')), h.hour, h.temp, h.rain, h.precip, h.code]),
+    ...(modelDays ? { s: 'cwa', o: modelDays.map((date) => Number(date.replaceAll('-', ''))) } : {}),
+  });
+}
+
+function rainByDay(hours: readonly Hour[], places: number): Record<string, number> {
+  const days: Record<string, number> = {};
+  for (const h of hours) if (h.precip !== null) days[h.date] = (days[h.date] ?? 0) + h.precip;
+  return Object.fromEntries(Object.entries(days).map(([date, amount]) => [date, Number(amount.toFixed(places))]));
+}
+
+export function weatherAgentRules(fields: Record<string, string>, drawn: boolean): string {
+  if (fields.isFailed === '1') return '';
+  if (!fields.from) return 'OUTPUT RULES (critical): these figures are of this moment and of TODAY only. For tomorrow, another day, the week or the hours of today, call weather again with "date"; never give these as another day\'s. "condition" is the sky at this moment, not what the day will be like: for that, call it with "date":"today".';
+  return [
+    'OUTPUT RULES (critical): asked about rain, the first sentence says whether to take an umbrella and around when; otherwise it says what the day or days will be like.',
+    ...(drawn ? ['A chart above the answer already shows the temperature and chance of rain of every hour and day: do not list them again, unless asked to. Add in a sentence or two only what it does not say: the days that stand out, a sharp change, strong gusts, how it feels.'] : []),
+    ...(fields.from === fields.to && fields.rainChance ? [`The highest chance of rain in these hours is ${fields.rainChance}%: a chance or a range you give ends there.`] : []),
+    'Write the conditions in the answer\'s language, without the English beside them.',
+  ].join(' ');
+}
+
+export function forecastResult(data: HourlyForecast, req: ForecastRequest, ctx: ForecastContext): { output: string; subVars: Record<string, string>; chart: TurnWeatherChart | null } | null {
   const zone = data.timezone ?? 'GMT';
+  const placeOffset = (zone ? offsetFromZone(zone, ctx.nowSec) : null) ?? data.utc_offset_seconds ?? 0;
+  const placeToday = dateAtOffset(ctx.nowSec, placeOffset);
+  const modelled = hoursOf(data);
+  const asked = (h: Hour): boolean => h.date >= req.from && h.date <= req.to && h.hour >= req.startHour && h.hour <= req.endHour;
+  const laid = ctx.cwa ? withOfficial(modelled, ctx.cwa, req, { date: placeToday, hour: Math.floor((ctx.nowSec + placeOffset) / 3_600) % 24 }) : null;
+  const inRequest = (laid?.hours ?? modelled).filter(asked);
+  const official = laid && inRequest.some((h) => !laid.modelOnly.includes(h.date)) ? laid : null;
+  const hours = official ? inRequest.map((h) => ({ ...h, precip: null })) : inRequest;
+  if (hours.length === 0) return null;
   const precipPlaces = ctx.imperial ? 2 : 1;
-  const placeToday = dateAtOffset(ctx.nowSec, (zone ? offsetFromZone(zone, ctx.nowSec) : null) ?? data.utc_offset_seconds ?? 0);
   const dates = [...new Set(hours.map((h) => h.date))];
   const days = dates.map((date) => {
     const day = hours.filter((h) => h.date === date);
@@ -206,11 +279,29 @@ export function forecastResult(data: HourlyForecast, req: ForecastRequest, ctx: 
     hourly,
     codes,
   };
+  const amounts = official ? rainByDay(modelled.filter(asked), precipPlaces) : {};
+  if (official) {
+    const { modelChance, modelOnly, unlisted } = official;
+    const span = (of: string[]): string => daySpans(of).map(([from, to]) => (from === to ? from : `${from}..${to}`)).join(' and ');
+    json.source = [
+      `${CWA_NAME}; from Open-Meteo: gusts`,
+      ...(unlisted.length > 0 ? [`the hours of ${span(unlisted)} the CWA does not list (today's are past)`] : []),
+      ...(modelChance.length > 0 ? [`rain chances and the hours within a day for ${span(modelChance)}`] : []),
+      ...(modelOnly.length > 0 ? [`everything for ${span(modelOnly)}`] : []),
+    ].join(', ');
+    json.modelRainTotal = amounts;
+    json.days = days.map((row) => row.filter((_, i) => !AMOUNT_COLS.has(DAY_COLS[i])));
+    json.dayCols = DAY_COLS.filter((col) => !AMOUNT_COLS.has(col));
+    json.hourCols = HOUR_COLS.filter((col) => !AMOUNT_COLS.has(col));
+    json.hourly = Object.fromEntries(Object.entries(hourly).map(([date, rows]) => [date, rows.map((row) => (row as unknown[]).filter((_, i) => !AMOUNT_COLS.has(HOUR_COLS[i])))]));
+    json.notes = 'The CWA gives no amounts of rain. modelRainTotal is another model\'s guess per day, for a question about how much only; it does not change whether it will rain.';
+  }
   if (step === 0) json.hint = 'span too long for hourly rows; ask for 7 days or fewer';
   if (days.some((d) => d[2] === 'past')) json.past = 'model data, not station records';
   const first = days[0];
   const str = (v: unknown): string => (v === null || v === undefined ? '' : String(v));
   return {
+    chart: chartOf(hours, ctx, official ? [...official.unlisted, ...official.modelChance, ...official.modelOnly].sort() : null),
     output: JSON.stringify(json),
     subVars: {
       location: ctx.displayName,
@@ -222,7 +313,7 @@ export function forecastResult(data: HourlyForecast, req: ForecastRequest, ctx: 
       low: str(first[5]),
       rainChance: str(first[8]),
       condition: str(first[3]),
-      precipitation: str(first[9]),
+      precipitation: str(official ? amounts[first[0]] : first[9]),
       isFailed: '0',
     },
   };

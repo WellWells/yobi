@@ -4,11 +4,15 @@ import {
   PRICE_LIMIT_DEFAULT, PRICE_LIMIT_MAX, PRICE_STORE_IDS, RESPELT_HINT, searchPrices,
   type PriceSearchDeps, type PriceSearchResult, type PriceSort,
 } from '../../priceSearch/priceSearch';
+import { taipeiStamp } from '../../priceSearch/shown';
 import type { PriceOffer, StoreResult } from '../../priceSearch/types';
+import { money, productLinkIn } from '../../../shared/pricePage';
 import { makeCheckpointStore, type CheckpointStore } from '../checkpoint';
 import { FlowUserError } from '../userError';
 import { clampIntField, parseNumberField } from './numberField';
 import { envelope } from './dataSources';
+import { loadNewsMemory, saveNewsMemory } from './newsMemory';
+import { openProductPage, runProductPageStep, UNTRACKED, type PageStepDeps } from './priceProductPage';
 
 interface PriceCheckpoint {
   lowest: number;
@@ -16,6 +20,7 @@ interface PriceCheckpoint {
   at: string;
   recordLow: number;
   recordAt: string;
+  asked?: string;
 }
 
 const TITLE_MAX = 60;
@@ -25,7 +30,7 @@ const TEXT_LINES = 10;
 const SORTS: readonly PriceSort[] = ['price', 'unit', 'relevance'];
 const AGENT_STEP_ID = 'agent';
 
-export interface PriceStepDeps extends PriceSearchDeps {
+export interface PriceStepDeps extends PriceSearchDeps, Pick<PageStepDeps, 'openPage'> {
   store: CheckpointStore<unknown>;
 }
 
@@ -41,18 +46,6 @@ function priceField(raw: string | undefined, key: string): number | undefined {
     throw new FlowUserError('flow.error.priceSearchNumber', { value: text }, `price_search: "${key}" must be a price in TWD, got "${text}"`);
   }
   return value;
-}
-
-function taipeiStamp(date: Date): string {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-  }).formatToParts(date);
-  const part = (type: string): string => parts.find((entry) => entry.type === type)?.value ?? '';
-  return `${part('year')}-${part('month')}-${part('day')} ${part('hour')}:${part('minute')}`;
-}
-
-function money(amount: number): string {
-  return `NT$${amount.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
 }
 
 function cut(title: string): string {
@@ -85,7 +78,7 @@ function notesOf(result: PriceSearchResult): string[] {
     ...(result.bands.length ? ['bands = [from, to, offers] per price range; accessories and the product sit in different ones: when the cheap ranges are not the product, call again with "minPrice" and "exclude".'] : []),
     ...(result.respelt ? [`Most titles spell a word of the query ${RESPELT_HINT}: the name was probably mistyped and the shops corrected it. Read the right name off the titles and search again with it (shops that answered nothing may hold it). In the answer, tell the user in one line that the name they typed looks misspelt, what you searched for instead, and that typing the exact name finds more shops and more precise results.`] : []),
     ...(result.matching === 'unmatched' ? ['No title holds the query words: these are the shops\' closest results, possibly a different product.'] : []),
-    ...(result.matched > result.offers.length ? [`${result.matched} offers matched; ${result.offers.length} are listed. stats cover all in-stock matches.`] : []),
+    ...(result.matched > result.offers.length ? [`${result.matched} offers matched; ${result.offers.length} are listed. stats cover every match not marked sold out; some shops do not state stock.`] : []),
     ...(result.offers.some((offer) => offer.via) ? ['Offers with "via" are a comparison site\'s last reading of that shop, not read from the shop now.'] : []),
     ...(result.offers.some((offer) => offer.asOf) ? ['Offers with "asOf" are Costco warehouse prices members reported on that date (in-store, membership needed), not an online listing.'] : []),
     ...(result.offers.some((offer) => offer.history?.length) ? ['history = [date, price] that source recorded earlier for the same product, oldest first: its own record, not the market\'s.'] : []),
@@ -122,15 +115,19 @@ export function priceText(offers: readonly PriceOffer[]): string {
 function readCheckpoint(raw: unknown): PriceCheckpoint | null {
   if (!raw || typeof raw !== 'object') return null;
   const record = raw as Record<string, unknown>;
-  const { lowest, source, at, recordLow, recordAt } = record;
+  const { lowest, source, at, recordLow, recordAt, asked } = record;
   if (typeof lowest !== 'number' || typeof recordLow !== 'number' || typeof source !== 'string' || typeof at !== 'string' || typeof recordAt !== 'string') return null;
-  return { lowest, source, at, recordLow, recordAt };
+  return { lowest, source, at, recordLow, recordAt, ...(typeof asked === 'string' ? { asked } : {}) };
 }
 
-const UNTRACKED = { previousLowest: '', change: '', dropped: '0', isFirstRun: '0', recordLow: '', recordLowAt: '', isRecordLow: '0', news: '' };
+function askedFor({ query, stores, exclude, minPrice, maxPrice }: { query: string; stores: string[]; exclude: string[]; minPrice?: number; maxPrice?: number }): string {
+  return JSON.stringify([query.toLowerCase(), [...stores].sort(), [...exclude].sort(), minPrice ?? null, maxPrice ?? null]);
+}
 
-async function tracked(result: PriceSearchResult, stepId: string, store: CheckpointStore<unknown>): Promise<Record<string, string>> {
-  const previous = readCheckpoint(await store.load(stepId));
+async function tracked(result: PriceSearchResult, asked: string, stepId: string, store: CheckpointStore<unknown>): Promise<Record<string, string>> {
+  const saved = await loadNewsMemory(store, stepId);
+  const last = readCheckpoint(saved);
+  const previous = last?.asked === undefined || last.asked === asked ? last : null;
   const cheapest = result.offers.find((offer) => offer.inStock !== false && offer.price === result.stats?.lowest);
   const lowest = result.stats?.lowest;
   const past = previous
@@ -149,9 +146,12 @@ async function tracked(result: PriceSearchResult, stepId: string, store: Checkpo
     at: now,
     recordLow: previous ? Math.min(previous.recordLow, lowest) : lowest,
     recordAt: !previous || isRecordLow ? now : previous.recordAt,
+    asked,
   };
-  await store.save(stepId, next);
+  const news = !previous ? 'first' : lowest < previous.lowest ? 'drop' : '';
+  await saveNewsMemory(store, stepId, saved, next, { news: news && `${news} ${lowest}` });
   return {
+    ...UNTRACKED,
     previousLowest: previous ? String(previous.lowest) : '',
     change: previous ? String(Math.round((lowest - previous.lowest) * 100) / 100) : '',
     dropped: previous && lowest < previous.lowest ? '1' : '0',
@@ -159,13 +159,15 @@ async function tracked(result: PriceSearchResult, stepId: string, store: Checkpo
     recordLow: String(next.recordLow),
     recordLowAt: next.recordAt,
     isRecordLow: isRecordLow ? '1' : '0',
-    news: !previous ? 'first' : lowest < previous.lowest ? 'drop' : '',
+    news,
   };
 }
 
 export async function runPriceSearchStep(config: Record<string, string>, stepId: string, deps: PriceStepDeps): Promise<string> {
   const query = (config.query ?? '').trim();
   if (!query) throw new FlowUserError('flow.error.priceSearchQuery', {}, 'price_search: "query" is required: the product name to look for');
+  const link = stepId === AGENT_STEP_ID ? null : productLinkIn(query);
+  if (link) return runProductPageStep(config, link, stepId, deps);
   const stores = listField(config.stores).map((id) => id.toLowerCase());
   const unknown = stores.filter((id) => !PRICE_STORE_IDS.includes(id));
   if (unknown.length) {
@@ -193,7 +195,7 @@ export async function runPriceSearchStep(config: Record<string, string>, stepId:
   }
   const cheapest = result.offers.find((offer) => offer.inStock !== false && offer.price === result.stats?.lowest);
   const failed = result.stores.filter((store) => !answered.includes(store));
-  const tracking = config.track === 'true' && stepId !== AGENT_STEP_ID ? await tracked(result, stepId, deps.store) : {};
+  const tracking = config.track === 'true' && stepId !== AGENT_STEP_ID ? await tracked(result, askedFor(asked), stepId, deps.store) : {};
   const figure = (value: number | undefined): string => (value === undefined ? '' : String(value));
   return envelope(JSON.stringify(priceDocument(result, typed)), {
     text: priceText(result.offers),
@@ -224,6 +226,7 @@ export function execPriceSearch(config: Record<string, string>, stepId: string, 
       const { status, text } = await fetchRawResponse(url, { headers: request?.headers, post: request?.post, signal: storeSignal });
       return { status, text };
     },
+    openPage: openProductPage,
     now: () => new Date(),
     log: sendLog,
     signal,

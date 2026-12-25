@@ -1,11 +1,13 @@
 import type { SocketBotAccountInfo } from '../../shared/types';
 import { BotConnectError, connectWithin } from '../botChat/botRetry';
-import { readUploadFiles } from '../botChat/files';
+import { remoteSource } from '../botChat/imageAttachments';
+import { readUploadFiles, refusedFilesText, textWithLinks, type ChatUploads } from '../botChat/files';
 import { t } from '../i18n';
 import { botChatKey, withAnswerFiles } from '../botBuiltinCommands';
 import type { BotBuiltinRunResult } from '../botBuiltinCommands';
-import { SocketBotRuntime, withPictureLinks, type SocketBotOutgoing, type SocketBotRuntimeDeps } from '../botChat/socketRuntime';
+import { SocketBotRuntime, type SocketBotOutgoing, type SocketBotRuntimeDeps } from '../botChat/socketRuntime';
 import type { BotChatOutput } from '../botChat/types';
+import { beforeSending, sendPieces } from '../botChat/partlySent';
 import {
   CHOICE_BUTTON_PREFIX,
   LINE_BUTTON_PREFIX,
@@ -17,10 +19,11 @@ import {
 import { pageAnalyzeChoice, pageForwardForChat } from '../botChat/pageForward';
 import { placeCardChoices } from '../botChat/placeCard';
 import { answerBeforeList, videoListChoices } from '../botChat/videoList';
+import { discordVerbatim } from '../../shared/botVerbatim';
 import { unfoldExpandableQuotes } from '../../shared/expandableQuote';
 import { DiscordGateway, type GatewaySocketFactory } from './gateway';
-import { DiscordApiError, createDiscordRest, type DiscordActionRow, type DiscordButton, type DiscordFile, type DiscordRest } from './rest';
-import { buttonPressEvent, parseDiscordButtonPress, parseDiscordMessage, type DiscordButtonPress, type DiscordTextEvent } from './events';
+import { DiscordApiError, createDiscordRest, type DiscordActionRow, type DiscordButton, type DiscordRest } from './rest';
+import { discordImageCommand, buttonPressEvent, parseDiscordButtonPress, parseDiscordMessage, type DiscordButtonPress, type DiscordTextEvent } from './events';
 import {
   DISCORD_FILES_MAX,
   DISCORD_FILE_MAX_BYTES,
@@ -40,10 +43,15 @@ export function discordInviteUrl(applicationId: string): string {
 
 export interface DiscordRuntimeDeps extends SocketBotRuntimeDeps<DiscordTextEvent> {
   socketFactory?: GatewaySocketFactory;
-  createRest?: (token: string) => DiscordRest;
+  createRest?: (token: string, stopped: AbortSignal) => DiscordRest;
 }
 
 type ButtonSpec = NonNullable<SocketBotOutgoing['buttons']>[number];
+type Answering = Pick<SocketBotOutgoing, 'replyTo' | 'signal'>;
+
+function answering(event: DiscordTextEvent, signal: AbortSignal | undefined): Answering {
+  return { ...(event.messageId ? { replyTo: event.messageId } : {}), ...(signal ? { signal } : {}) };
+}
 
 function truncateLabel(label: string): string {
   const chars = [...label.trim()];
@@ -71,20 +79,43 @@ export class DiscordRuntime extends SocketBotRuntime<DiscordTextEvent> {
     super('discord', discordDeps);
   }
 
+  protected ownerCommands() {
+    return {
+      registerimage: async (event: DiscordTextEvent) => {
+        const s = this.deps.getStrings();
+        const rest = this.rest;
+        if (!rest?.registerImageCommand || event.chatKind !== 'user'
+          || !(await this.deps.isFlowAdmin?.(event.chatId, event.userId))) return;
+        let message = t(s, 'imageTools.disabled');
+        if (this.deps.imageToolsEnabled?.() !== false) {
+          try {
+            const created = await rest.registerImageCommand(this.botId, t(s, 'bot.chat.image.command'));
+            message = t(s, created ? 'bot.chat.image.registered' : 'bot.chat.image.existing');
+          } catch {
+            message = t(s, 'bot.chat.image.registerFailed');
+          }
+        }
+        await this.post(event.channelId, { text: message });
+      },
+    };
+  }
+
   protected output(): BotChatOutput<DiscordTextEvent> {
     return {
-      reply: (event, text) => this.post(event.channelId, { text, ...(event.messageId ? { replyTo: event.messageId } : {}) }),
-      push: (event, text) => this.post(event.channelId, { text, ...(event.messageId ? { replyTo: event.messageId } : {}) }),
-      pushResult: (event, result) => this.pushResult(event, result),
+      reply: (event, text, signal) => this.post(event.channelId, { text, ...answering(event, signal) }),
+      push: (event, text, signal) => this.post(event.channelId, { text, ...answering(event, signal) }),
+      pushResult: (event, result, signal) => this.pushResult(event, result, signal),
       displayName: async (event) => event.displayName,
       groupName: (chatId) => this.groupName(chatId),
       replyRef: (event) => event.messageId,
+      sendImage: (event, message) => this.post(event.channelId, { ...message, imageCompression: 'original', required: true, replyTo: event.messageId }),
     };
   }
 
   protected async connect(secrets: Record<string, string>): Promise<SocketBotAccountInfo> {
     const token = secrets.botToken ?? '';
-    const rest = (this.discordDeps.createRest ?? createDiscordRest)(token);
+    const stopped = this.connectionSignal;
+    const rest = this.discordDeps.createRest?.(token, stopped) ?? createDiscordRest(token, undefined, stopped);
     let me;
     try {
       me = await connectWithin(rest.getMe());
@@ -135,7 +166,11 @@ export class DiscordRuntime extends SocketBotRuntime<DiscordTextEvent> {
   private onMessage(data: unknown): void {
     const event = parseDiscordMessage(data, this.botId);
     if (!event) return;
-    if (!event.text) {
+    if (event.imageFiles?.length) {
+      event.imageSources = event.imageFiles.map((file) => remoteSource(file, 'discord'));
+      event.imageOnly = !event.text && this.router.expectsImage(event);
+    }
+    if (!event.text && !event.imageOnly) {
       if (event.hasAttachments && event.chatKind === 'user' && this.deps.isPairedUser(event.userId)) {
         void this.post(event.channelId, { text: t(this.deps.getStrings(), 'bot.socket.attachmentsUnsupported'), ...(event.messageId ? { replyTo: event.messageId } : {}) });
       }
@@ -145,8 +180,19 @@ export class DiscordRuntime extends SocketBotRuntime<DiscordTextEvent> {
   }
 
   private async onInteraction(data: unknown): Promise<void> {
-    const press = parseDiscordButtonPress(data);
     const rest = this.rest;
+    const command = discordImageCommand(data);
+    if (command && rest) {
+      const { event } = command;
+      if (this.deps.isBlocked?.(event.userId) || (event.chatKind === 'group' && this.deps.isGroupPending?.(event.chatId))) return;
+      await rest.answerInteraction(command.id, command.token, {
+        type: 4, data: { content: '/image', flags: 64 },
+      }).catch(() => undefined);
+      if (event.imageFiles) event.imageSources = event.imageFiles.map((file) => remoteSource(file, 'discord'));
+      this.dispatch(event);
+      return;
+    }
+    const press = parseDiscordButtonPress(data);
     if (!press || !rest) return;
     const parsed = parseButtonData(press.customId);
     const blocked = Boolean(this.deps.isBlocked?.(press.userId));
@@ -174,8 +220,7 @@ export class DiscordRuntime extends SocketBotRuntime<DiscordTextEvent> {
 
   private choiceOutcome(press: DiscordButtonPress, token: string, index: number): { event: DiscordTextEvent; outcome: ChoicePress } {
     const event = buttonPressEvent(press, '');
-    const pending = this.deps.pendingAgentAskRunId?.(event.chatId, event.userId) ?? null;
-    return { event, outcome: this.buttons.pressChoice(token, index, botChatKey('discord', event.chatId, event.userId), pending) };
+    return { event, outcome: this.buttons.pressChoice(token, index, botChatKey('discord', event.chatId, event.userId), this.pendingRunId(event)) };
   }
 
   private async pressChoice(press: DiscordButtonPress, { event, outcome }: { event: DiscordTextEvent; outcome: ChoicePress }): Promise<void> {
@@ -191,44 +236,47 @@ export class DiscordRuntime extends SocketBotRuntime<DiscordTextEvent> {
       chosen[0]!.components[0]!.disabled = true;
       await this.rest?.editMessage(press.channelId, press.messageId, { components: chosen }).catch(() => undefined);
     }
-    this.dispatch({ ...event, text: outcome.text });
+    await this.dispatchAnswer(event, outcome);
   }
 
-  private async pushResult(event: DiscordTextEvent, result: BotBuiltinRunResult): Promise<boolean> {
+  private async pushResult(event: DiscordTextEvent, result: BotBuiltinRunResult, signal?: AbortSignal): Promise<boolean> {
+    if (result.awaitingAnswer && !this.rest) return false;
+    if (result.awaitingAnswer) this.buttons.retireChoices(botChatKey('discord', event.chatId, event.userId));
     const s = this.deps.getStrings();
-    const replyTo = event.messageId ? { replyTo: event.messageId } : {};
+    const own = answering(event, signal);
     const question = result.ok ? result.question : undefined;
     if (result.ok && result.verbatim) {
-      const text = unfoldExpandableQuotes(question?.text ?? result.text);
+      const text = discordVerbatim(unfoldExpandableQuotes(question?.text ?? result.text));
       if (text.length > DISCORD_MESSAGE_MAX) return false;
-      await this.sendQuestion(event, text, question?.runId, question?.choices ?? [], replyTo);
+      await this.sendQuestion(event, text, question?.runId, question?.choices ?? [], own);
       return true;
     }
     if (question && question.choices.length > 0) {
       const [text = ''] = discordMessages(question.text);
-      await this.sendQuestion(event, text, question.runId, question.choices, replyTo);
+      await this.sendQuestion(event, text, question.runId, question.choices, own);
       return true;
     }
     if (!result.ok) {
-      await this.post(event.channelId, { text: `${t(s, 'bot.chat.runFailed', { provider: result.providerLabel })}\n${result.text}`, ...replyTo });
+      await this.post(event.channelId, { text: `${t(s, 'bot.chat.runFailed', { provider: result.providerLabel })}\n${result.text}`, ...own });
       return true;
     }
     if (result.pageForward) {
-      await this.post(event.channelId, withPictureLinks({
+      await this.post(event.channelId, {
         text: pageForwardForChat(result.pageForward, s),
         pictures: result.pageForward.images,
         buttons: [pageAnalyzeChoice(result.pageForward, s)],
-        ...replyTo,
-      }), { markdown: true });
+        ...own,
+      }, { markdown: true });
       return true;
     }
     if (result.videoList) {
       const before = answerBeforeList(result);
-      if (before) await this.pushResult(event, before);
+      if (before) await this.pushResult(event, before, signal);
       await this.post(event.channelId, {
         text: result.videoList.text,
         buttons: videoListChoices(result.videoList),
-        ...(before ? {} : replyTo),
+        ...own,
+        ...(before ? { replyTo: undefined } : {}),
       }, { markdown: true });
       return true;
     }
@@ -236,12 +284,12 @@ export class DiscordRuntime extends SocketBotRuntime<DiscordTextEvent> {
       text: result.text.trim() ? result.text : t(s, 'bot.chat.emptyResponse'),
       ...withAnswerFiles(result),
       ...(result.placeCard ? { buttons: placeCardChoices(result.placeCard, s) } : {}),
-      ...replyTo,
+      ...own,
     }, { markdown: true });
     return true;
   }
 
-  private async sendQuestion(event: DiscordTextEvent, text: string, runId: string | undefined, choices: readonly string[], replyTo: { replyTo?: string }): Promise<void> {
+  private async sendQuestion(event: DiscordTextEvent, text: string, runId: string | undefined, choices: readonly string[], own: Answering): Promise<void> {
     const rest = this.rest;
     if (!rest) return;
     const usable = runId ? choices.slice(0, DISCORD_ROWS * DISCORD_ROW_BUTTONS) : [];
@@ -252,8 +300,8 @@ export class DiscordRuntime extends SocketBotRuntime<DiscordTextEvent> {
     await rest.sendMessage(event.channelId, {
       content: text,
       ...(components.length ? { components } : {}),
-      ...(replyTo.replyTo ? { message_reference: { message_id: replyTo.replyTo, fail_if_not_exists: false } } : {}),
-    });
+      ...(own.replyTo ? { message_reference: { message_id: own.replyTo, fail_if_not_exists: false } } : {}),
+    }, own.signal);
     if (token) this.deps.onAgentAskShown?.(event.chatId, event.userId, { numbered: false });
   }
 
@@ -272,8 +320,9 @@ export class DiscordRuntime extends SocketBotRuntime<DiscordTextEvent> {
   async sendToChat(chatId: string, message: SocketBotOutgoing): Promise<void> {
     const rest = this.rest;
     if (!rest) throw new Error('Discord bot is not running');
-    const channelId = this.deps.isPairedUser(chatId) ? await rest.openDm(chatId) : chatId;
-    await this.post(channelId, withPictureLinks(message), { markdown: true });
+    const channelId = this.deps.isPairedUser(chatId) ? await beforeSending(rest.openDm(chatId, message.signal)) : chatId;
+    if (!this.rest) throw new Error('Discord bot is not running');
+    await this.post(channelId, message, { markdown: true });
   }
 
   private async post(channelId: string, message: SocketBotOutgoing, options: { markdown?: boolean } = {}): Promise<void> {
@@ -282,19 +331,34 @@ export class DiscordRuntime extends SocketBotRuntime<DiscordTextEvent> {
       this.deps.onLog('[discord] send skipped — not connected');
       return;
     }
-    const pieces = options.markdown ? discordMessages(message.text) : [message.text.slice(0, DISCORD_MESSAGE_MAX)];
-    const files = await this.readFiles(message.files ?? []);
+    const { files, links } = await this.readFiles(message);
+    const text = textWithLinks(message.text, links);
+    const pieces = options.markdown ? discordMessages(text) : [text.slice(0, DISCORD_MESSAGE_MAX)];
     const components = this.lineButtons(message.buttons ?? []);
-    for (const [index, content] of (pieces.length > 0 ? pieces : ['']).entries()) {
+    await sendPieces(pieces.length > 0 ? pieces : [''], async (content, index) => {
       const last = index === pieces.length - 1 || pieces.length === 0;
       const payload = {
         ...(content ? { content } : {}),
         ...(index === 0 && message.replyTo ? { message_reference: { message_id: message.replyTo, fail_if_not_exists: false as const } } : {}),
         ...(last && components.length ? { components } : {}),
       };
-      if (last && files.length > 0) await rest.sendFiles(channelId, payload, files);
-      else if (content || payload.components) await rest.sendMessage(channelId, payload);
-    }
+      message.signal?.throwIfAborted();
+      if (last && files.length > 0) {
+        try {
+          await rest.sendFiles(channelId, payload, files, message.signal);
+          for (const file of files) this.deps.onLog(`[discord] sent ${file.name} to ${channelId}`);
+        } catch (err: unknown) {
+          const wordless = !content && components.length === 0 && !files.some((file) => file.link);
+          if (message.required || wordless || !(err instanceof DiscordApiError)) throw err;
+          this.deps.onLog(`[discord] files not sent: ${err.message}`);
+          const { pictures: _pictures, files: _files, ...own } = message;
+          await this.post(channelId, {
+            ...own, text: textWithLinks(content, [refusedFilesText(files, this.deps.getStrings())]), ...(index > 0 ? { replyTo: undefined } : {}),
+          });
+        }
+      }
+      else if (content || payload.components) await rest.sendMessage(channelId, payload, message.signal);
+    });
   }
 
   private lineButtons(buttons: readonly ButtonSpec[]): DiscordActionRow[] {
@@ -305,7 +369,7 @@ export class DiscordRuntime extends SocketBotRuntime<DiscordTextEvent> {
     })));
   }
 
-  private readFiles(paths: readonly string[]): Promise<DiscordFile[]> {
-    return readUploadFiles(paths, { max: DISCORD_FILES_MAX, maxBytes: DISCORD_FILE_MAX_BYTES }, this.deps.onLog, '[discord]');
+  private readFiles(message: SocketBotOutgoing): Promise<ChatUploads> {
+    return readUploadFiles(message, { max: DISCORD_FILES_MAX, maxBytes: DISCORD_FILE_MAX_BYTES }, this.deps.onLog, '[discord]');
   }
 }

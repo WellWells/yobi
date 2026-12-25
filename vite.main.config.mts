@@ -1,7 +1,43 @@
 import { defineConfig, type Plugin, type Rolldown } from 'vite';
 import { builtinModules, createRequire } from 'node:module';
 import { dirname, resolve, join } from 'node:path';
-import { copyFileSync, mkdirSync, readdirSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+
+export function imageCodecsPlugin(): Plugin {
+  let dir: string;
+  return {
+    name: 'image-codecs',
+    configResolved(config) {
+      dir = resolve(config.root, config.build.outDir, 'codecs');
+    },
+    buildStart() {
+      const entry = resolve(import.meta.dirname, 'src/main/convert/imageCodec.mjs');
+      this.addWatchFile(entry);
+    },
+    async writeBundle() {
+      const { buildSync } = await import('esbuild');
+      const entry = resolve(import.meta.dirname, 'src/main/convert/imageCodec.mjs');
+      mkdirSync(dir, { recursive: true });
+      const bundle = buildSync({
+        entryPoints: [entry], bundle: true, write: false, minify: true,
+        platform: 'browser', format: 'iife', define: { 'import.meta.url': 'location.href' },
+      });
+      writeFileSync(join(dir, 'image.txt'), bundle.outputFiles[0].contents);
+      const files = {
+        webp: 'webp/codec/enc/webp_enc_simd', jpg: 'jpeg/codec/enc/mozjpeg_enc',
+        png: 'oxipng/codec/pkg/squoosh_oxipng_bg', avif: 'avif/codec/enc/avif_enc',
+        jxl: 'jxl/codec/enc/jxl_enc', qoi: 'qoi/codec/enc/qoi_enc',
+        jxlDec: 'jxl/codec/dec/jxl_dec', qoiDec: 'qoi/codec/dec/qoi_dec',
+        wp2: '../@squoosh-kit/wp2/dist/wasm/wp2-enc/wp2_enc',
+        wp2Dec: '../@squoosh-kit/wp2/dist/wasm/wp2-dec/wp2_dec',
+      };
+      for (const [name, path] of Object.entries(files)) {
+        const file = resolve(import.meta.dirname, 'node_modules/@jsquash', `${path}.wasm`);
+        copyFileSync(file, join(dir, `${name}.wasm`));
+      }
+    },
+  };
+}
 
 function copyLanguageFilesPlugin(): Plugin {
   const copyJsonFiles = (src: string, dest: string): void => {
@@ -63,7 +99,7 @@ export function onBuildLog(level: Rolldown.LogLevel, log: Rolldown.RolldownLog, 
 }
 
 export default defineConfig({
-  plugins: [copyLanguageFilesPlugin(), copyEntryStubPlugin()],
+  plugins: [copyLanguageFilesPlugin(), copyEntryStubPlugin(), imageCodecsPlugin()],
   assetsInclude: ['**/*.wasm'],
   resolve: {
     conditions: ['node'],

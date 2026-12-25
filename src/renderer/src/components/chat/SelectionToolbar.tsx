@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Box, Button, Divider, Group, Menu, NavLink, ScrollArea, Text } from '@mantine/core';
+import { Box, Button, Divider, Group, NavLink, ScrollArea, Text } from '@mantine/core';
+import { Menu } from '../AppMenu';
 import { useMergedRef } from '@mantine/hooks';
 import { ChevronDown, type LucideIcon } from 'lucide-react';
 import type { CitationSource } from '../../../../shared/citations';
 import { citationHost } from '../../../../shared/citations';
+import { useHandheld } from '../../hooks/useHandheld';
 import { usePressOutside } from '../../hooks/usePressOutside';
 import { WRITING_PANEL_HEIGHT } from './WritingToolsPanel';
 import { PLACEMENT_EDGE, placeSelectionBar, type PlacementBounds } from './selectionPlacement';
@@ -50,7 +52,7 @@ const EXPANDED_HEIGHT = 268;
 
 const HOVER_OPEN_DELAY_MS = 120;
 const HOVER_CLOSE_DELAY_MS = 200;
-const MENU_SURFACES = '.mantine-Menu-dropdown';
+const MENU_SURFACES = '.mantine-Menu-dropdown, .mantine-Drawer-root';
 
 const HoverMenuAction: React.FC<{
   menu: SelectionHoverMenu;
@@ -116,6 +118,7 @@ export const SelectionToolbar = React.forwardRef<HTMLDivElement, SelectionToolba
   bounds,
   t,
 }, ref) => {
+  const handheld = useHandheld();
   const extra = panel ? panelHeight : sourcesOpen ? EXPANDED_HEIGHT - COLLAPSED_HEIGHT : 0;
   const boxRef = useRef<HTMLDivElement>(null);
   const rowRef = useRef<HTMLDivElement>(null);
@@ -139,12 +142,12 @@ export const SelectionToolbar = React.forwardRef<HTMLDivElement, SelectionToolba
     <Box
       ref={mergedRef}
       pos="fixed"
-      top={placement.top}
-      left={placement.left}
-      maw={maxWidth}
       bg="var(--bg-popup)"
       data-placement={placement.side}
       style={{
+        top: placement.top,
+        left: placement.left,
+        maxWidth,
         zIndex: 130,
         display: 'flex',
         flexDirection: 'column',
@@ -162,7 +165,7 @@ export const SelectionToolbar = React.forwardRef<HTMLDivElement, SelectionToolba
         gap={0}
         wrap="nowrap"
         align="stretch"
-        style={{ flexShrink: 0 }}
+        style={{ flexShrink: 0, overflowX: handheld ? 'auto' : undefined }}
         onMouseDown={(event) => {
           if (event.currentTarget.contains(event.target as Node)) event.preventDefault();
         }}
@@ -177,8 +180,8 @@ export const SelectionToolbar = React.forwardRef<HTMLDivElement, SelectionToolba
               px={12}
               c="var(--text-primary)"
               style={{ flexShrink: 0 }}
-              leftSection={<Icon size={14} />}
-              rightSection={expands || hoverMenu ? <ChevronDown size={12} /> : undefined}
+              leftSection={handheld ? undefined : <Icon size={14} />}
+              rightSection={expands || (hoverMenu && !handheld) ? <ChevronDown size={12} /> : undefined}
               aria-label={label}
               aria-expanded={expands ? Boolean(active) : undefined}
               onClick={onClick}

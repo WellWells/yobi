@@ -1,7 +1,9 @@
 import React from 'react';
-import { ActionIcon, Menu as MMenu, Tooltip } from '@mantine/core';
+import { ActionIcon, Tooltip } from '@mantine/core';
+import { Menu as MMenu } from '../AppMenu';
 import { Trash, Upload } from 'lucide-react';
 import type { ConversationFolder } from '../../../../shared/conversationFolders';
+import { fillTemplate } from '../../../../shared/fillTemplate';
 import type { OutputFile } from '../../../../shared/types';
 import { useResolvedCombo } from '../../store/shortcutStore';
 import { ContextMenuPortal } from '../ContextMenuPortal';
@@ -77,7 +79,7 @@ export const SelectionContextMenu: React.FC<SelectionContextMenuProps> = ({
 }) => {
   const deleteCombo = useResolvedCombo('files.delete');
   return (
-    <ContextMenuPortal position={position} onClose={onClose}>
+    <ContextMenuPortal position={position} onClose={onClose} title={fillTemplate(t('selection.count'), { count: String(picked.length) })}>
       <SelectionPinMenuItem target={selectionPin} onPin={onPin} t={t} />
       <MoveToFolderSub
         files={picked}

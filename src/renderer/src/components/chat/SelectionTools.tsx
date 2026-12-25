@@ -5,6 +5,7 @@ import type { WritingAction } from '../../../../shared/writingTools';
 import { parseCitationSources, resolveSelectionCitations } from '../../../../shared/citations';
 import { copyToClipboard } from '../../hooks/useCopyFeedback';
 import { useChatSelection, type ChatSelectionState } from '../../hooks/useChatSelection';
+import { useHandheld } from '../../hooks/useHandheld';
 import { usePressOutside } from '../../hooks/usePressOutside';
 import { useAnswerEditStore } from '../../store/answerEditStore';
 import { useWritingToolsStore } from '../../store/writingToolsStore';
@@ -14,6 +15,7 @@ import { useAgentRunStore } from '../../store/useAgentRunStore';
 import { snapshotAnswerSelection, type SelectionSnapshot } from '../../utils/selectionSnapshot';
 import { SelectionToolbar, type SelectionAction, type SelectionRect } from './SelectionToolbar';
 import { WritingToolsPanel } from './WritingToolsPanel';
+import { WritingToolsSheet } from './WritingToolsSheet';
 import { contextAround, markRewriteSource, startRewrite, subscribeRewriteProgress } from './writingToolsActions';
 import { translateBusy, turnKey, useTranslateStore } from '../../store/translateStore';
 import { useI18nStore } from '../../store/i18nStore';
@@ -43,6 +45,7 @@ function rectOf(range: Range): SelectionRect | null {
 export const SelectionTools: React.FC<SelectionToolsProps> = ({
   contentAreaRef, conversation, path, canEdit, notion, onQuote, onVerify, onOpenSource, t,
 }) => {
+  const handheld = useHandheld();
   const locate = useMemo(() => selectionLocator(notion, t), [notion, t]);
   const { selection: liveSelection, clear: clearSelection } = useChatSelection(contentAreaRef);
   const [held, setHeld] = useState<{ state: ChatSelectionState; taken: SelectedText } | null>(null);
@@ -251,8 +254,10 @@ export const SelectionTools: React.FC<SelectionToolsProps> = ({
   const rect = panel
     ? rectOf(panel.range)
     : translation.current ? rectOf(translation.current.range) : selection?.rect ?? null;
-  if (!rect || actions.length === 0) return null;
+  const sheet = handheld && <WritingToolsSheet opened={panel !== null} onRun={run} onClose={() => closePanel()} t={t} />;
+  if (!rect || actions.length === 0) return <>{null}{sheet}</>;
 
+  const unfoldedPanel = panel && !handheld ? <WritingToolsPanel onRun={run} onClose={() => closePanel()} t={t} /> : undefined;
   const translatePanel = translation.current ? (
     <SelectionTranslatePanel
       state={translation.current}
@@ -268,18 +273,21 @@ export const SelectionTools: React.FC<SelectionToolsProps> = ({
   ) : undefined;
 
   return (
-    <SelectionToolbar
-      ref={toolbarRef}
-      rect={rect}
-      actions={actions}
-      sources={sources}
-      sourcesOpen={sourcesOpen}
-      sourcesLabel={t('chat.selection.sourcesTitle')}
-      onOpenSource={onOpenSource}
-      panel={panel ? <WritingToolsPanel onRun={run} onClose={() => closePanel()} t={t} /> : translatePanel}
-      {...(translatePanel ? { panelHeight: SELECTION_TRANSLATE_HEIGHT } : {})}
-      {...(contentAreaRef.current ? { bounds: contentAreaRef.current.getBoundingClientRect() } : {})}
-      t={t}
-    />
+    <>
+      <SelectionToolbar
+        ref={toolbarRef}
+        rect={rect}
+        actions={actions}
+        sources={sources}
+        sourcesOpen={sourcesOpen}
+        sourcesLabel={t('chat.selection.sourcesTitle')}
+        onOpenSource={onOpenSource}
+        panel={unfoldedPanel ?? translatePanel}
+        {...(translatePanel ? { panelHeight: SELECTION_TRANSLATE_HEIGHT } : {})}
+        {...(contentAreaRef.current ? { bounds: contentAreaRef.current.getBoundingClientRect() } : {})}
+        t={t}
+      />
+      {sheet}
+    </>
   );
 };

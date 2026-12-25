@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { IMAGE_ALIASES, IMAGE_TOOLS_FLOW_ID } from '../../../shared/imageChat';
 import { useSavedFlows } from '../store/useSavedFlows';
 import { MCP_COMMAND_ID_PREFIX } from '../../../shared/mcpCommand';
 import { isDesktopBuiltinFlowId } from '../../../shared/builtinFlows';
@@ -28,11 +29,16 @@ export function builtinChatCommand(flowId: string): ChatCommand {
   return { flowId, command: flowId, description: '' };
 }
 
+export function imageChatCommand(description = ''): ChatCommand {
+  return { flowId: IMAGE_TOOLS_FLOW_ID, command: 'image', aliases: [...IMAGE_ALIASES], description };
+}
+
 export type CommandGroup = 'action' | 'builtin' | 'mcp' | 'flow';
 
 const ACTION_FLOW_IDS = new Set<string>([BUILTIN_NEW_FLOW_ID, BUILTIN_MODEL_FLOW_ID, BUILTIN_RECAP_FLOW_ID]);
 const BUILTIN_FLOW_IDS = new Set<string>([
   BUILTIN_CHAT_FLOW_ID,
+  IMAGE_TOOLS_FLOW_ID,
   BUILTIN_AGENT_FLOW_ID,
   BUILTIN_SEARCH_FLOW_ID,
   BUILTIN_QUICKSEARCH_FLOW_ID,

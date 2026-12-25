@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Group, Stack, Text } from '@mantine/core';
 import { CalendarClock, TriangleExclamationPoint } from 'lucide-react';
+import { fillTemplate } from '../../../../shared/fillTemplate';
 import type { SchedulePreview, TriggerConfig } from '../../../../shared/types';
 import { describeSchedule, formatRelativeTime, formatRunTime, scheduleWarningKey } from '../../../../shared/flowSchedule';
 
@@ -50,13 +51,13 @@ export const SchedulePreviewPanel: React.FC<SchedulePreviewPanelProps> = ({ trig
 
       {first && (
         <Text fz="xs" c="dimmed">
-          {`${t('flow.trigger.schedule.nextRun')}: ${formatRunTime(t, first)} · ${formatRelativeTime(t, first)}`}
+          {fillTemplate(t('flow.trigger.schedule.nextRun'), { when: `${formatRunTime(t, first)} · ${formatRelativeTime(t, first)}` })}
         </Text>
       )}
 
       {rest.length > 0 && (
         <Text fz="xs" c="dimmed">
-          {`${t('flow.trigger.schedule.thenRuns')}: ${rest.map((date) => formatRunTime(t, date)).join('  →  ')}`}
+          {fillTemplate(t('flow.trigger.schedule.thenRuns'), { when: rest.map((date) => formatRunTime(t, date)).join('  →  ') })}
         </Text>
       )}
 

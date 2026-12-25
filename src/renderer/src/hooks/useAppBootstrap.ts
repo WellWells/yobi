@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { NAV_ORDER, useAppStore } from '../store/appStore';
 import { useFlowStore } from '../store/useFlowStore';
 import { useI18nStore } from '../store/i18nStore';
@@ -11,9 +11,11 @@ import { initReadingFromConfig } from '../store/readingStore';
 import { initSidebarViewFromConfig } from '../store/sidebarViewStore';
 import { initLinkRecognitionFromConfig, useLinkRecognitionStore } from '../store/linkRecognitionStore';
 import type { LayoutMode } from '../store/appStore';
-import { accountApi, byokApi, chatgptModelApi, claudeModelApi, geminiModelApi, ipcEvents, perplexityModelApi, knowledgeApi, mcpApi, settingsApi, tempChatApi } from '../api/electronApi';
+import { accountApi, chatgptModelApi, claudeModelApi, geminiModelApi, ipcEvents, perplexityModelApi, knowledgeApi, mcpApi, settingsApi, tempChatApi } from '../api/electronApi';
 import { onIdle } from '../utils/idle';
-import { makeByokGroupModels, makeByokModelOption } from '../config/models';
+import { loadComposerLists } from './composerLists';
+import { followLanguagePacks } from './openConversationFile';
+import { useSavedKeys } from './useSavedKeys';
 import { useShortcutAction } from '../shortcuts/useShortcutAction';
 import { useShortcutStore } from '../store/shortcutStore';
 import { useExportSettingsStore } from '../store/exportSettingsStore';
@@ -37,12 +39,6 @@ export function initChatDisplayFromConfig(): void {
   });
 }
 
-async function loadKnowledgeBases(): Promise<void> {
-  const { bases, statuses } = await knowledgeApi.list();
-  useKnowledgeStore.getState().setBases(bases);
-  useKnowledgeStore.getState().setStatuses(statuses);
-}
-
 export async function reloadSettingsFromConfig(): Promise<void> {
   const app = useAppStore.getState();
   initThemeFromConfig();
@@ -56,8 +52,7 @@ export async function reloadSettingsFromConfig(): Promise<void> {
   void settingsApi.getShortcuts().then(useShortcutStore.getState().setOverrides);
   void settingsApi.getPromptPreferences().then((prefs) => app.setUserNickname(prefs.nickname ?? ''));
   void settingsApi.getHiddenSources().then(app.setHiddenSources);
-  void mcpApi.list().then(useMcpStore.getState().setServers);
-  void loadKnowledgeBases();
+  void loadComposerLists();
   const { locale } = await window.electronAPI.getCurrentLocale();
   const i18n = useI18nStore.getState();
   if (locale && locale !== i18n.locale) await i18n.setLocale(locale, { persist: false });
@@ -73,8 +68,6 @@ export function useAppBootstrap() {
   const setUserNickname = useAppStore((s) => s.setUserNickname);
   const setView = useAppStore((s) => s.setView);
   const hydrateAiUrl = useAppStore((s) => s.hydrateAiUrl);
-  const setByokModels = useAppStore((s) => s.setByokModels);
-  const setByokGroupModels = useAppStore((s) => s.setByokGroupModels);
   const setHiddenSources = useAppStore((s) => s.setHiddenSources);
   const setGeminiModels = useAppStore((s) => s.setGeminiModels);
   const setClaudeModels = useAppStore((s) => s.setClaudeModels);
@@ -85,8 +78,12 @@ export function useAppBootstrap() {
   const loadLocales = useI18nStore((s) => s.loadLocales);
   const initializeListeners = useUpdateStore((s) => s.initializeListeners);
 
+  const tempModeTold = useRef(0);
+
+  useEffect(followLanguagePacks, []);
+
   useEffect(() => {
-    void loadLocales();
+    if (!useI18nStore.getState().isReady) void loadLocales();
     initThemeFromConfig();
     initReadingFromConfig();
     initSidebarViewFromConfig();
@@ -97,18 +94,14 @@ export function useAppBootstrap() {
     void settingsApi.getShortcuts().then(useShortcutStore.getState().setOverrides);
     void settingsApi.getPromptPreferences().then((prefs) => setUserNickname(prefs.nickname ?? ''));
     void settingsApi.getAiUrl().then(hydrateAiUrl);
-    void tempChatApi.getMode().then(setTempChatMode);
+    const told = tempModeTold.current;
+    void tempChatApi.getMode().then((mode) => { if (tempModeTold.current === told) setTempChatMode(mode); });
     initializeListeners();
     initChatDisplayFromConfig();
     initLinkRecognitionFromConfig();
-    void byokApi.getSettings().then((snapshot) => {
-      setByokGroupModels(makeByokGroupModels(snapshot.groups, snapshot.instances));
-      setByokModels(snapshot.instances.map(makeByokModelOption));
-    });
     void settingsApi.getHiddenSources().then(setHiddenSources);
     void accountApi.getStatuses().then(setAccountStatuses);
-    void mcpApi.list().then(useMcpStore.getState().setServers);
-    void loadKnowledgeBases();
+    void loadComposerLists();
     void geminiModelApi.get().then((state) => {
       setGeminiModels(state);
       if (state.catalog) return;
@@ -137,9 +130,9 @@ export function useAppBootstrap() {
         void chatgptModelApi.refresh().then(setChatgptModels);
       });
     });
-  }, [initializeListeners, loadLocales, setHotkey, setUserNickname, hydrateAiUrl, setByokModels, setByokGroupModels, setHiddenSources, setTempChatMode, setAccountStatuses, setGeminiModels, setClaudeModels, setChatgptModels, setPerplexityModels]);
+  }, [initializeListeners, loadLocales, setHotkey, setUserNickname, hydrateAiUrl, setHiddenSources, setTempChatMode, setAccountStatuses, setGeminiModels, setClaudeModels, setChatgptModels, setPerplexityModels]);
 
-  useEffect(() => settingsApi.onAiUrlChanged((url) => useAppStore.getState().setAiUrl(url)), []);
+  useSavedKeys();
 
   useEffect(() => {
     const unsubs = [
@@ -152,10 +145,12 @@ export function useAppBootstrap() {
         else setView('settings');
       }),
       ipcEvents.onTempChatModeChanged((enabled) => {
+        tempModeTold.current += 1;
         setTempChatMode(enabled);
         setView('chat');
       }),
-      ipcEvents.onTempChatResult(({ content }) => setTempChatResult(content)),
+      ipcEvents.onTempChatResult(({ content, again }) => setTempChatResult(content, again)),
+      ipcEvents.onFlowsChanged(() => { void useFlowStore.getState().refreshFlows().catch(() => undefined); }),
       mcpApi.onServerStatus(useMcpStore.getState().setServers),
       knowledgeApi.onChanged(useKnowledgeStore.getState().setBases),
       knowledgeApi.onStatus(useKnowledgeStore.getState().applyStatus),

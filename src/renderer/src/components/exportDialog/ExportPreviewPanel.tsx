@@ -4,6 +4,7 @@ import type { MarkdownCaptureRequest } from '../../../../shared/types';
 import { checkCaptureHeight } from '../../../../shared/types';
 import { ScaledCardFrame } from '../capture/ScaledCardFrame';
 import { SectionLabel } from './SectionLabel';
+import { useHandheld } from '../../hooks/useHandheld';
 import { fillTemplate } from '../../../../shared/fillTemplate';
 
 export interface ExportPreviewPanelProps {
@@ -12,6 +13,7 @@ export interface ExportPreviewPanelProps {
 }
 
 export const ExportPreviewPanel: React.FC<ExportPreviewPanelProps> = ({ request, t }) => {
+  const handheld = useHandheld();
   const [logicalHeight, setLogicalHeight] = useState(0);
 
   const turnCount = request?.options.cardLayout === 'bubble'
@@ -24,7 +26,7 @@ export const ExportPreviewPanel: React.FC<ExportPreviewPanelProps> = ({ request,
   const pixelHeight = logicalHeight * (request?.options.pixelRatio ?? 1);
 
   return (
-    <Stack gap={12} p={16} flex={1} bg="var(--bg-tertiary)" style={{ minHeight: 0, overflowY: 'auto' }}>
+    <Stack gap={12} p={16} flex={handheld ? '0 0 38%' : 1} bg="var(--bg-tertiary)" style={{ minHeight: 0, overflowY: 'auto' }}>
       <SectionLabel>{t('capture.preview')}</SectionLabel>
       <Box flex={1} style={{ display: 'flex', flexDirection: 'column', justifyContent: 'safe center' }}>
         <ScaledCardFrame request={request} onMeasure={setLogicalHeight} />

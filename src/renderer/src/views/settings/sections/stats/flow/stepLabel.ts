@@ -1,5 +1,6 @@
 import type { SkillType } from '../../../../../../../shared/types';
 import { useI18nStore } from '../../../../../store/i18nStore';
+import { FORMER_STEP_NAMES } from '../../../../flow/stepSummary/core';
 
 export interface StepLabelParts {
   title: string;
@@ -43,5 +44,5 @@ function namesWord(text: string, word: string): boolean {
 export function useStepLabelParts(label: string, type: SkillType, t: (key: string) => string): StepLabelParts {
   const key = `flow.skill.${type}`;
   const english = useI18nStore((state) => state.enTranslations[key]);
-  return stepLabelParts(label, t(key), [english]);
+  return stepLabelParts(label, t(key), [english, ...(FORMER_STEP_NAMES[type] ?? [])]);
 }

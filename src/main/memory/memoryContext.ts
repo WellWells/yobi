@@ -32,13 +32,19 @@ export function parseBotChatKey(chatKey: string): { platform: BotPlatform; chatI
 export interface ResolvedMemory {
   access: MemoryAccess;
   entries: UserMemoryEntry[];
+  own: boolean;
+}
+
+function answersTheUser(ctx: MemoryAccessContext): boolean {
+  return ctx.surface !== 'bot' || ctx.botSelfPrivate === true;
 }
 
 export async function resolveMemory(
   ctx: MemoryAccessContext | ((state: UserMemoryState) => MemoryAccessContext),
 ): Promise<ResolvedMemory> {
   const state = await loadUserMemory().catch(() => null);
-  if (!state) return { access: 'none', entries: [] };
-  const access = memoryAccess(state.enabled, typeof ctx === 'function' ? ctx(state) : ctx);
-  return { access, entries: access === 'none' ? [] : state.entries };
+  if (!state) return { access: 'none', entries: [], own: typeof ctx !== 'function' && answersTheUser(ctx) };
+  const resolved = typeof ctx === 'function' ? ctx(state) : ctx;
+  const access = memoryAccess(state.enabled, resolved);
+  return { access, entries: access === 'none' ? [] : state.entries, own: answersTheUser(resolved) };
 }

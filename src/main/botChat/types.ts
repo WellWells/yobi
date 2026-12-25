@@ -5,6 +5,8 @@ import type { BotBuiltinRunRequest, BotBuiltinRunResult, BotMessageSent } from '
 import type { ByokCommandDef } from '../byokCommands';
 import type { ResolvedBuiltinCommand, ResolvedProviderCommand } from '../providerCommands';
 import type { BotRequestPace } from '../botRequestPace';
+import type { ImageReply, ImageSource } from './imageCommands';
+import type { RemoteImage } from './imageAttachments';
 import type { RunProgressBoard } from './runProgress';
 
 export type BotChatKind = 'user' | 'group' | 'room';
@@ -15,9 +17,19 @@ export interface BotChatEvent {
   chatKind: BotChatKind;
   text: string;
   mentionsBot: boolean;
+  imageScope?: string;
+  imageThread?: string;
+  imageRoot?: string;
+  imageReply?: boolean;
+  imageSources?: ImageSource[];
+  imageFiles?: RemoteImage[];
+  imageOnly?: boolean;
+  imageMissing?: boolean;
+  imageUnavailable?: boolean;
   fromMenu?: boolean;
   sentAt?: number;
   redelivered?: true;
+  callsOff?: true;
 }
 
 export interface BotFlowCommandDef {
@@ -37,17 +49,20 @@ export interface BotPairingProfileInput {
 }
 
 export interface BotChatOutput<E extends BotChatEvent> {
-  reply: (event: E, text: string) => Promise<void>;
-  push: (event: E, text: string) => Promise<void>;
+  sendImage?: (event: E, message: ImageReply) => Promise<void>;
+  reply: (event: E, text: string, signal?: AbortSignal) => Promise<void>;
+  push: (event: E, text: string, signal?: AbortSignal) => Promise<void>;
   quietStart?: boolean;
   pairingCodes?: false;
+  commandNote?: () => string;
   listsOwnerCommand?: (name: string, userId: string) => boolean;
-  pushResult: (event: E, result: BotBuiltinRunResult) => Promise<boolean>;
+  pushResult: (event: E, result: BotBuiltinRunResult, signal?: AbortSignal) => Promise<boolean>;
+  belowQuestion?: (event: E) => boolean;
   displayName: (event: E) => Promise<string | undefined>;
   groupName?: (chatId: string, chatKind: BotChatKind) => Promise<string | undefined>;
   replyRef?: (event: E) => string | undefined;
   agentContext?: (event: E, input: string) => Promise<BotAgentContext>;
-  agentMedia?: (event: E, targetUrl: string) => Promise<BotAgentMedia | null>;
+  agentMedia?: (event: E, targetUrl: string, signal: AbortSignal) => Promise<BotAgentMedia | null>;
   runStatus?: (event: E, board: RunProgressBoard) => BotRunStatusHandle | null;
 }
 
@@ -70,6 +85,7 @@ export interface BotAgentMedia {
 
 export interface BotChatRouterDeps<E extends BotChatEvent> {
   platform: BotPlatform;
+  imageToolsEnabled?: () => boolean;
   output: BotChatOutput<E>;
   isPairedUser: (userId: string) => boolean;
   consumePairingCode: (code: string, user: BotPairingProfileInput) => { ok: boolean; reason?: string };
@@ -99,6 +115,7 @@ export interface BotChatRouterDeps<E extends BotChatEvent> {
   onCodePaired?: (code: string, userId: string) => void;
   onAgentAnswer: (answer: string, chatId: string, userId: string) => Promise<BotBuiltinRunResult | null>;
   hasPendingAgentAsk: (chatId: string, userId: string, sent?: BotMessageSent) => boolean;
+  onAgentAskDelivered?: (chatId: string, userId: string) => void;
   onDropAgentAsk: (chatId: string, userId: string) => void;
   onNewConversation: (chatId: string, userId: string) => Promise<boolean>;
   getFlowCommands?: () => BotFlowCommandDef[];

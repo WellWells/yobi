@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Alert, Group, Stack, Text } from '@mantine/core';
 import { Trash, TriangleExclamationPoint } from 'lucide-react';
 import { AppButton } from './AppButton';
+import { AtComputer } from './AtComputer';
 import { secretApi } from '../api/electronApi';
 import { useI18nStore } from '../store/i18nStore';
 import { useSecretFailures, useSecretHealthStore } from '../store/secretHealthStore';
@@ -48,16 +49,18 @@ export const SecretHealthAlert: React.FC<Props> = ({ scopes, resolveLabel }) => 
               </Text>
               {}
               {encryptionAvailable && (
-                <AppButton
-                  variant="subtle"
-                  color="red"
-                  size="compact-xs"
-                  leftSection={<Trash size={13} />}
-                  loading={removing === failureKey(failure)}
-                  onClick={() => { void handleRemove(failure); }}
-                >
-                  {t('secret.alert.remove')}
-                </AppButton>
+                <AtComputer as="word">
+                  <AppButton
+                    variant="subtle"
+                    color="red"
+                    size="compact-xs"
+                    leftSection={<Trash size={13} />}
+                    loading={removing === failureKey(failure)}
+                    onClick={() => { void handleRemove(failure); }}
+                  >
+                    {t('secret.alert.remove')}
+                  </AppButton>
+                </AtComputer>
               )}
             </Group>
           ))}

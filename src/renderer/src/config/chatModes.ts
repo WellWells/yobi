@@ -1,5 +1,6 @@
 import type { ComponentType } from 'react';
-import { BrainCircuit, MessageSquare, NotebookText, SquarePen, Waypoints, Workflow } from 'lucide-react';
+import { IMAGE_TOOLS_FLOW_ID } from '../../../shared/imageChat';
+import { BrainCircuit, Image, MessageSquare, NotebookText, SquarePen, Waypoints, Workflow } from 'lucide-react';
 import {
   BUILTIN_AGENT_FLOW_ID,
   BUILTIN_CHAT_FLOW_ID,
@@ -16,6 +17,7 @@ export const BUILTIN_COMMAND_ICONS = new Map<string, CommandIcon>([
   [BUILTIN_RECAP_FLOW_ID, NotebookText],
   [BUILTIN_CHAT_FLOW_ID, MessageSquare],
   [BUILTIN_AGENT_FLOW_ID, Waypoints],
+  [IMAGE_TOOLS_FLOW_ID, Image],
 ]);
 
 export const FLOW_COMMAND_ICON: CommandIcon = Workflow;

@@ -4,8 +4,9 @@ import { readKnowledgeCut } from '../../shared/knowledgeStatus';
 import type { KnowledgeAnalysisEvent, KnowledgeCut } from '../../shared/knowledgeStatus';
 import { fenceUntrusted } from '../../shared/promptFencing';
 import { KB_NOTE_SECTIONS } from '../../shared/kbNote';
-import { chunkDocument } from './kbChunk';
+import { storeFinishedSummary } from './kbFinishedSummary';
 import type { KbIndex } from './kbIndex';
+import { indexedContent } from './kbMoved';
 
 export const KB_ANALYZE_TEXT_MAX = 60_000;
 export const KB_ANALYZE_PAGES_MAX = 5;
@@ -144,7 +145,8 @@ export class KbAnalyzeQueue {
     const index = this.deps.index(kb);
     const row = index.fileByPath(job.path);
     if (!row) throw new Error('kb.analyze.error.notReady');
-    const readMtime = row.mtime;
+    const read = { ...row, hash: await indexedContent(file, row, signal) };
+    signal.throwIfAborted();
     const ownText = index.ownText(job.path, KB_ANALYZE_TEXT_MAX);
     const plan = planAnalyzeInput(file, ownText, this.deps.abilities(job.model));
     if ('refused' in plan) throw new Error(plan.refused);
@@ -168,9 +170,12 @@ export class KbAnalyzeQueue {
     }
     const text = answer.trim().slice(0, KB_AI_TEXT_MAX);
     if (!text) throw new Error('kb.analyze.error.empty');
-    if (signal.aborted) return;
-    index.setAi(job.path, text, chunkDocument(`${name} › Summary`, text), job.model, Date.now(), readMtime, cut);
-    this.deps.stored(kb);
-    this.deps.log(`📚 [KB] AI description of "${job.path}" stored (${text.length} chars)`);
+    signal.throwIfAborted();
+    const now = this.deps.findKb(job.kbId);
+    if (!now) throw new Error('kb.analyze.error.gone');
+    const stored = await storeFinishedSummary(this.deps.index(now), now.folder, read, { text, model: job.model, at: Date.now(), ...(cut ? { cut } : {}) }, signal);
+    if (!stored) throw new Error('kb.analyze.error.gone');
+    this.deps.stored(now);
+    this.deps.log(`📚 [KB] AI description of "${job.path}" stored${stored === job.path ? '' : ` on "${stored}"`} (${text.length} chars)`);
   }
 }

@@ -75,5 +75,5 @@ export function composerNoticeText(
 ): string {
   if (spec.message !== null) return spec.message;
   if (spec.messageKey === null) return '';
-  return fillTemplate(t(spec.messageKey), { names: spec.names.join(', ') });
+  return fillTemplate(t(spec.messageKey), { names: spec.names.join(t('common.listSeparator')) });
 }

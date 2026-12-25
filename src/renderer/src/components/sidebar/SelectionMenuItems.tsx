@@ -1,5 +1,5 @@
 import React from 'react';
-import { Menu } from '@mantine/core';
+import { Menu } from '../AppMenu';
 import { FileArchive, FileText, Files, Image } from 'lucide-react';
 
 export type SelectionAction = 'pdf' | 'png' | 'zip' | 'copy';

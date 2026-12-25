@@ -1,0 +1,362 @@
+.filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-top: 10px;
+}
+
+.operators {
+  flex: 1 1 14rem;
+}
+
+.via {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.pages {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.list {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto auto;
+  column-gap: 16px;
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+}
+
+.row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+}
+
+.row + .row {
+  border-top: 1px solid var(--border);
+}
+
+.face {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: baseline;
+  width: 100%;
+  padding: 9px 4px;
+  color: inherit;
+  font-size: inherit;
+  line-height: 1.5;
+}
+
+@media (hover: hover) {
+  button.face:hover {
+    background: var(--bg-hover);
+  }
+}
+
+.face:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.times {
+  font-size: var(--font-size-md);
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.arrow {
+  margin: 0 0.15em;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.nextDay {
+  font-size: var(--font-size-xs);
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
+.ride {
+  color: var(--text-muted);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.train {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 10px;
+  color: var(--text-muted);
+}
+
+.name {
+  color: var(--text-primary);
+}
+
+.late {
+  color: var(--warning-text);
+  font-weight: 600;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.fare {
+  color: var(--text-primary);
+  font-weight: 600;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.mark {
+  display: flex;
+  align-self: center;
+  width: 1rem;
+  color: var(--text-muted);
+}
+
+.face[aria-expanded='true'] .mark {
+  transform: rotate(180deg);
+}
+
+.row[data-passed] :is(.times, .name, .fare) {
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.details {
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: 1 / -1;
+  gap: 4px 20px;
+  padding: 0 4px 12px;
+  line-height: 1.55;
+}
+
+.detail {
+  display: flex;
+  gap: 8px;
+}
+
+.detailName {
+  flex: none;
+  color: var(--text-muted);
+}
+
+.leg {
+  display: flex;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  color: var(--text-muted);
+}
+
+.stops {
+  flex-basis: 100%;
+  min-width: 0;
+}
+
+.track {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(4.75rem, 1fr));
+  row-gap: 8px;
+  list-style: none;
+  margin: 6px 0 4px;
+  padding: 0;
+}
+
+.stop {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: 12px 6px 0 0;
+  line-height: 1.35;
+  color: var(--text-secondary);
+}
+
+.stop::before {
+  content: '';
+  position: absolute;
+  top: 4px;
+  left: 0;
+  right: 0;
+  border-top: 2px solid var(--border);
+}
+
+.stop:last-child::before {
+  right: auto;
+  width: 4px;
+}
+
+.stop::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--text-muted);
+  border-radius: 50%;
+  background: var(--bg-secondary);
+}
+
+.stop:is([data-end], [data-via])::after {
+  border-color: var(--accent-text);
+}
+
+.stop[data-end]::after {
+  background: var(--accent-text);
+}
+
+.stop:is([data-end], [data-via]) :is(.stopTime, .stopName) {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.stopName {
+  overflow-wrap: anywhere;
+}
+
+.stopNote {
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+}
+
+.gap {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+  line-height: 1.55;
+}
+
+.gapMark {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 1.55em;
+  color: var(--warning-text);
+}
+
+.old {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 10px;
+  margin-top: 8px;
+}
+
+@container widget (max-width: 30rem) {
+  .list,
+  .row {
+    display: block;
+  }
+
+  .face {
+    grid-template: 'times fare mark' 'train ride .' / minmax(0, 1fr) auto 1rem;
+    column-gap: 10px;
+  }
+
+  .times {
+    grid-area: times;
+    white-space: normal;
+  }
+
+  .ride {
+    grid-area: ride;
+  }
+
+  .train {
+    grid-area: train;
+  }
+
+  .fare {
+    grid-area: fare;
+  }
+
+  .mark {
+    grid-area: mark;
+  }
+
+  .track {
+    display: block;
+  }
+
+  .stop {
+    flex-flow: row wrap;
+    gap: 0 10px;
+    padding: 0 0 8px 20px;
+  }
+
+  .stop:last-child {
+    padding-bottom: 0;
+  }
+
+  .stop::before,
+  .stop:last-child::before {
+    top: 0.65em;
+    bottom: -0.65em;
+    left: 4px;
+    right: auto;
+    width: 2px;
+    border-top: none;
+    background: var(--border);
+  }
+
+  .stop:last-child::before {
+    display: none;
+  }
+
+  .stop::after {
+    top: calc(0.675em - 5px);
+  }
+}
+
+@container widget (max-width: 13rem) {
+  .face {
+    grid-template: 'times mark' 'fare .' 'ride .' 'train .' / minmax(0, 1fr) 1rem;
+  }
+
+  .fare,
+  .ride {
+    text-align: start;
+    white-space: normal;
+  }
+
+  .detail {
+    flex-wrap: wrap;
+  }
+
+  .detailName {
+    flex: initial;
+  }
+
+  .small {
+    height: auto;
+  }
+
+  .small :global(.mantine-Button-label) {
+    white-space: normal;
+  }
+}
+
+@media (pointer: coarse) and (max-width: 899px) {
+  .small {
+    min-height: 40px;
+  }
+
+  .filter :global(.mantine-SegmentedControl-label) {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 40px;
+  }
+}

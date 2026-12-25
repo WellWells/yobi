@@ -14,6 +14,7 @@ export interface SettleMemoryContext {
   source: UserMemorySource;
   tainted: boolean;
   userText: string;
+  answers?: () => Promise<readonly string[]>;
   conversation?: string;
   logPrefix?: string;
   emptyReply?: (notes: readonly MemoryNote[]) => string;
@@ -34,10 +35,11 @@ export async function settleMemoryReply(reply: string, ctx: SettleMemoryContext)
   if (ops.length === 0) return { text: parsed.cleaned, notes: [] };
   const prefix = ctx.logPrefix ?? '[Memory]';
   const reasons: string[] = [];
-  const admitted = admitMemoryOps(ops, { tainted: ctx.tainted, userText: ctx.userText, onDrop: (reason) => reasons.push(reason) });
+  const answers = ops.some((op) => op.kind === 'add' || op.kind === 'update') ? await ctx.answers?.() : undefined;
+  const admitted = admitMemoryOps(ops, { tainted: ctx.tainted, userText: ctx.userText, answers, onDrop: (reason) => reasons.push(reason) });
   if (admitted.blocked > 0) {
-    const why = reasons.length > 0 ? ` (${reasons.join('; ')})` : '';
-    sendLog(`${prefix} 🧠 ${admitted.blocked} memory change(s) dropped — this turn read outside content and the user did not ask for that kind of memory change${why}`);
+    const outside = ctx.tainted ? ' — this turn read outside content' : '';
+    sendLog(`${prefix} 🧠 ${admitted.blocked} memory change(s) dropped, not asked for by the user${outside} (${reasons.join('; ')})`);
   }
   if (admitted.ops.length === 0) return { text: parsed.cleaned, notes: [] };
 

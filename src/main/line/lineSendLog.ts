@@ -164,6 +164,8 @@ export function duplicateMessage(dup: SendLogEntry): string {
   return `the same text was already sent, or possibly sent, to ${dup.to} at ${dup.time} (${outcome(dup)}); check with line_get_history with chat_id ${dup.to} and add allow_duplicate only if you really mean to send it again`;
 }
 
+export const REFUSED_AS_DUPLICATE = 'a real send will be refused with DUPLICATE_SEND unless allow_duplicate';
+
 export function duplicateNote(dup: SendLogEntry): string {
-  return `note: the same text went to this chat at ${dup.time} (${outcome(dup)}); a real send will be refused with DUPLICATE_SEND unless allow_duplicate`;
+  return `note: the same text went to this chat at ${dup.time} (${outcome(dup)}); ${REFUSED_AS_DUPLICATE}`;
 }

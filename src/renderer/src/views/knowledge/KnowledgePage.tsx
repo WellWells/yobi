@@ -1,14 +1,16 @@
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { Box, Flex, Group, Loader, Stack, Text } from '@mantine/core';
-import { FilePlus, FolderOpen, Library, MessageSquareText, Plus, ScanSearch, Sparkles, Trash, X } from 'lucide-react';
+import { Flex, Group, Loader, Stack, Text } from '@mantine/core';
+import { FilePlus, FolderOpen, Library, Plus } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { knowledgeApi } from '../../api/electronApi';
-import { AiModelMenu } from '../../components/AiModelMenu';
-import { AppButton } from '../../components/AppButton';
+import { AtComputer } from '../../components/AtComputer';
 import { ChatHeaderRow } from '../../components/chat/ChatHeaderRow';
 import type { MenuAnchor } from '../../components/ContextMenuPortal';
-import { ToolbarIconButton, ToolbarSearchInput } from '../../components/PanelToolbar';
+import { ToolbarIconButton } from '../../components/PanelToolbar';
 import { WebDialog } from '../../components/WebDialog';
+import { useBackCloses } from '../../hooks/useBackCloses';
+import { useElementWidth } from '../../hooks/useElementWidth';
+import { useHandheld } from '../../hooks/useHandheld';
 import { showAppNotice } from '../../hooks/useUiNotifications';
 import { useAppStore } from '../../store/appStore';
 import { useI18nStore } from '../../store/i18nStore';
@@ -16,29 +18,39 @@ import { useKnowledgeStore } from '../../store/useKnowledgeStore';
 import { fillTemplate } from '../../../../shared/fillTemplate';
 import { KnowledgeContentSearch } from './KnowledgeContentSearch';
 import { KnowledgeFileDetailPanel } from './KnowledgeFileDetail';
+import { KnowledgeFileList } from './KnowledgeFileList';
+import { underPanel } from './KnowledgeFilePanel';
+import { KnowledgeFileSheet } from './KnowledgeFileSheet';
 import { KnowledgeFileTable } from './KnowledgeFileTable';
+import { KnowledgeListBar, KnowledgePickedBar } from './KnowledgeListBar';
 import { KnowledgeFileMenu } from './KnowledgeFileMenu';
 import type { KnowledgeFileMenuState } from './KnowledgeFileMenu';
-import { loadListLayout, nextSort, saveListLayout, sortKnowledgeFiles } from './knowledgeColumns';
-import type { KbColumn, KbListLayout } from './knowledgeColumns';
+import { KnowledgeToolbar } from './KnowledgeToolbar';
+import { loadListLayout, nextSort, panelInRoom, saveListLayout, sortKnowledgeFiles } from './knowledgeColumns';
+import type { KbColumn, KbListLayout, KbSort } from './knowledgeColumns';
 import { deleteNames, filterKnowledgeFiles, knowledgeSummaryStatus, pruneSelection, selectionActions } from './knowledgeFileRows';
 import { clickSelect, contextSelect, EMPTY_SELECTION, listMoveOf, moveSelect, selectedInOrder } from './knowledgeSelection';
 import type { KbSelection, SelectMods } from './knowledgeSelection';
 import { matchesShortcut } from '../../store/shortcutStore';
 import { isMac } from '../../utils/keyLabels';
 import { isComposingKey } from '../../utils/imeKeys';
-import { importPathsIntoKnowledgeBase } from './knowledgeImport';
+import { isWebClient } from '../../utils/webClient';
+import { useAddKnowledgeFiles } from './useAddKnowledgeFiles';
 import { useKnowledgeFiles } from './useKnowledgeFiles';
 
 export const KnowledgeHeader: React.FC<{ kbId: string }> = ({ kbId }) => {
   const t = useI18nStore((s) => s.t);
   const { base, status } = useKnowledgeStore(useShallow((s) => ({ base: s.bases.find((kb) => kb.id === kbId), status: s.statuses[kbId] })));
+  const handheld = useHandheld();
   const indexing = status?.state === 'indexing' && status.total > 0;
+  const { pickFiles, adding } = useAddKnowledgeFiles(kbId);
   return (
-    <ChatHeaderRow>
-      <Library size={16} style={{ flexShrink: 0 }} />
+    <ChatHeaderRow named>
+      {!handheld && <Library size={16} style={{ flexShrink: 0 }} />}
       <Text fw={600} fz="var(--font-size-md)" truncate="end">{base?.name ?? ''}</Text>
-      <Text fz="var(--font-size-sm)" c="var(--text-muted)" truncate="start" miw={0} title={base?.folder}>{base?.folder}</Text>
+      {!handheld && (
+        <Text fz="var(--font-size-sm)" c="var(--text-muted)" truncate="start" flex="1 1 0" ta="left" miw={0} title={base?.folder}>{base?.folder}</Text>
+      )}
       <Group gap={6} wrap="nowrap" ml="auto" style={{ flexShrink: 0 }}>
         {indexing && (
           <Group gap={6} wrap="nowrap">
@@ -48,13 +60,17 @@ export const KnowledgeHeader: React.FC<{ kbId: string }> = ({ kbId }) => {
             </Text>
           </Group>
         )}
-        <ToolbarIconButton icon={FolderOpen} label={t('kb.page.showFolder')} onClick={() => { void knowledgeApi.openFolder(kbId); }} />
+        {adding && !indexing && <Loader size={14} color="var(--text-muted)" />}
+        <AtComputer as="nothing">
+          <ToolbarIconButton icon={FolderOpen} label={t('kb.page.showFolder')} onClick={() => { void knowledgeApi.openFolder(kbId); }} />
+        </AtComputer>
+        {handheld && <ToolbarIconButton data-kb-add="" icon={Plus} label={t('kb.page.add')} disabled={adding} onClick={pickFiles} />}
       </Group>
     </ChatHeaderRow>
   );
 };
 
-export const KB_REGION_FOCUS = '[data-kb-files] tbody tr[tabindex="0"] || [data-kb-add]';
+export const KB_REGION_FOCUS = '[data-kb-files] tbody tr[tabindex="0"] || [data-kb-files] [role="row"][tabindex="0"] || [data-kb-add]';
 
 interface KnowledgePageProps {
   kbId: string;
@@ -75,7 +91,14 @@ export const KnowledgePage: React.FC<KnowledgePageProps> = ({ kbId }) => {
   const [contentSearch, setContentSearch] = useState(false);
   const [contentQuery, setContentQuery] = useState('');
   const [confirmDelete, setConfirmDelete] = useState<string[] | null>(null);
-  const [importing, setImporting] = useState(false);
+  const { pickFiles, adding } = useAddKnowledgeFiles(kbId, reload);
+  const handheld = useHandheld();
+  const [selecting, setSelecting] = useState(false);
+  const startSelecting = useCallback((on: boolean) => {
+    setSelection(EMPTY_SELECTION);
+    setSelecting(on);
+  }, []);
+  useBackCloses(handheld && selecting, () => startSelecting(false));
   const [menu, setMenu] = useState<KnowledgeFileMenuState | null>(null);
 
   useEffect(() => {
@@ -94,11 +117,16 @@ export const KnowledgePage: React.FC<KnowledgePageProps> = ({ kbId }) => {
       return next;
     });
   }, []);
+  const sortAs = useCallback((sort: KbSort) => updateLayout((current) => ({ ...current, sort }), true), [updateLayout]);
   const sortBy = useCallback((column: KbColumn) => updateLayout((current) => ({ ...current, sort: nextSort(current.sort, column) }), true), [updateLayout]);
   const resizeColumn = useCallback((column: KbColumn, width: number, done: boolean) => {
     updateLayout((current) => ({ ...current, widths: { ...current.widths, [column]: width } }), done);
   }, [updateLayout]);
-  const resizePanel = useCallback((width: number, done: boolean) => updateLayout((current) => ({ ...current, panel: width }), done), [updateLayout]);
+  const [pageRef, room] = useElementWidth();
+  const panel = panelInRoom(room, layout.panel);
+  const resizePanel = useCallback((width: number, done: boolean) => {
+    updateLayout((current) => ({ ...current, panel: panelInRoom(room, width).width }), done);
+  }, [room, updateLayout]);
 
   const listFilter = useDeferredValue(filter);
   const shown = useMemo(
@@ -119,7 +147,10 @@ export const KnowledgePage: React.FC<KnowledgePageProps> = ({ kbId }) => {
     setSelection((current) => ({ ...current, selected: new Set(all ? order : []) }));
   }, [order]);
   const clearSelection = useCallback(() => setSelection((current) => ({ ...current, selected: new Set() })), []);
-  const openFile = useCallback((rel: string) => { void knowledgeApi.openFile(kbId, rel); }, [kbId]);
+  const openFile = useCallback((rel: string) => {
+    if (isWebClient()) setDetailPath(rel);
+    else void knowledgeApi.openFile(kbId, rel);
+  }, [kbId]);
 
   const toggle = useCallback((rel: string) => {
     setSelection((current) => clickSelect(current, rel, { toggle: true, range: false }, order));
@@ -167,7 +198,7 @@ export const KnowledgePage: React.FC<KnowledgePageProps> = ({ kbId }) => {
     if (event.key === 'Escape' && now.size > 0) return handled({ ...current, selected: new Set() }, false);
     if (matchesShortcut(event.nativeEvent, 'files.delete') && now.size > 0) {
       handled(null, false);
-      setConfirmDelete(selectedInOrder(now, order));
+      if (!isWebClient()) setConfirmDelete(selectedInOrder(now, order));
     }
   }, [order, openFile]);
 
@@ -178,19 +209,11 @@ export const KnowledgePage: React.FC<KnowledgePageProps> = ({ kbId }) => {
   }, [order]);
   const closeMenu = useCallback(() => setMenu(null), []);
   const refocusList = useCallback(() => setFocusTick((tick) => tick + 1), []);
+  const closePanel = useCallback(() => {
+    setDetailPath(null);
+    refocusList();
+  }, [refocusList]);
   const menuActions = menu ? selectionActions(new Set(menu.rels), files, analysis) : { withAi: [], inQueue: [] };
-
-  const pickFiles = useCallback(() => {
-    void knowledgeApi.pickFiles().then(async (paths) => {
-      if (paths.length === 0) return;
-      setImporting(true);
-      try {
-        if (await importPathsIntoKnowledgeBase(kbId, paths, t)) reload();
-      } finally {
-        setImporting(false);
-      }
-    });
-  }, [kbId, reload, t]);
 
   const analyze = useCallback((rels: string[], model: string) => {
     if (rels.length > 0) void knowledgeApi.analyze(kbId, rels, model);
@@ -210,74 +233,54 @@ export const KnowledgePage: React.FC<KnowledgePageProps> = ({ kbId }) => {
     });
   }, [kbId, reload, t]);
 
-  return (
-    <Flex h="100%" miw={0} style={{ overflow: 'hidden' }}>
-      <Stack gap={8} flex={1} miw={0} px={20} pt={4} pb={8} style={{ overflow: 'hidden' }}>
-        <Group gap={6} wrap="nowrap">
-          <AppButton data-kb-add size="compact-sm" variant="subtle" leftSection={<Plus size={14} />} loading={importing} onClick={pickFiles}>
-            {t('kb.page.add')}
-          </AppButton>
-          {}
-          <AppButton
-            size="compact-sm"
-            variant="subtle"
-            leftSection={<MessageSquareText size={14} />}
-            disabled={picked.length === 0}
-            onClick={() => askKnowledgeFiles(kbId, picked)}
-          >
-            {t('kb.page.askSelected')}
-          </AppButton>
-          <AiModelMenu
-            menuLabel={fillTemplate(t('kb.analyze.menu'), { count: String(picked.length) })}
-            onPick={(url) => analyze(picked, url)}
-            disabled={picked.length === 0}
-            position="bottom-start"
-          >
-            <AppButton size="compact-sm" variant="subtle" leftSection={<Sparkles size={14} />} disabled={picked.length === 0}>
-              {t('kb.analyze.action')}
-            </AppButton>
-          </AiModelMenu>
-          {inQueue.length > 0 && (
-            <AppButton size="compact-sm" variant="subtle" leftSection={<X size={14} />} onClick={() => { void knowledgeApi.cancelAnalysis(kbId, inQueue); }}>
-              {t('kb.analyze.cancel')}
-            </AppButton>
-          )}
-          {withAi.length > 0 && (
-            <AppButton size="compact-sm" variant="subtle" onClick={() => clearSummary(withAi)}>
-              {t('kb.analyze.clear')}
-            </AppButton>
-          )}
-          <AppButton
-            size="compact-sm"
-            variant="subtle"
-            color="red"
-            leftSection={<Trash size={14} />}
-            disabled={picked.length === 0}
-            onClick={() => setConfirmDelete(picked)}
-          >
-            {t('kb.page.delete')}
-          </AppButton>
-          <Box flex={1} />
-          <ToolbarIconButton
-            icon={ScanSearch}
-            label={t('kb.search.toggle')}
-            active={contentSearch}
-            onClick={() => {
-              setSelection(EMPTY_SELECTION);
-              setContentSearch((on) => !on);
-            }}
-          />
-          <ToolbarSearchInput
-            value={contentSearch ? contentQuery : filter}
-            onChange={contentSearch ? setContentQuery : setFilter}
-            placeholder={t(contentSearch ? 'kb.search.placeholder' : 'kb.page.filter')}
-            clearLabel={t('kb.page.filterClear')}
-            flex={0}
-            miw={220}
-          />
-        </Group>
+  const withPicked = (action: (rels: string[]) => void) => () => {
+    action(picked);
+    startSelecting(false);
+  };
+  const searching = contentSearch && (!handheld || contentQuery.trim() !== '');
+  const under = underPanel(!handheld && detailFile !== undefined && panel.covers);
 
-        {contentSearch ? (
+  return (
+    <Flex ref={pageRef} h="100%" miw={0} pos="relative" style={{ overflow: 'hidden' }}>
+      <Stack gap={8} flex={1} miw={0} px={handheld ? '1rem' : 20} pt={4} pb={8} inert={under.inert} style={{ overflow: 'hidden', ...under.style }}>
+        {handheld ? loaded && files.length > 0 && (
+          <KnowledgeListBar
+            query={filter}
+            onQuery={(query) => { setFilter(query); setContentQuery(query); }}
+            inContent={contentSearch}
+            onInContent={setContentSearch}
+            count={shown.length}
+            sort={layout.sort}
+            onSort={sortAs}
+            picked={selecting ? picked.length : null}
+            onSelecting={startSelecting}
+            onSelectAll={selectAll}
+            t={t}
+          />
+        ) : (
+          <KnowledgeToolbar
+            adding={adding}
+            onAdd={pickFiles}
+            picked={picked.length}
+            analyzing={inQueue.length}
+            summarized={withAi.length}
+            onAsk={() => askKnowledgeFiles(kbId, picked)}
+            onAnalyze={(model) => analyze(picked, model)}
+            onCancel={() => { void knowledgeApi.cancelAnalysis(kbId, inQueue); }}
+            onClear={() => clearSummary(withAi)}
+            onDelete={() => setConfirmDelete(picked)}
+            inContent={contentSearch}
+            onInContent={(inContent) => {
+              setSelection(EMPTY_SELECTION);
+              setContentSearch(inContent);
+            }}
+            query={contentSearch ? contentQuery : filter}
+            onQuery={contentSearch ? setContentQuery : setFilter}
+            t={t}
+          />
+        )}
+
+        {searching ? (
           <KnowledgeContentSearch kbId={kbId} query={contentQuery} openPath={detailPath} onOpen={setDetailPath} t={t} />
         ) : !loaded ? (
           <Loader size="sm" m="md" />
@@ -285,8 +288,22 @@ export const KnowledgePage: React.FC<KnowledgePageProps> = ({ kbId }) => {
           <Stack align="center" justify="center" gap={8} py={48} c="var(--text-muted)">
             <FilePlus size={28} />
             <Text fz="var(--font-size-md)" fw={600} c="var(--mantine-color-text)">{t('kb.page.empty.title')}</Text>
-            <Text fz="var(--font-size-sm)" c="var(--text-muted)" ta="center" maw={420}>{t('kb.page.empty.detail')}</Text>
+            <Text fz="var(--font-size-sm)" c="var(--text-muted)" ta="center" maw={420}>{t(handheld ? 'kb.page.empty.detail.phone' : 'kb.page.empty.detail')}</Text>
           </Stack>
+        ) : handheld && shown.length === 0 ? (
+          <Text fz="var(--font-size-sm)" c="var(--text-muted)" py={24} ta="center" flex={1}>{t('kb.list.noName')}</Text>
+        ) : handheld ? (
+          <KnowledgeFileList
+            files={shown}
+            analysis={analysis}
+            picked={selecting ? selected : null}
+            byCreated={layout.sort.column === 'created'}
+            onPress={selecting ? toggle : setDetailPath}
+            onMenu={openMenu}
+            label={base?.name ?? ''}
+            locale={locale}
+            t={t}
+          />
         ) : (
           <KnowledgeFileTable
             kbId={kbId}
@@ -311,17 +328,44 @@ export const KnowledgePage: React.FC<KnowledgePageProps> = ({ kbId }) => {
             t={t}
           />
         )}
+        {handheld && selecting && (
+          <KnowledgePickedBar
+            count={picked.length}
+            analyzing={inQueue.length > 0}
+            onAsk={withPicked((rels) => askKnowledgeFiles(kbId, rels))}
+            onAnalyze={(model) => withPicked((rels) => analyze(rels, model))()}
+            onCancel={withPicked(() => { void knowledgeApi.cancelAnalysis(kbId, inQueue); })}
+            {...(isWebClient() ? {} : { onDelete: () => setConfirmDelete(picked) })}
+            t={t}
+          />
+        )}
       </Stack>
 
-      {detailFile && (
+      {handheld ? (
+        <KnowledgeFileSheet
+          kbId={kbId}
+          file={detailFile ?? null}
+          analysis={detailFile && analysis[detailFile.path]}
+          onAnalyze={analyze}
+          onClear={clearSummary}
+          onClose={() => setDetailPath(null)}
+          onAsk={(rel) => {
+            setDetailPath(null);
+            askKnowledgeFiles(kbId, [rel]);
+          }}
+          locale={locale}
+          t={t}
+        />
+      ) : detailFile && (
         <KnowledgeFileDetailPanel
           kbId={kbId}
           file={detailFile}
           analysis={analysis[detailFile.path]}
           onAnalyze={analyze}
           onClear={clearSummary}
-          onClose={() => setDetailPath(null)}
-          width={layout.panel}
+          onClose={closePanel}
+          width={panel.width}
+          covers={panel.covers}
           onResize={resizePanel}
           t={t}
         />

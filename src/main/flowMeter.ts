@@ -18,9 +18,22 @@ export interface FlowRunEvent {
   message?: string;
 }
 
+export interface FlowTokenEvent {
+  flowId: string;
+  input: number;
+  output: number;
+}
+
+export interface FlowManualEvent {
+  flowId: string;
+  at: Date;
+}
+
 export interface FlowMeterSinks {
   onStep: (event: FlowStepEvent) => void;
   onRun: (event: FlowRunEvent) => void;
+  onTokens: (event: FlowTokenEvent) => void;
+  onManual: (event: FlowManualEvent) => void;
 }
 
 let sinks: FlowMeterSinks | null = null;
@@ -42,5 +55,21 @@ export function recordFlowRun(event: FlowRunEvent): void {
     sinks?.onRun(event);
   } catch (err: unknown) {
     console.warn(`[flow-metrics] run record failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+export function recordFlowTokens(event: FlowTokenEvent): void {
+  try {
+    sinks?.onTokens(event);
+  } catch (err: unknown) {
+    console.warn(`[flow-metrics] token record failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+export function recordFlowManualStart(flowId: string, at: Date = new Date()): void {
+  try {
+    sinks?.onManual({ flowId, at });
+  } catch (err: unknown) {
+    console.warn(`[flow-metrics] manual start record failed: ${err instanceof Error ? err.message : String(err)}`);
   }
 }

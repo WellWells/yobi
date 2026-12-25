@@ -17,9 +17,15 @@ import {
   megabytesLabel,
   type AttachmentRefusal,
 } from '../../../shared/attachmentFormats';
+import { isImageFile } from '../../../shared/imageTools';
 import { fillTemplate } from '../../../shared/fillTemplate';
 import { attachmentApi, systemApi } from '../api/electronApi';
+import { baseNameOf } from '../../../shared/conversationMove';
+import { turnMediaKind } from '../../../shared/turnMedia';
 import { imageThumbnailDataUrl } from '../utils/imageThumbnail';
+import { keepFiles, keptFiles } from '../utils/keptDraft';
+import { mediaSrc } from '../utils/mediaSrc';
+import type { ModelOption } from '../config/models';
 import { useAppStore } from '../store/appStore';
 
 let attachmentSeq = 0;
@@ -35,8 +41,8 @@ function isFailure(value: PromptAttachment | IntakeFailure): value is IntakeFail
   return typeof value === 'string';
 }
 
-async function resolveAttachment(file: File): Promise<PromptAttachment | IntakeFailure> {
-  const previewUrl = (await imageThumbnailDataUrl(file)) ?? undefined;
+async function resolveAttachment(file: File, thumbnail: Promise<string | null>): Promise<PromptAttachment | IntakeFailure> {
+  const previewUrl = (await thumbnail) ?? undefined;
 
   let path = '';
   try {
@@ -72,8 +78,56 @@ function fromStashed(stashed: StashedAttachment): PromptAttachment {
   };
 }
 
+function attachmentRulesOf(modelUrl: string, byokModels: readonly ModelOption[]) {
+  const provider = providerFromUrl(modelUrl);
+  const isByokTarget = isByokTargetUrl(modelUrl);
+  const byokOption = isByokTarget ? byokModels.find((m) => m.url === modelUrl) : undefined;
+  const imagesOnly = byokOption?.imageInput === true;
+  const modelLimit = isByokTarget
+    ? (imagesOnly ? BYOK_IMAGE_MAX_FILES : 0)
+    : PROVIDER_ATTACHMENT_POLICIES[provider].maxFiles;
+  return { provider, isByokTarget, byokOption, imagesOnly, modelLimit, label: isByokTarget ? byokOption?.label ?? 'BYOK' : PROVIDER_LABELS[provider] };
+}
+
+function refusalText(refusal: AttachmentRefusal, provider: string, t: (key: string) => string): string {
+  return refusal.kind === 'tooLarge'
+    ? fillTemplate(t('attach.tooLargeFor'), { provider, size: megabytesLabel(refusal.maxBytes) })
+    : fillTemplate(t('attach.formatRefused'), { provider, ext: refusal.extension });
+}
+
+export function uploadRefusal(
+  modelUrl: string,
+  files: readonly { name: string; size?: number; mimeType?: string }[],
+  t: (key: string) => string,
+): string | null {
+  if (files.length === 0) return null;
+  const { byokModels, byokGroupModels } = useAppStore.getState();
+  const { provider, isByokTarget, imagesOnly, modelLimit, label } = attachmentRulesOf(modelUrl, [...byokModels, ...byokGroupModels]);
+  if (!modelLimit) return fillTemplate(t('attach.unsupported'), { provider: label });
+  for (const file of files) {
+    if (imagesOnly && !isByokImageFile(file.mimeType, file.name)) return fillTemplate(t('attach.imagesOnly'), { provider: label });
+    const refused = isByokTarget ? null : attachmentRefusalFor(provider, file.name, file.size ?? 0);
+    if (refused) return refusalText(refused, label, t);
+  }
+  return files.length > modelLimit ? fillTemplate(t('attach.limit.reached'), { max: modelLimit }) : null;
+}
+
+const previewOf = (path: string): Pick<PromptAttachment, 'previewUrl'> => (turnMediaKind(path) === 'image' ? { previewUrl: mediaSrc(path) } : {});
+
+export interface ArrivingAttachment {
+  id: string;
+  name: string;
+  size: number;
+  previewUrl?: string;
+}
+
+function pickedBefore(): PromptAttachment[] {
+  return keptFiles().map((file) => ({ ...file, id: nextAttachmentId(), ...previewOf(file.path) }));
+}
+
 export interface UsePromptAttachmentsResult {
   attachments: PromptAttachment[];
+  arriving: ArrivingAttachment[];
   maxFiles: number;
   unsupportedReason: string | null;
   restriction: string | null;
@@ -82,31 +136,40 @@ export interface UsePromptAttachmentsResult {
   addFiles: (files: File[]) => void;
   addFromClipboard: () => void;
   addStashed: (stashed: StashedAttachment) => void;
+  room: number;
+  restoreFiles: (paths: readonly string[]) => string[];
   removeAttachment: (id: string) => void;
   clearAttachments: () => void;
   dismissNotice: () => void;
+  canUpload: () => boolean;
 }
 
 export function usePromptAttachments(
   modelUrl: string,
   t: (key: string) => string,
+  localImages = false,
 ): UsePromptAttachmentsResult {
-  const [attachments, setAttachments] = useState<PromptAttachment[]>([]);
+  const [attachments, setAttachments] = useState<PromptAttachment[]>(pickedBefore);
+  const [arriving, setArriving] = useState<ArrivingAttachment[]>([]);
+  const arrivingRef = useRef<ArrivingAttachment[]>([]);
+  const changeArriving = useCallback((next: ArrivingAttachment[]): void => {
+    arrivingRef.current = next;
+    setArriving(next);
+  }, []);
   const [notice, setNotice] = useState<string | null>(null);
 
   const byokModels = useAppStore((s) => s.byokModels);
   const byokGroupModels = useAppStore((s) => s.byokGroupModels);
-  const isByokTarget = isByokTargetUrl(modelUrl);
-  const provider = providerFromUrl(modelUrl);
-  const byokOption = isByokTarget ? [...byokModels, ...byokGroupModels].find((m) => m.url === modelUrl) : undefined;
-  const imagesOnly = byokOption?.imageInput === true;
-  const maxFiles = isByokTarget
-    ? (imagesOnly ? BYOK_IMAGE_MAX_FILES : 0)
-    : PROVIDER_ATTACHMENT_POLICIES[provider].maxFiles;
-  const providerLabel = isByokTarget ? byokOption?.label ?? 'BYOK' : PROVIDER_LABELS[provider];
+  const { provider, isByokTarget, byokOption, imagesOnly, modelLimit, label: providerLabel } = attachmentRulesOf(modelUrl, [...byokModels, ...byokGroupModels]);
+  const maxFiles = localImages && modelLimit === 0 ? BYOK_IMAGE_MAX_FILES : modelLimit;
+  const acceptsType = useCallback((name: string, mime: string) => {
+    if (localImages && isImageFile(name)) return true;
+    return modelLimit > 0 && (!imagesOnly || isByokImageFile(mime, name));
+  }, [localImages, modelLimit, imagesOnly]);
 
   const attachmentsRef = useRef<PromptAttachment[]>([]);
   attachmentsRef.current = attachments;
+  useEffect(() => keepFiles(attachments), [attachments]);
 
   const limitNotice = useCallback(
     () => fillTemplate(t('attach.limit.reached'), { max: maxFiles }),
@@ -119,20 +182,23 @@ export function usePromptAttachments(
   );
 
   const restriction = useMemo(
-    () => (imagesOnly ? fillTemplate(t('attach.imagesOnly'), { provider: providerLabel }) : null),
-    [imagesOnly, providerLabel, t],
+    () => localImages && !modelLimit ? t('chat.imageTools.localOnly')
+      : imagesOnly ? fillTemplate(t('attach.imagesOnly'), { provider: providerLabel }) : null,
+    [imagesOnly, localImages, modelLimit, providerLabel, t],
   );
 
   const pageRefusal = useCallback(
-    (name: string, size: number): AttachmentRefusal | null => (isByokTarget ? null : attachmentRefusalFor(provider, name, size)),
+    (name: string, size = 0): AttachmentRefusal | null => (isByokTarget ? null : attachmentRefusalFor(provider, name, size)),
     [isByokTarget, provider],
   );
 
-  const refusalNotice = useCallback((refusal: AttachmentRefusal): string => (
-    refusal.kind === 'tooLarge'
-      ? fillTemplate(t('attach.tooLargeFor'), { provider: providerLabel, size: megabytesLabel(refusal.maxBytes) })
-      : fillTemplate(t('attach.formatRefused'), { provider: providerLabel, ext: refusal.extension })
-  ), [providerLabel, t]);
+  const refusalNotice = useCallback((refusal: AttachmentRefusal): string => refusalText(refusal, providerLabel, t), [providerLabel, t]);
+
+  const canUpload = useCallback((): boolean => {
+    const refused = uploadRefusal(modelUrl, attachmentsRef.current, t);
+    if (refused) setNotice(refused);
+    return !refused;
+  }, [modelUrl, t]);
 
   const commit = useCallback((accepted: PromptAttachment[]): number => {
     const current = attachmentsRef.current;
@@ -151,10 +217,11 @@ export function usePromptAttachments(
       setNotice(unsupportedReason);
       return;
     }
-    const typed = imagesOnly ? dropped.filter((file) => isByokImageFile(file.type, file.name)) : dropped;
+    const typed = dropped.filter((file) => acceptsType(file.name, file.type));
     const refused = dropped.length - typed.length;
     const pageRefusals: AttachmentRefusal[] = [];
     const incoming = typed.filter((file) => {
+      if (localImages && isImageFile(file.name)) return true;
       const refusal = pageRefusal(file.name, file.size);
       if (refusal) pageRefusals.push(refusal);
       return !refusal;
@@ -164,14 +231,23 @@ export function usePromptAttachments(
       setNotice(pageNotices.length > 0 ? pageNotices.join(' ') : restriction);
       return;
     }
-    const room = Math.max(0, maxFiles - attachmentsRef.current.length);
+    const room = Math.max(0, maxFiles - attachmentsRef.current.length - arrivingRef.current.length);
     if (room <= 0) {
       setNotice(limitNotice());
       return;
     }
     const taken = incoming.slice(0, room);
+    const coming = taken.map((file): ArrivingAttachment => ({ id: nextAttachmentId(), name: file.name, size: file.size }));
+    changeArriving([...arrivingRef.current, ...coming]);
+    const thumbnails = taken.map(imageThumbnailDataUrl);
+    thumbnails.forEach((thumbnail, index) => void thumbnail.then((previewUrl) => {
+      if (previewUrl) changeArriving(arrivingRef.current.map((item) => (item.id === coming[index].id ? { ...item, previewUrl } : item)));
+    }));
     void (async () => {
-      const resolved = await Promise.all(taken.map(resolveAttachment));
+      const results = await Promise.all(taken.map((file, index) => resolveAttachment(file, thumbnails[index])));
+      const resolved = results.filter((_, index) => arrivingRef.current.some(({ id }) => id === coming[index].id));
+      changeArriving(arrivingRef.current.filter((item) => !coming.some(({ id }) => id === item.id)));
+      if (resolved.length === 0) return;
       const accepted = resolved.filter((entry): entry is PromptAttachment => !isFailure(entry));
       const stored = commit(accepted);
 
@@ -183,7 +259,7 @@ export function usePromptAttachments(
       if (incoming.length > room || stored < accepted.length) notices.push(limitNotice());
       setNotice(notices.length > 0 ? notices.join(' ') : null);
     })();
-  }, [commit, imagesOnly, limitNotice, maxFiles, pageRefusal, refusalNotice, restriction, t, unsupportedReason]);
+  }, [changeArriving, commit, acceptsType, localImages, limitNotice, maxFiles, pageRefusal, refusalNotice, restriction, t, unsupportedReason]);
 
   const refusal = useCallback((): string | null => {
     if (unsupportedReason) return unsupportedReason;
@@ -197,17 +273,17 @@ export function usePromptAttachments(
       setNotice(refused);
       return;
     }
-    if (imagesOnly && !isByokImageFile(stashed.mimeType, stashed.name)) {
+    if (!acceptsType(stashed.name, stashed.mimeType)) {
       setNotice(restriction);
       return;
     }
     const pageRefused = pageRefusal(stashed.name, stashed.size);
-    if (pageRefused) {
+    if (pageRefused && !(localImages && isImageFile(stashed.name))) {
       setNotice(refusalNotice(pageRefused));
       return;
     }
     setNotice(commit([fromStashed(stashed)]) > 0 ? null : limitNotice());
-  }, [commit, imagesOnly, limitNotice, pageRefusal, refusal, refusalNotice, restriction]);
+  }, [commit, acceptsType, localImages, limitNotice, pageRefusal, refusal, refusalNotice, restriction]);
 
   const addFromClipboard = useCallback(() => {
     const refused = refusal();
@@ -230,34 +306,45 @@ export function usePromptAttachments(
     })();
   }, [refusal, t, takeStashed]);
 
+  const restoreFiles = useCallback((paths: readonly string[]): string[] => {
+    const files = paths.filter(Boolean);
+    const fitting = Math.max(0, maxFiles - attachmentsRef.current.length - arrivingRef.current.length);
+    commit(files.slice(0, fitting).map((path) => ({ id: nextAttachmentId(), name: baseNameOf(path), mimeType: '', path, ...previewOf(path) })));
+    if (files.length > fitting) setNotice(unsupportedReason ?? limitNotice());
+    return files.slice(fitting);
+  }, [commit, limitNotice, maxFiles, unsupportedReason]);
+
   const removeAttachment = useCallback((id: string) => {
     setAttachments((prev) => prev.filter((item) => item.id !== id));
+    changeArriving(arrivingRef.current.filter((item) => item.id !== id));
     setNotice(null);
-  }, []);
+  }, [changeArriving]);
 
   const clearAttachments = useCallback(() => {
     setAttachments([]);
+    changeArriving([]);
     setNotice(null);
-  }, []);
+  }, [changeArriving]);
 
   const dismissNotice = useCallback(() => setNotice(null), []);
 
   useEffect(() => {
     const current = attachmentsRef.current;
     if (current.length === 0) return;
+    if (isByokTarget && !byokOption) return;
     if (unsupportedReason) {
       attachmentsRef.current = [];
       setAttachments([]);
       setNotice(unsupportedReason);
       return;
     }
-    const allowed = imagesOnly ? current.filter((item) => isByokImageFile(item.mimeType, item.name)) : current;
+    const allowed = current.filter((item) => acceptsType(item.name, item.mimeType));
     const kept = allowed.slice(0, maxFiles);
     if (kept.length === current.length) return;
     attachmentsRef.current = kept;
     setAttachments(kept);
     setNotice(allowed.length < current.length ? restriction : limitNotice());
-  }, [imagesOnly, limitNotice, maxFiles, restriction, unsupportedReason]);
+  }, [acceptsType, byokOption, isByokTarget, limitNotice, maxFiles, restriction, unsupportedReason]);
 
   useEffect(() => {
     if (!notice) return;
@@ -267,14 +354,18 @@ export function usePromptAttachments(
 
   return {
     attachments,
+    arriving,
     maxFiles,
     unsupportedReason,
     restriction,
-    accept: imagesOnly ? BYOK_IMAGE_ACCEPT : attachmentAcceptFor(provider),
+    accept: localImages && (imagesOnly || !modelLimit) ? 'image/*' : imagesOnly ? BYOK_IMAGE_ACCEPT : attachmentAcceptFor(provider),
+    canUpload,
     notice,
     addFiles,
     addFromClipboard,
     addStashed: takeStashed,
+    room: Math.max(0, maxFiles - attachments.length - arriving.length),
+    restoreFiles,
     removeAttachment,
     clearAttachments,
     dismissNotice,

@@ -10,6 +10,7 @@ import { AppTextarea } from '../AppTextarea';
 import { CollapsibleContent } from './CollapsibleContent';
 import { PromptBody } from './PromptBody';
 import { TurnAttachments } from './TurnAttachments';
+import { READING_TEXT_STYLE } from '../../styles/readingText';
 import styles from './UserBubble.module.css';
 
 export interface PromptEditSubmit {
@@ -100,7 +101,7 @@ export const UserBubble = React.memo<UserBubbleProps>(({
           onChange={(event) => setDraft(event.currentTarget.value)}
           onKeyDown={handleKeyDown}
           ref={placeCaretAtEnd}
-          styles={{ input: { fontSize: 'var(--font-size-md)', lineHeight: 1.7 } }}
+          styles={{ input: READING_TEXT_STYLE }}
         />
         <Group gap={8} justify="space-between" wrap="nowrap" align="center">
           <Text fz="var(--font-size-xs)" c="var(--text-muted)">
@@ -114,7 +115,7 @@ export const UserBubble = React.memo<UserBubbleProps>(({
               size="compact-sm"
               onClick={submitEdit}
               loading={sending}
-              disabled={!draft.trim() || editBlockedReason !== null}
+              disabled={!draft.trim() || !onEditPrompt || editBlockedReason !== null}
             >
               {t('chat.promptEdit.send')}
             </AppButton>
@@ -157,6 +158,7 @@ export const UserBubble = React.memo<UserBubbleProps>(({
         gap={4}
         justify={bare ? 'flex-start' : 'flex-end'}
         className={styles.actions}
+        data-turn-actions=""
         data-copied={copied || undefined}
         data-find-omit
       >

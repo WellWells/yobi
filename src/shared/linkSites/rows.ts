@@ -122,7 +122,7 @@ const PTT_ROW: PostRow = {
   label: 'PTT',
   shape: 'post',
   match(token) {
-    if (!/(?:^|[./])(?:ptt\.cc|pttweb\.cc|moptt\.tw)\//i.test(token)) return null;
+    if (!/(?:^|[./])(?:ptt\.cc|pttweb\.cc|moptt\.tw|bbs\.beptt\.tw)\//i.test(token)) return null;
     const ref = parsePttUrl(token);
     return ref ? postRef('ptt', ref) : null;
   },

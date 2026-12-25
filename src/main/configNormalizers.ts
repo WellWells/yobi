@@ -1,20 +1,12 @@
+import { normalizeAgentAccess } from './agentAccessSettings';
 import { normalizeKnowledgeBases } from '../shared/knowledgeBase';
 import { normalizeLineAccounts } from '../shared/lineAccountsConfig';
 import { DEFAULT_CAPTURE_WIDTH,DEFAULT_SHARE_INSTANCE, MAX_CAPTURE_WIDTH, MIN_CAPTURE_WIDTH, SHARE_EXPIRE_VALUES, clampCaptureMargin, clampCardOpacity, defaultQuickExportHotkey, normalizeShareExpireList } from '../shared/types';
-import type { BotBuiltinCommand, BotBuiltinCommands, BotByokCommands, BotLlmDirectConfig, BotProviderCommand, ByokGroup, ByokProviderType, CaptureFormat, CaptureSettings, QuickExportFormat, QuickExportSettings, HiddenSources, LinePairedUser, LinePairingState, McpServerConfig, NotifyEventPrefs, PendingPairingCode, Provider, PromptLength, PromptPreferences, PromptTone, ShareExpire, ShareExpireCache, ShareSettings, SocketBotPlatform, TelegramChannel, TelegramChatKind, TelegramPairedUser, TelegramPairingState } from '../shared/types';
-import {
-  AGENT_ASK_TTL_MAX_MINUTES,
-  AGENT_ASK_TTL_MIN_MINUTES,
-  BOT_BUILTIN_COMMAND_KEYS,
-  BYOK_PROVIDER_TYPES,
-  clampByokConcurrency,
-  defaultByokConcurrency,
-  DEFAULT_AGENT_ASK_TTL_MINUTES,
-  PROVIDERS,
-  detectByokProviderType,
-  canonicalProviderUrl,
-  migrateRemovedTargetUrl,
+import type {
+  ByokGroup, ByokProviderType, CaptureFormat, CaptureSettings, QuickExportFormat, QuickExportSettings,
+  HiddenSources, McpServerConfig, NotifyEventPrefs, Provider, ShareExpire, ShareExpireCache, ShareSettings,
 } from '../shared/types';
+import { BYOK_PROVIDER_TYPES, clampByokConcurrency, defaultByokConcurrency, PROVIDERS, detectByokProviderType } from '../shared/types';
 import { isThemePreference } from '../shared/themes';
 import { bySiteFlag } from '../shared/siteConnectors';
 import { normalizeReadingFont } from '../shared/readingPrefs';
@@ -23,20 +15,12 @@ import { normalizeBotDownloadCap, normalizeBotDownloadCaps, normalizeDownloadsKe
 import { normalizeStoryStyle } from '../shared/storyPrompts';
 import { normalizeTrustedCommands } from '../shared/trustedCommands';
 import { normalizeNetflixBrowser } from './netflix/netflixBrowserState';
+import { normalizePeople } from './people/peopleConfig';
+import { normalizePromptPreferences } from '../shared/promptPreferences';
+import { normalizeYobiApi } from './yobiApi/apiConfig';
 import { normalizeLinkRecognition } from '../shared/linkRecognition';
 import { DEFAULT_LINK_ANALYSIS, normalizeMapsPhotoCount } from '../shared/types';
 import type { LinkAnalysisPreferences } from '../shared/types';
-import type { GeminiModelCatalog, GeminiModelChoice, GeminiModelInfo } from '../shared/geminiModels';
-import { isGeminiUpsellModeId, withModelNameFirst } from './providers/geminiModelScript';
-import type { PerplexityModelCatalog, PerplexityModelChoice, PerplexityModelInfo } from '../shared/perplexityModels';
-import type {
-  ClaudeModelCatalog,
-  ClaudeModelChoice,
-  ClaudeModelInfo,
-  ClaudeModelOptions,
-  ClaudeOptionInfo,
-} from '../shared/claudeModels';
-import type { ChatgptModelCatalog, ChatgptModelChoice, ChatgptModelInfo } from '../shared/chatgptModels';
 import { slugifyCommandName } from '../shared/mcpCommand';
 import { currentMcpUrl } from '../shared/mcpCatalog';
 import {
@@ -46,15 +30,33 @@ import {
 } from '../shared/capturePalettes';
 import { defaultStored } from './configTypes';
 import { LEGACY_MAIL_ACCOUNT_ID } from './mail/mailIds';
-import { normalizeBotPermissions } from './botPermissions/normalize';
-import { normalizeBlockedUsers, normalizeDefaultGrantList, normalizeGroupPermissions } from '../shared/botPermissions';
 import { normalizeInstanceUrl } from './share/privatebin';
 import { normalizeEditorChoice } from './editorPresets';
-import type {
-  ByokInstance, Config, DiscordConfig, ImapConfig, LineConfig, LineSelfConfig, MailAccountConfig, SlackConfig, SmtpConfig, SocketBotConfig, StoredConfig, StoredMailAccount, TelegramConfig, WindowBounds,
-} from './configTypes';
+import type { ByokInstance, Config, TelegramConfig, WindowBounds } from './configTypes';
 import { canonicalise, comboOverlaps, SHORTCUTS } from '../shared/shortcuts';
 import type { ShortcutOverride } from '../shared/shortcuts';
+import {
+  normalizeGeminiModelChoice, normalizePerplexityModelChoice, normalizePerplexityModelCatalog,
+  normalizeGeminiModelCatalog, normalizeClaudeModelChoice, normalizeClaudeModelCatalog,
+  normalizeChatgptModelChoice, normalizeChatgptModelCatalog, normalizeStoredTarget,
+} from './configModelNormalizers';
+import {
+  normalizeLine, normalizeDiscord, normalizeSlack, normalizeLineSelf, legacyAgentCommandTarget,
+  deserializePairingConfig, normalizeProviderCommands, normalizeBuiltinCommands, normalizeBotByokCommands,
+} from './configBotNormalizers';
+import { normalizeMailAccounts } from './configMailNormalizers';
+
+export {
+  normalizeGeminiModelChoice, normalizePerplexityModelChoice, normalizePerplexityModelCatalog,
+  normalizeGeminiModelCatalog, normalizeClaudeModelChoice, normalizeClaudeModelCatalog,
+  normalizeChatgptModelChoice, normalizeChatgptModelCatalog,
+} from './configModelNormalizers';
+export {
+  normalizeLine, normalizeDiscord, normalizeSlack, normalizeLineSelf, normalizeLlmDirect,
+  deserializePairingConfig, normalizeTelegramApiId, normalizeTelegramChannels, normalizeProviderCommands,
+  normalizeBuiltinCommands, normalizeBotByokCommands,
+} from './configBotNormalizers';
+export { normalizeSmtp, migrateLegacyMailAccount, sameMailSignIn, normalizeMailAccounts, normalizeImap } from './configMailNormalizers';
 
 type LegacyTelegramConfig = TelegramConfig & { providerCommands?: unknown };
 
@@ -121,6 +123,9 @@ export function normalizeConfig(raw: unknown): Config {
     taiwanRailEnabled: typeof obj.taiwanRailEnabled === 'boolean' ? obj.taiwanRailEnabled : null,
     pttConnectorEnabled: typeof obj.pttConnectorEnabled === 'boolean' ? obj.pttConnectorEnabled : null,
     taiwanLawEnabled: obj.taiwanLawEnabled === true,
+    taiwanStockEnabled: typeof obj.taiwanStockEnabled === 'boolean' ? obj.taiwanStockEnabled : null,
+    taiwanLifeEnabled: typeof obj.taiwanLifeEnabled === 'boolean' ? obj.taiwanLifeEnabled : null,
+    taiwanCompanyEnabled: obj.taiwanCompanyEnabled === true,
     yahooRealtimeEnabled: obj.yahooRealtimeEnabled === true,
     lyricsConnectorEnabled: obj.lyricsConnectorEnabled !== false,
     mapsConnectorEnabled: obj.mapsConnectorEnabled !== false,
@@ -179,8 +184,11 @@ export function normalizeConfig(raw: unknown): Config {
     downloadsKeep: normalizeDownloadsKeep(obj.downloadsKeep),
     botDownloadCap: normalizeBotDownloadCap(obj.botDownloadCap),
     botDownloadCaps: normalizeBotDownloadCaps(obj.botDownloadCaps),
+    agentAccess: normalizeAgentAccess(obj.agentAccess),
     agentTrustedCommands: normalizeTrustedCommands(obj.agentTrustedCommands, process.platform),
     netflixBrowser: normalizeNetflixBrowser(obj.netflixBrowser),
+    yobiApi: normalizeYobiApi(obj.yobiApi),
+    people: normalizePeople(obj.people),
   };
 }
 
@@ -195,137 +203,6 @@ export function normalizeLinkAnalysisPreferences(raw: unknown): LinkAnalysisPref
     mapsPhotoCount: normalizeMapsPhotoCount(obj.mapsPhotoCount),
     mapsPhotosHd: typeof obj.mapsPhotosHd === 'boolean' ? obj.mapsPhotosHd : DEFAULT_LINK_ANALYSIS.mapsPhotosHd,
   };
-}
-
-export function normalizeGeminiModelChoice(raw: unknown): GeminiModelChoice {
-  const obj = (raw && typeof raw === 'object') ? (raw as Partial<GeminiModelChoice>) : {};
-  return {
-    modelId: typeof obj.modelId === 'string' ? obj.modelId.trim() : '',
-    extendedThinking: typeof obj.extendedThinking === 'boolean' ? obj.extendedThinking : null,
-  };
-}
-
-export function normalizePerplexityModelChoice(raw: unknown): PerplexityModelChoice {
-  const obj = (raw && typeof raw === 'object') ? (raw as Partial<PerplexityModelChoice>) : {};
-  return { modelId: cleanText(obj.modelId) };
-}
-
-export function normalizePerplexityModelCatalog(raw: unknown): PerplexityModelCatalog | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const obj = raw as Partial<PerplexityModelCatalog>;
-  const seen = new Set<string>();
-  const models: PerplexityModelInfo[] = [];
-  for (const entry of Array.isArray(obj.models) ? obj.models : []) {
-    const id = cleanText((entry as Partial<PerplexityModelInfo> | null)?.id);
-    const label = cleanText((entry as Partial<PerplexityModelInfo> | null)?.label);
-    if (!id || !label || seen.has(id)) continue;
-    seen.add(id);
-    models.push({ id, label });
-  }
-  if (models.length === 0) return null;
-  return { models, updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : '' };
-}
-
-function cleanText(raw: unknown): string {
-  return typeof raw === 'string' ? raw.replace(/\s+/g, ' ').trim() : '';
-}
-
-export function normalizeGeminiModelCatalog(raw: unknown): GeminiModelCatalog | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const obj = raw as Partial<GeminiModelCatalog>;
-  const seen = new Set<string>();
-  const models: GeminiModelInfo[] = [];
-  for (const entry of Array.isArray(obj.models) ? obj.models : []) {
-    const id = cleanText((entry as Partial<GeminiModelInfo> | null)?.id);
-    const label = cleanText((entry as Partial<GeminiModelInfo> | null)?.label);
-    if (!id || !label || seen.has(id) || isGeminiUpsellModeId(id)) continue;
-    seen.add(id);
-    models.push(withModelNameFirst({ id, label, sublabel: cleanText((entry as Partial<GeminiModelInfo>).sublabel) }));
-  }
-  if (models.length === 0) return null;
-  const thinkingLabel = cleanText(obj.thinking?.label);
-  return {
-    models,
-    thinking: thinkingLabel ? { label: thinkingLabel, sublabel: cleanText(obj.thinking?.sublabel) } : null,
-    updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : '',
-    ...(typeof obj.rev === 'number' ? { rev: obj.rev } : {}),
-  };
-}
-
-function normalizeEffortModelChoice(raw: unknown): ClaudeModelChoice & ChatgptModelChoice {
-  const obj = (raw && typeof raw === 'object') ? (raw as Partial<ClaudeModelChoice>) : {};
-  return {
-    modelId: typeof obj.modelId === 'string' ? obj.modelId.trim() : '',
-    effort: typeof obj.effort === 'string' ? obj.effort.trim() : '',
-    thinking: typeof obj.thinking === 'boolean' ? obj.thinking : null,
-  };
-}
-
-export function normalizeClaudeModelChoice(raw: unknown): ClaudeModelChoice {
-  return normalizeEffortModelChoice(raw);
-}
-
-function normalizePickerOption(raw: unknown): ClaudeOptionInfo | null {
-  const entry = (raw && typeof raw === 'object') ? (raw as Partial<ClaudeOptionInfo>) : {};
-  const id = cleanText(entry.id);
-  const label = cleanText(entry.label);
-  return id && label ? { id, label, sublabel: cleanText(entry.sublabel) } : null;
-}
-
-function normalizeClaudeModelOptions(raw: unknown): ClaudeModelOptions | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const obj = raw as Partial<ClaudeModelOptions>;
-  const efforts = (Array.isArray(obj.efforts) ? obj.efforts : [])
-    .map(normalizePickerOption)
-    .filter((effort): effort is ClaudeOptionInfo => effort !== null);
-  const thinkingLabel = cleanText(obj.thinking?.label);
-  return {
-    efforts,
-    thinking: thinkingLabel ? { label: thinkingLabel, sublabel: cleanText(obj.thinking?.sublabel) } : null,
-  };
-}
-
-export function normalizeClaudeModelCatalog(raw: unknown): ClaudeModelCatalog | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const obj = raw as Partial<ClaudeModelCatalog>;
-  const seen = new Set<string>();
-  const models: ClaudeModelInfo[] = [];
-  for (const entry of Array.isArray(obj.models) ? obj.models : []) {
-    const option = normalizePickerOption(entry);
-    if (!option || seen.has(option.id)) continue;
-    seen.add(option.id);
-    const model: ClaudeModelInfo = { ...option, options: normalizeClaudeModelOptions((entry as Partial<ClaudeModelInfo>).options) };
-    const legacy = (entry as Partial<ClaudeModelInfo>).legacy;
-    if (typeof legacy === 'boolean') model.legacy = legacy;
-    models.push(model);
-  }
-  if (models.length === 0) return null;
-  return { models, updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : '' };
-}
-
-export function normalizeChatgptModelChoice(raw: unknown): ChatgptModelChoice {
-  return normalizeEffortModelChoice(raw);
-}
-
-export function normalizeChatgptModelCatalog(raw: unknown): ChatgptModelCatalog | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const obj = raw as Partial<ChatgptModelCatalog>;
-  const seen = new Set<string>();
-  const models: ChatgptModelInfo[] = [];
-  for (const entry of Array.isArray(obj.models) ? obj.models : []) {
-    const option = normalizePickerOption(entry);
-    if (!option || seen.has(option.id)) continue;
-    seen.add(option.id);
-    const rawEfforts = (entry as Partial<ChatgptModelInfo>).efforts;
-    const efforts = (Array.isArray(rawEfforts) ? rawEfforts : [])
-      .map(normalizePickerOption)
-      .filter((effort) => effort !== null);
-    models.push({ ...option, efforts });
-  }
-  const thinkingLabel = cleanText(obj.thinking?.label);
-  const thinking = thinkingLabel ? { label: thinkingLabel, sublabel: cleanText(obj.thinking?.sublabel) } : null;
-  if (models.length === 0 && !thinking) return null;
-  return { models, thinking, updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : '' };
 }
 
 function normalizeStringList(raw: unknown): string[] {
@@ -453,213 +330,7 @@ export function normalizeNotifyEvents(raw: unknown): NotifyEventPrefs {
   };
 }
 
-export function normalizeLine(raw: unknown, legacyAgentTarget = ''): LineConfig {
-  const obj = (raw && typeof raw === 'object') ? (raw as Partial<LineConfig>) : {};
-  const port = Number(obj.port);
-  const pairing = deserializeLinePairingState(obj.pairing);
-  const { permissions, permissionsVersion } = normalizeBotPermissions({
-    platform: 'line',
-    raw: obj.permissions,
-    rawVersion: obj.permissionsVersion,
-    pairedIds: pairing.pairedUsers.map((user) => user.userId),
-  });
-  return {
-    enabled: Boolean(obj.enabled),
-    channelAccessToken: typeof obj.channelAccessToken === 'string' ? obj.channelAccessToken.trim() : '',
-    channelSecret: typeof obj.channelSecret === 'string' ? obj.channelSecret.trim() : '',
-    port: Number.isFinite(port) && port > 0 && port <= 65_535 ? Math.floor(port) : 3007,
-    llmDirect: normalizeLlmDirect(obj.llmDirect, legacyAgentTarget),
-    pairing,
-    permissions,
-    permissionsVersion,
-    defaultGrants: normalizeDefaultGrantList(obj.defaultGrants, 'line'),
-    groupPermissions: normalizeGroupPermissions(obj.groupPermissions),
-    blockedUsers: normalizeBlockedUsers(obj.blockedUsers),
-  };
-}
-
-function normalizeSocketBot(platform: SocketBotPlatform, obj: Partial<SocketBotConfig>): SocketBotConfig {
-  const pairing = deserializeLinePairingState(obj.pairing);
-  const { permissions, permissionsVersion } = normalizeBotPermissions({
-    platform,
-    raw: obj.permissions,
-    rawVersion: obj.permissionsVersion,
-    pairedIds: pairing.pairedUsers.map((user) => user.userId),
-  });
-  return {
-    enabled: Boolean(obj.enabled),
-    llmDirect: normalizeLlmDirect(obj.llmDirect),
-    pairing,
-    permissions,
-    permissionsVersion,
-    defaultGrants: normalizeDefaultGrantList(obj.defaultGrants, platform),
-    groupPermissions: normalizeGroupPermissions(obj.groupPermissions),
-    blockedUsers: normalizeBlockedUsers(obj.blockedUsers),
-  };
-}
-
-function trimmedString(value: unknown): string {
-  return typeof value === 'string' ? value.trim() : '';
-}
-
-export function normalizeDiscord(raw: unknown): DiscordConfig {
-  const obj = (raw && typeof raw === 'object') ? (raw as Partial<DiscordConfig>) : {};
-  return { ...normalizeSocketBot('discord', obj), botToken: trimmedString(obj.botToken) };
-}
-
-export function normalizeSlack(raw: unknown): SlackConfig {
-  const obj = (raw && typeof raw === 'object') ? (raw as Partial<SlackConfig>) : {};
-  return { ...normalizeSocketBot('slack', obj), botToken: trimmedString(obj.botToken), appToken: trimmedString(obj.appToken) };
-}
-
-export function normalizeLineSelf(raw: unknown): LineSelfConfig {
-  const obj = (raw && typeof raw === 'object') ? (raw as Partial<LineSelfConfig>) : {};
-  return normalizeSocketBot('lineSelf', obj);
-}
-
-export function normalizeLlmDirect(raw: unknown, legacyAgentTarget = ''): BotLlmDirectConfig {
-  const obj = (raw && typeof raw === 'object') ? (raw as Partial<BotLlmDirectConfig> & { enabled?: unknown }) : {};
-  const own = normalizeStoredTarget(obj.targetUrl);
-  if (own || obj.enabled !== false) return { targetUrl: own };
-  return { targetUrl: normalizeStoredTarget(legacyAgentTarget) };
-}
-
-function legacyAgentCommandTarget(raw: unknown): string {
-  const obj = (raw && typeof raw === 'object') ? (raw as Record<string, unknown>) : {};
-  const agent = (obj.agent && typeof obj.agent === 'object') ? (obj.agent as Partial<BotBuiltinCommand>) : {};
-  return typeof agent.targetUrl === 'string' ? agent.targetUrl : '';
-}
-
-function normalizeStoredTarget(raw: unknown): string {
-  const trimmed = typeof raw === 'string' ? raw.trim() : '';
-  return trimmed ? migrateRemovedTargetUrl(canonicalProviderUrl(trimmed)) : '';
-}
-
-function deserializeLinePairingState(raw: unknown): LinePairingState {
-  const obj = (raw && typeof raw === 'object') ? (raw as Partial<LinePairingState>) : {};
-  return {
-    pendingCodes: normalizePendingCodes(obj.pendingCodes),
-    pairedUsers: normalizeLinePairedUsers(obj.pairedUsers),
-  };
-}
-
-function normalizePendingCodes(raw: unknown): PendingPairingCode[] {
-  if (!Array.isArray(raw)) return [];
-  const now = Date.now();
-  return raw
-    .map((item) => {
-      if (!item || typeof item !== 'object') return null;
-      const entry = item as Partial<PendingPairingCode>;
-      const code = typeof entry.code === 'string' ? entry.code.trim().toUpperCase() : '';
-      const createdAt = typeof entry.createdAt === 'string' ? entry.createdAt : '';
-      const expiresAt = typeof entry.expiresAt === 'string' ? entry.expiresAt : '';
-      const expiresMs = Date.parse(expiresAt);
-      if (!code || !createdAt || !expiresAt || Number.isNaN(expiresMs) || expiresMs <= now) return null;
-      return { code, createdAt, expiresAt };
-    })
-    .filter((item): item is PendingPairingCode => Boolean(item));
-}
-
-function normalizeLinePairedUsers(raw: unknown): LinePairedUser[] {
-  if (!Array.isArray(raw)) return [];
-  const seen = new Set<string>();
-  const users: LinePairedUser[] = [];
-  for (const item of raw) {
-    const entry = item as Partial<LinePairedUser>;
-    const userId = typeof entry.userId === 'string' ? entry.userId.trim() : '';
-    if (!userId || seen.has(userId)) continue;
-    seen.add(userId);
-    users.push({
-      userId,
-      displayName: typeof entry.displayName === 'string' && entry.displayName.trim() ? entry.displayName.trim() : undefined,
-      pairedAt: typeof entry.pairedAt === 'string' && entry.pairedAt ? entry.pairedAt : new Date().toISOString(),
-    });
-  }
-  return users;
-}
-
-export function normalizeSmtp(raw: unknown): SmtpConfig {
-  const obj = (raw && typeof raw === 'object') ? (raw as Partial<SmtpConfig>) : {};
-  const port = Number(obj.port);
-  return {
-    host: typeof obj.host === 'string' ? obj.host.trim() : '',
-    port: Number.isFinite(port) && port > 0 && port <= 65_535 ? Math.floor(port) : 587,
-    user: typeof obj.user === 'string' ? obj.user.trim() : '',
-    password: typeof obj.password === 'string' ? obj.password : '',
-  };
-}
-
-const MAIL_ACCOUNT_ID = /^[a-z0-9]{1,16}$/;
-
 export { LEGACY_MAIL_ACCOUNT_ID };
-
-export function migrateLegacyMailAccount(stored: StoredConfig): StoredConfig | null {
-  if (stored.smtp === undefined && stored.imap === undefined) return null;
-  const { smtp: legacy, imap: legacyImap, ...rest } = stored;
-  const address = typeof legacy?.user === 'string' ? legacy.user.trim() : '';
-  if (!address || (stored.mailAccounts ?? []).length > 0) return { ...rest, mailAccounts: stored.mailAccounts ?? [] };
-  const account: StoredMailAccount = {
-    id: LEGACY_MAIL_ACCOUNT_ID,
-    address,
-    auth: 'password',
-    smtp: { host: typeof legacy?.host === 'string' ? legacy.host.trim() : '', port: normalizePort(legacy?.port, 587) },
-    imap: normalizeImap(legacyImap),
-    passwordEncrypted: typeof legacy?.passwordEncrypted === 'string' ? legacy.passwordEncrypted : '',
-  };
-  return { ...rest, mailAccounts: [account], mailDefaultId: LEGACY_MAIL_ACCOUNT_ID };
-}
-
-function normalizePort(raw: unknown, fallback: number): number {
-  const port = Number(raw);
-  return Number.isFinite(port) && port > 0 && port <= 65_535 ? Math.floor(port) : fallback;
-}
-
-interface MailSignIn {
-  address: string;
-  auth?: string;
-  smtp: { host: string };
-  imap: { host: string };
-}
-
-export function sameMailSignIn(a: MailSignIn, b: MailSignIn): boolean {
-  const same = (x: string, y: string) => x.trim().toLowerCase() === y.trim().toLowerCase();
-  return same(a.address, b.address) && same(a.smtp.host, b.smtp.host) && same(a.imap.host, b.imap.host)
-    && (a.auth ?? 'password') === (b.auth ?? 'password');
-}
-
-export function normalizeMailAccounts(raw: unknown): MailAccountConfig[] {
-  if (!Array.isArray(raw)) return [];
-  const ids = new Set<string>();
-  const addresses = new Set<string>();
-  const accounts: MailAccountConfig[] = [];
-  for (const item of raw) {
-    const entry = (item && typeof item === 'object') ? (item as Partial<MailAccountConfig>) : {};
-    const id = typeof entry.id === 'string' ? entry.id.trim() : '';
-    const address = typeof entry.address === 'string' ? entry.address.trim() : '';
-    if (!MAIL_ACCOUNT_ID.test(id) || !address || ids.has(id) || addresses.has(address.toLowerCase())) continue;
-    ids.add(id);
-    addresses.add(address.toLowerCase());
-    const smtp = (entry.smtp && typeof entry.smtp === 'object') ? entry.smtp : { host: '', port: 587 };
-    accounts.push({
-      id,
-      address,
-      auth: entry.auth === 'microsoft' ? 'microsoft' : 'password',
-      password: typeof entry.password === 'string' ? entry.password : '',
-      smtp: { host: typeof smtp.host === 'string' ? smtp.host.trim() : '', port: normalizePort(smtp.port, 587) },
-      imap: normalizeImap(entry.imap),
-    });
-  }
-  return accounts;
-}
-
-export function normalizeImap(raw: unknown): ImapConfig {
-  const obj = (raw && typeof raw === 'object') ? (raw as Partial<ImapConfig>) : {};
-  const port = Number(obj.port);
-  return {
-    host: typeof obj.host === 'string' ? obj.host.trim() : '',
-    port: Number.isFinite(port) && port > 0 && port <= 65_535 ? Math.floor(port) : 993,
-  };
-}
 
 function clampCaptureWidth(raw: unknown): number {
   const value = Math.round(Number(raw));
@@ -754,163 +425,4 @@ export function normalizeQuickExport(raw: unknown): QuickExportSettings {
   };
 }
 
-export function deserializePairingConfig(raw: unknown, legacyAgentTarget = ''): TelegramConfig {
-  const obj = (raw && typeof raw === 'object') ? (raw as Partial<TelegramConfig>) : {};
-  const pairing = deserializePairingState(obj.pairing);
-  const adminUserIds = normalizeAdminUserIds(obj.adminUserIds);
-  const { permissions, permissionsVersion } = normalizeBotPermissions({
-    platform: 'telegram',
-    raw: obj.permissions,
-    rawVersion: obj.permissionsVersion,
-    pairedIds: pairing.pairedUsers.map((user) => String(user.userId)),
-    legacyAdminIds: adminUserIds.map(String),
-  });
-  return {
-    enabled: Boolean(obj.enabled),
-    botToken: typeof obj.botToken === 'string' ? obj.botToken.trim() : '',
-    apiId: normalizeTelegramApiId(obj.apiId),
-    apiHash: typeof obj.apiHash === 'string' ? obj.apiHash.trim() : '',
-    allowGroupCommands: Boolean(obj.allowGroupCommands),
-    replaceLinkMessage: obj.replaceLinkMessage !== false,
-    adminUserIds,
-    llmDirect: normalizeLlmDirect(obj.llmDirect, legacyAgentTarget),
-    pairing,
-    channels: normalizeTelegramChannels(obj.channels),
-    permissions,
-    permissionsVersion,
-    defaultGrants: normalizeDefaultGrantList(obj.defaultGrants, 'telegram'),
-    groupPermissions: normalizeGroupPermissions(obj.groupPermissions),
-    blockedUsers: normalizeBlockedUsers(obj.blockedUsers),
-  };
-}
-
-export function normalizeTelegramApiId(raw: unknown): number {
-  const value = typeof raw === 'string' && /^\s*\d+\s*$/.test(raw) ? Number(raw) : raw;
-  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : 0;
-}
-
-export function normalizeTelegramChannels(raw: unknown): TelegramChannel[] {
-  if (!Array.isArray(raw)) return [];
-  const seen = new Set<number>();
-  const channels: TelegramChannel[] = [];
-  for (const item of raw) {
-    const entry = (item && typeof item === 'object') ? (item as Partial<TelegramChannel>) : {};
-    const chatId = Number(entry.chatId);
-    if (!Number.isFinite(chatId) || chatId === 0 || seen.has(chatId)) continue;
-    seen.add(chatId);
-    const username = typeof entry.username === 'string' ? entry.username.replace(/^@/, '').trim() : '';
-    const chatType = normalizeTelegramChatKind(entry.chatType);
-    channels.push({
-      chatId,
-      title: typeof entry.title === 'string' ? entry.title.trim() : '',
-      ...(username ? { username } : {}),
-      ...(chatType ? { chatType } : {}),
-      canPost: entry.canPost === true,
-    });
-  }
-  return channels;
-}
-
-function normalizeTelegramChatKind(raw: unknown): TelegramChatKind | undefined {
-  if (raw === 'group' || raw === 'supergroup' || raw === 'channel') return raw;
-  return undefined;
-}
-
-export function normalizeProviderCommands(raw: unknown): Record<Provider, BotProviderCommand> {
-  const obj = (raw && typeof raw === 'object') ? (raw as Record<string, unknown>) : {};
-  const result = {} as Record<Provider, BotProviderCommand>;
-  for (const provider of PROVIDERS) {
-    const entry = (obj[provider] && typeof obj[provider] === 'object')
-      ? (obj[provider] as Partial<BotProviderCommand>)
-      : {};
-    result[provider] = {
-      enabled: entry.enabled !== false,
-      command: typeof entry.command === 'string' ? entry.command.trim() : '',
-    };
-  }
-  return result;
-}
-
-export function normalizeBuiltinCommands(raw: unknown): BotBuiltinCommands {
-  const obj = (raw && typeof raw === 'object') ? (raw as Record<string, unknown>) : {};
-  const ttl = Number((obj as Partial<BotBuiltinCommands>).askTtlMinutes);
-  const result = {
-    askTtlMinutes: Number.isFinite(ttl)
-      ? Math.min(AGENT_ASK_TTL_MAX_MINUTES, Math.max(AGENT_ASK_TTL_MIN_MINUTES, Math.round(ttl)))
-      : DEFAULT_AGENT_ASK_TTL_MINUTES,
-  } as BotBuiltinCommands;
-  for (const key of BOT_BUILTIN_COMMAND_KEYS) {
-    const entry = (obj[key] && typeof obj[key] === 'object')
-      ? (obj[key] as Partial<BotBuiltinCommand>)
-      : {};
-    result[key] = {
-      enabled: entry.enabled !== false,
-      command: typeof entry.command === 'string' ? entry.command.trim() : '',
-      targetUrl: normalizeStoredTarget(entry.targetUrl),
-    };
-  }
-  return result;
-}
-
-export function normalizeBotByokCommands(raw: unknown): BotByokCommands {
-  if (!raw || typeof raw !== 'object') return {};
-  const result: BotByokCommands = {};
-  for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
-    const trimmed = id.trim();
-    if (trimmed && value === false) result[trimmed] = false;
-  }
-  return result;
-}
-
-function normalizeAdminUserIds(raw: unknown): number[] {
-  if (!Array.isArray(raw)) return [];
-  const seen = new Set<number>();
-  const ids: number[] = [];
-  for (const value of raw) {
-    const userId = Number(value);
-    if (!Number.isFinite(userId) || userId <= 0 || seen.has(userId)) continue;
-    seen.add(userId);
-    ids.push(userId);
-  }
-  return ids;
-}
-
-function deserializePairingState(raw: unknown): TelegramPairingState {
-  const obj = (raw && typeof raw === 'object') ? (raw as Partial<TelegramPairingState>) : {};
-  return {
-    pendingCodes: normalizePendingCodes(obj.pendingCodes),
-    pairedUsers: normalizePairedUsers(obj.pairedUsers),
-  };
-}
-
-function normalizePairedUsers(raw: unknown): TelegramPairedUser[] {
-  if (!Array.isArray(raw)) return [];
-  const seen = new Set<number>();
-  const users: TelegramPairedUser[] = [];
-  for (const item of raw) {
-    const entry = item as Partial<TelegramPairedUser>;
-    const userId = Number(entry.userId);
-    if (!Number.isFinite(userId) || userId <= 0 || seen.has(userId)) continue;
-    seen.add(userId);
-    users.push({
-      userId,
-      username: typeof entry.username === 'string' && entry.username.trim() ? entry.username.trim() : undefined,
-      firstName: typeof entry.firstName === 'string' && entry.firstName.trim() ? entry.firstName.trim() : undefined,
-      lastName: typeof entry.lastName === 'string' && entry.lastName.trim() ? entry.lastName.trim() : undefined,
-      pairedAt: typeof entry.pairedAt === 'string' && entry.pairedAt ? entry.pairedAt : new Date().toISOString(),
-    });
-  }
-  return users;
-}
-
-export function normalizePromptPreferences(raw: unknown): PromptPreferences {
-  const obj = (raw && typeof raw === 'object') ? (raw as Partial<PromptPreferences>) : {};
-  const validTones: PromptTone[] = ['default', 'professional', 'casual', 'direct'];
-  const validLengths: PromptLength[] = ['auto', 'concise', 'detailed'];
-  return {
-    tone: validTones.includes(obj.tone as PromptTone) ? (obj.tone as PromptTone) : 'default',
-    length: validLengths.includes(obj.length as PromptLength) ? (obj.length as PromptLength) : 'auto',
-    customInstructions: typeof obj.customInstructions === 'string' ? obj.customInstructions : '',
-    nickname: typeof obj.nickname === 'string' ? obj.nickname : '',
-  };
-}
+export { normalizePromptPreferences };

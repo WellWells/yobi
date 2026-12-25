@@ -6,10 +6,12 @@ export interface Measure {
 }
 
 const WEIGHT_VOLUME = /(?<![a-z\d.])(\d+(?:\.\d+)?)\s*(kg|g|ml|cc|l)(?![a-wyz]|x[a-z])/g;
-const COUNTER = '入|包|罐|瓶|盒|袋|組|件|支|顆|條|片|捲|卷|枚|粒|錠|個|杯|串|箱|提';
+const COUNTER = '入(?!門)|包|罐|瓶|盒|袋|組(?!合)|件|支|顆|條|片|捲|卷|枚|粒|錠|個|杯|串|箱|提';
 const TIMES = '[x×*]';
-const COUNT_CHAIN = new RegExp(`(\\d{1,3})\\s*(?:${COUNTER})(?:\\s*${TIMES}\\s*(\\d{1,3})\\s*(?:${COUNTER}))*`, 'g');
-const CHAIN_NUMBER = new RegExp(`(\\d{1,3})\\s*(?:${COUNTER})`, 'g');
+const COUNT = '(?<![\\d.,])(\\d{1,5})';
+const COUNT_CHAIN = new RegExp(`${COUNT}\\s*(?:${COUNTER})(?:\\s*${TIMES}\\s*(\\d{1,5})\\s*(?:${COUNTER}))*`, 'g');
+const CHAIN_NUMBER = new RegExp(`${COUNT}\\s*(?:${COUNTER})`, 'g');
+const THOUSANDS = /(?<![\d.,])(\d),(\d{3})(?![\d,])/g;
 const TIMES_AFTER = new RegExp(`^\\s*(?:/\\s*(?:${COUNTER}))?\\s*${TIMES}\\s*(\\d{1,3})(?!\\d|\\.\\d|\\s*(?:kg|g|ml|cc|l|cm|mm|m|w|v)(?![a-z]))\\s*(?:${COUNTER})?`);
 
 const INNER_COUNT_FROM = 60;
@@ -56,7 +58,7 @@ function multiplierAfter(text: string, sizeEnd: number): number {
 }
 
 export function measureOf(title: string): Measure | null {
-  const text = foldText(title);
+  const text = foldText(title).replace(THOUSANDS, '$1$2');
   const sizes = [...text.matchAll(WEIGHT_VOLUME)].map((hit) => {
     const per = PER_UNIT[hit[2]];
     return { kind: per.kind, amount: Number(hit[1]) * per.scale, end: hit.index + hit[0].length };

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Alert, Group, Progress, Stack, Text } from '@mantine/core';
 import { Download, Info } from 'lucide-react';
 import { AppButton } from '../AppButton';
+import { AtComputer } from '../AtComputer';
 import { useI18nStore } from '../../store/i18nStore';
 import { useYtdlToolsState, useYtdlToolsStore, ytdlToolsUsable } from '../../store/ytdlToolsStore';
 import { formatMegabytes } from '../../../../shared/ytdl';
@@ -95,14 +96,16 @@ export const YtdlToolsSetup: React.FC<Props> = ({ onLater, onReady }) => {
             {t('ytdl.tools.later')}
           </AppButton>
         )}
-        <AppButton
-          size="xs"
-          leftSection={<Download size={14} />}
-          loading={installing || starting}
-          onClick={() => void start()}
-        >
-          {fillTemplate(t(state.status === 'broken' ? 'ytdl.tools.redownload' : 'ytdl.tools.download'), { size })}
-        </AppButton>
+        <AtComputer as="word">
+          <AppButton
+            size="xs"
+            leftSection={<Download size={14} />}
+            loading={installing || starting}
+            onClick={() => void start()}
+          >
+            {fillTemplate(t(state.status === 'broken' ? 'ytdl.tools.redownload' : 'ytdl.tools.download'), { size })}
+          </AppButton>
+        </AtComputer>
       </Group>
     </Stack>
   );

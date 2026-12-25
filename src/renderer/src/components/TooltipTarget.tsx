@@ -3,6 +3,7 @@ import { Tooltip, type TooltipProps } from '@mantine/core';
 
 type TooltipTargetProps = Pick<TooltipProps, 'label' | 'position' | 'disabled' | 'multiline' | 'maw' | 'openDelay' | 'withArrow'> & {
   children: React.ReactElement;
+  ref?: React.Ref<HTMLElement>;
 };
 
 export function TooltipTarget({

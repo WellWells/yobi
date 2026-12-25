@@ -61,9 +61,10 @@ export const FlowFolderSortModal: React.FC<Props> = ({ open, flows, unfiledCount
     setError('');
     setApplied(null);
     setUndone(null);
+    setModelUrl('');
     let cancelled = false;
     void flowFolderApi.getSortModel().then((url) => {
-      if (!cancelled) setModelUrl(url);
+      if (!cancelled) setModelUrl((picked) => picked || url);
     }).catch(() => {});
     return () => { cancelled = true; };
   }, [open]);

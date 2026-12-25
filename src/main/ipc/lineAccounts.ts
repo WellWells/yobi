@@ -1,10 +1,13 @@
 import { ipcMain } from 'electron';
+import { matchLineAccounts } from '../../shared/lineAccountMatch';
 import { botEnabledFor, LINE_SCOPE_ALL, normalizeLineAccounts, pcInUse, type LineAccountsConfig } from '../../shared/lineAccountsConfig';
 import { IPC } from '../../shared/types';
 import type { LineAccountsResult, LineAccountView } from '../../shared/types';
 import { config, saveConfig } from '../config';
 import { sendLog, sendToRenderer } from '../helpers';
 import { getLangCache, localizeUserFacingError, t } from '../i18n';
+import { followFailing } from '../line/lineHealth';
+import { lineAccountsRenamed, lineReaderSwitched } from '../line/readerSwitch';
 import { isLineError } from '../line/errors';
 import type { LineAccountInfo } from '../line/lineAccountResolve';
 import { shownAccountName } from '../line/lineAccountShownName';
@@ -38,6 +41,7 @@ export interface LineAccountsIpcDeps {
   manage(req: NativeAccountsRequest): Promise<NativeAccountsReply>;
   refresh(): Promise<void>;
   botSwitched?(): void;
+  renamed?(): void;
   pcSwitched?(on: boolean): void;
   signedIn?(account: string): Promise<void>;
   settling?(account: string): Promise<void>;
@@ -57,7 +61,8 @@ const LIVE: LineAccountsIpcDeps = {
   login: async (req) => (await import('../line/nativeAccountCalls')).nativeLogin(req),
   manage: async (req) => (await import('../line/nativeAccountCalls')).nativeAccounts(req),
   refresh: async () => (await import('../line/lineFollows')).refreshLineFollows(),
-  botSwitched: () => { void import('../line/readerSwitch').then(({ lineReaderSwitched }) => lineReaderSwitched()); },
+  botSwitched: lineReaderSwitched,
+  renamed: lineAccountsRenamed,
   pcSwitched: (on) => {
     void import('../line/sharedService').then(({ getSharedLineService }) => getSharedLineService().reset());
     sendToRenderer(IPC.LINE_PC_IN_USE_CHANGED, on);
@@ -97,13 +102,6 @@ export function logoutNotice(notes: readonly string[] | undefined): string {
   return lines.join('\n');
 }
 
-const FAILING_AFTER_MS = 3 * 60_000;
-
-function failing(follow: NativeFollowState | undefined): boolean {
-  if (!follow?.lastError) return false;
-  return follow.lastOkAt === undefined || Date.now() - follow.lastOkAt > FAILING_AFTER_MS;
-}
-
 function accountView(a: LineAccountInfo, follows: readonly NativeFollowState[], copying: boolean): LineAccountView {
   const follow = follows.find((f) => f.account === a.id);
   const ended = a.ended === true || follow?.ended === true;
@@ -116,7 +114,7 @@ function accountView(a: LineAccountInfo, follows: readonly NativeFollowState[], 
       sync: {
         running: follow?.running === true,
         ...(follow?.lastOkAt ? { lastOkAt: follow.lastOkAt } : {}),
-        ...(copying ? { copying: true } : ended ? { ended: true } : failing(follow) ? { failing: true } : {}),
+        ...(copying ? { copying: true } : ended ? { ended: true } : followFailing(follow, Date.now()) ? { failing: true } : {}),
       },
     } : {}),
   };
@@ -143,6 +141,21 @@ async function view(deps: LineAccountsIpcDeps, signIns: LineSignIns, own: SignIn
     ...(pcOff ? { pcOff: true } : {}),
     ...(unavailable ? { unavailable: true } : {}),
   };
+}
+
+export function followRestoredLineSettings(): void {
+  const on = pcInUse(normalizeLineAccounts(config.lineAccounts));
+  if (on) sendToRenderer(IPC.LINE_PC_IN_USE_CHANGED, on);
+  else LIVE.pcSwitched?.(on);
+  lineReaderSwitched();
+}
+
+async function refreshedThen(refreshed: Promise<void>, tell: (() => void) | undefined): Promise<void> {
+  try {
+    await refreshed;
+  } finally {
+    tell?.();
+  }
 }
 
 async function changed(deps: LineAccountsIpcDeps): Promise<void> {
@@ -179,13 +192,18 @@ export function registerLineAccountsHandlers(deps: LineAccountsIpcDeps = LIVE): 
     return run();
   });
 
-  ipcMain.handle(IPC.LINE_ACCOUNTS_LIST, () => guarded(() => show()));
+  ipcMain.handle(IPC.LINE_ACCOUNTS_LIST, (_event, written: unknown) => guarded(async () => {
+    const shown = await show();
+    if (!shown.ok || !text(written)) return shown;
+    const named = matchLineAccounts(text(written), await (await deps.accounts()).list());
+    return { ...shown, named: named.map((account) => account.id) };
+  }));
 
   ipcMain.handle(IPC.LINE_PC_IN_USE, () => pcInUse(normalizeLineAccounts(config.lineAccounts)));
 
   ipcMain.handle(IPC.LINE_ACCOUNTS_LABEL, (_event, id: unknown, label: unknown) => acting(async () => {
     await deps.manage({ op: 'label', account: text(id), label: text(label).trim() });
-    await changed(deps);
+    await refreshedThen(changed(deps), deps.renamed);
     return show();
   }));
 
@@ -193,8 +211,7 @@ export function registerLineAccountsHandlers(deps: LineAccountsIpcDeps = LIVE): 
     if (history !== 'keep' && history !== 'delete') throw new Error('history must be keep or delete');
     const account = text(id);
     const reply = await deps.manage({ op: 'logout', account, history });
-    await changed(deps);
-    deps.botSwitched?.();
+    await refreshedThen(changed(deps), deps.botSwitched);
     const result = await show({ notice: logoutNotice(reply.notes) });
     if (history === 'delete' && result.ok && !result.accounts.some((a) => a.id === account)) {
       await deps.forgetAccountData?.(account).catch((err: unknown) => {
@@ -223,8 +240,7 @@ export function registerLineAccountsHandlers(deps: LineAccountsIpcDeps = LIVE): 
     saveConfig({ lineAccounts: next });
     deps.log(`[line] LINE for PC ${on ? 'on' : 'off'}`);
     deps.pcSwitched?.(on);
-    await deps.refresh();
-    deps.botSwitched?.();
+    await refreshedThen(deps.refresh(), deps.botSwitched);
     return show();
   }));
 
@@ -238,8 +254,7 @@ export function registerLineAccountsHandlers(deps: LineAccountsIpcDeps = LIVE): 
     const next = { ...current, bot: { ...current.bot, [text(id)]: on === true } };
     config.lineAccounts = next;
     saveConfig({ lineAccounts: next });
-    await deps.refresh();
-    deps.botSwitched?.();
+    await refreshedThen(deps.refresh(), deps.botSwitched);
     return show();
   }));
 

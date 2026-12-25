@@ -35,6 +35,13 @@ export interface MetroDeparture {
   inMinutes?: number;
 }
 
+export interface MetroInterval {
+  peak?: number;
+  offPeak: number;
+  late?: number;
+  peakHours?: readonly string[];
+}
+
 export interface LegQuote {
   network: MetroNetwork;
   from: MetroNode;
@@ -44,10 +51,13 @@ export interface LegQuote {
   tickets?: readonly TicketPrice[];
   minutes?: number;
   route?: string;
+  quickest?: { route?: string };
   departures?: readonly MetroDeparture[];
   firstTrain?: string;
   lastTrain?: string;
+  headway?: MetroInterval;
   notes?: readonly string[];
+  caution?: string;
   sources: readonly string[];
 }
 
@@ -65,9 +75,21 @@ export interface MetroDeps {
   signal?: AbortSignal;
 }
 
+export interface MetroServiceDay {
+  trains: readonly {
+    minute: number;
+    arrive?: number;
+    type?: string;
+  }[];
+  line?: string;
+  change?: string;
+  guess?: boolean;
+}
+
 export interface NetworkSource {
   network: MetroNetwork;
   quote(from: MetroStation, to: MetroStation, when: QuoteWhen, deps: MetroDeps): Promise<LegQuote>;
+  serviceDay?(from: MetroStation, to: MetroStation, date: string, deps: MetroDeps): Promise<MetroServiceDay | null>;
 }
 
 export type MetroOperator = 'trtc' | 'tymc' | 'ntmetro' | 'tmrt' | 'krtc';

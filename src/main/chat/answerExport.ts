@@ -2,6 +2,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import type { CaptureFormat, CaptureSettings, MarkdownCaptureRequest } from '../../shared/types';
 import { cardStyleFromSettings, formatCardTime, mustShowPrompt } from '../../shared/captureCard';
+import type { CaptureChart } from '../../shared/turnCharts';
 import { resolveCardTitle } from '../../shared/markdownTitle';
 import { writeFileAtomic } from '../atomicWrite';
 import { captureMarkdownDocument } from '../capture';
@@ -16,6 +17,7 @@ export interface AnswerExportSource {
   title: string;
   prompt: string;
   provider: string;
+  charts?: CaptureChart[];
 }
 
 export function buildAnswerCaptureRequest(
@@ -37,7 +39,7 @@ export function buildAnswerCaptureRequest(
       summary: '',
       provider: source.provider,
       timestamp,
-      turns: [{ prompt, response: body, provider: source.provider, timestamp }],
+      turns: [{ prompt, response: body, provider: source.provider, timestamp, ...(source.charts?.length ? { charts: source.charts } : {}) }],
     },
     options: {
       mode: 'save',

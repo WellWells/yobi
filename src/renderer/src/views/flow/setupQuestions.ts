@@ -1,12 +1,14 @@
 import { isUsableWatchFolder } from '../../../../shared/flowFileTrigger';
 import { MAX_MESSAGE_CHATS, isMessageSourcePlatform, messageTriggerChats } from '../../../../shared/flowMessageTrigger';
 import { missingRequiredVariables } from '../../../../shared/flowVariables';
-import type { FlowDefinition, FlowSetupNeed, FlowVariable, MessageSourcePlatform, SkillType } from '../../../../shared/types';
+import { parseBotPlatform } from '../../../../shared/types';
+import type { BotPlatform, FlowDefinition, FlowSetupNeed, FlowVariable, MessageSourcePlatform, SkillInstance, SkillType } from '../../../../shared/types';
 
 type Translate = (key: string) => string;
 
 const WATCH_FOLDER_QUESTION_KEY = 'trigger.watchFolder';
 export const MESSAGE_CHATS_QUESTION_KEY = 'trigger.messageChats';
+export const CALENDAR_QUESTION_KEY = 'step.calendar';
 
 export const WIZARD_SETUP_NEEDS: readonly FlowSetupNeed[] = ['line', 'mailbox', 'email', 'telegram'];
 
@@ -59,14 +61,60 @@ export function withMessageChats(flow: FlowDefinition, chats: readonly string[])
   return { ...flow, trigger: { ...flow.trigger, messageChats: [...chats] } };
 }
 
+export function withMessageAccount(flow: FlowDefinition, account: string): FlowDefinition {
+  const { messageAccount: _replaced, ...trigger } = flow.trigger;
+  return { ...flow, trigger: { ...trigger, ...(account ? { messageAccount: account } : {}), messageChats: [] } };
+}
+
+const remindsOfEvents = (step: SkillInstance): boolean => step.type === 'calendar' && step.config.range === 'soon';
+
+function calendarQuestion(flow: FlowDefinition, t: Translate): FlowVariable | null {
+  const step = flow.steps.find(remindsOfEvents);
+  if (!step) return null;
+  return {
+    key: CALENDAR_QUESTION_KEY,
+    type: 'text',
+    label: t('flow.skill.calendar.calendar'),
+    question: t('flow.templates.beforeEvent.calendar.question'),
+    hint: t('flow.templates.beforeEvent.calendar.hint'),
+    value: step.config.calendar ?? '',
+    required: true,
+  };
+}
+
+export function withCalendar(flow: FlowDefinition, calendar: string): FlowDefinition {
+  return { ...flow, steps: flow.steps.map((step) => (remindsOfEvents(step) ? { ...step, config: { ...step.config, calendar } } : step)) };
+}
+
+const readsLine = (step: SkillInstance): boolean => step.type === 'line_read';
+
+export function readsLineChats(flow: FlowDefinition): boolean {
+  return flow.steps.some(readsLine);
+}
+
+export function lineReadAccount(flow: FlowDefinition): string {
+  return flow.steps.find(readsLine)?.config.account ?? '';
+}
+
+export function withLineReadAccount(flow: FlowDefinition, account: string): FlowDefinition {
+  return {
+    ...flow,
+    steps: flow.steps.map((step) => (readsLine(step) ? { ...step, config: { ...step.config, account } } : step)),
+    ...(flow.variables ? { variables: flow.variables.map((variable) => (variable.type === 'lineChat' ? { ...variable, value: '' } : variable)) } : {}),
+  };
+}
+
+export function accountOfLineChat(key: string, steps: readonly SkillInstance[]): string {
+  return steps.find((step) => readsLine(step) && (step.config.chat ?? '').includes(`{{var.${key}}}`))?.config.account ?? '';
+}
+
 function triggerQuestion(flow: FlowDefinition, t: Translate): FlowVariable | null {
   return watchFolderQuestion(flow, t) ?? messageChatsQuestion(flow, t);
 }
 
 export function setupQuestions(flow: FlowDefinition, t: Translate): FlowVariable[] {
-  const trigger = triggerQuestion(flow, t);
-  const variables = (flow.variables ?? []).filter((variable) => !variable.hiddenInSetup);
-  return trigger ? [trigger, ...variables] : variables;
+  const asked = [triggerQuestion(flow, t), calendarQuestion(flow, t)].filter((question) => question !== null);
+  return [...asked, ...(flow.variables ?? []).filter((variable) => !variable.hiddenInSetup)];
 }
 
 function triggerAnswerMissing(flow: FlowDefinition, question: FlowVariable): boolean {
@@ -80,5 +128,26 @@ function triggerAnswerMissing(flow: FlowDefinition, question: FlowVariable): boo
 export function setupMissing(flow: FlowDefinition, t: Translate): FlowVariable[] {
   const trigger = triggerQuestion(flow, t);
   const triggerMissing = trigger && triggerAnswerMissing(flow, trigger) ? [trigger] : [];
-  return [...triggerMissing, ...missingRequiredVariables(flow)];
+  const calendar = calendarQuestion(flow, t);
+  const calendarMissing = calendar && !calendar.value ? [calendar] : [];
+  return [...triggerMissing, ...calendarMissing, ...missingRequiredVariables(flow).filter((variable) => variable.type !== 'chat')];
+}
+
+export function recipientLeftForLater(flow: FlowDefinition): boolean {
+  return missingRequiredVariables(flow).some((variable) => variable.type === 'chat');
+}
+
+function sendingPlatform(flow: FlowDefinition): BotPlatform | null {
+  const step = flow.steps.find(({ type }) => type === 'bot');
+  if (!step) return null;
+  const written = (step.config.platform ?? '').replace(/^\{\{var\.(\w+)\}\}$/, (_all, key: string) => (
+    flow.variables?.find((variable) => variable.key === key)?.value ?? ''
+  ));
+  return parseBotPlatform(written) ?? 'telegram';
+}
+
+export function pushBotMissing(flow: FlowDefinition, ready: ReadonlySet<BotPlatform>): BotPlatform | null {
+  if (!flow.variables?.some((variable) => variable.type === 'chat' && variable.required)) return null;
+  const platform = sendingPlatform(flow);
+  return platform && platform !== 'lineSelf' && !ready.has(platform) ? platform : null;
 }

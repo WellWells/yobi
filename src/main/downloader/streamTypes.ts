@@ -6,6 +6,7 @@ export interface ByteRange {
 export interface SegmentRef {
   url: string;
   range?: ByteRange;
+  pieceBytes?: number;
 }
 
 export interface SegmentPlan {
@@ -13,8 +14,8 @@ export interface SegmentPlan {
   durationS: number;
 }
 
-export function progressivePlan(url: string, durationS = 0): SegmentPlan {
-  return { segments: [{ url }], durationS };
+export function progressivePlan(url: string, durationS = 0, pieceBytes?: number): SegmentPlan {
+  return { segments: [{ url, ...(pieceBytes ? { pieceBytes } : {}) }], durationS };
 }
 
 export function planExactBytes(plan: SegmentPlan): number | null {

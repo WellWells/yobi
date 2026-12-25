@@ -111,6 +111,10 @@ export function cachedInputShare(usage: TokenUsage): number {
   return Math.min(100, Math.round((usage.cached / usage.input) * 100));
 }
 
+export function shownTokens(usage: TokenUsage): string {
+  return `${usage.exact ? '' : '~'}${formatTokenCount(usage.input + usage.output)}`;
+}
+
 export function formatTokenCount(value: number): string {
   const safe = Number.isFinite(value) && value > 0 ? Math.round(value) : 0;
   if (safe < 1_000) return String(safe);

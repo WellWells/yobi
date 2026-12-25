@@ -68,15 +68,27 @@ export function wordpressFacts($: CheerioAPI, html: string, url: string): PostFa
   };
 }
 
-function containerOf($: CheerioAPI, id: string): { element: Element; text: string } | null {
+const MIN_PART_PARAGRAPHS = 2;
+
+function isPartOfStory($: CheerioAPI, other: Element, main: Element): boolean {
+  const article = $(main).closest('article').get(0);
+  return article !== undefined
+    && $(other).closest('article').get(0) === article
+    && $(other).attr('class') === $(main).attr('class')
+    && $(other).find(main).length === 0
+    && $(main).find(other).length === 0
+    && $(other).find('p').length >= MIN_PART_PARAGRAPHS;
+}
+
+function containersOf($: CheerioAPI, id: string): { elements: Element[]; text: string } | null {
   const scope = $(`#post-${id}, .post-${id}`).length > 0 ? `:is(#post-${id}, .post-${id}) ` : '';
   for (const container of CONTAINERS) {
-    let best: { element: Element; text: string } | null = null;
-    for (const element of $(`${scope}${container}`).toArray().filter(isTag)) {
-      const text = textOf($, element, AROUND_THE_POST);
-      if (text.length > (best?.text.length ?? 0)) best = { element, text };
-    }
-    if (best) return best;
+    const found = $(`${scope}${container}`).toArray().filter(isTag).map((element) => ({ element, text: textOf($, element, AROUND_THE_POST) }));
+    const best = found.reduce((longest, one) => (one.text.length > longest.text.length ? one : longest), { element: null as Element | null, text: '' });
+    const { element } = best;
+    if (!element) continue;
+    const parts = found.filter((one) => one.element === element || (one.text && isPartOfStory($, one.element, element)));
+    return { elements: parts.map((one) => one.element), text: parts.map((one) => one.text).join('\n\n') };
   }
   return null;
 }
@@ -92,12 +104,12 @@ export const wordpressReader: PageSiteReader = {
     const $ = load(html);
     const id = wordpressPostId(html);
     if (!id || isForSubscribers(articleNode(jsonLdNodes(html)))) return null;
-    const body = containerOf($, id);
+    const body = containersOf($, id);
     if (!body?.text) return null;
-    const pictures = $(body.element).clone();
+    const pictures = $('<div>').append($(body.elements).clone());
     pictures.find(AROUND_THE_POST).remove();
     const holder = pictures.get(0);
     const paged = $(PAGER).find('a[href]').length > 0;
-    return wordpressPage(wordpressFacts($, html, url), body.text, holder ? bodyPictures($, holder, url) : [], url, paged);
+    return wordpressPage(wordpressFacts($, html, url), body.text, holder && isTag(holder) ? bodyPictures($, holder, url) : [], url, paged);
   },
 };

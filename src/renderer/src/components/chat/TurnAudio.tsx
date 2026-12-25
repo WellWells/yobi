@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ActionIcon, Box, Group, Slider, Stack, Text } from '@mantine/core';
 import { Pause, Play } from 'lucide-react';
-import { turnMediaUrl } from '../../../../shared/turnMedia';
+import { mediaSrc } from '../../utils/mediaSrc';
 import { formatDuration } from '../../../../shared/ytdl';
 import { useI18nStore } from '../../store/i18nStore';
 
@@ -70,7 +70,7 @@ export const TurnAudio: React.FC<{ file: string; onError: () => void }> = ({ fil
       <Box
         component="audio"
         ref={audioRef}
-        src={turnMediaUrl(file)}
+        src={mediaSrc(file)}
         preload="metadata"
         onLoadedMetadata={(event: React.SyntheticEvent<HTMLAudioElement>) => setDuration(event.currentTarget.duration)}
         onTimeUpdate={(event: React.SyntheticEvent<HTMLAudioElement>) => setPosition(event.currentTarget.currentTime)}

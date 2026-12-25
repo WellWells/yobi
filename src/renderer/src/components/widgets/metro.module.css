@@ -1,0 +1,171 @@
+.line + .line {
+  margin-top: 14px;
+}
+
+.lineName {
+  display: block;
+  padding: 0 4px 4px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.ways {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.way {
+  border-top: 1px solid var(--border);
+}
+
+.face {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) 1rem;
+  column-gap: 16px;
+  align-items: baseline;
+  width: 100%;
+  padding: 9px 4px;
+  color: inherit;
+  font-size: inherit;
+  line-height: 1.5;
+  text-align: start;
+}
+
+@media (hover: hover) {
+  button.face:hover {
+    background: var(--bg-hover);
+  }
+}
+
+.face:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.toward {
+  font-size: var(--font-size-md);
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.facts {
+  min-width: 0;
+}
+
+.coming {
+  display: block;
+  font-size: var(--font-size-md);
+  color: var(--text-primary);
+}
+
+.known {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 14px;
+  color: var(--text-muted);
+}
+
+.gap {
+  display: flex;
+  gap: 6px;
+  color: var(--text-primary);
+}
+
+.gapMark {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 1.5em;
+  color: var(--warning-text);
+}
+
+.mark {
+  display: flex;
+  align-self: center;
+  color: var(--text-muted);
+}
+
+.face[aria-expanded='true'] .mark {
+  transform: rotate(180deg);
+}
+
+.day {
+  padding: 2px 4px 12px;
+}
+
+.trains {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
+  gap: 6px 12px;
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+
+.train {
+  position: relative;
+  color: var(--text-secondary);
+}
+
+.time {
+  font-size: var(--font-size-md);
+  color: var(--text-primary);
+}
+
+.train[data-next] .time {
+  font-weight: 700;
+}
+
+.train[data-passed] :is(.time, .kind) {
+  color: var(--text-muted);
+}
+
+.press {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 10px;
+  margin: 8px 0;
+}
+
+@container widget (max-width: 30rem) {
+  .face {
+    grid-template: 'toward mark' 'facts facts' / minmax(0, 1fr) 1rem;
+    column-gap: 10px;
+  }
+
+  .toward {
+    grid-area: toward;
+  }
+
+  .facts {
+    grid-area: facts;
+  }
+
+  .mark {
+    grid-area: mark;
+  }
+
+  .trains {
+    grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr));
+  }
+}
+
+@container widget (max-width: 13rem) {
+  .small {
+    height: auto;
+  }
+
+  .small :global(.mantine-Button-label) {
+    white-space: normal;
+  }
+}
+
+@media (pointer: coarse) and (max-width: 899px) {
+  .small {
+    min-height: 40px;
+  }
+}

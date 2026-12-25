@@ -98,9 +98,10 @@ function KnowledgeRowView({
             <TriangleExclamationPoint size={13} color="var(--warning-text)" style={{ flexShrink: 0 }} aria-label={warning} />
           </Tooltip>
         )}
-        {!isRenaming && indexing && status && status.total > 0 && (
+        {}
+        {!isRenaming && (warning || (indexing && status && status.total > 0)) && (
           <Text component="span" fz="var(--font-size-xs)" className={`${styles.timestamp} ${styles.folderCount}`}>
-            {`${status.done}/${status.total}`}
+            {indexing && status && status.total > 0 ? `${status.done}/${status.total}` : ''}
           </Text>
         )}
       </Group>

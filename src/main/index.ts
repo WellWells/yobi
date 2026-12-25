@@ -45,6 +45,8 @@ import { registerWorkerClientHints } from './clientHints';
 import { systemAcceptLanguages } from './chromeIdentity';
 import { SITE_PARTITIONS } from './siteAccounts';
 import { READER_PARTITIONS } from './sitePage';
+import { X_READER_PARTITION } from './xReaderPartition';
+import { WORKER_PARTITION } from './workerPartition';
 import { handleTurnMediaScheme, registerTurnMediaScheme } from './turnMediaProtocol';
 import { installPageRequestFilters } from './requestFilter';
 import { refusePageReaderDownloads } from './downloadGuard';
@@ -54,6 +56,8 @@ import { startModelCatalogRefresh } from './modelCatalogRefresh';
 import { startDownloadsSweep } from './downloadsCache';
 import { startTrashSweep } from './conversationTrash';
 import { broadcastTrashChanged } from './ipc/conversationTrash';
+import { startRestorePointSweep } from './backup';
+import { broadcastRestorePoints } from './ipc/backup';
 import { fileBotConversationsOnce } from './conversationFolderMigration';
 import { cleanupYtdlJobs, migrateLegacyToolFolders, startYtdlUpdateSchedule, stopYtdlUpdateSchedule } from './youtubeDownload';
 import { startManagedToolUpdates, stopManagedToolUpdates } from './managedTools';
@@ -82,6 +86,7 @@ import { handleDiscardedTask, keepQueuedQuestions } from './taskReporting';
 import { holdQuitForUnansweredSends, keepQuestionAtQuit } from './chat/unansweredAtQuit';
 import { createLineRuntime } from './bootstrap/lineSetup';
 import { createSocketBotRuntimes } from './bootstrap/socketBotSetup';
+import { createYobiApiRuntime } from './bootstrap/yobiApiSetup';
 import { startLineFollows } from './line/lineFollows';
 import { initMcp } from './bootstrap/mcpSetup';
 import { applyChatTargetDefault } from './bootstrap/chatTargetSetup';
@@ -160,6 +165,10 @@ const lineRuntime = createLineRuntime({
   getFlowManager: () => flowManager,
 });
 
+const yobiApiRuntime = createYobiApiRuntime({
+  getFlowManager: () => flowManager,
+});
+
 const socketBots = createSocketBotRuntimes({
   getFlowManager: () => flowManager,
 });
@@ -176,7 +185,7 @@ app.whenReady().then(async () => {
 
   await applyPendingFactoryReset();
 
-  session.fromPartition('persist:gemini').setUserAgent(CLEAN_UA);
+  session.fromPartition(WORKER_PARTITION).setUserAgent(CLEAN_UA);
   setGeminiCookieReader(() => getAccountStatus('gemini'));
   void refreshGeminiSignIn();
   session.fromPartition('persist:url-parser').setUserAgent(CLEAN_UA);
@@ -191,12 +200,12 @@ app.whenReady().then(async () => {
     return true;
   });
   const siteLanguages = systemAcceptLanguages();
-  const sitePartitions = [...new Set([...SITE_PARTITIONS, ...READER_PARTITIONS])];
+  const sitePartitions = [...new Set([...SITE_PARTITIONS, ...READER_PARTITIONS, X_READER_PARTITION])];
   for (const partition of sitePartitions) session.fromPartition(partition).setUserAgent(CLEAN_UA, siteLanguages);
 
   installPageRequestFilters((partition) => session.fromPartition(partition));
 
-  registerWorkerClientHints(session.fromPartition('persist:gemini'));
+  registerWorkerClientHints(session.fromPartition(WORKER_PARTITION));
   registerWorkerClientHints(session.fromPartition('persist:url-parser'));
   registerWorkerClientHints(session.fromPartition('persist:browser-flow'));
   registerWorkerClientHints(session.fromPartition('persist:youtube'));
@@ -219,7 +228,7 @@ app.whenReady().then(async () => {
   reportStoreRecoveries();
 
   flowManager = initFlowManager({ queue, telegramRuntime, lineRuntime, socketBots });
-  setYobiControlHost(yobiControlHostFor(flowManager, queue));
+  setYobiControlHost(yobiControlHostFor(flowManager, queue, { telegram: telegramRuntime, line: lineRuntime, socket: socketBots }));
   initMcp();
 
   if (process.platform === 'darwin' && getMainWin()?.isVisible()) {
@@ -234,6 +243,7 @@ app.whenReady().then(async () => {
     telegramRuntime,
     lineRuntime,
     socketBots,
+    yobiApiRuntime,
     getMainWin,
     bindHotkey,
     bindQuickExportHotkey,
@@ -251,6 +261,7 @@ app.whenReady().then(async () => {
   telegramRuntime.syncWithConfig().catch(() => undefined);
   lineRuntime.syncWithConfig().catch(() => undefined);
   for (const runtime of Object.values(socketBots)) void runtime.syncWithConfig();
+  void yobiApiRuntime.syncWithConfig();
   startModelCatalogRefresh();
   void migrateLegacyToolFolders().catch((err) => sendLog(`⚠️ Could not move the download tools into fixed folders: ${err instanceof Error ? err.message : String(err)}`));
   startYtdlUpdateSchedule();
@@ -258,6 +269,7 @@ app.whenReady().then(async () => {
   void cleanupYtdlJobs().catch(() => {});
   startDownloadsSweep();
   startTrashSweep(() => { void broadcastTrashChanged(); });
+  startRestorePointSweep(() => { void broadcastRestorePoints(); });
   void fileBotConversationsOnce().catch((err: unknown) => {
     sendLog(`⚠️ Could not file the bot conversations into folders: ${err instanceof Error ? err.message : String(err)}`);
   });
@@ -286,6 +298,7 @@ app.on('before-quit', (event) => {
   void telegramRuntime.shutdown();
   void lineRuntime.shutdown();
   for (const runtime of Object.values(socketBots)) void runtime.shutdown();
+  void yobiApiRuntime.shutdown();
 });
 
 app.on('quit', () => {

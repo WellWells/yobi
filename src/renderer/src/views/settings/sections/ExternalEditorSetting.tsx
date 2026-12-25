@@ -4,9 +4,9 @@ import { AppTextInput, FitSelectDropdown, SectionCard, SettingField, SettingRow 
 import { composerEditorApi } from '../../../api/electronApi';
 import { useResolvedCombo } from '../../../store/shortcutStore';
 import { comboLabel } from '../../../../../shared/shortcuts';
-import { isMac } from '../../../utils/keyLabels';
 import { isComposingKey } from '../../../utils/imeKeys';
-import { hostPlatform } from '../../../utils/hostPlatform';
+import { computerIsMac, computerPlatform } from '../../../utils/computerPlatform';
+import { AtComputer } from '../../../components/AtComputer';
 import type { ExternalEditorSettings } from '../../../../../shared/types';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
 
@@ -16,9 +16,9 @@ interface Props {
   sectionGap: number;
 }
 
-const SYSTEM_EDITOR_KEY = hostPlatform === 'win32'
+const SYSTEM_EDITOR_KEY = computerPlatform === 'win32'
   ? 'settings.editor.system.win'
-  : hostPlatform === 'darwin' ? 'settings.editor.system.mac' : 'settings.editor.system.linux';
+  : computerPlatform === 'darwin' ? 'settings.editor.system.mac' : 'settings.editor.system.linux';
 
 export function editorOptions(
   settings: ExternalEditorSettings,
@@ -36,7 +36,7 @@ export function editorOptions(
 export const ExternalEditorSetting: React.FC<Props> = ({ t, visible, sectionGap }) => {
   const [settings, setSettings] = useState<ExternalEditorSettings | null>(null);
   const [command, setCommand] = useState('');
-  const shortcut = comboLabel(useResolvedCombo('chat.externalEditor'), isMac);
+  const shortcut = comboLabel(useResolvedCombo('chat.externalEditor'), computerIsMac);
 
   const load = useCallback(async (): Promise<void> => {
     const next = await composerEditorApi.getSettings();
@@ -62,13 +62,15 @@ export const ExternalEditorSetting: React.FC<Props> = ({ t, visible, sectionGap 
           label={t('settings.editor.title')}
           hint={fillTemplate(t('settings.editor.hint'), { shortcut })}
           control={(
-            <FitSelectDropdown
-              aria-label={t('settings.editor.title')}
-              value={settings.choice}
-              options={editorOptions(settings, t)}
-              onDropdownOpen={() => { void load(); }}
-              onChange={(choice) => { void save(choice, command); }}
-            />
+            <AtComputer>
+              <FitSelectDropdown
+                aria-label={t('settings.editor.title')}
+                value={settings.choice}
+                options={editorOptions(settings, t)}
+                onDropdownOpen={() => { void load(); }}
+                onChange={(choice) => { void save(choice, command); }}
+              />
+            </AtComputer>
           )}
         />
         {settings.choice === 'custom' && (
@@ -76,15 +78,17 @@ export const ExternalEditorSetting: React.FC<Props> = ({ t, visible, sectionGap 
             label={t('settings.editor.command.label')}
             hint={t('settings.editor.command.hint')}
           >
-            <AppTextInput
-              value={command}
-              mono
-              tone="body"
-              placeholder={t('settings.editor.command.placeholder')}
-              onChange={(event) => setCommand(event.target.value)}
-              onBlur={() => { if (command.trim() !== settings.command) void save('custom', command); }}
-              onKeyDown={(event) => { if (event.key === 'Enter' && !isComposingKey(event.nativeEvent)) event.currentTarget.blur(); }}
-            />
+            <AtComputer>
+              <AppTextInput
+                value={command}
+                mono
+                tone="body"
+                placeholder={t('settings.editor.command.placeholder')}
+                onChange={(event) => setCommand(event.target.value)}
+                onBlur={() => { if (command.trim() !== settings.command) void save('custom', command); }}
+                onKeyDown={(event) => { if (event.key === 'Enter' && !isComposingKey(event.nativeEvent)) event.currentTarget.blur(); }}
+              />
+            </AtComputer>
           </SettingField>
         )}
       </Stack>

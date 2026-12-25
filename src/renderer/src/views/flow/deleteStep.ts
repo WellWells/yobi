@@ -1,5 +1,6 @@
 import { showAppNotice } from '../../hooks/useUiNotifications';
 import { useFlowStore } from '../../store/useFlowStore';
+import { locateStep } from './outline/locateStep';
 import { fillTemplate } from '../../../../shared/fillTemplate';
 
 export function deleteStepWithUndo(
@@ -19,6 +20,7 @@ export function deleteStepWithUndo(
       label: t('trash.undo'),
       run: () => {
         useFlowStore.getState().restoreRemovedSteps(flowId, removed);
+        locateStep(stepId, { mark: true });
         onUndo?.();
       },
     },

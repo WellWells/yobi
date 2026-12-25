@@ -102,10 +102,8 @@ export interface PreparedSend {
   createdTime: number;
   chatId: string;
   from: string;
-  account: string;
   text: string;
   keys: ReadyKeys;
-  openChat?: boolean;
   dedupeKey: string;
   mentionMeta: string;
   replyTo: string;
@@ -124,10 +122,9 @@ export interface SendTarget {
   contactWarning: string;
 }
 
-export function resolveSendTarget(reader: LineReader, to: string, cmd = 'send', openChats = false): SendTarget {
+export function resolveSendTarget(reader: LineReader, to: string, cmd = 'send'): SendTarget {
   const chat = reader.resolveChatInfo(to, true);
   const chatId = chat.chat_id;
-  if (openChats && chat.type === 'open') return { chatId, toName: chat.name || chatId, chatType: chat.type, from: '', contactWarning: '' };
   const group = chatId.startsWith('c');
   if (!chatId.startsWith('u') && !group) {
     throw new LineError(
@@ -150,7 +147,6 @@ export interface PrepareOptions {
   replyReader?: LineReader;
   mention?: readonly string[];
   mentionAll?: boolean;
-  native?: boolean;
 }
 
 function planChatMentions(reader: LineReader, chatId: string, text: string, opt: PrepareOptions): MentionSpan[] {
@@ -175,9 +171,7 @@ export async function prepareSend(
   now: number,
   opt: PrepareOptions = {},
 ): Promise<PreparedSend> {
-  const target = resolveSendTarget(reader, to, 'send', true);
-  if (target.chatType === 'open') return prepareOpenChatSend(reader, target, text, normalized, now, opt);
-  const { chatId, toName, chatType, from, contactWarning } = target;
+  const { chatId, toName, chatType, from, contactWarning } = resolveSendTarget(reader, to);
   const replyTo = opt.replyTo ?? '';
   const reply = replyTo ? replyTarget(opt.replyReader ?? reader, chatId, replyTo) : undefined;
   const spans = planChatMentions(reader, chatId, text, opt);
@@ -206,51 +200,9 @@ export async function prepareSend(
     verified: false,
   };
   const prepared: PreparedSend = {
-    plan, clientId, createdTime: now, chatId, from, account: from, text, replyTo, keys: { version, keys },
+    plan, clientId, createdTime: now, chatId, from, text, replyTo, keys: { version, keys },
     dedupeKey: dedupeKey(text, spans), mentionMeta: spans.length > 0 ? mentionMeta(spans) : '',
   };
   if (contactWarning) prepared.contactWarning = contactWarning;
   return prepared;
-}
-
-export const OPEN_CHAT_OPTIONS_TEXT = 'reply_to, mention and mention_all are not supported in open chats';
-
-function openChatMember(reader: LineReader, chatId: string, native: boolean): string {
-  const row = reader.access().get(
-    "SELECT coalesce(s._myMemberId,'') AS me FROM _squareChat c JOIN _square s ON s._mid=c._squareMid WHERE c._squareChatMid=?",
-    [chatId],
-  );
-  const me = typeof row?.me === 'string' ? row.me : '';
-  if (me) return me;
-  const cure = native ? 'run line_sync with full: true (it reads the list of your open chats again)' : 'open the chat in LINE once';
-  throw new LineError('DB_UNREADABLE', `your member id in the open chat's community is not stored; ${cure}, then retry`);
-}
-
-function prepareOpenChatSend(reader: LineReader, target: SendTarget, text: string, normalized: boolean, now: number, opt: PrepareOptions): PreparedSend {
-  if (opt.replyTo || (opt.mention?.length ?? 0) > 0 || opt.mentionAll) throw new LineError('INVALID_ARGUMENT', OPEN_CHAT_OPTIONS_TEXT);
-  const account = reader.myMid();
-  const from = openChatMember(reader, target.chatId, opt.native === true);
-  const plan: SendPlan = {
-    to: target.chatId,
-    to_name: target.toName,
-    chat_type: target.chatType,
-    from,
-    text,
-    text_length: [...text].length,
-    text_sha256: sha256Hex(text),
-    normalized,
-    sender_key_id: 0,
-    receiver_key_id: 0,
-    e2ee_version: 0,
-    chunk_sizes: [],
-    body_bytes: 0,
-    endpoint: '',
-    dry_run: true,
-    sent: false,
-    verified: false,
-  };
-  return {
-    plan, clientId: newClientMessageID(), createdTime: now, chatId: target.chatId, from, account, text, replyTo: '',
-    keys: { version: 0, keys: NO_SEND_KEYS }, openChat: true, dedupeKey: dedupeKey(text, []), mentionMeta: '',
-  };
 }

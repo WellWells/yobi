@@ -20,6 +20,7 @@ export interface LineChatPickerProps {
   placeholder?: string;
   variables?: readonly FlowVariable[];
   account?: string;
+  openChats?: boolean;
   unavailable?: string;
 }
 
@@ -29,7 +30,7 @@ function splitIds(value: string): string[] {
   return value.split(',').map((id) => id.trim()).filter(Boolean);
 }
 
-export const LineChatPicker: React.FC<LineChatPickerProps> = ({ value, onChange, label, hint, placeholder, variables, account = '', unavailable }) => {
+export const LineChatPicker: React.FC<LineChatPickerProps> = ({ value, onChange, label, hint, placeholder, variables, account = '', openChats = true, unavailable }) => {
   const t = useI18nStore((s) => s.t);
   const openSettingsCategory = useAppStore((s) => s.openSettingsCategory);
   const currentView = useAppStore((s) => s.currentView);
@@ -61,7 +62,7 @@ export const LineChatPicker: React.FC<LineChatPickerProps> = ({ value, onChange,
   );
 
   const options = useMemo(() => {
-    const chats = shown?.ok ? shown.chats : [];
+    const chats = shown?.ok ? shown.chats.filter((chat) => openChats || chat.type !== 'open') : [];
     const labels = distinctChatLabels(
       chats.map((chat) => ({ id: chat.id, name: chat.name, kind: chat.type })),
       t,
@@ -88,7 +89,7 @@ export const LineChatPicker: React.FC<LineChatPickerProps> = ({ value, onChange,
       missingGroup: t(loading ? 'flow.skill.line_read.chat.loading' : 'flow.skill.line_read.chatGroup.unavailable'),
     });
     return [...groups, ...saved];
-  }, [shown, selected, t, variables, names]);
+  }, [shown, openChats, selected, t, variables, names]);
 
   const loading = shown === null;
   const failed = shown !== null && !shown.ok;

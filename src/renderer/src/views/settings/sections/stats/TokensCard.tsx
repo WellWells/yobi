@@ -1,10 +1,9 @@
 import React from 'react';
-import { Group, Stack, Text } from '@mantine/core';
+import { Stack, Text } from '@mantine/core';
 import { Coins } from 'lucide-react';
-import { SectionCard, SectionTitle } from '../../components';
 import { TrendBarChart } from '../../../../components/TrendBarChart';
 import { formatTokenCount } from '../../../../../../shared/tokenEstimate';
-import { Figure, HelpDot, LegendItem } from './parts';
+import { Figure, Legend, LegendItem, StatCard } from './parts';
 import type { StatsAggregate } from './aggregate';
 import { TOKEN_COLORS } from './colors';
 
@@ -17,11 +16,7 @@ export const TokensCard: React.FC<Props> = ({ stats, t }) => {
   const total = stats.tokens.input + stats.tokens.output;
   if (total === 0) return null;
   return (
-    <SectionCard>
-      <Group gap={7} align="center" mb={10} wrap="nowrap">
-        <SectionTitle icon={<Coins size={15} />} label={t('settings.stats.tokens')} mb={0} />
-        <HelpDot hint={t('settings.stats.tokens.hint')} />
-      </Group>
+    <StatCard icon={<Coins size={15} />} title={t('settings.stats.tokens')} hint={t('settings.stats.tokens.hint')}>
       <Stack gap={16}>
         {}
         <Figure
@@ -53,7 +48,7 @@ export const TokensCard: React.FC<Props> = ({ stats, t }) => {
             },
           ]}
         />
-        <Group gap={2} wrap="wrap">
+        <Legend>
           <LegendItem
             color={TOKEN_COLORS.input}
             label={t('settings.stats.tokens.input')}
@@ -66,8 +61,8 @@ export const TokensCard: React.FC<Props> = ({ stats, t }) => {
             value={stats.tokens.output.toLocaleString()}
             hint={t('settings.stats.tokens.output.hint')}
           />
-        </Group>
+        </Legend>
       </Stack>
-    </SectionCard>
+    </StatCard>
   );
 };

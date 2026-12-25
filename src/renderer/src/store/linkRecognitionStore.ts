@@ -6,6 +6,7 @@ import type { LinkRecognitionState, LinkRecognitionTarget, LinkSiteFilter } from
 
 const BEFORE_LOAD: LinkRecognitionState = {
   maps: true,
+  sitesOn: true,
   sites: LINK_SITE_ROWS.map((row) => ({ site: row.id, on: true })),
 };
 

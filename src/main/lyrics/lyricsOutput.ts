@@ -1,6 +1,7 @@
-import { getLangCache, t } from '../i18n';
+import { t } from '../i18n';
 import { strictYoutubeVideoId, youtubeWatchUrl } from '../../shared/youtubeUrl';
 import { LRCLIB_ORIGIN, type LyricsFind, type LyricsQuery, type LyricsService } from './lyricsService';
+import { askerStrings } from '../askerLanguage';
 
 export interface LyricsDocument {
   title: string;
@@ -142,13 +143,13 @@ export async function resolveLyrics(input: LyricsRequest, sources: LyricsSources
 
 export function lyricsLookupMessage(answer: LyricsAnswer): string {
   const artists = !answer.query.artist ? answer.found?.matches.map((song) => song.artist) : undefined;
-  if (artists?.length) return t(getLangCache(), 'lyrics.whichArtist', { title: answer.query.title, artists: [...new Set(artists)].join(' / ') });
-  return t(getLangCache(), answer.instrumental ? 'lyrics.instrumental' : 'lyrics.unavailable');
+  if (artists?.length) return t(askerStrings(), 'lyrics.whichArtist', { title: answer.query.title, artists: [...new Set(artists)].join(' / ') });
+  return t(askerStrings(), answer.instrumental ? 'lyrics.instrumental' : 'lyrics.unavailable');
 }
 
 export function lyricsReply(doc: LyricsDocument): string {
   const title = [doc.artist, doc.title].filter(Boolean).join(' — ').replace(/[\r\n]+/g, ' ');
   const caption = doc.source === 'YouTube'
-    ? t(getLangCache(), doc.auto ? 'lyrics.autoCaptions' : 'lyrics.captions', { language: doc.language ?? '' }) : '';
+    ? t(askerStrings(), doc.auto ? 'lyrics.autoCaptions' : 'lyrics.captions', { language: doc.language ?? '' }) : '';
   return [[title, caption].filter(Boolean).join('\n'), doc.text.trim().replace(/\r\n?/g, '\n')].join('\n\n');
 }

@@ -17,9 +17,17 @@ export function formatExchangeTime(epochSec: number, offsetSec: number): string 
   return `${iso.slice(0, 10)} ${iso.slice(11, 16)} (${utcOffsetLabel(offsetSec)})`;
 }
 
+const ZONE_FORMATS = new Map<string, Intl.DateTimeFormat>();
+
+function zoneFormat(zone: string): Intl.DateTimeFormat {
+  const format = ZONE_FORMATS.get(zone) ?? new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'longOffset' });
+  ZONE_FORMATS.set(zone, format);
+  return format;
+}
+
 export function offsetFromZone(zone: string, epochSec: number): number | null {
   try {
-    const part = new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'longOffset' })
+    const part = zoneFormat(zone)
       .formatToParts(new Date(epochSec * 1_000))
       .find((p) => p.type === 'timeZoneName')?.value ?? '';
     if (part === 'GMT') return 0;

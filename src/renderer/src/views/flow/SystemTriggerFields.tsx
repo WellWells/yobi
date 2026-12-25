@@ -4,7 +4,7 @@ import { SYSTEM_EVENTS } from '../../../../shared/types';
 import type { SystemEvent, TriggerConfig } from '../../../../shared/types';
 import { resolveSystemEvent, systemEventSupported } from '../../../../shared/flowSystemEvents';
 import { SelectDropdown } from '../../components/SelectDropdown';
-import { hostPlatform } from '../../utils/hostPlatform';
+import { computerPlatform } from '../../utils/computerPlatform';
 
 interface SystemTriggerFieldsProps {
   value: TriggerConfig;
@@ -15,10 +15,10 @@ interface SystemTriggerFieldsProps {
 
 export const SystemTriggerFields: React.FC<SystemTriggerFieldsProps> = ({ value, patch, t, cardStyle }) => {
   const event = resolveSystemEvent(value.systemEvent);
-  const supported = systemEventSupported(event, hostPlatform);
+  const supported = systemEventSupported(event, computerPlatform);
 
   const options = useMemo(() => SYSTEM_EVENTS
-    .filter((e) => e === event || systemEventSupported(e, hostPlatform))
+    .filter((e) => e === event || systemEventSupported(e, computerPlatform))
     .map((e) => ({ value: e, label: t(`flow.trigger.system.${e}`) })), [event, t]);
 
   return (

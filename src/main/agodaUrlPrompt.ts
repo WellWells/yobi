@@ -2,10 +2,10 @@ import { agodaReviewsPrompt, agodaSamplingLines, type AgodaPromptRefs, type Agod
 import { fillTemplate } from '../shared/fillTemplate';
 import { isAgodaHotelUrl, loadAgodaReviews, type AgodaHotelReviews, type AgodaReview } from './agodaReviews';
 import { measureFor } from './chat/conversationContext';
-import { config } from './config';
 import { splitUrlQuestion, type MapsQuestion } from './mapQuestion';
 import { fitReviews } from './mapReviewsFit';
 import { firstTurnLimit, type MapsPromptContext } from './mapUrlPrompt';
+import { askerLocale } from './askerLanguage';
 
 export interface AgodaPrompt {
   prompt: string;
@@ -47,7 +47,7 @@ function promptFor(data: AgodaHotelReviews, facts: AgodaSamplingFacts, reviewsJs
     sampling: agodaSamplingLines(facts),
     reviews: reviewsJson,
   };
-  return agodaReviewsPrompt(refs, config.locale, question);
+  return agodaReviewsPrompt(refs, askerLocale(), question);
 }
 
 export interface AgodaPromptFailure {

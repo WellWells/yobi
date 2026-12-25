@@ -2,16 +2,15 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Group, Stack, Text } from '@mantine/core';
 import { RefreshCw, Settings } from 'lucide-react';
 import { AppButton } from './AppButton';
-import { MultiSelectDropdown } from './MultiSelectDropdown';
 import { nameProps } from './a11y';
 import { RecipientNotes } from './RecipientNotes';
+import { RecipientSelect } from './RecipientSelect';
 import { lineApi, socketBotApi } from '../api/electronApi';
 import { useI18nStore } from '../store/i18nStore';
 import { useAppStore } from '../store/appStore';
 import { lineSelfRecipientOptions } from '../utils/lineSelfRecipientOptions';
-import {
-  recipientTokens, unlistedRecipientCount, withOtherRecipients, withTypedRecipient,
-} from '../utils/recipientChoices';
+import { recipientTokens, unlistedRecipientCount, withOtherRecipients } from '../utils/recipientChoices';
+import { namesEveryone } from '../../../shared/botRecipients';
 import type { FlowVariable, LinePairedUser, LineSelfTargetListResult } from '../../../shared/types';
 
 export interface LineSelfRecipientPickerProps {
@@ -73,22 +72,18 @@ export const LineSelfRecipientPicker: React.FC<LineSelfRecipientPickerProps> = (
   };
 
   const failure = result !== null && !result.ok ? result : null;
-  const [search, setSearch] = useState('');
 
   return (
     <Stack gap={4}>
-      <MultiSelectDropdown
+      <RecipientSelect
         {...nameProps(label, t('flow.recipient.lineSelf.pick'))}
-        options={ownChatsOnly ? options : withTypedRecipient(options, search, t)}
+        options={options}
         value={tokens}
         onChange={(next) => onChange(next.join(','))}
-        searchable
-        searchValue={search}
-        onSearchChange={setSearch}
+        takesTyped={!ownChatsOnly}
         nothingFoundMessage={t('flow.recipient.lineSelf.noMatch')}
         placeholder={loading ? t('flow.recipient.lineSelf.loading') : t('flow.recipient.lineSelf.pick')}
-        error={error || undefined}
-        size="sm"
+        error={error}
       />
       {failure && (
         <Group gap="xs" align="center" wrap="nowrap">
@@ -116,7 +111,13 @@ export const LineSelfRecipientPicker: React.FC<LineSelfRecipientPickerProps> = (
           )}
         </Group>
       )}
-      <RecipientNotes tokens={tokens} unlisted={unlisted} blankHint={blankHint} hint={hint} />
+      <RecipientNotes
+        tokens={tokens}
+        unlisted={unlisted}
+        everyone={!ownChatsOnly && tokens.some(namesEveryone)}
+        blankHint={blankHint}
+        hint={hint}
+      />
     </Stack>
   );
 };

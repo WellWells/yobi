@@ -2,11 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { settingsApi } from '../../../api/electronApi';
 import { useI18nStore } from '../../../store/i18nStore';
 import { useAppStore } from '../../../store/appStore';
-import type { PromptLength, PromptPreferences, PromptTone } from '../../../../../shared/types';
+import type { PromptPreferences } from '../../../../../shared/types';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
 import { withLanguagePlaceholder } from '../../../../../shared/promptLanguage';
 import { DEFAULT_STORY_STYLE, normalizeStoryStyle } from '../../../../../shared/storyPrompts';
 import type { StoryStyle } from '../../../../../shared/storyPrompts';
+import { useAnswerPrefs } from './useAnswerPrefs';
 
 export function buildCombinedPrompt(
   prefs: PromptPreferences,
@@ -45,16 +46,10 @@ export function youtubePromptToStore(text: string, builtIn: string): string {
   return !trimmed || withLanguagePlaceholder(trimmed) === withLanguagePlaceholder(builtIn.trim()) ? '' : text;
 }
 
-const DEFAULT_PREFS: PromptPreferences = {
-  tone: 'default',
-  length: 'auto',
-  customInstructions: '',
-};
-
 export function usePromptPrefs() {
   const t = useI18nStore((s) => s.t);
-  const [promptPrefs, setPromptPrefs] = useState<PromptPreferences>(DEFAULT_PREFS);
-  const [syncSystemLanguageToModel, setSyncSystemLanguageToModel] = useState(false);
+  const answers = useAnswerPrefs();
+  const { adoptPromptPrefs, setSyncSystemLanguageToModel } = answers;
   const [youtubePrompt, setYoutubePrompt] = useState('');
   const [youtubeSaveFailed, setYoutubeSaveFailed] = useState(false);
   const youtubeSaveRevision = useRef(0);
@@ -66,8 +61,6 @@ export function usePromptPrefs() {
   const youtubeCustomized = youtubePromptToStore(youtubePromptText, youtubeDefault) !== '';
 
   useEffect(() => {
-    void settingsApi.getPromptPreferences().then(setPromptPrefs);
-    void settingsApi.getSyncSystemLanguageToModel().then(setSyncSystemLanguageToModel);
     void settingsApi.getYoutubePrompt().then((value) => {
       if (youtubeSaveRevision.current === 0) setYoutubePrompt(value);
     });
@@ -78,28 +71,6 @@ export function usePromptPrefs() {
     const next = normalizeStoryStyle(style);
     setStoryStyle(next);
     void settingsApi.updateStoryStyle(next).then(setStoryStyle);
-  }, []);
-
-  const savePromptPrefs = useCallback(async (prefs: PromptPreferences) => {
-    useAppStore.getState().setUserNickname(prefs.nickname ?? '');
-    await settingsApi.updatePromptPreferences(prefs);
-  }, []);
-
-  const prefsRef = useRef(promptPrefs);
-  useEffect(() => { prefsRef.current = promptPrefs; }, [promptPrefs]);
-
-  const commitCustomInstructions = useCallback(async (text: string, base: string): Promise<boolean | 'changed'> => {
-    const current = prefsRef.current;
-    if (current.customInstructions !== base) return 'changed';
-    const next = { ...current, customInstructions: text };
-    try {
-      if (!await settingsApi.updatePromptPreferences(next)) return false;
-    } catch {
-      return false;
-    }
-    prefsRef.current = next;
-    setPromptPrefs(next);
-    return true;
   }, []);
 
   const commitYoutubePrompt = useCallback((text: string): Promise<boolean> => {
@@ -127,29 +98,11 @@ export function usePromptPrefs() {
     return youtubePending.current;
   }, [youtubeDefault, youtubeDraft]);
 
-  const handleToggleSyncSystemLanguageToModel = useCallback(async () => {
-    const next = !syncSystemLanguageToModel;
-    await settingsApi.updateSyncSystemLanguageToModel(next);
-    setSyncSystemLanguageToModel(next);
-  }, [syncSystemLanguageToModel]);
-
-  const handleToneChange = useCallback((tone: string) => {
-    const next = { ...promptPrefs, tone: tone as PromptTone };
-    setPromptPrefs(next);
-    void savePromptPrefs(next);
-  }, [promptPrefs, savePromptPrefs]);
-
-  const handleLengthChange = useCallback((length: string) => {
-    const next = { ...promptPrefs, length: length as PromptLength };
-    setPromptPrefs(next);
-    void savePromptPrefs(next);
-  }, [promptPrefs, savePromptPrefs]);
-
   const applyPromptReset = useCallback((prefs: PromptPreferences, syncLang: boolean, ytPrompt: string, story: StoryStyle) => {
     youtubeSaveRevision.current++;
     setStoryStyle(normalizeStoryStyle(story));
     setYoutubeSaveFailed(false);
-    setPromptPrefs(prefs);
+    adoptPromptPrefs(prefs);
     setSyncSystemLanguageToModel(syncLang);
     setYoutubePrompt(ytPrompt);
     setYoutubeDraft(null);
@@ -157,9 +110,7 @@ export function usePromptPrefs() {
   }, []);
 
   return {
-    promptPrefs,
-    setPromptPrefs,
-    syncSystemLanguageToModel,
+    ...answers,
     youtubePromptText,
     youtubeSaveFailed,
     youtubeCustomized,
@@ -167,11 +118,6 @@ export function usePromptPrefs() {
     commitYoutubePrompt,
     storyStyle,
     handleStoryStyleChange,
-    savePromptPrefs,
-    commitCustomInstructions,
-    handleToggleSyncSystemLanguageToModel,
-    handleToneChange,
-    handleLengthChange,
     applyPromptReset,
   };
 }

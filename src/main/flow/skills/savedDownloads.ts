@@ -2,6 +2,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { numberedFileName } from '../../../shared/ytdl';
 import { recordDownloads } from '../../downloadsCache';
+import { renameWhenUnlocked } from '../../managedTools/rename';
 
 export async function reserveName(dir: string, fileName: string): Promise<string> {
   for (let n = 1; n < 1_000; n++) {
@@ -20,7 +21,7 @@ export async function reserveName(dir: string, fileName: string): Promise<string
 
 export async function moveFile(from: string, to: string): Promise<void> {
   try {
-    await fs.rename(from, to);
+    await renameWhenUnlocked(from, to);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'EXDEV') throw err;
     await fs.copyFile(from, to);

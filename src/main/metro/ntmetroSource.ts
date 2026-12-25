@@ -1,4 +1,4 @@
-import type { LegQuote, MetroDeparture, MetroDeps, MetroStation, NetworkSource, QuoteWhen } from './metroTypes';
+import type { LegQuote, MetroDeparture, MetroDeps, MetroServiceDay, MetroStation, NetworkSource, QuoteWhen } from './metroTypes';
 import { stationNode } from './metroTypes';
 import { NTMETRO_FARE_PAGES, NTMETRO_TICKETS_PAGE, fareBetween, ntmetroTickets } from './ntmetroFares';
 import { ANKENG_LINE, DANHAI_BLUE, DANHAI_GREEN, DANHAI_JUNCTION } from './ntmetroStations';
@@ -6,7 +6,7 @@ import { danhaiNext, fetchDanhaiBoard } from './danhaiLive';
 import { LRT_BOARD_PAGES, boardEntry, fetchLrtBoard, hhmm } from './ntmetroLive';
 import type { LrtBoardEntry } from './ntmetroLive';
 import type { LrtSchedule } from './ntmetroTimetable';
-import { TERMINUS_ZH, lrtSchedule, timetablePage } from './ntmetroTimetable';
+import { TERMINUS_ZH, dayTrains, lrtSchedule, timetablePage } from './ntmetroTimetable';
 import { SANYING_HEADWAY, SANYING_RUNTIME_PAGE, SANYING_TIMETABLE_PAGE, sanyingDayType, sanyingFirstLast, sanyingMinutes } from './sanyingTimetable';
 import { calendarKnown } from './taiwanCalendar';
 
@@ -151,14 +151,28 @@ async function lrtQuote(network: 'danhai' | 'ankeng', fromStation: MetroStation,
   };
 }
 
+async function lrtServiceDay(network: 'danhai' | 'ankeng', fromStation: MetroStation, toStation: MetroStation, date: string, deps: MetroDeps): Promise<MetroServiceDay | null> {
+  const from = codeOf(fromStation, network);
+  const to = codeOf(toStation, network);
+  const plan = network === 'danhai' ? danhaiPlan(from, to) : ankengPlan(from, to);
+  if (plan.change) return null;
+  const { trains } = await dayTrains(network, from, lrtTowards(network, plan), date, deps);
+  return {
+    trains: trains.map(({ minute, toward }) => ({ minute, ...(toward ? { type: `往${TERMINUS_ZH[toward]}` } : {}) })),
+    ...(calendarKnown(date) ? {} : { guess: true }),
+  };
+}
+
 export const danhaiSource: NetworkSource = {
   network: 'danhai',
   quote: (from, to, when, deps) => lrtQuote('danhai', from, to, when, deps),
+  serviceDay: (from, to, date, deps) => lrtServiceDay('danhai', from, to, date, deps),
 };
 
 export const ankengSource: NetworkSource = {
   network: 'ankeng',
   quote: (from, to, when, deps) => lrtQuote('ankeng', from, to, when, deps),
+  serviceDay: (from, to, date, deps) => lrtServiceDay('ankeng', from, to, date, deps),
 };
 
 function sanyingQuote(fromStation: MetroStation, toStation: MetroStation, when: QuoteWhen): LegQuote {
@@ -188,6 +202,7 @@ function sanyingQuote(fromStation: MetroStation, toStation: MetroStation, when: 
     minutes: sanyingMinutes(from, to),
     route: firstLast?.toward === 'LB01' ? '往頂埔' : '往鶯桃福德',
     ...(firstLast ? { firstTrain: firstLast.first, lastTrain: firstLast.last } : {}),
+    headway: { offPeak: SANYING_HEADWAY.offPeakMinutes, ...(dayType === 'weekday' ? { peak: SANYING_HEADWAY.peakMinutes, peakHours: SANYING_HEADWAY.peak } : {}) },
     notes,
     sources: [NTMETRO_FARE_PAGES.sanying, NTMETRO_TICKETS_PAGE, SANYING_TIMETABLE_PAGE, SANYING_RUNTIME_PAGE],
   };

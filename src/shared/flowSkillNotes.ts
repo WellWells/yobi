@@ -15,7 +15,7 @@ export const SKILL_NOTES: Partial<Record<SkillType, string>> = {
 
   scraper: 'itemSelector, titleSelector and linkSelector must describe ONE repeating row: the title and link selectors are resolved INSIDE each itemSelector match. Picking them from two unrelated parts of the page makes them hit different element sets and pairs the wrong title with the wrong link. Leave linkSelector blank when the row itself is the anchor — that is the normal case for card lists.',
 
-  search: 'Stateless: the same query returns the same results every run, with no cross-run de-duplication. For "tell me when something NEW appears" use rss or scraper instead — search will re-report the same hits forever. Nothing found or an ordinary error returns "[]" (add a stop step if that should end the run); a fully blocked search fails the run instead, so a block never reads as nothing new.',
+  search: 'Stateless: the same query returns the same results every run, with no cross-run de-duplication. For "tell me when something NEW appears" use rss or scraper instead — search will re-report the same hits forever. Nothing found returns "[]" (add a stop step if that should end the run); a search that was blocked or got no answer fails the run instead, so it never reads as nothing new.',
 
   research: 'The main output is prose, not a list — never loop over it. To walk the pages it read, loop over {{<outputKey>.sources}} instead. One call per distinct sub-question beats one broad call: it plans and reads on its own, so two focused questions cover a topic better than one vague one.',
 
@@ -31,7 +31,7 @@ export const SKILL_NOTES: Partial<Record<SkillType, string>> = {
 
   youtube: 'Captions fail often — private videos, no subtitles, a bad URL. Always branch on {{<outputKey>.isFailed}} with an if + continue before the summarizing step. {{<outputKey>.image}} is derived from the URL, so it is still usable as a bot attachment even when the transcript failed.',
 
-  sysinfo: 'Low battery alert: fields="lowBatteryDevices" → on_change on {{<outputKey>.lowBatteryDevices}} → stop on the on_change output → bot. It holds names only, so it fires when a device becomes low, not at every percent. Limit on a number: if {{<outputKey>.gpuTemp}} greater_than 80. There is no CPU temperature.',
+  sysinfo: 'Low battery alert: fields="deviceBatteryList" → loop over {{<outputKey>.deviceBatteryList}} → on_change value={{item.state}} key={{item.name}} → stop on its output → if {{item.state}} equals low → bot: once per device as it becomes low. Limit on a number: if {{<outputKey>.gpuTemp}} greater_than 80. There is no CPU temperature.',
 
   on_change: 'For a threshold, feed it a small marker ("hit" or "") from a js step, then stop: the flow fires once when the condition starts holding, and "" re-arms it. To watch a page for edits, feed it the page text with withDiff="true" and give the llm step {{<outputKey>.diff}}, not the whole page. The first run passes the value through with .isFirstRun="1" and no diff: have the llm say tracking started rather than summarise. Replacing the step resets its memory.',
 
@@ -59,7 +59,7 @@ export const SKILL_NOTES: Partial<Record<SkillType, string>> = {
 
   weather: 'Keep a Taiwan county or township in Chinese ("板橋", "台中大安"); romanised, it can match a same-named place abroad. Name other places in English — "서울" returns nothing. An unknown place sets {{<outputKey>.isFailed}}="1" (branch on that); an unreadable or out-of-range date or hours fails the step. In a scheduled flow write "tomorrow" or "+N", never a fixed date: a fixed date drifts out of range and the step starts failing.',
 
-  calendar: 'Hand an llm prompt {{<outputKey>.text}}, not the JSON array. An empty day gives "[]" and .text "": add a stop step on {{<outputKey>}} only when nothing should happen on a free day; a brief that should still go out says "no events" instead. The calendar field takes the name the user used, never a URL.',
+  calendar: 'Hand an llm prompt {{<outputKey>.text}}, not the JSON array. Add a stop step on {{<outputKey>}} only when nothing should happen on a free day; a brief that should still go out says "no events" instead. A message before each event, sent once: every 10 minutes, range="soon" → stop → loop → on_change value="{{item.start}} {{item.title}} {{item.location}}" key="{{item.start}} {{item.title}}" → stop on its output → bot.',
   air_quality: 'Place names work as for weather: Taiwan in Chinese, elsewhere in English. Compare {{<outputKey>.level}} numerically (1 Good … 6 Hazardous, 0 = no reading) rather than matching the .status text, which is always English.',
 
   email_send: 'A pure sink with no outputKey. The mail account lives in Settings › Connectors › Mail (one account for every mail step), never in the flow config, so a flow using this is safe to export or share — but it does nothing until that account is filled in. attachments takes LOCAL PATHS ONLY, normally {{file}} from an earlier step; a URL there is rejected, so fetch it with file_download first and attach {{file}}.',

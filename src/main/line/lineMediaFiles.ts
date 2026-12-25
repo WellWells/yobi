@@ -60,12 +60,21 @@ export function safeFileName(raw: string): string {
   return device ? `_${name}` : name;
 }
 
+const HEIC_BRANDS: ReadonlySet<string> = new Set(['heic', 'heix', 'heim', 'heis', 'hevc', 'hevx', 'mif1', 'msf1']);
+
+function isoExt(brand: string): string {
+  if (brand.startsWith('M4A')) return '.m4a';
+  if (brand === 'qt  ') return '.mov';
+  if (HEIC_BRANDS.has(brand)) return '.heic';
+  return brand === 'avif' || brand === 'avis' ? '.avif' : '.mp4';
+}
+
 export function sniffExt(b: Buffer): string {
   if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return '.jpg';
   if (b.length >= 8 && b.subarray(0, 8).equals(Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'))) return '.png';
   if (b.length >= 6 && ['GIF87a', 'GIF89a'].includes(b.subarray(0, 6).toString('latin1'))) return '.gif';
   if (b.length >= 12 && b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP') return '.webp';
-  return '.bin';
+  return b.length >= 12 && b.subarray(4, 8).toString('latin1') === 'ftyp' ? isoExt(b.subarray(8, 12).toString('latin1')) : '.bin';
 }
 
 function fileStamp(sentAt: string): string {

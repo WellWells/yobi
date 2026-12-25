@@ -1,3 +1,4 @@
+import type { ChangeGate } from './approvedSend';
 import { LineError } from './errors';
 import { ONLINE_BUDGET_SECONDS } from './lineFreshness';
 import { goQuote } from './lineGoText';
@@ -8,7 +9,7 @@ export const TIMELINE_PAUSE_MS = 1200;
 export const TIMELINE_BUDGET_MS = ONLINE_BUDGET_SECONDS * 1000;
 
 export interface TimelineHost {
-  run(call: TimelineCall): Promise<TimelineReply>;
+  run(call: TimelineCall, mayGo?: ChangeGate): Promise<TimelineReply>;
   chat(arg: string, write: boolean, tool: string): Promise<TimelineChat>;
   storeDir(): Promise<string>;
   downloads(): Promise<{ dir: string; record: (files: string[]) => Promise<void> }>;
@@ -27,12 +28,17 @@ export class TimelineRun {
   constructor(
     readonly host: TimelineHost,
     private readonly signal?: AbortSignal,
+    private readonly mayGo?: ChangeGate,
   ) {
     this.deadline = host.now() + TIMELINE_BUDGET_MS;
   }
 
+  stopped(): boolean {
+    return this.signal?.aborted === true;
+  }
+
   spent(): boolean {
-    return this.signal?.aborted === true || this.host.now() >= this.deadline;
+    return this.stopped() || this.host.now() >= this.deadline;
   }
 
   async call(call: TimelineCall): Promise<TimelineReply> {
@@ -45,7 +51,7 @@ export class TimelineRun {
       this.calls++;
     }
     try {
-      return await this.host.run(call);
+      return await this.host.run(call, this.mayGo);
     } finally {
       if (!local) this.last = this.host.now();
     }

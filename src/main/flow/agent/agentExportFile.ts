@@ -36,7 +36,7 @@ const MIN_CONVERT_MS = 30_000;
 
 export const MAX_EXPORT_CALLS_PER_RUN = 3;
 
-export const EXPORT_FILE_BRIEF = '- "export_file": Make or convert a FILE for the user: an answer as PDF/PNG/WebP (omit "content" for the replied-to message, else the last answer), or "file"(s): PDF, picture format/crop/size, zip, MP3/.srt from video, subtitles into a video (MP4), QR. config: "format" (REQUIRED). [+opts]';
+export const EXPORT_FILE_BRIEF = '- "export_file": Make/convert a FILE for the user: an answer as PDF/PNG/WebP (omit "content" for the replied-to message, else the last answer), or "file"(s): PDF, picture format/crop/size, zip, audio/video to MP3, subtitles (.srt) from or into a video, QR. config: "format" (REQUIRED). [+opts]';
 
 export const EXPORT_FILE_LINE = '- "export_file": Make a FILE the user receives when they ask to convert, export or download something. You cannot attach files yourself: only the file this tool makes reaches the user, sent with your answer. config keys: "format" (REQUIRED: "pdf", "png", "webp", "jpg", "zip", "mp3", "srt", "mp4", "mkv" or "qr"), "content" (Markdown for an answer file, drawn in their card style — omit it to use the message the user replied to, else the last answer in this chat; write it only for something new, such as a table they asked for. For "qr": the text or link to encode. For "srt": subtitles you wrote, such as a translation), "title" (omit to use the content\'s own heading), "file" (files to convert instead, named as the file tools read them; several as a JSON array. "pdf": a Word/Excel/PowerPoint file, web page, .md, text or picture, or several pictures one per page; "png"/"jpg"/"webp": one picture in that format; "zip": all of them in one archive; "mp3": a video\'s or recording\'s sound; "srt": a video\'s own subtitle track; "mp4"/"mkv": a video and a subtitle file (.srt, .vtt, .ass), the subtitles added as a track the player shows — the video itself is not changed), "crop" (pictures: "left,top,right,bottom" of the area to keep, in thousandths of the picture\'s width and height, 0-1000 — look at the picture to place it), "width" (pictures: pixels, proportions kept), "track" (srt from a video: track number or language; default the first), "burn" (mp4/mkv: "true" draws the subtitles into the picture, for a player or site that shows no subtitle track; slow, the video is re-encoded) → returns: the file attached.';
 
@@ -50,6 +50,7 @@ const FORMATS: Readonly<Record<string, ExportFormat>> = {
   picture: 'png',
   zip: 'zip',
   mp3: 'mp3',
+  mpeg: 'mp3',
   audio: 'mp3',
   srt: 'srt',
   subtitles: 'srt',
@@ -62,7 +63,7 @@ const FORMATS: Readonly<Record<string, ExportFormat>> = {
 };
 
 export function readExportFormat(value: string | undefined): ExportFormat | null {
-  return FORMATS[(value ?? '').trim().toLowerCase().replace(/^\./, '').replace(/[-_]/g, ' ')] ?? null;
+  return FORMATS[(value ?? '').trim().toLowerCase().replace(/^(?:\.|(?:application|audio|image|video)\/)/, '').replace(/[-_]/g, ' ')] ?? null;
 }
 
 export function readExportFiles(value: string | undefined): string[] {
@@ -97,6 +98,12 @@ export function exportRequestProblem(request: ExportFileRequest): string | null 
   return null;
 }
 
+const NONE_MADE = 'No file was made; never describe one as sent.';
+
+function askedWrong(problem: string): { observation: string; status: 'error' } {
+  return { observation: `ERROR: ${problem} ${NONE_MADE}`, status: 'error' };
+}
+
 const SOURCE_TEXT: Record<ExportSourceKind, string> = {
   content: 'the content you wrote',
   reply: 'the message the user replied to',
@@ -106,7 +113,7 @@ const SOURCE_TEXT: Record<ExportSourceKind, string> = {
 
 export function exportObservation(result: ExportedFile, asked: ExportFormat): { observation: string; status: 'ok' | 'error' } {
   if ('refused' in result) {
-    return { observation: `ERROR: ${result.refused} No file was made; never describe one as sent.`, status: 'error' };
+    return askedWrong(result.refused);
   }
   if ('missing' in result) {
     return result.missing === 'reply'
@@ -141,7 +148,7 @@ const OFFICE_FORMAT = /^(docx?|word|pptx?|powerpoint|xlsx?|excel)$/;
 export function officeFormatObservation(asked: string | undefined, officeServer: string | undefined): string | null {
   if (!OFFICE_FORMAT.test((asked ?? '').trim().toLowerCase().replace(/^\./, ''))) return null;
   if (officeServer) return `ERROR: export_file does not make Word, PowerPoint or Excel files. ${officeViaConnector(officeServer)}`;
-  return 'ERROR: export_file does not make Word, PowerPoint or Excel files; the Office Files connector does, and it is off. If the Yobi settings tools are here, offer to switch on "connector.office" (the user confirms; it works from their next message); else tell the user to switch it on under Settings › Connectors › Office Files (it may first download OfficeCLI). Or offer a PDF now. Never describe a Word file as made.';
+  return 'ERROR: export_file does not make Word, PowerPoint or Excel files; the Office files connector does, and it is off. If the Yobi settings tools are here, offer to switch on "connector.office" (the user confirms; it works from their next message); else tell the user to switch it on under Settings › Connectors › Office files (it may first download OfficeCLI). Or offer a PDF now. Never describe a Word file as made.';
 }
 
 function readWidth(value: string | undefined): number | undefined | string {
@@ -160,7 +167,7 @@ export async function runExportFile(
   const format = readExportFormat(config.format);
   const office = format ? null : officeFormatObservation(config.format, ctx.officeServer);
   if (office) return { observation: office, status: 'error' };
-  if (!format) return { observation: 'ERROR: "format" must be "pdf", "png", "webp", "jpg", "zip", "mp3", "srt", "mp4", "mkv" or "qr".', status: 'error' };
+  if (!format) return askedWrong('"format" must be "pdf", "png", "webp", "jpg", "zip", "mp3", "srt", "mp4", "mkv" or "qr".');
   if (!ctx.exportFile) {
     return {
       observation: 'ERROR: Files cannot be sent here. Tell the user this chat cannot receive the file — never describe one as sent.',
@@ -168,9 +175,9 @@ export async function runExportFile(
     };
   }
   const crop = (config.crop ?? '').trim() ? readCropBox(config.crop) : undefined;
-  if (typeof crop === 'string') return { observation: `ERROR: ${crop}`, status: 'error' };
+  if (typeof crop === 'string') return askedWrong(crop);
   const width = readWidth(config.width);
-  if (typeof width === 'string') return { observation: `ERROR: ${width}`, status: 'error' };
+  if (typeof width === 'string') return askedWrong(width);
   const request: ExportFileRequest = {
     format,
     content: (config.content ?? '').trim(),
@@ -184,7 +191,7 @@ export async function runExportFile(
     ...(ctx.remainingMs ? { timeLimitMs: Math.max(MIN_CONVERT_MS, ctx.remainingMs()) } : {}),
   };
   const problem = exportRequestProblem(request);
-  if (problem) return { observation: `ERROR: ${problem}`, status: 'error' };
+  if (problem) return askedWrong(problem);
   if ((ctx.exportCalls ?? 0) >= MAX_EXPORT_CALLS_PER_RUN) {
     return { observation: `ERROR: This answer already has ${MAX_EXPORT_CALLS_PER_RUN} files. Finish with them.`, status: 'error' };
   }

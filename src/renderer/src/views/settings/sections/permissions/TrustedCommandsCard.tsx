@@ -4,7 +4,7 @@ import { Terminal, Trash } from 'lucide-react';
 import { SearchSection } from '../../FreezeWhileHidden';
 import { AppButton } from '../../../../components/AppButton';
 import { WebDialog } from '../../../../components/WebDialog';
-import { SectionCard, SectionTitle, SettingDivider, SettingRow } from '../../components';
+import { SectionCard, SectionNote, SectionTitle, SettingDivider, SettingRow } from '../../components';
 import { skillsApi } from '../../../../api/electronApi';
 import { fillTemplate } from '../../../../../../shared/fillTemplate';
 import { trustedCommandLabel } from '../../../../../../shared/trustedCommands';
@@ -13,10 +13,11 @@ import type { TrustedCommand } from '../../../../../../shared/trustedCommands';
 interface Props {
   t: (key: string) => string;
   shown: boolean;
+  paused: boolean;
   sectionGap: number;
 }
 
-export const TrustedCommandsCard: React.FC<Props> = ({ t, shown, sectionGap }) => {
+export const TrustedCommandsCard: React.FC<Props> = ({ t, shown, sectionGap, paused }) => {
   const [list, setList] = useState<TrustedCommand[]>([]);
   const [confirmClear, setConfirmClear] = useState(false);
 
@@ -42,11 +43,10 @@ export const TrustedCommandsCard: React.FC<Props> = ({ t, shown, sectionGap }) =
             </AppButton>
           ) : undefined}
         />
-        <Stack gap={12}>
-          <Text fz="var(--font-size-sm)" c="var(--text-muted)" lh={1.6}>{t('settings.trustedCommands.hint')}</Text>
-          {list.length === 0 && (
-            <Text fz="var(--font-size-sm)" c="dimmed" fs="italic">{t('settings.trustedCommands.empty')}</Text>
-          )}
+        <SectionNote mb={list.length > 0 ? 12 : 0}>
+          {paused ? t('settings.trustedCommands.paused') : list.length ? t('settings.trustedCommands.hint') : t('settings.trustedCommands.empty')}
+        </SectionNote>
+        {list.length > 0 && <Stack gap={12}>
           {list.map((entry, index) => (
             <React.Fragment key={`${entry.program}\n${entry.verb}`}>
               {index > 0 && <SettingDivider my={0} />}
@@ -69,7 +69,7 @@ export const TrustedCommandsCard: React.FC<Props> = ({ t, shown, sectionGap }) =
                       variant="subtle"
                       color="red"
                       size={30}
-                      aria-label={`${t('settings.trustedCommands.remove')}: ${trustedCommandLabel(entry)}`}
+                      aria-label={fillTemplate(t('common.labelValue'), { label: t('settings.trustedCommands.remove'), value: trustedCommandLabel(entry) })}
                       onClick={() => { void skillsApi.removeTrustedCommand(entry).then(setList); }}
                     >
                       <Trash size={15} />
@@ -79,7 +79,7 @@ export const TrustedCommandsCard: React.FC<Props> = ({ t, shown, sectionGap }) =
               />
             </React.Fragment>
           ))}
-        </Stack>
+        </Stack>}
       </SectionCard>
       <WebDialog
         open={confirmClear}

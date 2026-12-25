@@ -1,22 +1,24 @@
-import { BOT_COMMAND_RE } from './types';
+import { BOT_COMMAND_RE, BOT_OWN_COMMANDS } from './types';
 import type { FlowDefinition, TriggerConfig } from './types';
 import { missingRequiredVariables } from './flowVariables';
 import { botTriggerAccess, isBotCommandClosed } from './botCommandAccess';
 import type { McpCommandOwner } from './mcpCommand';
 import { isUsableWatchFolder } from './flowFileTrigger';
-import { isMessageSourcePlatform, messageTriggerChats } from './flowMessageTrigger';
+import { isMessageSourcePlatform, messageTriggerAccount, messageTriggerChats } from './flowMessageTrigger';
 
 export type FlowIssueKind =
   | 'commandMissing'
   | 'commandInvalid'
   | 'commandDuplicate'
+  | 'commandReserved'
   | 'commandClosed'
   | 'missingRequiredVars'
   | 'commandShadowsConnector'
   | 'watchFolderUnset'
   | 'watchFolderMissing'
   | 'messageChatsUnset'
-  | 'messageLinePcOff';
+  | 'messageLinePcOff'
+  | 'messageLineAccountOff';
 
 export type FlowIssueScope = 'bot' | 'chat';
 
@@ -33,14 +35,16 @@ export interface FlowIssue {
 const KIND_RANK: Record<FlowIssueKind, number> = {
   commandDuplicate: 0,
   commandInvalid: 1,
+  commandReserved: 1,
   commandMissing: 2,
   commandClosed: 3,
   watchFolderUnset: 4,
   watchFolderMissing: 5,
   messageChatsUnset: 6,
   messageLinePcOff: 7,
-  missingRequiredVars: 8,
-  commandShadowsConnector: 9,
+  messageLineAccountOff: 8,
+  missingRequiredVars: 9,
+  commandShadowsConnector: 10,
 };
 
 interface Claim {
@@ -110,14 +114,21 @@ function pushWatchFolderIssues(
   }
 }
 
-function pushMessageTriggerIssues(issues: Map<string, FlowIssue[]>, flows: FlowDefinition[], linePcOff: boolean): void {
+function pushMessageTriggerIssues(
+  issues: Map<string, FlowIssue[]>,
+  flows: FlowDefinition[],
+  linePcOff: boolean,
+  lineAccountsOff: ReadonlySet<string>,
+): void {
   for (const flow of flows) {
     if (!flow.enabled) continue;
     const messages = triggersOf(flow).filter((trigger) => trigger.type === 'message');
     if (messages.some((trigger) => !isMessageSourcePlatform(trigger.messagePlatform) || messageTriggerChats(trigger).length === 0)) {
       push(issues, flow.id, { kind: 'messageChatsUnset' });
     }
-    if (linePcOff && messages.some((trigger) => trigger.messagePlatform === 'lineSelf')) push(issues, flow.id, { kind: 'messageLinePcOff' });
+    const accounts = messages.filter((trigger) => trigger.messagePlatform === 'lineSelf').map(messageTriggerAccount);
+    if (linePcOff && accounts.includes('')) push(issues, flow.id, { kind: 'messageLinePcOff' });
+    if (accounts.some((account) => account !== '' && lineAccountsOff.has(account))) push(issues, flow.id, { kind: 'messageLineAccountOff' });
   }
 }
 
@@ -126,6 +137,7 @@ export function collectFlowIssues(
   connectorClashes: readonly ConnectorCommandClash[] = [],
   watchMissing: readonly string[] = [],
   linePcOff = false,
+  lineAccountsOff: readonly string[] = [],
 ): Map<string, FlowIssue[]> {
   const issues = new Map<string, FlowIssue[]>();
   const claims = new Map<string, Claim[]>();
@@ -142,6 +154,10 @@ export function collectFlowIssues(
       }
       if (!BOT_COMMAND_RE.test(command)) {
         push(issues, flow.id, { kind: 'commandInvalid', scope, command });
+        continue;
+      }
+      if (scope === 'bot' && BOT_OWN_COMMANDS.includes(command)) {
+        push(issues, flow.id, { kind: 'commandReserved', scope, command });
         continue;
       }
       if (trigger.type === 'bot' && isBotCommandClosed(botTriggerAccess(trigger))) {
@@ -180,7 +196,7 @@ export function collectFlowIssues(
 
   pushShadowedConnectors(issues, flows, connectorClashes);
   pushWatchFolderIssues(issues, flows, new Set(watchMissing));
-  pushMessageTriggerIssues(issues, flows, linePcOff);
+  pushMessageTriggerIssues(issues, flows, linePcOff, new Set(lineAccountsOff));
 
   for (const list of issues.values()) {
     list.sort((a, b) => KIND_RANK[a.kind] - KIND_RANK[b.kind]);
@@ -196,10 +212,12 @@ export function isTriggerClosed(trigger: TriggerConfig): boolean {
   return trigger.type === 'bot' && isBotCommandClosed(botTriggerAccess(trigger));
 }
 
+const CONFLICT_KINDS: ReadonlySet<FlowIssueKind> = new Set(['commandDuplicate', 'commandReserved', 'commandShadowsConnector']);
+
 export function findTriggerConflicts(issues: FlowIssue[], trigger: TriggerConfig): FlowIssue[] {
   const claim = triggerCommand(trigger);
   if (!claim?.command) return [];
-  return issues.filter((issue) => (issue.kind === 'commandDuplicate' || issue.kind === 'commandShadowsConnector')
+  return issues.filter((issue) => CONFLICT_KINDS.has(issue.kind)
     && issue.scope === claim.scope
     && issue.command === claim.command);
 }

@@ -19,6 +19,11 @@ import { exportAnswerFile } from './answerExport';
 import type { AnswerExportSource } from './answerExport';
 import { inChatMedia } from './agentPictures';
 import { loadConversation } from './conversationStore';
+import { pickStockCharts, weatherNamed, widgetsNamed } from './agentCharts';
+import { stockChartsOf } from '../../shared/stockChart';
+import { chartsAsFirstShown } from '../../shared/turnCharts';
+import { weatherChartsOf } from '../../shared/weatherChart';
+import { widgetsOf } from '../../shared/widgets/turnWidgets';
 import { ConversionRefused, convertForRun } from './agentConversions';
 
 export interface AgentFileKeeping {
@@ -62,7 +67,16 @@ export function answerForReply(replied: string, turns: readonly ConversationTurn
 }
 
 function fromTurn(turn: ConversationTurn, from: ExportSourceKind): Source {
-  return { markdown: turn.response, title: '', prompt: turn.prompt, provider: turn.meta.p ?? '', from };
+  return { markdown: turn.response, title: '', prompt: turn.prompt, provider: turn.meta.p ?? '', ...chartsAsFirstShown(stockChartsOf(turn.meta), weatherChartsOf(turn.meta), widgetsOf(turn.meta)), from };
+}
+
+async function chartsForContent(state: AgentRunState, content: string): Promise<Pick<Source, 'charts'>> {
+  const { picked } = await pickStockCharts(state.stockCharts ?? [], content);
+  const weather = weatherNamed(state.weatherCharts ?? [], content);
+  const widgets = widgetsNamed(state.widgets ?? [], content);
+  if (picked.length > 0 || weather.length > 0 || widgets.length > 0 || !state.conversationPath) return chartsAsFirstShown(picked, weather, widgets);
+  const held = (await loadConversation(state.conversationPath))?.doc.turns.at(-1)?.meta ?? {};
+  return chartsAsFirstShown((await pickStockCharts(stockChartsOf(held), content)).picked, weatherNamed(weatherChartsOf(held), content), widgetsNamed(widgetsOf(held), content));
 }
 
 export async function exportSourceFor(state: AgentRunState): Promise<Source | { missing: 'reply' | 'answer' }> {
@@ -172,7 +186,7 @@ export function agentFileExporter(state: AgentRunState, access: AgentExportAcces
       return { name: await shownName(made), format: path.extname(made).slice(1).toLowerCase(), from: files.length > 0 ? 'file' : 'content' };
     }
     const source: Source | { missing: 'reply' | 'answer' } = content
-      ? { markdown: content, title, prompt: '', provider: getProviderLabel(state.providerUrl), from: 'content' }
+      ? { markdown: content, title, prompt: '', provider: getProviderLabel(state.providerUrl), ...await chartsForContent(state, content), from: 'content' }
       : await exportSourceFor(state);
     if ('missing' in source) return source;
     const file = await exportAnswerFile({ ...source, title: title || source.title }, format === 'webp' || format === 'pdf' ? format : 'png', await agentWorkspaceDir());

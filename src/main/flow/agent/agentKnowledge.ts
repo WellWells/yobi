@@ -1,8 +1,12 @@
+import { logAccess } from './agentAccessLog';
+import { agentAccess } from './agentAccess';
+import { limitsAgentFiles } from '../../../shared/agentAccess';
+import { agentReadFilter } from './agentSandbox';
 import { config } from '../../config';
 import { sendLog } from '../../helpers';
 import { isByokTargetUrl } from '../../../shared/types';
 import type { AgentStageLabel } from '../../../shared/types';
-import { knowledgeBasesNamedIn, parseKbCitationUrl } from '../../../shared/knowledgeBase';
+import { basesByName, knowledgeBasesNamedIn, parseKbCitationUrl } from '../../../shared/knowledgeBase';
 import type { KnowledgeBase, KnowledgeFileScope } from '../../../shared/knowledgeBase';
 import { maskSecrets } from '../../../shared/secretMask';
 import { fenceUntrusted } from '../../../shared/promptFencing';
@@ -44,6 +48,33 @@ export function knowledgeEntriesFor(allowed: readonly string[] | 'all', picked: 
   const bases = (config.knowledgeBases ?? []).filter((kb) => allowed === 'all' || allowed.includes(kb.id));
   const named = new Set([...picked, ...knowledgeBasesNamedIn(words, bases)]);
   return bases.map((kb) => ({ id: kb.id, name: kb.name, ...(named.has(kb.id) ? { picked: true } : {}) }));
+}
+
+export async function readableKnowledge(entries: KnowledgeScopeEntry[], record: readonly string[] | true = []): Promise<KnowledgeScopeEntry[]> {
+  if (!entries.length) return entries;
+  if (!limitsAgentFiles(agentAccess())) {
+    if (record === true) for (const entry of entries) logAccess('knowledge', 'allowed', { target: entry.name });
+    return entries;
+  }
+  const filter = await agentReadFilter();
+  if (!filter) return entries;
+  const kept: KnowledgeScopeEntry[] = [];
+  for (const entry of entries) {
+    const kb = config.knowledgeBases.find((base) => base.id === entry.id);
+    if (!kb) continue;
+    const reason = await filter(kb.folder, undefined, true);
+    if (record === true || reason !== 'allowed') {
+      logAccess('knowledge', reason, { target: kb.name, via: record === true || record.includes(kb.id) ? 'policy' : 'discovery' });
+    }
+    if (reason === 'allowed') kept.push(entry);
+  }
+  return kept;
+}
+
+export function missingSelectedLibrary(
+  ids: readonly string[] | undefined, candidates: KnowledgeScopeEntry[], allowed: KnowledgeScopeEntry[],
+): boolean {
+  return candidates.some(({ id }) => ids?.includes(id) && !allowed.some((entry) => entry.id === id));
 }
 
 function names(entries: readonly KnowledgeScopeEntry[]): string {
@@ -90,10 +121,6 @@ export interface KnowledgeToolOutcome {
 const FILE_LIST_MAX = 200;
 const BYOK_KB_BUDGET: SynthesisBudget = { bytes: 240_000, charsPlusBreaks: 80_000 };
 
-function fold(text: string): string {
-  return text.normalize('NFKC').trim().toLowerCase();
-}
-
 function budgetFor(providerUrl: string): SynthesisBudget {
   if (!isByokTargetUrl(providerUrl)) return standardWebBudget(providerUrl);
   const window = synthesisBudget(providerUrl);
@@ -102,10 +129,11 @@ function budgetFor(providerUrl: string): SynthesisBudget {
 
 function chosenBases(raw: string, entries: readonly KnowledgeScopeEntry[], all: readonly KnowledgeBase[]): KnowledgeBase[] | string {
   const allowed = all.filter((kb) => entries.some((entry) => entry.id === kb.id));
-  const wanted = fold(raw);
+  const wanted = raw.trim();
   if (wanted) {
-    const named = allowed.filter((kb) => [kb.name, kb.id, ...kb.aliases].some((name) => fold(name) === wanted));
-    const loose = named.length > 0 ? named : allowed.filter((kb) => [kb.name, ...kb.aliases].some((name) => fold(name).includes(wanted) || wanted.includes(fold(name))));
+    const called = basesByName(wanted, allowed, (text, name) => text === name);
+    const named = allowed.filter((kb) => kb.id.toLowerCase() === wanted.toLowerCase() || called.includes(kb));
+    const loose = named.length > 0 ? named : basesByName(wanted, allowed, (text, name) => name.includes(text) || text.includes(name));
     return loose.length > 0 ? loose : `ERROR: no knowledge base is called "${raw}". The ones you can search: ${names(entries)}.`;
   }
   const picked = allowed.filter((kb) => entries.some((entry) => entry.id === kb.id && entry.picked));
@@ -181,6 +209,13 @@ export function knowledgeOnlyRules(
   list: KbDocumentLister = (kb) => knowledgeBaseIndex(kb).files(),
   files?: KnowledgeFileScope,
 ): string[] {
+  if (bases.length === 0) {
+    return [
+      '- The user limited this conversation to a knowledge base that has been removed since: there is no document',
+      '  left to answer from, and no tool. "finish" on step 1 saying exactly that, and that a new conversation has',
+      '  no such limit. Never answer from memory, general knowledge or the web instead.',
+    ];
+  }
   const where = names(bases.map((kb) => ({ id: kb.id, name: kb.name })));
   return [
     `- The user chose to ask ONLY the knowledge base ${where}: answer only from its documents — never from`,
@@ -209,14 +244,25 @@ async function freshen(bases: readonly KnowledgeBase[], ctx: KnowledgeToolContex
     try {
       await ensureKnowledgeBaseFresh(kb, { uiLanguage: config.locale, ...(ctx.signal ? { signal: ctx.signal } : {}) });
     } catch (err) {
+      if (ctx.signal?.aborted) throw new FlowAbortError();
       sendLog(`📚 [Agent] kb_search: ${kb.name}: ${err instanceof Error ? err.message : String(err)}`);
-      missing.push(kb.name);
+      missing.push(kb.id);
     } finally {
       stop();
     }
   }
   if (ctx.signal?.aborted) throw new FlowAbortError();
   return missing;
+}
+
+async function freshBases(chosen: readonly KnowledgeBase[], ctx: KnowledgeToolContext): Promise<{ bases: KnowledgeBase[]; missing: string[] }> {
+  let bases = chosen;
+  for (;;) {
+    const missing = await freshen(bases, ctx);
+    const now = config.knowledgeBases.filter((kb) => chosen.some(({ id }) => id === kb.id));
+    if (now.every((kb) => bases.some(({ id, folder }) => id === kb.id && folder === kb.folder))) return { bases: now, missing };
+    bases = now;
+  }
 }
 
 export function withReadLimits(docs: readonly SourceDoc[], bases: readonly KnowledgeBase[], label: (cut: KnowledgeCut) => string): SourceDoc[] {
@@ -235,12 +281,20 @@ export async function runKnowledgeSearch(cfg: Record<string, string>, ctx: Knowl
   const chosen = chosenBases(cfg.base ?? '', ctx.entries, config.knowledgeBases);
   if (typeof chosen === 'string') return { observation: chosen, status: 'error' };
   if (chosen.length === 0) return { observation: 'ERROR: no knowledge base is available to this run.', status: 'error' };
-  const missing = await freshen(chosen, ctx);
-  const usable = chosen.filter((kb) => !missing.includes(kb.name));
+  if ((await readableKnowledge(chosen, true)).length !== chosen.length) {
+    return { observation: 'ERROR: Agent permissions restrict this knowledge base.', status: 'error' };
+  }
+  const { bases, missing } = await freshBases(chosen, ctx);
+  if ((await readableKnowledge(bases, bases.map((kb) => kb.id))).length !== bases.length) {
+    return { observation: 'ERROR: Agent permissions changed during indexing.', status: 'error' };
+  }
+  const usable = bases.filter((kb) => !missing.includes(kb.id));
   if (usable.length === 0) {
     return { observation: `ERROR: the folder of ${names(chosen.map((kb) => ({ id: kb.id, name: kb.name })))} is not there; tell the user to check it in Settings.`, status: 'error' };
   }
-  const missingNote = missing.length > 0 ? `\n(Not searched — folder missing: ${missing.join(', ')}.)` : '';
+  const missingNote = missing.length > 0
+    ? `\n(Not searched — folder missing: ${chosen.filter((kb) => missing.includes(kb.id)).map((kb) => kb.name).join(', ')}.)`
+    : '';
   const page = cfg.files === 'true' ? 1 : /^\d+$/.test(cfg.files ?? '') ? Number(cfg.files) : 0;
   const scope = scopeOf(ctx.entries);
   if (page > 0) {

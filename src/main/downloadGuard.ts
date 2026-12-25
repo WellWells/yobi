@@ -1,6 +1,7 @@
 import type { Session } from 'electron';
 import { SITE_PARTITIONS } from './siteAccounts';
 import { READER_PARTITIONS } from './sitePage';
+import { X_READER_PARTITION } from './xReaderPartition';
 import { YOUTUBE_CLEARANCE_PARTITION } from './youtubeClearance';
 import { LYRICS_VIEWER_PARTITION } from './lyrics/lyricsLinks';
 
@@ -11,6 +12,7 @@ export const PAGE_READER_PARTITIONS: readonly string[] = [...new Set([
   YOUTUBE_CLEARANCE_PARTITION,
   'persist:gmaps',
   LYRICS_VIEWER_PARTITION,
+  X_READER_PARTITION,
   ...SITE_PARTITIONS,
   ...READER_PARTITIONS,
 ])];

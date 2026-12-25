@@ -1,9 +1,10 @@
 import { config as appConfig } from '../../config';
 import { resolveSafeLocalAttachment } from '../../attachmentGuard';
+import { imageMime } from '../../botChat/imageDelivery';
 import { sendLog } from '../../helpers';
 import { isLineError, LINE_FIREWALL_BLOCKED_TEXT, LineError, lineLoginEndedError } from '../../line/errors';
 import { formatLineText } from '../../line/format';
-import { appLinePcInUse, flowLineAccount, resolveAppLineAccount } from '../../line/flowLineAccount';
+import { appLinePcInUse, appPcNow, flowLineAccount, resolveAppLineAccount } from '../../line/flowLineAccount';
 import type { LineService } from '../../line/lineService';
 import { createLineSelfSender } from '../../lineSelf/sender';
 import { LINE_SELF_MAX_RECIPIENTS, splitTargets } from '../../../shared/botRecipients';
@@ -35,8 +36,13 @@ async function outgoing(config: Record<string, string>): Promise<{ text: string;
   const links: string[] = [];
   const files: string[] = [];
   for (const item of (config.attachment ?? '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean)) {
-    if (/^https?:\/\//i.test(item)) links.push(item);
-    else files.push(await resolveSafeLocalAttachment(item, allowlist));
+    if (!/^https?:\/\//i.test(item)) {
+      files.push(await resolveSafeLocalAttachment(item, allowlist));
+      continue;
+    }
+    const photo = imageMime(item) ? await (await import('../../lineSelf/pictures')).appLinePictureFile(item, sendLog) : '';
+    if (photo) files.push(photo);
+    else links.push(item);
   }
   const text = formatLineText([(config.message ?? '').trim(), ...links].filter(Boolean).join('\n'));
   return { text: text.trim() ? text : '', files };
@@ -106,7 +112,7 @@ export async function execLineSend(
   const { text, files } = await outgoing(config);
   if (!text && files.length === 0) throw new FlowUserError('flow.error.requiredBotMessage', {}, 'line_send: the message and the attachment are both empty, so nothing was sent');
 
-  const account = await flowLineAccount(writtenLineAccount(config), resolveAppLineAccount, appLinePcInUse);
+  const account = await flowLineAccount(writtenLineAccount(config), resolveAppLineAccount, appLinePcInUse, appPcNow);
   const { getSharedLineAccounts, getSharedLineService } = await import('../../line/sharedService');
   let service: Service = getSharedLineService();
   let giveBack: (() => void) | undefined;
@@ -115,6 +121,7 @@ export async function execLineSend(
     if (account.signedOut) {
       throw new FlowUserError('flow.error.lineSendSignedOut', { name: account.name }, `line_send: the LINE account ${account.name} is signed out on this computer — sign it in again in Settings`);
     }
+    if (account.forPc) sendLog(`[line_send] LINE for PC is signed out; sending as the same LINE user's account signed in from Yobi (${account.name})`);
     const registry = getSharedLineAccounts();
     for (const note of await registry.ensureFresh(account.id)) sendLog(`[line_send] ${account.name}: ${note}`);
     service = registry.service(account.id);
@@ -139,10 +146,10 @@ export async function execLineSend(
       if (signal?.aborted) throw new FlowAbortError();
       deps.onMaybeDelivered?.(true);
       try {
-        if (text) await sender.send(chat, text);
+        if (text) await sender.send(chat, text, { signal });
         if (text) delivered++;
         if (signal?.aborted && files.length > 0) throw new FlowAbortError();
-        const went = files.length > 0 ? await sender.sendFiles(chat, files) : 0;
+        const went = files.length > 0 ? await sender.sendFiles(chat, files, { signal, imageCompression: config.imageCompression }) : 0;
         if (!text && went > 0) delivered++;
         if (went < files.length) {
           const count = String(files.length - went);

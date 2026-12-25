@@ -1,9 +1,10 @@
-import { execFile } from 'node:child_process';
+import { execFile, type ExecFileException } from 'node:child_process';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { maskSecrets } from '../shared/secretMask';
+import { aiUsageReport } from './aiUsageReport';
 import { isElevated } from './flow/agent/elevation';
 
 export interface AiUsageReport {
@@ -156,16 +157,23 @@ export async function readAiUsage(options: AiUsageOptions): Promise<AiUsageRepor
     const childEnv = await aiUsageEnvironment(env, options.writeRoots);
     options.signal?.throwIfAborted();
     cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'yobi-ai-usage-'));
-    const timeout = Math.min(TIMEOUT_MS, options.timeoutMs ?? TIMEOUT_MS);
-    if (timeout <= 0) return report('error', 'The usage check has no execution time left.');
-    const result = await new Promise<{ error: Error | null; stdout: string; stderr: string }>((resolve) => {
-      execFile(found.file!, ['status'], {
+    const deadline = performance.now() + Math.min(TIMEOUT_MS, options.timeoutMs ?? TIMEOUT_MS);
+    if (deadline <= performance.now()) return report('error', 'The usage check has no execution time left.');
+    const run = (args: string[]): Promise<{ error: ExecFileException | null; stdout: string; stderr: string }> => new Promise((resolve) => {
+      execFile(found.file!, args, {
         shell: false, windowsHide: true, cwd, env: childEnv,
-        timeout, maxBuffer: OUTPUT_LIMIT, encoding: 'utf8', signal: options.signal,
+        timeout: Math.max(1, Math.round(deadline - performance.now())), maxBuffer: OUTPUT_LIMIT, encoding: 'utf8', signal: options.signal,
       }, (error, stdout, stderr) => resolve({ error, stdout, stderr }));
     });
+    let result = await run(['status', '--json']);
     options.signal?.throwIfAborted();
-    const output = safeOutput([result.stdout, result.stderr].filter(Boolean).join('\n'), env);
+    let told = aiUsageReport(result.stdout, new Date());
+    if (told === null && !result.error?.killed) {
+      result = await run(['status']);
+      options.signal?.throwIfAborted();
+      told = [result.stdout, result.stderr].filter(Boolean).join('\n');
+    }
+    const output = safeOutput(told ?? '', env);
     if (result.error) return report('error', `${output}\nThe status check did not complete successfully. Do not retry individual providers; report available results and the failure.`.trim());
     return report(output ? 'ok' : 'error', output || 'AgentSwap returned no usage data. Do not interpret this as zero usage.');
   } catch {

@@ -1,16 +1,12 @@
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { DEFAULT_AGENT_ASK_TTL_MINUTES, isByokTargetUrl, providerFromUrl } from '../shared/types';
-import type { AgentChatLine, AgentReplyContext, AgentRunState, AnswerVideoList, BotPageForward, BotPlatform, BotRunKind, PlaceCard } from '../shared/types';
+import type {
+  AgentChatLine, AgentReplyContext, AgentRunState, AnswerVideoList, BotPageForward, BotPlatform, BotRunKind, PlaceCard, QueueTaskItem,
+} from '../shared/types';
 import type { MemoryNote } from '../shared/userMemory';
 import { config } from './config';
 import { executeAgentRun } from './chat/agentCommand';
-import {
-  BOT_CHAT_TOOL_SCOPE, BOT_TOOL_SCOPE, withFlowCapability, withLocalCapability, withPictureCapability, withShellCapability,
-  withDocumentCapability, withWebCapability,
-  withKnowledgeCapability,
-} from './flow/agent/agentTools';
-import { knowledgeEntriesFor } from './flow/agent/agentKnowledge';
 import { withoutKbLinks } from '../shared/knowledgeBase';
 import { runSearchCommand } from './chat/searchCommand';
 import { runImageCommand } from './chat/imageCommand';
@@ -21,7 +17,7 @@ import type { AgentRunOutcome, AgentRunRequest, AgentRunWatch } from './chat/age
 import type { SearchRunOutcome } from './chat/searchCommand';
 import { getBotConversation, markBotConversationOthersText, setBotConversation } from './botConversations';
 import { botConversationFileLabel } from './botConversationLabel';
-import { applyAnswer, loadRunState, runHasEnded } from './flow/agent/agentRunStore';
+import { abortRun, applyAnswer, loadRunState, runHasEnded } from './flow/agent/agentRunStore';
 import { sendLog } from './helpers';
 import { t } from './i18n';
 import { getProviderLabel } from './providers';
@@ -29,13 +25,17 @@ import type { FlowManager } from './flow';
 import { botChatMemoryResolver } from './chat/agentMemory';
 import { withMemoryNotes } from './memory';
 import {
-  applyBotRunGrants, botAccessDeniedText, botChatApprovesConnectorChanges, botChatFlowBuilder, botChatReadsAnywhere, botChatRights, botRunConnectorScope,
+  applyBotRunGrants, botAccessDeniedText, botChatApprovesConnectorChanges, botChatFlowBuilder, botChatReadsAnywhere, botChatRights,
 } from './botPermissions';
+import { grantedRunScope } from './botPermissions/runScope';
+import type { GrantedRunScope, RunApprovals } from './botPermissions/runScope';
 import { othersTextApprovals, othersTextRights, runCarriesOthersText } from './botPermissions/othersText';
 import { parseBotChatKey } from './memory/memoryContext';
 import { discloseBotConnectors, rememberBotConnectors } from './botConnectorScope';
 import { builtinCommandGrant, rightsAllowBuiltin } from '../shared/botPermissions';
-import { BUILTIN_YOBI_SERVER_ID } from '../shared/builtinConnectors';
+import { beginBotWork, isCurrentConversation, mayStillChat, type BotWork, type BotWorkCheck } from './botChat/botWork';
+import { changesText, endedText, needsOfApproval, needsOfRun, runUntilEnded, withdrawnConnectors } from './botRunWork';
+import { withConnectorGate } from './mcp/connectorGate';
 
 type Strings = Record<string, string>;
 
@@ -63,6 +63,8 @@ export interface BotBuiltinRunResult {
   pictureUrls?: string[];
   leadPhotos?: string[];
   memoryNotes?: MemoryNote[];
+  ended?: { changed: boolean };
+  changes?: string;
 }
 
 export function withAnswerFiles(result: BotBuiltinRunResult): { files?: string[] } {
@@ -86,12 +88,13 @@ interface PendingAsk {
   askedAt: number;
   shownMessageId?: number;
   numbered: boolean;
+  change?: BotWork;
 }
 
 const pendingAsks = new Map<string, PendingAsk>();
 
 function sentAfterAsk(pending: PendingAsk, sent: BotMessageSent): boolean {
-  if (sent.messageId !== undefined && pending.shownMessageId !== undefined) return sent.messageId > pending.shownMessageId;
+  if (sent.messageId !== undefined) return pending.shownMessageId !== undefined && sent.messageId > pending.shownMessageId;
   return sent.sentAt === undefined || sent.sentAt > pending.askedAt;
 }
 
@@ -107,11 +110,12 @@ function askTtlMs(): number {
 export function takePendingAgentAnswer(chatKey: string): { runId: string; numbered: boolean } | null {
   const pending = pendingAsks.get(chatKey);
   if (!pending) return null;
-  pendingAsks.delete(chatKey);
+  clearPendingAgentAsk(chatKey);
   return pending.expiresAt > Date.now() ? { runId: pending.runId, numbered: pending.numbered } : null;
 }
 
 export function clearPendingAgentAsk(chatKey: string): void {
+  pendingAsks.get(chatKey)?.change?.finish();
   pendingAsks.delete(chatKey);
 }
 
@@ -119,7 +123,7 @@ export function pendingAgentAskRunId(chatKey: string): string | null {
   const pending = pendingAsks.get(chatKey);
   if (!pending) return null;
   if (pending.expiresAt > Date.now()) return pending.runId;
-  pendingAsks.delete(chatKey);
+  clearPendingAgentAsk(chatKey);
   return null;
 }
 
@@ -136,9 +140,21 @@ export function markAgentAskShown(chatKey: string, shown: AgentAskShown): void {
   if (shown.messageId !== undefined) pending.shownMessageId = shown.messageId;
 }
 
-export function rememberPendingAsk(chatKey: string, runId: string): void {
+export function markAgentAskDelivered(chatKey: string): void {
+  const pending = pendingAsks.get(chatKey);
+  if (pending) pending.askedAt = Date.now();
+}
+
+export function rememberPendingAsk(chatKey: string, runId: string, changeNeeds?: BotWorkCheck): void {
+  clearPendingAgentAsk(chatKey);
   const now = Date.now();
-  pendingAsks.set(chatKey, { runId, expiresAt: now + askTtlMs(), askedAt: now, numbered: true });
+  const pending: PendingAsk = { runId, expiresAt: now + askTtlMs(), askedAt: now, numbered: true };
+  pendingAsks.set(chatKey, pending);
+  if (!changeNeeds) return;
+  pending.change = beginBotWork(chatKey, changeNeeds);
+  pending.change.signal.addEventListener('abort', () => {
+    if (pendingAsks.get(chatKey) === pending) clearPendingAgentAsk(chatKey);
+  }, { once: true });
 }
 
 export function newConversationLabel(chatKey: string): Promise<string> {
@@ -154,15 +170,25 @@ function chatVideoList(list: AnswerVideoList, notes: readonly MemoryNote[], stri
   };
 }
 
-function toResult(
+interface AskedIn {
+  chatKey: string;
+  conversation: number;
+}
+
+function goOnWith({ chatKey, conversation }: AskedIn, filePath: string | undefined, othersText = false): void {
+  if (!filePath || !isCurrentConversation(chatKey, conversation)) return;
+  void setBotConversation(chatKey, filePath, ...(othersText ? [true] as const : []));
+}
+
+async function toResult(
   outcome: AgentRunOutcome | SearchRunOutcome,
   targetUrl: string,
   strings: Strings,
   startedAt: number,
-  askChatKey: string | undefined,
-  sessionKey: string,
+  asked: AskedIn,
   othersText = false,
-): BotBuiltinRunResult {
+  changeNeeds?: BotWorkCheck,
+): Promise<BotBuiltinRunResult> {
   const elapsedSeconds = ((Date.now() - startedAt) / 1_000).toFixed(1);
   const providerLabel = getProviderLabel(targetUrl);
   const inlineLyrics = 'inlineLyrics' in outcome && outcome.inlineLyrics === true;
@@ -170,7 +196,7 @@ function toResult(
   const answer = inlineLyrics ? rawAnswer : withoutKbLinks(rawAnswer);
 
   if (!outcome.success || !answer) {
-    if (othersText && outcome.filePath) void markBotConversationOthersText(sessionKey, outcome.filePath);
+    if (othersText && outcome.filePath) void markBotConversationOthersText(asked.chatKey, outcome.filePath);
     return {
       ok: false,
       text: outcome.error?.trim() || t(strings, 'bot.builtin.failed'),
@@ -184,15 +210,17 @@ function toResult(
 
   const question = 'question' in outcome ? outcome.question : undefined;
   const runId = 'runId' in outcome ? outcome.runId : undefined;
-  const awaitingAnswer = Boolean(question && runId && askChatKey);
-  if (awaitingAnswer && askChatKey && runId) rememberPendingAsk(askChatKey, runId);
-
-  if (outcome.filePath) void setBotConversation(sessionKey, outcome.filePath, ...(othersText ? [true] as const : []));
+  const awaitingAnswer = Boolean(question && runId);
+  if (question && runId) {
+    rememberPendingAsk(asked.chatKey, runId, 'shellApproval' in outcome && outcome.shellApproval ? changeNeeds : undefined);
+  }
+  goOnWith(asked, outcome.filePath, othersText);
 
   const memoryNotes = 'memoryNotes' in outcome ? outcome.memoryNotes ?? [] : [];
   const choices = 'choices' in outcome ? outcome.choices ?? [] : [];
   const files = !awaitingAnswer && 'files' in outcome ? outcome.files ?? [] : [];
   const documents = !awaitingAnswer && 'documents' in outcome ? outcome.documents ?? [] : [];
+  if (documents.length > 0) await (await import('./convert/imageTools')).keepAsMade(documents);
   const leadPhotos = !awaitingAnswer && 'leadPhotos' in outcome ? outcome.leadPhotos ?? [] : [];
 
   return {
@@ -226,11 +254,11 @@ function modelCommandPainter(targetUrl: string): ImageProvider | null {
   return provider === 'chatgpt' || provider === 'gemini' ? provider : null;
 }
 
-function imageResult(outcome: ImageRunOutcome, strings: Strings, startedAt: number, sessionKey: string): BotBuiltinRunResult {
+function imageResult(outcome: ImageRunOutcome, strings: Strings, startedAt: number, asked: AskedIn): BotBuiltinRunResult {
   const elapsedSeconds = ((Date.now() - startedAt) / 1_000).toFixed(1);
   const base = { title: '', savedFileName: '', providerLabel: outcome.providerLabel, elapsedSeconds, awaitingAnswer: false };
   if (!outcome.success) return { ...base, ok: false, text: outcome.error?.trim() || t(strings, 'bot.builtin.failed') };
-  if (outcome.filePath) void setBotConversation(sessionKey, outcome.filePath);
+  goOnWith(asked, outcome.filePath);
   return {
     ...base,
     ok: true,
@@ -241,20 +269,12 @@ function imageResult(outcome: ImageRunOutcome, strings: Strings, startedAt: numb
   };
 }
 
-type BotRunScope = Pick<AgentRunRequest, 'toolScope' | 'linkQuestions' | 'allowedMcpServerIds' | 'deniedMcpServerIds' | 'shellInChat' | 'shellTrustInChat' | 'connectorChangesInChat' | 'flowsInChat' | 'readAnywhere'>;
-
-interface BotChatApprovals {
-  connectorChanges: boolean;
-  flows: { owner: boolean; requester: { platform: BotPlatform; userId: string } } | null;
-  readAnywhere: boolean;
-}
-
-async function botChatApprovals(chatKey: string, othersText: boolean): Promise<BotChatApprovals> {
+async function botChatApprovals(chatKey: string, othersText: boolean): Promise<RunApprovals> {
   const [connectorChanges, builder, readAnywhere] = await Promise.all([
     botChatApprovesConnectorChanges(chatKey), botChatFlowBuilder(chatKey), botChatReadsAnywhere(chatKey),
   ]);
   const parsed = parseBotChatKey(chatKey);
-  return othersTextApprovals<BotChatApprovals>({
+  return othersTextApprovals<RunApprovals>({
     connectorChanges,
     flows: builder && parsed ? { owner: builder.owner, requester: { platform: parsed.platform, userId: parsed.userId } } : null,
     readAnywhere,
@@ -269,32 +289,11 @@ const SENDS_FILES: Readonly<Record<BotPlatform, boolean>> = {
   lineSelf: true,
 };
 
-function botRunScope(state: AgentRunState, approvals: BotChatApprovals, chatKey: string): BotRunScope {
-  const full = state.botScope === 'agent';
-  const grants = state.botGrants;
-  const shell = full && grants?.shell === true;
-  const web = grants?.web !== false && state.web !== false;
-  const flows = full ? approvals.flows : null;
+function botRunScope(state: AgentRunState, approvals: RunApprovals, chatKey: string): GrantedRunScope & Pick<AgentRunRequest, 'bot'> {
   const platform = parseBotChatKey(chatKey)?.platform;
-  const knowledge = full ? grants?.knowledge ?? 'none' : 'none';
-  const toolScope = withKnowledgeCapability(withDocumentCapability(withFlowCapability(withPictureCapability(withWebCapability(
-    withShellCapability(withLocalCapability(full ? BOT_TOOL_SCOPE : BOT_CHAT_TOOL_SCOPE, grants?.local === true), shell),
-    web,
-  ), web), flows !== null), platform ? SENDS_FILES[platform] : false), knowledgeEntriesFor(knowledge === 'none' ? [] : knowledge, [], ''));
-  const reach = botRunConnectorScope(grants);
-  const manage = full && grants?.manage === true;
-  const changes = full && approvals.connectorChanges && grants?.connectors !== 'none'
-    ? { connectorChangesInChat: true as const }
-    : manage ? { connectorChangesInChat: [BUILTIN_YOBI_SERVER_ID] } : {};
   return {
-    toolScope,
-    linkQuestions: true,
-    ...(reach.allowed ? { allowedMcpServerIds: reach.allowed } : {}),
-    ...(reach.denied ? { deniedMcpServerIds: reach.denied } : {}),
-    ...(shell ? { shellInChat: true, ...(approvals.connectorChanges ? { shellTrustInChat: true } : {}) } : {}),
-    ...changes,
-    ...(flows ? { flowsInChat: flows } : {}),
-    ...(full && grants?.local === true && approvals.readAnywhere ? { readAnywhere: true } : {}),
+    ...grantedRunScope(state, approvals, platform ? SENDS_FILES[platform] : false),
+    ...(platform ? { bot: platform } : {}),
   };
 }
 
@@ -315,6 +314,7 @@ export interface BotBuiltinRunRequest {
   input: string;
   targetUrl: string;
   chatKey: string;
+  conversation?: number;
   onProgressText?: (text: string) => void;
   watch?: AgentRunWatch;
   replyTo?: AgentReplyContext;
@@ -332,10 +332,41 @@ export function promptWithReply(input: string, replyTo: AgentReplyContext | unde
   return [input, '', ...(name ? [`> **${name}**`] : []), ...quoted].join('\n');
 }
 
+function endedResult(work: BotWork, targetUrl: string, strings: Strings, run?: Parameters<typeof endedText>[2]): BotBuiltinRunResult | null {
+  const ended = endedText(work, strings, run);
+  return ended && { ...deniedResult(targetUrl, ended.text), ok: true, ended: { changed: ended.changed } };
+}
+
+function runAgentAsWork(
+  work: BotWork,
+  flowManager: FlowManager | undefined,
+  request: AgentRunRequest,
+  approvals: RunApprovals,
+): Promise<AgentRunOutcome | null> {
+  const { state } = request;
+  work.needs(needsOfRun(state, approvals));
+  return runUntilEnded(
+    work,
+    flowManager,
+    (item) => item.agentRunId === state.runId,
+    () => withConnectorGate(withdrawnConnectors(work, state), () => executeAgentRun({ flowManager, getMainWin: () => null }, request)),
+    () => { abortRun(state.runId); },
+  );
+}
+
 export async function runBotBuiltinCommand(
   deps: BotBuiltinDeps,
   request: BotBuiltinRunRequest,
 ): Promise<BotBuiltinRunResult> {
+  const work = beginBotWork(request.chatKey);
+  try {
+    return await runRequest(deps, request, work);
+  } finally {
+    work.finish();
+  }
+}
+
+async function runRequest(deps: BotBuiltinDeps, request: BotBuiltinRunRequest, work: BotWork): Promise<BotBuiltinRunResult> {
   const strings = deps.getStrings();
   const flowManager = deps.getFlowManager() ?? undefined;
   const targetUrl = request.targetUrl.trim() || config.targetUrl;
@@ -353,21 +384,29 @@ export async function runBotBuiltinCommand(
 
   clearPendingAgentAsk(request.chatKey);
 
+  const asked: AskedIn = { chatKey: request.chatKey, conversation: request.conversation ?? work.conversation };
   const conversationPath = await getBotConversation(request.chatKey);
   const fileLabel = conversationPath ? '' : await newConversationLabel(request.chatKey);
   const othersText = request.key === 'agent' && await runCarriesOthersText(request.chatKey, request, conversationPath);
   const rights = othersTextRights(granted, othersText);
 
+  const clientToken = randomUUID();
+  const isQueued = (item: QueueTaskItem): boolean => item.clientToken === clientToken;
+
   if (request.key === 'search') {
-    const outcome = await runSearchCommand(flowManager, {
+    work.needs((now) => mayStillChat(now) && rightsAllowBuiltin(now.rights, 'search'));
+    const outcome = await runUntilEnded(work, flowManager, isQueued, () => runSearchCommand(flowManager, {
       query: request.input,
       strings,
       targetUrl,
       origin: 'bot',
+      clientToken,
+      signal: work.signal,
       ...(conversationPath ? { conversationPath } : { fileLabel }),
       ...(request.onProgressText ? { onProgressText: request.onProgressText } : {}),
-    });
-    return toResult(outcome, targetUrl, strings, startedAt, undefined, request.chatKey);
+    }));
+    return endedResult(work, targetUrl, strings)
+      ?? toResult(outcome!, targetUrl, strings, startedAt, asked);
   }
 
   const now = new Date().toISOString();
@@ -394,52 +433,85 @@ export async function runBotBuiltinCommand(
     && pictureIsWholeJob(request.input, disclosed.named.length > 0) && parseImageRequest(request.input)
   ) {
     const painter = request.modelNamed ? modelCommandPainter(request.targetUrl) : null;
-    const outcome = await runImageCommand(flowManager, {
+    work.needs((now) => mayStillChat(now) && now.rights.web);
+    const outcome = await runUntilEnded(work, flowManager, isQueued, () => runImageCommand(flowManager, {
       prompt: request.input,
       ...(painter ? { provider: painter } : {}),
       strings,
       origin: 'bot',
+      clientToken,
+      signal: work.signal,
       ...(conversationPath ? { conversationPath } : { fileLabel }),
-    });
-    return imageResult(outcome, strings, startedAt, request.chatKey);
+    }));
+    return endedResult(work, targetUrl, strings) ?? imageResult(outcome!, strings, startedAt, asked);
   }
 
   if (disclosed.ids.length > 0) state.mcpServerIds = disclosed.ids;
   if (disclosed.withheld.length > 0) state.withheldConnectors = disclosed.withheld;
-  const outcome = await executeAgentRun(
-    { flowManager, getMainWin: () => null },
-    {
-      state,
-      strings,
-      ...(request.replyTo ? { deliveredPrompt: promptWithReply(request.input, request.replyTo) } : {}),
-      origin: 'bot',
-      ...(request.modelNamed ? { modelNamed: true } : {}),
-      videoListButtons: rights.download,
-      memory: othersText ? { surface: 'bot' } : botChatMemoryResolver(request.chatKey),
-      ...botRunScope(state, await botChatApprovals(request.chatKey, othersText), request.chatKey),
-      ...(fileLabel ? { fileLabel } : {}),
-      ...(request.onProgressText ? { onProgressText: request.onProgressText } : {}),
-      ...(request.watch ? { watch: request.watch } : {}),
-    },
-  );
-  if (disclosed.remember && outcome.filePath) await rememberBotConnectors(outcome.filePath, disclosed.remember);
-  return toResult(outcome, state.providerUrl, strings, startedAt, request.chatKey, request.chatKey, othersText);
+  const approvals = await botChatApprovals(request.chatKey, othersText);
+  const outcome = await runAgentAsWork(work, flowManager, {
+    state,
+    strings,
+    ...(request.replyTo ? { deliveredPrompt: promptWithReply(request.input, request.replyTo) } : {}),
+    origin: 'bot',
+    ...(request.modelNamed ? { modelNamed: true } : {}),
+    videoListButtons: rights.download,
+    memory: othersText ? { surface: 'bot' } : botChatMemoryResolver(request.chatKey),
+    ...botRunScope(state, approvals, request.chatKey),
+    ...(fileLabel ? { fileLabel } : {}),
+    ...(request.onProgressText ? { onProgressText: request.onProgressText } : {}),
+    ...(request.watch ? { watch: request.watch } : {}),
+  }, approvals);
+  return agentResult(work, outcome, state, approvals, strings, startedAt, asked, othersText, disclosed.remember);
 }
 
-export async function resumeBotAgentAsk(
-  deps: BotBuiltinDeps,
-  params: {
-    runId: string;
-    answer: string;
-    chatKey: string;
-    numbered?: boolean;
-    onProgressText?: (text: string) => void;
-    watch?: AgentRunWatch;
-  },
-): Promise<BotBuiltinRunResult | null> {
+async function agentResult(
+  work: BotWork,
+  outcome: AgentRunOutcome | null,
+  state: AgentRunState,
+  approvals: RunApprovals,
+  strings: Strings,
+  startedAt: number,
+  asked: AskedIn,
+  othersText: boolean,
+  remember?: Awaited<ReturnType<typeof discloseBotConnectors>>['remember'],
+): Promise<BotBuiltinRunResult> {
+  if (remember && outcome?.filePath) await rememberBotConnectors(outcome.filePath, remember);
+  const changes = changesText(outcome, state, strings);
+  const ended = endedResult(work, state.providerUrl, strings, { outcome, state })
+    ?? (outcome?.question && !isCurrentConversation(asked.chatKey, asked.conversation)
+      ? { ...deniedResult(state.providerUrl, changes ?? t(strings, 'agent.error.cancelled')), ok: true, ended: { changed: changes !== undefined } }
+      : null);
+  if (!ended) {
+    const result = await toResult(outcome!, state.providerUrl, strings, startedAt, asked, othersText, needsOfApproval(state, approvals));
+    return changes ? { ...result, changes } : result;
+  }
+  if (othersText && outcome?.filePath) void markBotConversationOthersText(asked.chatKey, outcome.filePath);
+  return ended;
+}
+
+interface BotAgentAnswer {
+  runId: string;
+  answer: string;
+  chatKey: string;
+  numbered?: boolean;
+  onProgressText?: (text: string) => void;
+  watch?: AgentRunWatch;
+}
+
+export async function resumeBotAgentAsk(deps: BotBuiltinDeps, params: BotAgentAnswer): Promise<BotBuiltinRunResult | null> {
+  const work = beginBotWork(params.chatKey);
+  try {
+    return await resumeRun(deps, params, work);
+  } finally {
+    work.finish();
+  }
+}
+
+async function resumeRun(deps: BotBuiltinDeps, params: BotAgentAnswer, work: BotWork): Promise<BotBuiltinRunResult | null> {
   const strings = deps.getStrings();
   const state = await loadRunState(params.runId);
-  if (!state || runHasEnded(state)) {
+  if (!state || runHasEnded(state) || state.phone) {
     sendLog(`[bot] agent run ${params.runId} is no longer resumable`);
     return null;
   }
@@ -458,26 +530,24 @@ export async function resumeBotAgentAsk(
   const answer = params.answer.trim();
   const resumeFrom = applyAnswer(state.turns, answer, { numbered: params.numbered ?? true });
   state.turns = resumeFrom;
+  state.reply = { text: answer || state.goal, files: 0 };
   state.status = 'running';
   state.error = undefined;
   state.updatedAt = new Date().toISOString();
   applyBotRunGrants(state, rights, true);
 
   const startedAt = Date.now();
-  const outcome = await executeAgentRun(
-    { flowManager: deps.getFlowManager() ?? undefined, getMainWin: () => null },
-    {
-      state,
-      resumeFrom,
-      strings,
-      deliveredPrompt: answer || state.goal,
-      origin: 'bot',
-      videoListButtons: rights.download,
-      memory: othersText ? { surface: 'bot' } : botChatMemoryResolver(params.chatKey),
-      ...botRunScope(state, await botChatApprovals(params.chatKey, othersText), params.chatKey),
-      ...(params.onProgressText ? { onProgressText: params.onProgressText } : {}),
-      ...(params.watch ? { watch: params.watch } : {}),
-    },
-  );
-  return toResult(outcome, state.providerUrl, strings, startedAt, params.chatKey, params.chatKey, othersText);
+  const approvals = await botChatApprovals(params.chatKey, othersText);
+  const outcome = await runAgentAsWork(work, deps.getFlowManager() ?? undefined, {
+    state,
+    resumeFrom,
+    strings,
+    origin: 'bot',
+    videoListButtons: rights.download,
+    memory: othersText ? { surface: 'bot' } : botChatMemoryResolver(params.chatKey),
+    ...botRunScope(state, approvals, params.chatKey),
+    ...(params.onProgressText ? { onProgressText: params.onProgressText } : {}),
+    ...(params.watch ? { watch: params.watch } : {}),
+  }, approvals);
+  return agentResult(work, outcome, state, approvals, strings, startedAt, { chatKey: params.chatKey, conversation: work.conversation }, othersText);
 }

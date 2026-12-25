@@ -1,9 +1,8 @@
 import { t } from '../i18n';
 import { CONNECTOR_GRANT_PREFIX } from '../../shared/botPermissions';
 import type { BotGroupGrant } from '../../shared/botPermissions';
-import { BUILTIN_CONNECTOR_TITLES } from '../../shared/builtinConnectors';
 import { clipLine } from '../../shared/textBudget';
-import { accountGrantLabel, accountListItemKey, accountListMoreLines } from '../botPermissions/accountAdminLabels';
+import { accountGrantLabel, accountListItemKey, accountListMoreLines, groupGrantLabel } from '../botPermissions/accountAdminLabels';
 import {
   accountActionPayload,
   accountActorOf,
@@ -65,13 +64,6 @@ type Choices = LineSelfAdminMessage['buttons'];
 const usersLine = (action: AccountAdminAction): string => `/users ${accountActionPayload(action)}`;
 const joined = (...lines: Array<string | undefined>): string => lines.filter(Boolean).join('\n');
 const groupName = (group: ManagedGroup): string => clipLine(group.title?.trim() || group.id, MAX_NAME_CHARS);
-
-function groupGrantLabel(grant: BotGroupGrant, s: Record<string, string>): string {
-  if (!grant.startsWith(CONNECTOR_GRANT_PREFIX)) return t(s, `telegram.groups.grant.${grant}`);
-  const id = grant.slice(CONNECTOR_GRANT_PREFIX.length);
-  const key = BUILTIN_CONNECTOR_TITLES[id];
-  return key ? t(s, key) : id;
-}
 
 function accountList(accounts: readonly ManagedAccount[], s: Record<string, string>, notice?: string): LineSelfAdminMessage {
   if (accounts.length === 0) return { text: joined(notice, t(s, 'telegram.users.list.none')), buttons: [] };

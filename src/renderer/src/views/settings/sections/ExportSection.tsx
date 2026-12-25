@@ -1,12 +1,12 @@
 import React from 'react';
-import { Box, Stack, Text } from '@mantine/core';
+import { Box, Stack } from '@mantine/core';
 import { Link2, Palette, Sparkles } from 'lucide-react';
 import {
   ShortcutNoteLine, ShortcutRecorderControl, shortcutNote, useShortcutRecorder,
 } from '../../../components/settings/ShortcutRecorder';
 import { shortcutById } from '../../../../../shared/shortcuts';
 import {
-  SectionCard, SettingRow, SettingField, SelectDropdown, ToggleSwitch, SectionTitle, AppTextInput,
+  AtComputer, SectionCard, SectionNote, SettingRow, SettingField, SelectDropdown, ToggleSwitch, SectionTitle, AppTextInput,
 } from '../components';
 import { TAG_SETS } from '../hooks/useSettingsNav';
 import { isComposingKey } from '../../../utils/imeKeys';
@@ -80,22 +80,22 @@ export const ExportSection: React.FC<Props> = ({
   }>
     <SectionCard style={{ marginBottom: sectionGap, display: showSection(TAG_SETS.quickExport, 'export') ? 'block' : 'none' }}>
       <SectionTitle icon={<Sparkles size={15} />} label={t('settings.quickExport.title')} />
-      <Text fz="var(--font-size-sm)" c="dimmed" mb={14} style={{ lineHeight: 1.6 }}>
-        {t('settings.quickExport.hint')}
-      </Text>
+      <SectionNote>{t('settings.quickExport.hint')}</SectionNote>
       <Stack gap={14}>
-        <QuickExportShortcutRow quickExport={quickExport} t={t} />
+        <AtComputer as="nothing"><QuickExportShortcutRow quickExport={quickExport} t={t} /></AtComputer>
         <SettingRow
           label={t('settings.quickExport.format')}
           hint={t('settings.quickExport.format.hint')}
           control={(
-            <SelectDropdown
-              aria-label={t('settings.quickExport.format')}
-              value={quickExport.format}
-              onChange={(value) => { void quickExport.setFormat(value as QuickExportFormat); }}
-              options={[...CAPTURE_FORMATS, { value: 'text', label: t('settings.quickExport.format.text') }]}
-              w={130}
-            />
+            <AtComputer>
+              <SelectDropdown
+                aria-label={t('settings.quickExport.format')}
+                value={quickExport.format}
+                onChange={(value) => { void quickExport.setFormat(value as QuickExportFormat); }}
+                options={[...CAPTURE_FORMATS, { value: 'text', label: t('settings.quickExport.format.text') }]}
+                w={130}
+              />
+            </AtComputer>
           )}
         />
         <Box display={quickExport.format === 'text' ? 'none' : 'block'}>
@@ -103,11 +103,13 @@ export const ExportSection: React.FC<Props> = ({
             label={t('settings.quickExport.zip')}
             hint={t('settings.quickExport.zip.hint')}
             control={(
-              <ToggleSwitch
-                aria-label={t('settings.quickExport.zip')}
-                checked={quickExport.zip}
-                onChange={(e) => { void quickExport.setZip(e.currentTarget.checked); }}
-              />
+              <AtComputer>
+                <ToggleSwitch
+                  aria-label={t('settings.quickExport.zip')}
+                  checked={quickExport.zip}
+                  onChange={(e) => { void quickExport.setZip(e.currentTarget.checked); }}
+                />
+              </AtComputer>
             )}
           />
         </Box>
@@ -116,9 +118,7 @@ export const ExportSection: React.FC<Props> = ({
 
     <SectionCard style={{ marginBottom: sectionGap, display: showSection(TAG_SETS.cardStyle, 'export') ? 'block' : 'none' }}>
       <SectionTitle icon={<Palette size={15} />} label={t('settings.cardStyle.title')} />
-      <Text fz="var(--font-size-sm)" c="dimmed" mb={14} style={{ lineHeight: 1.6 }}>
-        {t('settings.cardStyle.hint')}
-      </Text>
+      <SectionNote>{t('settings.cardStyle.hint')}</SectionNote>
       <Stack gap={14}>
         {}
         <SettingField label={t('capture.preview')}>

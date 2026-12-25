@@ -1,0 +1,157 @@
+.stock-plot,
+.stock-key,
+.weather-face {
+  --stock-up: #d03b3b;
+  --stock-down: #0b8a5b;
+  --stock-ma20: #2a78d6;
+  --stock-ma60: #b87400;
+  --stock-index: #a8449c;
+  --stock-ink: var(--text-primary);
+  --stock-muted: var(--text-muted);
+  --stock-rule: var(--border);
+  --stock-surface: var(--bg-secondary);
+}
+
+html[data-mantine-color-scheme='dark'] .stock-plot,
+html[data-mantine-color-scheme='dark'] .stock-key,
+.stock-plot[data-tone='dark'],
+.stock-key[data-tone='dark'],
+.weather-face[data-tone='dark'] {
+  --stock-up: #e66767;
+  --stock-down: #199e70;
+  --stock-ma20: #3987e5;
+  --stock-ma60: #c98500;
+  --stock-index: #d55181;
+}
+
+html .stock-plot[data-tone],
+html .stock-key[data-tone],
+html .weather-face[data-tone] {
+  --stock-ink: var(--cap-text, #1e293b);
+  --stock-muted: var(--cap-muted, #64748b);
+  --stock-rule: var(--cap-table-border, rgba(15, 23, 42, 0.15));
+}
+
+html .stock-plot[data-tone='light'],
+html .stock-key[data-tone='light'],
+html .weather-face[data-tone='light'] {
+  --stock-up: #d03b3b;
+  --stock-down: #0b8a5b;
+  --stock-ma20: #2a78d6;
+  --stock-ma60: #b87400;
+  --stock-index: #a8449c;
+  --stock-surface: #ffffff;
+}
+
+html .stock-plot[data-tone='dark'],
+html .stock-key[data-tone='dark'],
+html .weather-face[data-tone='dark'] {
+  --stock-surface: #0d1117;
+}
+
+.stock-plot {
+  display: block;
+  overflow: visible;
+  font-variant-numeric: tabular-nums;
+}
+
+.stock-plot path {
+  fill: none;
+}
+
+.stock-plot .stock-grid { stroke: var(--stock-rule); stroke-width: 1; opacity: 0.6; }
+.stock-plot .stock-axis { stroke: var(--stock-rule); stroke-width: 1; }
+.stock-plot .stock-bar { opacity: 0.45; }
+.stock-plot .stock-bar.stock-up,
+.stock-plot .stock-up-fill { fill: var(--stock-up); }
+.stock-plot .stock-bar.stock-down,
+.stock-plot .stock-down-fill { fill: var(--stock-down); }
+.stock-plot .stock-up-line { stroke: var(--stock-up); stroke-width: 1.2; }
+.stock-plot .stock-down-line { stroke: var(--stock-down); stroke-width: 1.2; }
+.stock-plot .stock-up-hollow { stroke: var(--stock-up); stroke-width: 1.2; }
+.stock-plot .stock-line { stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.stock-plot .stock-line-close { stroke: var(--stock-ink); }
+.stock-plot .stock-line-ma20 { stroke: var(--stock-ma20); }
+.stock-plot .stock-line-ma60 { stroke: var(--stock-ma60); }
+.stock-plot .stock-line-index { stroke: var(--stock-index); }
+.stock-plot .stock-line-slot0 { stroke: var(--stock-ma20); }
+.stock-plot .stock-line-slot1 { stroke: var(--stock-ma60); }
+.stock-plot .stock-line-slot2 { stroke: var(--stock-index); }
+.stock-plot .stock-line-slot3 { stroke: var(--stock-ink); }
+.stock-plot .stock-line-market { stroke: var(--stock-muted); stroke-dasharray: 5 4; }
+.stock-plot .stock-zero { stroke: var(--stock-muted); stroke-width: 1; }
+.stock-plot .stock-end { fill: var(--stock-ink); font-weight: 600; }
+.stock-plot .stock-leader { stroke: var(--stock-rule); stroke-width: 1; }
+.stock-plot .stock-dividend { fill: var(--stock-ink); }
+.stock-plot .stock-span { fill: var(--stock-ink); opacity: 0.07; }
+.stock-plot .stock-picked { stroke: var(--stock-ink); stroke-width: 1.5; }
+.stock-plot .stock-cross { stroke: var(--stock-muted); stroke-width: 1; }
+.stock-plot .stock-dot { fill: var(--stock-ink); stroke: var(--stock-surface); stroke-width: 2; }
+.stock-plot .stock-tick,
+.stock-plot .stock-note { fill: var(--stock-muted); }
+.stock-plot .stock-last { fill: var(--stock-ink); }
+.stock-plot .stock-last-text { fill: var(--stock-surface); font-weight: 600; }
+
+.stock-key {
+  display: inline-block;
+  width: 14px;
+  height: 0;
+  border-top: 3px solid currentColor;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+.stock-key[data-line='ma20'] { color: var(--stock-ma20); }
+.stock-key[data-line='ma60'] { color: var(--stock-ma60); }
+.stock-key[data-line='index'] { color: var(--stock-index); }
+.stock-key[data-line='close'] { color: var(--stock-ink); }
+.stock-key[data-line='slot0'] { color: var(--stock-ma20); }
+.stock-key[data-line='slot1'] { color: var(--stock-ma60); }
+.stock-key[data-line='slot2'] { color: var(--stock-index); }
+.stock-key[data-line='slot3'] { color: var(--stock-ink); }
+.stock-key[data-line='market'] { color: var(--stock-muted); border-top-style: dashed; }
+.stock-key[data-line='temperature'] { color: var(--stock-ma60); }
+.stock-key[data-line='rain'] { color: var(--stock-ma20); border-top-width: 9px; opacity: 0.6; }
+
+.stock-plot .weather-line { stroke: var(--stock-ma60); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.stock-plot .weather-rain { fill: var(--stock-ma20); opacity: 0.6; }
+
+.weather-face {
+  --face-title: var(--font-size-xl);
+  --face-text: var(--font-size-sm);
+  color: var(--stock-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+html .weather-face[data-tone] {
+  --face-title: 20px;
+  --face-text: 14px;
+}
+
+.weather-head { display: flex; align-items: center; gap: 12px; }
+.weather-title { display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: var(--face-title); font-weight: 700; line-height: 1.35; }
+.weather-about { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: var(--face-text); color: var(--stock-muted); }
+.weather-note { color: var(--stock-ink); }
+
+.weather-sky { width: 24px; height: 24px; flex-shrink: 0; color: var(--stock-muted); }
+.weather-sky-big { width: 40px; height: 40px; }
+.weather-sky:is([data-sky='clear'], [data-sky='mostlyClear']) { color: var(--stock-ma60); }
+.weather-sky:is([data-sky='drizzle'], [data-sky='rain'], [data-sky='heavyRain'], [data-sky='showers'], [data-sky='freezing'], [data-sky='sleet'], [data-sky='thunder']) { color: var(--stock-ma20); }
+
+.weather-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(66px, 1fr)); gap: 12px 6px; margin: 12px 0 14px; padding: 0; list-style: none; }
+.weather-tile { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; font-size: var(--face-text); line-height: 1.3; text-align: center; }
+.weather-tile-name { color: var(--stock-muted); }
+.weather-tile-sky { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.weather-tile-warm { font-weight: 600; white-space: nowrap; }
+.weather-tile-rain { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
+.weather-tile-rain svg { width: 0.95em; height: 0.95em; color: var(--stock-ma20); }
+
+.stock-key[data-move] {
+  width: auto;
+  height: auto;
+  border: 0;
+  font-size: 0.8em;
+}
+
+.stock-key[data-move='up'] { color: var(--stock-up); }
+.stock-key[data-move='down'] { color: var(--stock-down); }

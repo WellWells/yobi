@@ -3,7 +3,7 @@ import { REVEAL_EVENT } from '../components/chat/CollapsibleContent';
 import { releaseFollow } from '../hooks/useStickToBottom';
 
 const SCOPE = '[data-find-scope]';
-const OMIT = '[data-find-omit], .katex-mathml, svg, button, textarea, style, script, [data-post-card] > p:first-child';
+const OMIT = '[data-find-omit], .katex-mathml, svg, button, textarea, style, script, [data-post-card] > p:first-child, [data-said-above]';
 const BLOCK = 'p, li, td, th, h1, h2, h3, h4, h5, h6, pre, blockquote, dt, dd, summary, figcaption';
 
 export const HIGHLIGHT_ALL = 'yobi-find';

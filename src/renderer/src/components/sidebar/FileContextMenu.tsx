@@ -1,5 +1,5 @@
 import React from 'react';
-import { Menu as MMenu } from '@mantine/core';
+import { Menu as MMenu } from '../AppMenu';
 import {
   AppWindow, Copy, ExternalLink, FileCode, FileText, Files, FolderOpen, Image, Link2, ListChecks, Pencil, Pin, PinOff, Trash, Upload,
 } from 'lucide-react';
@@ -9,7 +9,8 @@ import { useResolvedCombo } from '../../store/shortcutStore';
 import { exportConversationMarkdown } from '../../utils/conversationMarkdownExport';
 import { hostPlatform } from '../../utils/hostPlatform';
 import { isMac } from '../../utils/keyLabels';
-import { ContextMenuPortal } from '../ContextMenuPortal';
+import { isWebClient } from '../../utils/webClient';
+import { ContextMenuPortal, useLastOpened } from '../ContextMenuPortal';
 import type { MenuAnchor } from '../ContextMenuPortal';
 import { DangerMenuItem } from '../DangerMenuItem';
 import { ShortcutHint } from '../ShortcutHint';
@@ -48,16 +49,18 @@ export const FileContextMenu: React.FC<FileContextMenuProps> = ({
   const revealCombo = useResolvedCombo('files.revealInFolder');
   const deleteCombo = useResolvedCombo('files.delete');
 
-  if (!menu) return null;
-  const { file } = menu;
+  const last = useLastOpened(menu);
+  if (!last) return null;
+  const { file } = last;
 
+  const web = isWebClient();
   const run = (action: (filePath: string) => Promise<unknown>): void => {
     onClose();
     void action(file.path);
   };
 
   return (
-    <ContextMenuPortal position={menu} onClose={onClose}>
+    <ContextMenuPortal position={menu} onClose={onClose} title={file.preview}>
       <MMenu.Item
         leftSection={file.pinned ? <PinOff size={13} /> : <Pin size={13} />}
         rightSection={<ShortcutHint combo={pinCombo} />}
@@ -83,39 +86,47 @@ export const FileContextMenu: React.FC<FileContextMenuProps> = ({
       )}
       <MMenu.Divider />
       {}
-      <MMenu.Item
-        leftSection={<FolderOpen size={13} />}
-        rightSection={<ShortcutHint combo={revealCombo} />}
-        onClick={() => run(fileApi.showInFolder)}
-      >
-        {t(isMac ? 'context.showInFolder.mac' : 'context.showInFolder')}
-      </MMenu.Item>
-      <MMenu.Sub position={SUB_POSITION}>
-        <MMenu.Sub.Target>
-          <MMenu.Sub.Item leftSection={<ExternalLink size={13} />}>{t('context.openMenu')}</MMenu.Sub.Item>
-        </MMenu.Sub.Target>
-        <MMenu.Sub.Dropdown>
-          <MMenu.Item leftSection={<ExternalLink size={13} />} onClick={() => run(fileApi.openPath)}>
-            {t('context.openDefault')}
+      {!web && (
+        <>
+          <MMenu.Item
+            leftSection={<FolderOpen size={13} />}
+            rightSection={<ShortcutHint combo={revealCombo} />}
+            onClick={() => run(fileApi.showInFolder)}
+          >
+            {t(isMac ? 'context.showInFolder.mac' : 'context.showInFolder')}
           </MMenu.Item>
-          {hostPlatform !== 'linux' && (
-            <MMenu.Item leftSection={<AppWindow size={13} />} onClick={() => run(fileApi.openWith)}>
-              {t(isMac ? 'context.openWith.mac' : 'context.openWith')}
-            </MMenu.Item>
-          )}
-        </MMenu.Sub.Dropdown>
-      </MMenu.Sub>
+          <MMenu.Sub position={SUB_POSITION}>
+            <MMenu.Sub.Target>
+              <MMenu.Sub.Item leftSection={<ExternalLink size={13} />}>{t('context.openMenu')}</MMenu.Sub.Item>
+            </MMenu.Sub.Target>
+            <MMenu.Sub.Dropdown>
+              <MMenu.Item leftSection={<ExternalLink size={13} />} onClick={() => run(fileApi.openPath)}>
+                {t('context.openDefault')}
+              </MMenu.Item>
+              {hostPlatform !== 'linux' && (
+                <MMenu.Item leftSection={<AppWindow size={13} />} onClick={() => run(fileApi.openWith)}>
+                  {t(isMac ? 'context.openWith.mac' : 'context.openWith')}
+                </MMenu.Item>
+              )}
+            </MMenu.Sub.Dropdown>
+          </MMenu.Sub>
+        </>
+      )}
       <MMenu.Sub position={SUB_POSITION}>
         <MMenu.Sub.Target>
           <MMenu.Sub.Item leftSection={<Copy size={13} />}>{t('context.copyMenu')}</MMenu.Sub.Item>
         </MMenu.Sub.Target>
         <MMenu.Sub.Dropdown>
-          <MMenu.Item leftSection={<Link2 size={13} />} onClick={() => run((path) => copyPathWithNotice(path, t))}>
-            {t('context.copyPath')}
-          </MMenu.Item>
-          <MMenu.Item leftSection={<Files size={13} />} onClick={() => run((path) => copyFilesWithNotice([path], t))}>
-            {t('context.copyFile')}
-          </MMenu.Item>
+          {!web && (
+            <MMenu.Item leftSection={<Link2 size={13} />} onClick={() => run((path) => copyPathWithNotice(path, t))}>
+              {t('context.copyPath')}
+            </MMenu.Item>
+          )}
+          {!web && (
+            <MMenu.Item leftSection={<Files size={13} />} onClick={() => run((path) => copyFilesWithNotice([path], t))}>
+              {t('context.copyFile')}
+            </MMenu.Item>
+          )}
           <MMenu.Item leftSection={<Copy size={13} />} onClick={() => run((path) => copyFullTextWithNotice(path, t))}>
             {t('context.copyContent')}
           </MMenu.Item>
@@ -127,20 +138,24 @@ export const FileContextMenu: React.FC<FileContextMenuProps> = ({
         </MMenu.Sub.Target>
         <MMenu.Sub.Dropdown>
           {}
-          <MMenu.Item
-            leftSection={<FileText size={13} />}
-            disabled={exportBusy}
-            onClick={() => { onClose(); onExportCards('pdf', file); }}
-          >
-            {t('context.export.pdf')}
-          </MMenu.Item>
-          <MMenu.Item
-            leftSection={<Image size={13} />}
-            disabled={exportBusy}
-            onClick={() => { onClose(); onExportCards('png', file); }}
-          >
-            {t('context.export.png')}
-          </MMenu.Item>
+          {!web && (
+            <MMenu.Item
+              leftSection={<FileText size={13} />}
+              disabled={exportBusy}
+              onClick={() => { onClose(); onExportCards('pdf', file); }}
+            >
+              {t('context.export.pdf')}
+            </MMenu.Item>
+          )}
+          {!web && (
+            <MMenu.Item
+              leftSection={<Image size={13} />}
+              disabled={exportBusy}
+              onClick={() => { onClose(); onExportCards('png', file); }}
+            >
+              {t('context.export.png')}
+            </MMenu.Item>
+          )}
           <MMenu.Item leftSection={<FileCode size={13} />} onClick={() => run((path) => exportConversationMarkdown(path, t))}>
             {t('header.menu.export.markdown')}
           </MMenu.Item>

@@ -5,8 +5,7 @@ import { llmLane } from '../flow/lanes';
 import { getWorkerWin, isWorkerRevealed } from '../windows';
 import { isSignInWindowOpen } from '../signInWindow';
 import { isPerplexitySignedIn } from './perplexitySession';
-
-const WORKER_PARTITION = 'persist:gemini';
+import { WORKER_PARTITION } from '../workerPartition';
 
 export const PERPLEXITY_ORIGINS = ['https://www.perplexity.ai', 'https://perplexity.ai'] as const;
 

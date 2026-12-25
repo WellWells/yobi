@@ -3,6 +3,7 @@ import {
   appendTurn,
   hasThreadMetaAnchor,
   parseConversationDoc,
+  readThreadSummary,
   replaceTurnMeta,
   replaceTurnResponse,
   writeThreadMeta,
@@ -15,8 +16,7 @@ import type {
   TurnMeta,
 } from '../../shared/conversationDoc';
 import type { ResponseEditRequest, ResponseEditResult } from '../../shared/types';
-import { keepConversationId, withConversationId } from '../../shared/conversationHistory';
-import { keepPinState } from '../../shared/conversationPin';
+import { threadAfterSend, threadOf, withConversationId } from '../../shared/conversationHistory';
 import { notionDocParts, writeNotionDoc } from '../../shared/notion/notionDoc';
 import { writeFileAtomic } from '../atomicWrite';
 import { createFileQueue } from '../fileQueue';
@@ -58,20 +58,26 @@ export async function loadConversation(filePath: string): Promise<LoadedConversa
 
 export const withConversationFile = createFileQueue();
 
-export function appendConversationTurn(
-  filePath: string,
-  turn: { prompt: string; response: string; meta: TurnMeta },
-): Promise<void> {
+type NewTurn = { prompt: string; response: string; meta: TurnMeta };
+
+export function withTurnAdded(raw: string, turn: NewTurn, aliases: ConversationHeadingAliases): string {
+  const doc = parseConversationDoc(raw, aliases);
+  const { summary, summarizedTurns, ...rest } = doc.thread;
+  const holds = (summary === undefined && summarizedTurns === undefined) || readThreadSummary(doc).summary !== '';
+  return appendTurn(holds ? raw : writeThreadMeta(raw, rest), turn, currentTurnLabels());
+}
+
+export function appendConversationTurn(filePath: string, turn: NewTurn): Promise<void> {
   return withConversationFile(filePath, async () => {
     const raw = await fs.readFile(filePath, 'utf-8');
-    await writeFileAtomic(filePath, appendTurn(raw, turn, currentTurnLabels()));
+    await writeFileAtomic(filePath, withTurnAdded(raw, turn, await conversationAliases()));
   });
 }
 
 export function updateConversationThread(filePath: string, meta: ThreadMeta): Promise<void> {
   return withConversationFile(filePath, async () => {
     const raw = await fs.readFile(filePath, 'utf-8');
-    await writeFileAtomic(filePath, writeThreadMeta(raw, keepPinState(raw, keepConversationId(raw, meta))));
+    await writeFileAtomic(filePath, writeThreadMeta(raw, threadAfterSend(threadOf(raw), meta)));
   });
 }
 
@@ -168,12 +174,12 @@ export function mergeConversationThread(
 
 export function commitConversationTurn(args: {
   filePath: string;
-  turn: { prompt: string; response: string; meta: TurnMeta };
+  turn: NewTurn;
   thread: ThreadMeta;
 }): Promise<void> {
   return withConversationFile(args.filePath, async () => {
     const raw = await fs.readFile(args.filePath, 'utf-8');
-    const withTurn = appendTurn(raw, args.turn, currentTurnLabels());
-    await writeFileAtomic(args.filePath, writeThreadMeta(withTurn, keepPinState(raw, keepConversationId(raw, args.thread))));
+    const withTurn = withTurnAdded(raw, args.turn, await conversationAliases());
+    await writeFileAtomic(args.filePath, writeThreadMeta(withTurn, threadAfterSend(threadOf(raw), args.thread)));
   });
 }

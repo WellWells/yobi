@@ -1,37 +1,31 @@
-import React, { useCallback, useRef } from 'react';
+import React, { useCallback } from 'react';
 import {
   ActionIcon, Badge, Box, Code, Group, Paper, Stack, Text, Tooltip, UnstyledButton,
 } from '@mantine/core';
 import { TriangleExclamationPoint, ArrowDown, ArrowUp, ChevronDown, ChevronsDownUp, ChevronsUpDown, Copy, CornerDownRight, Trash } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { ProgressMark, type ProgressState } from '../../components/ProgressMark';
-import { MOVE_BLOCKED_MESSAGE, useFlowStore } from '../../store/useFlowStore';
+import { useFlowStore } from '../../store/useFlowStore';
 import { SKILL_ICON, STEP_CONFIG_EDITOR, skillHue, isDangerSkill } from './skills';
-import { InsertDataMenu, InsertDataSubmenu, insertTokenAtCaret, type AvailableVarsInput } from './variableInsert';
-import { useTextMenuExtra } from '../../components/textContextMenu/textMenuExtras';
+import type { AvailableVarsInput } from './variableInsert';
 import type { OutputKeyError } from './skills/validation';
 import { stepHeadline } from './stepHeadline';
-import { isNamed } from './stepSummary';
+import { useStepServers } from './connectorStep';
 import { useNamedModels } from './useNamedModels';
-import { INSERT_DATA_IN_FORM, NO_INSERT_DATA } from './skills/types';
-import { StepDraftButton, type StepDraftButtonRender } from './StepDraftButton';
 import { deleteStepWithUndo } from './deleteStep';
 import { InsertStepBelow } from './InsertStepBelow';
 import { StepColorPicker } from './StepColorPicker';
 import { readFlowStepColor } from '../../../../shared/flowStepColor';
 import { stepColorBackground, stepColorTextVars } from '../../theme/flowStepColors';
-import { noteScopeChange } from './moveNotice';
-import { STEP_FORM_CONTAINER } from './editorColumn';
+import { moveStepFromCard } from './moveStepFromCard';
 import { locateStep } from './outline/locateStep';
 import { stepDomId } from './outline/stepDomId';
 import { useFlowOutlineStore } from '../../store/useFlowOutlineStore';
 import { fillTemplate } from '../../../../shared/fillTemplate';
-import { showAppNotice } from '../../hooks/useUiNotifications';
 import { stepHasOutput } from './stepOutput';
-import { OutputKeyField } from './OutputKeyField';
-import { ATOMIC_STEPS, hasLabelField } from './stepLabelRules';
-import { RenameInput } from '../../components/RenameInput';
-import { stepNameSource } from './assist/flowAssistActions';
+import classes from './StepCard.module.css';
+import { StepForm } from './StepForm';
+import { ATOMIC_STEPS } from './stepLabelRules';
 import type { FlowVariable, SkillInstance, SkillType, TriggerConfig } from '../../../../shared/types';
 
 export { stepHasOutput };
@@ -73,66 +67,34 @@ const OWNED_STEPS: SkillType[] = ['end_loop', 'end_if', 'break', 'continue'];
 
 const NO_VARIABLES: FlowVariable[] = [];
 
-const NO_MENU_ROOT: React.RefObject<HTMLElement | null> = { current: null };
-
 export const StepCard: React.FC<StepCardProps> = React.memo(({
   step, index, total, flowId, outputKeyError, varInput, flowTrigger,
   flowVariables = NO_VARIABLES, dragHandle, expanded, onToggle, runState, runError, runNote, selected, issue, issueTone,
   blockFolded, blockSize, onToggleBlock, path, ownerId, ownerName, guardText, insertAt, slim, t,
 }) => {
-  const { updateStep, moveStep, duplicateStep } = useFlowStore(
+  const { updateStep, duplicateStep } = useFlowStore(
     useShallow((s) => ({
       updateStep: s.updateStep,
-      moveStep: s.moveStep,
       duplicateStep: s.duplicateStep,
     })),
   );
   const namedModels = useNamedModels();
-  const nameSource = useCallback(() => stepNameSource(flowId, step.id, namedModels), [flowId, step.id, namedModels]);
+  const servers = useStepServers([step]);
   const ConfigEditor = STEP_CONFIG_EDITOR[step.type];
   const skillLabelKey = `flow.skill.${step.type}` as const;
-
-  const lastFocusedRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
-  const configRef = useRef<HTMLDivElement | null>(null);
-
-  useTextMenuExtra(NO_INSERT_DATA.has(step.type) ? NO_MENU_ROOT : configRef, (insert) => (
-    <InsertDataSubmenu varInput={varInput} insert={insert} t={t} />
-  ));
-
-  const handleConfigChange = useCallback((config: Record<string, string>) => {
-    updateStep(flowId, step.id, { config });
-  }, [flowId, step.id, updateStep]);
-
-  const handleFocusCapture = useCallback((e: React.FocusEvent) => {
-    const el = e.target as HTMLElement;
-    if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
-      lastFocusedRef.current = el;
-    }
-  }, []);
-
-  const handleInsertVar = useCallback((token: string) => {
-    const el = lastFocusedRef.current;
-    if (el && el.isConnected) {
-      insertTokenAtCaret(el, token);
-    } else {
-      void navigator.clipboard?.writeText(token);
-    }
-  }, []);
 
   const handleDelete = useCallback(() => {
     deleteStepWithUndo(flowId, step.id, t);
   }, [flowId, step.id, t]);
 
-  const handleMove = useCallback((direction: 'up' | 'down') => {
-    const before = useFlowStore.getState().flows.find((flow) => flow.id === flowId)?.steps ?? [];
-    const result = moveStep(flowId, step.id, direction);
-    if (result.ok) {
-      noteScopeChange(flowId, step.id, before, t);
-      return;
-    }
-    if (result.reason === 'edge') return;
-    showAppNotice({ level: 'warning', message: t(MOVE_BLOCKED_MESSAGE[result.reason]) });
-  }, [flowId, step.id, moveStep, t]);
+  const handleMove = (direction: 'up' | 'down') => (event: React.MouseEvent): void => {
+    moveStepFromCard(flowId, step.id, direction, event, t);
+  };
+
+  const handleDuplicate = (): void => {
+    const copy = duplicateStep(flowId, step.id);
+    if (copy) locateStep(copy, { mark: true });
+  };
 
   if (!ConfigEditor) {
     return (
@@ -164,26 +126,10 @@ export const StepCard: React.FC<StepCardProps> = React.memo(({
   const background = stepColorBackground(color)
     ?? (danger ? 'color-mix(in srgb, var(--mantine-color-error) 10%, var(--mantine-color-body))' : undefined);
   const atomic = ATOMIC_STEPS.includes(step.type);
-  const showLabel = hasLabelField(step.type);
   const open = !atomic && (expanded || outputKeyError !== null);
   const headline = END_MARKERS.includes(step.type) && ownerName
     ? { title: fillTemplate(t('flow.summary.end'), { name: ownerName }), detail: '', titleIsCode: false, detailIsCode: false }
-    : stepHeadline(step, t, namedModels);
-  const insertInForm = INSERT_DATA_IN_FORM.has(step.type);
-  const draftButton: StepDraftButtonRender = (field, kind, fieldLabel) => (
-    <StepDraftButton
-      flowId={flowId}
-      stepId={step.id}
-      stepLabel={step.label.trim() || t(skillLabelKey)}
-      field={field}
-      kind={kind}
-      fieldLabel={fieldLabel}
-      value={step.config[field] ?? ''}
-      varInput={varInput}
-      t={t}
-    />
-  );
-  const insertDataMenu = <InsertDataMenu varInput={varInput} onInsert={handleInsertVar} t={t} />;
+    : stepHeadline(step, t, namedModels, servers);
 
   const title = (
     <Stack gap={0} style={{ flex: 1, minWidth: 0 }}>
@@ -231,7 +177,7 @@ export const StepCard: React.FC<StepCardProps> = React.memo(({
         </Text>
       )}
       {runNote && !runError && (
-        <Text fz="xs" c="var(--text-muted)" lineClamp={1} data-step-run-note="">{runNote}</Text>
+        <Text fz="xs" c="var(--text-muted)" lineClamp={1} data-step-run-note="" style={{ fontVariantNumeric: 'tabular-nums' }}>{runNote}</Text>
       )}
     </Stack>
   );
@@ -246,6 +192,7 @@ export const StepCard: React.FC<StepCardProps> = React.memo(({
 
   return (
     <Paper
+      className={classes.card}
       withBorder={!slim || Boolean(color)}
       p="sm"
       py={slim ? 4 : undefined}
@@ -334,12 +281,12 @@ export const StepCard: React.FC<StepCardProps> = React.memo(({
             {!END_MARKERS.includes(step.type) && (
               <>
                 <Tooltip label={t('flow.step.moveUp')} position="top">
-                  <ActionIcon variant="subtle" size="sm" aria-label={t('flow.step.moveUp')} disabled={index === 0} onClick={() => handleMove('up')}>
+                  <ActionIcon variant="subtle" size="sm" aria-label={t('flow.step.moveUp')} disabled={index === 0} onClick={handleMove('up')}>
                     <ArrowUp size={14} />
                   </ActionIcon>
                 </Tooltip>
                 <Tooltip label={t('flow.step.moveDown')} position="top">
-                  <ActionIcon variant="subtle" size="sm" aria-label={t('flow.step.moveDown')} disabled={index === total - 1} onClick={() => handleMove('down')}>
+                  <ActionIcon variant="subtle" size="sm" aria-label={t('flow.step.moveDown')} disabled={index === total - 1} onClick={handleMove('down')}>
                     <ArrowDown size={14} />
                   </ActionIcon>
                 </Tooltip>
@@ -347,7 +294,7 @@ export const StepCard: React.FC<StepCardProps> = React.memo(({
             )}
             {!END_MARKERS.includes(step.type) && (
               <Tooltip label={t('flow.step.duplicate')} position="top">
-                <ActionIcon variant="subtle" size="sm" aria-label={t('flow.step.duplicate')} onClick={() => duplicateStep(flowId, step.id)}>
+                <ActionIcon variant="subtle" size="sm" aria-label={t('flow.step.duplicate')} onClick={handleDuplicate}>
                   <Copy size={14} />
                 </ActionIcon>
               </Tooltip>
@@ -367,35 +314,16 @@ export const StepCard: React.FC<StepCardProps> = React.memo(({
         )}
 
         {open && (
-          <>
-            {showLabel && (
-              <RenameInput
-                label={t('flow.step.label')}
-                value={step.label}
-                onChange={(label) => updateStep(flowId, step.id, { label })}
-                ai={nameSource}
-                mode="field"
-                size="xs"
-                data-find-skip={isNamed(step, t) ? undefined : ''}
-              />
-            )}
-
-            <Box ref={configRef} onFocusCapture={handleFocusCapture} style={STEP_FORM_CONTAINER}>
-              <ConfigEditor
-                step={step}
-                onChange={handleConfigChange}
-                t={t}
-                flowId={flowId}
-                flowVariables={flowVariables}
-                flowTrigger={flowTrigger}
-                draftButton={draftButton}
-                {...(insertInForm ? { insertData: insertDataMenu } : {})}
-              />
-            </Box>
-            {!insertInForm && !NO_INSERT_DATA.has(step.type) && insertDataMenu}
-
-            {stepHasOutput(step) && <OutputKeyField step={step} flowId={flowId} error={outputKeyError} t={t} />}
-          </>
+          <StepForm
+            step={step}
+            flowId={flowId}
+            outputKeyError={outputKeyError}
+            varInput={varInput}
+            flowTrigger={flowTrigger}
+            flowVariables={flowVariables}
+            namedModels={namedModels}
+            t={t}
+          />
         )}
       </Stack>
     </Paper>

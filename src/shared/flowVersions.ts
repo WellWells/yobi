@@ -5,6 +5,8 @@ export type FlowVersionSource = 'initial' | 'user' | 'ai-edit' | 'ai-build' | 'i
 export const FLOW_VERSION_SOURCES: readonly FlowVersionSource[] = ['initial', 'user', 'ai-edit', 'ai-build', 'import', 'restore'];
 export type FlowSaveSource = 'user' | 'import';
 
+export type FlowSaveReply = FlowDefinition | { savedSince: FlowDefinition } | null;
+
 export const FLOW_VERSION_CAP = 50;
 export const FLOW_ID_RE = /^[A-Za-z0-9_-]{1,100}$/;
 

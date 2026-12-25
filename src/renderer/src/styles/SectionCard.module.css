@@ -1,0 +1,320 @@
+.title {
+  font-size: var(--font-size-md);
+  font-weight: 700;
+}
+
+.title[data-lead] {
+  font-size: var(--font-size-xl);
+}
+
+.note {
+  color: var(--mantine-color-dimmed);
+  font-size: var(--font-size-sm);
+  line-height: 1.6;
+}
+
+@media (pointer: coarse) and (max-width: 899px) {
+  .card {
+    display: flex;
+    flex-direction: column;
+    padding: 0 !important;
+    border: 0 !important;
+    background: none !important;
+    box-shadow: none !important;
+  }
+
+  .body {
+    --page-side: 1rem;
+    --font-size-base: var(--reading-size);
+
+    padding-inline: var(--page-side);
+    overflow: clip;
+    border-radius: 1.5rem;
+    background: var(--mantine-color-default);
+  }
+
+  .body:empty {
+    display: none;
+  }
+
+  .title,
+  .title[data-lead] {
+    min-height: 1.75rem;
+    margin: 0 1rem 0.375rem !important;
+    color: var(--text-muted) !important;
+    font-size: var(--font-size-sm);
+    font-weight: 600;
+  }
+
+  .title > :global(svg) {
+    display: none;
+  }
+
+  .note {
+    margin: 0.5rem 1rem 0 !important;
+    line-height: 1.45;
+  }
+
+  .note:not([data-above]) {
+    order: 1;
+  }
+
+  .note[data-above] {
+    margin: 0 1rem 0.625rem !important;
+  }
+
+  .note[data-above]:first-child {
+    margin-top: 0.5rem !important;
+  }
+
+  .card:has(> .body :global(* ~ [data-setting='group'])) > .note:not([data-foot]) {
+    order: 0;
+    margin: 0 1rem 0.625rem !important;
+  }
+
+  .tools {
+    margin-bottom: 0.25rem;
+  }
+
+  .tools :global([data-filters]) {
+    flex-wrap: nowrap;
+    margin-inline: calc(var(--page-gutter, 1rem) * -1);
+    padding-inline: var(--page-gutter, 1rem);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .tools :global([data-filters] > *) {
+    flex: none;
+  }
+
+  .body :global([data-setting='list']),
+  .body :global(.mantine-Stack-root:has(> [data-setting='row'], > [data-setting='field'], > [data-setting='item']):not([data-setting='item'] *, [data-setting='item'])) {
+    gap: 0;
+  }
+
+  .body :global(:is([data-setting='row'], [data-setting='field'], [data-setting='item']):not([data-setting='item'] *)) {
+    position: relative;
+    padding: 0.75rem 0 !important;
+  }
+
+  .body :global([data-setting='row']:not([data-setting='item'] *)) {
+    align-content: center;
+    min-height: 3.25rem;
+  }
+
+  .body :global([data-setting='item']) {
+    --line-from: 0px;
+
+    height: auto !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: none !important;
+  }
+
+  .body :global([data-setting='item'][data-mark='small']) {
+    --line-from: 1.75rem;
+  }
+
+  .body :global([data-setting='row'][data-mark='icon']) {
+    --line-from: 1.375rem;
+  }
+
+  .body :global([data-setting='item'][data-mark='tile']) {
+    --line-from: 2.5rem;
+  }
+
+  .body :global(:is([data-setting='row'], [data-setting='field'], [data-setting='item']):not([data-setting='item'] *))::before,
+  .body :global([data-setting='rule'] + :not([data-setting], .mantine-Stack-root:has(> [data-setting]:first-child), :has(> .mantine-Stack-root > [data-setting]:first-child)))::before {
+    @mixin hairline;
+
+    top: -1px;
+    right: calc(var(--page-side) * -1);
+    left: var(--line-from, 0);
+  }
+
+  .body :global([data-setting='rule']) {
+    display: none;
+  }
+
+  .body :global([data-setting='rule'] + :not([data-setting], .mantine-Stack-root:has(> [data-setting]:first-child), :has(> .mantine-Stack-root > [data-setting]:first-child))) {
+    position: relative;
+    padding-top: 0.75rem;
+  }
+
+  .body > :global(:not([data-setting], .mantine-Stack-root:has(> [data-setting]), :has(> [data-setting='list']), :has(> .mantine-Stack-root > [data-setting]))),
+  .body :global(.mantine-Stack-root:has(> [data-setting='row'], > [data-setting='field'], > [data-setting='item']):not([data-setting='item'] *, [data-setting='item']) > :not([data-setting], .mantine-Stack-root:has(> [data-setting]), :has(> [data-setting='group'], > .mantine-Stack-root > [data-setting]:first-child))) {
+    margin-block: 0.75rem !important;
+  }
+
+  .body :global([data-setting='group']) {
+    position: relative;
+    z-index: 1;
+    margin: 0 calc(var(--page-side) * -1) !important;
+    padding: 1.5rem 1rem 0.5rem;
+    background: var(--mantine-color-body);
+  }
+
+  .body :global([data-setting='list'] > [data-setting='group']:first-child) {
+    padding-top: 0.5rem;
+  }
+
+  .body :global([data-setting='group'])::before,
+  .body :global([data-setting='group'])::after {
+    content: '';
+    position: absolute;
+    inset-inline: 0;
+    height: 1.5rem;
+    pointer-events: none;
+  }
+
+  .body :global([data-setting='group'])::before {
+    bottom: calc(100% - 1px);
+    border-radius: 0 0 1.5rem 1.5rem;
+    box-shadow: 0 0.75rem 0 0.75rem var(--mantine-color-body);
+    clip-path: inset(0);
+  }
+
+  .body :global([data-setting='group'])::after {
+    top: calc(100% - 1px);
+    border-radius: 1.5rem 1.5rem 0 0;
+    box-shadow: 0 -0.75rem 0 0.75rem var(--mantine-color-body);
+    clip-path: inset(0);
+  }
+
+  .body :global([data-setting='group'] > .mantine-Text-root) {
+    color: var(--text-muted) !important;
+    font-size: var(--font-size-sm) !important;
+    line-height: 1.45 !important;
+  }
+
+  .body :global([data-setting='group'] .mantine-Divider-label)::after {
+    display: none;
+  }
+
+  .body :global(.mantine-ActionIcon-root[data-variant='subtle']),
+  .body :global(.mantine-ActionIcon-root[data-variant='default']) {
+    --ai-bd: 0 !important;
+    --ai-bg: transparent !important;
+    --ai-color: var(--text-muted) !important;
+  }
+
+  .title :global(.mantine-Button-root),
+  .body :global([data-setting='row'] .mantine-Button-root:not([data-variant='filled'])),
+  .body :global([data-setting='field'] .mantine-Button-root:not([data-variant='filled'])),
+  .body :global(.mantine-Button-root[data-danger]) {
+    --button-bg: transparent !important;
+    --button-hover: transparent !important;
+    --button-bd: 0 !important;
+    --button-color: var(--mantine-color-accent-text) !important;
+
+    min-width: 0;
+    padding-inline: 0;
+    font-weight: 500;
+  }
+
+  .title :global(.mantine-Button-root[data-danger]),
+  .body :global(.mantine-Button-root[data-danger]) {
+    --button-color: var(--danger-text) !important;
+  }
+
+  .title :global(.mantine-Button-section:not(:has(.mantine-Loader-root))),
+  .body :global(:is([data-setting='row'], [data-setting='field'], [data-setting='action']) .mantine-Button-root:is([data-danger], :not([data-variant='filled'])) .mantine-Button-section:not(:has(.mantine-Loader-root))) {
+    display: none;
+  }
+
+  .body :global([data-stepper]) {
+    flex-wrap: nowrap;
+    gap: 0;
+  }
+
+  .body :global([data-stepper] > div) {
+    margin-right: auto;
+  }
+
+  .body :global([data-stepper] > div + .mantine-ActionIcon-root) {
+    margin-left: 0.5rem;
+  }
+
+  .body :global([data-stepper] > .mantine-ActionIcon-root) {
+    --ai-bg: var(--mantine-color-bg-tertiary) !important;
+    --ai-color: var(--mantine-color-text) !important;
+
+    width: 2.875rem;
+    height: 2rem;
+    border-radius: 999px 0 0 999px;
+  }
+
+  .body :global([data-stepper] > .mantine-ActionIcon-root ~ .mantine-ActionIcon-root) {
+    border-radius: 0 999px 999px 0;
+    box-shadow: -1px 0 0 var(--mantine-color-default-border);
+  }
+
+  .body :global([data-stepper] > .mantine-ActionIcon-root:disabled) {
+    --ai-color: var(--text-disabled) !important;
+  }
+
+  .body :global([data-stepper] > .mantine-Text-root) {
+    order: -1;
+    margin-right: 0.75rem;
+    white-space: nowrap;
+  }
+
+  .body :global([data-setting='field'] .mantine-SegmentedControl-root) {
+    width: 100%;
+  }
+
+  .body :global([data-setting='field'] .mantine-SegmentedControl-control) {
+    flex: 1 1 0 !important;
+    min-width: max-content;
+  }
+
+  .body :global([data-setting] .mantine-Badge-root) {
+    flex: none;
+  }
+
+  .body :global([data-setting] .mantine-Group-root:has(> .mantine-Badge-root)) {
+    flex-wrap: wrap;
+    row-gap: 0.25rem;
+  }
+
+  .body :global([data-setting='action']) {
+    gap: 0;
+    margin: 0 calc(var(--page-side) * -1) 0 0 !important;
+  }
+
+  .body :global([data-setting='action'] .mantine-Button-root) {
+    --button-bg: transparent !important;
+    --button-bd: 0 !important;
+    --button-fz: var(--font-size-base) !important;
+
+    flex: 1 0 100%;
+    height: 3.25rem;
+    padding-inline: 0;
+    border-radius: 0;
+    box-shadow: 0 -0.5px 0 var(--mantine-color-default-border);
+    font-weight: 400;
+  }
+
+  .body :global([data-setting='action'] .mantine-Button-inner) {
+    justify-content: flex-start;
+  }
+
+  .body :global([data-setting-box]) {
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: none !important;
+  }
+
+  .body :global([data-truncate]) {
+    overflow: visible;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  .body :global(.mantine-NavLink-root[data-setting='row']) {
+    border-radius: 0 !important;
+    background: none !important;
+  }
+}

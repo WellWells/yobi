@@ -4,12 +4,12 @@ import { useMemo } from 'react';
 import type { TurnMeta, TurnTranslation } from '../../../../../shared/conversationDoc';
 import { fnv1a } from '../../../../../shared/fnv1a';
 import { readTurnTranslation } from '../../../../../shared/translate';
-import { findModelOption } from '../../../config/models';
 import { useProviderModels } from '../../../hooks/useProviderModels';
 import { NEW_CONVERSATION_KEY } from '../../../store/appStore';
 import {
   translateBusy, turnKey, useTranslateStore, type TurnTranslateJob,
 } from '../../../store/translateStore';
+import { llmProviderLabel } from '../../../utils/modelName';
 
 export interface TurnTranslationState {
   key: string;
@@ -38,5 +38,5 @@ export function replacedBy(translation: TurnTranslation | null, response: string
 export function useProviderLabel(): (url: string) => string {
   const { extraModels } = useProviderModels('');
   const t = useI18nStore((s) => s.t);
-  return useMemo(() => (url: string) => url === MICROSOFT_TRANSLATOR ? t('lyrics.translator') : findModelOption(url, extraModels).label, [extraModels, t]);
+  return useMemo(() => (url: string) => url === MICROSOFT_TRANSLATOR ? t('lyrics.translator') : llmProviderLabel(url, extraModels), [extraModels, t]);
 }

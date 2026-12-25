@@ -21,10 +21,11 @@ export function historyStatus(s: NativeHistoryStatus, account = ''): LineStatusR
     ...(s.ended === true ? { ended: true } : {}),
     line_running: s.line_running === true,
     db_path: s.db_path,
-    db_size: s.db_size,
+    db_size_bytes: s.db_size_bytes,
     ...(s.db_modified_at ? { db_modified_at: s.db_modified_at } : {}),
     ...(s.wal_modified_at ? { wal_modified_at: s.wal_modified_at } : {}),
     key_cached: s.key_cached === true,
+    ...(s.messages ? { messages: s.messages } : {}),
     ...(s.newest_message_at ? { newest_message_at: s.newest_message_at } : {}),
     ...(s.oldest_message_at ? { oldest_message_at: s.oldest_message_at } : {}),
     ...(s.stale_chats ? { stale_chats: s.stale_chats as LineStatusReport['stale_chats'] } : {}),
@@ -60,6 +61,7 @@ export class NativeBacking implements LineBacking {
         handle,
         dbPath,
         dataDir: null,
+        core: this.coreSource(),
         reopen: () => openEncryptedQueryable(dbPath, hexKey, { hex: true }),
         release: async () => {
           handle.close();

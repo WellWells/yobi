@@ -17,6 +17,7 @@ import { findTriggerConflicts } from '../../../../shared/flowIssues';
 import { readsOwnerData } from '../../../../shared/botCommandAccess';
 import { useFlowIssues } from '../../hooks/useFlowIssues';
 import { HotkeyRecorder } from './HotkeyRecorder';
+import { HabitSuggestion } from './HabitSuggestion';
 import { CommandTriggerFields } from './CommandTriggerFields';
 import { ScheduleFields } from './ScheduleFields';
 import { SystemTriggerFields } from './SystemTriggerFields';
@@ -170,6 +171,7 @@ export const TriggerEditor: React.FC<TriggerEditorProps> = ({ flow, t }) => {
 
   return (
     <Stack gap="md">
+      <HabitSuggestion flow={flow} />
       <TriggerConfigForm
         value={flow.trigger}
         onChange={(next) => updateTrigger(flow.id, next)}

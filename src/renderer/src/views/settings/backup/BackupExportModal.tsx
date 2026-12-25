@@ -13,11 +13,12 @@ import { fillTemplate } from '../../../../../shared/fillTemplate';
 const SHOWN_UNREADABLE = 3;
 
 function unreadableMessage(t: (key: string) => string, files: string[]): string {
-  const shown = files.slice(0, SHOWN_UNREADABLE).join(', ');
-  return fillTemplate(t('settings.backup.export.unreadable'), {
-    count: files.length,
-    files: files.length > SHOWN_UNREADABLE ? `${shown}, …` : shown,
-  });
+  const shown = files.length > SHOWN_UNREADABLE ? [...files.slice(0, SHOWN_UNREADABLE), '…'] : files;
+  return fillTemplate(t('settings.backup.export.unreadable'), { count: files.length, files: shown.join(t('common.listSeparator')) });
+}
+
+function tooLargeMessage(t: (key: string) => string, category: BackupCategoryId): string {
+  return fillTemplate(t('settings.backup.export.tooLarge'), { category: t(`settings.backup.category.${category}`) });
 }
 
 interface Props {
@@ -62,6 +63,7 @@ export const BackupExportModal: React.FC<Props> = ({ open, t, onClose }) => {
       const result = await backupApi.export(ordered);
       if (result.ok || result.canceled) onClose();
       else if (result.unreadable?.length) setError(unreadableMessage(t, result.unreadable));
+      else if (result.tooLarge) setError(tooLargeMessage(t, result.tooLarge));
       else setError(t('settings.backup.export.failed'));
     } finally {
       setBusy(false);

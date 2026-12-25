@@ -116,6 +116,7 @@ export function thinkingLevelLabel(
 
 export function thinkingPillLabel(control: ThinkingControl, t: (key: string) => string): string {
   const base = t('chat.thinkingMode.label');
+  if (control.kind === 'toggle' && control.on) return `${base} · ${t('chat.thinkingMode.on')}`;
   if (control.kind !== 'menu' || !control.active) return base;
   const level = control.levels.find((entry) => entry.id === control.level);
   return level ? `${base} · ${thinkingLevelLabel(control.provider, level, t)}` : base;

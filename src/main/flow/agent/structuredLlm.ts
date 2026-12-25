@@ -1,5 +1,6 @@
 import { isByokTargetUrl } from '../../../shared/types';
 import { extractJsonFromLlmResponse } from '../../../shared/llmJsonExtract';
+import { wholeCallIn } from '../../../shared/llmJsonWhole';
 import { wholeCharsWithin } from '../../../shared/textBudget';
 import { preparePromptForProvider, runAutomation } from '../../providers';
 import { isByokRetryable, runByokCompletion } from '../../providers/byokClient';
@@ -314,6 +315,12 @@ export interface AskStructuredOptions<T> extends Omit<AskJsonOptions<T>, 'valida
 }
 
 const NO_JSON_ERROR = 'No JSON object was found in the response';
+const CUT_CALL_ERROR = 'The call in your reply is not one whole JSON object: it is cut off, broken, or gives one field two values. Nothing was run. Send the whole call again; if its text is long, send less of it at a time.';
+
+function toolCallAction(json: unknown): string | null {
+  const action = typeof json === 'object' && json !== null ? (json as { action?: unknown }).action : undefined;
+  return typeof action === 'string' && !['finish', 'ask_user', 'deliver'].includes(action) ? action : null;
+}
 
 function jsonReader<T>(
   validate: (json: unknown) => Validation<T>,
@@ -321,7 +328,10 @@ function jsonReader<T>(
   implicitFinish = false,
 ): (raw: string, meta?: ReplyMeta) => Validation<T> {
   return (raw, meta) => {
-    const json = extractJsonFromLlmResponse(raw);
+    const found = extractJsonFromLlmResponse(raw);
+    const action = toolCallAction(found);
+    const json = action === null ? found : wholeCallIn(raw, action);
+    if (action !== null && json === null) return { ok: false, error: CUT_CALL_ERROR };
     const usual = (): Validation<T> => {
       if (json === null) return { ok: false, error: noJsonError?.(raw) ?? NO_JSON_ERROR };
       const checked = validate(json);

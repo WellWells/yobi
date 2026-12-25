@@ -14,7 +14,7 @@ const TEXT_OUTPUT_SKILLS: ReadonlySet<SkillType> = new Set<SkillType>([
   'llm', 'text', 'translate', 'browser', 'youtube', 'file_read', 'weather', 'forex', 'almanac', 'sysinfo', 'clipboard',
 ]);
 
-const LIST_FIELDS: Partial<Record<SkillType, string>> = { x_thread: 'replies', research: 'sources' };
+const LIST_FIELDS: Partial<Record<SkillType, string>> = { x_thread: 'replies', research: 'sources', sysinfo: 'deviceBatteryList' };
 
 const WHOLE_REF_RE = /^\{\{\s*([^{}]+?)\s*\}\}$/;
 
@@ -107,18 +107,21 @@ export function ifFacts(steps: readonly SkillInstance[], index: number): IfFacts
 export interface OnChangeFacts {
   stopAt: number;
   stopInLoop: boolean;
+  loopVar: string;
 }
 
 export function onChangeFacts(steps: readonly SkillInstance[], index: number): OnChangeFacts {
   const key = steps[index]?.outputKey?.trim();
-  if (!key) return { stopAt: 0, stopInLoop: false };
+  const loop = innermostLoop(steps, index);
+  const loopVar = loop === null ? '' : loopVarName(steps[loop]);
+  if (!key) return { stopAt: 0, stopInLoop: false, loopVar };
   let next = index + 1;
   while (steps[next]?.type === 'comment') next++;
   const stop = steps[next];
   if (stop?.type !== 'stop' || WHOLE_REF_RE.exec((stop.config.value ?? '').trim())?.[1]?.split('.')[0] !== key) {
-    return { stopAt: 0, stopInLoop: false };
+    return { stopAt: 0, stopInLoop: false, loopVar };
   }
-  return { stopAt: next + 1, stopInLoop: innermostLoop(steps, next) !== null };
+  return { stopAt: next + 1, stopInLoop: innermostLoop(steps, next) !== null, loopVar };
 }
 
 export function stopInLoop(steps: readonly SkillInstance[], index: number): boolean {

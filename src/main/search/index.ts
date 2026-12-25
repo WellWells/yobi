@@ -5,7 +5,8 @@ import { planQuery } from './router';
 import { planQueryLlm, planQueryWeb } from './planner';
 import { searchWeb, SerpChallengeError } from './serp';
 import { fuseRankings, hitKey } from './fuse';
-import { enginesBlockedError, SearchPipelineError } from './pipelineError';
+import { SearchPipelineError, whyNothingFound } from './pipelineError';
+import type { QueryCount } from './pipelineError';
 import { runDeepResearch } from './deep';
 import { harvest, selectTargets, HARVEST_SPARE_TARGETS } from './harvest';
 import { rankHits, rankSourcesScored } from './rank';
@@ -15,7 +16,7 @@ import { distinctQueries } from './queryNormalize';
 import type { ScoredSource } from './rank';
 import { extractRelevant } from './extract';
 import { createDocumentMapper, mapConcurrency, mapDocuments } from './mapReduce';
-import type { DocumentMapper } from './mapReduce';
+import type { DocumentMapper, PageOutcome } from './mapReduce';
 import {
   isLeanPromptProvider, quickSynthesisBudget, reserveForHistory, standardWebBudget, synthesisBudget, UNBOUNDED,
 } from './budgets';
@@ -42,7 +43,7 @@ export type SearchProgress =
   | { stage: 'readFailed'; host: string; url: string }
   | { stage: 'analyzing' }
   | { stage: 'summarizing'; total: number }
-  | { stage: 'summarized'; kept: boolean }
+  | { stage: 'summarized'; outcome: PageOutcome }
   | { stage: 'synthesizing' }
   | { stage: 'finding'; total: number }
   | { stage: 'found' }
@@ -96,18 +97,19 @@ async function runQueries(
   temporal: TemporalFilter,
   locale: string,
   onProgress?: (progress: SearchProgress) => void,
-): Promise<{ hits: SerpHit[]; challenged: boolean }> {
+): Promise<{ hits: SerpHit[]; count: QueryCount }> {
   throwIfStopped();
-  let challenged = false;
   const distinct = distinctQueries(queries);
+  const count: QueryCount = { asked: distinct.length, answered: 0, refused: 0 };
   if (distinct.length < queries.length) sendLog(`🔎 [Search] ${queries.length - distinct.length} near-duplicate query(ies) not sent`);
   const perQuery = await Promise.all(
     distinct.map((q, slot) => searchWeb(q, temporal, locale, slot).then((hits) => {
+      count.answered += 1;
       onProgress?.({ stage: 'results', query: q, hits, refused: false });
       return hits;
     }, (err: unknown) => {
       if (err instanceof SerpChallengeError) {
-        challenged = true;
+        count.refused += 1;
         sendLog(`🔎 [Search] ${err.message}`);
       } else {
         sendLog(`🔎 [Search] query failed (${err instanceof Error ? err.message : String(err)})`);
@@ -116,7 +118,8 @@ async function runQueries(
       return [] as SerpHit[];
     })),
   );
-  return { hits: fuseRankings(perQuery), challenged };
+  throwIfStopped();
+  return { hits: fuseRankings(perQuery), count };
 }
 
 interface CollectedHits {
@@ -126,14 +129,16 @@ interface CollectedHits {
 
 async function collectHits(plan: QueryPlan, locale: string, onProgress?: (progress: SearchProgress) => void): Promise<CollectedHits> {
   const first = await runQueries(plan.queries, plan.temporal, locale, onProgress);
-  if (first.hits.length > 0) return { hits: first.hits, partiallyBlocked: first.challenged };
-  if (first.challenged) throw enginesBlockedError();
-  if (plan.temporal === 'none') return { hits: [], partiallyBlocked: false };
+  if (first.hits.length > 0) return { hits: first.hits, partiallyBlocked: first.count.refused > 0 };
+  const failure = whyNothingFound(first.count);
+  if (failure) throw failure;
+  if (plan.temporal === 'none') return { hits: [], partiallyBlocked: first.count.refused > 0 };
 
   sendLog(`🔎 [Search] the "${plan.temporal}" recency filter left no results — retrying without it`);
   const retry = await runQueries(plan.queries, 'none', locale, onProgress);
-  if (retry.hits.length === 0 && retry.challenged) throw enginesBlockedError();
-  return { hits: retry.hits, partiallyBlocked: retry.challenged };
+  const retryFailure = retry.hits.length === 0 ? whyNothingFound(retry.count) : null;
+  if (retryFailure) throw retryFailure;
+  return { hits: retry.hits, partiallyBlocked: retry.count.refused > 0 };
 }
 
 export async function searchSourceList(query: string, locale: string, limit: number, recent?: TemporalFilter): Promise<SerpHit[]> {
@@ -216,10 +221,10 @@ async function synthesizePacked(
 function summaryReporter(
   onProgress: ((progress: SearchProgress) => void) | undefined,
   total: number,
-): ((kept: boolean) => void) | undefined {
+): ((outcome: PageOutcome) => void) | undefined {
   if (!onProgress) return undefined;
   onProgress({ stage: 'summarizing', total });
-  return (kept) => onProgress({ stage: 'summarized', kept });
+  return (outcome) => onProgress({ stage: 'summarized', outcome });
 }
 
 const SEARCH_MAP_OVERFLOW_FACTOR = 3;
@@ -242,10 +247,10 @@ async function mapOnWebProvider(
   query: string,
   targetUrl: string,
   locale: string,
-  onEach: ((kept: boolean) => void) | undefined,
+  onEach: ((outcome: PageOutcome) => void) | undefined,
 ): Promise<SourceDoc[]> {
   sendLog(`🔎 [Search] Sources overflow the prompt — summarizing ${docs.length} page(s) one at a time first...`);
-  const mapped = await mapDocuments(docs, query, targetUrl, locale, onEach);
+  const mapped = await mapDocuments(docs, query, targetUrl, locale, onEach).catch((): SourceDoc[] => []);
   if (mapped.length === 0) {
     sendLog('🔎 [Search] map returned nothing — falling back to extraction over the raw sources');
     return docs;

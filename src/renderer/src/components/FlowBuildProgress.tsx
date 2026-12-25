@@ -56,12 +56,12 @@ export function FlowBuildProgressView({ state }: { state: FlowBuildState }) {
             )}
             {phase === 'discover' && status === 'done' && state.skills.length > 0 && (
               <Text component="span" pl={LABEL_OFFSET} style={SUB_STYLE}>
-                {fillTemplate(t('flow.build.tools.found'), { names: toolNames(state.skills, t).join('、') })}
+                {fillTemplate(t('flow.build.tools.found'), { names: toolNames(state.skills, t).join(t('common.listSeparator')) })}
               </Text>
             )}
             {phase === 'discover' && state.blocked.length > 0 && (
               <Text component="span" pl={LABEL_OFFSET} style={{ ...SUB_STYLE, color: 'var(--warning-text)' }}>
-                {fillTemplate(t('flow.build.tools.blocked'), { names: state.blocked.map((entry) => t(`flow.build.need.${entry.need}`)).join('、') })}
+                {fillTemplate(t('flow.build.tools.blocked'), { names: state.blocked.map((entry) => t(`flow.build.need.${entry.need}`)).join(t('common.listSeparator')) })}
               </Text>
             )}
             {phase === 'plan' && outline.length > 0 && outline.map((line, index) => (

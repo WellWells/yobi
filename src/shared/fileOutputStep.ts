@@ -1,14 +1,9 @@
-import type { CaptureFormat, SkillType } from './types';
+import type { SkillType } from './types';
 import { parseStickerInput } from './stickerStore';
 import { isShareLinkFormat } from './shareFormat';
+import { isCaptureFormat, parseLlmExportFormats } from './captureFormats';
 
-export function isCaptureFormat(value: string | undefined): value is CaptureFormat {
-  return value === 'png' || value === 'webp' || value === 'pdf';
-}
-
-export function parseLlmExportFormats(value: string | undefined): CaptureFormat[] {
-  return [...new Set((value ?? '').split(',').map((format) => format.trim()).filter(isCaptureFormat))];
-}
+export { isCaptureFormat, parseLlmExportFormats };
 
 export function isFileOutputStep(type: SkillType, config: Record<string, string>): boolean {
   if (type === 'capture') return true;

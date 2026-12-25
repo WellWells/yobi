@@ -138,7 +138,7 @@ interface Scored {
   stations: MetroStation[];
 }
 
-const CITY_PREFIXES = [
+export const CITY_PREFIXES = [
   '台北', '新北', '基隆', '桃園', '新竹', '苗栗', '台中', '彰化', '南投', '雲林', '嘉義',
   '台南', '高雄', '屏東', '宜蘭', '花蓮', '台東', '澎湖', '金門', '馬祖', '連江',
 ] as const;

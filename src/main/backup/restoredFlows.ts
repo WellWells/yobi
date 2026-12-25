@@ -1,6 +1,6 @@
 import { sameFlowContent } from '../../shared/flowVersions';
 import type { FlowDefinition } from '../../shared/types';
-import { SENSITIVE_STEP_TYPES } from '../flow/flowRevision';
+import { HELD_STEP_TYPES } from '../../shared/flowAtComputer';
 
 export function holdUnreviewedFlows(
   incoming: readonly FlowDefinition[],
@@ -10,9 +10,9 @@ export function holdUnreviewedFlows(
   let paused = 0;
   const flows = incoming.map((flow) => {
     if (!flow?.enabled || !Array.isArray(flow.steps)) return flow;
-    if (!flow.steps.some((step) => SENSITIVE_STEP_TYPES.has(step?.type))) return flow;
+    if (!flow.steps.some((step) => HELD_STEP_TYPES.has(step?.type))) return flow;
     const known = here.get(flow.id);
-    if (known && sameFlowContent(known, flow)) return flow;
+    if (known?.enabled && sameFlowContent(known, flow)) return flow;
     paused += 1;
     return { ...flow, enabled: false };
   });

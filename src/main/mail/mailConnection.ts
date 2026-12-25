@@ -4,21 +4,22 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import type { AddressObject } from 'mailparser';
 import { config } from '../config';
-import { yobiDownloadsDir } from '../downloadsCache';
+import { recordDownloads, yobiDownloadsDir } from '../downloadsCache';
 import { declaredExtension, isRunnableName, looksLikeProgram, PROGRAM_SNIFF_BYTES } from '../executableFiles';
 import { markFromInternet } from '../internetMark';
 import { sanitizeDownloadName } from '../flow/skills/fileOps';
 import { saveIntoFolder } from '../flow/skills/savedDownloads';
-import { setMailAccountAddress } from '../flow/agent/connectors/mailContract';
+import { setMailAccountAddress, setMailSource } from '../flow/agent/connectors/mailContract';
 import { prepareAttachmentCall } from '../mcp/agentAttachmentGuard';
 import type { McpCallAccess } from '../mcp/mcpTypes';
 import { connectInProcess, type InProcessConnection } from '../mcp/inProcessServer';
 import type { CallVerdict } from '../thunderbird/attachmentPolicy';
 import { defaultMailAccount, usableMailAccounts, type MailAccount, type MailAccountsSource } from './mailAccount';
 import { createMailConnector, type MailConnector } from './mailClient';
-import { composeRaw, mailOptions } from './mailCompose';
+import { composeRaw } from './mailCompose';
+import { deliverMail } from './mailDelivery';
 import { microsoftTokens, openMailImap, openMailSmtp } from './mailSignIn';
-import { createMailMcpServer, normalizeAttachmentArgs } from './mailMcpServer';
+import { createMailMcpServer, normalizeAttachmentArgs, sendArgs } from './mailMcpServer';
 import type { AddressLike } from './mailMessage';
 import { createMailService, MailToolError, type MailAccountRef, type MailService, type ParsedMail } from './mailService';
 
@@ -106,6 +107,7 @@ export async function saveMailAttachment(name: string, content: Buffer): Promise
   try {
     const saved = await saveIntoFolder(temp, yobiDownloadsDir(), safeName);
     await markFromInternet(saved);
+    await recordDownloads([saved]).catch(() => {});
     return saved;
   } finally {
     await fs.rm(temp, { force: true }).catch(() => {});
@@ -117,12 +119,12 @@ function mailService(): MailService {
     accounts: mailAccountRefs,
     backend: (accountId) => connectorFor(accountId).backend(),
     compose: composeRaw,
-    send: async (accountId, mail) => {
+    send: async (accountId, mail, signal) => {
       const account = accountById(accountId);
-      if (!account) throw new MailToolError('That mail account is no longer set up');
+      if (!account || account.address !== mail.from) throw new MailToolError(`${mail.from} is no longer set up, so nothing was sent`);
       const transport = await openMailSmtp(account);
       try {
-        await transport.sendMail(mailOptions(mail));
+        await deliverMail(transport, mail, signal);
       } finally {
         transport.close();
       }
@@ -134,6 +136,15 @@ function mailService(): MailService {
   });
   return service;
 }
+
+setMailSource({
+  accounts: () => mailAccountRefs().map((account) => account.address),
+  prepare: async (args) => {
+    const normalized = normalizeAttachmentArgs(args);
+    if ('denied' in normalized) throw new MailToolError(normalized.denied);
+    return mailService().prepare(sendArgs(normalized.args));
+  },
+});
 
 export function sharedMailService(): MailService {
   return mailService();

@@ -22,6 +22,7 @@ export {
   applyBotRunGrants, botChatApprovesConnectorChanges, botChatReadsAnywhere, botRunConnectorScope, botChatFlowBuilder, botChatRights,
 } from './runGrants';
 export { botAccessDeniedText, botFlowDeniedText } from './denial';
+export { endWithdrawnBotWork } from './withdraw';
 export { notifyBotGroupJoined } from './groupApproval';
 export {
   PAIRING_REQUEST_DAILY_CARDS,

@@ -3,11 +3,12 @@ import {
   anyInt, EVENT_TYPES, isMid, linkPreviews, metaBool, metaNumber, metaString, msToSec, NOTICE_KEYS,
   parseCall, parseEventInfo, parseLocation, parseMentions, parseMeta, parseReactions, storedName,
 } from './lineMessageParts';
+import { parseCard, type Card } from './lineCard';
 import type {
-  Album, Call, EventInfo, GeoLocation, LinkPreview, Person, Reactions,
+  Album, Call, EventInfo, GeoLocation, LinkPreview, Person, Reactions, Sticker,
 } from './lineMessageParts';
 
-export type { Album, Call, GeoLocation, LinkPreview, Person, Reactions };
+export type { Album, Call, Card, GeoLocation, LinkPreview, Person, Reactions, Sticker };
 
 export const MAX_LIMIT = 5000;
 
@@ -75,6 +76,8 @@ export interface ParsedMessage {
   description?: string;
   sent_at?: string;
   from_me?: boolean;
+  read_count?: number;
+  read_at?: string;
   original_type?: string;
   event?: string;
   targets?: Person[];
@@ -88,6 +91,9 @@ export interface ParsedMessage {
   reactions?: Reactions;
   edited?: boolean;
   location?: GeoLocation;
+  sticker?: Sticker;
+  contact_id?: string;
+  card?: Card;
   call?: Call;
   link_previews?: LinkPreview[];
   album?: Album;
@@ -198,10 +204,12 @@ export function fileNameOf(contentInfo: string | null | undefined, metadata: str
 
 export const MESSAGE_KEY_ORDER = [
   'id', 'type', 'sender', 'sender_id', 'content', 'filename', 'file_size', 'url', 'title', 'description',
-  'sent_at', 'from_me', 'original_type', 'event', 'targets', 'undecryptable', 'reply_to', 'thread_id',
-  'thread_replies', 'forwarded', 'mentions', 'mentions_all', 'reactions', 'edited', 'location', 'call',
+  'sent_at', 'from_me', 'read_count', 'read_at', 'original_type', 'event', 'targets', 'undecryptable', 'reply_to', 'thread_id',
+  'thread_replies', 'forwarded', 'mentions', 'mentions_all', 'reactions', 'edited', 'location', 'sticker', 'contact_id', 'card', 'call',
   'link_previews', 'album', 'duration_sec',
 ] as const satisfies readonly (keyof ParsedMessage)[];
+
+const SEALABLE: ReadonlySet<number> = new Set([0, 1, 2, 3, 14, 15]);
 
 const NO_MIDS: ReadonlySet<string> = new Set();
 
@@ -271,6 +279,10 @@ export function parseMessageRow(
     }
     case 'sticker':
       msg.content = metaString(meta, 'STK_MESSAGE') || STICKER_CONTENT;
+      if (metaString(meta, 'STKID')) {
+        const pack = metaString(meta, 'STKPKGID');
+        msg.sticker = { id: metaString(meta, 'STKID'), ...(pack ? { package_id: pack } : {}) };
+      }
       break;
     case 'file': {
       const filename = fileNameOf(row._contentInfo, row._contentMetadata, text);
@@ -286,11 +298,16 @@ export function parseMessageRow(
       setIfAny(msg, 'description', metaString(meta, 'text', 'desc'));
       break;
     case 'template':
-    case 'flex':
-      setIfAny(msg, 'content', metaString(meta, 'ALT_TEXT') || text);
+    case 'flex': {
+      const alt = metaString(meta, 'ALT_TEXT') || text;
+      setIfAny(msg, 'content', alt);
+      const card = parseCard(meta, alt);
+      if (card) msg.card = card;
       break;
+    }
     case 'contact':
       setIfAny(msg, 'content', metaString(meta, 'displayName') || text);
+      if (metaString(meta, 'mid')) msg.contact_id = metaString(meta, 'mid');
       break;
     case 'call':
       msg.call = parseCall(meta);
@@ -305,6 +322,8 @@ export function parseMessageRow(
       break;
   }
 
+  if (ct !== 0 && SEALABLE.has(ct) && hasChunks(row) && !metaString(ci, 'keyMaterial') && !msg.location && !text) msg.undecryptable = true;
+
   const relatedId = row._relatedMessageId ?? '';
   const relationType = row._messageRelationType ?? -1;
   if (relatedId) {
@@ -315,7 +334,7 @@ export function parseMessageRow(
   const [mentions, mentionsAll] = parseMentions(meta, text, resolve);
   if (mentions.length > 0) msg.mentions = mentions;
   if (mentionsAll) msg.mentions_all = true;
-  const reactions = parseReactions(row._reactionStatus ?? '', row._reactions ?? '');
+  const reactions = parseReactions(row._reactionStatus ?? '', row._reactions ?? '', resolve);
   if (reactions) msg.reactions = reactions;
   if (metaBool(meta, 'EDITED')) msg.edited = true;
   return msg;

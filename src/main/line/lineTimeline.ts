@@ -1,3 +1,4 @@
+import type { ChangeGate } from './approvedSend';
 import { isLineError, isLineErrorCode, LineError } from './errors';
 import { goQuote } from './lineGoText';
 import { TOOL_WORDS } from './lineNotes';
@@ -44,19 +45,21 @@ export interface TimelineDeps {
   clientEnv(): NativeClientEnv;
   coreSource?(): NativeSourceFields;
   fresh(): Promise<{ reader: TimelineFreshReader; close: () => void }>;
+  mayGo?: ChangeGate;
 }
 
 const NAMED_OPS: ReadonlySet<NativeTimelineOp> = new Set<NativeTimelineOp>(['notes', 'note', 'album_photos', 'note_edit', 'note_delete', 'comment_delete']);
 
 export function timelineChat(reader: TimelineReader, arg: string, write: boolean, tool: string): TimelineChat {
-  if (arg.trim() === '') throw new LineError('INVALID_ARGUMENT', `${tool} needs a group: a chat_id or the group's name`);
+  if (arg.trim() === '') throw new LineError('INVALID_ARGUMENT', `${tool} needs a chat: a chat_id or its name`);
   const c = reader.resolveChatInfo(arg, write);
   const chat: TimelineChat = { chat_id: c.chat_id, name: c.name, type: c.type };
-  if (c.chat_id.startsWith('c')) return chat;
-  let why = 'only groups have notes and albums';
-  if (c.chat_id.startsWith('u')) why = 'this connector reads notes and albums of groups only (LINE keeps one-to-one notes under another account mapping)';
-  else if (c.chat_id.startsWith('m') || c.chat_id.startsWith('t')) why = 'open chats keep their notes and albums in another service, which this connector does not read';
-  throw new LineError('INVALID_ARGUMENT', `${tool} works in groups only; ${goQuote(c.name || c.chat_id)} is a ${c.type || 'non-group'} chat: ${why}`, [chat]);
+  const notes = tool.includes('note');
+  if (c.chat_id.startsWith('c') || (notes && c.chat_id.startsWith('u') && c.type === 'personal')) return chat;
+  const scope = notes ? 'groups and one-to-one chats with friends' : 'groups';
+  const community = c.chat_id.startsWith('m') || c.chat_id.startsWith('t');
+  const why = community ? ': open chats keep their notes and albums in another service, which this connector does not read' : '';
+  throw new LineError('INVALID_ARGUMENT', `${tool} works in ${scope} only; ${goQuote(c.name || c.chat_id)} is a ${c.type || 'non-group'} chat${why}`, [chat]);
 }
 
 async function freshCredentials(deps: TimelineDeps): Promise<{ ownMid: string; channelTokens: NativeChannelToken[] }> {
@@ -97,6 +100,7 @@ export async function runTimeline(reader: TimelineReader, call: TimelineCall, de
     op, chatId: chat.chat_id, chatName: chat.name, chatType: chat.type, ownMid, channelTokens,
     clientEnv: deps.clientEnv(), params: names ? { ...params, names } : params, ...source,
   };
+  if (sends) deps.mayGo?.(source.account ?? ownMid, chat.chat_id);
   let reply: NativeTimelineReply;
   try {
     reply = await deps.nativeTimeline(req);

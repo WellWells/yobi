@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Group, Stack, Text } from '@mantine/core';
 import { MonitorDown, RefreshCw, Trash } from 'lucide-react';
 import {
-  AppTextInput, GroupHeader, SectionCard, SectionTitle, SelectDropdown, SettingDivider, SettingField, SettingRow,
+  AppTextInput, AtComputer, GroupHeader, SectionCard, SectionTitle, SelectDropdown, SettingDivider, SettingField, SettingRow,
   ToggleSwitch,
 } from '../components';
 import { AppButton } from '../../../components/AppButton';
@@ -82,31 +82,33 @@ export const YtdlToolsSetting: React.FC<Props> = ({ t, visible, sectionGap, rost
               )}
               {failures.map((line) => <Text key={line} fz="xs" c="var(--warning-text)">{line}</Text>)}
             </Stack>
-            <Group gap="xs">
-              {state.status === 'ready' && (
-                <AppButton
-                  variant="default"
-                  size="xs"
-                  leftSection={<RefreshCw size={14} />}
-                  loading={busy === 'update'}
-                  onClick={() => void run('update', ytdlToolsApi.checkUpdate)}
-                >
-                  {t('settings.ytdl.checkUpdate')}
-                </AppButton>
-              )}
-              {state.status === 'ready' && (
-                <AppButton
-                  variant="subtle"
-                  color="red"
-                  size="xs"
-                  leftSection={<Trash size={14} />}
-                  loading={busy === 'remove'}
-                  onClick={() => void run('remove', ytdlToolsApi.remove)}
-                >
-                  {t('settings.ytdl.remove')}
-                </AppButton>
-              )}
-            </Group>
+            <AtComputer as="nothing">
+              <Group gap="xs">
+                {state.status === 'ready' && (
+                  <AppButton
+                    variant="default"
+                    size="xs"
+                    leftSection={<RefreshCw size={14} />}
+                    loading={busy === 'update'}
+                    onClick={() => void run('update', ytdlToolsApi.checkUpdate)}
+                  >
+                    {t('settings.ytdl.checkUpdate')}
+                  </AppButton>
+                )}
+                {state.status === 'ready' && (
+                  <AppButton
+                    variant="subtle"
+                    color="red"
+                    size="xs"
+                    leftSection={<Trash size={14} />}
+                    loading={busy === 'remove'}
+                    onClick={() => void run('remove', ytdlToolsApi.remove)}
+                  >
+                    {t('settings.ytdl.remove')}
+                  </AppButton>
+                )}
+              </Group>
+            </AtComputer>
           </>
         )}
 
@@ -128,6 +130,7 @@ export const YtdlToolsSetting: React.FC<Props> = ({ t, visible, sectionGap, rost
           />
         )}
 
+        <AtComputer as="nothing">
         <GroupHeader label={t('settings.ytdl.advanced')} variant="plain" />
         <SettingRow
           label={t('settings.ytdl.nightly')}
@@ -182,6 +185,7 @@ export const YtdlToolsSetting: React.FC<Props> = ({ t, visible, sectionGap, rost
             </Group>
           </Stack>
         </SettingField>
+        </AtComputer>
 
         {}
         {anyBotEnabled(roster) && (
@@ -192,15 +196,17 @@ export const YtdlToolsSetting: React.FC<Props> = ({ t, visible, sectionGap, rost
                 label={t('settings.ytdl.botCap')}
                 hint={t('settings.ytdl.botCap.hint')}
                 control={(
-                  <SelectDropdown
-                    aria-label={t('settings.ytdl.botCap')}
-                    value={botCap}
-                    options={BOT_DOWNLOAD_CAP_CHOICES.map((choice) => ({ value: choice, label: t(`settings.ytdl.botCap.${choice}`) }))}
-                    onChange={(value) => {
-                      if (isBotDownloadCap(value)) void ytdlToolsApi.setBotDownloadCap(value).then(setBotCap);
-                    }}
-                    w={150}
-                  />
+                  <AtComputer>
+                    <SelectDropdown
+                      aria-label={t('settings.ytdl.botCap')}
+                      value={botCap}
+                      options={BOT_DOWNLOAD_CAP_CHOICES.map((choice) => ({ value: choice, label: t(`settings.ytdl.botCap.${choice}`) }))}
+                      onChange={(value) => {
+                        if (isBotDownloadCap(value)) void ytdlToolsApi.setBotDownloadCap(value).then(setBotCap);
+                      }}
+                      w={150}
+                    />
+                  </AtComputer>
                 )}
               />
             )}

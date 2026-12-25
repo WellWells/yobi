@@ -1,10 +1,11 @@
-import React, { Suspense, useState } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import { Code, Collapse, Flex, Loader, Stack, Text } from '@mantine/core';
 import { ChevronDown, ChevronRight, RotateCcw } from 'lucide-react';
 import { useI18nStore } from '../store/i18nStore';
 import { AppButton } from './AppButton';
 
 interface ViewBoundaryProps {
+  onReady?: () => void;
   children: React.ReactNode;
 }
 
@@ -55,6 +56,11 @@ function BoundaryPending(): React.ReactElement {
   );
 }
 
+const Ready: React.FC<{ onReady: () => void }> = ({ onReady }) => {
+  useEffect(() => onReady(), [onReady]);
+  return null;
+};
+
 export class ViewBoundary extends React.Component<ViewBoundaryProps, ViewBoundaryState> {
   state: ViewBoundaryState = { error: null };
 
@@ -64,10 +70,17 @@ export class ViewBoundary extends React.Component<ViewBoundaryProps, ViewBoundar
 
   componentDidCatch(error: Error, info: React.ErrorInfo): void {
     console.error('[ViewBoundary]', error, info.componentStack);
+    this.props.onReady?.();
   }
 
   render(): React.ReactNode {
     if (this.state.error) return <BoundaryFallback error={this.state.error} />;
-    return <Suspense fallback={<BoundaryPending />}>{this.props.children}</Suspense>;
+    const { children, onReady } = this.props;
+    return (
+      <Suspense fallback={<BoundaryPending />}>
+        {children}
+        {onReady && <Ready onReady={onReady} />}
+      </Suspense>
+    );
   }
 }

@@ -10,6 +10,7 @@ import { useFlowStore } from '../../store/useFlowStore';
 import { flowFolderApi } from '../../api/electronApi';
 import { fillTemplate } from '../../../../shared/fillTemplate';
 import { planFlowBatch } from '../../../../shared/flowFolderRun';
+import { isWebClient } from '../../utils/webClient';
 import type { FlowFolder } from '../../../../shared/flowFolders';
 
 interface FlowFolderRunDialogProps {
@@ -26,7 +27,7 @@ export const FlowFolderRunDialog: React.FC<FlowFolderRunDialogProps> = ({ folder
   const { inside, plan } = useMemo(() => {
     const ids = new Set(folder?.flowIds ?? []);
     const flows = saved.filter((flow) => ids.has(flow.id));
-    return { inside: new Map(flows.map((flow) => [flow.id, flow])), plan: planFlowBatch(flows, (id) => runningFlowIds.includes(id)) };
+    return { inside: new Map(flows.map((flow) => [flow.id, flow])), plan: planFlowBatch(flows, (id) => runningFlowIds.includes(id), isWebClient()) };
   }, [folder, saved, runningFlowIds]);
 
   const nameOf = (flowId: string): string => inside.get(flowId)?.name || t('flow.flowName');

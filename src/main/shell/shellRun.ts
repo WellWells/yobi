@@ -131,12 +131,16 @@ const PROGRESS_INTERVAL_MS = 150;
 const PROGRESS_BYTES = 16 * 1024;
 const PROGRESS_LINES = 40;
 
+const STOP_WAIT_MS = 1_000;
+
 const running = new Set<ChildProcess>();
 
+function endTree(child: ChildProcess): void {
+  if (child.pid && !(process.platform === 'win32' && child.exitCode !== null)) killProcessTree(child.pid);
+}
+
 export function stopAllShellRuns(): void {
-  for (const child of running) {
-    if (child.pid) killProcessTree(child.pid);
-  }
+  for (const child of running) endTree(child);
   running.clear();
 }
 
@@ -161,8 +165,8 @@ export async function runShellCommand(options: ShellRunOptions): Promise<ShellRu
   const capture = new OutputCapture();
   const decode = (bytes: Buffer): string => cleanTerminalText(decodeShellOutput(bytes, fallback));
 
-  let stopped = false;
-  const exitCode = await new Promise<number | null>((resolve, reject) => {
+  let stopped = signal.aborted;
+  const exitCode = stopped ? null : await new Promise<number | null>((resolve, reject) => {
     let child: ChildProcess;
     try {
       child = spawn(invocation.file, invocation.args, {
@@ -191,9 +195,22 @@ export async function runShellCommand(options: ShellRunOptions): Promise<ShellRu
     child.stdout?.on('data', onData);
     child.stderr?.on('data', onData);
 
+    let giveUp: ReturnType<typeof setTimeout> | null = null;
+    const finish = (code: number | null): void => {
+      running.delete(child);
+      signal.removeEventListener('abort', stop);
+      if (progressTimer) clearTimeout(progressTimer);
+      if (giveUp) clearTimeout(giveUp);
+      resolve(stopped ? null : code);
+    };
     const stop = (): void => {
       stopped = true;
-      if (child.pid) killProcessTree(child.pid);
+      endTree(child);
+      giveUp ??= setTimeout(() => {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        finish(null);
+      }, STOP_WAIT_MS);
     };
     if (signal.aborted) stop();
     else signal.addEventListener('abort', stop, { once: true });
@@ -202,14 +219,10 @@ export async function runShellCommand(options: ShellRunOptions): Promise<ShellRu
       running.delete(child);
       signal.removeEventListener('abort', stop);
       if (progressTimer) clearTimeout(progressTimer);
+      if (giveUp) clearTimeout(giveUp);
       reject(new ShellStartError(shell, err.message));
     });
-    child.once('close', (code) => {
-      running.delete(child);
-      signal.removeEventListener('abort', stop);
-      if (progressTimer) clearTimeout(progressTimer);
-      resolve(stopped ? null : code);
-    });
+    child.once('close', finish);
   }).catch(async (err: unknown) => {
     await Promise.all([fs.rm(files.cwd, { force: true }), fs.rm(files.code, { force: true })]);
     throw err;

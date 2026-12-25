@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Badge, Button, Chip, Group, Menu, Pill, Stack, Text, Tooltip } from '@mantine/core';
+import { Badge, Button, Chip, Group, Pill, Stack, Text, Tooltip } from '@mantine/core';
+import { Menu } from '../../../components/AppMenu';
 import type { MenuProps } from '@mantine/core';
 import { Check, Plus, Search, Unlink } from 'lucide-react';
 import { AppButton } from '../../../components/AppButton';
@@ -10,6 +11,7 @@ import type { GrantItem, GrantLimit, GrantMenuGroup } from './botPermissionsView
 import type { BotAccessControls } from '../hooks/useBotAccessControls';
 import type { BotGrant } from '../../../../../shared/botPermissions';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
+import { nameForm } from '../../../../../shared/knowledgeBase';
 import { BOT_DOWNLOAD_CAP_CHOICES, botDownloadCapKey, isBotDownloadCap } from '../../../../../shared/downloads';
 import type { BotDownloadCap } from '../../../../../shared/downloads';
 import { SelectDropdown } from '../../../components/SelectDropdown';
@@ -73,7 +75,7 @@ export function GrantSearch({ query, setQuery, t }: { query: string; setQuery: (
 }
 
 export function matchesGrant(entry: { grant: string; label: string }, query: string): boolean {
-  return `${entry.label} ${entry.grant}`.normalize('NFKC').toLowerCase().includes(query.trim().normalize('NFKC').toLowerCase());
+  return nameForm(`${entry.label} ${entry.grant}`).includes(nameForm(query));
 }
 
 const GrantChipRow: React.FC<Omit<EditorProps, 'groups'>> = ({ grants, chips, onChange, leading, t }) => (

@@ -3,9 +3,10 @@ import * as path from 'node:path';
 import { getConfigPath } from '../config';
 import { getFlowDataDir } from '../flow';
 import { getOutputDir } from '../files';
-import { USER_MEMORY_DIR, userMemoryDir } from '../memory/memoryStore';
+import { USER_MEMORY_DIR, userMemoryDir, whileMemoryUnchanged } from '../memory/memoryStore';
 import { HISTORY_DIR_NAME } from '../history/historyPaths';
 import { skillsRoot } from '../agentSkills/skillPaths';
+import { PEOPLE_DIR_NAME, peopleRoot } from '../people/peoplePaths';
 import { BACKUP_CATEGORY_IDS } from '../../shared/types';
 import type { BackupCategoryId } from '../../shared/types';
 import { toIsoDate } from '../../shared/localTime';
@@ -32,7 +33,10 @@ export interface CategoryDef {
   resolveSource: () => string | Promise<string>;
   fileFilter?: (relativePath: string) => boolean;
   replaceMode?: 'whole-dir' | 'by-filter';
+  exclusively?: <T>(work: () => Promise<T>) => Promise<T>;
   companions?: () => string[];
+  list?: boolean;
+  leftOut?: readonly string[];
 }
 
 export const CATEGORY_DEFS: Record<BackupCategoryId, CategoryDef> = {
@@ -41,6 +45,7 @@ export const CATEGORY_DEFS: Record<BackupCategoryId, CategoryDef> = {
     kind: 'file',
     zipPrefix: 'config.json',
     resolveSource: () => getConfigPath(),
+    leftOut: ['yobiApi'],
   },
   flows: {
     id: 'flows',
@@ -48,6 +53,7 @@ export const CATEGORY_DEFS: Record<BackupCategoryId, CategoryDef> = {
     zipPrefix: 'flows.json',
     resolveSource: () => path.join(getFlowDataDir(), 'flows.json'),
     companions: () => [path.join(getFlowDataDir(), FLOW_FOLDERS_FILE)],
+    list: true,
   },
   checkpoints: {
     id: 'checkpoints',
@@ -69,6 +75,7 @@ export const CATEGORY_DEFS: Record<BackupCategoryId, CategoryDef> = {
     zipPrefix: USER_MEMORY_DIR,
     resolveSource: () => userMemoryDir(),
     replaceMode: 'whole-dir',
+    exclusively: (work) => whileMemoryUnchanged(work),
   },
   skills: {
     id: 'skills',
@@ -84,6 +91,13 @@ export const CATEGORY_DEFS: Record<BackupCategoryId, CategoryDef> = {
     resolveSource: () => getOutputDir(),
     fileFilter: isBackupConversationPath,
     replaceMode: 'by-filter',
+  },
+  people: {
+    id: 'people',
+    kind: 'dir',
+    zipPrefix: PEOPLE_DIR_NAME,
+    resolveSource: () => peopleRoot(),
+    replaceMode: 'whole-dir',
   },
   history: {
     id: 'history',

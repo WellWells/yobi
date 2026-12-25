@@ -1,7 +1,11 @@
+import { AsyncResource } from 'node:async_hooks';
 import type { QueueState, QueueTaskItem, Task } from '../shared/types';
 import { compactPreview } from '../shared/textBudget';
 import { markConversationBusy } from './conversationBusy';
 import { stopTask } from './chat/taskStop';
+import { isTempChatMode } from './tempChat';
+import { asAskedNow } from './tempChatScope';
+import type { BotWork } from './botChat/botWork';
 
 type QueueListener = (state: QueueState) => void;
 
@@ -30,6 +34,7 @@ export class QueueManager {
   private skipCurrentTask: (() => void) | null = null;
   private readonly stoppedBeforeQueued = new Set<string>();
   private readonly busyReleases = new Map<Task, () => void>();
+  private readonly asAsker = new WeakMap<Task, <T>(work: () => T) => T>();
   private readonly TASK_HARD_TIMEOUT_MS = 10 * 60_000;
 
   private worker: (task: Task) => Promise<void>;
@@ -48,13 +53,20 @@ export class QueueManager {
     this.discardListener = listener;
   }
 
-  enqueue(task: Task): void {
+  enqueue(task: Task, request?: Pick<BotWork, 'signal' | 'finish'>): void {
+    this.asAsker.set(task, asAskedNow(() => AsyncResource.bind(<T>(work: () => T): T => work())));
+    task.temporaryChat ??= isTempChatMode();
     if (task.sendId && this.stoppedBeforeQueued.delete(task.sendId)) {
       stopTask(task);
       this.discardListener?.(task);
       return;
     }
-    if (task.conversationPath) this.busyReleases.set(task, markConversationBusy(task.conversationPath, 'sending', task.sendId));
+    const release = task.conversationPath ? markConversationBusy(task.conversationPath, 'sending', task.sendId) : undefined;
+    this.busyReleases.set(task, () => {
+      release?.();
+      request?.finish();
+    });
+    request?.signal.addEventListener('abort', () => this.endTask(task), { once: true });
     this.queue.push(task);
     this.notify();
     this.drain();
@@ -65,25 +77,27 @@ export class QueueManager {
     this.busyReleases.delete(task);
   }
 
+  private endTask(task: Task): boolean {
+    stopTask(task);
+    if (this.activeTask !== task) return this.cancel(task.id);
+    this.skipCurrentTask?.();
+    return true;
+  }
+
   cancel(taskId: string): boolean {
     const index = this.queue.findIndex((task) => task.id === taskId);
     if (index < 0) return false;
     const [discarded] = this.queue.splice(index, 1);
     if (discarded) this.releaseBusy(discarded);
     this.notify();
-    if (discarded) this.discardListener?.(discarded);
+    if (discarded) this.asAsker.get(discarded)?.(() => this.discardListener?.(discarded));
     return true;
   }
 
   stopSend(sendId: string): boolean {
     if (!sendId) return false;
-    const queued = this.queue.find((task) => task.sendId === sendId);
-    if (queued) {
-      stopTask(queued);
-      return this.cancel(queued.id);
-    }
-    const active = this.activeTask;
-    if (active?.sendId !== sendId) {
+    const task = this.inFlight().find((one) => one.sendId === sendId);
+    if (!task) {
       this.stoppedBeforeQueued.add(sendId);
       if (this.stoppedBeforeQueued.size > STOPPED_BEFORE_QUEUED_CAP) {
         const oldest = this.stoppedBeforeQueued.values().next().value;
@@ -91,9 +105,7 @@ export class QueueManager {
       }
       return false;
     }
-    stopTask(active);
-    this.skipCurrentTask?.();
-    return true;
+    return this.endTask(task);
   }
 
   stoppedBeforeQueue(sendId: string): boolean {
@@ -152,6 +164,7 @@ export class QueueManager {
     if (this.running) return;
     while (this.queue.length > 0) {
       const task = this.queue.shift()!;
+      const asAsker = this.asAsker.get(task) ?? (<T>(work: () => T): T => work());
       this.running = true;
       this.activeTask = task;
       this.notify();
@@ -168,7 +181,7 @@ export class QueueManager {
         });
         let work: Promise<void>;
         try {
-          work = this.worker(task);
+          work = asAsker(() => this.worker(task));
         } catch (err) {
           work = Promise.reject(err);
         }
@@ -182,7 +195,7 @@ export class QueueManager {
           void settled.then(() => clearTimeout(fallback));
         });
       } catch (err) {
-        this.onTaskError?.(task, err);
+        asAsker(() => this.onTaskError?.(task, err));
       }
       this.running = false;
       this.activeTask = null;

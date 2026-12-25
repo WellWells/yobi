@@ -23,6 +23,7 @@ export function sensitiveTypesOf(types: readonly string[]): string[] {
 
 const FILE_STEP_FIELDS: Partial<Record<SkillType, readonly string[]>> = {
   file_write: ['folder', 'filename'],
+  file_download: ['folder', 'filename'],
   file_read: ['path'],
   file_list: ['directory'],
 };
@@ -44,6 +45,7 @@ const ISSUE_TEXT: Record<FlowBuildIssue['kind'], (issue: FlowBuildIssue) => stri
   failsoft: (issue) => `step ${issue.step} (${issue.skill}) runs in a loop without fail-soft`,
   setup: (issue) => `step ${issue.step} (${issue.skill}) needs ${issue.detail} to be set up first`,
   recipient: (issue) => `step ${issue.step} (${issue.skill}) sends to "${issue.detail}", which matches no paired chat or several — the user picks the recipient in that step`,
+  calendar: (issue) => `step ${issue.step} (${issue.skill}) reads the calendar "${issue.detail}", which matches no calendar set up in Yobi or several — the user picks the calendar in that step`,
   broadcast: (issue) => `step ${issue.step} (${issue.skill}) sends to all ${issue.detail} paired people — say so, in case they meant only themself`,
   tooManyRecipients: (issue) => `step ${issue.step} (${issue.skill}) sends to ${issue.detail} LINE chats as the user, more than one step may (${LINE_SELF_MAX_RECIPIENTS}) — the run will refuse it until the user removes some`,
   variable: (issue) => `step ${issue.step} (${issue.skill}) fills "${issue.detail}" with a variable — the run refuses it until the user picks it in the step`,
@@ -72,7 +74,7 @@ export interface FlowSaveRequest {
   sensitiveTypes: string[];
 }
 
-const ISSUES_THAT_HOLD = new Set<FlowBuildIssue['kind']>(['blank', 'setup', 'recipient', 'tooManyRecipients', 'variable', 'linePc', 'lineUnavailable']);
+const ISSUES_THAT_HOLD = new Set<FlowBuildIssue['kind']>(['blank', 'setup', 'recipient', 'calendar', 'tooManyRecipients', 'variable', 'linePc', 'lineUnavailable']);
 
 export function ownerOnlyReason(flow: FlowDefinition, hold: FlowHold): 'ownerData' | 'ownerActs' | undefined {
   if (hold.owner) return undefined;

@@ -79,7 +79,7 @@ const ANSI_SEQUENCE = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u00
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
 
 export function cleanTerminalText(text: string): string {
-  return text
+  const lines = text
     .replace(ANSI_SEQUENCE, '')
     .replace(/\r\n/g, '\n')
     .split('\n')
@@ -88,9 +88,12 @@ export function cleanTerminalText(text: string): string {
       let last = redrawn.length - 1;
       while (last > 0 && redrawn[last] === '') last -= 1;
       return redrawn[last].replace(CONTROL, '').trimEnd();
-    })
-    .join('\n')
-    .replace(/^\n+|\n+$/g, '');
+    });
+  let from = 0;
+  let to = lines.length;
+  while (from < to && lines[from] === '') from += 1;
+  while (to > from && lines[to - 1] === '') to -= 1;
+  return lines.slice(from, to).join('\n');
 }
 
 export function lastLines(text: string, maxLines: number): string {

@@ -1,5 +1,6 @@
 import React from 'react';
-import { ActionIcon, Box, Group, Menu, Stack, Text } from '@mantine/core';
+import { ActionIcon, Box, Group, Stack, Text } from '@mantine/core';
+import { Menu } from '../../../../components/AppMenu';
 import { EllipsisVertical, LogIn, LogOut, Pencil, Trash } from 'lucide-react';
 import { AppButton } from '../../../../components/AppButton';
 import { AppTextInput } from '../../../../components/AppTextInput';
@@ -24,7 +25,7 @@ export function copying(a: LineAccountView): boolean {
 }
 
 function hhmm(ms: number): string {
-  return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 }
 
 function endedLine(a: LineAccountView, t: T, now: number): string {

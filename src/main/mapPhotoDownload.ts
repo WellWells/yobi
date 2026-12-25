@@ -24,8 +24,10 @@ interface Photo {
   ext: string;
 }
 
-async function fetchPhoto(url: string): Promise<Photo | null> {
-  const res = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(PHOTO_TIMEOUT_MS) });
+async function fetchPhoto(url: string, stop?: AbortSignal): Promise<Photo | null> {
+  stop?.throwIfAborted();
+  const limit = AbortSignal.timeout(PHOTO_TIMEOUT_MS);
+  const res = await fetch(url, { redirect: 'error', signal: stop ? AbortSignal.any([stop, limit]) : limit });
   if (!res.ok) {
     await res.body?.cancel().catch(() => {});
     return null;
@@ -52,18 +54,18 @@ async function existing(stem: string): Promise<string | null> {
   return null;
 }
 
-async function fetchFitting(base: string, hd: boolean): Promise<Photo | null> {
-  let photo = await fetchPhoto(placePhotoUrl(base, hd ? 0 : MAPS_PHOTO_STANDARD_SIDE));
-  if (hd && photo && !fitsAsPhoto(photo.bytes)) photo = await fetchPhoto(placePhotoUrl(base, SMALLER_LONG_SIDE));
+async function fetchFitting(base: string, hd: boolean, stop?: AbortSignal): Promise<Photo | null> {
+  let photo = await fetchPhoto(placePhotoUrl(base, hd ? 0 : MAPS_PHOTO_STANDARD_SIDE), stop);
+  if (hd && photo && !fitsAsPhoto(photo.bytes)) photo = await fetchPhoto(placePhotoUrl(base, SMALLER_LONG_SIDE), stop);
   return photo && fitsAsPhoto(photo.bytes) ? photo : null;
 }
 
-async function keepPhoto(base: string, dir: string, hd: boolean): Promise<string | null> {
+async function keepPhoto(base: string, dir: string, hd: boolean, stop?: AbortSignal): Promise<string | null> {
   const key = hd ? base : placePhotoUrl(base, MAPS_PHOTO_STANDARD_SIDE);
   const stem = path.join(dir, `gmap-${createHash('sha256').update(key).digest('hex').slice(0, 24)}`);
   const kept = await existing(stem);
   if (kept) return kept;
-  const photo = await fetchFitting(base, hd);
+  const photo = await fetchFitting(base, hd, stop);
   if (!photo) return null;
   const file = `${stem}${photo.ext}`;
   await fs.mkdir(dir, { recursive: true });
@@ -76,14 +78,15 @@ async function keepPhoto(base: string, dir: string, hd: boolean): Promise<string
 export interface PlacePhotoOptions {
   hd?: boolean;
   dir?: string;
+  signal?: AbortSignal;
 }
 
 export async function downloadPlacePhotos(bases: readonly string[], options: PlacePhotoOptions = {}): Promise<string[]> {
-  const { hd = false, dir = chatMediaDir() } = options;
+  const { hd = false, dir = chatMediaDir(), signal } = options;
   const wanted = [...new Set(bases.map(placePhotoBase).filter((b): b is string => b !== null))].slice(0, PLACE_PHOTOS_MAX);
   if (wanted.length === 0) return [];
-  const kept = await Promise.all(wanted.map((base) => keepPhoto(base, dir, hd).catch((err: unknown) => {
-    sendLog(`⚠️ [Maps] Place photo not fetched: ${err instanceof Error ? err.message : String(err)}`);
+  const kept = await Promise.all(wanted.map((base) => keepPhoto(base, dir, hd, signal).catch((err: unknown) => {
+    if (!signal?.aborted) sendLog(`⚠️ [Maps] Place photo not fetched: ${err instanceof Error ? err.message : String(err)}`);
     return null;
   })));
   const files = kept.filter((file): file is string => file !== null);
@@ -92,7 +95,7 @@ export async function downloadPlacePhotos(bases: readonly string[], options: Pla
   return files;
 }
 
-export function startPlacePhotos(resolved: { placePhotos?: string[] }): Promise<string[]> {
+export function startPlacePhotos(resolved: { placePhotos?: string[] }, signal?: AbortSignal): Promise<string[]> {
   if (!resolved.placePhotos?.length) return Promise.resolve([]);
-  return downloadPlacePhotos(resolved.placePhotos, { hd: config.linkAnalysis?.mapsPhotosHd === true });
+  return downloadPlacePhotos(resolved.placePhotos, { hd: config.linkAnalysis?.mapsPhotosHd === true, signal });
 }

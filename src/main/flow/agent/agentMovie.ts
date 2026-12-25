@@ -1,18 +1,20 @@
 import { getAppVersion } from '../../appVersion';
-import { config } from '../../config';
 import { sendLog } from '../../helpers';
 import { describeFigure, PLATFORM_NAMES } from '../../movieFigures';
 import { filmById, findFilms, readPlatformFigures, type FilmCandidate, type MovieInfoDeps, type PlatformRead } from '../../movieInfo';
-import { fetchAndParse } from '../../urlParser';
+import { bodyTextOf, fetchAndParse, fetchRawResponse } from '../../urlParser';
+import { userAgentForUrl } from '../../userAgent';
 import { fetchJson } from '../skills/skillFetch';
 import { pageFetchLane } from '../lanes';
 import { FlowAbortError } from '../runtime';
 import type { ResearchSource } from './agentCitations';
+import { askerLocale } from '../../askerLanguage';
 
 export const MOVIE_INFO_LINE = '- "movie_info": Which film or series a title means, and its IMDb, Rotten Tomatoes and Metacritic figures read now from each platform\'s page, each with its own scale and count. Lists the other works with the same title. config keys: "title" (as the user wrote it, any language; a year may follow; REQUIRED), "year" (when known), "id" (an IMDb tt… id or Wikidata Q… id from an earlier result, to pick that work) → returns: the work, the other works with that title, and each platform\'s figures or why there are none, with [n] markers to cite.';
 
 const PROJECT_URL = 'https://github.com/WellWells/yobi';
 const PAGE_TIMEOUT_MS = 45_000;
+const PLAIN_TIMEOUT_MS = 8_000;
 const LOOKUP_TIMEOUT_MS = 15_000;
 const RETRY_PAUSE_MS = 2_000;
 
@@ -39,12 +41,21 @@ export async function withOneRetry<T>(request: () => Promise<T>, pauseMs = RETRY
   }
 }
 
-export function movieInfoDeps(): MovieInfoDeps {
+export function movieInfoDeps(signal?: AbortSignal): MovieInfoDeps {
   const headers = { 'User-Agent': `Yobi/${getAppVersion()} (${PROJECT_URL})`, Accept: 'application/json' };
   return {
     fetchJson: (url) => withOneRetry(() => fetchJson(url, LOOKUP_TIMEOUT_MS, headers)),
     readPage: async (url) => {
-      const page = await pageFetchLane.runExclusive(() => withTimeout(fetchAndParse(url, { bodyText: true }), PAGE_TIMEOUT_MS));
+      const page = await pageFetchLane.runExclusive(() => withTimeout(fetchAndParse(url, { bodyText: true }), PAGE_TIMEOUT_MS), signal);
+      return { title: page.title, text: page.cleanedText };
+    },
+    readPlain: async (url) => {
+      const { status, text: html } = await fetchRawResponse(url, {
+        headers: { 'User-Agent': userAgentForUrl(url), Accept: 'text/html' },
+        signal: AbortSignal.timeout(PLAIN_TIMEOUT_MS),
+      });
+      if (status !== 200) throw new Error(`HTTP ${status}`);
+      const page = bodyTextOf(html, url);
       return { title: page.title, text: page.cleanedText };
     },
   };
@@ -95,9 +106,9 @@ export async function runMovieInfo(config_: Record<string, string>, deps: MovieI
   let film: FilmCandidate | null = null;
   let others: FilmCandidate[] = [];
   try {
-    if (id) film = await filmById(id, config.locale, deps);
+    if (id) film = await filmById(id, askerLocale(), deps);
     if (!film && title) {
-      const found = await findFilms(title, config.locale, deps, Number.isFinite(year) && year > 1800 ? year : undefined);
+      const found = await findFilms(title, askerLocale(), deps, Number.isFinite(year) && year > 1800 ? year : undefined);
       [film = null, ...others] = found;
     }
   } catch (err) {

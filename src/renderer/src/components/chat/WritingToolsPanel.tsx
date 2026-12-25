@@ -23,7 +23,7 @@ interface Row {
   Icon: LucideIcon;
 }
 
-const GROUPS: ReadonlyArray<{ id: 'fix' | 'tone' | 'reshape'; rows: Row[] }> = [
+export const WRITING_GROUPS: ReadonlyArray<{ id: 'fix' | 'tone' | 'reshape'; rows: Row[] }> = [
   { id: 'fix', rows: [{ action: 'proofread', Icon: SpellCheck }, { action: 'rewrite', Icon: WandSparkles }] },
   {
     id: 'tone',
@@ -44,10 +44,39 @@ const GROUPS: ReadonlyArray<{ id: 'fix' | 'tone' | 'reshape'; rows: Row[] }> = [
   },
 ];
 
-const ROWS: PresetAction[] = GROUPS.flatMap((group) => group.rows.map((row) => row.action));
+const ROWS: PresetAction[] = WRITING_GROUPS.flatMap((group) => group.rows.map((row) => row.action));
 
 export const WRITING_PANEL_WIDTH = 320;
 export const WRITING_PANEL_HEIGHT = 490;
+
+interface WritingRequestFieldProps {
+  value: string;
+  onChange: (value: string) => void;
+  onSubmit: () => void;
+  onKeyDown?: React.KeyboardEventHandler<HTMLInputElement>;
+  t: (key: string) => string;
+  ref?: React.Ref<HTMLInputElement>;
+}
+
+export const WritingRequestField: React.FC<WritingRequestFieldProps> = ({ value, onChange, onSubmit, onKeyDown, t, ref }) => (
+  <AppTextInput
+    ref={ref}
+    value={value}
+    maxLength={WRITING_INSTRUCTION_MAX_CHARS}
+    onChange={(event) => onChange(event.currentTarget.value)}
+    onKeyDown={onKeyDown}
+    placeholder={t('chat.writing.prompt')}
+    aria-label={t('chat.writing.prompt')}
+    leftSection={<Sparkles size={15} />}
+    rightSection={value.trim() ? (
+      <Tooltip label={t('chat.writing.send')} position="bottom">
+        <ActionIcon variant="filled" size="sm" aria-label={t('chat.writing.send')} onClick={onSubmit}>
+          <ArrowUp size={14} />
+        </ActionIcon>
+      </Tooltip>
+    ) : null}
+  />
+);
 
 interface WritingToolsPanelProps {
   onRun: (action: WritingAction, instruction?: string) => void;
@@ -108,29 +137,20 @@ export const WritingToolsPanel: React.FC<WritingToolsPanelProps> = ({ onRun, onC
   return (
     <Stack gap={0} w={WRITING_PANEL_WIDTH} mah="100%" style={{ minHeight: 0 }} onKeyDown={handleKeyDown}>
       <Box p={10} pb={6} style={{ flexShrink: 0 }}>
-        <AppTextInput
+        <WritingRequestField
           ref={inputRef}
           value={instruction}
-          maxLength={WRITING_INSTRUCTION_MAX_CHARS}
-          onChange={(event) => {
-            setInstruction(event.currentTarget.value);
+          onChange={(typed) => {
+            setInstruction(typed);
             setHighlighted(-1);
           }}
-          placeholder={t('chat.writing.prompt')}
-          aria-label={t('chat.writing.prompt')}
-          leftSection={<Sparkles size={15} />}
-          rightSection={instruction.trim() ? (
-            <Tooltip label={t('chat.writing.send')} position="bottom">
-              <ActionIcon variant="filled" size="sm" aria-label={t('chat.writing.send')} onClick={submit}>
-                <ArrowUp size={14} />
-              </ActionIcon>
-            </Tooltip>
-          ) : null}
+          onSubmit={submit}
+          t={t}
         />
       </Box>
 
       <Box ref={listRef} pb={4} style={{ flex: '1 1 auto', minHeight: 0, overflowY: 'auto' }}>
-        {GROUPS.map((group) => (
+        {WRITING_GROUPS.map((group) => (
           <Box key={group.id} pt={6}>
             <Box px={12} pb={2}>
               <GroupHeader variant="plain" label={t(`chat.writing.group.${group.id}`)} />

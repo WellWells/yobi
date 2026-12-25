@@ -1,62 +1,52 @@
 import { clipboard } from 'electron';
-import type {
-  FlowButton,
-  FlowDefinition,
-  FlowExecutionResult,
-  FlowStepStatus,
-  SkillInstance,
-  SkillType,
-} from '../../shared/types';
+import type { FlowButton, FlowDefinition, FlowExecutionResult, FlowStepStatus, SkillInstance } from '../../shared/types';
 import { isBuiltinFlowId } from '../../shared/builtinFlows';
-import { RUN_ARGV_KEY, resolveRunArgs } from './runArgs';
-import { SHELL_ENV_KEY, fillShellCommand, stepShell } from './shellValues';
 import { parseFlowButtons, withButtonImages } from '../../shared/ytdl';
 import type { FlowStepOutcome } from '../../shared/flowMetrics';
 import { METRIC_SILENT_STEP_TYPES } from '../../shared/flowMetrics';
-import { escapeRegExp } from '../../shared/regex';
-import { parseJsonStringArray } from '../../shared/urlRows';
 import { flowBotCommand as botCommandOf } from '../../shared/flowBotCommand';
+import { hideClipboardText } from '../clipboardPrivacy';
+import { readsClipboard } from '../../shared/flowAtComputer';
 import { sendLog } from '../helpers';
 import { getLangCache, t } from '../i18n';
 import { measureTokens } from '../tokenMeter';
-import { recordFlowStep } from '../flowMeter';
+import { recordFlowStep, recordFlowTokens } from '../flowMeter';
 import { flowTraceName } from '../../shared/flowTrace';
 import type { FlowExecutorDeps, LogCallback } from './types';
-import {
-  getProducedFiles,
-  interpolate,
-  interpolateBrowserUrls,
-  interpolateCode,
-  interpolateConfig,
-  isFileOutputStep,
-  PRODUCED_FILES_KEY,
-  recordProducedFile,
-  resolveMagicUploadFile,
-} from './interpolation';
+import { isFileOutputStep, recordProducedFile } from './interpolation';
 import {
   BreakLoopSignal,
   ContinueLoopSignal,
   StopFlowSignal,
+  emitDone,
   emitLog,
+  emitProgress,
   emitSkipNote,
   findBlockEndIndex,
   resolveStepTimeoutMs,
   withStepTimeout,
 } from './runtime';
 import { executeSkill } from './skills';
+import { liveProgress } from './liveProgress';
 import { CAPTION_BUDGET_KEY, captionBudgetFor } from './captionBudget';
-import { resolveMcpArguments } from './skills/mcpCall';
 import { navigatePageBlank } from './skills/browserPages';
-import { signInUseOf, signedInSitesOf } from './skills/readAccess';
 import { FlowUserError, describeStepError, isPartlyDelivered, localizeStepError, markPartlyDelivered } from './userError';
 import { getProviderLabel } from '../providers';
 import { PERPLEXITY_CLOUDFLARE_ERROR_NAME } from '../providers/perplexity';
 import { FLOW_VAR_PREFIX } from '../../shared/flowVariables';
-import { botStepTargets } from '../../shared/botRecipients';
 import { checkBlockStructure, describeBlockIssue } from '../../shared/flowBlockStructure';
-import { TRIGGER_IS_INPUT_VARIABLE, TRIGGER_IS_TEXT_VARIABLE, TRIGGER_IS_VIDEO_VARIABLE } from '../../shared/builtin/steps';
 import { FAIL_SOFT_SKILLS } from '../../shared/flowFailSoft';
 import { currentSeenLedger, loopItemLink, runWithSeenLedger, SeenLedger, type SeenOutcome } from './seenLedger';
+import { runWithScratchCheckpoints } from './checkpoint';
+import { SCRATCH_RUN_KEY, RunContext, outputsOf, sealedCopy } from './runContext';
+import { resolveStepConfig } from './stepConfig';
+import { titleHintFor, LLM_EXPORT_FIELDS, resultTextFor, NON_RESULT_STEP_TYPES, stepReadOf, unwrapStepOutput, clearStepOutputFields } from './stepOutput';
+
+export { INTERACTIVE_RUN_KEY, SIGNED_IN_RUN_KEY, SIGNED_IN_SITES_RUN_KEY, BOT_RUN_KEY, PUBLIC_WEB_RUN_KEY, SCRATCH_RUN_KEY } from './runContext';
+export { resolveStepConfig } from './stepConfig';
+export { titleHintFor, unwrapStepOutput } from './stepOutput';
+
+const TELLING_STEPS: ReadonlySet<string> = new Set(['bot', 'line_send', 'email_send', 'notify']);
 
 interface RunProgress {
   completed: number;
@@ -66,6 +56,8 @@ interface RunProgress {
   softFailureError?: string;
   retries: number;
   stoppedAfterDelivery?: boolean;
+  told?: boolean;
+  pass?: LoopPass;
   error?: string;
   displayError?: string;
   failedStep?: SkillInstance;
@@ -77,9 +69,34 @@ interface RunProgress {
   resultButtons?: FlowButton[];
   savedFiles?: string[];
   chatMedia?: string[];
+  offersMp3?: boolean;
   postCard?: string;
   needsDownloadTools?: boolean;
   toAgent?: string;
+}
+
+interface LoopPass {
+  retriesBefore: number;
+  told: boolean;
+  failedKeys: Set<string>;
+}
+
+function noteTold(progress: RunProgress, step: SkillInstance): void {
+  progress.told = true;
+  if (progress.pass) progress.pass.told = true;
+  makeUpFor(progress, step);
+}
+
+function makeUpFor(progress: RunProgress, step: SkillInstance): void {
+  const { pass } = progress;
+  if (!pass) return;
+  const text = Object.values(step.config).join('\n');
+  const missesAnswer = [...pass.failedKeys].some((key) => text.includes(`{{${key}}}`) || text.includes(`{{${key}.text}}`));
+  if (!missesAnswer) progress.retries = pass.retriesBefore;
+}
+
+function followsMessage(progress: RunProgress, step: SkillInstance): boolean {
+  return TELLING_STEPS.has(step.type) && progress.pass?.told === true;
 }
 
 function noteStep(
@@ -100,236 +117,12 @@ function noteStep(
   });
 }
 
-export function titleHintFor(type: SkillType, subVars: Record<string, string>): string {
-  const place = (subVars.place ?? '').trim();
-  if (type === 'gmap_reviews' && place) return t(getLangCache(), 'mapReviews.title', { place });
-  if (type === 'youtube' || type === 'youtube_info' || type === 'youtube_download' || type === 'sticker_store') return (subVars.title ?? '').trim();
-  if (type === 'x_media') {
-    const title = (subVars.title ?? '').trim();
-    if (title) return title;
-    const who = (subVars.name ?? '').trim() || (subVars.author ?? '').trim();
-    const said = (subVars.text ?? '').split('\n').map((line) => line.trim()).find(Boolean)?.slice(0, 40) ?? '';
-    return [who, said].filter(Boolean).join(': ');
-  }
-  return '';
-}
-
-const LLM_EXPORT_FIELDS = ['png', 'webp', 'pdf'] as const;
-
-function resultTextFor(type: SkillType, output: string, subVars: Record<string, string>): string {
-  if (type === 'youtube_download' || type === 'sticker_store') return (subVars.summary ?? '').trim() || output;
-  if (type === 'x_media') return [subVars.message, subVars.summary || subVars.notice].filter((part) => part?.trim()).join('\n\n') || output;
-  if (type === 'llm') {
-    const files = [...new Set(LLM_EXPORT_FIELDS.map((format) => subVars[format] ?? '').filter(Boolean))];
-    if (files.length > 1) return files.join('\n');
-  }
-  return output;
-}
-
-const NON_RESULT_STEP_TYPES = new Set<SkillType>(['loop', 'end_loop', 'if', 'end_if', 'comment', 'bot', 'line_send', 'break', 'continue', 'stop']);
-
 function flowTrace(flow: FlowDefinition): string {
   return flowTraceName(flow.name);
 }
 
-interface StepOutput {
-  output: string;
-  subVars: Record<string, string>;
-}
-
-export function unwrapStepOutput(type: SkillType, raw: string): StepOutput {
-  if (type === 'youtube') {
-    try {
-      const env = JSON.parse(raw) as {
-        transcript?: unknown;
-        title?: unknown;
-        isFailed?: unknown;
-        image?: unknown;
-        note?: unknown;
-      };
-      if (env && typeof env.transcript === 'string') {
-        const transcript = env.transcript;
-        const title = typeof env.title === 'string' ? env.title : '';
-        const isFailed = env.isFailed === '1' ? '1' : '0';
-        const image = typeof env.image === 'string' ? env.image : '';
-        const subVars: Record<string, string> = { title, transcript, isFailed, image };
-        if (typeof env.note === 'string' && env.note) subVars.note = env.note;
-        return { output: transcript, subVars };
-      }
-    } catch {
-    }
-    return { output: raw, subVars: {} };
-  }
-  if (type === 'browser') {
-    try {
-      const env = JSON.parse(raw) as { output?: unknown; image?: unknown };
-      if (env && typeof env.output === 'string' && typeof env.image === 'string') {
-        return { output: env.output, subVars: { image: env.image } };
-      }
-    } catch {
-    }
-    return { output: raw, subVars: {} };
-  }
-  if (type === 'stock' || type === 'forex' || type === 'weather' || type === 'air_quality' || type === 'calendar' || type === 'mail_fetch' || type === 'almanac' || type === 'tw_invoice' || type === 'app_store' || type === 'price_search' || type === 'gmap_reviews' || type === 'research' || type === 'sysinfo' || type === 'share' || type === 'line_read' || type === 'telegram_read' || type === 'mcp' || type === 'x_thread' || type === 'x_media' || type === 'youtube_info' || type === 'youtube_download' || type === 'sticker_store' || type === 'on_change') {
-    try {
-      const env = JSON.parse(raw) as Record<string, unknown>;
-      if (env && typeof env.output === 'string') {
-        const subVars: Record<string, string> = {};
-        for (const [k, v] of Object.entries(env)) {
-          if (k !== 'output' && typeof v === 'string') subVars[k] = v;
-        }
-        return { output: env.output, subVars };
-      }
-    } catch {
-    }
-    return { output: raw, subVars: {} };
-  }
-  if (type === 'browser_open') {
-    try {
-      const env = JSON.parse(raw) as { id?: unknown; title?: unknown; url?: unknown };
-      if (env && typeof env.id === 'string') {
-        return {
-          output: env.id,
-          subVars: {
-            title: typeof env.title === 'string' ? env.title : '',
-            url: typeof env.url === 'string' ? env.url : '',
-          },
-        };
-      }
-    } catch {
-    }
-    return { output: raw, subVars: {} };
-  }
-  return { output: raw, subVars: {} };
-}
-
-export const INTERACTIVE_RUN_KEY = '__run.interactive';
-
-export const SIGNED_IN_RUN_KEY = '__run.signedIn';
-
-export const SIGNED_IN_SITES_RUN_KEY = '__run.signedInSites';
-
-export const BOT_RUN_KEY = '__run.bot';
-
-export const PUBLIC_WEB_RUN_KEY = '__run.publicWeb';
-
-const SEALED_KEY_PREFIXES = ['__run.', 'bot.trigger'] as const;
-
-class RunContext extends Map<string, string> {
-  sealed = false;
-
-  override set(key: string, value: string): this {
-    if (this.sealed && SEALED_KEY_PREFIXES.some((prefix) => key.startsWith(prefix))) return this;
-    return super.set(key, value);
-  }
-}
-
-function sealedCopy(context: Map<string, string>): RunContext {
-  const copy = new RunContext(context);
-  copy.sealed = true;
-  return copy;
-}
-
-const LINK_READING_STEPS: ReadonlySet<string> = new Set(['x_media', 'x_thread', 'youtube_info', 'youtube_download', 'youtube']);
-
 export function flowBotCommand(flow: FlowDefinition): string {
   return botCommandOf([flow.trigger, ...(flow.extraTriggers ?? [])]);
-}
-
-export async function resolveStepConfig(
-  step: SkillInstance,
-  context: Map<string, string>,
-  flowId: string,
-  botCommand = '',
-): Promise<Record<string, string>> {
-  const resolvedConfig = interpolateConfig(step.config, context);
-  if (step.type === 'js' || step.type === 'browser_js') {
-    resolvedConfig.code = interpolateCode(step.config.code ?? '', context);
-  }
-  if (step.type === 'run') {
-    resolvedConfig[RUN_ARGV_KEY] = JSON.stringify(resolveRunArgs(step.config.args ?? '', (text) => interpolate(text, context)));
-  }
-  if (step.type === 'shell') {
-    const { command, env } = fillShellCommand(step.config.command ?? '', stepShell(resolvedConfig).syntax, (name) => context.get(name) ?? '');
-    resolvedConfig.command = command;
-    resolvedConfig[SHELL_ENV_KEY] = JSON.stringify(env);
-  }
-  if (step.type === 'browser') {
-    resolvedConfig.url = interpolateBrowserUrls(step.config.url ?? '', context);
-    if (parseJsonStringArray(step.config.url ?? '')) resolvedConfig.__urlRows = 'true';
-  }
-  if (step.type === 'bot') {
-    const messageTemplate = step.config.message ?? '';
-    const magicFile = await resolveMagicUploadFile(messageTemplate, context);
-    if (magicFile) {
-      const placeholderPattern = new RegExp(`\\{\\{\\s*${escapeRegExp(magicFile.variable)}\\s*\\}\\}`, 'g');
-      const captionTemplate = messageTemplate.replace(placeholderPattern, '').trim();
-      resolvedConfig.__magicUploadPath = magicFile.filePath;
-      resolvedConfig.__magicUploadCaption = interpolate(captionTemplate, context).trim();
-    }
-    resolvedConfig.__originalChatIdsTemplate = botStepTargets(step.config);
-    resolvedConfig.__attachmentAllowlist = JSON.stringify(getProducedFiles(context));
-    resolvedConfig.__triggerPlatform = context.get('bot.triggerPlatform') ?? '';
-    resolvedConfig.__flowId = flowId;
-    resolvedConfig.__botCommand = botCommand;
-    resolvedConfig.__triggerUserId = context.get('bot.triggerUserId') ?? '';
-    resolvedConfig.__triggerChatId = context.get('bot.triggerChatId') ?? '';
-    resolvedConfig.__triggerMessageId = context.get('bot.triggerMessageId') ?? '';
-    resolvedConfig.__triggerIsInput = context.get(TRIGGER_IS_INPUT_VARIABLE) ?? '';
-    resolvedConfig.__triggerIsVideo = context.get(TRIGGER_IS_VIDEO_VARIABLE) ?? '';
-    resolvedConfig.__triggerIsText = context.get(TRIGGER_IS_TEXT_VARIABLE) ?? '';
-  }
-  if (step.type === 'youtube_info' || step.type === 'youtube_download' || step.type === 'sticker_store') {
-    resolvedConfig.__triggerPlatform = context.get('bot.triggerPlatform') ?? '';
-    resolvedConfig.__triggerUserId = context.get('bot.triggerUserId') ?? '';
-    resolvedConfig.__triggerChatId = context.get('bot.triggerChatId') ?? '';
-  }
-  if (step.type === 'sticker_store') {
-    resolvedConfig.__triggerPremium = context.get('bot.triggerPremium') ?? '';
-  }
-  if (step.type === 'x_media') {
-    resolvedConfig.__triggerPlatform = context.get('bot.triggerPlatform') ?? '';
-  }
-  if (step.type === 'x_media' || step.type === 'x_thread' || step.type === 'youtube_info' || step.type === 'youtube_download') {
-    resolvedConfig.__interactive = context.get(INTERACTIVE_RUN_KEY) === '1' ? '1' : '';
-  }
-  if (LINK_READING_STEPS.has(step.type)) {
-    const signIn = signInUseOf(context.get(SIGNED_IN_RUN_KEY));
-    resolvedConfig.__signedIn = signIn === 'none' ? '' : signIn;
-    resolvedConfig.__signedInSites = signIn === 'none' ? '' : signedInSitesOf(context.get(SIGNED_IN_SITES_RUN_KEY)).join(',');
-  }
-  if (step.type === 'mcp') {
-    resolvedConfig.arguments = resolveMcpArguments(step.config.arguments ?? '', context);
-    resolvedConfig.__botRun = context.get(BOT_RUN_KEY) === '1' ? '1' : '';
-  }
-  if (step.type === 'js') {
-    const entries = Object.fromEntries(context);
-    delete entries[PRODUCED_FILES_KEY];
-    resolvedConfig.__contextJson = JSON.stringify(entries);
-  }
-  if (step.type === 'llm') {
-    resolvedConfig.__flowId = flowId;
-    resolvedConfig.useTools = step.config.useTools ?? '';
-    resolvedConfig.skill = step.config.skill ?? '';
-    resolvedConfig.__botRun = context.get(BOT_RUN_KEY) === '1' ? '1' : '';
-    resolvedConfig.__attachmentAllowlist = JSON.stringify(getProducedFiles(context));
-  }
-  if (step.type === 'email_send') {
-    resolvedConfig.__attachmentAllowlist = JSON.stringify(getProducedFiles(context));
-  }
-  if (step.type === 'line_send' || step.type === 'line_read' || step.type === 'bot') {
-    resolvedConfig.__accountTemplate = step.config.account ?? '';
-  }
-  if (step.type === 'line_send') {
-    resolvedConfig.__attachmentAllowlist = JSON.stringify(getProducedFiles(context));
-    resolvedConfig.__toTemplate = step.config.to ?? '';
-    resolvedConfig.__triggerUserId = context.get('bot.triggerUserId') ?? '';
-    resolvedConfig.__triggerPlatform = context.get('bot.triggerPlatform') ?? '';
-  }
-  if (step.type === 'browser_open' || step.type === 'browser_close') {
-    resolvedConfig.__flowId = flowId;
-  }
-  return resolvedConfig;
 }
 
 async function runStep(
@@ -378,6 +171,14 @@ function settleLoopBody(
   }
 }
 
+function listSources(flow: FlowDefinition, loop: SkillInstance): Set<string> {
+  const names = new Set([...(loop.config.input ?? '').matchAll(/\{\{\s*([^{}]+?)\s*\}\}/g)].map(([, name]) => name));
+  return new Set(flow.steps
+    .filter(({ id, outputKey }) => names.has(`${id}.output`)
+      || (outputKey && [...names].some((name) => name === outputKey || name.startsWith(`${outputKey}.`))))
+    .map(({ id }) => id));
+}
+
 async function expandLoop(
   flow: FlowDefinition,
   loopIndex: number,
@@ -395,13 +196,20 @@ async function expandLoop(
   const loopVar = (step.config.loopVar ?? 'item').trim() || 'item';
   const limitIterations = step.config.limitIterations !== 'false';
   const limit = parseInt(step.config.maxIterations ?? '5', 10) || 5;
+  const sources = listSources(flow, step);
   let items: any[] = [];
+  let parsed: unknown;
   try {
-    const parsed = JSON.parse(output);
-    if (Array.isArray(parsed)) {
-      items = parsed;
-    }
+    parsed = JSON.parse(output);
   } catch {
+    if (/^[[{]/.test(output.trim())) {
+      throw new FlowUserError('flow.error.loopBrokenList', {}, 'The loop was given a list that is cut off or not valid JSON');
+    }
+  }
+  if (Array.isArray(parsed)) {
+    items = parsed;
+  } else if (typeof parsed === 'object' && parsed !== null) {
+    throw new FlowUserError('flow.error.loopNotList', {}, 'The loop was given one JSON object, not a list');
   }
 
   if (limitIterations && limit > 0) {
@@ -446,11 +254,18 @@ async function expandLoop(
       }
       const link = loopItemLink(item);
       const retriesBefore = progress.retries;
+      const ledger = currentSeenLedger();
+      const newsBefore = ledger?.mark() ?? 0;
+      const outerPass = progress.pass;
+      const pass: LoopPass = { retriesBefore, told: false, failedKeys: new Set() };
+      progress.pass = pass;
       const settle = async (outcome: 'ack' | 'failed'): Promise<void> => {
-        if (!link) return;
-        await currentSeenLedger()?.settleItem(link, outcome).catch((err: unknown) => {
-          sendLog(`⚠️ [${iterationTrace}] Could not record ${link} as ${outcome}: ${err instanceof Error ? err.message : String(err)}`);
-        });
+        try {
+          await ledger?.settlePass(newsBefore, pass.told ? 'ack' : outcome);
+          if (link) await ledger?.settleItem(link, outcome, sources);
+        } catch (err: unknown) {
+          sendLog(`⚠️ [${iterationTrace}] Could not record ${link || 'the item'} as ${outcome}: ${err instanceof Error ? err.message : String(err)}`);
+        }
       };
       try {
         await runRange(flow, loopIndex + 1, bodyEnd, loopContext, deps, bodyLog, progress, depth + 1, iterationTrace, signal);
@@ -462,6 +277,9 @@ async function expandLoop(
         }
         await settle(isPartlyDelivered(err) && progress.retries === retriesBefore ? 'ack' : 'failed');
         throw err;
+      } finally {
+        if (outerPass) outerPass.retriesBefore += progress.retries - retriesBefore;
+        progress.pass = outerPass;
       }
       if (progress.aborted) {
         if (progress.stoppedAfterDelivery) await settle(progress.retries === retriesBefore ? 'ack' : 'failed');
@@ -501,22 +319,6 @@ function markAbortedFromHere(
   progress.aborted = true;
 }
 
-function clearStepOutputFields(step: SkillInstance, context: Map<string, string>): void {
-  if (!step.outputKey) return;
-  if (step.type === 'llm') {
-    for (const field of ['text', 'file', 'png', 'webp', 'pdf', 'isPartial']) {
-      context.set(`${step.outputKey}.${field}`, '');
-    }
-  }
-  if (step.type !== 'browser') return;
-  const prefix = `${step.outputKey}.`;
-  for (const key of context.keys()) {
-    if (!key.startsWith(prefix)) continue;
-    const field = key.slice(prefix.length);
-    if (/^page[1-9]\d*$/.test(field) || field === 'image') context.set(key, '');
-  }
-}
-
 async function runRange(
   flow: FlowDefinition,
   startIndex: number,
@@ -546,20 +348,27 @@ async function runRange(
     let maybeDelivered = false;
     clearStepOutputFields(step, context);
     try {
-      const resolvedConfig = await resolveStepConfig(step, context, flow.id, flowBotCommand(flow));
+      const resolvedConfig = await resolveStepConfig(step, context, flow.id, flowBotCommand(flow), flow.variables);
       if (step.type === 'llm') {
         const budget = captionBudgetFor(flow.steps, i, context);
         if (budget > 0) resolvedConfig[CAPTION_BUDGET_KEY] = String(budget);
       }
       let displayText: string | undefined;
+      const live = isBuiltinFlowId(flow.id) ? undefined : liveProgress(deps, (now) => emitProgress(onLog, flow.id, step.id, i, now));
       const stepDeps: FlowExecutorDeps = {
         ...deps,
+        ...live?.hooks,
         onDisplayText: (text) => { displayText = text; },
         onStepOutput: (fields) => { Object.assign(additionalFields, fields); },
         onMaybeDelivered: (maybe) => { maybeDelivered = maybe; },
       };
-      const rawOutput = await runStep(step, resolvedConfig, stepDeps, signal);
+      const rawOutput = await runStep(step, resolvedConfig, stepDeps, signal).finally(live?.stop);
       const { output, subVars } = unwrapStepOutput(step.type, rawOutput);
+      if (step.type === 'youtube' && subVars.unread === '1' && progress.pass) {
+        progress.retries++;
+        if (step.outputKey) progress.pass.failedKeys.add(step.outputKey);
+      }
+      if (step.type === 'clipboard' && resolvedConfig.action !== 'write') hideClipboardText(output);
       Object.assign(subVars, additionalFields);
 
       if (step.outputKey) {
@@ -587,6 +396,7 @@ async function runRange(
         progress.resultButtons = offered.length > 0 ? offered : undefined;
         const shown = (subVars.chatMedia ?? '').split('\n').map((line) => line.trim()).filter(Boolean);
         progress.chatMedia = shown.length > 0 ? shown : undefined;
+        progress.offersMp3 = step.type === 'x_media' && Boolean(subVars.mp3);
         progress.postCard = subVars.card?.trim() || undefined;
         progress.needsDownloadTools = step.type === 'youtube_info' && subVars.toolsMissing === '1';
       }
@@ -606,10 +416,12 @@ async function runRange(
       }
       if (FAIL_SOFT_SKILLS.has(step.type) && step.config.emitFailFlag === 'true' && step.outputKey) {
         context.set(`${step.outputKey}.isFailed`, '0');
+        if (step.type === 'bot') context.set(`${step.outputKey}.isPartial`, '0');
       }
 
-      emitLog(onLog, flow.id, step.id, i, 'completed', output);
+      emitDone(onLog, flow.id, step.id, i, output, stepReadOf(step.type, output, subVars));
       if (depth === 0) progress.completed++;
+      if (TELLING_STEPS.has(step.type)) noteTold(progress, step);
       sendLog(`✅ [${trace}] ${stepLabel} — ${output.length} chars`);
       noteStep(flow.id, step, 'ok', startedAt);
 
@@ -678,7 +490,8 @@ async function runRange(
         markAbortedFromHere(flow, i + 1, depth, onLog, progress);
         return;
       }
-      if (maybeDelivered && err instanceof Error && !isPartlyDelivered(err)) markPartlyDelivered(err);
+      const reachedSome = maybeDelivered || isPartlyDelivered(err);
+      if (err instanceof Error && !isPartlyDelivered(err) && (maybeDelivered || followsMessage(progress, step))) markPartlyDelivered(err);
 
       const isVerificationChallenge =
         err instanceof Error && err.name === PERPLEXITY_CLOUDFLARE_ERROR_NAME;
@@ -689,12 +502,18 @@ async function runRange(
           context.set(step.outputKey, '');
           context.set(`${step.outputKey}.isFailed`, '1');
           for (const field of Object.keys(additionalFields)) context.set(`${step.outputKey}.${field}`, '');
+          if (step.type === 'bot') context.set(`${step.outputKey}.isPartial`, reachedSome ? '1' : '0');
         }
         context.set(`${step.id}.output`, '');
         emitLog(onLog, flow.id, step.id, i, 'completed', '', msg, localizeStepError(err, getLangCache()));
         if (depth === 0) progress.completed++;
         progress.softFailures++;
         if (!isPartlyDelivered(err)) progress.retries++;
+        if (step.outputKey) progress.pass?.failedKeys.add(step.outputKey);
+        if (TELLING_STEPS.has(step.type)) {
+          progress.told = progress.told === true || isPartlyDelivered(err);
+          if (reachedSome) makeUpFor(progress, step);
+        }
         progress.softFailureError ??= describeStepError(err, step, getLangCache());
         noteStep(flow.id, step, 'soft', startedAt, msg);
         sendLog(`⚠️ [${trace}] ${stepLabel} failed (isFailed=1), continuing: ${msg}`);
@@ -753,9 +572,13 @@ export async function executeFlow(
 ): Promise<FlowExecutionResult> {
   const ledger = new SeenLedger();
   const progress: RunProgress = { completed: 0, stopped: false, aborted: false, softFailures: 0, retries: 0 };
+  const steps = (): Promise<FlowExecutionResult> => runWithSeenLedger(ledger, () => settledRun(ledger, progress, () => runFlowSteps(flow, deps, progress, onLog, initialContext, signal)));
   const { result, usage } = await measureTokens(
-    () => runWithSeenLedger(ledger, () => settledRun(ledger, progress, () => runFlowSteps(flow, deps, progress, onLog, initialContext, signal))),
+    () => (initialContext?.[SCRATCH_RUN_KEY] === '1' ? runWithScratchCheckpoints(steps) : steps()),
   );
+  if (usage.input + usage.output > 0 && !isBuiltinFlowId(flow.id)) {
+    recordFlowTokens({ flowId: flow.id, input: usage.input, output: usage.output });
+  }
   return { ...result, tokenUsage: usage };
 }
 
@@ -765,14 +588,16 @@ async function settledRun(
   run: () => Promise<FlowExecutionResult>,
 ): Promise<FlowExecutionResult> {
   let whole: SeenOutcome = 'failed';
+  let finished = false;
   try {
     const result = await run();
+    finished = result.success && !result.aborted && progress.told !== false;
     const retried = progress.retries > 0 || (!result.success && progress.error === undefined);
     if (result.aborted) whole = progress.stoppedAfterDelivery ? (progress.retries > 0 ? 'failed' : 'ack') : 'unreached';
     else whole = retried ? 'failed' : 'ack';
     return result;
   } finally {
-    await ledger.settleRun(whole).catch((err: unknown) => {
+    await ledger.settleRun(whole, finished).catch((err: unknown) => {
       sendLog(`⚠️ [Flow] Could not settle the seen cache: ${err instanceof Error ? err.message : String(err)}`);
     });
   }
@@ -788,7 +613,9 @@ async function runFlowSteps(
 ): Promise<FlowExecutionResult> {
   const context = new RunContext();
 
-  context.set('clipboard', await clipboard.readText());
+  const copied = await clipboard.readText();
+  context.set('clipboard', copied);
+  if (readsClipboard(flow)) hideClipboardText(copied);
   context.set('timestamp', new Date().toISOString());
   context.set('flow.name', flow.name);
 
@@ -810,7 +637,7 @@ async function runFlowSteps(
     return {
       flowId: flow.id,
       success: false,
-      outputs: Object.fromEntries(context),
+      outputs: outputsOf(context),
       error: crossed.error,
       displayError: crossed.displayError,
       completedSteps: 0,
@@ -828,7 +655,7 @@ async function runFlowSteps(
       flowId: flow.id,
       success: false,
       aborted: true,
-      outputs: Object.fromEntries(context),
+      outputs: outputsOf(context),
       error: 'Aborted by user',
       displayError: t(getLangCache(), 'flow.error.aborted'),
       completedSteps: progress.completed,
@@ -843,7 +670,7 @@ async function runFlowSteps(
     return {
       flowId: flow.id,
       success: false,
-      outputs: Object.fromEntries(context),
+      outputs: outputsOf(context),
       error: progress.error,
       displayError: progress.displayError,
       completedSteps: progress.completed,
@@ -861,7 +688,7 @@ async function runFlowSteps(
   return {
     flowId: flow.id,
     success: true,
-    outputs: Object.fromEntries(context),
+    outputs: outputsOf(context),
     completedSteps: progress.completed,
     totalSteps: flow.steps.length,
     completedAt: new Date().toISOString(),
@@ -874,6 +701,7 @@ async function runFlowSteps(
     ...((progress.buttons ?? progress.resultButtons) ? { buttons: progress.buttons ?? progress.resultButtons } : {}),
     ...(progress.savedFiles ? { savedFiles: progress.savedFiles } : {}),
     ...(progress.chatMedia ? { chatMedia: progress.chatMedia } : {}),
+    ...(progress.offersMp3 ? { offersMp3: true } : {}),
     ...(progress.postCard ? { postCard: progress.postCard } : {}),
     ...(progress.needsDownloadTools ? { needsDownloadTools: true } : {}),
     ...(progress.toAgent ? { toAgent: progress.toAgent } : {}),

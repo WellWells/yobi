@@ -1,11 +1,15 @@
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
-import { createToolServer, type ToolServer } from '../mcp/inProcessServer';
+import type { MetroWidget } from '../../shared/widgets/metro';
+import type { TimetableWidget } from '../../shared/widgets/timetable';
+import { createToolServer, ToolResultWithWidgets, type ToolServer } from '../mcp/inProcessServer';
 import type { RailService, TrainArgs, TripArgs } from './railService';
+import { dayAndTime } from './railTime';
 import { METRO_MAP_SYSTEMS } from '../metro/metroMaps';
 import { STATUS_SYSTEM_NAMES, TICKET_SYSTEM_NAMES } from '../metro/metroService';
 import type { MetroService } from '../metro/metroService';
 import {
-  FROM_NAMES, MAP_SYSTEM_ALIASES, MODES_ALIASES, OPERATOR_ALIASES, SORT_ALIASES, SYSTEM_NAMES, TIME_IS_ALIASES, TO_NAMES, TRAIN_MODE_ALIASES,
+  DATE_NAMES, FROM_NAMES, MAP_SYSTEM_ALIASES, MODES_ALIASES, OPERATOR_ALIASES, SORT_ALIASES, SYSTEM_NAMES, TIME_IS_ALIASES, TIME_NAMES, TO_NAMES,
+  TRAIN_MODE_ALIASES,
   alsoNamed, modeWord,
 } from './railToolAliases';
 
@@ -23,8 +27,8 @@ export const RAIL_TOOLS: Tool[] = [
       properties: {
         from: { type: 'string', description: 'Station or city, Chinese or English (左營, 台北車站, Kaohsiung)', ...FROM_NAMES },
         to: { type: 'string', description: 'Station or city, Chinese or English', ...TO_NAMES },
-        date: { type: 'string', description: 'YYYY-MM-DD, only when the user named a day; leave out for today' },
-        time: { type: 'string', description: 'HH:MM, only when the user named a time; leave out for now (the tool knows Taipei time)' },
+        date: { type: 'string', description: 'YYYY-MM-DD or "tomorrow", whenever the user named a day; leave out for today', ...DATE_NAMES },
+        time: { type: 'string', description: 'HH:MM, only when the user named a time; leave out for now (the tool knows Taipei time)', ...TIME_NAMES },
         time_is: { type: 'string', enum: ['depart', 'arrive'], description: 'depart = leave at or after time (default); arrive = arrive by time', ...alsoNamed('time_type', 'time_mode'), ...TIME_IS_ALIASES },
         sort: { type: 'string', enum: ['earliest_arrival', 'shortest', 'earliest_departure'], description: 'earliest_arrival (default, 最快到), shortest (車程最短), earliest_departure (下一班)', ...alsoNamed('sort_by', 'order', 'order_by'), ...SORT_ALIASES },
         modes: { type: 'string', enum: ['any', 'thsr', 'tra'], description: 'any (default) compares both; thsr = 高鐵 only; tra = 台鐵 / 火車 only', ...alsoNamed('mode', 'type', 'train_type'), ...MODES_ALIASES },
@@ -42,7 +46,7 @@ export const RAIL_TOOLS: Tool[] = [
       type: 'object',
       properties: {
         train: { type: 'string', description: 'Train number (1006, 0803)', ...alsoNamed('train_no', 'train_number', 'number', 'train_id') },
-        date: { type: 'string', description: 'YYYY-MM-DD, only when the user named a day; leave out for today' },
+        date: { type: 'string', description: 'YYYY-MM-DD or "tomorrow", whenever the user named a day; leave out for today', ...DATE_NAMES },
         mode: { type: 'string', enum: ['auto', 'thsr', 'tra'], description: 'auto (default) looks in both', ...alsoNamed('modes', 'type'), ...TRAIN_MODE_ALIASES },
       },
       required: ['train'],
@@ -58,8 +62,8 @@ export const RAIL_TOOLS: Tool[] = [
       properties: {
         from: { type: 'string', description: 'Station name or code (台北車站, 機場第二航廈, A13, Zhongshan); for a landmark, the station nearest it', ...FROM_NAMES },
         to: { type: 'string', description: 'Station name or code', ...TO_NAMES },
-        date: { type: 'string', description: 'YYYY-MM-DD, only when the user named a day; leave out for today' },
-        time: { type: 'string', description: 'HH:MM to leave at, only when the user named a time; leave out for now (the tool knows Taipei time)' },
+        date: { type: 'string', description: 'YYYY-MM-DD or "tomorrow", whenever the user named a day; leave out for today', ...DATE_NAMES },
+        time: { type: 'string', description: 'HH:MM to leave at, only when the user named a time; leave out for now (the tool knows Taipei time)', ...TIME_NAMES },
       },
       required: ['from', 'to'],
     },
@@ -73,8 +77,8 @@ export const RAIL_TOOLS: Tool[] = [
       type: 'object',
       properties: {
         station: { type: 'string', description: 'Station name or code (十四張, 崁頂, Y08); for a landmark, the station nearest it', ...alsoNamed('name', 'station_name', 'stop') },
-        date: { type: 'string', description: 'YYYY-MM-DD, only when the user named a day; leave out for today' },
-        time: { type: 'string', description: 'HH:MM, only when the user named a time; leave out for now (the tool knows Taipei time)' },
+        date: { type: 'string', description: 'YYYY-MM-DD or "tomorrow", whenever the user named a day; leave out for today', ...DATE_NAMES },
+        time: { type: 'string', description: 'HH:MM, only when the user named a time; leave out for now (the tool knows Taipei time)', ...TIME_NAMES },
       },
       required: ['station'],
     },
@@ -159,19 +163,26 @@ export function modesArg(args: Record<string, unknown>): TripArgs['modes'] {
   throw new Error(`modes must be "any", "thsr" or "tra", got ${JSON.stringify(raw)}`);
 }
 
+function withList({ answer, list }: { answer: Record<string, unknown>; list: TimetableWidget | MetroWidget | null }): unknown {
+  return list ? new ToolResultWithWidgets(answer, [list]) : answer;
+}
+
+function whenOf(args: Record<string, unknown>): { date?: string; time?: string } {
+  return dayAndTime(optionalString(args, 'date'), optionalString(args, 'time'));
+}
+
 async function dispatch(service: RailService, metro: MetroService, name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
   if (name === 'rail_trip') {
     const trip: TripArgs = {
       from: requiredString(args, 'from'),
       to: requiredString(args, 'to'),
-      date: optionalString(args, 'date'),
-      time: optionalString(args, 'time'),
+      ...whenOf(args),
       time_is: optionalString(args, 'time_is') as TripArgs['time_is'],
       sort: optionalString(args, 'sort') as TripArgs['sort'],
       modes: modesArg(args),
       limit: typeof args.limit === 'number' ? args.limit : undefined,
     };
-    return service.planTrip(trip, signal);
+    return withList(await service.planWithList(trip, signal));
   }
   if (name === 'rail_train') {
     const raw = args.train;
@@ -183,15 +194,14 @@ async function dispatch(service: RailService, metro: MetroService, name: string,
     return service.trainInfo(train, signal);
   }
   if (name === 'metro_trip') {
-    return metro.trip({
+    return withList(await metro.tripWithList({
       from: requiredString(args, 'from'),
       to: requiredString(args, 'to'),
-      date: optionalString(args, 'date'),
-      time: optionalString(args, 'time'),
-    }, signal);
+      ...whenOf(args),
+    }, signal));
   }
   if (name === 'metro_station') {
-    return metro.station({ station: requiredString(args, 'station'), date: optionalString(args, 'date'), time: optionalString(args, 'time') }, signal);
+    return withList(await metro.stationWithList({ station: requiredString(args, 'station'), ...whenOf(args) }, signal));
   }
   if (name === 'metro_map') return metro.map({ system: requiredString(args, 'system') }, signal);
   if (name === 'metro_status') return metro.status({ system: optionalString(args, 'system') }, signal);

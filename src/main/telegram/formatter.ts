@@ -6,6 +6,8 @@ import { expandableQuoteBody } from '../../shared/expandableQuote';
 import { flattenFootnotes } from '../../shared/markdownFootnotes';
 import { htmlAsPlainText } from '../../shared/markdownHtmlWhitelist';
 import { labelledCell } from '../../shared/tableCellText';
+import { wholeCharsWithin } from '../../shared/textBudget';
+import { cjkStrong } from '../markdownCjkStrong';
 import { mathTokenExtensions } from '../markdownMathTokens';
 import { readableTex } from '../readableTex';
 import { BARE_URL_STOP_CHARS, cjkBoundedUrls } from './bareUrls';
@@ -19,7 +21,7 @@ export function escapeTelegramHtml(text: string): string {
 
 const telegramMarked = new Marked({
   tokenizer: cjkBoundedUrls,
-  extensions: mathTokenExtensions({
+  extensions: [...mathTokenExtensions({
     display: (tex) => {
       const text = readableTex(tex);
       return text === null ? `<pre>${escapeTelegramHtml(tex)}</pre>\n` : `${escapeTelegramHtml(text)}\n\n`;
@@ -28,7 +30,7 @@ const telegramMarked = new Marked({
       const text = readableTex(tex);
       return text === null ? `<code>${escapeTelegramHtml(tex)}</code>` : escapeTelegramHtml(text);
     },
-  }),
+  }), cjkStrong],
 });
 
 function bold(html: string): string {
@@ -84,7 +86,8 @@ export function chunkCut(rest: string, maxChunkChars: number, measure: (markdown
   if (lineCut > 0) return lineCut;
   const hardCut = lastFittingCut(Array.from({ length: rest.length - 1 }, (_, i) => i + 1), fits);
   const span = spans.find(([from, to]) => hardCut > from && hardCut < to);
-  return span && span[0] > 0 ? span[0] : Math.max(1, hardCut);
+  if (span && span[0] > 0) return span[0];
+  return wholeCharsWithin(rest, hardCut).length || String.fromCodePoint(rest.codePointAt(0)!).length;
 }
 
 export function splitMarkdownIntoChunks(

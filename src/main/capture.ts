@@ -7,6 +7,8 @@ import { captureBackgroundCss, DEFAULT_CAPTURE_PALETTE, withoutCaptureGrain } fr
 import { isSafeCaptureBackground } from '../shared/captureBackgroundGuard';
 import { brandPdfMetadata } from './pdfMetadata';
 import { flattenPdfBackdrop } from './capturePdfBackdrop';
+import { capturePictures } from './capturePictures';
+import { readCaptureCharts } from '../shared/turnCharts';
 import { buildMarkdownLabels } from '../shared/markdownLabels';
 import { sendLog } from './helpers';
 import { getLangCache, t } from './i18n';
@@ -55,12 +57,16 @@ export function normalizeCaptureRequest(request: MarkdownCaptureRequest): Markdo
   const cardTheme = request?.options?.cardTheme === 'light' ? 'light' : 'dark';
   const cardLayout: CardLayout = request?.options?.cardLayout === 'bubble' ? 'bubble' : 'document';
   const rawTurns = Array.isArray(request?.payload?.turns) ? request.payload.turns : [];
-  const turns: CaptureTurn[] = rawTurns.map((turn) => ({
-    prompt: String(turn?.prompt ?? ''),
-    response: String(turn?.response ?? ''),
-    provider: String(turn?.provider ?? ''),
-    timestamp: String(turn?.timestamp ?? ''),
-  }));
+  const turns: CaptureTurn[] = rawTurns.map((turn) => {
+    const charts = readCaptureCharts(turn?.charts);
+    return {
+      prompt: String(turn?.prompt ?? ''),
+      response: String(turn?.response ?? ''),
+      provider: String(turn?.provider ?? ''),
+      timestamp: String(turn?.timestamp ?? ''),
+      ...(charts.length > 0 ? { charts } : {}),
+    };
+  });
 
   return {
     payload: {
@@ -217,7 +223,7 @@ async function captureMarkdownDocumentCore(
   );
   if (!hasRenderFunction) throw new Error('capture renderer not ready');
 
-  const serializedRequest = JSON.stringify(request);
+  const serializedRequest = JSON.stringify({ ...request, pictures: await capturePictures(request) });
   const serializedRequestLiteral = JSON.stringify(serializedRequest);
   const renderResult = (await captureWin.webContents.executeJavaScript(
     `window.renderCaptureCard(JSON.parse(${serializedRequestLiteral}))`,

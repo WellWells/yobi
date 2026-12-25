@@ -1,40 +1,32 @@
+import { findPageSite } from '../../shared/pageSites';
+import { sendLog } from '../helpers';
 import { parseHtml } from '../urlParser';
 import type { UrlParseResult } from '../urlParser';
-import { sendLog } from '../helpers';
+import { MIN_ARTICLE_CHARS, isDiscussionPage } from './discussionPage';
 
-const DISCUSSION_HOSTS: readonly string[] = [
-  'ptt.cc', 'reddit.com', 'dcard.tw', 'mobile01.com', 'forum.gamer.com.tw', '5ch.net', 'news.ycombinator.com',
-];
-const DISCUSSION_MARKUP =
-  /(?:"@type"\s*:\s*(?:\[[^\]]*?)?"|itemtype\s*=\s*["']https?:\/\/schema\.org\/)(?:DiscussionForumPosting|QAPage|SocialMediaPosting)\b/;
+export { MIN_ARTICLE_CHARS, isDiscussionPage };
 
-export const MIN_ARTICLE_CHARS = 400;
-
-export function isDiscussionPage(html: string, url: string): boolean {
-  let host = '';
-  try {
-    host = new URL(url).hostname.toLowerCase();
-  } catch {
-  }
-  if (DISCUSSION_HOSTS.some((site) => host === site || host.endsWith(`.${site}`))) return true;
-  return DISCUSSION_MARKUP.test(html);
+export interface PageSource extends UrlParseResult {
+  whole: boolean;
 }
 
-export async function readPageText(html: string, url: string): Promise<UrlParseResult> {
-  if (isDiscussionPage(html, url)) return parseHtml(html, url, { blockBreaks: true, discussion: true });
-  return await readArticleText(html, url) ?? parseHtml(html, url, { blockBreaks: true });
+export async function readPageText(html: string, url: string): Promise<PageSource> {
+  return await readArticleText(html, url)
+    ?? { ...parseHtml(html, url, { blockBreaks: true, discussion: isDiscussionPage(html, url) }), whole: false };
 }
 
-async function readArticleText(html: string, url: string): Promise<UrlParseResult | null> {
+async function readArticleText(html: string, url: string): Promise<PageSource | null> {
   try {
-    const { readArticle } = await import('./articleReader');
-    const article = readArticle(html);
-    if (!article) return null;
-    const parsed = parseHtml(article.content, url, { blockBreaks: true });
-    if (parsed.cleanedText.length < MIN_ARTICLE_CHARS) return null;
-    return { ...parsed, title: article.title || url };
+    const { MIN_SITE_COMPLETE_CHARS, extractPageText } = await import('../pageRead/pageExtract');
+    const page = extractPageText(html, url, findPageSite(url), (reason) => {
+      sendLog(`🔎 [Search] reader view skipped ${url} (${reason})`);
+    });
+    if (!page || page.method === 'whole page' || page.method === 'discussion') return null;
+    const whole = page.method === 'site' && !page.preview && page.text.length >= MIN_SITE_COMPLETE_CHARS;
+    if (!whole && page.text.length < MIN_ARTICLE_CHARS) return null;
+    return { title: page.title || url, url, cleanedText: page.text, truncated: page.truncated, whole };
   } catch (err) {
-    sendLog(`🔎 [Search] reader view skipped ${url} (${err instanceof Error ? err.message : String(err)}) — reading the whole page`);
+    sendLog(`🔎 [Search] could not read ${url} as an article (${err instanceof Error ? err.message : String(err)}) — reading the whole page`);
     return null;
   }
 }

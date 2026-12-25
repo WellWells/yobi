@@ -3,7 +3,6 @@ import { ActionIcon, Box, Group, Loader, Stack, Text, Tooltip } from '@mantine/c
 import { Check, Copy, Quote, RotateCcw, Sparkles, TriangleExclamationPoint, X } from 'lucide-react';
 import { AppButton } from '../AppButton';
 import { MessageMarkdown } from './MessageMarkdown';
-import { findModelOption } from '../../config/models';
 import { useCopyFeedback } from '../../hooks/useCopyFeedback';
 import { useProviderModels } from '../../hooks/useProviderModels';
 import { useAppStore } from '../../store/appStore';
@@ -12,6 +11,7 @@ import { useAgentRunStore } from '../../store/useAgentRunStore';
 import { translateBusy, turnKey, useTranslateStore } from '../../store/translateStore';
 import { isReshape } from '../../../../shared/writingTools';
 import type { RewriteJob } from '../../store/writingToolsStore';
+import { llmProviderLabel } from '../../utils/modelName';
 import { diffText } from '../../utils/textDiff';
 import { READING_TEXT_STYLE } from '../../styles/readingText';
 import { touchesLockedBlock } from '../../utils/notionEditorBlocks';
@@ -37,6 +37,7 @@ function titleFor(job: RewriteJob, t: (key: string) => string): string {
 
 export const RewriteResultCard: React.FC<RewriteResultCardProps> = ({ job, t }) => {
   const { extraModels } = useProviderModels(job.providerUrl);
+  const writtenBy = llmProviderLabel(job.providerUrl, extraModels);
   const pending = useAppStore((s) => s.pendingTurns[job.target.path]?.length ?? 0);
   const draftOpen = useAnswerEditStore((s) => Boolean(s.drafts[draftKey(job.target.path, job.target.turnIndex)]));
   const hasQuote = useWritingToolsStore((s) => s.quote !== null);
@@ -122,11 +123,11 @@ export const RewriteResultCard: React.FC<RewriteResultCardProps> = ({ job, t }) 
           <Sparkles size={14} color="var(--accent)" style={{ flexShrink: 0 }} />
           <Text component="div" fz="var(--font-size-sm)" fw={600} c="var(--text-secondary)" truncate>{titleFor(job, t)}</Text>
         </Group>
-        <Tooltip label={t('chat.rewrite.providerHint')} position="bottom" multiline maw={280}>
-          <Text component="div" fz="var(--font-size-xs)" c="var(--text-muted)" style={{ flexShrink: 0 }}>
-            {findModelOption(job.providerUrl, extraModels).label}
-          </Text>
-        </Tooltip>
+        {writtenBy && (
+          <Tooltip label={t('chat.rewrite.providerHint')} position="bottom" multiline maw={280}>
+            <Text component="div" fz="var(--font-size-xs)" c="var(--text-muted)" style={{ flexShrink: 0 }}>{writtenBy}</Text>
+          </Tooltip>
+        )}
       </Group>
 
       <Box px={12} py={8}>
@@ -164,7 +165,7 @@ export const RewriteResultCard: React.FC<RewriteResultCardProps> = ({ job, t }) 
         {job.status === 'done' && !diff && (
           <Box
             className="md-content"
-            style={{ ...READING_TEXT_STYLE, lineHeight: 1.75, color: 'var(--text-primary)' }}
+            style={{ ...READING_TEXT_STYLE, color: 'var(--text-primary)' }}
           >
             <MessageMarkdown>{job.result}</MessageMarkdown>
           </Box>

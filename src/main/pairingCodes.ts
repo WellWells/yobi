@@ -4,7 +4,7 @@ import type { PendingPairingCode } from '../shared/types';
 export const PAIRING_CODE_TTL_MS = 60 * 60 * 1_000;
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const CODE_LENGTH = 8;
+export const PAIRING_CODE_LENGTH = 8;
 
 export function normalizePairingCodeInput(raw: string): string {
   return raw.trim().toUpperCase();
@@ -13,7 +13,7 @@ export function normalizePairingCodeInput(raw: string): string {
 export function createPairingCode(existing: Set<string>): string {
   for (let attempt = 0; attempt < 20; attempt += 1) {
     let code = '';
-    for (let i = 0; i < CODE_LENGTH; i += 1) {
+    for (let i = 0; i < PAIRING_CODE_LENGTH; i += 1) {
       code += CODE_ALPHABET[randomInt(CODE_ALPHABET.length)];
     }
     if (!existing.has(code)) return code;

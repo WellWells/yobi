@@ -5,6 +5,7 @@ import { AppModal } from '../../../../components/AppModal';
 import { AppButton } from '../../../../components/AppButton';
 import { StatusLine } from '../../components';
 import { skillsApi } from '../../../../api/electronApi';
+import { isModelGone, useAppStore } from '../../../../store/appStore';
 import { Z_MODAL } from '../../../../config/zLayers';
 import { skillIssueText } from './skillText';
 import { SkillAiBar } from './SkillAiBar';
@@ -82,7 +83,9 @@ export const SkillEditorModal: React.FC<Props> = ({ target, onClose, t }) => {
     if (!target) return;
     setOpening((count) => count + 1);
     let live = true;
-    void skillsApi.draftModel().then((url) => { if (live) setModelUrl((current) => current || url); });
+    void skillsApi.draftModel().then((url) => {
+      if (live) setModelUrl((current) => (current && !isModelGone(useAppStore.getState(), current) ? current : url));
+    });
     if (target.kind === 'new') {
       const template = skillTemplate(
         'my-skill',

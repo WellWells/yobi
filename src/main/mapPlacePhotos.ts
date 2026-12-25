@@ -2,22 +2,6 @@ import { MAPS_PHOTO_COUNT_MAX } from '../shared/types';
 
 export const PLACE_PHOTOS_MAX = MAPS_PHOTO_COUNT_MAX;
 
-const PREVIEW_MAX_CHARS = 4_000_000;
-
-export const PLACE_PREVIEW_SCRIPT = `(async () => {
-  try {
-    const entry = performance.getEntriesByType('resource').map((e) => e.name)
-      .find((name) => name.indexOf('/maps/preview/place?') >= 0);
-    if (!entry) return null;
-    const res = await fetch(entry, { credentials: 'omit' });
-    if (!res.ok) return null;
-    const text = await res.text();
-    return text.length > ${PREVIEW_MAX_CHARS} ? null : text;
-  } catch (e) {
-    return null;
-  }
-})()`;
-
 const PHOTO_HOST = /^https:\/\/lh\d+\.(?:googleusercontent|ggpht)\.com\//;
 const VIDEO_STREAM = /=m\d|=mm[,=]/;
 const DISPLAY_SIZE = /=w(\d+)-h(\d+)/;

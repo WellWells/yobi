@@ -25,9 +25,18 @@ export function flowEndAnnouncement(event: FlowExecutionEvent, t: Translate): st
   return fillTemplate(template, { name: event.name });
 }
 
-export function LiveAnnouncer(): React.ReactElement {
+export function LiveRegion(): React.ReactElement {
   const message = useAnnouncerStore((s) => s.message);
   const seq = useAnnouncerStore((s) => s.seq);
+  return (
+    <VisuallyHidden role="status" aria-live="polite" aria-atomic="true" data-live-announcer="">
+      {}
+      {message}{seq % 2 === 1 ? NO_BREAK_SPACE : ''}
+    </VisuallyHidden>
+  );
+}
+
+export function LiveAnnouncer(): React.ReactElement {
   const t = useI18nStore((s) => s.t);
   const isReady = useI18nStore((s) => s.isReady);
 
@@ -41,10 +50,5 @@ export function LiveAnnouncer(): React.ReactElement {
     return () => unsubs.forEach((off) => off());
   }, [isReady, t]);
 
-  return (
-    <VisuallyHidden role="status" aria-live="polite" aria-atomic="true" data-live-announcer="">
-      {}
-      {message}{seq % 2 === 1 ? NO_BREAK_SPACE : ''}
-    </VisuallyHidden>
-  );
+  return <LiveRegion />;
 }

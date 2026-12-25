@@ -1,6 +1,8 @@
 import React from 'react';
 import { Box, Group, Progress, Text, Tooltip, UnstyledButton } from '@mantine/core';
 import { CircleQuestionMark } from 'lucide-react';
+import { useHandheld } from '../../../../hooks/useHandheld';
+import { SectionCard, SectionNote, SectionTitle } from '../../components';
 import { formatShare } from './aggregate';
 import classes from './stats.module.css';
 
@@ -15,7 +17,7 @@ export const Figure: React.FC<{ value: string; caption: React.ReactNode }> = ({ 
     >
       {value}
     </Text>
-    <Text fz="var(--font-size-sm)" c="dimmed" mt={4} lh={1.5}>
+    <Text component="div" fz="var(--font-size-sm)" c="dimmed" mt={4} lh={1.5}>
       {caption}
     </Text>
   </Box>
@@ -27,6 +29,28 @@ export const HelpDot: React.FC<{ hint: string }> = ({ hint }) => (
       <CircleQuestionMark size={13} />
     </Box>
   </Tooltip>
+);
+
+interface StatCardProps {
+  icon: React.ReactNode;
+  title: string;
+  hint: string;
+  children: React.ReactNode;
+}
+
+export const StatCard: React.FC<StatCardProps> = ({ icon, title, hint, children }) => {
+  const handheld = useHandheld();
+  return (
+    <SectionCard>
+      <SectionTitle icon={icon} label={title} help={handheld ? undefined : <HelpDot hint={hint} />} />
+      {handheld && <SectionNote>{hint}</SectionNote>}
+      {children}
+    </SectionCard>
+  );
+};
+
+export const Legend: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <Group gap={2} wrap="wrap" className={classes.legend}>{children}</Group>
 );
 
 interface LegendItemProps {

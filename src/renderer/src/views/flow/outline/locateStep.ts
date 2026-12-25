@@ -27,6 +27,20 @@ export interface LocateOptions {
   focus?: boolean;
   find?: string;
   nth?: number;
+  mark?: boolean;
+}
+
+export const STEP_MARK_MS = 1_200;
+
+const marks = new WeakMap<HTMLElement, Animation>();
+
+function markCard(card: HTMLElement): void {
+  marks.get(card)?.cancel();
+  const fade = card.animate?.(
+    [{ opacity: 0.25 }, { opacity: 0.25, offset: 0.25 }, { opacity: 0 }],
+    { duration: STEP_MARK_MS, easing: 'ease-out', pseudoElement: '::after' },
+  );
+  if (fade) marks.set(card, fade);
 }
 
 const FIND_FRAMES = 8;
@@ -66,6 +80,7 @@ function showHit(card: HTMLElement, hit: FieldHit, select: boolean): void {
 function land(elementId: string, options: LocateOptions, framesLeft: number): void {
   const card = document.getElementById(elementId);
   if (!card) return;
+  if (options.mark) markCard(card);
   if (options.find) {
     const hit = findFieldHits(card, options.find)[options.nth ?? 0];
     if (hit) {
@@ -86,6 +101,18 @@ function land(elementId: string, options: LocateOptions, framesLeft: number): vo
 export function locateStep(stepId: string, options: LocateOptions = {}): void {
   expander?.(stepId, Boolean(options.expand));
   requestAnimationFrame(() => land(stepDomId(stepId), options, FIND_FRAMES));
+}
+
+export function keepStepInPlace(stepId: string): () => void {
+  const top = document.getElementById(stepDomId(stepId))?.getBoundingClientRect().top;
+  return () => {
+    if (top === undefined) return;
+    requestAnimationFrame(() => {
+      const card = document.getElementById(stepDomId(stepId));
+      const box = card && scrollBoxOf(card);
+      if (box) box.scrollTop += card.getBoundingClientRect().top - top;
+    });
+  };
 }
 
 export function locateSection(section: FindSection, options: Omit<LocateOptions, 'expand'> = {}): void {

@@ -1,0 +1,45 @@
+.invoice-print {
+  width: 100%;
+  margin: 8px 0;
+  border-collapse: collapse;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  color: var(--cap-text-secondary, #334155);
+}
+
+.invoice-print th,
+.invoice-print td {
+  padding: 6px 0;
+  text-align: left;
+  vertical-align: baseline;
+  border-top: 1px solid var(--cap-table-border, rgba(15, 23, 42, 0.15));
+}
+
+.invoice-print th {
+  width: 1%;
+  padding-right: 18px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--cap-text, #1e293b);
+}
+
+.invoice-print td:last-child {
+  width: 1%;
+  padding-left: 12px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.invoice-print-number {
+  display: inline-block;
+  margin-right: 18px;
+  font-size: 18px;
+  color: var(--cap-text, #1e293b);
+}
+
+.invoice-print b {
+  font-weight: 700;
+  color: var(--cap-link, #1d4ed8);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

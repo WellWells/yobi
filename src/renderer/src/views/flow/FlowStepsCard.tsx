@@ -18,7 +18,7 @@ import type { AvailableVarsInput } from './variableInsert';
 import { flowBotTrigger, stepVarInput } from './stepVarInput';
 import { validateOutputKey, type OutputKeyError } from './skills/validation';
 import { stepMark } from './ExecutionResultPanel';
-import { stepRunNote } from './stepRunNote';
+import { stepProgressNote, stepRunNote } from './stepRunNote';
 import { stepLogsById } from './flowRunExport';
 import { useStepExpansion } from './useStepExpansion';
 import { useFlowStore } from '../../store/useFlowStore';
@@ -409,7 +409,7 @@ export const FlowStepsCard: React.FC<FlowStepsCardProps> = ({ flow, t, onAddStep
                     onToggle={toggle}
                     runState={log ? stepMark(log.status, flowRunning, log.error) : undefined}
                     runError={log?.error ? (log.displayError ?? log.error) : undefined}
-                    runNote={stepRunNote(step, log, rows[index]?.childCount, t)}
+                    runNote={stepProgressNote(log, flowRunning, t) ?? stepRunNote(step, log, rows[index]?.childCount, t)}
                     ownerId={rows[index]?.owner}
                     selected={step.id === selectedId}
                     issue={stepIssues.get(step.id)?.text}

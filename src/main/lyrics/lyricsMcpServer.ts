@@ -1,10 +1,11 @@
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { createToolServer, ToolResultWithDisplayText, type ToolServer } from '../mcp/inProcessServer';
 import { lyricsCommandInput } from '../../shared/lyricsInput';
-import { getLangCache, t } from '../i18n';
+import { t } from '../i18n';
 import { lyricsReply, lyricsLookupMessage, type LyricsAnswer, type LyricsRequest } from './lyricsOutput';
 import type { LyricsSong } from './lyricsService';
 import { lyricsLinks } from './lyricsLinks';
+import { askerStrings } from '../askerLanguage';
 
 export { lyricsLinks };
 
@@ -83,7 +84,7 @@ async function dispatch(find: FindLyrics, name: string, args: Record<string, unk
   const raw = optionalString(args.query);
   const command = !optionalString(args.title) && !optionalString(args.youtube_url) && raw ? lyricsCommandInput(raw) : null;
   if (!command && 'query' in args && !optionalString(args.title) && !optionalString(args.youtube_url)) {
-    return { message: t(getLangCache(), 'lyrics.needTitle'), note: 'Extract the song title and artist from the request and retry with those fields. Ask for the title only if missing.' };
+    return { message: t(askerStrings(), 'lyrics.needTitle'), note: 'Extract the song title and artist from the request and retry with those fields. Ask for the title only if missing.' };
   }
   const either = names(args.aliases);
   const url = optionalString(args.youtube_url) ?? (/^https?:\/\//i.test(optionalString(args.title) ?? '') ? optionalString(args.title) : undefined);

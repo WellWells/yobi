@@ -10,6 +10,7 @@ import { configureFlowFolders } from '../flow/flowFolders';
 import type { FlowFolderStore } from '../flow/flowFolders';
 import { FlowFolderRunner } from '../flow/flowFolderRun';
 import type { IpcContext } from './context';
+import { currentWebCaller } from '../webClient/webCaller';
 
 const FAILED = { ok: false, error: 'failed' } as const;
 
@@ -31,7 +32,11 @@ export function registerFlowFolderHandlers(ctx: IpcContext): FlowFolderStore {
   const store = configureFlowFolders({
     dir: getFlowDataDir,
     flowOrder: () => flowManager?.getAll().map((flow) => flow.id) ?? [],
-    reorder: async (ids) => (flowManager ? flowManager.reorder(ids) : []),
+    reorder: async (ids) => {
+      const flows = await flowManager?.reorder(ids) ?? [];
+      sendToRenderer(IPC.FLOWS_CHANGED);
+      return flows;
+    },
     broadcast: (folders) => sendToRenderer(IPC.FLOW_FOLDERS_CHANGED, folders),
     log: sendLog,
   });
@@ -68,6 +73,7 @@ export function registerFlowFolderHandlers(ctx: IpcContext): FlowFolderStore {
     },
     flowById: (flowId) => flowManager?.getAll().find((flow) => flow.id === flowId),
     isBusy: (flowId) => flowManager?.isQueuedOrRunning(flowId) ?? false,
+    fromBrowser: () => currentWebCaller() !== undefined,
     run: (flowId, signal) => {
       if (!flowManager) return Promise.reject(new Error('FlowManager not available'));
       return flowManager.queueExecutionWithId(flowId, undefined, 'ui', undefined, signal).result;

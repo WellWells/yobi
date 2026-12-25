@@ -1,4 +1,5 @@
-import { getLangCache, t } from '../i18n';
+import { t } from '../i18n';
+import { askerStrings } from '../askerLanguage';
 
 export interface ProductLabels {
   taxIncluded: string;
@@ -17,7 +18,7 @@ export interface ProductLabels {
 }
 
 export function productLabels(): ProductLabels {
-  const strings = getLangCache();
+  const strings = askerStrings();
   return {
     taxIncluded: t(strings, 'flow.product.taxIncluded'),
     taxExcluded: t(strings, 'flow.product.taxExcluded'),

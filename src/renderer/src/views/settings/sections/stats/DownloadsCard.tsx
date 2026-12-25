@@ -1,9 +1,8 @@
 import React from 'react';
 import { Box, Group, Stack, Text } from '@mantine/core';
 import { MonitorDown } from 'lucide-react';
-import { SectionCard, SectionTitle } from '../../components';
 import { siteLabel } from '../../../../../../shared/linkSites/rows';
-import { Figure, HelpDot, LegendItem, ShareBar } from './parts';
+import { Figure, Legend, LegendItem, ShareBar, StatCard } from './parts';
 import { formatShare } from './aggregate';
 import type { StatsAggregate } from './aggregate';
 import { OUTCOME_COLORS, OUTCOME_TEXT } from './colors';
@@ -24,11 +23,7 @@ export const DownloadsCard: React.FC<Props> = ({ stats, t, onInspectFailures }) 
     .filter((row) => row.total > 0)
     .sort((a, b) => b.total - a.total);
   return (
-    <SectionCard>
-      <Group gap={7} align="center" mb={10} wrap="nowrap">
-        <SectionTitle icon={<MonitorDown size={15} />} label={t('settings.stats.downloads')} mb={0} />
-        <HelpDot hint={t('settings.stats.downloads.hint')} />
-      </Group>
+    <StatCard icon={<MonitorDown size={15} />} title={t('settings.stats.downloads')} hint={t('settings.stats.downloads.hint')}>
       <Stack gap={12}>
         <Group justify="space-between" align="flex-start" wrap="nowrap" gap={16}>
           <Figure
@@ -53,7 +48,7 @@ export const DownloadsCard: React.FC<Props> = ({ stats, t, onInspectFailures }) 
             { id: 'failure', color: OUTCOME_COLORS.failure, value: failure, label: t('settings.stats.failure') },
           ]}
         />
-        <Group gap={2} wrap="wrap">
+        <Legend>
           <LegendItem
             color={OUTCOME_COLORS.success}
             label={t('settings.stats.success')}
@@ -66,10 +61,10 @@ export const DownloadsCard: React.FC<Props> = ({ stats, t, onInspectFailures }) 
             hint={t('settings.stats.downloads.failed.hint')}
             onClick={onInspectFailures}
           />
-        </Group>
+        </Legend>
         <Box>
           {sites.map((row) => (
-            <Group key={row.site} justify="space-between" gap={12} wrap="nowrap" px={6} py={8} className={classes.keyRow}>
+            <Group key={row.site} justify="space-between" gap={12} wrap="nowrap" px={6} py={8} className={`${classes.keyRow} ${classes.edge}`}>
               <Text fz="var(--font-size-base)" fw={600} c="var(--mantine-color-text)" truncate>
                 {siteLabel(row.site)}
               </Text>
@@ -90,6 +85,6 @@ export const DownloadsCard: React.FC<Props> = ({ stats, t, onInspectFailures }) 
           ))}
         </Box>
       </Stack>
-    </SectionCard>
+    </StatCard>
   );
 };

@@ -7,7 +7,9 @@ import { loadPageResult, fetchRawText, fetchRawResponse, ensureHttpScheme } from
 import type { PageLoadResult } from './pageLoader';
 import { runParserBlocks, runCssSelector, parseRssFeed, extractFeedLinks } from './parserBlocks';
 import type { ParserBlock, ParserBlockType, RssFeedItem } from './parserBlocks';
+import { isFeedDocument } from './feedParse';
 import { isYoutubeUrl, fetchYoutubeVideo } from './youtubeTranscript';
+import { raceAbort } from './promiseRace';
 import { splitMapsQuestion } from './mapQuestion';
 import { placeLineOf } from '../shared/placeLine';
 import { resolveMapsPrompt } from './mapUrlPrompt';
@@ -19,7 +21,7 @@ import { withVideoSlots } from '../shared/youtubePrompt';
 import { fillTemplate } from '../shared/fillTemplate';
 import { fenceUntrusted } from '../shared/promptFencing';
 import { withPromptLanguage } from '../shared/promptLanguage';
-import { config } from './config';
+import { askerLocale } from './askerLanguage';
 import { isVerificationWall, VerificationWallError } from './net/verificationWall';
 import { SignInPageError, sentToSignIn } from './net/signInPage';
 
@@ -42,6 +44,7 @@ export interface FetchAndParseOptions {
   xmlMode?: boolean;
   parserBlocks?: ParserBlock[];
   maxChars?: number;
+  signal?: AbortSignal;
 }
 
 export function isSingleUrl(text: string): boolean {
@@ -64,21 +67,24 @@ export async function discoverFeeds(siteUrl: string): Promise<FeedCandidate[]> {
   const trimmed = siteUrl.trim();
   if (!trimmed) return [];
 
-  let raw: string;
+  let unread: unknown;
+  let landedAt = trimmed;
   try {
-    raw = await fetchRawText(trimmed);
-  } catch {
-    return probeCommonFeedPaths(trimmed);
+    const { status, text, finalUrl } = await fetchRawResponse(trimmed, { validateRedirectHost: () => undefined });
+    if (parseRssFeed(text, finalUrl).length > 0 || (status < 400 && isFeedDocument(text))) {
+      return [{ url: trimmed, title: feedTitle(text) }];
+    }
+    landedAt = finalUrl;
+    const declared = extractFeedLinks(text, landedAt);
+    if (declared.length > 0) return declared;
+    if (status >= 400) unread = new Error(`HTTP ${status}`);
+  } catch (err) {
+    unread = err;
   }
 
-  if (parseRssFeed(raw, trimmed).length > 0) {
-    return [{ url: trimmed, title: feedTitle(raw) }];
-  }
-
-  const declared = extractFeedLinks(raw, trimmed);
-  if (declared.length > 0) return declared;
-
-  return probeCommonFeedPaths(trimmed);
+  const probed = await probeCommonFeedPaths(landedAt);
+  if (probed.length === 0 && unread !== undefined) throw unread;
+  return probed;
 }
 
 async function probeCommonFeedPaths(siteUrl: string): Promise<FeedCandidate[]> {
@@ -106,10 +112,10 @@ async function probeCommonFeedPaths(siteUrl: string): Promise<FeedCandidate[]> {
 
 export async function fetchAndParse(url: string, options?: FetchAndParseOptions): Promise<UrlParseResult> {
   if (options?.rawHtml && !options.parserBlocks?.length && !options.xmlMode && !options.bodyText) {
-    return rawHtmlOf(await loadPageResult(url), url, options.maxChars);
+    return rawHtmlOf(await loadPageResult(url, undefined, options.signal), url, options.maxChars);
   }
 
-  const { html, finalUrl } = await loadPageResult(url);
+  const { html, finalUrl } = await loadPageResult(url, undefined, options?.signal);
   const textWanted = !options?.parserBlocks?.length && !options?.xmlMode;
   if (textWanted && finalUrl && sentToSignIn(url, finalUrl)) throw new SignInPageError(url);
 
@@ -198,7 +204,7 @@ function extractCoverImage(html: string, sourceUrl: string): string {
   }
 }
 
-function bodyTextOf(html: string, sourceUrl: string): UrlParseResult {
+export function bodyTextOf(html: string, sourceUrl: string): UrlParseResult {
   const $ = load(`<html>${html}</html>`);
   const image = pickCoverImage($, sourceUrl);
   const title = $('title').first().text().trim() || sourceUrl;
@@ -330,7 +336,7 @@ export async function resolveUrlPrompt(typed: string, ctx: UrlPromptContext): Pr
   ctx.onLog(logFetching);
 
   try {
-    const parsed = await readLinkedPage(text.trim(), ctx.signal) ?? await fetchAndParse(text);
+    const parsed = await readLinkedPage(text.trim(), ctx.signal) ?? await fetchAndParse(text, { signal: ctx.signal });
     const promptTemplate = ctx.langData['urlParser.prompt'] ?? '';
     const truncatedLabel = ctx.langData['urlParser.truncated']
       ?? '(The page was too long and the rest was not sent. End the summary with a note that it is incomplete.)';
@@ -350,7 +356,7 @@ export async function resolveUrlPrompt(typed: string, ctx: UrlPromptContext): Pr
 async function resolvePictureLink(link: string, ctx: UrlPromptContext): Promise<ResolvedPrompt | null> {
   const { buildPictureLinkPrompt, fetchLinkedPicture } = await import('./pageRead/linkedPicture');
   const picture = await fetchLinkedPicture(link, ctx.signal, ctx.onLog);
-  return picture ? { prompt: buildPictureLinkPrompt(link, config.locale), displayPrompt: link, picture } : null;
+  return picture ? { prompt: buildPictureLinkPrompt(link, askerLocale()), displayPrompt: link, picture } : null;
 }
 
 async function readLinkedPage(link: string, signal?: AbortSignal): Promise<UrlParseResult | null> {
@@ -360,8 +366,8 @@ async function readLinkedPage(link: string, signal?: AbortSignal): Promise<UrlPa
 async function resolveYoutubePrompt(text: string, ctx: UrlPromptContext): Promise<ResolvedPrompt> {
   ctx.onLog(ctx.langData['youtube.log.fetching'] ?? '▶️ YouTube URL detected — fetching transcript...');
 
-  const template = withVideoSlots(withPromptLanguage(ctx.youtubePrompt.trim() || ctx.langData['youtube.prompt.default'] || '', config.locale));
-  const result = await fetchYoutubeVideo(text).catch(() => ({ title: '', transcript: '', ok: false }));
+  const template = withVideoSlots(withPromptLanguage(ctx.youtubePrompt.trim() || ctx.langData['youtube.prompt.default'] || '', askerLocale()));
+  const result = await raceAbort(fetchYoutubeVideo(text).catch(() => ({ title: '', transcript: '', ok: false })), ctx.signal);
 
   if (result.ok) {
     const logDone = fillTemplate(ctx.langData['youtube.log.done'] ?? '▶️ Transcript fetched ({{chars}} chars) — wrapping summary prompt...', { chars: String(result.transcript.length) });

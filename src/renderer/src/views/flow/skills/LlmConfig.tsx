@@ -21,11 +21,13 @@ import { useExportSettingsStore } from '../../../store/exportSettingsStore';
 import { useFlowStore } from '../../../store/useFlowStore';
 import { useUserMemoryStore } from '../../../store/userMemoryStore';
 import {
-  BYOK_IMAGE_PROVIDER_LABELS, CAPTURE_WIDTHS, UPLOAD_CAPABLE_PROVIDER_LABELS, captureWidthLabelKey, snapCaptureWidth,
+  BYOK_IMAGE_PROVIDER_LABELS, CAPTURE_WIDTHS, UPLOAD_CAPABLE_PROVIDER_LABELS, captureWidthLabelKey, pickerUrl, snapCaptureWidth,
 } from '../../../../../shared/types';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
 import { parseLlmExportFormats } from '../../../../../shared/fileOutputStep';
 import type { SkillConfigProps } from './types';
+import { llmFlag, llmLabel } from './llmParams';
+import { ImageCompressionField } from './ImageCompressionField';
 
 function useBareOutputUsers(stepId: string, outputKey: string, active: boolean): string {
   return useFlowStore((s) => (active
@@ -44,13 +46,13 @@ function readAnswerTextInLaterSteps(stepId: string, outputKey: string): void {
 }
 
 export const LlmConfig: React.FC<SkillConfigProps> = ({ step, onChange, t, insertData, draftButton }) => {
-  const provider = step.config.provider ?? '';
+  const provider = pickerUrl(step.config.provider ?? '');
   const providerPicker = useStepProviderOptions(provider, t);
   const openSettingsCategory = useAppStore((s) => s.openSettingsCategory);
   const captureWidth = useExportSettingsStore((state) => state.capture.width);
   const loadExportSettings = useExportSettingsStore((state) => state.load);
-  const usesTools = step.config.useTools === 'true';
-  const usesUserMemory = step.config.useUserMemory === 'true' && !usesTools;
+  const usesTools = llmFlag(step.config, 'useTools');
+  const usesUserMemory = llmFlag(step.config, 'useUserMemory') && !usesTools;
   const userMemoryOff = useUserMemoryStore((s) => s.snapshot !== null && !s.snapshot.enabled);
   const exportWidth = (step.config.exportWidth ?? '').trim();
   const width = snapCaptureWidth(CAPTURE_WIDTHS.find((value) => String(value) === exportWidth) ?? captureWidth);
@@ -81,15 +83,16 @@ export const LlmConfig: React.FC<SkillConfigProps> = ({ step, onChange, t, inser
   return (
   <Stack gap="xs">
     <Group justify="space-between" align="flex-end" wrap="nowrap" mb={-4}>
-      <Input.Label htmlFor={promptId}>{t('flow.skill.llm.prompt')}</Input.Label>
+      <Input.Label htmlFor={promptId}>{t(llmLabel('prompt'))}</Input.Label>
       <Group gap={6} wrap="nowrap">
-        {draftButton?.('prompt', 'flowPrompt', t('flow.skill.llm.prompt'))}
+        {draftButton?.('prompt', 'flowPrompt', t(llmLabel('prompt')))}
         {insertData}
       </Group>
     </Group>
     {}
     <AppTextarea
       id={promptId}
+      data-editor-field="prompt"
       placeholder={t('flow.skill.llm.prompt.placeholder')}
       value={step.config.prompt ?? ''}
       onChange={(e) => onChange({ ...step.config, prompt: e.currentTarget.value })}
@@ -102,7 +105,7 @@ export const LlmConfig: React.FC<SkillConfigProps> = ({ step, onChange, t, inser
     <LlmTools step={step} onChange={onChange} t={t} />
     <Stack gap={4}>
       <SelectDropdown
-        label={t('flow.skill.llm.provider')}
+        label={t(llmLabel('provider'))}
         options={providerPicker.options}
         value={provider}
         onChange={(value) => onChange({ ...step.config, provider: value })}
@@ -115,7 +118,7 @@ export const LlmConfig: React.FC<SkillConfigProps> = ({ step, onChange, t, inser
       )}
     </Stack>
     <AppTextarea
-      label={t('flow.skill.llm.attachments')}
+      label={t(llmLabel('attachments'))}
       placeholder={t('flow.skill.llm.attachments.placeholder')}
       value={step.config.attachments ?? ''}
       onChange={(e) => onChange({ ...step.config, attachments: e.currentTarget.value })}
@@ -134,10 +137,10 @@ export const LlmConfig: React.FC<SkillConfigProps> = ({ step, onChange, t, inser
       </Text>
     )}
     <Stack gap={4}>
-      <LlmFieldLabel htmlFor={exportId} label={t('flow.skill.llm.exportFormat')} hint={outputHints} t={t} />
+      <LlmFieldLabel htmlFor={exportId} label={t(llmLabel('exportFormat'))} hint={outputHints} t={t} />
       <MultiSelectDropdown
         id={exportId}
-        aria-label={t('flow.skill.llm.exportFormat')}
+        aria-label={t(llmLabel('exportFormat'))}
         placeholder={hasExports ? undefined : t('flow.skill.llm.exportFormat.none')}
         options={[
           { value: 'png', label: 'PNG' },
@@ -160,12 +163,13 @@ export const LlmConfig: React.FC<SkillConfigProps> = ({ step, onChange, t, inser
         </Stack>
       )}
     </Stack>
+    {hasImageExport && <ImageCompressionField t={t} value={step.config.imageCompression} onChange={(imageCompression) => onChange({ ...step.config, imageCompression })} />}
     {hasExports && (
       <>
         <SimpleGrid type="container" cols={{ base: 1, [PAIR_FIELDS_FROM]: 2 }} spacing="xs" verticalSpacing="xs">
           <Stack gap={4}>
             <Group justify="space-between" wrap="nowrap" mih={22}>
-              <Input.Label id={sizeLabelId}>{t('capture.size')}</Input.Label>
+              <Input.Label id={sizeLabelId}>{t(llmLabel('exportWidth'))}</Input.Label>
               {exportWidth && (
                 <AppButton
                   variant="subtle"
@@ -185,7 +189,7 @@ export const LlmConfig: React.FC<SkillConfigProps> = ({ step, onChange, t, inser
             />
           </Stack>
           <SelectDropdown
-            label={t('common.background')}
+            label={t(llmLabel('palette'))}
             options={[
               { value: '', label: t('flow.skill.llm.paletteCardStyle') },
               ...buildCapturePaletteOptions(t),
@@ -197,14 +201,14 @@ export const LlmConfig: React.FC<SkillConfigProps> = ({ step, onChange, t, inser
         </SimpleGrid>
         <SimpleGrid type="container" cols={{ base: 1, [PAIR_FIELDS_FROM]: 2 }} spacing="xs" verticalSpacing="xs">
           <AppTextInput
-            label={t('flow.skill.utility.export.title')}
+            label={t(llmLabel('exportTitle'))}
             placeholder={t('flow.skill.utility.export.title.placeholder')}
             value={step.config.exportTitle ?? ''}
             onChange={(e) => onChange({ ...step.config, exportTitle: e.currentTarget.value })}
             size="sm"
           />
           <AppTextInput
-            label={t('capture.fileName')}
+            label={t(llmLabel('exportFileName'))}
             placeholder={t('flow.skill.utility.export.fileName.placeholder')}
             value={step.config.exportFileName ?? ''}
             onChange={(e) => onChange({ ...step.config, exportFileName: e.currentTarget.value })}
@@ -212,17 +216,17 @@ export const LlmConfig: React.FC<SkillConfigProps> = ({ step, onChange, t, inser
           />
         </SimpleGrid>
         <LlmOption
-          label={t('capture.showProvider')}
+          label={t(llmLabel('exportShowProvider'))}
           hint={t('flow.skill.llm.exportShowProvider.hint')}
           t={t}
-          checked={step.config.exportShowProvider !== 'false'}
+          checked={llmFlag(step.config, 'exportShowProvider')}
           onChange={(e) => onChange({ ...step.config, exportShowProvider: e.currentTarget.checked ? 'true' : 'false' })}
         />
         <LlmOption
-          label={t('capture.showTimestamp')}
+          label={t(llmLabel('exportShowTimestamp'))}
           hint={t('flow.skill.llm.exportShowTimestamp.hint')}
           t={t}
-          checked={step.config.exportShowTimestamp !== 'false'}
+          checked={llmFlag(step.config, 'exportShowTimestamp')}
           onChange={(e) => onChange({ ...step.config, exportShowTimestamp: e.currentTarget.checked ? 'true' : 'false' })}
         />
       </>
@@ -230,21 +234,21 @@ export const LlmConfig: React.FC<SkillConfigProps> = ({ step, onChange, t, inser
     <SettingDivider my={4} />
     <GroupHeader variant="plain" label={t('flow.skill.llm.executionOptions')} />
     <LlmOption
-      label={t('flow.skill.llm.saveToHistory')}
+      label={t(llmLabel('saveToHistory'))}
       hint={t('flow.skill.llm.saveToHistory.hint')}
       t={t}
-      checked={step.config.saveToHistory === 'true'}
+      checked={llmFlag(step.config, 'saveToHistory')}
       onChange={(e) => onChange({ ...step.config, saveToHistory: e.currentTarget.checked ? 'true' : 'false' })}
     />
     <LlmOption
-      label={t('flow.skill.llm.useMemory')}
+      label={t(llmLabel('useMemory'))}
       hint={t('flow.skill.llm.useMemory.hint')}
       t={t}
-      checked={step.config.useMemory === 'true'}
+      checked={llmFlag(step.config, 'useMemory')}
       onChange={(e) => onChange({ ...step.config, useMemory: e.currentTarget.checked ? 'true' : 'false' })}
     />
     <LlmOption
-      label={t('flow.skill.llm.useUserMemory')}
+      label={t(llmLabel('useUserMemory'))}
       hint={t('flow.skill.llm.useUserMemory.hint')}
       t={t}
       checked={usesUserMemory}
@@ -267,10 +271,10 @@ export const LlmConfig: React.FC<SkillConfigProps> = ({ step, onChange, t, inser
       </Group>
     )}
     <LlmOption
-      label={t('flow.skill.llm.emitFailFlag')}
+      label={t(llmLabel('emitFailFlag'))}
       hint={fillTemplate(t('flow.skill.llm.emitFailFlag.hint'), { flag: `{{${step.outputKey}.isFailed}}` })}
       t={t}
-      checked={step.config.emitFailFlag === 'true'}
+      checked={llmFlag(step.config, 'emitFailFlag')}
       onChange={(e) => onChange({ ...step.config, emitFailFlag: e.currentTarget.checked ? 'true' : 'false' })}
     />
   </Stack>

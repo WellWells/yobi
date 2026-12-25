@@ -1,8 +1,7 @@
 import React from 'react';
 import { Group, Stack, Text } from '@mantine/core';
-import { SectionCard, SectionTitle } from '../../components';
 import { Radio } from 'lucide-react';
-import { Figure, HelpDot, InlineStat, LegendItem, ShareBar } from './parts';
+import { Figure, InlineStat, Legend, LegendItem, ShareBar, StatCard } from './parts';
 import { DOMAINS, perRun } from './aggregate';
 import type { StatsAggregate, StatsScope } from './aggregate';
 import { DOMAIN_COLORS, OUTCOME_COLORS } from './colors';
@@ -30,11 +29,7 @@ export const RequestsCard: React.FC<Props> = ({ stats, scope, t, onInspectFailur
       { id: 'failed', color: OUTCOME_COLORS.failure, value: failed, label: t('settings.stats.requests.failed') },
     ];
   return (
-    <SectionCard>
-      <Group gap={7} align="center" mb={10} wrap="nowrap">
-        <SectionTitle icon={<Radio size={15} />} label={t('settings.stats.requests')} mb={0} />
-        <HelpDot hint={t('settings.stats.requests.hint')} />
-      </Group>
+    <StatCard icon={<Radio size={15} />} title={t('settings.stats.requests')} hint={t('settings.stats.requests.hint')}>
       <Stack gap={12}>
         <Figure
           value={stats.requestTotal.toLocaleString()}
@@ -51,7 +46,7 @@ export const RequestsCard: React.FC<Props> = ({ stats, scope, t, onInspectFailur
           }
         />
         <ShareBar segments={segments} />
-        <Group gap={2} wrap="wrap">
+        <Legend>
           {segments.map((segment) => (segment.id === 'failed' ? null : (
             <LegendItem
               key={segment.id}
@@ -67,8 +62,8 @@ export const RequestsCard: React.FC<Props> = ({ stats, scope, t, onInspectFailur
             hint={t('settings.stats.requests.failed.hint')}
             onClick={onInspectFailures}
           />
-        </Group>
+        </Legend>
       </Stack>
-    </SectionCard>
+    </StatCard>
   );
 };

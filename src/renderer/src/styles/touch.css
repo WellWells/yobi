@@ -1,0 +1,270 @@
+:root {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+
+  --foot-gap: clamp(0px, 34px - var(--safe-bottom), 0.875rem);
+}
+
+:root[data-keyboard] {
+  --safe-bottom: 0px;
+  --foot-gap: 8px;
+}
+
+main[data-region],
+[data-region='sidebar'],
+aside[data-region='panel'] {
+  padding-top: var(--safe-top);
+  padding-bottom: var(--safe-bottom);
+}
+
+@supports (-webkit-touch-callout: none) {
+  html:root {
+    height: calc(100dvh + min(100lvh - 100dvh, env(safe-area-inset-top, 0px)));
+  }
+
+  html[data-mantine-color-scheme='light']::after {
+    content: '';
+    position: fixed;
+    z-index: 100000;
+    inset: 0 0 auto;
+    height: env(safe-area-inset-top, 0px);
+    background: rgb(0 0 0 / 55%);
+    pointer-events: none;
+  }
+}
+
+@media (pointer: coarse) {
+  html:root {
+    --reading-size: calc(17rem / 18);
+    --font-mono: ui-monospace, Menlo, 'Roboto Mono', monospace;
+  }
+
+  input, select {
+    font-size: max(16px, 1em) !important;
+  }
+
+  .mantine-ActionIcon-root,
+  .mantine-CloseButton-root {
+    position: relative;
+    overflow: visible;
+  }
+
+  .mantine-ActionIcon-root::after,
+  .mantine-CloseButton-root::after {
+    content: '';
+    position: absolute;
+    inset: 50%;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+    transform: translate(-50%, -50%);
+  }
+
+  .mantine-Menu-item,
+  .mantine-Combobox-option,
+  .mantine-Button-root:not([data-size^='compact']) {
+    min-height: 44px;
+  }
+
+  [draggable='true'] {
+    -webkit-user-drag: none;
+    -webkit-touch-callout: none;
+  }
+
+  [data-key-hint] {
+    display: none !important;
+  }
+
+  * {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html, body {
+    overscroll-behavior: none;
+  }
+}
+
+@media (pointer: coarse) and (max-width: 899px) {
+  html:root {
+    --font-size-display: clamp(1.25rem, 6.6vw, 1.625rem);
+    --field-radius: 0.875rem;
+  }
+
+  html:root[data-mantine-color-scheme] {
+    --mantine-color-anchor: var(--mantine-color-accent-text);
+  }
+
+  html .mantine-Button-root {
+    border-radius: 999px;
+  }
+
+  html .mantine-Input-input:not([data-variant='unstyled']) {
+    border-radius: var(--field-radius);
+  }
+
+  html .mantine-SegmentedControl-root {
+    --sc-color: color-mix(in srgb, var(--mantine-color-text) 24%, var(--mantine-color-bg-tertiary)) !important;
+    --sc-label-color: var(--mantine-color-text) !important;
+
+    border-color: transparent !important;
+    border-radius: 999px;
+  }
+
+  html[data-mantine-color-scheme='light'] .mantine-SegmentedControl-root {
+    --sc-color: var(--mantine-color-white) !important;
+  }
+
+  html .mantine-SegmentedControl-indicator {
+    border-radius: 999px !important;
+    box-shadow: 0 1px 3px rgb(0 0 0 / 12%) !important;
+  }
+
+  html .mantine-SegmentedControl-label {
+    padding-inline: 0.375rem;
+  }
+
+  html .mantine-SegmentedControl-control {
+    --separator-color: color-mix(in srgb, var(--mantine-color-text) 22%, transparent);
+  }
+
+  html .mantine-SegmentedControl-root .mantine-SegmentedControl-control:not([data-orientation='vertical'])::before {
+    width: 1px;
+  }
+
+  html .mantine-SegmentedControl-label[data-active] {
+    font-weight: 600;
+  }
+
+  html[data-theme='highcontrast'] .mantine-SegmentedControl-indicator {
+    outline: 2px solid var(--mantine-color-text);
+  }
+
+  @media (prefers-contrast: more) {
+    html .mantine-SegmentedControl-control {
+      --separator-color: var(--border-control);
+    }
+
+    html .mantine-SegmentedControl-indicator {
+      outline: 2px solid var(--mantine-color-text);
+    }
+  }
+
+  html .mantine-Chip-label {
+    height: 2.125rem;
+    padding-inline: 0.875rem !important;
+    border: 0;
+    border-radius: 999px;
+    background: var(--mantine-color-bg-tertiary) !important;
+    color: var(--mantine-color-text);
+    font-size: var(--font-size-sm);
+  }
+
+  html .mantine-Chip-label[data-checked] {
+    background: var(--mantine-primary-color-filled) !important;
+    color: var(--mantine-primary-color-contrast);
+    font-weight: 600;
+  }
+
+  html .mantine-Chip-label[data-disabled] {
+    color: var(--text-disabled);
+  }
+
+  html .mantine-Chip-label[data-checked][data-disabled] {
+    background: var(--mantine-color-accent-dim) !important;
+    color: var(--mantine-color-text);
+  }
+
+  html:not([data-device='android']) .mantine-Chip-iconWrapper {
+    display: none;
+  }
+
+  html[data-device='android'] .mantine-Chip-label {
+    height: 2rem;
+    border-radius: 0.5rem;
+    background: transparent !important;
+    box-shadow: inset 0 0 0 1px var(--border-control);
+  }
+
+  html[data-device='android'] .mantine-Chip-label[data-checked] {
+    background: color-mix(in srgb, var(--mantine-color-accent-text) 22%, transparent) !important;
+    box-shadow: none;
+    color: var(--mantine-color-text);
+  }
+
+  html[data-device='android'] .mantine-Chip-iconWrapper {
+    color: var(--mantine-color-text);
+  }
+
+  html[data-device] .mantine-Switch-root {
+    --switch-width: 3.5rem !important;
+    --switch-height: 1.5625rem !important;
+    --switch-thumb-size: 2.125rem !important;
+    --switch-track-label-padding: 0.125rem !important;
+  }
+
+  html[data-device='ios'] .mantine-Switch-track {
+    border: 0;
+  }
+
+  html[data-device='ios'] .mantine-Switch-thumb {
+    height: calc(var(--switch-height) - 0.25rem);
+  }
+
+  html[data-device='android'] .mantine-Switch-root {
+    --switch-width: 2.875rem !important;
+    --switch-height: 1.75rem !important;
+    --switch-thumb-size: 1.3125rem !important;
+  }
+
+  html[data-device='android'] .mantine-Switch-input:not(:checked) ~ .mantine-Switch-track .mantine-Switch-thumb {
+    transform: scale(0.75);
+  }
+
+  html [data-turn-actions] {
+    gap: 0.25rem;
+    margin-inline: -0.5rem;
+  }
+
+  html [data-turn-actions] .mantine-ActionIcon-root {
+    --ai-size: 2.25rem !important;
+  }
+
+  html [data-turn-actions] svg {
+    width: 1.125rem;
+    height: 1.125rem;
+  }
+
+  html .mantine-Switch-input:disabled ~ .mantine-Switch-track {
+    opacity: 0.45;
+  }
+
+  html .mantine-Switch-thumb {
+    border: 0 !important;
+    background: #fff !important;
+    box-shadow: 0 1px 3px rgb(0 0 0 / 25%);
+  }
+
+  html[data-mantine-color-scheme='light'] [data-grouped] {
+    --mantine-color-body: var(--bg-secondary);
+    --mantine-color-default: var(--bg-primary);
+
+    background: var(--mantine-color-body) !important;
+  }
+
+  html:is([data-theme='iosDark'], [data-theme='androidDark']) [data-grouped] {
+    --mantine-color-body: var(--bg-secondary);
+    --mantine-color-default: var(--bg-tertiary);
+    --mantine-color-default-border: color-mix(in srgb, var(--mantine-color-text) 16%, var(--bg-tertiary));
+    --mantine-color-bg-tertiary: color-mix(in srgb, var(--mantine-color-text) 14%, var(--bg-tertiary));
+
+    background: var(--mantine-color-body) !important;
+  }
+}
+
+@media (pointer: coarse) and (max-width: 359px) {
+  html .mantine-SegmentedControl-label {
+    padding-inline: 0;
+    font-size: var(--font-size-xs);
+  }
+}

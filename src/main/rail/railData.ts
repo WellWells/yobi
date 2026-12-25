@@ -2,7 +2,7 @@ import { errorText } from '../../shared/errorText';
 import { RailCache } from './railCache';
 import type { Cached } from './railCache';
 import type { FetchFn } from './railHttp';
-import { fetchOdsFile, fetchOdsList, findOdsFileLink } from './odsSource';
+import { fetchOdsFile, fetchOdsList, findOdsFileLink, listOdsDates } from './odsSource';
 import { TdxQuota } from './quota';
 import { TdxClient, TdxNoKeyError, TdxQuotaError } from './tdxClient';
 import type { TdxCredentials } from './tdxClient';
@@ -32,6 +32,8 @@ export interface RailDataDeps {
   now: () => Date;
 }
 
+export class NotPublishedError extends Error {}
+
 export interface Live<T> {
   value?: T;
   at?: number;
@@ -53,14 +55,18 @@ export class RailData {
     return this.cache.stored<RailTrain[]>(`ods-${date}`, 6 * HOUR, async () => {
       const list = await this.cache.memo('ods-list', 6 * HOUR, () => fetchOdsList(this.deps.fetchFn, signal));
       const link = findOdsFileLink(list.value, date);
-      if (!link) throw new Error(`TRA has not published a timetable for ${date}`);
+      if (!link) {
+        const last = listOdsDates(list.value).sort().at(-1);
+        const why = `TRA has not published a timetable for ${date}`;
+        throw last && last < date ? new NotPublishedError(why) : new Error(why);
+      }
       return { value: await fetchOdsFile(this.deps.fetchFn, link, signal) };
     });
   }
 
   thsrTimetable(date: string, signal?: AbortSignal): Promise<Cached<RailTrain[]>> {
+    if (!this.tdx.hasKey()) return Promise.reject(new TdxNoKeyError());
     return this.cache.stored<RailTrain[]>(`thsr-${date}`, 2 * HOUR, async (previous) => {
-      if (!this.tdx.hasKey()) throw new TdxNoKeyError();
       if (!this.quota.canSpendTimetable()) throw new TdxQuotaError();
       const result = await this.tdx.get(TDX_PATHS.thsrDaily(date), { ifModifiedSince: previous?.meta, signal });
       if (result.status === 304) return 'unchanged';

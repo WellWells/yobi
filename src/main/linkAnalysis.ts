@@ -1,4 +1,4 @@
-import { byokGroupIdFromUrl, byokIdFromUrl, isByokTargetUrl, isModelUrlHidden, PROVIDER_URLS } from '../shared/types';
+import { isByokTargetUrl, isModelUrlHidden, isModelUrlMissing, PROVIDER_URLS } from '../shared/types';
 import type { FlowDefinition } from '../shared/types';
 import type { BuiltinBuildContext, BuiltinEntry } from '../shared/linkSites/registry';
 import { config, getHiddenSources } from './config';
@@ -9,23 +9,12 @@ const FIELD_OF = { maps: 'mapsTargetUrl', article: 'articleTargetUrl', stickerEm
 
 export function resolveAnalysisTarget(kind: AnalysisKind, fallback: string): string {
   const target = config.linkAnalysis?.[FIELD_OF[kind]]?.trim() ?? '';
-  if (!target || isModelUrlHidden(target, getHiddenSources())) return fallback;
-  const keyId = byokIdFromUrl(target);
-  if (keyId !== null) return config.byokInstances.some((key) => key.id === keyId) ? target : fallback;
-  const groupId = byokGroupIdFromUrl(target);
-  if (groupId !== null) {
-    const group = config.byokGroups.find((entry) => entry.id === groupId);
-    return group?.memberIds.some((id) => config.byokInstances.some((key) => key.id === id)) ? target : fallback;
-  }
-  return isByokTargetUrl(target) ? fallback : target;
+  if (!target || isModelUrlHidden(target, getHiddenSources()) || isModelUrlMissing(target, config)) return fallback;
+  return target;
 }
 
-export function isSelectableAnalysisTarget(target: string, stored = ''): boolean {
-  if (!target || target === stored) return true;
-  const keyId = byokIdFromUrl(target);
-  if (keyId !== null) return config.byokInstances.some((key) => key.id === keyId);
-  const groupId = byokGroupIdFromUrl(target);
-  if (groupId !== null) return config.byokGroups.some((group) => group.id === groupId);
+export function isSelectableAnalysisTarget(target: string): boolean {
+  if (!target || isByokTargetUrl(target)) return true;
   return (Object.values(PROVIDER_URLS) as string[]).includes(target);
 }
 

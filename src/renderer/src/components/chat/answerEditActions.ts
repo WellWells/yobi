@@ -1,16 +1,10 @@
-import { startTransition } from 'react';
 import type { ResponseEditResult } from '../../../../shared/types';
 import { fileApi } from '../../api/electronApi';
+import { showSavedContent } from '../../hooks/openConversationFile';
 import { showAppNotice } from '../../hooks/useUiNotifications';
 import { reloadOpenConversation } from '../../hooks/useReloadOpenConversation';
-import { useAppStore } from '../../store/appStore';
 import { draftKey, useAnswerEditStore } from '../../store/answerEditStore';
 import { useI18nStore } from '../../store/i18nStore';
-
-export function showSavedContent(path: string, content: string): void {
-  if (useAppStore.getState().selectedFile?.path !== path) return;
-  startTransition(() => useAppStore.getState().setFileContent(content));
-}
 
 export async function writeAnswer(args: {
   path: string;

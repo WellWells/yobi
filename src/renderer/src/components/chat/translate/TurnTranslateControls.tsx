@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { ActionIcon, Menu, Tooltip } from '@mantine/core';
+import { ActionIcon, Tooltip } from '@mantine/core';
+import { Menu } from '../../AppMenu';
 import { Languages } from 'lucide-react';
 import {
   defaultTargetLanguage, languageDisplayName, type TranslateLanguage,

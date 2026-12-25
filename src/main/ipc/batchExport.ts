@@ -22,6 +22,7 @@ import { buildSafeFileNameFromTitle, getOutputDir, getUniquePath } from '../file
 import { getMainWindow, sendLog, sendWebNotification } from '../helpers';
 import { getLangCache, t } from '../i18n';
 import { isAllowedFilePath, showOpenDialogForWin, showSaveDialogForWin } from './context';
+import { currentWebCaller } from '../webClient/webCaller';
 
 let activeBatch: AbortController | null = null;
 let lastBatchFolder = '';
@@ -117,7 +118,8 @@ export function registerBatchExportHandlers(): void {
   });
 
   ipcMain.handle(IPC.EXPORT_FILES_ZIP, async (event, filePaths: unknown): Promise<ZipExportResult> => {
-    if (event.sender !== getMainWindow()?.webContents || !Array.isArray(filePaths)) return { ok: false };
+    const web = currentWebCaller();
+    if ((!web && event.sender !== getMainWindow()?.webContents) || !Array.isArray(filePaths)) return { ok: false };
     const files: string[] = [];
     for (const filePath of filePaths.slice(0, BATCH_CAPTURE_MAX_ITEMS)) {
       if (typeof filePath !== 'string' || !await isAllowedFilePath(filePath) || !existsSync(filePath)) continue;
@@ -141,7 +143,7 @@ export function registerBatchExportHandlers(): void {
         zip.addFile(uniqueEntryName(taken, path.basename(file)), await fs.readFile(file));
       }
       await fs.writeFile(picked.filePath, zip.toBuffer());
-      lastBatchFolder = path.dirname(picked.filePath);
+      if (!web) lastBatchFolder = path.dirname(picked.filePath);
       sendLog(`🗜️ Zipped ${files.length} conversation(s): ${picked.filePath}`);
       return { ok: true, filePath: picked.filePath, count: files.length };
     } catch (err: unknown) {

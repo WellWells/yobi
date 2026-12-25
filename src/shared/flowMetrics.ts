@@ -34,17 +34,27 @@ export interface FlowLastRun {
   message?: string;
 }
 
+export interface FlowTokens {
+  input: number;
+  output: number;
+  runs: number;
+}
+
 export interface FlowRunMetrics {
   runs: MetricCounts;
   degraded: number;
   steps: Record<string, FlowStepMetrics>;
+  tokens?: FlowTokens;
   last?: FlowLastRun;
+  manual?: string[];
 }
 
 export interface FlowMetricsSnapshot {
   flows: Record<string, FlowRunMetrics>;
   daily: Record<string, Record<string, FlowRunMetrics>>;
   since: string;
+  tokensSince: string;
+  habitDismissed?: string[];
 }
 
 export const MAX_ERROR_SAMPLES = 3;
@@ -66,7 +76,7 @@ export function zeroFlowRun(): FlowRunMetrics {
 }
 
 export function emptyFlowMetrics(): FlowMetricsSnapshot {
-  return { flows: {}, daily: {}, since: '' };
+  return { flows: {}, daily: {}, since: '', tokensSince: '' };
 }
 
 export function lastRunsOf(snapshot: FlowMetricsSnapshot): Record<string, FlowLastRun> {

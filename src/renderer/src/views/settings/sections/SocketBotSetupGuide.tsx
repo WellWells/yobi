@@ -32,16 +32,18 @@ const DiscordGuide: React.FC<{ t: Props['t'] }> = ({ t }) => (
     </StepBox>
     <StepBox step={3} label={t('settings.discord.guide.step3')}>
       <Hint>{t('settings.discord.guide.step3Hint')}</Hint>
+      <Hint>{t('settings.discord.guide.image')}</Hint>
     </StepBox>
   </Stack>
 );
 
 const SlackGuide: React.FC<{ t: Props['t'] }> = ({ t }) => {
-  const manifest = slackAppManifest();
+  const manifest = slackAppManifest(undefined, t('bot.chat.image.command'));
   return (
     <Stack gap={12}>
       <StepBox step={1} label={t('settings.slack.guide.step1')}>
         <Hint>{t('settings.slack.guide.step1Hint')}</Hint>
+        <Hint>{t('settings.slack.guide.image')}</Hint>
         <Group gap={8} align="flex-start" wrap="nowrap">
           <AppTextarea
             flex={1}

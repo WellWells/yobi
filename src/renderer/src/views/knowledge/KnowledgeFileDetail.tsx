@@ -1,21 +1,20 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Alert, Badge, Box, Group, Loader, Stack, Text } from '@mantine/core';
-import { ExternalLink, Sparkles, TriangleExclamationPoint, X } from 'lucide-react';
+import { Sparkles, TriangleExclamationPoint } from 'lucide-react';
 import { knowledgeApi } from '../../api/electronApi';
 import { AiModelMenu } from '../../components/AiModelMenu';
 import { AppButton } from '../../components/AppButton';
 import { GroupHeader } from '../../components/GroupHeader';
-import { ToolbarIconButton } from '../../components/PanelToolbar';
-import { findModelOption } from '../../config/models';
 import { useProviderModels } from '../../hooks/useProviderModels';
+import { llmProviderLabel } from '../../utils/modelName';
 import { knowledgeCutLabel } from '../../../../shared/knowledgeStatus';
 import type { KnowledgeCut, KnowledgeFile, KnowledgeFileDetail as Detail } from '../../../../shared/knowledgeStatus';
 import { parseKbNote } from '../../../../shared/kbNote';
 import { fillTemplate } from '../../../../shared/fillTemplate';
 import { AppSegmentedControl } from '../../components/AppSegmentedControl';
-import { clampWidth, KB_PANEL_MAX, KB_PANEL_MIN } from './knowledgeColumns';
+import { KB_PANEL_INSET, KnowledgeFilePanel } from './KnowledgeFilePanel';
 import { KnowledgeFilePreview } from './KnowledgeFilePreview';
-import { knowledgeSummaryStatus, splitKnowledgePath } from './knowledgeFileRows';
+import { knowledgeSummaryStatus } from './knowledgeFileRows';
 import type { KnowledgeRowAnalysis } from './knowledgeFileRows';
 
 const TEXT_STYLE: React.CSSProperties = { whiteSpace: 'pre-wrap', wordBreak: 'break-word', lineHeight: 1.6 };
@@ -41,30 +40,26 @@ function FactLine({ fact }: { fact: string }): React.ReactElement {
   );
 }
 
-interface KnowledgeFileDetailProps {
+export interface KnowledgeFileViewsProps {
   kbId: string;
   file: KnowledgeFile;
   analysis: KnowledgeRowAnalysis | undefined;
   onAnalyze: (rels: string[], model: string) => void;
   onClear: (rels: string[]) => void;
-  onClose: () => void;
   width: number;
-  onResize: (width: number, done: boolean) => void;
+  handheld?: boolean;
   t: (key: string) => string;
 }
 
 type PanelTab = 'preview' | 'guide';
 
-export const KnowledgeFileDetailPanel: React.FC<KnowledgeFileDetailProps> = ({
-  kbId, file, analysis, onAnalyze, onClear, onClose, width, onResize, t,
-}) => {
+export const KnowledgeFileViews: React.FC<KnowledgeFileViewsProps> = ({ kbId, file, analysis, onAnalyze, onClear, width, handheld = false, t }) => {
   const [tab, setTab] = useState<PanelTab>('preview');
-  const drag = useRef<{ x: number; width: number } | null>(null);
+  const words = handheld ? 'var(--reading-size)' : 'var(--font-size-sm)';
   const [detail, setDetail] = useState<Detail | null>(null);
   const { extraModels } = useProviderModels(detail?.aiModel);
   const status = knowledgeSummaryStatus(file, analysis);
   const busy = status === 'running' || status === 'queued';
-  const { name } = splitKnowledgePath(file.path);
   const note = useMemo(() => (detail?.ai ? parseKbNote(detail.ai) : null), [detail?.ai]);
 
   useEffect(() => {
@@ -73,7 +68,7 @@ export const KnowledgeFileDetailPanel: React.FC<KnowledgeFileDetailProps> = ({
     return () => { live = false; };
   }, [kbId, file.path, file.mtime, file.read, file.ai?.at]);
 
-  const modelLabel = detail?.aiModel ? findModelOption(detail.aiModel, extraModels).label : '';
+  const modelLabel = llmProviderLabel(detail?.aiModel, extraModels);
   const analyzeButton = (
     <AiModelMenu menuLabel={t('kb.analyze.menu.one')} onPick={(url) => onAnalyze([file.path], url)} disabled={busy}>
       <AppButton size="compact-xs" variant="subtle" leftSection={<Sparkles size={12} />} loading={busy}>
@@ -83,51 +78,11 @@ export const KnowledgeFileDetailPanel: React.FC<KnowledgeFileDetailProps> = ({
   );
 
   return (
-    <Stack
-      component="section"
-      aria-label={t('a11y.c.fileDetail')}
-      data-region="panel"
-      gap={0}
-      w={width}
-      h="100%"
-      pos="relative"
-      style={{ borderLeft: '1px solid var(--mantine-color-default-border)', flexShrink: 0, overflow: 'hidden' }}
-    >
-      {}
-      <Box
-        role="separator"
-        aria-orientation="vertical"
-        aria-label={t('kb.page.panelResize')}
-        pos="absolute"
-        top={0}
-        bottom={0}
-        left={0}
-        w={6}
-        style={{ cursor: 'col-resize', zIndex: 2, touchAction: 'none' }}
-        onPointerDown={(event) => {
-          event.preventDefault();
-          event.currentTarget.setPointerCapture(event.pointerId);
-          drag.current = { x: event.clientX, width };
-        }}
-        onPointerMove={(event) => {
-          const start = drag.current;
-          if (start) onResize(clampWidth(start.width + start.x - event.clientX, KB_PANEL_MIN, KB_PANEL_MAX), false);
-        }}
-        onPointerUp={(event) => {
-          const start = drag.current;
-          drag.current = null;
-          if (start) onResize(clampWidth(start.width + start.x - event.clientX, KB_PANEL_MIN, KB_PANEL_MAX), true);
-        }}
-      />
-      <Group gap={6} wrap="nowrap" px={14} py={10}>
-        <Text fw={600} fz="var(--font-size-md)" truncate="end" flex={1} title={file.path}>{name}</Text>
-        <ToolbarIconButton icon={ExternalLink} label={t('kb.page.openFile')} onClick={() => { void knowledgeApi.openFile(kbId, file.path); }} />
-        <ToolbarIconButton icon={X} label={t('kb.page.closeDetail')} onClick={onClose} />
-      </Group>
-      <Box px={14} pb={10}>
+    <>
+      <Box px={handheld ? 0 : 14} pb={10}>
         <AppSegmentedControl
           quiet
-          size="xs"
+          size={handheld ? 'sm' : 'xs'}
           value={tab}
           onChange={(value) => setTab(value === 'guide' ? 'guide' : 'preview')}
           options={[
@@ -137,9 +92,9 @@ export const KnowledgeFileDetailPanel: React.FC<KnowledgeFileDetailProps> = ({
         />
       </Box>
 
-      <Box flex={1} px={14} pb={14} style={{ overflowY: 'auto' }}>
+      <Box flex={1} px={handheld ? 0 : 14} pb={14} style={handheld ? undefined : { overflowY: 'auto' }}>
         {tab === 'preview' ? (
-          <KnowledgeFilePreview kbId={kbId} file={file} text={detail?.text || note?.fullText || ''} width={width - 28} t={t} />
+          <KnowledgeFilePreview kbId={kbId} file={file} text={detail?.text || note?.fullText || ''} width={width} t={t} />
         ) : !detail ? (
           <Loader size="sm" />
         ) : (
@@ -174,10 +129,10 @@ export const KnowledgeFileDetailPanel: React.FC<KnowledgeFileDetailProps> = ({
               {!detail.ai ? (
                 <Text fz="var(--font-size-sm)" c="var(--text-muted)" style={TEXT_STYLE}>{t('kb.page.guideNone')}</Text>
               ) : !note ? (
-                <Text fz="var(--font-size-sm)" style={TEXT_STYLE}>{detail.ai}</Text>
+                <Text fz={words} style={TEXT_STYLE}>{detail.ai}</Text>
               ) : (
                 <>
-                  {note.summary && <Text fz="var(--font-size-sm)" style={TEXT_STYLE}>{note.summary}</Text>}
+                  {note.summary && <Text fz={words} style={TEXT_STYLE}>{note.summary}</Text>}
                   {note.topics.length > 0 && (
                     <Group gap={6}>
                       {note.topics.map((topic) => <Badge key={topic} variant="default" size="lg">{topic}</Badge>)}
@@ -202,7 +157,7 @@ export const KnowledgeFileDetailPanel: React.FC<KnowledgeFileDetailProps> = ({
               <GroupHeader variant="plain" label={t(file.read === 'ocr' ? 'kb.page.ocrText' : file.read === 'ocrPartial' ? 'kb.page.ocrPartialText' : 'kb.page.ownText')} />
               {detail.cut && <CutLine cut={detail.cut} t={t} />}
               {detail.text || note?.fullText ? (
-                <Text fz="var(--font-size-sm)" c="var(--text-secondary)" style={TEXT_STYLE}>{detail.text || note?.fullText}</Text>
+                <Text fz={words} c="var(--text-secondary)" style={TEXT_STYLE}>{detail.text || note?.fullText}</Text>
               ) : (
                 <Text fz="var(--font-size-sm)" c="var(--text-muted)">
                   {file.read === 'pending' ? t('kb.page.reading') : t('kb.page.noText')}
@@ -212,6 +167,29 @@ export const KnowledgeFileDetailPanel: React.FC<KnowledgeFileDetailProps> = ({
           </Stack>
         )}
       </Box>
-    </Stack>
+    </>
+  );
+};
+
+interface KnowledgeFileDetailProps extends Omit<KnowledgeFileViewsProps, 'handheld'> {
+  onClose: () => void;
+  covers: boolean;
+  onResize: (width: number, done: boolean) => void;
+}
+
+export const KnowledgeFileDetailPanel: React.FC<KnowledgeFileDetailProps> = ({ onClose, width, covers, onResize, ...views }) => {
+  const { kbId, file, t } = views;
+  return (
+    <KnowledgeFilePanel
+      rel={file.path}
+      width={width}
+      covers={covers}
+      onResize={onResize}
+      onOpenFile={() => { void knowledgeApi.openFile(kbId, file.path); }}
+      onClose={onClose}
+      t={t}
+    >
+      <KnowledgeFileViews {...views} width={width - KB_PANEL_INSET} />
+    </KnowledgeFilePanel>
   );
 };

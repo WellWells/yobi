@@ -7,6 +7,7 @@ import { AppModal } from '../../../../components/AppModal';
 import { AppTextInput } from '../../../../components/AppTextInput';
 import { AppPasswordInput } from '../../../../components/AppPasswordInput';
 import type { useMcpServers } from '../../hooks/useMcpServers';
+import { findCatalogEntry } from '../../../../../../shared/mcpCatalog';
 import { defaultMcpCommandName, slugifyCommandName } from '../../../../../../shared/mcpCommand';
 import { useReservedCommandOwners } from '../../../../hooks/useMcpCommands';
 import { CommandClashNotice, commandClashLines, draftCommandAssignment } from './CommandClashNotice';
@@ -22,6 +23,7 @@ export const ConnectorFormModal: React.FC<Props> = ({ mcp, t }) => {
   const { form, servers } = mcp;
   const editing = form?.id ? servers.find((s) => s.id === form.id) : undefined;
   const title = form?.id ? t('settings.mcp.edit') : t('settings.mcp.addCustom');
+  const entry = form ? findCatalogEntry(form.url) : undefined;
 
   const typed = form?.commandName.trim() ?? '';
   const resolved = typed ? slugifyCommandName(typed) : '';
@@ -93,7 +95,10 @@ export const ConnectorFormModal: React.FC<Props> = ({ mcp, t }) => {
             size="sm"
           />
           <CommandClashNotice lines={commandNotice} />
-          <Text fz="var(--font-size-sm)" c="dimmed" lh={1.6}>{t('settings.mcp.token.hint')}</Text>
+          {}
+          <Text fz="var(--font-size-sm)" c="dimmed" lh={1.6}>
+            {entry?.auth === 'token' ? t(`settings.mcp.catalog.${entry.id}.desc`) : t('settings.mcp.token.hint')}
+          </Text>
           <SettingRow
             label={t('settings.mcp.agentEnabled')}
             hint={t('settings.mcp.agentEnabled.hint')}

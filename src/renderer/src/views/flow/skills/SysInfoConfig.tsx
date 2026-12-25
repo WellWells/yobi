@@ -1,5 +1,6 @@
 import React from 'react';
-import { Group, Input, Menu, Pill, Stack, Text } from '@mantine/core';
+import { Group, Input, Pill, Stack, Text } from '@mantine/core';
+import { Menu } from '../../../components/AppMenu';
 import { Check, Plus } from 'lucide-react';
 import {
   DEFAULT_LOW_BATTERY_PERCENT,
@@ -102,7 +103,7 @@ export const SysInfoConfig: React.FC<SkillConfigProps> = ({ step, onChange, t })
         )}
       </Stack>
 
-      {selectedSet.has('lowBatteryDevices') && (
+      {(selectedSet.has('lowBatteryDevices') || selectedSet.has('deviceBatteryList')) && (
         <AppNumberInput
           label={t('flow.skill.sysinfo.lowBattery')}
           description={t('flow.skill.sysinfo.lowBattery.hint')}

@@ -1,5 +1,6 @@
-import React from 'react';
-import { Code, Menu, Stack, Text } from '@mantine/core';
+import React, { useRef } from 'react';
+import { Code, Stack, Text } from '@mantine/core';
+import { Menu } from '../../components/AppMenu';
 import { Braces } from 'lucide-react';
 import { AppButton } from '../../components/AppButton';
 import { TooltipTarget } from '../../components/TooltipTarget';
@@ -12,9 +13,11 @@ import { FAIL_SOFT_SKILLS } from '../../../../shared/flowFailSoft';
 import { browserPages, parseBrowserUrlRows } from './skills/browserUrlRows';
 import { splitSymbols } from '../../../../shared/flowListTerms';
 import { almanacFiltered, almanacOneDay } from '../../../../shared/almanacSpan';
+import { productLinkIn } from '../../../../shared/pricePage';
 import type { FlowVariable, SkillInstance, SkillType, TriggerConfig } from '../../../../shared/types';
 import { fillTemplate } from '../../../../shared/fillTemplate';
 import { insertIntoField } from '../../components/textContextMenu/textMenuTarget';
+import { actionDef, marketHistoryOutputs } from '../../../../shared/actions';
 
 export interface LoopVarHint {
   name: string;
@@ -30,8 +33,9 @@ export function loopSubfields(sourceType?: SkillType): string[] {
     case 'x_thread': return ['author', 'name', 'date', 'text', 'link', 'likes'];
     case 'search': return ['title', 'link', 'snippet'];
     case 'gmap_reviews': return ['author', 'rating', 'date', 'text', 'reply'];
-    case 'calendar': return ['title', 'start', 'end', 'allDay', 'location', 'link', 'calendar'];
+    case 'calendar': return ['title', 'time', 'start', 'end', 'allDay', 'location', 'link', 'calendar'];
     case 'mail_fetch': return ['from', 'subject', 'date', 'body', 'attachments', 'id', 'account'];
+    case 'sysinfo': return ['name', 'percent', 'state'];
     case 'rss':
     case 'scraper':
     case 'research':
@@ -52,19 +56,6 @@ export function insertTokenAtCaret(
   insertIntoField(el, start, end, token);
 }
 
-function historyFields(config: Record<string, string>): string[] {
-  const date = (config.date ?? '').trim();
-  if (!(config.period ?? '').trim() && !date) return [];
-  return ['periodChangePct', 'endClose', ...(date ? ['dateClose'] : [])];
-}
-
-function weatherFields(config: Record<string, string>): string[] {
-  const dated = (config.date ?? '').trim() || (config.hours ?? '').trim();
-  return dated
-    ? ['high', 'low', 'rainChance', 'condition', 'precipitation', 'isFailed']
-    : ['temp', 'condition', 'high', 'low', 'isFailed'];
-}
-
 export const ON_CHANGE_DIFF_FIELDS = ['diff', 'added', 'removed', 'isFirstRun', 'hasDiff', 'truncated', 'previous', 'previousAt', 'checkedAt'] as const;
 
 function almanacFields(config: Record<string, string>): string[] {
@@ -72,18 +63,24 @@ function almanacFields(config: Record<string, string>): string[] {
   return ['text', 'lunar', 'date', 'yi', 'ji', 'dayType', 'count', ...((config.time ?? '').trim() ? ['eightChar'] : [])];
 }
 
+function priceFields(config: Record<string, string>): string[] {
+  const query = config.query ?? '';
+  const search = productLinkIn(query) === null;
+  const page = !search || query.includes('{{');
+  return [
+    'text', 'query', ...(search ? ['typed'] : []), ...(page ? ['variant', 'inStock'] : []), 'lowest', 'lowestStore', 'lowestTitle', 'lowestUrl',
+    ...(search ? ['average', 'median', 'highest', 'count', 'unit', 'unitLowest', 'unitAverage'] : []), 'checkedAt', ...(search ? ['failedStores'] : []),
+    ...(config.track === 'true' ? ['news', ...(page ? ['stockNews'] : []), 'dropped', 'previousLowest', 'change', 'isRecordLow', 'recordLow', 'recordLowAt', 'isFirstRun'] : []),
+  ];
+}
+
 const FAIL_FLAG_SKILLS: ReadonlySet<SkillType> = new Set<SkillType>([...FAIL_SOFT_SKILLS, 'youtube_info']);
 
 export function stepSubfields(s: SkillInstance): string[] {
+  const declared = actionDef(s.type)?.outputs;
+  if (declared) return [...declared(s.config)];
   const failFlag = FAIL_FLAG_SKILLS.has(s.type) && s.config.emitFailFlag === 'true' ? ['isFailed'] : [];
   switch (s.type) {
-    case 'llm': {
-      const formats = parseLlmExportFormats(s.config.exportFormat);
-      const flags = [...(s.config.useTools === 'true' ? ['isPartial'] : []), ...failFlag];
-      if (formats.length === 0) return ['text', ...flags];
-      const files = [...new Set([...formats, ...(formats.some((format) => format !== 'pdf') ? ['pdf'] : [])])];
-      return ['text', 'file', ...files, ...flags];
-    }
     case 'research': return [...failFlag, 'sources', 'count', 'note'];
     case 'youtube': return ['title', 'isFailed', 'image'];
     case 'youtube_info': return ['url', 'quality', 'download', 'buttons', 'title', 'channel', 'duration', 'image', 'notice', 'downloadReady', 'available', ...failFlag];
@@ -100,18 +97,16 @@ export function stepSubfields(s: SkillInstance): string[] {
       ? ['url', 'kind', 'deleteUrl', 'expire', 'summary', 'burn', ...failFlag]
       : ['path', 'kind', 'format', 'summary', 'fellBack', 'zipped', ...failFlag];
     case 'gmap_reviews': return ['place', 'rating', 'total', 'distribution', 'positive', 'verdict', 'tier', ...failFlag];
-    case 'line_read': return ['count', 'dropped', 'chatName', 'chatCount', 'firstAt', 'lastAt', 'isFirstRun', ...failFlag];
-    case 'telegram_read': return ['count', 'dropped', 'groupNames', 'groupCount', 'firstAt', 'lastAt', 'messageLinks', ...failFlag];
-    case 'stock': return splitSymbols(s.config.symbol).length > 1 ? [] : ['price', 'changePct', 'name', 'currency', ...historyFields(s.config), 'isFailed'];
-    case 'forex': return ['rate', 'converted', 'asOf', 'session', 'previousClose', 'changePct', ...historyFields(s.config), 'isFailed'];
-    case 'weather': return weatherFields(s.config);
+    case 'line_read': return ['count', 'dropped', 'chatName', 'chatCount', 'firstAt', 'lastAt', 'isFirstRun', 'note', ...failFlag];
+    case 'telegram_read': return ['count', 'dropped', 'groupNames', 'groupCount', 'firstAt', 'lastAt', 'messageLinks', 'note', ...failFlag];
+    case 'stock': return splitSymbols(s.config.symbol).length > 1 ? [] : ['price', 'changePct', 'name', 'currency', ...marketHistoryOutputs(s.config), 'isFailed'];
     case 'air_quality': return ['aqi', 'level', 'status', 'statusLocal', 'pollutant', 'pm2_5', 'station', 'isFailed'];
     case 'almanac': return almanacFields(s.config);
     case 'app_store': return ['text', 'store', 'name', 'developer', 'price', 'inAppPurchases', 'purchases', 'version', 'whatsNew', 'storefront', 'link', 'icon', 'matched', 'matches'];
-    case 'price_search': return ['text', 'query', 'typed', 'lowest', 'lowestStore', 'lowestTitle', 'lowestUrl', 'average', 'median', 'highest', 'count', 'unit', 'unitLowest', 'unitAverage', 'checkedAt', 'failedStores', ...(s.config.track === 'true' ? ['news', 'dropped', 'previousLowest', 'change', 'isRecordLow', 'recordLow', 'recordLowAt', 'isFirstRun'] : [])];
+    case 'price_search': return priceFields(s.config);
     case 'tw_invoice': return ['text', 'won', 'count', 'period', 'label', 'drawnAt', 'claimUntil', 'newThisMonth'];
     case 'calendar': return [...failFlag, 'text', 'count', 'calendar', 'from', 'to'];
-    case 'mail_fetch': return [...failFlag, 'text', 'count'];
+    case 'mail_fetch': return [...failFlag, 'text', 'count', 'note'];
     case 'on_change': return s.config.withDiff === 'true' ? [...ON_CHANGE_DIFF_FIELDS] : [];
     case 'mcp': return ['truncated', ...failFlag];
     case 'sysinfo': return resolveSysInfoSelection(s.config);
@@ -191,6 +186,7 @@ function outputHint(step: SkillInstance, name: string, t: (key: string) => strin
       return fillTemplate(t('flow.insertData.answerFormat'), { format: subfield.toUpperCase() });
     }
   }
+  if (step.type === 'bot' && subfield === 'isPartial') return t('flow.insertData.sentToSome');
   if (step.type === 'research' && subfield === 'note') return t('flow.insertData.researchNote');
   if (step.type === 'share') {
     if (subfield === 'path') return t('flow.insertData.shareFile');
@@ -262,7 +258,7 @@ export function availableVarGroups(input: AvailableVarsInput, t: (key: string) =
     if (!inScope.has(s.id)) return;
     let names: string[] = [];
     if (withOutput.has(s.id)) names = [s.outputKey, ...stepSubfields(s).map((sub) => `${s.outputKey}.${sub}`)];
-    else if (s.type === 'bot' && s.config.emitFailFlag === 'true' && s.outputKey) names = [`${s.outputKey}.isFailed`];
+    else if (s.type === 'bot' && s.config.emitFailFlag === 'true' && s.outputKey) names = [`${s.outputKey}.isFailed`, `${s.outputKey}.isPartial`];
     const tokens: VarToken[] = names.map((name) => ({
       token: braces(name),
       hint: outputHint(s, name, t),
@@ -285,18 +281,22 @@ export function availableVarGroups(input: AvailableVarsInput, t: (key: string) =
 
 export const InsertDataMenu: React.FC<{
   varInput: () => AvailableVarsInput;
-  onInsert: (token: string) => void;
+  onInsert: (token: string) => boolean;
   t: (k: string) => string;
 }> = ({ varInput, onInsert, t }) => {
+  const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const pick = (token: string): void => {
+    if (!onInsert(token)) buttonRef.current?.focus();
+  };
   return (
     <Menu position="bottom-start" returnFocus={false} shadow="md">
       <Menu.Target>
-        <TooltipTarget label={t('flow.insertData.hint')} position="top">
+        <TooltipTarget ref={buttonRef} label={t('flow.insertData.hint')} position="top">
           <AppButton
             variant="subtle"
             size="compact-xs"
             leftSection={<Braces size={13} />}
-            style={{ alignSelf: 'flex-start' }}
+            w="fit-content"
             onMouseDown={(e) => e.preventDefault()}
           >
             {t('flow.insertData')}
@@ -304,7 +304,7 @@ export const InsertDataMenu: React.FC<{
         </TooltipTarget>
       </Menu.Target>
       <Menu.Dropdown {...INSERT_DATA_DROPDOWN}>
-        <InsertDataGroups varInput={varInput} onInsert={onInsert} t={t} />
+        <InsertDataGroups varInput={varInput} onInsert={pick} t={t} />
       </Menu.Dropdown>
     </Menu>
   );

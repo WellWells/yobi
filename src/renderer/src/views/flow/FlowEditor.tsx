@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActionIcon, Badge, Box, Flex, Group, Loader, Menu, Stack, Text, Tooltip, UnstyledButton, rem,
+  ActionIcon, Badge, Box, Flex, Group, Loader, Stack, Text, Tooltip, UnstyledButton, rem,
 } from '@mantine/core';
+import { Menu } from '../../components/AppMenu';
 import { useMergedRef } from '@mantine/hooks';
 import {
   ArrowDown, ArrowUp, Copy, EllipsisVertical, OctagonX, Play, RotateCcw, RotateCcwClock, Save, Sparkles, Square, TableOfContents, Trash,
@@ -13,6 +14,7 @@ import { useFlowOutlineStore } from '../../store/useFlowOutlineStore';
 import { useFlowAssistStore } from '../../store/useFlowAssistStore';
 import { useWidthBelow } from '../../hooks/useWidthBelow';
 import { useElementWidth } from '../../hooks/useElementWidth';
+import { useRowWordsFit } from '../../hooks/useRowWordsFit';
 import { useSystemTextScale } from '../../styles/systemTextScale';
 import { FLOW_SECTION_IDS, locateStep } from './outline/locateStep';
 import { noteEditorFocus } from './outline/FlowOutline';
@@ -24,9 +26,10 @@ import { DangerMenuItem } from '../../components/DangerMenuItem';
 import { TooltipTarget } from '../../components/TooltipTarget';
 import { RenameInput } from '../../components/RenameInput';
 import { flowAiSource } from '../../../../shared/aiName';
-import { PANEL_TOOLBAR_PY } from '../../components/PanelToolbar';
+import { HANDHELD_ROW, PANEL_TOOLBAR_PY, ROUND_BUTTON } from '../../components/PanelToolbar';
 import { CAPTION_RIGHT, CAPTION_ROW, captionPad } from '../../components/titlebar/constants';
 import { SidebarDrawerButton } from '../../components/SidebarDrawer';
+import { useHandheld } from '../../hooks/useHandheld';
 import { useNarrowWindow } from '../../hooks/useNarrowWindow';
 import { FlowBandButton } from './FlowBandButton';
 import { SectionCard } from '../../components/SectionCard';
@@ -41,9 +44,6 @@ import { flowDiffersFromSaved } from './flowDirty';
 import type { FlowDefinition, FlowVariable, SkillType } from '../../../../shared/types';
 import { useShortcutAction } from '../../shortcuts/useShortcutAction';
 import { fillTemplate } from '../../../../shared/fillTemplate';
-
-const BAND_WORDS_MIN_WIDTH = 400;
-const BAND_WORDS_WITH_SPOT_MIN_WIDTH = 500;
 
 const RunSpotButton: React.FC<{ spot: RunSpot; compact: boolean; t: (k: string) => string }> = ({ spot, compact, t }) => {
   const failed = spot.kind === 'failed';
@@ -153,10 +153,16 @@ export const FlowEditor: React.FC<FlowEditorProps> = ({
     await executeFlow(flow.id);
   }, [flow, saveFlow, executeFlow]);
   const handleStop = useCallback(() => { void abortFlow(flow.id); }, [abortFlow, flow.id]);
-  const [bandRef, bandWidth] = useElementWidth();
+  const [bandSizeRef, bandWidth] = useElementWidth();
+  const bandRowRef = useRef<HTMLDivElement>(null);
+  const bandRef = useMergedRef(bandSizeRef, bandRowRef);
   const narrowWindow = useNarrowWindow();
-  const splitBand = narrowWindow && editorWidth > 0 && editorWidth < 600 * textScale;
-  const compact = splitBand || (bandWidth > 0 && bandWidth < (spot ? BAND_WORDS_WITH_SPOT_MIN_WIDTH : BAND_WORDS_MIN_WIDTH) * textScale);
+  const handheld = useHandheld();
+  const splitBand = narrowWindow && !handheld && editorWidth > 0 && editorWidth < 600 * textScale;
+  const iconsOnly = handheld || splitBand;
+  const bandWords = [spot && `${spot.kind} ${spot.position}`, isDirty, isThisRunning, t('flow.runFlow'), textScale].join('|');
+  const wordsFit = useRowWordsFit(bandRowRef, iconsOnly ? 0 : bandWidth, bandWords);
+  const compact = iconsOnly || !wordsFit;
 
   useShortcutAction('flow.save', () => {
     if (isDirty) void handleSave();
@@ -190,7 +196,7 @@ export const FlowEditor: React.FC<FlowEditorProps> = ({
       {}
       <Box
         {...CAPTION_ROW}
-        bg="var(--mantine-color-default)"
+        bg={handheld ? 'var(--page-bg)' : 'var(--mantine-color-default)'}
         style={{
           zIndex: 3,
           flexShrink: 0,
@@ -203,30 +209,40 @@ export const FlowEditor: React.FC<FlowEditorProps> = ({
       >
         {}
         {narrowWindow && (
-          <Box py={PANEL_TOOLBAR_PY} pl={captionPad('left', 'left', 8)} style={{ flexShrink: 0 }}>
+          <Box
+            {...(handheld ? { pl: HANDHELD_ROW.px, py: (HANDHELD_ROW.mih - ROUND_BUTTON.box) / 2 } : { py: PANEL_TOOLBAR_PY, pl: captionPad('left', 'left', 8) })}
+            style={{ flexShrink: 0 }}
+          >
             <SidebarDrawerButton />
           </Box>
         )}
-        <Box flex={1} miw={0}>
+        <Box flex={1} miw={0} style={handheld ? { alignSelf: 'center' } : undefined}>
         {}
         <Box
           maw={column}
-          px="20px"
-          py={PANEL_TOOLBAR_PY}
-          style={splitBand ? undefined : {
+          pl={handheld ? 0 : '20px'}
+          pr={handheld ? captionPad('right', 'right', HANDHELD_ROW.px) : '20px'}
+          py={handheld ? 0 : PANEL_TOOLBAR_PY}
+          ml={handheld ? 'auto' : undefined}
+          style={splitBand || handheld ? undefined : {
             marginLeft: `max(0px, min(calc((100% - ${aside} - ${columnPx}) / 2), calc(100% - ${columnPx} - ${CAPTION_RIGHT})))`,
             marginRight: `max(calc((100% - ${aside} - ${columnPx}) / 2 + ${aside}), ${CAPTION_RIGHT})`,
           }}
         >
-          <Group ref={bandRef} justify="flex-end" align="center" wrap={splitBand ? 'wrap' : 'nowrap'} gap={splitBand ? 4 : compact ? 8 : 'md'}>
+          <Group ref={bandRef} justify="flex-end" align="center" wrap={splitBand ? 'wrap' : 'nowrap'} gap={splitBand || handheld ? 4 : compact ? 8 : 'md'}>
             {spot && <RunSpotButton spot={spot} compact={compact} t={t} />}
-            {isDirty ? (
-              <Badge color="var(--mantine-color-warning)" variant="light">{t('flow.unsaved')}</Badge>
+            {}
+            {isDirty && !handheld ? (
+              <Badge color="var(--mantine-color-warning)" variant="light" style={{ flexShrink: 0 }}>{t('flow.unsaved')}</Badge>
             ) : (
               !compact && <Text fz="xs" c="dimmed" style={{ whiteSpace: 'nowrap', flexShrink: 0 }}>{t('flow.saved')}</Text>
             )}
-            <FlowBandButton compact={compact} label={t('flow.restore')} icon={<RotateCcw size={14} />} onClick={handleRestore} disabled={!isDirty} />
-            <FlowBandButton compact={compact} label={t('flow.saveFlow')} icon={<Save size={14} />} onClick={() => { void handleSave(); }} disabled={!isDirty} />
+            {(isDirty || !handheld) && (
+              <>
+                <FlowBandButton compact={compact} label={t('flow.restore')} icon={<RotateCcw size={14} />} onClick={handleRestore} disabled={!isDirty} />
+                <FlowBandButton compact={compact} label={t('flow.saveFlow')} icon={<Save size={14} />} onClick={() => { void handleSave(); }} disabled={!isDirty} />
+              </>
+            )}
             {isThisRunning ? (
               <FlowBandButton compact={compact} tone="danger" label={t('flow.stopFlow')} icon={<Square size={13} fill="currentColor" />} onClick={handleStop} />
             ) : (

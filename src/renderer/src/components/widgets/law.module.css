@@ -1,0 +1,114 @@
+.cited {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.citedLaw {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.back {
+  margin: 0 0 6px -8px;
+}
+
+.heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 12px;
+}
+
+.heading:focus,
+.line:focus {
+  outline: none;
+}
+
+.text {
+  margin-top: 6px;
+  font-size: var(--font-size-base);
+  line-height: 1.75;
+}
+
+.line {
+  position: relative;
+  display: flex;
+  gap: 10px;
+  padding: 2px 0 2px 10px;
+  border-left: 3px solid transparent;
+  overflow-wrap: anywhere;
+}
+
+.line[data-named] {
+  border-left-color: var(--accent-text);
+}
+
+.number {
+  flex: none;
+  width: 1.4em;
+  color: var(--text-muted);
+  text-align: right;
+}
+
+.line[data-depth='1'] {
+  padding-left: calc(10px + 1em);
+}
+
+.line[data-depth='2'] {
+  padding-left: calc(10px + 2em);
+}
+
+.line[data-depth='3'] {
+  padding-left: calc(10px + 3em);
+}
+
+.drawn {
+  margin: 4px 0;
+  padding: 2px 0 2px 10px;
+  overflow-x: auto;
+  font-family: MingLiU, NSimSun, 'Noto Sans Mono CJK TC', var(--font-mono);
+  font-size: var(--font-size-base);
+  line-height: 1.2;
+  white-space: pre;
+  color: var(--text-primary);
+}
+
+.drawn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+}
+
+.link {
+  display: inline;
+  padding: 0;
+  font-size: inherit;
+  line-height: inherit;
+  color: var(--accent-text);
+  text-align: start;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  vertical-align: baseline;
+}
+
+.link:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+@media (pointer: coarse) and (max-width: 899px) {
+  .small,
+  .back {
+    min-height: 40px;
+  }
+}
+
+@container widget (max-width: 30rem) {
+  .citedLaw > :first-child {
+    width: 100%;
+  }
+}

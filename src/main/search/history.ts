@@ -3,6 +3,7 @@ import { measureFor, packReplayPrompt, promptCapFor } from '../chat/conversation
 import { getTempChatConversation } from '../tempChat';
 import { isByokTargetUrl } from '../../shared/types';
 import type { SearchMode } from '../../shared/types';
+import { readThreadSummary } from '../../shared/conversationDoc';
 import type { ConversationDoc } from '../../shared/conversationDoc';
 
 const HISTORY_BUDGET: Record<SearchMode, number> = { standard: 4_000, quick: 2_000, deep: 4_000 };
@@ -40,9 +41,10 @@ export async function buildSearchHistory(args: {
   const doc = await conversationDocFor(conversationPath, tempChat);
   if (!doc) return '';
 
+  const { summary, rest } = readThreadSummary(doc);
   return packReplayPrompt({
-    turns: doc.turns.slice(doc.thread.summarizedTurns ?? 0),
-    summary: doc.thread.summary ?? '',
+    turns: rest,
+    summary,
     newPrompt: '',
     budget,
     measure: measureFor(targetUrl),

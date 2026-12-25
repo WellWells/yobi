@@ -5,6 +5,9 @@ import { MAX_HISTORY_YEARS, readHistoryWindow, type HistoryRequest } from '../..
 import { exchangeDateOf, exchangeOffsetSec, marketSession, utcOffsetLabel } from './quoteTime';
 import type { YahooMeta } from './quoteTime';
 import { parseNumberField } from './numberField';
+import { changedFrom, isSameClose, type CorporateEvents } from './previousClose';
+import { taiwanPeriod, type CashDividend } from './taiwanPeriod';
+import { isTaiwanSecurity, TECHNICAL_LOOKBACK_DAYS, taiwanTechnicals } from './taiwanTechnicals';
 
 export { MAX_HISTORY_YEARS, type HistoryRequest };
 export const HISTORY_LOOKBACK_DAYS = 21;
@@ -30,42 +33,111 @@ export function readHistoryRequest(config: Record<string, string>, now: Date): H
   throw window.reason === 'period' ? badPeriod(window.value) : badMarketDate(window.value);
 }
 
-export interface HistoryBar { date: string; close: number; volume: number | null }
+export interface HistoryBar {
+  date: string; close: number; volume: number | null; open?: number | null; high: number | null; low: number | null;
+  afterGap?: true;
+}
 
-export interface HistoryData { meta: YahooMeta; bars: HistoryBar[]; intradayLast: boolean }
+export interface UnclosedDay { date: string; volume: number | null }
+
+export interface HistoryData {
+  meta: YahooMeta; bars: HistoryBar[]; intradayLast: boolean; dividends?: CashDividend[]; unclosed?: UnclosedDay[];
+  whole?: HistoryData;
+}
 
 interface ChartResult {
   meta?: YahooMeta;
   timestamp?: unknown[];
+  events?: CorporateEvents;
   indicators?: { quote?: Array<Record<string, unknown[] | undefined>> };
 }
 
 const finite = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
+interface RawBar { ts: number | null; open: number | null; high: number | null; low: number | null; close: number | null; volume: number | null }
+
+function withQuotedCloses(raw: readonly RawBar[], meta: YahooMeta, price: (v: unknown) => number | null, exDays: ReadonlySet<string>): RawBar[] {
+  const traded = parseNumberField(meta.regularMarketTime);
+  const at = traded === null ? -1 : raw.map((bar) => (bar.ts === null ? '' : exchangeDateOf(meta, bar.ts))).lastIndexOf(exchangeDateOf(meta, traded));
+  if (at === -1) return [...raw];
+  const bars = [...raw];
+  const last = bars[at];
+  if (last.close === null) {
+    bars[at] = {
+      ...last, close: price(meta.regularMarketPrice), high: last.high ?? price(meta.regularMarketDayHigh), low: last.low ?? price(meta.regularMarketDayLow),
+      volume: last.volume ?? finite(meta.regularMarketVolume),
+    };
+  }
+  const before = bars[at - 1];
+  const from = price(changedFrom(meta));
+  const known = bars.slice(0, at).filter((bar) => bar.close !== null).at(-1)?.close ?? null;
+  const day = last.ts === null ? '' : exchangeDateOf(meta, last.ts);
+  if (before && before.close === null && before.volume !== 0 && !exDays.has(day) && from !== null && known !== null) {
+    bars[at - 1] = isSameClose(from, known) && !before.volume ? { ...before, volume: 0 } : { ...before, close: from };
+  }
+  return bars;
+}
+
 export function cleanBars(result: ChartResult, nowSec: number): HistoryData {
   const meta = result.meta ?? {};
   const q = result.indicators?.quote?.[0] ?? {};
-  const raw = (result.timestamp ?? []).map((ts, i) => ({
+  const taiwan = meta.exchangeTimezoneName === 'Asia/Taipei';
+  const price = (v: unknown): number | null => {
+    const value = finite(v);
+    return value !== null && taiwan ? Number(value.toFixed(4)) : value;
+  };
+  const dayOf = (one: { date?: unknown }): string[] => (finite(one.date) === null ? [] : [exchangeDateOf(meta, one.date as number)]);
+  const exDays = new Set([...Object.values(result.events?.dividends ?? {}), ...Object.values(result.events?.splits ?? {})].flatMap(dayOf));
+  const raw = withQuotedCloses((result.timestamp ?? []).map((ts, i): RawBar => ({
     ts: finite(ts),
-    open: finite(q.open?.[i]), high: finite(q.high?.[i]), low: finite(q.low?.[i]),
-    close: finite(q.close?.[i]), volume: finite(q.volume?.[i]),
-  }));
+    open: price(q.open?.[i]), high: price(q.high?.[i]), low: price(q.low?.[i]),
+    close: price(q.close?.[i]), volume: finite(q.volume?.[i]),
+  })), meta, price, exDays);
   const hasVolume = raw.some((b) => (b.volume ?? 0) > 0);
   const byDate = new Map<string, HistoryBar>();
+  const noClose = new Map<string, UnclosedDay>();
+  let gap = false;
   for (const b of raw) {
-    if (b.ts === null || b.close === null) continue;
+    if (b.ts === null) continue;
+    if (b.close === null) {
+      if (b.volume === 0) continue;
+      gap = true;
+      const date = exchangeDateOf(meta, b.ts);
+      noClose.set(date, { date, volume: b.volume });
+      continue;
+    }
     const flat = b.open === b.close && b.high === b.close && b.low === b.close;
     if (hasVolume && !b.volume && flat) continue;
     const date = exchangeDateOf(meta, b.ts);
     byDate.delete(date);
-    byDate.set(date, { date, close: b.close, volume: b.volume });
+    byDate.set(date, { date, close: b.close, volume: b.volume, open: b.open, high: b.high, low: b.low, ...(gap ? { afterGap: true as const } : {}) });
+    gap = false;
   }
   const bars = [...byDate.values()].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   const traded = parseNumberField(meta.regularMarketTime);
   const last = bars.at(-1);
+  const unclosed = hasVolume && traded !== null ? [...noClose.values()].filter(({ date }) => !byDate.has(date) && date <= exchangeDateOf(meta, traded)) : [];
   const intradayLast = !!last && traded !== null && marketSession(meta, nowSec) === 'open'
     && last.date === exchangeDateOf(meta, traded);
-  return { meta, bars, intradayLast };
+  const dividends = Object.values(result.events?.dividends ?? {}).flatMap((one): CashDividend[] => {
+    const cash = finite(one.amount);
+    return cash !== null && cash > 0 ? dayOf(one).map((date) => ({ date, cash })) : [];
+  }).sort((a, b) => a.date.localeCompare(b.date));
+  return { meta, bars, intradayLast, ...(dividends.length > 0 ? { dividends } : {}), ...(unclosed.length > 0 ? { unclosed } : {}) };
+}
+
+function since(result: ChartResult, sec: number): ChartResult {
+  const kept = (result.timestamp ?? []).map((ts) => typeof ts !== 'number' || ts >= sec);
+  const cut = (values: unknown[] | undefined): unknown[] | undefined => values?.filter((_, i) => kept[i]);
+  return {
+    ...result,
+    timestamp: cut(result.timestamp),
+    events: {
+      dividends: Object.fromEntries(Object.entries(result.events?.dividends ?? {}).filter(([, one]) => typeof one.date !== 'number' || one.date >= sec)),
+      splits: result.events?.splits,
+    },
+    indicators: { quote: result.indicators?.quote?.map((quote) => Object.fromEntries(Object.entries(quote).map(([key, values]) => [key, cut(values)]))) },
+  };
 }
 
 export const HISTORY_NOT_FOUND = 'not-found';
@@ -75,17 +147,20 @@ function isNotFound(error: unknown): boolean {
 }
 
 export async function fetchHistory(
-  symbol: string, req: HistoryRequest, timeoutMs: number, nowSec: number,
+  symbol: string, req: HistoryRequest, timeoutMs: number, nowSec: number, wideFrom?: string,
 ): Promise<HistoryData | typeof HISTORY_NOT_FOUND | null> {
-  const period1 = epochSecOf(addDays(req.fetchFrom, -HISTORY_LOOKBACK_DAYS));
+  const own = epochSecOf(addDays(req.fetchFrom, -(isTaiwanSecurity(symbol) ? TECHNICAL_LOOKBACK_DAYS : HISTORY_LOOKBACK_DAYS)));
+  const period1 = wideFrom ? Math.min(own, epochSecOf(addDays(wideFrom, -TECHNICAL_LOOKBACK_DAYS))) : own;
   const period2 = epochSecOf(addDays(req.fetchTo, 2));
   let notFound = false;
   for (const host of ['query1', 'query2']) {
     try {
-      const url = `https://${host}.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?period1=${period1}&period2=${period2}&interval=1d`;
+      const url = `https://${host}.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?period1=${period1}&period2=${period2}&interval=1d${isTaiwanSecurity(symbol) ? '&events=div,split' : ''}`;
       const data = await fetchJson(url, timeoutMs, { 'User-Agent': BROWSER_UA }) as { chart?: { error?: unknown; result?: ChartResult[] } };
       const result = data.chart?.result?.[0];
-      if (!data.chart?.error && result?.meta) return cleanBars(result, nowSec);
+      if (!data.chart?.error && result?.meta) {
+        return wideFrom ? { ...cleanBars(since(result, own), nowSec), whole: cleanBars(result, nowSec) } : cleanBars(result, nowSec);
+      }
       if (isNotFound(data.chart?.error)) notFound = true;
     } catch (err) {
       if (err instanceof Error && err.message === 'HTTP 404') notFound = true;
@@ -126,11 +201,18 @@ export interface SummaryOptions {
   nowSec: number;
   quote?: string;
   amount?: number;
+  taiwan?: 'brief' | { lotShares: number; index: readonly HistoryBar[] | null };
   amountDecimals?: number;
+  dated?: HistoryData;
 }
+
+const UNCLOSED_NAMED = 5;
+const namedDays = (days: readonly string[]): string => `${days.slice(0, UNCLOSED_NAMED).join(', ')}${days.length > UNCLOSED_NAMED ? ` and ${days.length - UNCLOSED_NAMED} more` : ''}`;
 
 export interface HistorySummary {
   json: Record<string, unknown>;
+  startDate: string;
+  endDate: string;
   startClose: number;
   endClose: number;
   changePct: number | null;
@@ -176,6 +258,7 @@ export function summarizeHistory(data: HistoryData, req: HistoryRequest, opts: S
     if (b.close > high.close) high = b;
     if (b.close < low.close) low = b;
   }
+  const missing = (data.unclosed ?? []).filter(({ date }) => date > start.date && date <= to);
   const pair = (b: HistoryBar): [string, number] => [b.date, r(b.close)];
   const zone = typeof data.meta.exchangeTimezoneName === 'string' ? data.meta.exchangeTimezoneName : '';
   const offset = utcOffsetLabel(exchangeOffsetSec(data.meta, opts.nowSec));
@@ -187,20 +270,36 @@ export function summarizeHistory(data: HistoryData, req: HistoryRequest, opts: S
     points: noTradingDay ? 0 : window.length,
     values: intraday ?'daily closes; the last is today\'s intraday price' : 'daily closes',
   };
-  if (noTradingDay) json.note = `no trading day from ${req.from} to ${to}; the latest value before it is shown`;
+  const unknown = namedDays(missing.map(({ date }) => date));
+  if (noTradingDay) {
+    json.note = missing.length > 0 ? `no close is known for ${unknown}, which may have been traded; the latest value before it is shown`
+      : `no trading day from ${req.from} to ${to}; the latest value before it is shown`;
+  } else if (missing.length > 0) json.closesNotKnown = unknown;
   if (opts.quote) json.quote = opts.quote;
   Object.assign(json, {
     start: pair(start), end: pair(end),
     change: r(end.close - start.close), changePct: pct(start.close, end.close),
     high: pair(high), low: pair(low),
   });
-  if (data.bars.some((b) => (b.volume ?? 0) > 0)) {
-    const total = noTradingDay ? 0 : window.reduce((sum, b) => sum + (b.volume ?? 0), 0);
-    json.volume = { total, dailyAvg: noTradingDay ? 0 : Math.round(total / window.length) };
+  const days = [...(noTradingDay ? [] : window), ...missing.filter(({ date }) => date >= req.from)];
+  const counted = days.filter(({ volume }) => volume !== null).length;
+  if (data.bars.some((b) => (b.volume ?? 0) > 0) && (days.length === 0 || counted > 0)) {
+    const total = days.reduce((sum, { volume }) => sum + (volume ?? 0), 0);
+    const dailyAvg = counted === 0 ? 0 : Math.round(total / counted);
+    const known = counted === days.length ? {} : { daysCounted: `${counted} of ${days.length}, the others' volume is not known` };
+    json.volume = { total, dailyAvg, ...known, ...(typeof opts.taiwan === 'object' ? { dailyAvgLots: Number((dailyAvg / opts.taiwan.lotShares).toFixed(1)) } : {}) };
+  }
+  const technical = opts.taiwan && !noTradingDay
+    ? taiwanTechnicals(data.bars.filter((b) => b.date <= end.date), { decimals: opts.decimals, intraday, brief: opts.taiwan === 'brief' }) : null;
+  if (technical) json.technical = technical;
+  if (typeof opts.taiwan === 'object' && !noTradingDay) {
+    Object.assign(json, taiwanPeriod(data.bars, { from: req.from, start, end, dividends: data.dividends ?? [], unclosed: (data.unclosed ?? []).map(({ date }) => date), ...opts.taiwan, decimals: opts.decimals }));
   }
   let dateClose: number | null = null;
   if (req.date) {
-    const at = lastOnOrBefore(data.bars, req.date);
+    const { bars, unclosed } = opts.dated ?? data;
+    const at = lastOnOrBefore(bars, req.date);
+    const lost = at ? (unclosed ?? []).flatMap(({ date }) => (date > at.date && date <= (req.date ?? '') ? [date] : [])) : [];
     dateClose = at ? r(at.close) : null;
     json.at = at
       ? {
@@ -209,6 +308,7 @@ export function summarizeHistory(data: HistoryData, req: HistoryRequest, opts: S
           ...(opts.amount !== undefined
             ? { converted: Number((opts.amount * at.close).toFixed(opts.amountDecimals ?? opts.decimals)) }
             : {}),
+          ...(lost.length > 0 ? { note: `no close is known for ${namedDays(lost)}; this is the last one before it` } : {}),
         }
       : { requested: req.date, date: null, close: null };
   }
@@ -216,6 +316,8 @@ export function summarizeHistory(data: HistoryData, req: HistoryRequest, opts: S
   if (series.length > 0) json.series = series.map(pair);
   return {
     json,
+    startDate: start.date,
+    endDate: end.date,
     startClose: r(start.close),
     endClose: r(end.close),
     changePct: pct(start.close, end.close),

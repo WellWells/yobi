@@ -1,92 +1,68 @@
-import type { BrowserWindow } from 'electron';
+import { stashRoot } from '../attachmentStash';
+import { botMediaTempDir } from '../botChat/mediaTemp';
+import { chatMediaDir } from '../chatMedia';
+import { limitsAgentFiles } from '../../shared/agentAccess';
+import { logAccess, logPolicy } from '../flow/agent/agentAccessLog';
+import { agentAccess, withRunAttachments } from '../flow/agent/agentAccess';
+import { agentReadFilter } from '../flow/agent/agentSandbox';
 import { ANY_PAGE_CONNECTOR_IDS, BUILTIN_LYRICS_SERVER_ID, BUILTIN_TRANSLATE_SERVER_ID, readsAnyPage } from '../../shared/builtinConnectors';
 import type { LinkSiteFilter } from '../../shared/linkRecognition';
 import { BUILTIN_AGENT_COMMAND, IPC } from '../../shared/types';
-import type {
-  AgentCommandResult,
-  AgentPendingFlow,
-  AgentRunState,
-  BotPlatform,
-  AgentTraceEvent,
-  AgentTracePayload,
-  AgentTurnRecord,
-  AnswerVideoList,
-  BotPageForward,
-  FlowDefinition,
-  PlaceCard,
-} from '../../shared/types';
-import { placeLineOf, type TurnPlace } from '../../shared/placeLine';
+import type { AgentPendingFlow, AgentRunState, AgentTraceEvent, AgentTracePayload, AgentTurnRecord, FlowDefinition } from '../../shared/types';
+import { placeLineOf } from '../../shared/placeLine';
 import { conversationFlowRefs } from '../flow/flowEdit';
-import { pickConversationTitle } from '../../shared/conversationTitle';
-import { attachmentMetaNames, type TurnButton } from '../../shared/conversationDoc';
 import { compactPreview } from '../../shared/textBudget';
-import { listOutputFiles } from '../files';
-import { deliverCommandResultToTempChat, saveCommandOutput } from './commandOutput';
 import { keptAttachmentPaths } from './turnAttachments';
 import { lyricsTranslationIntent } from '../../shared/lyricsTranslation';
 import { lyricsCommandInput, naturalLyricsInput } from '../../shared/lyricsInput';
-import { dropRepeatedLines } from './repeatedLines';
 import { lyricsVerdict, shownLyricsSong, withdraws, type LyricsSong } from './lyricsShown';
 import { runUrlShortcut } from './urlShortcut';
 import { resolveAnalysisTarget } from '../linkAnalysis';
 import { currentLinkSiteFilter, mapsLinksRecognized } from '../linkRecognition';
-import { placeReplyTo, placeTurnMedia, placeTurnOf } from '../maps/placeReply';
+import { placeReplyTo, placeTurnMedia, placeTurnOf, placeTurnShown } from '../maps/placeReply';
 import { linkRequestText } from '../botChat/wakeWord';
 import { botPageAnalyzeLinkOf, pageForwardOf, readBotRunPage } from '../pageRead/botPageLink';
 import { pageForwardMessage } from '../botChat/pageForward';
-import { getTempChatConversation, isTempChatMode } from '../tempChat';
+import { getTempChatConversation } from '../tempChat';
 import { sendLog, sendToRenderer } from '../helpers';
 import { runLogTag, withLogTag } from '../logScope';
 import { agentFailureRecord } from './agentFailureRecord';
-import { buildCombinedPromptFromPrefs, localizeUserFacingError, t } from '../i18n';
-import { agentPromptPrefs, agentRunIsOwner, prefsReshapeAnswers, renderAgentPrefsBlock } from './agentPrefs';
-import { getProviderLabel } from '../providers';
+import { buildCombinedPromptFromPrefs, getLangCache, t } from '../i18n';
+import { agentPromptPrefs, agentRunIsOwner, prefsReshapeAnswers, renderAgentPrefsBlock, spokenPrefsBlock } from './agentPrefs';
 import { getByokContextTokensForUrl } from '../providers/byokModelLimits';
 import { runAgent } from '../flow/agent/agentEngine';
 import { closeNotes, notesWaiting, openNotes, takeNotes } from '../flow/agent/runNotes';
 import { sendBuildEvent } from '../flow/flowBuildBroadcast';
-import { withWriteFailureNotice, writesAllFailed } from '../flow/agent/writeOutcome';
-import { buildActionFooter, withActionFooter } from '../flow/agent/actionOutcome';
-import { completionNotice, unreadPageAsked, withCompletionNotice } from '../flow/agent/completion';
 import { extractRecapLine } from './recapLine';
-import { withSourcesSection } from '../flow/agent/agentCitations';
-import { knowledgeEntriesFor, knowledgeOnlyBases, knowledgeOnlyRules } from '../flow/agent/agentKnowledge';
+import { readableKnowledge, missingSelectedLibrary, knowledgeEntriesFor, knowledgeOnlyBases, knowledgeOnlyRules } from '../flow/agent/agentKnowledge';
 import { agentRecapParts } from './recapPrompt';
-import { currentRecap } from '../../shared/recap';
-import { researchLabel } from '../../shared/researchIntent';
-import { mergeSnapshots } from '../flow/agent/evidenceLedger';
 import type { ActionRecord, EvidenceSnapshot } from '../flow/agent/evidenceLedger';
 import type { GoalIntent } from '../flow/agent/actionGate';
-import type { Fact } from '../flow/agent/toolContracts';
 import { loadConversation } from './conversationStore';
 import {
-  AgentRunError, AgentScopeError, BOT_TOOL_SCOPE, FULL_TOOL_SCOPE, isAllowedTool, isWebTool, withDocumentCapability,
-  withHotelReviewCapability, knowledgeOnlyScope, withKnowledgeCapability, withPictureCapability, withWebCapability,
+  BOT_TOOL_SCOPE, FULL_TOOL_SCOPE, WEB_TOOL_SCOPE, isWebTool, withDocumentCapability,
+  withHotelReviewCapability, knowledgeOnlyScope, withKnowledgeCapability, withPictureCapability,
+  withWebCapability,
 } from '../flow/agent/agentTools';
 import { agentDocumentKeeper, agentFileExporter, runDocuments } from './agentDocuments';
+import { chartKeeper, runCharts } from './agentCharts';
 import { agentVideoList, videoListAnswer, videoListTurnButtons } from './agentVideoList';
 import { attachedFileNames, isOfficeAttachment, modelUploads, officeWorkingCopies } from './agentWorkingCopies';
-import { isBuiltinTool } from '../flow/agent/agentBuiltins';
-import type { AgentBuiltinTool, FlowSaveRequest } from '../flow/agent/agentBuiltins';
-import type { AgentToolScope } from '../flow/agent/agentTools';
-import type { AgentRunFailure, AgentScopeFailure } from '../flow/agent/agentTools';
+import type { FlowSaveRequest } from '../flow/agent/agentBuiltins';
 import { buildAgentConfirm, connectorApprovalText, shellApprovalText } from './agentConfirm';
 import { addTrustedShellCommands, trustedShellCommands } from './trustedCommands';
 import { flowApprovalText } from './flowApprovalText';
 import { botRunRecipients } from '../flow/botRecipientDirectory';
-import { choiceAsStored, numberedQuestion } from '../flow/agent/shellApproval';
+import { numberedQuestion } from '../flow/agent/shellApproval';
 import { measureTokens } from '../tokenMeter';
 import { usageSpentBy } from '../tokenSpent';
-import type { TokenUsage } from '../../shared/tokenEstimate';
 import type { AgentProgress, McpConfirmRequest, ShellConfirmRequest } from '../flow/agent/agentEngine';
-import {
-  deleteRunState, isBotRun, loadRunState, readRunConnectors, registerRun, saveRunState, unregisterRun,
-} from '../flow/agent/agentRunStore';
+import { askedOfRun, deleteRunState, isBotRun, readRunConnectors, registerRun, saveRunState, unregisterRun } from '../flow/agent/agentRunStore';
+import { askerLocale, inAskerLanguage } from '../askerLanguage';
 import { publicWebOnlyIf } from '../net/publicWebScope';
-import type { CommandOrigin } from './commandOrigin';
-import type { FlowManager } from '../flow';
-import type { MemoryNote } from '../../shared/userMemory';
-import type { AgentMemoryContext } from './agentMemory';
+import { currentWebCaller } from '../webClient/webCaller';
+import { heldFileFlow } from '../webClient/webGuards';
+import { mayRunFromChat, onlyAtComputer } from '../flow/agent/agentFlowRun';
 import { agentMemoryBlock, resolveAgentMemory, settleAgentMemory } from './agentMemory';
 import { noteRunOutcome, runInMetricDomain } from '../llmMeter';
 import { agentRunMetricOutcome } from './agentRunMetrics';
@@ -96,301 +72,33 @@ import { config } from '../config';
 import { languageForLocale } from '../../shared/localeLanguage';
 import { answerScript } from '../../shared/answerLanguage';
 import { agentImageFinder, agentPictureDrawer, agentPictureKeeper, runPictures } from './agentPictures';
+import type { AgentRunDeps, AgentRunRequest, AgentRunOutcome } from './agentRunRequest';
+import { agentFailureText, changesMade, finishedAnswerText, finishedRecap, progressText } from './agentRunText';
+import { loadPriorRuns, conversationRecap, PRIVATE_STEP, stepsOfRun, priorEvidenceOf } from './agentPriorRuns';
+import type { PriorRuns } from './agentPriorRuns';
+import { lyricsDisplay, isEphemeralDelivery, deliverResult } from './agentDelivery';
+import type { DeliverArgs } from './agentDelivery';
 
-type Strings = Record<string, string>;
-
-const SCOPE_ERROR_KEYS: Record<AgentScopeFailure, string> = {
-  'not-connected': 'mcp.command.notConnected',
-  'no-room': 'mcp.command.noRoom',
-};
-
-const RUN_ERROR_KEYS: Record<AgentRunFailure, string> = {
-  invalid_output: 'agent.error.incomplete',
-  step_limit: 'agent.error.stepLimit',
-  stale_provider: 'agent.error.staleProvider',
-};
-
-function agentFailureText(err: unknown, strings: Strings, command: string, providerUrl: string): string {
-  if (err instanceof AgentScopeError) return t(strings, SCOPE_ERROR_KEYS[err.reason], { command });
-  if (err instanceof AgentRunError) {
-    return t(strings, RUN_ERROR_KEYS[err.reason], { provider: err.provider || getProviderLabel(providerUrl) });
-  }
-  return localizeUserFacingError(err instanceof Error ? err.message : String(err), strings);
-}
-
-export interface AgentRunDeps {
-  flowManager?: FlowManager;
-  getMainWin: () => BrowserWindow | null;
-}
-
-export interface AgentRunWatch {
-  trace: (event: AgentTraceEvent) => void;
-  progress: (progress: AgentProgress, text: string) => void;
-}
-
-export interface AgentRunRequest {
-  state: AgentRunState;
-  resumeFrom?: AgentTurnRecord[];
-  strings: Strings;
-  deliveredPrompt?: string;
-  origin?: CommandOrigin;
-  modelNamed?: boolean;
-  onProgressText?: (text: string) => void;
-  watch?: AgentRunWatch;
-  readAnywhere?: boolean;
-  toolScope?: AgentToolScope;
-  memory?: AgentMemoryContext;
-  linkQuestions?: boolean;
-  allowedMcpServerIds?: readonly string[];
-  deniedMcpServerIds?: readonly string[];
-  shellInChat?: boolean;
-  shellTrustInChat?: boolean;
-  connectorChangesInChat?: true | readonly string[];
-  flowsInChat?: { owner: boolean; requester: { platform: BotPlatform; userId: string } };
-  fileLabel?: string;
-  videoListButtons?: boolean;
-}
-
-export interface AgentRunOutcome extends AgentCommandResult {
-  inlineLyrics?: true;
-  answer?: string;
-  title?: string;
-  memoryNotes?: MemoryNote[];
-  shellApproval?: boolean;
-  files?: string[];
-  documents?: string[];
-  pageForward?: BotPageForward;
-  leadPhotos?: string[];
-  placeCard?: PlaceCard;
-  pictureUrls?: string[];
-  videoList?: AnswerVideoList;
-}
+export type { AgentRunDeps, AgentRunWatch, AgentRunRequest, AgentRunOutcome } from './agentRunRequest';
+export { progressText } from './agentRunText';
 
 function summarizeGoal(goal: string): string {
   return compactPreview(goal, 96);
 }
 
-const BUILTIN_PROGRESS_KEYS: Record<AgentBuiltinTool, string> = {
-  assess_flow: 'agent.progress.assessFlow',
-  build_flow: 'agent.progress.buildFlow',
-  edit_flow: 'agent.progress.editFlow',
-  run_flow: 'agent.progress.runFlow',
-  delegate: 'agent.progress.delegate',
-  draw_image: 'agent.progress.drawImage',
-  image_search: 'agent.progress.imageSearch',
-  agoda_reviews: 'agent.progress.agodaReviews',
-  export_file: 'agent.progress.exportFile',
-  use_skill: 'agent.progress.useSkill',
-  movie_info: 'agent.progress.movieInfo',
-  price_search: 'agent.progress.priceSearch',
-  ai_usage: 'agent.progress.aiUsage',
-  kb_search: 'agent.progress.kbSearch',
-  statute: 'agent.progress.statute',
-  court_search: 'agent.progress.courtSearch',
-  court_read: 'agent.progress.courtRead',
-  legal_source: 'agent.progress.legalSource',
-};
-
-export function progressText(progress: AgentProgress, strings: Strings): string {
-  if (progress.stage === 'connecting') return t(strings, 'agent.progress.connecting', { server: progress.server });
-  if (progress.stage !== 'tool') return t(strings, 'agent.progress.thinking');
-  if (progress.server) return t(strings, 'agent.progress.tool', { tool: progress.server });
-  if (isBuiltinTool(progress.tool)) return t(strings, BUILTIN_PROGRESS_KEYS[progress.tool]);
-  if (!isAllowedTool(progress.tool)) return t(strings, 'agent.progress.connector');
-  const research = progress.tool === 'research' ? researchLabel(progress.depth, (key) => t(strings, key)) : null;
-  return t(strings, 'agent.progress.tool', { tool: research ?? t(strings, `flow.skill.${progress.tool}`) });
-}
-
-const PRIOR_RUNS_LIMIT = 8;
-
-function snapshotOf(run: AgentRunState, withObservations: boolean): EvidenceSnapshot {
-  return {
-    facts: (run.evidence?.facts ?? []) as Fact[],
-    actions: (run.evidence?.actions ?? []) as unknown as ActionRecord[],
-    ...(withObservations
-      ? {
-          observations: run.turns
-            .filter((turn) => turn.status === 'ok' && turn.observation)
-            .map((turn) => `${JSON.stringify(turn.config)}\n${turn.observation}`),
-        }
-      : {}),
-  };
-}
-
-interface PriorRuns {
-  runs: AgentRunState[];
-  userWords: string;
-  answers?: string;
-  holdsPrivate?: boolean;
-}
-
-async function loadPriorRuns(state: AgentRunState, origin: CommandOrigin): Promise<PriorRuns> {
-  if (isEphemeralDelivery(origin)) {
-    const turns = (await getTempChatConversation())?.turns ?? [];
-    return { runs: [], userWords: '', answers: turns.map((turn) => turn.response).join('\n'), holdsPrivate: turns.length > 0 };
-  }
-  if (!state.conversationPath) return { runs: [], userWords: '' };
-  const doc = (await loadConversation(state.conversationPath))?.doc;
-  const runIds = [...new Set((doc?.turns ?? [])
-    .map((turn) => turn.meta.r)
-    .filter((id): id is string => Boolean(id) && id !== state.runId))].slice(-PRIOR_RUNS_LIMIT);
-  const runs = await Promise.all(runIds.map((id) => loadRunState(id).catch(() => null)));
-  return {
-    runs: runs.filter((run): run is AgentRunState => run !== null),
-    userWords: (doc?.turns ?? []).map((turn) => turn.prompt).join('\n'),
-    answers: (doc?.turns ?? []).map((turn) => turn.response).join('\n'),
-    ...((doc?.turns ?? []).some((turn) => turn.meta.a?.length) ? { holdsPrivate: true } : {}),
-  };
-}
-
-async function conversationRecap(state: AgentRunState, origin: CommandOrigin): Promise<string | undefined> {
-  const doc = isEphemeralDelivery(origin)
-    ? await getTempChatConversation()
-    : state.conversationPath ? (await loadConversation(state.conversationPath))?.doc : null;
-  return doc ? currentRecap(doc)?.text : undefined;
-}
-
-type PriorStep = Pick<AgentTurnRecord, 'tool' | 'config' | 'observation'>;
-
-const PRIVATE_STEP: PriorStep = { tool: 'file_read', config: {}, observation: '' };
-
-function stepsOfRun(run: AgentRunState): PriorStep[] {
-  const own = run.turns.flatMap((turn) => [...(turn.subagentSteps ?? []).map(({ tool }) => ({ tool, config: {}, observation: '' })), turn]);
-  return run.attachments?.length ? [PRIVATE_STEP, ...own] : own;
-}
-
-function priorEvidenceOf(prior: PriorRuns, state: AgentRunState, resuming: boolean): EvidenceSnapshot | undefined {
-  const snapshots: EvidenceSnapshot[] = prior.runs.map((run) => snapshotOf(run, true));
-  if (prior.userWords) snapshots.push({ facts: [], actions: [], userWords: prior.userWords });
-  if (resuming && state.evidence) snapshots.push(snapshotOf(state, false));
-  return snapshots.length > 0 ? mergeSnapshots(snapshots) : undefined;
-}
-
-interface DeliverArgs {
-  displayText?: string;
-  providerName?: string;
-  prompt: string;
-  title: string;
-  answer: string;
-  resolvedTarget: string;
-  strings: Strings;
-  origin: CommandOrigin;
-  command: string;
-  conversationPath?: string;
-  usage?: TokenUsage;
-  attachments?: string[];
-  runId?: string;
-  stepTitle?: string;
-  choices?: string[];
-  memoryNotes?: MemoryNote[];
-  recap?: string;
-  fileLabel?: string;
-  startedAt?: number;
-  pictures?: string[];
-  documents?: string[];
-  leadPhotos?: string[];
-  place?: TurnPlace;
-  buttons?: TurnButton[];
-}
-
-function lyricsDisplay(answer: string, shown: ReadonlySet<string>): string {
-  const own = answer ? dropRepeatedLines(answer, shown) : '';
-  return [...(own ? [own] : []), ...shown].join('\n\n');
-}
-
-function isEphemeralDelivery(origin: CommandOrigin): boolean {
-  return origin === 'app' && isTempChatMode();
-}
-
-async function deliverResult(args: DeliverArgs): Promise<AgentRunOutcome> {
-  const {
-    prompt, title, answer, resolvedTarget, strings, origin, command,
-    conversationPath, usage, attachments, runId, stepTitle, choices, memoryNotes, recap, fileLabel, startedAt, pictures, documents,
-    leadPhotos, displayText, place, buttons,
-  } = args;
-  const conversationTitle = pickConversationTitle({ resolved: title, prompt });
-  const shown = [...(leadPhotos ?? []), ...(pictures ?? [])];
-  const drawn = {
-    ...(displayText ? { displayText } : {}),
-    ...(shown.length > 0 ? { chatMedia: shown } : {}),
-    ...(documents?.length ? { files: documents } : {}),
-    ...(place ? { place } : {}),
-    ...(buttons?.length ? { buttons } : {}),
-  };
-  const sent = {
-    ...(displayText && !pictures?.length && !documents?.length && !leadPhotos?.length && !memoryNotes?.length ? { inlineLyrics: true as const } : {}),
-    ...(pictures?.length ? { files: pictures } : {}),
-    ...(documents?.length ? { documents } : {}),
-    ...(leadPhotos?.length ? { leadPhotos } : {}),
-  };
-  const attached = attachmentMetaNames(attachments ?? []);
-  const attachmentFiles = await keptAttachmentPaths(attachments ?? [], isEphemeralDelivery(origin));
-  const markdownOptions = {
-    prompt,
-    turnMeta: {
-      c: command,
-      ...(attached.length > 0 ? { a: attached } : {}),
-      ...(runId ? { r: runId } : {}),
-      ...(choices?.length ? { ch: choices.map(choiceAsStored) } : {}),
-      ...(memoryNotes?.length ? { mem: memoryNotes } : {}),
-    },
-    response: answer,
-    title: conversationTitle,
-    provider: args.providerName ?? getProviderLabel(resolvedTarget),
-    providerLabel: strings['md.provider'] ?? 'Provider',
-    promptLabel: strings['md.prompt'] ?? 'Prompt',
-    responseLabel: strings['md.response'] ?? 'Response',
-    timestampLabel: strings['md.timestamp'] ?? 'Time',
-  };
-
-  if (isEphemeralDelivery(origin)) {
-    deliverCommandResultToTempChat({
-      markdownOptions,
-      prompt,
-      response: answer,
-      providerLabel: markdownOptions.provider,
-      command,
-      ...(attachments?.length ? { attachments, attachmentFiles } : {}),
-      ...(usage ? { usage } : {}),
-      ...(runId ? { runId } : {}),
-      ...(stepTitle ? { stepTitle } : {}),
-      ...(choices?.length ? { choices } : {}),
-      ...(memoryNotes?.length ? { memoryNotes } : {}),
-      ...(recap !== undefined ? { recap } : {}),
-      ...(startedAt !== undefined ? { startedAt } : {}),
-      ...drawn,
-    });
-    return { success: true, answer: displayText ?? answer, title: conversationTitle, ...(memoryNotes?.length ? { memoryNotes } : {}), ...sent };
-  }
-
-  const filePath = await saveCommandOutput({
-    conversationPath,
-    markdownOptions,
-    prompt: markdownOptions.prompt,
-    response: markdownOptions.response,
-    providerLabel: markdownOptions.provider,
-    command,
-    ...(attachments?.length ? { attachments, attachmentFiles } : {}),
-    ...(runId ? { runId } : {}),
-    ...(stepTitle ? { stepTitle } : {}),
-    ...(choices?.length ? { choices } : {}),
-    ...(memoryNotes?.length ? { memoryNotes } : {}),
-    ...(recap !== undefined ? { recap } : {}),
-    ...(fileLabel ? { fileLabel } : {}),
-    ...(startedAt !== undefined ? { startedAt } : {}),
-    ...drawn,
-    usage,
-  });
-  sendToRenderer(IPC.FILE_LIST, await listOutputFiles());
-  return { success: true, filePath, answer: displayText ?? answer, title: conversationTitle, ...(memoryNotes?.length ? { memoryNotes } : {}), ...sent };
-}
-
 export function executeAgentRun(deps: AgentRunDeps, request: AgentRunRequest): Promise<AgentRunOutcome> {
   const { state, resumeFrom, strings } = request;
   const origin = request.origin ?? 'app';
-  const deliveredPrompt = request.deliveredPrompt ?? state.goal;
+  const deliveredPrompt = request.deliveredPrompt ?? askedOfRun(state).prompt;
   const flowManager = deps.flowManager;
   if (!flowManager) return Promise.resolve({ success: false, error: t(strings, 'agent.error.unavailable') });
+  const web = origin === 'app' ? currentWebCaller() : undefined;
+  if (origin === 'app') {
+    if (web) state.phone = true;
+    else delete state.phone;
+  }
+  const reviewedHere = (flow: FlowDefinition): boolean =>
+    web !== undefined && !mayRunFromChat({ ...flow, enabled: false }, { owner: true });
 
   const { runId, goal } = state;
   let providerUrl = state.providerUrl;
@@ -426,6 +134,7 @@ export function executeAgentRun(deps: AgentRunDeps, request: AgentRunRequest): P
   const attempt = async (taskId?: string): Promise<AgentRunOutcome> => {
     startedAt = Date.now();
     let releaseFound = (): void => {};
+    const earlierActions = state.evidence?.actions?.length ?? 0;
     try {
       const before = state.conversationPath;
       await adoptRunConversation(state);
@@ -434,7 +143,7 @@ export function executeAgentRun(deps: AgentRunDeps, request: AgentRunRequest): P
       }
       const report = (progress: AgentProgress): void => {
         const text = progressText(progress, strings);
-        if (taskId) flowManager.setQueueTaskProgress(taskId, text);
+        if (taskId) flowManager.setQueueTaskProgress(taskId, request.asker ? progressText(progress, getLangCache()) : text);
         request.onProgressText?.(text);
         request.watch?.progress(progress, text);
       };
@@ -445,11 +154,21 @@ export function executeAgentRun(deps: AgentRunDeps, request: AgentRunRequest): P
         state.updatedAt = new Date().toISOString();
         void saveRunState(state);
       };
-      if (!resumeFrom?.length && state.attachments?.length && !isEphemeralDelivery(origin)) {
+      if (state.attachments?.length) {
+        const filter = limitsAgentFiles(agentAccess()) ? await agentReadFilter() : undefined;
+        for (const file of state.attachments) {
+          const reason = await filter?.(file) ?? 'allowed';
+          logAccess('attachment', reason, { target: file });
+          if (reason !== 'allowed') {
+            throw new Error(t(strings, 'agent.error.restrictedAttachment'));
+          }
+        }
+      }
+      if (state.attachments?.length && !isEphemeralDelivery(origin)) {
         const kept = await keptAttachmentPaths(state.attachments, false);
         state.attachments = state.attachments.map((file, index) => kept[index] || file);
       }
-      const turnAttachments = resumeFrom?.length ? undefined : state.attachments;
+      const turnAttachments = askedOfRun(state).attachments;
       const lyricsReplies = new Set(state.pendingLyrics ?? []);
       const lyricsSongs = new Map<string, LyricsSong>();
       const keepLyrics = (text: string, result?: string): void => {
@@ -472,7 +191,7 @@ export function executeAgentRun(deps: AgentRunDeps, request: AgentRunRequest): P
         && (!request.allowedMcpServerIds || request.allowedMcpServerIds.includes(id)) && !request.deniedMcpServerIds?.includes(id);
       const lyricsAccess = config.lyricsConnectorEnabled && allowsConnector(BUILTIN_LYRICS_SERVER_ID);
       const canFindLyrics = connectors.includes(BUILTIN_LYRICS_SERVER_ID) && lyricsAccess;
-      const translation = !resumeFrom?.length && !turnAttachments?.length ? lyricsTranslationIntent(goal, config.locale) : null;
+      const translation = !resumeFrom?.length && !turnAttachments.length ? lyricsTranslationIntent(goal, askerLocale()) : null;
       if (translation) {
         const { lyricsTranslationReply, previousLyrics } = await import('../lyrics/lyricsTranslation');
         const doc = translation.lookup ? null : isEphemeralDelivery(origin) ? await getTempChatConversation()
@@ -487,7 +206,7 @@ export function executeAgentRun(deps: AgentRunDeps, request: AgentRunRequest): P
             conversationPath: state.conversationPath, recap: recapFor(null) });
         }
       }
-      const lyricInput = canFindLyrics && !request.modelNamed && !resumeFrom?.length && !turnAttachments?.length && !state.replyTo
+      const lyricInput = canFindLyrics && !request.modelNamed && !resumeFrom?.length && !turnAttachments.length && !state.replyTo
         ? (lyricsOnly ? lyricsCommandInput(goal) : naturalLyricsInput(goal)) : null;
       if (lyricInput) {
         const { findLyrics } = await import('../lyrics/lyricsConnection');
@@ -504,17 +223,18 @@ export function executeAgentRun(deps: AgentRunDeps, request: AgentRunRequest): P
         }
       }
 
-      const answerPrefs = agentPromptPrefs(await agentRunIsOwner(origin, request.memory));
+      const answerPrefs = request.asker?.prefs ?? agentPromptPrefs(await agentRunIsOwner(origin, request.memory));
 
       const placeText = origin === 'bot' ? linkRequestText(goal).trim() : goal.trim();
       const placeLine = mapsLinksRecognized() && !resumeFrom?.length && !state.attachments?.length && !state.replyTo
-        && !state.knowledgeOnly && (origin === 'bot' || state.web !== false)
+        && !state.knowledgeOnly && !pageReadersOff
         ? placeLineOf(placeText)
         : null;
       const placeReply = placeLine && !request.modelNamed ? await placeReplyTo(placeText, strings, controller.signal) : null;
       if (placeReply) {
         const { title, answer, source, place } = placeTurnOf(placeReply, strings);
-        const media = await placeTurnMedia(placeReply);
+        const { media, widgets } = origin === 'bot' ? { media: await placeTurnMedia(placeReply, controller.signal), widgets: [] } : await placeTurnShown(placeReply, controller.signal);
+        controller.signal.throwIfAborted();
         emit({ kind: 'done', title });
         const delivered = await deliver({
           prompt: deliveredPrompt,
@@ -529,6 +249,7 @@ export function executeAgentRun(deps: AgentRunDeps, request: AgentRunRequest): P
           recap: recapFor(null),
           ...(media.length > 0 ? { pictures: media } : {}),
           ...(place ? { place } : {}),
+          ...(widgets.length > 0 ? { widgets } : {}),
         });
         return {
           ...delivered,
@@ -537,7 +258,7 @@ export function executeAgentRun(deps: AgentRunDeps, request: AgentRunRequest): P
         };
       }
 
-      const botLinks = origin === 'bot' && !placeLine && !resumeFrom?.length && !state.attachments?.length;
+      const botLinks = origin === 'bot' && !placeLine && !pageReadersOff && !state.knowledgeOnly && !resumeFrom?.length && !state.attachments?.length;
       const allows: LinkSiteFilter = (site) => currentLinkSiteFilter()(site);
       const analyzeLink = botLinks ? botPageAnalyzeLinkOf(goal, allows) : null;
       if (analyzeLink && !request.modelNamed) {
@@ -569,13 +290,15 @@ export function executeAgentRun(deps: AgentRunDeps, request: AgentRunRequest): P
         void saveRunState(state);
       }
 
-      const readsLink = placeLine !== null || ((state.web !== false || analyzeLink) && connectors.length === 0);
+      const readsLink = placeLine !== null
+        || (!state.knowledgeOnly && (state.web !== false || analyzeLink) && connectors.length === 0);
       if (readsLink && !resumeFrom?.length && !state.attachments?.length && !state.replyTo && !state.linkedPage) {
         report({ stage: 'thinking' });
         const { result: shortcut, usage: shortcutUsage } = await measureTokens(
           () => runUrlShortcut(placeLine ? placeText : analyzeLink ?? goal, providerUrl, flowManager.getExecutorDeps(), strings, controller.signal, {
             mapQuestions: request.linkQuestions === true,
             ...(request.modelNamed ? { preserveTarget: true } : {}),
+            ...(request.modelOnly ? { onlyTarget: true } : {}),
             ...(origin !== 'bot' ? { hotelReviews: true } : {}),
             ...(answerPrefs ? { instruction: buildCombinedPromptFromPrefs(answerPrefs, strings) } : {}),
           }),
@@ -612,14 +335,14 @@ export function executeAgentRun(deps: AgentRunDeps, request: AgentRunRequest): P
 
       const resuming = Boolean(resumeFrom?.length);
       const prior = await loadPriorRuns(state, origin).catch((): PriorRuns => ({ runs: [], userWords: '' }));
-      const priorEvidence = priorEvidenceOf(prior, state, resuming);
+      const priorEvidence = priorEvidenceOf(prior, state);
       const conversationFlows = conversationFlowRefs([...prior.runs, ...(resuming ? [state] : [])], () => flowManager.getAll());
       const recordFlow = (saved: FlowDefinition): FlowDefinition => {
         state.flows = [...(state.flows ?? []).filter((ref) => ref.id !== saved.id), { id: saved.id, name: saved.name }];
         void saveRunState(state);
         return saved;
       };
-      const previousActions = resuming ? state.evidence?.actions ?? [] : [];
+      const previousActions = (state.evidence?.actions ?? []) as ActionRecord[];
       const persistEvidence = (evidence: EvidenceSnapshot, actions: readonly ActionRecord[]): void => {
         state.evidence = { facts: evidence.facts, actions: [...previousActions, ...actions] };
       };
@@ -627,42 +350,57 @@ export function executeAgentRun(deps: AgentRunDeps, request: AgentRunRequest): P
       const flowRecipients = flowsInChat ? await botRunRecipients(flowsInChat) : undefined;
       const memory = await resolveAgentMemory(origin, request.memory);
       const userMemory = agentMemoryBlock(memory);
-      const prefsBlock = answerPrefs ? renderAgentPrefsBlock(answerPrefs) : '';
+      const prefsBlock = request.spoken ? spokenPrefsBlock(answerPrefs) : answerPrefs ? renderAgentPrefsBlock(answerPrefs) : '';
       const recap = origin === 'app'
         ? agentRecapParts(await conversationRecap(state, origin).catch(() => undefined))
         : null;
 
-      if (state.workingCopies === undefined && config.officeConnectorEnabled && state.attachments?.some(isOfficeAttachment)) {
-        state.workingCopies = await officeWorkingCopies(state.attachments);
+      const { reply } = state;
+      const uncopied = state.workingCopies === undefined ? state.attachments : reply && !reply.copied ? turnAttachments : undefined;
+      if (config.officeConnectorEnabled && uncopied?.some(isOfficeAttachment)) {
+        state.workingCopies = [...(state.workingCopies ?? []), ...await officeWorkingCopies(uncopied)];
+        if (reply) reply.copied = true;
         void saveRunState(state);
       }
-      const baseScope = request.toolScope ?? (origin === 'bot' ? BOT_TOOL_SCOPE : FULL_TOOL_SCOPE);
+      const baseScope = request.toolScope ?? (origin === 'bot' ? BOT_TOOL_SCOPE : web ? WEB_TOOL_SCOPE : FULL_TOOL_SCOPE);
       const readAnywhere = request.readAnywhere === true;
       const attachedFiles = await attachedFileNames(state.attachments, state.workingCopies);
-      const uploads = modelUploads(providerUrl, state.attachments);
-      const knowledge = knowledgeEntriesFor(
+      const uploads = modelUploads(providerUrl, state.attachments && [...new Set([...turnAttachments, ...state.attachments])]);
+      const candidates = knowledgeEntriesFor(
         request.toolScope ? (request.toolScope.knowledge ?? []).map((entry) => entry.id) : origin === 'bot' ? [] : 'all',
         state.knowledgeIds ?? [],
         state.goal,
       );
+      const selected = state.knowledgeOnly ? state.knowledgeIds ?? [] : candidates.filter((kb) => kb.picked).map((kb) => kb.id);
+      const knowledge = limitsAgentFiles(agentAccess()) ? await readableKnowledge(candidates, selected) : candidates;
+      if (missingSelectedLibrary(selected, candidates, knowledge)) {
+        throw new Error(t(strings, 'agent.error.restrictedKnowledge'));
+      }
       const onlyBases = knowledgeOnlyBases(state, knowledge);
 
+      const inLocale = request.asker?.answerInLocale ?? config.syncSystemLanguageToModel;
       const { result: outcome, usage } = await measureTokens(() => runAgent(
         goal,
         providerUrl,
-        flowManager.getExecutorDeps(),
+        { ...flowManager.getExecutorDeps(), ...chartKeeper(state), drawsWidgets: origin === 'app' },
         {
           onProgress,
           onTrace: emit,
           onTurn,
+          saveEvidence: (evidence) => {
+            persistEvidence(evidence, evidence.actions);
+            return saveRunState(state);
+          },
           resumeFrom,
           resumePlan: state.plan,
           runId,
-          ...(origin === 'bot' ? { unattended: true } : {}),
+          ...(origin === 'bot' ? { unattended: true, ...(request.bot ? { bot: request.bot } : {}) } : {}),
+          ...(web ? { phone: true } : {}),
           ...(prefsBlock ? { answerPrefs: prefsBlock } : {}),
-          ...(prefsReshapeAnswers(answerPrefs) ? { prefsReshapeAnswers: true } : {}),
-          ...(config.syncSystemLanguageToModel ? { answerLanguage: languageForLocale(config.locale) } : {}),
-          ...(answerScript(goal, config.locale, config.syncSystemLanguageToModel) !== 'latin' ? { rejectLatinDoing: true } : {}),
+          ...(request.spoken || prefsReshapeAnswers(answerPrefs) ? { prefsReshapeAnswers: true } : {}),
+          ...(request.spoken || request.noQuestions ? { noQuestions: true } : {}),
+          ...(inLocale ? { answerLanguage: languageForLocale(askerLocale()) } : {}),
+          ...(answerScript(goal, askerLocale(), inLocale) !== 'latin' ? { rejectLatinDoing: true } : {}),
           ...(userMemory ? { userMemory } : {}),
           ...(recap ? { recapRule: recap.rule } : {}),
           ...(recap?.current ? { currentRecap: recap.current } : {}),
@@ -687,7 +425,7 @@ export function executeAgentRun(deps: AgentRunDeps, request: AgentRunRequest): P
           signal: controller.signal,
           ...(origin === 'app' ? { userNotes: { take: () => takeNotes(runId), waiting: () => notesWaiting(runId) } } : {}),
           getContextTokens: getByokContextTokensForUrl,
-          onConfirm: buildAgentConfirm(deps.getMainWin, strings, origin, runId),
+          onConfirm: buildAgentConfirm(deps.getMainWin, strings, origin, runId, web),
           ...(origin === 'app' || (origin === 'bot' && request.shellInChat && request.shellTrustInChat)
             ? { trustedShell: trustedShellCommands }
             : {}),
@@ -699,13 +437,13 @@ export function executeAgentRun(deps: AgentRunDeps, request: AgentRunRequest): P
             : {}),
           ...(origin === 'bot' && request.connectorChangesInChat
             ? {
-              connectorApproval: (req: McpConfirmRequest) => connectorApprovalText(req, strings),
+              connectorApproval: (req: McpConfirmRequest) => connectorApprovalText(req, strings, request.bot),
               ...(request.connectorChangesInChat === true ? {} : { connectorApprovalServers: request.connectorChangesInChat }),
             }
             : {}),
           ...(flowsInChat
             ? {
-              flowApproval: { hold: { owner: flowsInChat.owner, asker: flowsInChat.requester }, text: (req: FlowSaveRequest) => flowApprovalText(req, strings) },
+              flowApproval: { hold: { owner: flowsInChat.owner, asker: flowsInChat.requester }, text: (req: FlowSaveRequest) => flowApprovalText(req, strings, request.bot) },
               ...(flowRecipients ? { recipients: flowRecipients } : {}),
               onEnableFlow: (flowId: string) => flowManager.enableFlowFromAgent(flowId),
             }
@@ -747,12 +485,20 @@ export function executeAgentRun(deps: AgentRunDeps, request: AgentRunRequest): P
           keepDocuments: agentDocumentKeeper(state, { transient: origin === 'bot', inPlace: readAnywhere && origin !== 'bot' }),
           ownFiles: () => [...(state.attachments ?? []), ...(state.workingCopies ?? []), ...(state.documents ?? [])],
           ...(readAnywhere ? { readAnywhere: true } : {}),
+          ...(request.ownConversations === true
+            ? { ownConversations: () => (state.conversationPath ? { current: state.conversationPath } : {}) }
+            : {}),
           exportFile: agentFileExporter(state, { readsFiles: baseScope.skills.includes('file_read'), readAnywhere }, { transient: origin === 'bot' }),
           onSaveFlow: async (flow) => recordFlow(await flowManager.saveGeneratedFlow(flow)),
           ...(origin === 'app' ? { onEnableFlow: (flowId: string) => flowManager.enableFlowFromAgent(flowId) } : {}),
-          onReplaceFlow: async (flow) => recordFlow(await flowManager.replaceFlowFromAgent(flow)),
+          onReplaceFlow: async (flow) => recordFlow(await flowManager.replaceFlowFromAgent(reviewedHere(flow) ? { ...flow, enabled: false } : flow)),
           listFlows: () => flowManager.getAll(),
-          onRunFlow: (flowId) => flowManager.queueExecution(flowId, undefined, origin === 'bot' ? 'bot' : 'ui'),
+          onRunFlow: async (flowId, inputs) => {
+            const flow = flowManager.getAll().find(({ id }) => id === flowId);
+            if (web && flow && (onlyAtComputer(flow) || await heldFileFlow(flow))) throw new Error(t(strings, 'web.refused.here'));
+            const runInputs = Object.keys(inputs).length > 0 ? inputs : undefined;
+            return flowManager.queueExecutionWithId(flowId, undefined, origin === 'bot' && !web ? 'bot' : 'ui', undefined, controller.signal, runInputs).result;
+          },
           ...(conversationFlows.length > 0 ? { conversationFlows } : {}),
           onFlowBuild: (event) => sendBuildEvent(runId, event, strings),
           ...(connectors.length > 0 && !onlyBases ? { mcpServerIds: connectors } : {}),
@@ -784,7 +530,7 @@ export function executeAgentRun(deps: AgentRunDeps, request: AgentRunRequest): P
           conversationPath: state.conversationPath,
           usage,
           attachments: turnAttachments,
-          ...(isEphemeralDelivery(origin) ? {} : { runId }),
+          runId,
           ...(choices.length > 0 ? { choices } : {}),
           recap: recapFor(null),
         });
@@ -824,19 +570,8 @@ export function executeAgentRun(deps: AgentRunDeps, request: AgentRunRequest): P
         return { success: false, error: state.error };
       }
 
-      const footer = buildActionFooter(actions, (key, vars) => t(strings, key, vars));
-      const sourced = withSourcesSection(answer, outcome.sources, t(strings, 'search.output.sources'));
-      const unread = unreadPageAsked(state.goal, state.turns, outcome.completion);
-      const answered = withCompletionNotice(sourced, unread
-        ? t(strings, 'agent.page.needsSignIn', { url: unread })
-        : completionNotice(outcome.completion, (key, vars) => t(strings, key, vars)));
-      const finalAnswer = writesAllFailed(outcome.writes) && !footer
-        ? withWriteFailureNotice(
-          answered,
-          outcome.writes,
-          t(strings, 'agent.writes.allFailed', { count: String(outcome.writes.attempted) }),
-        )
-        : withActionFooter(answered, footer);
+      const told = [...previousActions, ...actions];
+      const finalAnswer = finishedAnswerText(answer, outcome, told, state, strings);
       const pictures = runPictures(state);
       const documents = runDocuments(state, undefined, undefined, readAnywhere && origin !== 'bot');
       const videoList = state.videoList && !lyricsReplies.size
@@ -868,9 +603,10 @@ export function executeAgentRun(deps: AgentRunDeps, request: AgentRunRequest): P
         attachments: turnAttachments,
         ...(ephemeral || state.turns.length === 0 ? {} : { runId }),
         ...(memoryNotes.length > 0 ? { memoryNotes } : {}),
-        recap: recapFor(recapLine),
+        recap: recapFor(finishedRecap(recapLine, outcome, told, strings)),
         pictures,
         documents,
+        ...await runCharts(state, finalAnswer),
         ...(videoList ? { buttons: videoListTurnButtons(videoList) } : {}),
         ...(lyricsReplies.size ? { displayText: lyricsDisplay(lyricsOnly ? '' : finalAnswer, lyricsReplies) } : {}),
       });
@@ -878,8 +614,9 @@ export function executeAgentRun(deps: AgentRunDeps, request: AgentRunRequest): P
     } catch (err: unknown) {
       const aborted = controller.signal.aborted;
       if (!aborted) controller.abort();
+      const made = aborted ? changesMade(state.evidence?.actions?.slice(earlierActions), strings) : [];
       const message = aborted
-        ? t(strings, 'agent.error.cancelled')
+        ? [t(strings, 'agent.error.cancelled'), ...made].join('\n')
         : agentFailureText(err, strings, command, providerUrl);
       const raw = err instanceof Error ? err.message : String(err);
       const detail = !aborted && raw !== message ? raw : undefined;
@@ -893,16 +630,20 @@ export function executeAgentRun(deps: AgentRunDeps, request: AgentRunRequest): P
       await saveRunState(state);
       emit(aborted ? { kind: 'cancelled' } : { kind: 'failed', error: message });
       sendLog(`❌ [Agent] ${message}${detail ? ` — ${detail}` : ''}`);
-      return { success: false, error: message };
+      return { success: false, error: message, ...(made.length > 0 ? { madeChanges: true as const } : {}) };
     } finally {
       releaseFound();
       unregisterRun(runId);
     }
   };
 
-  const run = (taskId?: string): Promise<AgentRunOutcome> => withLogTag(runLogTag(runId), () => publicWebOnlyIf(origin === 'bot' || isBotRun(state), () => runInMetricDomain('agent', async () => {
+  const run = (taskId?: string): Promise<AgentRunOutcome> => withLogTag(runLogTag(runId), () => publicWebOnlyIf(origin === 'bot' || isBotRun(state), () => inAskerLanguage(request.asker && { locale: request.asker.locale, strings }, () => runInMetricDomain('agent', async () => {
     const alreadyCounted = state.metricCounted === true;
-    const result = withUnreadNotes(await attempt(taskId));
+    logPolicy(origin, request.readAnywhere === true);
+    const result = withUnreadNotes(await withRunAttachments({
+      files: () => state.attachments ?? [],
+      roots: () => [stashRoot(), botMediaTempDir(), chatMediaDir()],
+    }, () => attempt(taskId)));
     const outcome = alreadyCounted ? null : agentRunMetricOutcome(result, state);
     if (outcome) noteRunOutcome('agent', outcome);
     if (outcome && outcome !== 'success') {
@@ -910,7 +651,7 @@ export function executeAgentRun(deps: AgentRunDeps, request: AgentRunRequest): P
       await saveRunState(state);
     }
     return result;
-  })));
+  }))));
 
   if (origin === 'app') openNotes(runId);
   const withUnreadNotes = (result: AgentRunOutcome): AgentRunOutcome => {

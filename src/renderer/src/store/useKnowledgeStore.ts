@@ -4,6 +4,7 @@ import type { KnowledgeStatus } from '../../../shared/knowledgeStatus';
 
 interface KnowledgeState {
   bases: KnowledgeBase[];
+  loaded: boolean;
   statuses: Record<string, KnowledgeStatus>;
   setBases: (bases: KnowledgeBase[]) => void;
   setStatuses: (statuses: KnowledgeStatus[]) => void;
@@ -18,9 +19,12 @@ export function sameFields<T extends object>(a: T | undefined, b: T): boolean {
 
 export const useKnowledgeStore = create<KnowledgeState>((set) => ({
   bases: [],
+  loaded: false,
   statuses: {},
   setBases: (bases) => set((state) => (
-    bases.length === state.bases.length && bases.every((base, i) => sameBase(state.bases[i], base)) ? state : { bases }
+    state.loaded && bases.length === state.bases.length && bases.every((base, i) => sameBase(state.bases[i], base))
+      ? state
+      : { bases, loaded: true }
   )),
   setStatuses: (list) => set((state) => {
     const statuses = Object.fromEntries(list.map((status) => {

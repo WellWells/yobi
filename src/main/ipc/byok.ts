@@ -1,12 +1,13 @@
 import { ipcMain } from 'electron';
 import { randomUUID } from 'node:crypto';
-import { ANALYSIS_TARGET_FIELDS, BYOK_PROVIDER_TYPES, IPC, PROVIDER_URLS, byokIdFromUrl, byokGroupIdFromUrl, detectByokProviderType, resolveByokConcurrency } from '../../shared/types';
+import { BYOK_PROVIDER_TYPES, IPC, detectByokProviderType, resolveByokConcurrency } from '../../shared/types';
 import { storedByokConcurrency } from '../configNormalizers';
 import type { ByokConnectionProbe, ByokGroupSaveRequest, ByokInstanceSaveRequest, ByokKeyTestResult, ByokModelsResult, ByokProviderType, ByokSettingsSnapshot, ByokTestResult } from '../../shared/types';
 import { isHttpUrl } from '../../shared/webUrl';
+import { setChatTarget } from '../chatTarget';
 import { config, saveConfig } from '../config';
-import type { ByokInstance } from '../configTypes';
-import { maskToken, sendLog } from '../helpers';
+import type { ByokInstance, Config } from '../configTypes';
+import { maskToken, sendLog, sendToRenderer } from '../helpers';
 import { listByokModels } from '../providers/byokClient';
 import { BYOK_PROBE_TIMEOUT_MS, probeByokKey, testByokKeys } from '../byokKeyTest';
 import type { ByokProbeOutcome } from '../byokKeyTest';
@@ -50,17 +51,6 @@ export function applyByokConcurrency(id: string, raw: unknown): boolean {
   return true;
 }
 
-function isDanglingByokTarget(url: string): boolean {
-  const instanceId = byokIdFromUrl(url);
-  if (instanceId) return !config.byokInstances.some((instance) => instance.id === instanceId);
-  const groupId = byokGroupIdFromUrl(url);
-  if (groupId) {
-    const group = config.byokGroups.find((entry) => entry.id === groupId);
-    return !group || group.memberIds.length === 0;
-  }
-  return false;
-}
-
 function pruneHiddenByokIds(): void {
   const keyIds = new Set(config.byokInstances.map((instance) => instance.id));
   const groupIds = new Set(config.byokGroups.map((group) => group.id));
@@ -74,25 +64,11 @@ function pruneHiddenByokIds(): void {
   saveConfig({ hiddenByokIds: nextKeys, hiddenByokGroupIds: nextGroups });
 }
 
-function resetDanglingModelTargets(): void {
-  let changed = false;
-  if (isDanglingByokTarget(config.telegram.llmDirect.targetUrl)) {
-    config.telegram.llmDirect = { ...config.telegram.llmDirect, targetUrl: '' };
-    changed = true;
-  }
-  if (isDanglingByokTarget(config.line.llmDirect.targetUrl)) {
-    config.line.llmDirect = { ...config.line.llmDirect, targetUrl: '' };
-    changed = true;
-  }
-  const linkAnalysis = { ...config.linkAnalysis };
-  for (const field of ANALYSIS_TARGET_FIELDS) {
-    if (!isDanglingByokTarget(linkAnalysis[field])) continue;
-    linkAnalysis[field] = '';
-    changed = true;
-  }
-  if (!changed) return;
-  config.linkAnalysis = linkAnalysis;
-  saveConfig({ telegram: config.telegram, line: config.line, linkAnalysis });
+function saveAfterDeleting(left: Pick<Partial<Config>, 'byokInstances' | 'byokGroups'>): void {
+  const chatModel = config.targetUrl;
+  saveConfig(left);
+  sendToRenderer(IPC.BYOK_CHANGED);
+  if (config.targetUrl !== chatModel) setChatTarget(config.targetUrl);
 }
 
 function originOf(url: string): string {
@@ -140,6 +116,7 @@ export function registerByokHandlers(ctx: IpcContext): void {
     const existing = requestedId
       ? config.byokInstances.find((instance) => instance.id === requestedId)
       : undefined;
+    if (requestedId && !existing) return { ok: false as const, snapshot: buildByokSnapshot() };
     const apiKeyInput = (req?.apiKey ?? '').trim();
 
     let savedId: string;
@@ -164,6 +141,7 @@ export function registerByokHandlers(ctx: IpcContext): void {
     }
 
     applyByokConcurrency(savedId, req?.concurrency);
+    sendToRenderer(IPC.BYOK_CHANGED);
     sendLog(`🔑 BYOK instance ${existing ? 'updated' : 'added'}: ${name}`);
     refreshTelegramMenu();
     return { ok: true as const, snapshot: buildByokSnapshot() };
@@ -212,21 +190,12 @@ export function registerByokHandlers(ctx: IpcContext): void {
       if (group.memberIds.length !== before) groupsChanged = true;
     }
 
-    const activeGroupId = byokGroupIdFromUrl(config.targetUrl);
-    const activeGroupEmptied = activeGroupId !== null
-      && (config.byokGroups.find((group) => group.id === activeGroupId)?.memberIds.length ?? 0) === 0;
-    const targetReset = byokIdFromUrl(config.targetUrl) === removed.id || activeGroupEmptied;
-    if (targetReset) {
-      config.targetUrl = PROVIDER_URLS.gemini;
-    }
-    saveConfig({
+    saveAfterDeleting({
       byokInstances: config.byokInstances,
       ...(groupsChanged ? { byokGroups: config.byokGroups } : {}),
-      ...(targetReset ? { targetUrl: config.targetUrl } : {}),
     });
     sendLog(`🗑️ BYOK instance removed: ${removed.name}`);
     pruneHiddenByokIds();
-    resetDanglingModelTargets();
     refreshTelegramMenu();
     return { ok: true as const, snapshot: buildByokSnapshot() };
   });
@@ -249,6 +218,7 @@ export function registerByokHandlers(ctx: IpcContext): void {
     const existing = requestedId
       ? config.byokGroups.find((group) => group.id === requestedId)
       : undefined;
+    if (requestedId && !existing) return { ok: false as const, snapshot: buildByokSnapshot() };
 
     if (existing) {
       existing.name = name;
@@ -258,6 +228,7 @@ export function registerByokHandlers(ctx: IpcContext): void {
     }
 
     saveConfig({ byokGroups: config.byokGroups });
+    sendToRenderer(IPC.BYOK_CHANGED);
     sendLog(`🔗 BYOK group ${existing ? 'updated' : 'added'}: ${name}`);
     refreshTelegramMenu();
     return { ok: true as const, snapshot: buildByokSnapshot() };
@@ -269,15 +240,9 @@ export function registerByokHandlers(ctx: IpcContext): void {
     if (index === -1) return { ok: false as const, snapshot: buildByokSnapshot() };
 
     const [removed] = config.byokGroups.splice(index, 1);
-    if (byokGroupIdFromUrl(config.targetUrl) === removed.id) {
-      config.targetUrl = PROVIDER_URLS.gemini;
-      saveConfig({ byokGroups: config.byokGroups, targetUrl: config.targetUrl });
-    } else {
-      saveConfig({ byokGroups: config.byokGroups });
-    }
+    saveAfterDeleting({ byokGroups: config.byokGroups });
     sendLog(`🗑️ BYOK group removed: ${removed.name}`);
     pruneHiddenByokIds();
-    resetDanglingModelTargets();
     refreshTelegramMenu();
     return { ok: true as const, snapshot: buildByokSnapshot() };
   });

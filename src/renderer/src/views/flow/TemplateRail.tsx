@@ -4,12 +4,12 @@ import { GroupHeader } from '../../components/GroupHeader';
 import { ScrollChevron } from '../../components/ScrollChevron';
 import { useDragScroll, useWheelScrollsSideways } from '../../hooks/useDragScroll';
 import { useScrollEnds } from '../../hooks/useScrollEnds';
-import { isMac } from '../../utils/keyLabels';
+import { computerIsMac } from '../../utils/computerPlatform';
 import { comboLabel } from '../../../../shared/shortcuts';
 import { fillTemplate } from '../../../../shared/fillTemplate';
 import { TemplateIcon } from './TemplateIcon';
 import type { FlowTemplate } from './examples';
-import classes from './FlowTemplatesModal.module.css';
+import classes from './TemplateRail.module.css';
 
 interface TemplateRailProps {
   label: string;
@@ -45,7 +45,7 @@ export const TemplateRail: React.FC<TemplateRailProps> = ({ label, blurb, templa
       <Box ref={ref} className={classes.rail} onScroll={measure} {...dragScroll}>
         {templates.map((tpl) => {
           const fact = tpl.command || tpl.hotkey
-            ? (tpl.command ? `/${tpl.command}` : comboLabel(tpl.hotkey ?? '', isMac))
+            ? (tpl.command ? `/${tpl.command}` : comboLabel(tpl.hotkey ?? '', computerIsMac))
             : tpl.setupCount > 0
               ? fillTemplate(t('flow.templates.setup'), { count: String(tpl.setupCount) })
               : t('flow.templates.ready');

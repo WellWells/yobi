@@ -14,6 +14,7 @@ import {
 import type { MemoryAccessContext, ResolvedMemory, SettledReply, UserMemoryState } from '../memory';
 import { isTempChatMode } from '../tempChat';
 import type { CommandOrigin } from './commandOrigin';
+import { yobiJustAsked } from './justAsked';
 
 export type AgentMemoryContext = MemoryAccessContext | ((state: UserMemoryState) => MemoryAccessContext);
 
@@ -41,10 +42,13 @@ export function agentReadOutsideContent(turns: readonly AgentTurnRecord[], attac
 }
 
 export function agentUserWords(state: AgentRunState): string {
-  const answers = state.turns
+  return [state.goal, ...typedAnswers(state)].join('\n');
+}
+
+function typedAnswers(state: AgentRunState): string[] {
+  return state.turns
     .filter((turn) => turn.tool === AGENT_ASK_TOOL && turn.observation && !isChoicePick(turn))
     .map((turn) => turn.observation);
-  return [state.goal, ...answers].join('\n');
 }
 
 export function settleAgentMemory(
@@ -61,6 +65,7 @@ export function settleAgentMemory(
     source: origin === 'bot' ? 'bot' : 'agent',
     tainted: agentReadOutsideContent(state.turns, state.attachments),
     userText: agentUserWords(state),
+    answers: async () => [...typedAnswers(state), ...(await yobiJustAsked(state.conversationPath) ? [state.goal] : [])],
     ...(state.conversationPath ? { conversation: path.basename(state.conversationPath) } : {}),
     logPrefix: '[Agent]',
     emptyReply: (notes) => memoryOnlyReply(notes, translate),

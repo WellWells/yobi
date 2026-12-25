@@ -1,7 +1,7 @@
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { McpCallAccess } from './mcpTypes';
-import { BUILTIN_CALENDAR_SERVER_ID, BUILTIN_MAIL_SERVER_ID, BUILTIN_OFFICE_SERVER_ID, BUILTIN_PAGE_SERVER_ID, BUILTIN_PTT_SERVER_ID, BUILTIN_RAIL_SERVER_ID, BUILTIN_THUNDERBIRD_SERVER_ID, BUILTIN_TRANSLATE_SERVER_ID, BUILTIN_TWLAW_SERVER_ID, BUILTIN_X_SERVER_ID, BUILTIN_YAHOO_REALTIME_SERVER_ID, BUILTIN_LYRICS_SERVER_ID, BUILTIN_MAPS_SERVER_ID, BUILTIN_YOUTUBE_SERVER_ID, BUILTIN_YOBI_SERVER_ID, THUNDERBIRD_UNAVAILABLE_ERROR, OFFICE_TOOL_MISSING_ERROR } from '../../shared/builtinConnectors';
+import { BUILTIN_CALENDAR_SERVER_ID, BUILTIN_MAIL_SERVER_ID, BUILTIN_OFFICE_SERVER_ID, BUILTIN_PAGE_SERVER_ID, BUILTIN_PTT_SERVER_ID, BUILTIN_RAIL_SERVER_ID, BUILTIN_THUNDERBIRD_SERVER_ID, BUILTIN_TRANSLATE_SERVER_ID, BUILTIN_TWCOMPANY_SERVER_ID, BUILTIN_TWLAW_SERVER_ID, BUILTIN_TWLIFE_SERVER_ID, BUILTIN_TWSTOCK_SERVER_ID, BUILTIN_X_SERVER_ID, BUILTIN_YAHOO_REALTIME_SERVER_ID, BUILTIN_LYRICS_SERVER_ID, BUILTIN_MAPS_SERVER_ID, BUILTIN_YOUTUBE_SERVER_ID, BUILTIN_YOBI_SERVER_ID, THUNDERBIRD_UNAVAILABLE_ERROR, OFFICE_TOOL_MISSING_ERROR } from '../../shared/builtinConnectors';
 import { BUILTIN_LINE_SERVER_ID } from '../../shared/types';
 import { forgetStoredLineKey } from '../line/lineKeyStore';
 import { connectionFileFingerprint } from '../thunderbird/bridge';
@@ -31,7 +31,9 @@ async function prepareSubtitleCall(args: Record<string, unknown>, access: McpCal
   return { args: { ...verdict.args, [SAVE_BESIDE_SOURCE_ARG]: true } };
 }
 
-const LAW_CALL_TIMEOUT_MS = 6 * 60_000;
+const INDEX_CALL_TIMEOUT_MS = 6 * 60_000;
+
+const TW_DATA_CALL_TIMEOUT_MS = 3 * 60_000;
 
 const LINE_FILE_TOOLS: ReadonlySet<string> = new Set(['line_send', 'line_add_album_photos']);
 const LINE_IMAGE_TOOLS: ReadonlySet<string> = new Set(['line_add_poll', 'line_change_poll']);
@@ -67,7 +69,19 @@ export const BUILTIN_RUNTIMES: Readonly<Record<string, BuiltinRuntime>> = {
   },
   [BUILTIN_TWLAW_SERVER_ID]: {
     connect: async (name, version) => (await import('../twLaw/lawConnection')).connectLawMcp(name, version),
-    callTimeoutMs: LAW_CALL_TIMEOUT_MS,
+    callTimeoutMs: INDEX_CALL_TIMEOUT_MS,
+  },
+  [BUILTIN_TWSTOCK_SERVER_ID]: {
+    connect: async (name, version) => (await import('../twStock/stockConnection')).connectStockMcp(name, version),
+    callTimeoutMs: TW_DATA_CALL_TIMEOUT_MS,
+  },
+  [BUILTIN_TWLIFE_SERVER_ID]: {
+    connect: async (name, version) => (await import('../twLife/lifeConnection')).connectLifeMcp(name, version),
+    callTimeoutMs: TW_DATA_CALL_TIMEOUT_MS,
+  },
+  [BUILTIN_TWCOMPANY_SERVER_ID]: {
+    connect: async (name, version) => (await import('../twCompany/companyConnection')).connectCompanyMcp(name, version),
+    callTimeoutMs: INDEX_CALL_TIMEOUT_MS,
   },
   [BUILTIN_YAHOO_REALTIME_SERVER_ID]: {
     connect: async (name, version) => (await import('../yahooRealtime/yahooRealtimeConnection')).connectYahooRealtimeMcp(name, version),
@@ -109,6 +123,11 @@ export const BUILTIN_RUNTIMES: Readonly<Record<string, BuiltinRuntime>> = {
   },
   [BUILTIN_YOBI_SERVER_ID]: {
     connect: async (name, version) => (await import('../yobiControl/yobiConnection')).connectYobiMcp(name, version),
+    prepareCall: async (toolName, args, access) => {
+      if (toolName === 'yobi_search_conversations') return (await import('../yobiControl/yobiConversationSearch')).prepareConversationSearch(args, access);
+      if (toolName === 'yobi_list_conversations') return (await import('../yobiControl/yobiConversationList')).prepareConversationList(args, access);
+      return { args };
+    },
   },
   ...bySiteConnectorId(({ connect }): BuiltinRuntime => ({ connect })),
 };

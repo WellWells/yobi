@@ -1,3 +1,4 @@
+import type { ConnectorRef } from '../../../shared/builtinConnectors';
 import type { McpRegistry } from '../../mcp';
 import { FlowAbortError } from '../runtime';
 
@@ -7,7 +8,7 @@ export interface ConnectForRunRequest {
   declared?: readonly string[];
   allowed?: readonly string[];
   signal?: AbortSignal;
-  onConnecting?: (names: string) => void;
+  onConnecting?: (servers: readonly ConnectorRef[]) => void;
 }
 
 export async function connectServersForRun(
@@ -18,8 +19,8 @@ export async function connectServersForRun(
   const ids = declared ? declared.filter((id) => !allowed || allowed.includes(id)) : allowed;
   if (ids?.length === 0) return;
   const use = registry.connectForUse?.(ids, declared !== undefined);
-  if (!use || use.names.length === 0) return;
-  request.onConnecting?.(use.names.join(', '));
+  if (!use || use.servers.length === 0) return;
+  request.onConnecting?.(use.servers);
   await settleWithin(use.settled, signal, declared ? undefined : SWEEP_CONNECT_WAIT_MS);
 }
 

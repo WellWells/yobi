@@ -1,0 +1,75 @@
+.card {
+  container: widget / inline-size;
+  border: 1px solid var(--border);
+  border-radius: var(--mantine-radius-md);
+  background: var(--bg-secondary);
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.card:focus {
+  outline: none;
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.pagerRange {
+  color: var(--text-primary);
+  font-size: var(--font-size-md);
+  font-weight: 600;
+  text-align: center;
+  text-wrap: balance;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.pagerButton {
+  flex: none;
+}
+
+.pagerButton[aria-disabled='true'] {
+  color: var(--text-disabled);
+  cursor: default;
+  background: transparent;
+}
+
+.pager[data-worded='false'] .pagerWords {
+  display: none;
+}
+
+@container widget (max-width: 440px) {
+  .pager:not([data-worded]) .pagerWords {
+    display: none;
+  }
+}
+
+@container widget (max-width: 13rem) {
+  .pager:has(> .pagerRange) {
+    flex-wrap: wrap;
+  }
+
+  .pager > .pagerRange {
+    order: -1;
+    flex-basis: 100%;
+  }
+
+  .pager > .pagerRange ~ .pagerButton {
+    margin-inline-start: auto;
+  }
+}
+
+@media (pointer: coarse) and (max-width: 899px) {
+  .pagerButton {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}

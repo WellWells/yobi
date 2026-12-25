@@ -1,0 +1,101 @@
+.page :global(.mantine-Menu-item) {
+  position: relative;
+  gap: 0.875rem;
+  min-height: 3.125rem;
+  padding: 0.5rem 1rem !important;
+  border-radius: 0;
+  background: var(--mantine-color-default) !important;
+  color: var(--mantine-color-text) !important;
+  font-size: var(--reading-size) !important;
+  line-height: 1.35;
+  text-align: start;
+}
+
+.page :global(.mantine-Menu-item)[data-danger] {
+  color: var(--danger-text) !important;
+}
+
+.page :global(.mantine-Menu-item)[data-pressed] {
+  background: var(--mantine-color-default-hover) !important;
+}
+
+.page :global(.mantine-Menu-item):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.page :global(.mantine-Menu-item):not(:global(.mantine-Menu-item) + *) {
+  border-start-start-radius: 1.5rem;
+  border-start-end-radius: 1.5rem;
+}
+
+.page :global(.mantine-Menu-item):not(:has(+ :global(.mantine-Menu-item))) {
+  border-end-start-radius: 1.5rem;
+  border-end-end-radius: 1.5rem;
+}
+
+.page :global(.mantine-Menu-item) + :global(.mantine-Menu-item)::before {
+  @mixin hairline;
+
+  top: 0;
+  right: 0;
+  left: 1rem;
+}
+
+.page :global(.mantine-Menu-itemSection) {
+  flex-shrink: 0;
+  margin-inline: 0;
+}
+
+.page :global(.mantine-Menu-itemSection) > svg {
+  width: 20px;
+  height: 20px;
+}
+
+.page [data-menu-choice] {
+  gap: 0.875rem;
+}
+
+.page [data-menu-choice] > :first-child > svg {
+  width: 20px;
+  height: 20px;
+}
+
+.page :global(.mantine-Menu-itemSection)[data-position='right'] {
+  gap: 0.5rem;
+  color: var(--text-muted);
+}
+
+.page :global(.mantine-Menu-itemSection)[data-position='right'] > svg {
+  width: 16px;
+  height: 16px;
+}
+
+.page :global(.mantine-Menu-itemLabel) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.page :global(.mantine-Menu-label) {
+  padding: 0.875rem 1rem 0.375rem;
+}
+
+.page > :global(.mantine-Menu-label):first-child {
+  padding-top: 0.25rem;
+}
+
+.page :global(.mantine-Menu-divider) {
+  margin: 0;
+  height: 0.875rem;
+  border: 0;
+}
+
+.page > :global(.mantine-Menu-divider):first-child,
+.page > :global(.mantine-Menu-divider):last-child,
+.page :global(.mantine-Menu-divider):has(+ :global(.mantine-Menu-label)) {
+  display: none;
+}
+
+.page [data-key-hint] {
+  display: none;
+}

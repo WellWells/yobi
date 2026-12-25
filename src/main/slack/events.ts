@@ -1,3 +1,4 @@
+import { remoteImages } from '../botChat/imageAttachments';
 import type { BotChatEvent } from '../botChat/types';
 
 export interface SlackTextEvent extends BotChatEvent {
@@ -40,13 +41,17 @@ export function parseSlackEvent(raw: unknown, botUserId: string, retried: boolea
   const content = event.text ?? '';
   const text = (botUserId ? content.replace(mentionPattern(botUserId), ' ') : content).replace(/[ \t]+\n/g, '\n').trim();
   const sentAt = slackTime(event.ts);
+  const images = remoteImages(event.files ?? [], 'slack');
   return {
     userId: event.user,
     chatId: isDm ? event.user : event.channel,
     chatKind: isDm ? 'user' : 'group',
     channel: event.channel,
     ts: event.ts,
-    ...(isDm ? {} : { threadTs: event.thread_ts ?? event.ts }),
+    ...(event.thread_ts ? { imageReply: true } : { imageRoot: event.ts }),
+    ...(event.thread_ts || !isDm ? { imageThread: event.thread_ts ?? event.ts } : {}),
+    ...(isDm && !event.thread_ts ? {} : { threadTs: event.thread_ts ?? event.ts }),
+    ...(images.length ? { imageFiles: images } : event.files?.length ? { imageMissing: true } : {}),
     text: decodeSlackText(text),
     mentionsBot: isMention,
     ...(sentAt !== undefined ? { sentAt } : {}),
@@ -94,6 +99,17 @@ export function parseSlackButtonPress(raw: unknown): SlackButtonPress | null {
   return { actionId, userId, channel, ...(messageTs ? { messageTs } : {}), ...(threadTs ? { threadTs } : {}) };
 }
 
+export function slackImageCommand(raw: unknown): SlackTextEvent | null {
+  const data = (raw ?? {}) as { command?: string; user_id?: string; channel_id?: string; text?: string; thread_ts?: string };
+  if (data.command !== '/image' || !data.user_id || !data.channel_id) return null;
+  const dm = isSlackDm(data.channel_id);
+  return {
+    userId: data.user_id, chatId: dm ? data.user_id : data.channel_id, chatKind: dm ? 'user' : 'group',
+    text: `/image ${data.text ?? ''}`.trim(), channel: data.channel_id, mentionsBot: true, sentAt: Date.now(),
+    ...(data.thread_ts ? { threadTs: data.thread_ts, imageThread: data.thread_ts } : {}),
+  };
+}
+
 export function isSlackDm(channel: string): boolean {
   return channel.startsWith('D');
 }
@@ -105,7 +121,7 @@ export function slackPressEvent(press: SlackButtonPress, text: string): SlackTex
     chatId: dm ? press.userId : press.channel,
     chatKind: dm ? 'user' : 'group',
     channel: press.channel,
-    ...(dm ? {} : { threadTs: press.threadTs ?? press.messageTs }),
+    ...(dm && !press.threadTs ? {} : { threadTs: press.threadTs ?? press.messageTs, imageThread: press.threadTs ?? press.messageTs }),
     text,
     mentionsBot: true,
     sentAt: Date.now(),

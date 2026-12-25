@@ -8,6 +8,8 @@ export class CalendarArgumentError extends Error {
   }
 }
 
+const HOUR_MS = 3_600_000;
+
 export interface ParsedWhen {
   date: Date;
   dateOnly: boolean;
@@ -67,13 +69,36 @@ export function localIso(date: Date): string {
   return `${localDateLabel(date)}T${pad(date.getHours())}:${pad(date.getMinutes())}${sign}${pad(Math.trunc(offset / 60))}:${pad(offset % 60)}`;
 }
 
+export function exactLocal(date: Date): string {
+  const iso = localIso(date);
+  const clock = iso.slice(0, 16);
+  return parseWhen(clock, 'start').date.getTime() === date.getTime() ? clock : `${clock}:${pad(date.getSeconds())}${iso.slice(16)}`;
+}
+
+export function isOneMoment(clock: string): boolean {
+  const { date } = parseWhen(clock, 'start');
+  const offsetNear = (days: number): number => new Date(date.getTime() + days * 24 * HOUR_MS).getTimezoneOffset();
+  const shift = (offsetNear(1) - offsetNear(-1)) * 60_000;
+  if (shift === 0) return true;
+  const shows = (ms: number): boolean => localIso(new Date(ms)).startsWith(clock);
+  return shows(date.getTime()) && !shows(date.getTime() + shift) && !shows(date.getTime() - shift);
+}
+
+export function assertOneMoment(raw: string, key: string): void {
+  const [, y, mo, d, h, mi] = LOCAL_TIME.exec(raw.trim()) ?? [];
+  if (!y || isOneMoment(`${y}-${mo}-${d}T${h.padStart(2, '0')}:${mi}`)) return;
+  throw new CalendarArgumentError(`${key} "${raw}" is in the hour the clocks change that night, so it comes twice or not at all. Ask the user which time they mean and give it with its offset (YYYY-MM-DDTHH:MM-05:00)`);
+}
+
 export function formatTimes(times: EventTimes): { start: string; end: string; all_day: boolean } {
   if (!times.allDay) return { start: localIso(times.start), end: localIso(times.end), all_day: false };
   const last = localMidnight(times.end, -1);
   return { start: localDateLabel(times.start), end: localDateLabel(last < times.start ? times.start : last), all_day: true };
 }
 
-const HOUR_MS = 3_600_000;
+export function hasNoLength(times: EventTimes | undefined): boolean {
+  return times !== undefined && !times.allDay && times.start.getTime() === times.end.getTime();
+}
 
 export function eventTimesFrom(
   args: { start?: string; end?: string; allDay?: boolean },
@@ -100,7 +125,8 @@ export function eventTimesFrom(
   } else {
     to = allDay ? localMidnight(from, 1) : new Date(from.getTime() + HOUR_MS);
   }
-  if (to.getTime() <= from.getTime()) throw new CalendarArgumentError('end must be after start');
+  const stillNoLength = !allDay && hasNoLength(base) && to.getTime() === from.getTime();
+  if (to.getTime() <= from.getTime() && !stillNoLength) throw new CalendarArgumentError('end must be after start');
   if (to.getTime() - from.getTime() > MAX_EVENT_SPAN_DAYS * 24 * HOUR_MS) throw new CalendarArgumentError(`An event may span at most ${MAX_EVENT_SPAN_DAYS} days`);
   return { start: from, end: to, allDay };
 }

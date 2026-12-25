@@ -26,6 +26,12 @@ export function isTextField(el: Element | null): el is TextField {
   return el instanceof HTMLInputElement && TEXT_INPUT_TYPES.has(el.type.toLowerCase());
 }
 
+const DROPS_TEXT = '.mantine-Select-input, .mantine-MultiSelect-inputField:not([data-takes-typed]), [inputmode="decimal"]';
+
+export function takesInsertedText(el: Element | null): el is TextField {
+  return isTextField(el) && !el.readOnly && !el.disabled && !el.matches(DROPS_TEXT);
+}
+
 function fieldOf(target: EventTarget | null): TextField | null {
   if (!(target instanceof Element)) return null;
   if (isTextField(target)) return target;
@@ -98,7 +104,7 @@ export function insertIntoField(el: TextField, start: number, end: number, text:
     el.setSelectionRange(start, end);
   } catch {
   }
-  if (typeof document.execCommand === 'function' && document.execCommand('insertText', false, text)) return;
+  if (document.activeElement === el && typeof document.execCommand === 'function' && document.execCommand('insertText', false, text)) return;
   const next = el.value.slice(0, start) + text + el.value.slice(end);
   const proto = el instanceof HTMLTextAreaElement ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
   Object.getOwnPropertyDescriptor(proto, 'value')?.set?.call(el, next);

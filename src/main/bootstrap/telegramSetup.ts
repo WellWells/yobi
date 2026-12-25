@@ -7,8 +7,6 @@ import {
   botChatAllowed,
   botDownloadAllowed,
   botFlowAdminAllowed,
-  botFlowAllowed,
-  botFlowDeniedText,
   grantPairingDefaults,
   isBotGroupPending,
   isBotUserBlocked,
@@ -23,10 +21,10 @@ import { isBuiltinConnectorOn } from '../botPermissions/managedAccounts';
 import { config, getHiddenSources, saveConfig } from '../config';
 import { resolveLlmDirectTarget } from '../providerCommands';
 import { relaunchApp, sendLog, sendToRenderer, createTaskId } from '../helpers';
-import { getLangCache, t } from '../i18n';
-import { isFlowAdminOnly } from '../../shared/botCommandAccess';
+import { getLangCache } from '../i18n';
 import { resolveUrlPrompt } from '../urlParser';
 import { withPublicWebOnly } from '../net/publicWebScope';
+import { transcribeRecording } from '../recordings/transcribe';
 import { TelegramRuntime, normalizePairingState, parseRecipientIds } from '../telegram';
 import { sweepOrphanTempAttachments } from '../telegram/fileDownload';
 import { uploadFallbackUrl } from '../telegram/attachmentPlan';
@@ -58,6 +56,7 @@ import {
 import { listBotContacts, listBotPairedContacts, recordBotUse } from '../botDirectory';
 import { appQueueState, type QueueManager } from '../queueManager';
 import type { FlowManager } from '../flow';
+import { flowAsBotWork } from './botFlowWork';
 
 export function createTelegramRuntime(deps: {
   queue: QueueManager;
@@ -160,6 +159,7 @@ export function createTelegramRuntime(deps: {
       getHiddenSources(),
     ).targetUrl || config.targetUrl,
     getUploadFallbackUrl: () => uploadFallbackUrl(getHiddenSources()),
+    transcribe: (file, signal) => transcribeRecording(file, signal, 'Telegram'),
     getByokContextBudgetChars: () => config.byokContextBudgetChars,
     onTaskRequest: async (request) => {
       const requestTarget = request.targetUrl || config.targetUrl;
@@ -178,6 +178,7 @@ export function createTelegramRuntime(deps: {
       );
       const conversationPath = await getBotConversation(sessionKey);
       const fileLabel = conversationPath ? '' : await newConversationLabel(sessionKey);
+      if (request.work.ended()) return null;
       queue.enqueue({
         id,
         prompt: resolved.prompt,
@@ -188,6 +189,7 @@ export function createTelegramRuntime(deps: {
         replyTarget: request.replyTarget,
         requesterName: request.requesterName,
         sessionKey,
+        sessionConversation: request.work.conversation,
         ...(resolved.prompt !== request.prompt ? { external: true } : {}),
         ...(resolved.map ? { mapPlace: resolved.map } : {}),
         ...(request.attachments?.length
@@ -196,7 +198,7 @@ export function createTelegramRuntime(deps: {
         ...(request.uploadFallback ? { uploadFallback: true } : {}),
         ...(conversationPath ? { conversationPath } : {}),
         ...(fileLabel ? { fileLabel } : {}),
-      });
+      }, request.work);
       sendLog(`[${id}] Telegram /${request.command} queued`);
       return { taskId: id };
     },
@@ -208,6 +210,7 @@ export function createTelegramRuntime(deps: {
       sendToRenderer(IPC.TELEGRAM_RUNTIME, snapshot);
     },
     getStrings: () => getLangCache(),
+    imageToolsEnabled: () => config.builtinCommands.imageToolsEnabled !== false,
     getProviderCommands: () => {
       const { providers, byok } = resolveBotCommands(getFlowManager);
       return [
@@ -274,25 +277,19 @@ export function createTelegramRuntime(deps: {
       };
       const flowManager = getFlowManager();
       if (!flowManager) return notRun(flowId, 'FlowManager not available');
-      if (isFlowAdminOnly(flowManager.getBotCommands(), flowId)
-        && !(await botFlowAdminAllowed('telegram', String(userId), String(chatId)))) {
-        sendLog(`[Flow] Bot flow ${flowId} refused for user ${userId} in chat ${chatId} — limited to admins in a private chat`);
-        return notRun(flowId, 'Flow command limited to admins', t(getLangCache(), 'bot.chat.flowNotAllowed'));
-      }
-      if (!(await botFlowAllowed('telegram', flowId, String(userId), String(chatId), input))) {
-        sendLog(`[Flow] Bot flow ${flowId} refused for user ${userId} — the grant it needs is missing`);
-        return notRun(flowId, 'Downloader not granted', botFlowDeniedText(getLangCache(), flowId, input));
-      }
-      const execution = flowManager.queueExecutionWithId(flowId, extraContext, 'bot', onProgress);
-      sendLog(`[Flow] Bot command triggered flow ${flowId} for user ${userId} with input: ${input}`);
-      return execution;
+      const asked = { platform: 'telegram', flowId, inputVariable, input, userId: String(userId), chatId: String(chatId) } as const;
+      return flowAsBotWork(asked, flowManager, (...why) => notRun(flowId, ...why), (signal, refused) => {
+        const execution = flowManager.queueExecutionWithId(flowId, extraContext, 'bot', onProgress, signal, undefined, refused);
+        sendLog(`[Flow] Bot command triggered flow ${flowId} for user ${userId} with input: ${input}`);
+        return execution;
+      });
     },
   });
   registerTelegramPairer(runtime);
   return runtime;
 }
 
-function notRun(flowId: string, error: string, displayError?: string): { taskId: string; result: Promise<FlowExecutionResult> } {
+function notRun(flowId: string, error: string, displayError?: string, aborted?: true): { taskId: string; result: Promise<FlowExecutionResult> } {
   return {
     taskId: createTaskId(),
     result: Promise.resolve({
@@ -301,6 +298,7 @@ function notRun(flowId: string, error: string, displayError?: string): { taskId:
       outputs: {},
       error,
       ...(displayError ? { displayError } : {}),
+      ...(aborted ? { aborted } : {}),
       completedSteps: 0,
       totalSteps: 0,
       completedAt: new Date().toISOString(),

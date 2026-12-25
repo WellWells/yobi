@@ -3,22 +3,21 @@ import { Group, Stack, Text } from '@mantine/core';
 import { AppNumberInput } from '../../../components/AppNumberInput';
 import { SelectDropdown } from '../../../components/SelectDropdown';
 import type { SkillConfigProps } from './types';
+import { fillTemplate } from '../../../../../shared/fillTemplate';
+import { integerType, paramOf, readInteger } from '../../../../../shared/actions';
 
-const MAX_MS = 3_600_000;
-const DEFAULT_MS = 1_000;
+const DELAY_MS = paramOf('delay', 'delayMs');
+const { max: MAX_MS } = integerType(DELAY_MS);
 const UNIT_FACTOR: Record<string, number> = { ms: 1, seconds: 1_000, minutes: 60_000 };
 const UNITS_LARGEST_FIRST = ['minutes', 'seconds'] as const;
 
 export function delayMsOf(config: Record<string, string>): number {
-  const raw = (config.delayMs ?? '').trim();
-  if (raw === '') return DEFAULT_MS;
-  const ms = Number(raw);
-  return Number.isFinite(ms) ? Math.min(Math.max(Math.round(ms), 0), MAX_MS) : DEFAULT_MS;
+  return readInteger(DELAY_MS, config.delayMs).value;
 }
 
 export function delayUnitFor(config: Record<string, string>, ms: number): string {
   const stored = config.delayUnit;
-  if (stored && UNIT_FACTOR[stored]) return stored;
+  if (stored && UNIT_FACTOR[stored] && Math.round(delayValueIn(ms, stored) * UNIT_FACTOR[stored]) === ms) return stored;
   if (ms === 0) return 'seconds';
   return UNITS_LARGEST_FIRST.find((unit) => ms % UNIT_FACTOR[unit] === 0) ?? 'ms';
 }
@@ -49,7 +48,7 @@ export const DelayConfig: React.FC<SkillConfigProps> = ({ step, onChange, t }) =
     <Stack gap="xs">
       <Group gap="xs" align="flex-end" grow>
         <AppNumberInput
-          label={t('flow.skill.delay.value')}
+          label={t(DELAY_MS.labelKey)}
           value={delayValueIn(ms, unit)}
           onChange={handleValueChange}
           min={0}
@@ -70,7 +69,7 @@ export const DelayConfig: React.FC<SkillConfigProps> = ({ step, onChange, t }) =
           size="sm"
         />
       </Group>
-      <Text fz="xs" c="var(--text-muted)">{t('flow.skill.delay.max')}</Text>
+      <Text fz="xs" c="var(--text-muted)">{fillTemplate(t('flow.skill.delay.max'), { minutes: String(MAX_MS / 60_000) })}</Text>
     </Stack>
   );
 };

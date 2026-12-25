@@ -1,7 +1,9 @@
 import { computeVerdictTier, VERDICT_I18N_KEYS, VERDICT_LABEL_EN } from '../shared/steamVerdict';
-import { PLACE_PREVIEW_SCRIPT, placePhotosFromPreview } from './mapPlacePhotos';
-import { placeFactsFromPreview, type PlaceFacts } from './mapPlaceFacts';
+import { placePhotosFromPreview } from './mapPlacePhotos';
+import { placeFactsFromPreview, placeNameFromPreview, type PlaceFacts } from './mapPlaceFacts';
+import { extractPlaceId, placePageUrl } from './mapPlaceId';
 import { readHiddenMapsPage } from './mapsHiddenPage';
+import { aboutPlace, pageAnswerScript, parsePageAnswer } from './mapsPageAnswer';
 
 export function localizedVerdict(rating: string, total: string, langData: Record<string, string>): { verdict: string; tier: string } {
   const tier = computeVerdictTier(Number(rating), Number(total));
@@ -20,7 +22,14 @@ export interface PlaceStats {
 export interface PlacePage {
   stats: PlaceStats | null;
   photos: string[];
+  name?: string;
   facts?: PlaceFacts | null;
+}
+
+export interface PlacePageOptions {
+  placeId?: string;
+  onLog?: (message: string) => void;
+  signal?: AbortSignal;
 }
 
 const NOTHING_READ: PlacePage = { stats: null, photos: [] };
@@ -93,26 +102,30 @@ export function statsPageUrl(placeUrl: string): string {
 
 export async function fetchPlaceStats(
   placeUrl: string,
-  opts: { onLog?: (message: string) => void } = {},
+  opts: PlacePageOptions = {},
 ): Promise<PlaceStats | null> {
   return (await fetchPlacePage(placeUrl, opts)).stats;
 }
 
 export async function fetchPlacePage(
   placeUrl: string,
-  opts: { onLog?: (message: string) => void } = {},
+  opts: PlacePageOptions = {},
 ): Promise<PlacePage> {
   const log = opts.onLog ?? (() => {});
   if (!placeUrl) return NOTHING_READ;
 
-  return readHiddenMapsPage(statsPageUrl(placeUrl), NOTHING_READ, async (evaluate) => {
+  const named = extractPlaceId(placeUrl);
+  const placeId = opts.placeId || named;
+  const pageUrl = !named && placeId ? placePageUrl(placeId) : placeUrl;
+  return readHiddenMapsPage(statsPageUrl(pageUrl), NOTHING_READ, async (evaluate) => {
     const stats = parsePlaceStats(await evaluate(STATS_EXTRACTION_SCRIPT));
     if (stats) log(`Maps Reviews: overall ${stats.rating}★ from ${stats.total} reviews`);
-    const preview = await evaluate(PLACE_PREVIEW_SCRIPT);
+    const answer = parsePageAnswer(await evaluate(pageAnswerScript({ kind: 'place', about: aboutPlace(placeId) })));
+    const preview = answer?.status === 200 ? answer.text : null;
     const photos = placePhotosFromPreview(preview);
     const facts = placeFactsFromPreview(preview);
     if (photos.length > 0) log(`Maps Reviews: ${photos.length} place photo(s) found`);
     if (facts) log(`Maps Reviews: basic info read (${facts.hours.length > 0 ? 'with' : 'without'} opening hours)`);
-    return { stats, photos, facts };
-  }, () => log('Maps Reviews: gave up reading the overall rating (page never settled)'));
+    return { stats, photos, facts, name: placeNameFromPreview(preview) };
+  }, () => log('Maps Reviews: gave up reading the overall rating (page never settled)'), opts.signal);
 }

@@ -7,6 +7,7 @@ import { AppButton } from '../../../../components/AppButton';
 import { AppSegmentedControl } from '../../../../components/AppSegmentedControl';
 import { EmptyState } from '../../../../components/EmptyState';
 import { WebDialog } from '../../../../components/WebDialog';
+import { useHandheld } from '../../../../hooks/useHandheld';
 import { useAppStore } from '../../../../store/appStore';
 import { useSavedFlows } from '../../../../store/useSavedFlows';
 import { useFlowStore } from '../../../../store/useFlowStore';
@@ -21,7 +22,7 @@ import { TokensCard } from './TokensCard';
 import { KeysCard } from './KeysCard';
 import { ConversationCard } from './ConversationCard';
 import { DownloadsCard } from './DownloadsCard';
-import { FlowHealthCard, StepIssuesCard, aggregateFlowStats } from './flow';
+import { FlowHealthCard, FlowTokensCard, StepIssuesCard, aggregateFlowStats, flowTokenStats } from './flow';
 import type { StepRow } from './flow/aggregate';
 import { flowTraceName } from '../../../../../../shared/flowTrace';
 
@@ -57,6 +58,11 @@ export const StatsSection = React.memo<Props>(({ metrics, t, showSection, sectio
     [flowSnapshot, flows, rangeDays],
   );
 
+  const tokenStats = useMemo(
+    () => flowTokenStats(flowSnapshot, flows, rangeDays),
+    [flowSnapshot, flows, rangeDays],
+  );
+
   const inspectFailures = useCallback(() => openLogsFiltered(['error']), [openLogsFiltered]);
   const inspectStep = useCallback(
     (row: StepRow) => openLogsFiltered(['error', 'warning'], flowTraceName(row.flowName)),
@@ -73,6 +79,13 @@ export const StatsSection = React.memo<Props>(({ metrics, t, showSection, sectio
     setView('flow');
     requestFind({ flowId: row.flowId, target: { stepId: row.stepId }, query: '' });
   }, [selectFlow, setView, requestFind]);
+
+  const openFlow = useCallback((flowId: string) => {
+    selectFlow(flowId);
+    setView('flow');
+  }, [selectFlow, setView]);
+
+  const flowTokens = <FlowTokensCard stats={tokenStats} t={t} onOpen={openFlow} />;
 
   const flowCards = (
     <>
@@ -92,9 +105,11 @@ export const StatsSection = React.memo<Props>(({ metrics, t, showSection, sectio
     || stats.downloadTotals.success + stats.downloadTotals.failure > 0;
   const canClear = hasStoredStats(snapshot, flowSnapshot);
 
-  const clearButton = (
-    <Group justify="flex-end" gap={8}>
+  const handheld = useHandheld();
+  const clearRow = (
+    <Group justify="flex-end" gap={8} data-setting="action">
       <AppButton
+        data-danger
         variant="outline"
         color="red"
         size="xs"
@@ -105,6 +120,7 @@ export const StatsSection = React.memo<Props>(({ metrics, t, showSection, sectio
       </AppButton>
     </Group>
   );
+  const clearButton = handheld ? <SectionCard>{clearRow}</SectionCard> : clearRow;
 
   return (
     <SearchSection shown={showSection(TAG_SETS.stats, 'stats')}>
@@ -120,19 +136,19 @@ export const StatsSection = React.memo<Props>(({ metrics, t, showSection, sectio
       {metrics.enabled && (
         <>
           {}
-          <Group justify="space-between" align="center" wrap="wrap" gap={10} style={{ marginBottom: sectionGap }}>
+          <Group justify="space-between" align="center" wrap="wrap" gap={10} grow={handheld} preventGrowOverflow={false} style={{ marginBottom: sectionGap }}>
             <AppSegmentedControl
               value={scope}
               onChange={(value) => setScope(value as StatsScope)}
               options={SCOPES.map((name) => ({ value: name, label: t(`settings.stats.scope.${name}`) }))}
-              fullWidth={false}
+              fullWidth={handheld}
               size="xs"
             />
             <AppSegmentedControl
               value={String(rangeDays)}
               onChange={(value) => setRangeDays(Number(value))}
               options={RANGE_DAYS.map((days) => ({ value: String(days), label: t(`settings.stats.range.${days}`) }))}
-              fullWidth={false}
+              fullWidth={handheld}
               size="xs"
             />
           </Group>
@@ -144,8 +160,10 @@ export const StatsSection = React.memo<Props>(({ metrics, t, showSection, sectio
               {scope === 'flow' && flowCards}
               <RequestsCard stats={stats} scope={scope} t={t} onInspectFailures={inspectFailures} />
               <TokensCard stats={stats} t={t} />
+              {scope === 'flow' && flowTokens}
               <KeysCard stats={stats} instances={metrics.byokInstances} t={t} />
               <ConversationCard stats={metrics.conversationTokens} t={t} />
+              {scope === 'all' && flowTokens}
               {scope === 'all' && flowCards}
               {snapshot?.since && (
                 <Group gap={5} justify="center">

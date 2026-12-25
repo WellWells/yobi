@@ -1,4 +1,6 @@
 import type { FlowDefinition, FlowVariable, TriggerConfig, TriggerType } from '../../../../shared/types';
+import { comboLabel } from '../../../../shared/shortcuts';
+import { computerIsMac } from '../../utils/computerPlatform';
 import { foldEntries, quoteHit, type FoldedEntry, type RowMatch } from './outline/outlineModel';
 import { stepSearchText, type StepSearchEntry, type StepSummaryContext } from './stepSummary';
 import { searchTerms, termRanges, termsIn } from '../../utils/searchTerms';
@@ -40,7 +42,13 @@ const TRIGGER_FIELDS: Partial<Record<TriggerType, readonly (keyof TriggerConfig)
   file: ['watchFolder', 'watchPattern'],
   message: ['messageKeyword'],
 };
-const TRIGGER_SHOWN: Partial<Record<TriggerType, keyof TriggerConfig>> = { hotkey: 'keys', cron: 'cronExpression' };
+
+function shownOf(trigger: TriggerConfig): (string | undefined)[] {
+  if (trigger.type === 'cron') return [trigger.cronExpression];
+  if (trigger.type !== 'hotkey' || !trigger.keys) return [];
+  const keys = comboLabel(trigger.keys, computerIsMac);
+  return [...new Set([keys, keys.replaceAll(' ', '')])];
+}
 
 function text(field: StepSearchEntry['field'], value: unknown, meta = false): StepSearchEntry[] {
   return typeof value === 'string' && value.trim() ? [{ field, text: value, excerpt: true, ...(meta ? { meta } : {}) }] : [];
@@ -49,10 +57,9 @@ function text(field: StepSearchEntry['field'], value: unknown, meta = false): St
 function triggerEntries(flow: FlowDefinition, t: (key: string) => string): StepSearchEntry[] {
   return [flow.trigger, ...(flow.extraTriggers ?? [])].flatMap((trigger) => {
     if (!trigger?.type) return [];
-    const shown = TRIGGER_SHOWN[trigger.type];
     return [
       ...(TRIGGER_FIELDS[trigger.type] ?? []).flatMap((key) => text('setting', trigger[key])),
-      ...(shown ? text('setting', trigger[shown], true) : []),
+      ...shownOf(trigger).flatMap((shown) => text('setting', shown, true)),
       ...text('type', `${t(`flow.trigger.${trigger.type}`)} ${trigger.type}`, true),
     ];
   });

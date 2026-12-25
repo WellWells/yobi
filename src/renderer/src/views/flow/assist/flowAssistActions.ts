@@ -3,6 +3,7 @@ import { useFlowAssistStore, threadOf } from '../../../store/useFlowAssistStore'
 import type { AssistKeyRow, AssistNameRow, AssistResult } from '../../../store/useFlowAssistStore';
 import { useFlowStore } from '../../../store/useFlowStore';
 import { useI18nStore } from '../../../store/i18nStore';
+import { useMcpStore } from '../../../store/useMcpStore';
 import { assistBaseKey, assistChanges, singleStepMaterial } from '../../../../../shared/flowAssist';
 import type { AiNameSource } from '../../../../../shared/aiName';
 import { summaryContext } from '../outline/rowText';
@@ -139,7 +140,7 @@ export async function startNames(flowId: string, context: Omit<StepSummaryContex
 export function stepNameSource(flowId: string, stepId: string, models: readonly NamedModel[]): AiNameSource | null {
   const draft = draftOf(flowId);
   if (!draft) return null;
-  const context = summaryContext(draft, tr, models, useI18nStore.getState().locale);
+  const context = summaryContext(draft, tr, models, useI18nStore.getState().locale, null, useMcpStore.getState().servers);
   const material = singleStepMaterial(draft.name, stepNameMaterial(draft, tr, context), stepId);
   return material ? { kind: 'step', material } : null;
 }

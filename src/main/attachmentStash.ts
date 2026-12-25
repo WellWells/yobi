@@ -49,7 +49,7 @@ export function mimeTypeForName(name: string): string {
   return EXTENSION_MIMES[path.extname(name).toLowerCase()] ?? 'application/octet-stream';
 }
 
-// SECURITY: the result is joined onto the stash directory, so it must stay a leaf name —
+// SECURITY: the result is joined onto the stash directory, so it must stay a plain leaf name.
 export function sanitizeStashName(raw: string, mimeType: string): string {
   const leaf = (raw ?? '').split(/[\\/]/).pop() ?? '';
   const cleaned = leaf
@@ -69,6 +69,13 @@ export function stashFileName(safeName: string, token: string): string {
 
 export function stashRoot(): string {
   return path.join(app.getPath('temp'), STASH_DIR);
+}
+
+export function uploadedName(file: string): string {
+  const name = path.basename(file);
+  if (path.resolve(path.dirname(file)) !== path.resolve(stashRoot())) return name;
+  const ext = path.extname(name);
+  return `${path.basename(name, ext).replace(/-[0-9a-f]{12}$/, '')}${ext}`;
 }
 
 async function pruneStash(dir: string): Promise<void> {

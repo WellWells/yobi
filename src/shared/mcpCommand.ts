@@ -8,6 +8,7 @@ import {
   BUILTIN_RECAP_COMMAND,
 } from './types';
 import type { McpServerConfig } from './types';
+import { IMAGE_ALIASES } from './imageChat';
 import { findCatalogEntry } from './mcpCatalog';
 
 export const MCP_COMMAND_ID_PREFIX = '__mcp:';
@@ -49,6 +50,7 @@ export function resolveMcpCommandName(server: Pick<McpServerConfig, 'name' | 'ur
 }
 
 export const CHAT_BUILTIN_COMMAND_NAMES: ReadonlySet<string> = new Set([
+  'image', ...IMAGE_ALIASES,
   BUILTIN_NEW_COMMAND, BUILTIN_NEW_ALIAS,
   BUILTIN_MODEL_COMMAND,
   BUILTIN_RECAP_COMMAND,

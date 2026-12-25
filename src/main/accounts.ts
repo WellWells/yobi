@@ -14,8 +14,7 @@ import { refreshGeminiModelList } from './ipc/geminiModel';
 import { clearPerplexityModels } from './providers/perplexityModelSync';
 import { refreshPerplexityModelList } from './ipc/perplexityModel';
 import { noteGeminiCookieRead, noteGeminiSessionChanged, refreshGeminiSignIn } from './providers/geminiSignInState';
-
-const WORKER_PARTITION = 'persist:gemini';
+import { WORKER_PARTITION } from './workerPartition';
 
 function broadcastStatus(provider: AuthProvider, loggedIn: boolean): void {
   const status: AccountStatus = { provider, loggedIn };

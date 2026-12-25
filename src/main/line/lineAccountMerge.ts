@@ -9,6 +9,7 @@ import { rowMs, saneLimit, tsToIso } from './schema';
 const MORE = 'raise limit (max 5000) or add a query';
 
 interface MergeRule {
+  key: string;
   at?: string;
   limitArg: string;
   fallback: number;
@@ -18,11 +19,11 @@ interface MergeRule {
 }
 
 export const ACROSS_ACCOUNTS: Readonly<Record<string, MergeRule>> = {
-  line_list_chats: { at: 'last_message_at', limitArg: 'limit', fallback: 50, next: MORE },
-  line_get_contacts: { limitArg: 'limit', fallback: DEFAULT_CONTACTS_LIMIT, next: MORE },
-  line_search_messages: { at: 'sent_at', limitArg: 'limit', fallback: 50, ordered: true, byChat: true },
-  line_find_file: { at: 'sent_at', limitArg: 'limit', fallback: DEFAULT_FIND_FILE_LIMIT, ordered: true },
-  line_get_unread: { at: 'last_activity_at', limitArg: 'limit_chats', fallback: DEFAULT_UNREAD_CHATS, next: `raise ${TOOL_WORDS.limitChats}` },
+  line_list_chats: { key: 'chat_id', at: 'last_message_at', limitArg: 'limit', fallback: 50, next: MORE },
+  line_get_contacts: { key: 'contact_id', limitArg: 'limit', fallback: DEFAULT_CONTACTS_LIMIT, next: MORE },
+  line_search_messages: { key: 'id', at: 'sent_at', limitArg: 'limit', fallback: 50, ordered: true, byChat: true },
+  line_find_file: { key: 'id', at: 'sent_at', limitArg: 'limit', fallback: DEFAULT_FIND_FILE_LIMIT, ordered: true },
+  line_get_unread: { key: 'chat_id', at: 'last_activity_at', limitArg: 'limit_chats', fallback: DEFAULT_UNREAD_CHATS, next: `raise ${TOOL_WORDS.limitChats}` },
 };
 
 export function mergeByTime<T>(rows: T[], at: (row: T) => number, asc: boolean, limit: number): T[] {
@@ -52,6 +53,16 @@ export interface AccountPart {
 
 function rowsOf(value: unknown): Record<string, unknown>[] {
   return Array.isArray(value) ? (value as Record<string, unknown>[]) : [];
+}
+
+export function withoutRepeats(tool: string, parts: readonly AccountPart[], same: ReadonlyMap<string, string>): AccountPart[] {
+  const { key } = ACROSS_ACCOUNTS[tool];
+  return parts.map((part) => {
+    const current = parts.find((p) => p.handle === same.get(part.handle));
+    if (!current) return part;
+    const seen = new Set(rowsOf(current.value).map((row) => row[key]));
+    return { handle: part.handle, value: rowsOf(part.value).filter((row) => row[key] === undefined || !seen.has(row[key])) };
+  });
 }
 
 interface MergeRow {

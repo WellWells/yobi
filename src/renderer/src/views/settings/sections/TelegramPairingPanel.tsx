@@ -1,5 +1,6 @@
 import React from 'react';
-import { ActionIcon, Group, Menu, Stack, Text, Tooltip } from '@mantine/core';
+import { ActionIcon, Group, Stack, Text, Tooltip } from '@mantine/core';
+import { Menu } from '../../../components/AppMenu';
 import { Copy, ExternalLink, Link, EllipsisVertical, CircleX } from 'lucide-react';
 import type { TelegramPendingCode } from '../../../../../shared/types';
 import { DangerMenuItem } from '../../../components/DangerMenuItem';

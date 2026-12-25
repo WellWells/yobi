@@ -75,7 +75,7 @@ interface DayTrains extends LabelledTrains {
   chosen: ChosenTimetable;
 }
 
-async function dayTrains(network: 'danhai' | 'ankeng', from: string, towards: readonly string[], date: string, deps: MetroDeps): Promise<DayTrains> {
+export async function dayTrains(network: 'danhai' | 'ankeng', from: string, towards: readonly string[], date: string, deps: MetroDeps): Promise<DayTrains> {
   const chosen = await stationTimetable(from, date, deps);
   const day = dayKindOf(date);
   const outbound = network === 'danhai' && TRUNK.includes(from) && towards.every((t) => t === 'V11' || t === 'V26');

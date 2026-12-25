@@ -1,6 +1,9 @@
 import { escapeRegExp } from '../shared/regex';
 import { decodeHtmlEntities } from './htmlEntities';
+import { extractPlaceId, linkedPlaceId } from './mapPlaceId';
 import { userAgentForUrl } from './userAgent';
+
+export { extractPlaceId };
 
 export { isMapsUrl } from '../shared/placeLine';
 
@@ -22,6 +25,7 @@ export interface MapReview {
 }
 
 export interface MapReviewsResult {
+  placeId: string;
   place: string;
   reviews: MapReview[];
   placeUrl: string;
@@ -37,18 +41,6 @@ export function isAllowedMapsHost(hostname: string): boolean {
   return host === 'google.com' || host.endsWith('.google.com');
 }
 
-export function extractPlaceId(url: string): string {
-  const ids = [...url.matchAll(/!1s(0x[0-9a-f]+:0x[0-9a-f]+)/gi)];
-  if (ids.length === 0) return '';
-  if (ids.length === 1) return ids[0][1];
-  const flag = /!1b1(?=!|$|\?)/.exec(url);
-  if (flag) {
-    const before = ids.filter((m) => (m.index ?? 0) < flag.index);
-    if (before.length > 0) return before[before.length - 1][1];
-  }
-  return ids[ids.length - 1][1];
-}
-
 export function extractPlaceName(url: string): string {
   const match = /\/maps\/place\/([^/@?]+)/.exec(url);
   if (!match) return '';
@@ -59,7 +51,12 @@ export function extractPlaceName(url: string): string {
   }
 }
 
-async function resolveMapsUrl(rawUrl: string): Promise<string> {
+function fetchLimit(stop?: AbortSignal): AbortSignal {
+  const limit = AbortSignal.timeout(PER_FETCH_TIMEOUT_MS);
+  return stop ? AbortSignal.any([stop, limit]) : limit;
+}
+
+async function resolveMapsUrl(rawUrl: string, stop?: AbortSignal): Promise<string> {
   let current = new URL(rawUrl.trim());
   for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
     if (current.protocol !== 'http:' && current.protocol !== 'https:') {
@@ -68,25 +65,25 @@ async function resolveMapsUrl(rawUrl: string): Promise<string> {
     if (!isAllowedMapsHost(current.hostname)) {
       throw new Error(`not a Google Maps URL: ${current.hostname}`);
     }
-    if (extractPlaceId(current.href)) return current.href;
+    if (linkedPlaceId(current.href)) return current.href;
     const res = await fetch(current.href, {
       redirect: 'manual',
       headers: fetchHeaders(current.href),
-      signal: AbortSignal.timeout(PER_FETCH_TIMEOUT_MS),
+      signal: fetchLimit(stop),
     });
     const location = res.headers.get('location');
     if (!location) return current.href;
     current = new URL(location, current);
   }
-  if (isAllowedMapsHost(current.hostname) && extractPlaceId(current.href)) return current.href;
+  if (isAllowedMapsHost(current.hostname) && linkedPlaceId(current.href)) return current.href;
   throw new Error('Google Maps link redirected too many times');
 }
 
-async function fetchMapsPageHtml(url: string): Promise<string> {
+async function fetchMapsPageHtml(url: string, stop?: AbortSignal): Promise<string> {
   const res = await fetch(url, {
     redirect: 'manual',
     headers: fetchHeaders(url),
-    signal: AbortSignal.timeout(PER_FETCH_TIMEOUT_MS),
+    signal: fetchLimit(stop),
   });
   if (!res.ok) throw new Error(`Google Maps page returned HTTP ${res.status}`);
   return res.text();
@@ -221,21 +218,19 @@ export function parseBoqResponse(body: string): ReviewPage {
   return { reviews, nextToken };
 }
 
-async function fetchReviewPage(placeId: string, sort: MapReviewSort, hl: string, pageToken: string, pageSize: number): Promise<ReviewPage> {
+async function fetchReviewPage(placeId: string, sort: MapReviewSort, hl: string, pageToken: string, pageSize: number, stop?: AbortSignal): Promise<ReviewPage> {
   const boqUrl = buildBoqUrl(placeId, sort, hl, pageToken, pageSize);
-  const res = await fetch(boqUrl, {
-    headers: fetchHeaders(boqUrl),
-    signal: AbortSignal.timeout(PER_FETCH_TIMEOUT_MS),
-  });
+  stop?.throwIfAborted();
+  const res = await fetch(boqUrl, { headers: fetchHeaders(boqUrl), signal: fetchLimit(stop) });
   if (!res.ok) throw new Error(`BOQ endpoint returned HTTP ${res.status}`);
   return parseBoqResponse(await res.text());
 }
 
-async function fetchSortedReviews(placeId: string, sort: MapReviewSort, hl: string, max: number): Promise<ParsedReview[]> {
+async function fetchSortedReviews(placeId: string, sort: MapReviewSort, hl: string, max: number, stop?: AbortSignal): Promise<ParsedReview[]> {
   const out: ParsedReview[] = [];
   let token = '';
   while (out.length < max) {
-    const page = await fetchReviewPage(placeId, sort, hl, token, Math.min(PAGE_SIZE, max));
+    const page = await fetchReviewPage(placeId, sort, hl, token, Math.min(PAGE_SIZE, max), stop);
     for (const node of page.reviews) {
       const parsed = parseReviewNode(node);
       if (parsed) out.push(parsed);
@@ -273,16 +268,17 @@ export interface MapReviewOptions {
   count: number;
   hl: string;
   onLog?: (message: string) => void;
+  signal?: AbortSignal;
 }
 
-export async function resolvePlace(url: string, onLog?: (message: string) => void): Promise<PlaceRef> {
+export async function resolvePlace(url: string, onLog?: (message: string) => void, signal?: AbortSignal): Promise<PlaceRef> {
   const log = onLog ?? (() => {});
-  const resolved = await resolveMapsUrl(url);
-  let placeId = extractPlaceId(resolved);
+  const resolved = await resolveMapsUrl(url, signal);
+  let placeId = linkedPlaceId(resolved);
   let place = extractPlaceName(resolved);
   if (!placeId) {
     log('no place ID in the URL — reading it from the map page');
-    const html = await fetchMapsPageHtml(resolved);
+    const html = await fetchMapsPageHtml(resolved, signal);
     placeId = extractPlaceIdFromHtml(html);
     if (!place) place = extractPlaceNameFromHtml(html, placeId);
   }
@@ -293,7 +289,7 @@ export async function resolvePlace(url: string, onLog?: (message: string) => voi
 }
 
 export async function fetchMapReviews(url: string, opts: MapReviewOptions): Promise<MapReviewsResult> {
-  return fetchPlaceReviews(await resolvePlace(url, opts.onLog), opts);
+  return fetchPlaceReviews(await resolvePlace(url, opts.onLog, opts.signal), opts);
 }
 
 export async function fetchPlaceReviews(ref: PlaceRef, opts: MapReviewOptions): Promise<MapReviewsResult> {
@@ -302,8 +298,8 @@ export async function fetchPlaceReviews(ref: PlaceRef, opts: MapReviewOptions): 
   log(`place "${place || placeId}" (sort=${opts.sort}, target ${opts.count})`);
 
   if (opts.sort !== 'mixed') {
-    const reviews = await fetchSortedReviews(placeId, opts.sort, opts.hl, opts.count);
-    return { place, reviews: reviews.map(toMapReview), placeUrl };
+    const reviews = await fetchSortedReviews(placeId, opts.sort, opts.hl, opts.count, opts.signal);
+    return { placeId, place, reviews: reviews.map(toMapReview), placeUrl };
   }
 
   const targets: [MapReviewSort, number][] = [
@@ -312,7 +308,7 @@ export async function fetchPlaceReviews(ref: PlaceRef, opts: MapReviewOptions): 
     ['highest', Math.ceil(opts.count / 4)],
   ];
   const settled = await Promise.allSettled(
-    targets.map(([sort, max]) => fetchSortedReviews(placeId, sort, opts.hl, max)),
+    targets.map(([sort, max]) => fetchSortedReviews(placeId, sort, opts.hl, max, opts.signal)),
   );
   const batches: ParsedReview[][] = [];
   settled.forEach((result, i) => {
@@ -323,6 +319,7 @@ export async function fetchPlaceReviews(ref: PlaceRef, opts: MapReviewOptions): 
       log(`sort "${targets[i][0]}" failed (${reason}) — continuing with the rest`);
     }
   });
+  opts.signal?.throwIfAborted();
   if (batches.length === 0) throw new Error('all review fetches failed');
-  return { place, reviews: mergeMixedReviews(batches, opts.count).map(toMapReview), placeUrl };
+  return { placeId, place, reviews: mergeMixedReviews(batches, opts.count).map(toMapReview), placeUrl };
 }

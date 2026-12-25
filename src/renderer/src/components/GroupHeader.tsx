@@ -31,6 +31,7 @@ export const GroupHeader: React.FC<GroupHeaderProps> = ({ label, variant = 'divi
   }
   return (
     <Divider
+      data-setting="group"
       label={label}
       labelPosition="left"
       mb={mb ?? 10}

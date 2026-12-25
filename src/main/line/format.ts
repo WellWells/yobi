@@ -1,8 +1,9 @@
-import { Marked, Renderer, type Token, type TokenizerExtension } from 'marked';
+import { Marked, Renderer, type Token } from 'marked';
 import { isCitationLabel } from '../../shared/citations';
 import { promoteDisplayMath, promoteInlineMath } from '../../shared/inlineMathDelimiters';
 import { flattenFootnotes } from '../../shared/markdownFootnotes';
 import { htmlAsPlainText } from '../../shared/markdownHtmlWhitelist';
+import { cjkStrong } from '../markdownCjkStrong';
 import { mathTokenExtensions } from '../markdownMathTokens';
 import { readableTex } from '../readableTex';
 import { LINE_TEXT_MAX } from '../../shared/botMessageLimits';
@@ -11,34 +12,6 @@ import { labelledCell } from '../../shared/tableCellText';
 
 const LINE_TEXT_LIMIT = LINE_TEXT_MAX;
 const LINE_REPLY_MAX = 4_800;
-
-const CJK_LABEL = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
-const PUNCTUATION = /\p{P}/u;
-const LAST_ASCII = 0x7f;
-
-const LOOSE_STRONG = /^(\*{2,3})(?=[^\s*])((?:`[^`\n]*`|[^*`\n])+?)(?<=[^\s*])\1/;
-
-function isCjkSide(char: string): boolean {
-  if (CJK_LABEL.test(char)) return true;
-  return PUNCTUATION.test(char) && (char.codePointAt(0) ?? 0) > LAST_ASCII;
-}
-
-const cjkStrong: TokenizerExtension = {
-  name: 'cjkStrong',
-  level: 'inline',
-  start: (src) => {
-    const index = src.indexOf('**');
-    return index < 0 ? undefined : index;
-  },
-  tokenizer(src) {
-    const match = LOOSE_STRONG.exec(src);
-    if (!match) return undefined;
-    const [raw, , text] = match;
-    const edges = [text.charAt(0), text.charAt(text.length - 1), src.charAt(raw.length)];
-    if (!edges.some(isCjkSide)) return undefined;
-    return { type: 'strong', raw, text, tokens: this.lexer.inlineTokens(text) };
-  },
-};
 
 function sliceWithoutSplittingSurrogates(text: string, max: number): string {
   if (text.length <= max) return text;

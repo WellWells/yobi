@@ -10,6 +10,7 @@ import { StatusLine } from '../../components/StatusLine';
 import { useI18nStore } from '../../store/i18nStore';
 import { SkippedArticleRow } from './skills/SkippedArticles';
 import { useStepProviderOptions } from './skills/useStepProviderOptions';
+import { pickerUrl } from '../../../../shared/types';
 import { fillTemplate } from '../../../../shared/fillTemplate';
 import { isPreviewableFeedUrl } from '../../../../shared/feedPreview';
 import { withPickedKinds, type FeedKindChoice, type FeedSkipTryItem } from '../../../../shared/feedSkip';
@@ -229,8 +230,9 @@ export const FeedSkipField: React.FC<FeedSkipFieldProps> = ({
 };
 
 const JudgeModelPicker: React.FC<{ provider: string; onChange: (value: string) => void; t: (key: string) => string }> = ({
-  provider, onChange, t,
+  provider: saved, onChange, t,
 }) => {
+  const provider = pickerUrl(saved);
   const picker = useStepProviderOptions(provider, t);
   return (
     <Stack gap={4}>
@@ -239,7 +241,7 @@ const JudgeModelPicker: React.FC<{ provider: string; onChange: (value: string) =
         options={picker.options}
         value={provider}
         onChange={onChange}
-        error={picker.missingKey ? t('flow.skill.llm.providerMissing.hint') : undefined}
+        error={picker.missingKey ? t('flow.skill.rss.skip.providerMissing') : undefined}
         maxDropdownHeight={picker.maxDropdownHeight}
         size="sm"
       />

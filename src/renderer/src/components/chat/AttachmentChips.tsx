@@ -1,5 +1,5 @@
 import React from 'react';
-import { ActionIcon, Box, Group, Image, Text, Tooltip, UnstyledButton } from '@mantine/core';
+import { ActionIcon, Box, Group, Image, Loader, Text, Tooltip, UnstyledButton } from '@mantine/core';
 import { FileText, X } from 'lucide-react';
 import { formatByteSize } from '../../utils/byteSize';
 
@@ -10,6 +10,7 @@ export interface AttachmentChipItem {
   name: string;
   size?: number;
   previewUrl?: string;
+  arriving?: boolean;
   path?: string;
 }
 
@@ -48,10 +49,13 @@ export const AttachmentChips: React.FC<AttachmentChipsProps> = ({
             }}
           >
             {attachment.previewUrl ? (
-              <Image src={attachment.previewUrl} w={24} h={24} radius="sm" fit="cover" />
+              <Box pos="relative" style={{ display: 'flex', flexShrink: 0 }}>
+                <Image src={attachment.previewUrl} w={24} h={24} radius="sm" fit="cover" opacity={attachment.arriving ? 0.45 : 1} />
+                {attachment.arriving && <Loader size={14} color="var(--text-primary)" pos="absolute" top={5} left={5} />}
+              </Box>
             ) : (
               <Box c="var(--mantine-color-dimmed)" style={{ display: 'flex', flexShrink: 0 }}>
-                <FileText size={18} />
+                {attachment.arriving ? <Loader size={18} color="var(--mantine-color-dimmed)" /> : <FileText size={18} />}
               </Box>
             )}
             <Text fz="var(--font-size-base)" truncate="end" style={{ flex: 1, minWidth: 0 }}>

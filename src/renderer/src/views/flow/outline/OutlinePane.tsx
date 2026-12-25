@@ -8,7 +8,7 @@ import { useFlowOutlineStore } from '../../../store/useFlowOutlineStore';
 import { useFlowStore } from '../../../store/useFlowStore';
 import { useShortcutAction } from '../../../shortcuts/useShortcutAction';
 import { BACKDROP_OPACITY } from '../../../theme/mantineTheme';
-import { isMac } from '../../../utils/keyLabels';
+import { computerIsMac } from '../../../utils/computerPlatform';
 import { isComposingKey } from '../../../utils/imeKeys';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
 import type { FlowDefinition } from '../../../../../shared/types';
@@ -90,7 +90,7 @@ export const OutlinePane: React.FC<OutlinePaneProps> = ({ flow: draft, t, narrow
   const { tab, setTab } = useFlowAssistStore(useShallow((s) => ({ tab: s.tab, setTab: s.setTab })));
   const issues = useMemo(() => (shown && tab === 'steps' ? collectStepIssues(flow, t) : new Map()), [shown, tab, flow, t]);
   const triggerSummary = useMemo(() => [flow.trigger, ...(flow.extraTriggers ?? [])]
-    .map((trigger) => triggerFact(trigger, t, isMac)).join(' · '), [flow.trigger, flow.extraTriggers, t]);
+    .map((trigger) => triggerFact(trigger, t, computerIsMac)).join(' · '), [flow.trigger, flow.extraTriggers, t]);
 
   if (!shown) return null;
   const outline = (

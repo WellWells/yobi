@@ -11,6 +11,7 @@ import {
 } from '../memory';
 import { getLangCache, t } from '../i18n';
 import type { MemoryAccessContext, ResolvedMemory, SettledReply, UserMemoryState } from '../memory';
+import { yobiJustAsked } from './justAsked';
 
 function botTaskContext(task: Task): ((state: UserMemoryState) => MemoryAccessContext) | undefined {
   const telegram = task.source === 'telegram' ? task.replyTarget : undefined;
@@ -60,6 +61,7 @@ export function settleTaskMemory(
     source: task.source === 'telegram' || task.source === 'line' ? 'bot' : 'chat',
     tainted: (task.attachments?.length ?? 0) > 0 || task.external === true,
     userText,
+    answers: async () => (await yobiJustAsked(conversationPath) ? [userText] : []),
     ...(conversationPath ? { conversation: path.basename(conversationPath) } : {}),
     logPrefix: `[${task.id}]`,
     emptyReply: (notes) => memoryOnlyReply(notes, (key) => t(getLangCache(), key)),

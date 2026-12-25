@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { AUTH_PROVIDERS } from '../../../shared/types';
+import { AUTH_PROVIDERS, isByokTargetUrl } from '../../../shared/types';
 import type { AccountStatus, AuthProvider, HiddenSources, OutputFile, Provider, QueueState, ReadingZoomCommand } from '../../../shared/types';
 import type { GeminiModelState } from '../../../shared/geminiModels';
 import type { ClaudeModelState } from '../../../shared/claudeModels';
@@ -9,8 +9,11 @@ import type { StepProgress } from '../../../shared/stepProgress';
 import { parseMarkdownBlocks, conversationAliases } from '../utils/parseMarkdownBlocks';
 import type { MarkdownBlocks } from '../utils/parseMarkdownBlocks';
 import { parseConversationDoc } from '../../../shared/conversationDoc';
+import { isWebClient } from '../utils/webClient';
 import { rememberLastActivity } from '../utils/lastActivity';
 import { keepUnchangedFiles, sameKeys, sameOutputFile } from './outputFileIdentity';
+import { closeSidebarDrawer } from './sidebarDrawerStore';
+import { dropQuestionOfTempChat } from './useAgentRunStore';
 import { notionConversation } from '../../../shared/notion/notionDoc';
 import type { ConversationDoc } from '../../../shared/conversationDoc';
 import { DEFAULT_MODEL_URL } from '../config/models';
@@ -34,18 +37,59 @@ export function selectHiddenSources(s: {
   };
 }
 
+export function selectSavedKeys(s: { byokModels: ModelOption[]; byokGroupModels: ModelOption[] }): string {
+  return [...s.byokModels, ...s.byokGroupModels].map((model) => `${model.url}=${model.label}`).join('|');
+}
+
+export function isModelGone(s: { byokModelsLoaded: boolean; byokModels: ModelOption[]; byokGroupModels: ModelOption[] }, url: string): boolean {
+  return s.byokModelsLoaded && isByokTargetUrl(url) && ![...s.byokModels, ...s.byokGroupModels].some((model) => model.url === url);
+}
+
 export const NEW_CONVERSATION_KEY = '';
+export const OVER_TEMP_CHAT_KEY = 'temporary:over';
 
 export interface PendingTurn {
   sendId: string;
   prompt: string;
+  typed?: string;
   runId?: string;
   beganAt?: number;
   attachments?: string[];
   attachmentFiles?: string[];
   command?: boolean;
   progress?: StepProgress;
+  doing?: string;
   shell?: PendingShell;
+}
+
+export interface ReturnedSend {
+  text: string;
+  files: string[];
+  temporary?: number;
+}
+
+function returnedToListed(returned: Record<string, ReturnedSend[]>, listed: ReadonlySet<string>): Record<string, ReturnedSend[]> {
+  const gone = Object.keys(returned).filter((path) => path !== NEW_CONVERSATION_KEY && !listed.has(path));
+  if (gone.length === 0) return returned;
+  const kept = Object.fromEntries(Object.entries(returned).filter(([path]) => !gone.includes(path)));
+  return { ...kept, [NEW_CONVERSATION_KEY]: [...(returned[NEW_CONVERSATION_KEY] ?? []), ...gone.flatMap((path) => returned[path])] };
+}
+
+function switchTempChat(state: AppState, tempChatMode: boolean): Partial<AppState> {
+  if (tempChatMode === state.tempChatMode) return {};
+  dropQuestionOfTempChat();
+  const { [NEW_CONVERSATION_KEY]: unsaved = [], ...pendingTurns } = state.pendingTurns;
+  return {
+    tempChatMode,
+    tempChatId: state.tempChatId + 1,
+    pageId: state.pageId + 1,
+    tempChatContent: null,
+    tempChatBlocks: null,
+    tempChatConversation: null,
+    ...(unsaved.length > 0
+      ? { pendingTurns: { ...pendingTurns, [OVER_TEMP_CHAT_KEY]: [...(pendingTurns[OVER_TEMP_CHAT_KEY] ?? []), ...unsaved] } }
+      : {}),
+  };
 }
 
 export interface PendingShell {
@@ -112,12 +156,17 @@ interface AppState {
   files: OutputFile[];
   selectedFile: OutputFile | null;
   fileContent: string | null;
+  contentFailed: boolean;
   parsedBlocks: MarkdownBlocks | null;
   conversation: ConversationDoc | null;
+  selectedJustMade: boolean;
+  pageId: number;
   pendingTurns: Record<string, PendingTurn[]>;
+  returnedSends: Record<string, ReturnedSend[]>;
   unreadFilePaths: Record<string, true>;
 
   tempChatMode: boolean;
+  tempChatId: number;
   tempChatContent: string | null;
   tempChatBlocks: MarkdownBlocks | null;
   tempChatConversation: ConversationDoc | null;
@@ -132,6 +181,7 @@ interface AppState {
 
   layoutMode: LayoutMode;
   markdownZoom: number;
+  imageToolsEnabled: boolean;
   showTokenUsage: boolean;
   showRecap: boolean;
 
@@ -140,6 +190,8 @@ interface AppState {
   userNickname: string;
   aiUrl: string;
   aiUrlLoaded: boolean;
+  aiUrlOwn: boolean;
+  savedAiUrl: string;
   byokModels: ModelOption[];
   byokGroupModels: ModelOption[];
   byokModelsLoaded: boolean;
@@ -159,15 +211,21 @@ interface AppState {
   appendLog: (msg: string) => void;
   clearLogs: () => void;
   setFiles: (files: OutputFile[], options?: FileUpdateOptions) => void;
-  selectFile: (file: OutputFile | null) => void;
+  selectFile: (file: OutputFile | null, justMade?: boolean) => void;
   markFileUnread: (filePath: string) => void;
   setFileContent: (content: string | null) => void;
+  failFileContent: () => void;
   addPendingTurn: (conversationPath: string, turn: PendingTurn) => void;
   clearPendingTurn: (sendId: string) => void;
+  giveBack: (path: string, returned: ReturnedSend) => void;
+  giveBackSend: (sendId: string) => void;
+  takeReturnedSends: (path: string) => ReturnedSend[];
   setPendingTurnProgress: (sendId: string, progress: StepProgress) => void;
   updatePendingShell: (sendId: string, patch: Partial<PendingShell>) => void;
   setTempChatMode: (enabled: boolean) => void;
-  setTempChatResult: (content: string) => void;
+  leaveTempChat: () => void;
+  setTempChatResult: (content: string, again?: boolean) => void;
+  readHeadingsAgain: () => void;
   setView: (view: View) => void;
   closeSettings: () => void;
   startKnowledgeChat: (kbId: string) => void;
@@ -190,6 +248,10 @@ interface AppState {
   setRegionHotkey: (hotkey: string) => void;
   setUserNickname: (nickname: string) => void;
   setAiUrl: (url: string) => void;
+  pickAiUrl: (url: string) => void;
+  openWithAiUrl: (url: string) => void;
+  dropAiUrl: (url: string) => void;
+  followAiUrl: (url: string, mine?: boolean) => void;
   hydrateAiUrl: (url: string) => void;
   setByokModels: (models: ModelOption[]) => void;
   setByokGroupModels: (models: ModelOption[]) => void;
@@ -200,6 +262,8 @@ interface AppState {
   setHiddenSources: (next: HiddenSources) => void;
 }
 
+const conversationIn = (content: string): ConversationDoc => notionConversation(content) ?? parseConversationDoc(content, conversationAliases());
+
 export const useAppStore = create<AppState>((set, get) => ({
   status: 'idle',
   queue: { total: 0, current: 0, status: 'idle', items: [] },
@@ -208,11 +272,16 @@ export const useAppStore = create<AppState>((set, get) => ({
   files: [],
   selectedFile: null,
   fileContent: null,
+  contentFailed: false,
   parsedBlocks: null,
   conversation: null,
+  selectedJustMade: false,
+  pageId: 1,
   pendingTurns: {},
+  returnedSends: {},
   unreadFilePaths: {},
   tempChatMode: false,
+  tempChatId: 1,
   tempChatContent: null,
   tempChatBlocks: null,
   tempChatConversation: null,
@@ -228,6 +297,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   userNickname: '',
   aiUrl: DEFAULT_MODEL_URL,
   aiUrlLoaded: false,
+  aiUrlOwn: false,
+  savedAiUrl: DEFAULT_MODEL_URL,
   byokModels: [],
   byokGroupModels: [],
   byokModelsLoaded: false,
@@ -241,6 +312,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   hiddenSourcesLoaded: false,
   layoutMode: 'stacked',
   markdownZoom: 100,
+  imageToolsEnabled: true,
   showTokenUsage: true,
   showRecap: true,
 
@@ -292,16 +364,17 @@ export const useAppStore = create<AppState>((set, get) => ({
       return {
         files: keepUnchangedFiles(state.files, files),
         unreadFilePaths: sameKeys(state.unreadFilePaths, nextUnread) ? state.unreadFilePaths : nextUnread,
+        returnedSends: returnedToListed(state.returnedSends, incomingPaths),
         ...cleared,
       };
     });
   },
-  selectFile: (next) => set((state) => {
+  selectFile: (next, justMade = false) => set((state) => {
     const selectedFile = next && state.selectedFile && sameOutputFile(state.selectedFile, next) ? state.selectedFile : next;
     const samePath = Boolean(selectedFile?.path) && selectedFile?.path === state.selectedFile?.path;
     const content = samePath
-      ? { fileContent: state.fileContent, parsedBlocks: state.parsedBlocks, conversation: state.conversation }
-      : { fileContent: null, parsedBlocks: null, conversation: null };
+      ? { fileContent: state.fileContent, parsedBlocks: state.parsedBlocks, conversation: state.conversation, selectedJustMade: state.selectedJustMade }
+      : { fileContent: null, contentFailed: false, parsedBlocks: null, conversation: null, selectedJustMade: justMade, pageId: state.pageId + 1 };
     if (!selectedFile?.path || !state.unreadFilePaths[selectedFile.path]) {
       return { selectedFile, ...content, openKnowledgeId: null };
     }
@@ -316,11 +389,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   )),
   setFileContent: (fileContent) => set((state) => (fileContent === state.fileContent ? state : {
     fileContent,
+    contentFailed: false,
     parsedBlocks: fileContent !== null ? parseMarkdownBlocks(fileContent) : null,
     conversation: fileContent !== null
-      ? notionConversation(fileContent) ?? parseConversationDoc(fileContent, conversationAliases())
+      ? conversationIn(fileContent)
       : null,
   })),
+  failFileContent: () => set({ fileContent: null, contentFailed: true, parsedBlocks: null, conversation: null }),
   addPendingTurn: (conversationPath, turn) => set((state) => ({
     pendingTurns: {
       ...state.pendingTurns,
@@ -335,6 +410,32 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     return { pendingTurns };
   }),
+  giveBack: (path, returned) => {
+    if (!returned.text.trim() && returned.files.length === 0) return;
+    const { files, selectedFile, returnedSends, markFileUnread } = get();
+    const listed = new Set([...files.map((file) => file.path), selectedFile?.path ?? '']);
+    set({ returnedSends: returnedToListed({ ...returnedSends, [path]: [...(returnedSends[path] ?? []), returned] }, listed) });
+    if (listed.has(path)) markFileUnread(path);
+  },
+  giveBackSend: (sendId) => {
+    const { pendingTurns, clearPendingTurn, giveBack, tempChatMode, tempChatId } = get();
+    for (const [path, turns] of Object.entries(pendingTurns)) {
+      const turn = turns.find((pending) => pending.sendId === sendId);
+      if (!turn) continue;
+      clearPendingTurn(sendId);
+      const over = path === OVER_TEMP_CHAT_KEY;
+      giveBack(over ? NEW_CONVERSATION_KEY : path, {
+        text: turn.typed ?? turn.prompt,
+        files: over ? [] : turn.attachmentFiles ?? [],
+        ...(path === NEW_CONVERSATION_KEY && tempChatMode ? { temporary: tempChatId } : {}),
+      });
+    }
+  },
+  takeReturnedSends: (path) => {
+    const { returnedSends: { [path]: returned = [], ...others }, tempChatId } = get();
+    if (returned.length > 0) set({ returnedSends: others });
+    return returned.map((one) => (one.temporary && one.temporary !== tempChatId ? { text: one.text, files: [] } : one));
+  },
   setPendingTurnProgress: (sendId, progress) => set((state) => {
     let changed = false;
     const pendingTurns: Record<string, PendingTurn[]> = {};
@@ -359,39 +460,57 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     return changed ? { pendingTurns } : state;
   }),
-  setTempChatMode: (tempChatMode) => set(tempChatMode
-    ? { tempChatMode }
-    : { tempChatMode, tempChatContent: null, tempChatBlocks: null, tempChatConversation: null }),
-  setTempChatResult: (content) => set({
+  setTempChatMode: (tempChatMode) => set((state) => switchTempChat(state, tempChatMode)),
+  leaveTempChat: () => {
+    if (get().tempChatMode) window.electronAPI.setTempChatMode(false).catch(() => {});
+    get().setTempChatMode(false);
+  },
+  setTempChatResult: (content, again = false) => set((state) => ({
+    ...(again ? switchTempChat(state, true) : {}),
     tempChatContent: content,
     tempChatBlocks: parseMarkdownBlocks(content),
     tempChatConversation: parseConversationDoc(content, conversationAliases()),
-    selectedFile: null,
-    fileContent: null,
-    parsedBlocks: null,
-    conversation: null,
-  }),
-  setView: (currentView) => set((state) => ({
-    currentView,
-    lastMainView: isMainView(currentView) ? currentView : state.lastMainView,
+    ...(again || !state.tempChatMode ? {} : { selectedFile: null, fileContent: null, parsedBlocks: null, conversation: null }),
   })),
-  closeSettings: () => set((state) => ({ currentView: state.lastMainView })),
-  startKnowledgeChat: (knowledgeChatRequest) => set({ currentView: 'chat', lastMainView: 'chat', openKnowledgeId: null, knowledgeChatRequest }),
-  openKnowledge: (openKnowledgeId) => set(openKnowledgeId
-    ? {
-      currentView: 'chat',
-      lastMainView: 'chat',
-      openKnowledgeId,
-      selectedFile: null,
-      fileContent: null,
-      parsedBlocks: null,
-      conversation: null,
-      tempChatMode: false,
-      tempChatContent: null,
-      tempChatBlocks: null,
-      tempChatConversation: null,
+  readHeadingsAgain: () => {
+    const { fileContent, conversation, parsedBlocks, tempChatContent, tempChatConversation, tempChatBlocks } = get();
+    const differs = (read: object, shown: object): boolean => JSON.stringify(read) !== JSON.stringify(shown);
+    if (fileContent !== null) {
+      const read = { conversation: conversationIn(fileContent), parsedBlocks: parseMarkdownBlocks(fileContent) };
+      if (differs(read, { conversation, parsedBlocks })) set(read);
     }
-    : { openKnowledgeId }),
+    if (tempChatContent !== null) {
+      const read = { tempChatConversation: parseConversationDoc(tempChatContent, conversationAliases()), tempChatBlocks: parseMarkdownBlocks(tempChatContent) };
+      if (differs(read, { tempChatConversation, tempChatBlocks })) set(read);
+    }
+  },
+  setView: (currentView) => {
+    if (isMainView(currentView) && !isMainView(get().currentView)) closeSidebarDrawer();
+    set((state) => ({
+      currentView,
+      lastMainView: isMainView(currentView) ? currentView : state.lastMainView,
+    }));
+  },
+  closeSettings: () => set((state) => ({ currentView: state.lastMainView })),
+  startKnowledgeChat: (knowledgeChatRequest) => {
+    get().leaveTempChat();
+    set({ currentView: 'chat', lastMainView: 'chat', openKnowledgeId: null, knowledgeChatRequest });
+  },
+  openKnowledge: (openKnowledgeId) => {
+    if (openKnowledgeId) get().leaveTempChat();
+    set((state) => (openKnowledgeId
+      ? {
+        currentView: 'chat',
+        lastMainView: 'chat',
+        openKnowledgeId,
+        pageId: openKnowledgeId === state.openKnowledgeId ? state.pageId : state.pageId + 1,
+        selectedFile: null,
+        fileContent: null,
+        parsedBlocks: null,
+        conversation: null,
+      }
+      : { openKnowledgeId }));
+  },
   clearKnowledgeChatRequest: () => set({ knowledgeChatRequest: null }),
   askKnowledgeFiles: (kbId, files) => set({ knowledgeAskRequest: { kbId, files } }),
   clearKnowledgeAskRequest: () => set({ knowledgeAskRequest: null }),
@@ -423,8 +542,15 @@ export const useAppStore = create<AppState>((set, get) => ({
   setHotkey: (hotkey) => set({ hotkey }),
   setRegionHotkey: (regionHotkey) => set({ regionHotkey }),
   setUserNickname: (userNickname) => set({ userNickname }),
-  setAiUrl: (aiUrl) => set({ aiUrl, aiUrlLoaded: true }),
-  hydrateAiUrl: (aiUrl) => set((s) => (s.aiUrlLoaded ? s : { aiUrl, aiUrlLoaded: true })),
+  setAiUrl: (aiUrl) => set({ aiUrl, savedAiUrl: aiUrl, aiUrlLoaded: true, aiUrlOwn: false }),
+  pickAiUrl: (aiUrl) => set({ aiUrl, savedAiUrl: aiUrl, aiUrlLoaded: true, aiUrlOwn: isWebClient() }),
+  openWithAiUrl: (aiUrl) => set({ aiUrl, aiUrlOwn: true }),
+  followAiUrl: (savedAiUrl, mine = false) => set((s) => ({ savedAiUrl, aiUrlLoaded: true, ...(s.aiUrlOwn && !mine ? {} : { aiUrl: savedAiUrl }) })),
+  dropAiUrl: (url) => set((s) => {
+    const savedAiUrl = s.savedAiUrl === url ? DEFAULT_MODEL_URL : s.savedAiUrl;
+    return { savedAiUrl, ...(s.aiUrl === url ? { aiUrl: savedAiUrl, aiUrlOwn: false } : {}) };
+  }),
+  hydrateAiUrl: (aiUrl) => set((s) => (s.aiUrlLoaded ? s : { savedAiUrl: aiUrl, aiUrlLoaded: true, ...(s.aiUrlOwn ? {} : { aiUrl }) })),
   setByokModels: (byokModels) => set({ byokModels, byokModelsLoaded: true }),
   setByokGroupModels: (byokGroupModels) => set({ byokGroupModels }),
   setGeminiModels: (geminiModels) => set({ geminiModels }),

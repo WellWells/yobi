@@ -49,6 +49,15 @@ export function calendarWindow(range: string, days: number, now: Date): Calendar
   return { start: localMidnight(now, 0), end: localMidnight(now, 1) };
 }
 
+export function soonWindow(minutes: number, now: Date): { window: CalendarWindow; last: Date; starts: (event: CalendarEvent) => boolean } {
+  const last = new Date(now.getTime() + minutes * 60_000);
+  return {
+    window: { start: now, end: new Date(last.getTime() + 1_000) },
+    last,
+    starts: (event) => !event.allDay && event.start > now && event.start <= last,
+  };
+}
+
 function pad(n: number): string {
   return String(n).padStart(2, '0');
 }
@@ -75,6 +84,7 @@ export interface CalendarEventRecord {
   link: string;
   start: string;
   end: string;
+  time: string;
   allDay: string;
   location: string;
 }
@@ -86,6 +96,7 @@ export function toEventRecord(event: CalendarEvent, untitled: string): CalendarE
     link: event.link,
     start: event.allDay ? localDateLabel(event.start) : stamp(event.start),
     end: event.allDay ? localDateLabel(lastDayOf(event)) : stamp(event.end),
+    time: event.allDay ? '' : localTimeLabel(event.start),
     allDay: event.allDay ? '1' : '0',
     location: event.location,
   };

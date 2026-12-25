@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Stack, Text } from '@mantine/core';
 import { AppTextarea } from '../../../components/AppTextarea';
+import { AppTextInput } from '../../../components/AppTextInput';
 import { ToggleSwitch } from '../../../components/ToggleSwitch';
 import { SettingRow } from '../../../components/SettingRow';
 import { StatusLine } from '../../../components/StatusLine';
@@ -8,7 +9,7 @@ import { fillTemplate } from '../../../../../shared/fillTemplate';
 import type { SkillConfigProps } from './types';
 import { onChangeFacts, useSavedField, useStepFacts, type OnChangeFacts } from './controlFacts';
 
-const NO_FACTS: OnChangeFacts = { stopAt: 0, stopInLoop: false };
+const NO_FACTS: OnChangeFacts = { stopAt: 0, stopInLoop: false, loopVar: '' };
 
 function stopHint(facts: OnChangeFacts, t: (k: string) => string): string {
   if (!facts.stopAt) return t('flow.skill.on_change.hint.noStop');
@@ -40,6 +41,13 @@ export const OnChangeConfig: React.FC<SkillConfigProps> = ({ step, onChange, t, 
         />
         {differsFromSaved && <StatusLine tone="warning">{t('flow.skill.on_change.value.changedSinceSave')}</StatusLine>}
       </Stack>
+      <AppTextInput
+        label={t('flow.skill.on_change.key')}
+        description={fillTemplate(t('flow.skill.on_change.key.hint'), { item: `{{${facts.loopVar || 'item'}.link}}` })}
+        value={step.config.key ?? ''}
+        onChange={(e) => onChange({ ...step.config, key: e.currentTarget.value })}
+        size="sm"
+      />
       <SettingRow
         label={t('flow.skill.on_change.withDiff')}
         hint={fillTemplate(t('flow.skill.on_change.withDiff.hint'), { diff: `{{${step.outputKey}.diff}}` })}

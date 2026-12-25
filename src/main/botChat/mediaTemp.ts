@@ -2,7 +2,7 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { UPLOADABLE_EXTENSIONS } from '../../shared/attachmentFormats';
+import { RECORDING_EXTENSIONS, UPLOADABLE_EXTENSIONS } from '../../shared/attachmentFormats';
 
 const TEMP_DIR_NAME = 'yobi-telegram-media';
 const ORPHAN_MAX_AGE_MS = 6 * 60 * 60 * 1_000;
@@ -11,10 +11,10 @@ export function botMediaTempDir(): string {
   return path.join(os.tmpdir(), TEMP_DIR_NAME);
 }
 
-// SECURITY: the incoming name is attacker-controlled. Always generate the stem, and keep the
+// SECURITY: the incoming name is attacker-controlled, so the stem is always generated.
 export const TOOL_MEDIA_EXTENSIONS: readonly string[] = [
   'mp4', 'm4v', 'mov', 'mkv', 'webm', 'avi', 'wmv', 'flv', '3gp', 'mpg', 'mpeg',
-  'mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'oga', 'opus', 'wma', 'amr',
+  ...RECORDING_EXTENSIONS,
 ];
 const KEPT_EXTENSIONS: ReadonlySet<string> = new Set([...UPLOADABLE_EXTENSIONS, 'txt', ...TOOL_MEDIA_EXTENSIONS]);
 

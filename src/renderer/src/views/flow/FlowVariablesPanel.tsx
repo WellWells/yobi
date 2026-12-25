@@ -8,7 +8,7 @@ import { SectionCard } from '../../components/SectionCard';
 import { SelectDropdown } from '../../components/SelectDropdown';
 import { ToggleSwitch } from '../../components/ToggleSwitch';
 import { VariableField } from './VariableField';
-import { FLOW_VAR_KEY_RE, FLOW_VAR_PREFIX } from '../../../../shared/flowVariables';
+import { FLOW_VAR_KEY_RE, FLOW_VAR_PREFIX, missingRequiredVariables } from '../../../../shared/flowVariables';
 import { escapeRegExp } from '../../../../shared/regex';
 import { FLOW_VARIABLE_TYPES } from '../../../../shared/types';
 import type {
@@ -212,7 +212,7 @@ export const FlowVariablesPanel: React.FC<FlowVariablesPanelProps> = ({ flow, t,
     [variables, flow.steps],
   );
 
-  const missingCount = variables.filter((v) => v.required && !v.value.trim()).length;
+  const missingCount = missingRequiredVariables(flow).length;
 
   const variablesRef = useRef(variables);
   variablesRef.current = variables;

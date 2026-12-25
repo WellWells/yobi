@@ -5,11 +5,10 @@ import { BOARD_TTL_MS, LRT_BOARD_PAGES, hhmm, record } from './ntmetroLive';
 import { DANHAI_BLUE, DANHAI_GREEN } from './ntmetroStations';
 import { TERMINUS_ZH } from './ntmetroTimetableParse';
 
-export const DANHAI_BOARD_SCRIPT = 'https://trainstatus.ntmetro.com.tw/roadmap/js/danhai.js';
 const BOARD_DATA = 'https://trainstatus.ntmetro.com.tw/roadmap/danhai_data.php';
 const GREEN = 3;
 const BLUE = 4;
-const STOP_SECONDS = 30;
+export const STOP_SECONDS = 30;
 const MAX_AGE_MINUTES = 2;
 const MAX_EARLY_SECONDS = 120;
 const TRUSTED_MINUTES = { from: 6 * 60 + 3, until: 23 * 60 + 45 } as const;

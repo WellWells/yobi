@@ -1,7 +1,7 @@
 import React, { forwardRef, useMemo } from 'react';
 import { ActionIcon, Tooltip } from '@mantine/core';
 import { GripVertical } from 'lucide-react';
-import { KeyboardSensor, PointerSensor, useSensor, useSensors } from '@dnd-kit/core';
+import { KeyboardSensor, MouseSensor, PointerSensor, useSensor, useSensors } from '@dnd-kit/core';
 import type { Active, Announcements, DndContextProps, Over } from '@dnd-kit/core';
 import { sortableKeyboardCoordinates } from '@dnd-kit/sortable';
 import { announce } from '../../store/announcerStore';
@@ -65,7 +65,7 @@ export function useFlowSensors(options?: { delay?: number; enterOpens?: boolean 
     [delay],
   );
   return useSensors(
-    useSensor(PointerSensor, pointer),
+    useSensor(delay ? MouseSensor : PointerSensor, pointer),
     useSensor(KeyboardSensor, options?.enterOpens ? KEYBOARD_SENSOR_SPACE_ONLY : KEYBOARD_SENSOR),
   );
 }

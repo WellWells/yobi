@@ -7,7 +7,7 @@ import { byokImagesFor, withByokImages } from '../providers/byokImages';
 import { geminiCapFellSince } from '../providers/geminiPromptTooLong';
 import { promptCapFor } from './conversationContext';
 import { executeConversationalSend, planConversationSend, planTurn } from './conversationTurnRunner';
-import type { ConversationSendPlan, ConversationalSendResult } from './conversationTurnRunner';
+import type { ConversationSendPlan, ConversationalSendResult, PlaceContextBuilder } from './conversationTurnRunner';
 import type { TaskChatContext } from './taskChatContext';
 import { taskMemoryInstruction, taskNativeReminder } from './taskMemory';
 import type { ResolvedMemory } from '../memory';
@@ -25,10 +25,14 @@ import { workerWindowUnavailable } from '../workerWindowError';
 import { clickStopGeneration } from '../providers/stopGeneration';
 import { stopPageOnAbort, taskStopSignal, throwIfStopped } from './taskStop';
 
-function resolvePromptPrefs(task: Task): PromptPreferences {
+function resolvePromptPrefs(task: Task, own: boolean): PromptPreferences {
   const isBotTask = task.source === 'telegram' || task.source === 'line';
   if (!isBotTask) return config.promptPreferences;
-  return { ...config.promptPreferences, nickname: sanitizeRequesterName(task.requesterName) };
+  return {
+    ...config.promptPreferences,
+    nickname: sanitizeRequesterName(task.requesterName),
+    ...(own ? {} : { customInstructions: '' }),
+  };
 }
 
 export function providerNamesItsThread(targetUrl: string): boolean {
@@ -53,13 +57,14 @@ export async function sendTaskTo(ctx: TaskSendContext, sendUrl: string): Promise
   const { task, chatContext, memory, recapWanted } = ctx;
   const { id, prompt } = task;
   const sendLabel = getProviderLabel(sendUrl);
+  const placeContext: PlaceContextBuilder = (place, limit, measure) => buildPlaceContext(place, limit, measure, taskStopSignal(task));
   const planTurnFor = async (allowNative: boolean): Promise<ConversationSendPlan | null> => {
     const shared = {
       targetUrl: sendUrl,
       userPrompt: prompt,
       timeoutMs: config.responseTimeout,
       allowNative,
-      ...(task.external || task.mapPlace ? {} : { placeContext: buildPlaceContext }),
+      ...(task.external || task.mapPlace ? {} : { placeContext }),
     };
     if (chatContext.conversationPath) {
       return planConversationSend({ conversationPath: chatContext.conversationPath, ...shared });
@@ -92,7 +97,7 @@ export async function sendTaskTo(ctx: TaskSendContext, sendUrl: string): Promise
   }
 
   const dynamicInstruction = [
-    buildCombinedPromptFromPrefs(resolvePromptPrefs(task), getLangCache()),
+    buildCombinedPromptFromPrefs(resolvePromptPrefs(task, memory.own), getLangCache()),
     taskMemoryInstruction(memory),
   ].filter(Boolean).join('\n');
   const instruction = buildTaskInstruction(

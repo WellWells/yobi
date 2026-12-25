@@ -52,13 +52,19 @@ export function inferTelegramSendAs(filePath: string): 'photo' | 'video' | 'audi
 
 export const PRODUCED_FILES_KEY = '__producedFiles';
 
-export function recordProducedFile(context: Map<string, string>, filePath: string): void {
+interface RunVariables extends Map<string, string> {
+  setProducedFiles?: (list: string) => void;
+}
+
+export function recordProducedFile(context: RunVariables, filePath: string): void {
   const paths = filePath.split(/\r?\n/).map((p) => p.trim()).filter(Boolean);
   if (paths.length === 0) return;
   const list = getProducedFiles(context);
   const added = paths.filter((p) => !list.includes(p));
   if (added.length === 0) return;
-  context.set(PRODUCED_FILES_KEY, JSON.stringify([...list, ...added]));
+  const next = JSON.stringify([...list, ...added]);
+  if (context.setProducedFiles) context.setProducedFiles(next);
+  else context.set(PRODUCED_FILES_KEY, next);
 }
 
 export function getProducedFiles(context: Map<string, string>): string[] {

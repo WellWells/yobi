@@ -5,10 +5,12 @@ import { config, saveConfig } from '../config';
 import { normalizeLlmDirect } from '../configNormalizers';
 import { sendLog } from '../helpers';
 import { getLangCache, t } from '../i18n';
+import { imageRelays } from '../line/imageRelay';
 import { namedChats } from '../line/reader';
 import { MAX_LIMIT } from '../line/schema';
 import { buildLineSettingsSnapshot } from '../lineBridge';
 import { issueLineAccountCode, revokeLineAccountCode, unpairLineAccount } from '../lineAccounts';
+import { applyBotEnabled } from './botSwitch';
 import type { IpcContext } from './context';
 import type { ChatSummary } from '../line/reader';
 import { appLinePcInUse, flowLineAccount, resolveAppLineAccount } from '../line/flowLineAccount';
@@ -31,21 +33,16 @@ async function stepAccount(raw: unknown): Promise<string | null> {
 }
 
 export function registerLineHandlers(ctx: IpcContext): void {
-  ipcMain.handle(IPC.GET_LINE_SETTINGS, () => buildLineSettingsSnapshot());
-
-  ipcMain.handle(IPC.UPDATE_LINE_ENABLED, async (_event, value: unknown) => {
-    config.line.enabled = Boolean(value);
-    saveConfig({ line: config.line });
+  ipcMain.handle(IPC.LINE_IMAGE_RELAYS, async (_event, change?: unknown) => {
     try {
-      await ctx.lineRuntime.syncWithConfig();
-      sendLog(`LINE bot ${config.line.enabled ? 'enabled' : 'disabled'}`);
-      return { ok: true as const };
-    } catch (err: unknown) {
-      const message = (err as Error).message;
-      sendLog(`⚠️ Failed to update LINE runtime: ${message}`);
-      return { ok: false as const, message };
+      return await imageRelays(change);
+    } catch (error) {
+      throw new Error(localizeStepError(error, getLangCache()));
     }
   });
+  ipcMain.handle(IPC.GET_LINE_SETTINGS, () => buildLineSettingsSnapshot());
+
+  ipcMain.handle(IPC.UPDATE_LINE_ENABLED, (_event, value: unknown) => applyBotEnabled('line', value, ctx.lineRuntime));
 
   ipcMain.handle(IPC.UPDATE_LINE_CREDENTIALS, async (_event, creds: LineCredentialsUpdate) => {
     const nextToken = typeof creds?.channelAccessToken === 'string' ? creds.channelAccessToken.trim() : '';

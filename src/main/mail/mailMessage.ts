@@ -1,4 +1,5 @@
 import { localIsoString } from '../../shared/localTime';
+import { formatAddress as formatMailAddress, isMailAddress, quoteName } from '../../shared/mailAddress';
 
 export const BODY_MAX_CHARS = 8_000;
 
@@ -78,9 +79,8 @@ export function replySubject(subject: string | undefined): string {
 
 export function formatAddress(entry: AddressLike): string {
   const address = (entry.address ?? '').trim();
-  const name = (entry.name ?? '').trim();
-  if (name && address && name !== address) return `${name} <${address}>`;
-  return address || name;
+  if (isMailAddress(address)) return formatMailAddress({ name: entry.name, address });
+  return quoteName([entry.name?.trim(), address].filter(Boolean).join(' '));
 }
 
 export function formatAddresses(list: readonly AddressLike[] | undefined): string {

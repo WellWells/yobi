@@ -3,6 +3,7 @@ import * as path from 'node:path';
 import { sendLog } from '../helpers';
 import { bundledSkillCatalog, offeredIn, skillHash } from './bundledSkillCatalog';
 import type { BundledSkill } from './bundledSkillCatalog';
+import { bundledSkillNumber } from './bundledSkillNumber';
 import { bundledLane, readBundledState, writeBundledState } from './bundledSkillState';
 import type { BundledRecord, BundledState } from './bundledSkillState';
 import { replaceBundledSkill, sweepBundledTemp } from './bundledSkillVersions';
@@ -24,7 +25,18 @@ export async function isBundledSkill(name: string): Promise<boolean> {
 
 export async function hiddenBundledSkills(): Promise<Set<string>> {
   const locale = readLocale();
-  return new Set((await bundledSkillCatalog()).filter((entry) => !offeredIn(entry, locale)).map((entry) => entry.name));
+  const catalog = await bundledSkillCatalog();
+  const hidden = new Set(catalog.filter((entry) => !offeredIn(entry, locale)).map((entry) => entry.name));
+  const retired = 'folder-organize';
+  if (!catalog.some((entry) => entry.name === retired)) {
+    const root = skillsRoot();
+    const record = await readBundledState(root).then((state) => state[retired], () => undefined);
+    if (record?.hash && !record.held) {
+      const read = await readSkillFolder(path.join(root, retired), retired).catch(() => null);
+      if (read && await skillHash(read.scan).catch(() => '') === record.hash) hidden.add(retired);
+    }
+  }
+  return hidden;
 }
 
 export async function defaultDisabledBundledSkills(): Promise<Set<string>> {
@@ -38,8 +50,7 @@ export async function bundledSkillsOutsideFlows(): Promise<Set<string>> {
 let swept = '';
 
 async function followsShipped(root: string, bundle: BundledSkill, record: BundledRecord): Promise<boolean> {
-  if (!record.hash || record.held || record.hash === bundle.hash) return false;
-  if (record.version !== bundle.version && !newerVersion(bundle.version, record.version)) return false;
+  if (!record.hash || record.held || !await hasUpdate(bundle, record)) return false;
   const read = await readSkillFolder(path.join(root, bundle.name), bundle.name).catch(() => null);
   return read !== null && await skillHash(read.scan) === record.hash;
 }
@@ -89,14 +100,15 @@ export interface BundledSkillStatus {
   view: BundledSkillView;
 }
 
-function newerVersion(available: string, current: string): boolean {
-  if (!/^\d+\.\d+\.\d+$/.test(current)) return true;
-  const left = available.split('.').map(Number);
-  const right = current.split('.').map(Number);
-  for (let index = 0; index < 3; index += 1) {
-    if (left[index] !== right[index]) return left[index] > right[index];
-  }
-  return false;
+async function hasUpdate(bundle: BundledSkill, record?: BundledRecord): Promise<boolean> {
+  if (!record?.version) return true;
+  const current = bundledSkillNumber(bundle.name, record.version);
+  if (current === undefined) return false;
+  const available = Number(bundle.version);
+  if (current !== available) return current < available;
+  if (record.hash === bundle.hash) return false;
+  if (record.version === bundle.version) return true;
+  return record.hash !== await skillHash(bundle.read.scan, record.version);
 }
 
 async function bundledStatus(root: string, bundle: BundledSkill, state: BundledState): Promise<BundledSkillStatus> {
@@ -107,12 +119,14 @@ async function bundledStatus(root: string, bundle: BundledSkill, state: BundledS
     view: {
       interfaceId: bundle.interfaceId,
       installed: read !== null,
-      currentVersion: record?.version ?? read?.parsed.version ?? '',
+      currentVersion: String(bundledSkillNumber(bundle.name, record?.version ?? read?.parsed.version ?? '') ?? ''),
       availableVersion: bundle.version,
       inFlows: bundle.inFlows,
-      updateAvailable: read !== null && (newerVersion(bundle.version, record?.version ?? '') || (record?.version === bundle.version && record.hash !== bundle.hash)),
+      updateAvailable: read !== null && await hasUpdate(bundle, record),
       modified: read !== null && (!record?.hash || await skillHash(read.scan) !== record.hash),
-      revisions: record?.revisions.map(({ id, version, createdAt }) => ({ id, version, createdAt })) ?? [],
+      revisions: record?.revisions.map(({ id, version, createdAt }) => ({
+        id, version: String(bundledSkillNumber(bundle.name, version) ?? ''), createdAt,
+      })) ?? [],
     },
   };
 }

@@ -1,13 +1,20 @@
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
+import type { BotPlatform } from '../../shared/types';
+import type { DescribedRow } from '../flow/agent/toolContracts';
 import { ToolError } from '../mcp/inProcessServer';
 import { ALSO_NAMED } from '../mcp/schemaAliases';
 
 export const SETTING_SECTIONS = [
-  'models', 'answers', 'connectors', 'bots', 'general', 'appearance', 'notifications', 'links', 'export', 'shortcuts', 'statistics',
+  'models', 'answers', 'memory', 'connectors', 'bots', 'general', 'appearance', 'notifications', 'links', 'export', 'shortcuts', 'statistics',
 ] as const;
 export type SettingSection = (typeof SETTING_SECTIONS)[number];
 
 export type SettingKind = 'boolean' | 'choice' | 'number' | 'text' | 'list';
+
+export interface SettingCaller {
+  bot?: BotPlatform;
+  phone?: true;
+}
 
 export interface SettingSpec {
   id: string;
@@ -19,6 +26,8 @@ export interface SettingSpec {
   max?: number;
   maxLength?: number;
   read: () => unknown;
+  check?: (value: never, caller: SettingCaller) => string | null;
+  sideEffect?: (value: never) => DescribedRow | null;
   write: (value: never) => void | string | Promise<void | string>;
 }
 
@@ -27,14 +36,14 @@ const TRUE_WORDS = new Set(['true', 'on', 'yes', '1', 'enable', 'enabled', '開'
 const FALSE_WORDS = new Set(['false', 'off', 'no', '0', 'disable', 'disabled', '關', '关', '關閉', '关闭']);
 
 export const SETTINGS_NOT_HERE = 'Not here, the user changes them in Settings: API keys, bot tokens and other secrets, sign-ins (and the browser Netflix is read in), '
-  + 'bot pairing and who may use what, mail and calendar accounts, MCP servers, per-command keyboard shortcuts, '
-  + 'the external editor\'s own command line, the share server address, programs /agent may run, knowledge base folders, backups and factory reset. '
-  + 'Default models are set with yobi_set_model.';
+  + 'bot pairing and who may use what (group use too), turning the LINE PC bot on (turning it off is bots.line_pc), clearing the memory, mail and calendar accounts, MCP servers, per-command keyboard shortcuts, '
+  + 'the external editor\'s own command line, the share server address, programs /agent may run, which files and computer tools /agent may use, knowledge base folders, backups and factory reset. '
+  + 'Default models are set with yobi_set_model, agent skills with yobi_set_skills_enabled.';
 
 export const YOBI_SETTINGS_TOOLS: Tool[] = [
   {
     name: 'yobi_get_settings',
-    description: 'Yobi\'s settings as the Settings page has them (answer style and custom instructions, language, theme, notifications, links, export, hotkeys, connectors on/off…): each with its id, current value and allowed values.',
+    description: 'Yobi\'s settings as the Settings page has them (answer style and custom instructions, memory on/off, the Telegram, LINE, LINE PC, Discord and Slack bots on/off, language, theme, notifications, links, export, hotkeys, connectors on/off…): each with its id, current value and allowed values.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -46,7 +55,7 @@ export const YOBI_SETTINGS_TOOLS: Tool[] = [
   },
   {
     name: 'yobi_set_settings',
-    description: 'Change Yobi settings by id (from yobi_get_settings): changes = {"<id>": value, …}, or id + value for one. The user confirms; nothing changes if any id or value is wrong.',
+    description: 'Change Yobi settings by id (from yobi_get_settings), its bots and memory on/off among them: changes = {"<id>": value, …}, or id + value for one. The user confirms; nothing changes if any id or value is wrong.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -56,8 +65,8 @@ export const YOBI_SETTINGS_TOOLS: Tool[] = [
           additionalProperties: true,
           [ALSO_NAMED]: ['settings', 'values', 'set'],
         },
-        id: { type: 'string', description: 'One setting id, with value', [ALSO_NAMED]: ['setting', 'key'] },
-        value: { description: 'The new value of id' },
+        id: { type: 'string', description: 'One setting id, with value', [ALSO_NAMED]: ['setting', 'setting_id', 'key', 'name'] },
+        value: { description: 'The new value of id', [ALSO_NAMED]: ['enabled', 'new_value'] },
       },
     },
     annotations: { title: 'Change settings', readOnlyHint: false, destructiveHint: false, openWorldHint: false },
@@ -149,9 +158,10 @@ const CALL_KEYS = new Set(['changes', 'id', 'value', 'confirm', 'intent']);
 function changesOf(args: Record<string, unknown>): Array<[string, unknown]> {
   const raw = args.changes;
   const wanted: Array<[string, unknown]> = Array.isArray(raw)
-    ? raw.flatMap((entry) => (entry && typeof entry === 'object' && typeof (entry as { id?: unknown }).id === 'string'
-      ? [[(entry as { id: string }).id, (entry as { value?: unknown }).value] as [string, unknown]]
-      : []))
+    ? raw.flatMap((entry: { id?: unknown; key?: unknown; value?: unknown } | null) => {
+      const id = entry?.id ?? entry?.key;
+      return typeof id === 'string' ? [[id, entry?.value] as [string, unknown]] : [];
+    })
     : raw && typeof raw === 'object' ? Object.entries(raw as Record<string, unknown>) : [];
   if (typeof args.id === 'string' && args.id.trim()) wanted.push([args.id, args.value]);
   for (const [key, value] of Object.entries(args)) {
@@ -161,7 +171,7 @@ function changesOf(args: Record<string, unknown>): Array<[string, unknown]> {
 }
 
 function findSpec(catalog: readonly SettingSpec[], id: string): SettingSpec | undefined {
-  const wanted = id.trim().toLowerCase();
+  const wanted = id.trim().replace(/^["'`]+|["'`]+$/g, '').toLowerCase();
   return catalog.find((spec) => spec.id.toLowerCase() === wanted)
     ?? onlyOne(catalog.filter((spec) => spec.id.toLowerCase().endsWith(`.${wanted}`)));
 }
@@ -171,7 +181,7 @@ export interface SettingsPlan {
   refusal: string | null;
 }
 
-export function planSettings(catalog: readonly SettingSpec[], args: Record<string, unknown>): SettingsPlan {
+export function planSettings(catalog: readonly SettingSpec[], args: Record<string, unknown>, caller: SettingCaller = {}): SettingsPlan {
   const wanted = changesOf(args);
   if (wanted.length === 0) {
     return { planned: [], refusal: 'changes must give at least one setting id and its new value.' };
@@ -186,19 +196,28 @@ export function planSettings(catalog: readonly SettingSpec[], args: Record<strin
       continue;
     }
     const coerced = coerceSetting(spec, raw);
-    if ('problem' in coerced) problems.push(`${spec.id} ${coerced.problem}`);
-    else planned.push({ spec, value: coerced.value });
+    const problem = 'problem' in coerced ? coerced.problem : spec.check?.(coerced.value as never, caller);
+    if (problem) problems.push(`${spec.id} ${problem}`);
+    else if ('value' in coerced) planned.push({ spec, value: coerced.value });
   }
   if (problems.length === 0) return { planned, refusal: null };
   return { planned: [], refusal: `Nothing was changed. ${problems.join('. ')}. Read yobi_get_settings for the ids and allowed values.` };
+}
+
+export function settingsEffects(catalog: readonly SettingSpec[], args: Record<string, unknown>): DescribedRow[] {
+  const { planned } = planSettings(catalog, args);
+  const effects = planned.flatMap(({ spec, value }) => (sameValue(spec.read(), value) ? [] : spec.sideEffect?.(value as never) ?? []));
+  if (effects.length === 0) return [];
+  return [...planned.map(({ spec, value }): DescribedRow => ({ key: 'settings', value: `${spec.id}: ${JSON.stringify(value)}` })), ...effects];
 }
 
 export async function setSettings(
   catalog: readonly SettingSpec[],
   args: Record<string, unknown>,
   changed: (ids: string[]) => void,
+  caller: SettingCaller = {},
 ): Promise<unknown> {
-  const { planned, refusal } = planSettings(catalog, args);
+  const { planned, refusal } = planSettings(catalog, args, caller);
   if (refusal) throw new ToolError('invalid_arguments', refusal);
 
   const results: Array<Record<string, unknown>> = [];

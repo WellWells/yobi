@@ -107,28 +107,23 @@ export function withoutConversationId(raw: string): string {
   return writeThreadMeta(raw, rest);
 }
 
-export function keepConversationId(current: string, thread: ThreadMeta): ThreadMeta {
-  const id = conversationIdOf(current);
-  return id ? { ...thread, id } : thread;
+const STANDING_FIELDS = ['id', 'pinned', 'mcp', 'kb', 'kbOnly', 'kbFiles', 'web', 'agent', 'notion'] as const satisfies readonly (keyof ThreadMeta)[];
+
+function withStandingOf(current: ThreadMeta, thread: ThreadMeta): ThreadMeta {
+  const standing = STANDING_FIELDS.filter((key) => current[key] !== undefined).map((key) => [key, current[key]] as const);
+  const rest = Object.entries(thread).filter(([key]) => !(STANDING_FIELDS as readonly string[]).includes(key));
+  return { ...Object.fromEntries([...rest, ...standing]), v: 1 };
+}
+
+export function threadAfterSend(current: ThreadMeta, sent: ThreadMeta): ThreadMeta {
+  return withStandingOf(current, sent);
 }
 
 export function threadAfterRestore(version: ThreadMeta, current: ThreadMeta): ThreadMeta {
   const {
-    threadUrl: _url, threadTurns: _turns, threadAt: _at, summary: _summary, summarizedTurns: _covered,
-    id: _id, mcp: _mcp, kb: _kb, kbOnly: _kbOnly, web: _web, agent: _agent, notion: _notion, pinned: _pinned, ...rest
+    threadUrl: _url, threadTurns: _turns, threadAt: _at, summary: _summary, summarizedTurns: _covered, ...rest
   } = version;
-  return {
-    ...rest,
-    ...(current.notion !== undefined ? { notion: current.notion } : {}),
-    ...(current.mcp !== undefined ? { mcp: current.mcp } : {}),
-    ...(current.kb !== undefined ? { kb: current.kb } : {}),
-    ...(current.kbOnly === true ? { kbOnly: true } : {}),
-    ...(current.web !== undefined ? { web: current.web } : {}),
-    ...(current.agent !== undefined ? { agent: current.agent } : {}),
-    ...(current.pinned === true ? { pinned: true } : {}),
-    ...(isConversationId(current.id) ? { id: current.id } : {}),
-    v: 1,
-  };
+  return withStandingOf(current, rest);
 }
 
 export function restoredConversation(version: string, current: string): string {

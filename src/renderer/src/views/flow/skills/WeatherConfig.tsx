@@ -6,17 +6,23 @@ import { fillTemplate } from '../../../../../shared/fillTemplate';
 import { QuickValueButtons } from './QuickValueButtons';
 import { forecastRefusal, refusalText } from './lookupChecks';
 import type { SkillConfigProps } from './types';
+import { paramOf, readEnum } from '../../../../../shared/actions';
+import type { ParamKey } from '../../../../../shared/actions';
+
+const UNITS = paramOf('weather', 'units');
+const label = (key: ParamKey<'weather'>): string => paramOf('weather', key).labelKey;
+const UNIT_VALUES = UNITS.type.kind === 'enum' ? UNITS.type.values : [];
 
 export const WeatherConfig: React.FC<SkillConfigProps> = ({ step, onChange, t }) => {
   const date = step.config.date ?? '';
   const dated = Boolean(date.trim() || (step.config.hours ?? '').trim());
   const refusal = forecastRefusal(step.config);
-  const units = step.config.units === 'imperial' ? 'imperial' : 'metric';
+  const units = readEnum(UNITS, step.config.units).value;
 
   return (
     <Stack gap="xs">
       <AppTextInput
-        label={t('flow.skill.weather.location')}
+        label={t(label('location'))}
         placeholder={t('flow.skill.weather.location.placeholder')}
         value={step.config.location ?? ''}
         onChange={(e) => onChange({ ...step.config, location: e.currentTarget.value })}
@@ -24,7 +30,7 @@ export const WeatherConfig: React.FC<SkillConfigProps> = ({ step, onChange, t })
       />
       <Group grow gap="xs" align="flex-start">
         <AppTextInput
-          label={t('flow.skill.weather.date')}
+          label={t(label('date'))}
           placeholder={t('flow.skill.weather.date.placeholder')}
           value={date}
           onChange={(e) => onChange({ ...step.config, date: e.currentTarget.value })}
@@ -32,7 +38,7 @@ export const WeatherConfig: React.FC<SkillConfigProps> = ({ step, onChange, t })
           error={refusalText(refusal, 'date', t)}
         />
         <AppTextInput
-          label={t('flow.skill.weather.hours')}
+          label={t(label('hours'))}
           placeholder={t('flow.skill.weather.hours.placeholder')}
           value={step.config.hours ?? ''}
           onChange={(e) => onChange({ ...step.config, hours: e.currentTarget.value })}
@@ -41,7 +47,7 @@ export const WeatherConfig: React.FC<SkillConfigProps> = ({ step, onChange, t })
         />
       </Group>
       <QuickValueButtons
-        label={t('flow.skill.weather.date')}
+        label={t(label('date'))}
         values={[
           { value: '', label: t('flow.summary.weather.now') },
           { value: 'today', label: t('flow.summary.today') },
@@ -52,14 +58,11 @@ export const WeatherConfig: React.FC<SkillConfigProps> = ({ step, onChange, t })
         onPick={(value) => onChange({ ...step.config, date: value })}
       />
       {dated && <Text fz="xs" c="var(--text-muted)">{t('flow.skill.weather.forecastFields')}</Text>}
-      <Input.Wrapper label={t('flow.skill.weather.units')}>
+      <Input.Wrapper label={t(label('units'))}>
         <AppSegmentedControl
           value={units}
           onChange={(value) => onChange({ ...step.config, units: value })}
-          options={[
-            { value: 'metric', label: t('flow.skill.weather.units.metric') },
-            { value: 'imperial', label: t('flow.skill.weather.units.imperial') },
-          ]}
+          options={UNIT_VALUES.map((value) => ({ value, label: t(`flow.skill.weather.units.${value}`) }))}
           fullWidth={false}
           size="sm"
         />

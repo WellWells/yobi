@@ -10,6 +10,7 @@ import { LINE_SELF_MAX_RECIPIENTS, botStepTargets } from '../../../../../shared/
 import { recipientTokens } from '../../../utils/recipientChoices';
 import { flowBotCommand } from '../../../../../shared/flowBotCommand';
 import type { SkillConfigProps } from './types';
+import { ImageCompressionField } from './ImageCompressionField';
 import { FieldLabelRow } from './FieldLabelRow';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
 
@@ -123,6 +124,7 @@ export const BotConfig: React.FC<SkillConfigProps> = ({ step, onChange, t, flowV
         mono
       />
       <Text fz="xs" c="dimmed">{t('flow.skill.bot.attachment.hint')}</Text>
+      {hasAttachment && <ImageCompressionField t={t} value={step.config.imageCompression} onChange={(imageCompression) => onChange({ ...step.config, imageCompression })} />}
       {attachmentTypes.length > 0 && hasAttachment && (
         <SelectDropdown
           label={t('flow.skill.bot.attachmentType')}

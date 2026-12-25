@@ -1,9 +1,14 @@
 import { storedMcpAccess } from '../../../../../shared/mcpFlowStep';
 import { splitSymbols } from '../../../../../shared/flowListTerms';
+import { productLinkIn } from '../../../../../shared/pricePage';
+import { FOREX_ACTION, paramOf, readEnum, WEATHER_ACTION } from '../../../../../shared/actions';
 import { cut, flagged, isHttpUrl, list, middle, num, parts, shortUrl, someOf, t, unset, value, wholeRef } from './core';
+import { MAX_HISTORY_YEARS } from '../../../../../shared/lookupDateWindows';
+import { DEFAULT_CALENDAR_MINUTES } from '../../../../../shared/calendars';
 import { looksLikeId } from './feeds';
 import { named } from './web';
-import type { StepSummaryContext, Summarizer } from './types';
+import type { SkillInstance } from '../../../../../shared/types';
+import type { StepSummary, StepSummaryContext, Summarizer } from './types';
 
 const GMAP_SORTS = new Set(['mixed', 'relevant', 'newest', 'highest', 'lowest']);
 
@@ -58,12 +63,19 @@ const stock: Summarizer = (step, ctx) => {
   return named(step, ctx, parts(shown, period) ?? shown, second);
 };
 
-const CURRENCY = /^[A-Za-z]{3}$/;
+function forexProblem(ctx: StepSummaryContext, code: string, raw: string): string {
+  if (code === 'forexCode') return t(ctx, 'flow.summary.forex.badCode');
+  if (code === 'forexAmount') return t(ctx, 'flow.skill.forex.amount.error');
+  return t(ctx, `flow.error.${code}`, { value: raw, years: String(MAX_HISTORY_YEARS) });
+}
 
 const forex: Summarizer = (step, ctx) => {
-  const base = value(step, 'base') || 'USD';
+  const [refused] = FOREX_ACTION.check(step.config);
+  const withProblem = (summary: StepSummary): StepSummary => (refused ? flagged(summary, 'error', forexProblem(ctx, refused.code, value(step, refused.key))) : summary);
+  const base = step.config.base === undefined ? 'USD' : value(step, 'base');
   const target = value(step, 'target');
-  if (!target) return unset(ctx, 'forex', ['target'], `${base.toUpperCase()} → ?`);
+  const missing = [...(base ? [] : ['base']), ...(target ? [] : ['target'])];
+  if (missing.length > 0) return withProblem(unset(ctx, 'forex', missing, `${base ? base.toUpperCase() : '?'} → ${target ? target.toUpperCase() : '?'}`));
   const amount = Number(value(step, 'amount'));
   const pair = `${base.toUpperCase()} → ${target.toUpperCase()}`;
   const what = value(step, 'amount') && Number.isFinite(amount) ? `${num(ctx, amount, 4)} ${pair}` : pair;
@@ -73,8 +85,7 @@ const forex: Summarizer = (step, ctx) => {
     date ? t(ctx, 'flow.summary.onDate', { date }) : !period ? t(ctx, 'flow.summary.forex.live') : undefined,
     t(ctx, 'flow.summary.forex.precision', { count: value(step, 'precision') || '4' }),
   ));
-  const bad = [base, target].some((code) => !wholeRef(code) && !CURRENCY.test(code));
-  return bad ? flagged(summary, 'error', t(ctx, 'flow.summary.forex.badCode')) : summary;
+  return withProblem(summary);
 };
 
 function monthDay(date: string): string {
@@ -82,17 +93,17 @@ function monthDay(date: string): string {
   return match ? `${Number(match[1])}/${Number(match[2])}` : date;
 }
 
-function weatherWhen(ctx: StepSummaryContext, date: string, hours: string): { text: string; readable: boolean } {
+function weatherWhen(ctx: StepSummaryContext, date: string, hours: string): string {
   const withHours = (day: string): string => (hours ? t(ctx, 'flow.summary.weather.hours', { day, hours }) : day);
-  if (!date) return { text: hours ? withHours(t(ctx, 'flow.summary.today')) : t(ctx, 'flow.summary.weather.now'), readable: true };
-  if (wholeRef(date)) return { text: withHours(date), readable: true };
-  if (date === 'tomorrow') return { text: withHours(t(ctx, 'flow.summary.tomorrow')), readable: true };
+  if (!date) return hours ? withHours(t(ctx, 'flow.summary.today')) : t(ctx, 'flow.summary.weather.now');
+  if (wholeRef(date)) return withHours(date);
+  if (date === 'tomorrow') return withHours(t(ctx, 'flow.summary.tomorrow'));
   const plus = /^\+(\d+)$/.exec(date);
-  if (plus) return { text: withHours(t(ctx, 'flow.summary.daysLater', { count: plus[1] })), readable: true };
+  if (plus) return withHours(t(ctx, 'flow.summary.daysLater', { count: plus[1] }));
   const span = /^(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})$/.exec(date);
-  if (span) return { text: withHours(`${monthDay(span[1])}–${monthDay(span[2])}`), readable: true };
-  if (/^\d{4}-\d{2}-\d{2}$/.test(date)) return { text: withHours(monthDay(date)), readable: true };
-  return { text: date, readable: false };
+  if (span) return withHours(`${monthDay(span[1])}–${monthDay(span[2])}`);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(date)) return withHours(monthDay(date));
+  return withHours(date);
 }
 
 const weather: Summarizer = (step, ctx) => {
@@ -100,13 +111,16 @@ const weather: Summarizer = (step, ctx) => {
   if (!location) return unset(ctx, 'weather', ['location']);
   const date = value(step, 'date');
   const hours = value(step, 'hours');
-  const when = weatherWhen(ctx, date, hours);
   const shape = hours ? 'hourly' : date ? 'daily' : 'current';
-  const summary = named(step, ctx, `${location} · ${when.text}`, parts(
+  const summary = named(step, ctx, `${location} · ${weatherWhen(ctx, date, hours)}`, parts(
     t(ctx, `flow.summary.weather.${shape}`),
-    step.config.units === 'imperial' ? t(ctx, 'flow.summary.weather.imperial') : undefined,
+    readEnum(paramOf('weather', 'units'), step.config.units).value === 'imperial' ? t(ctx, 'flow.summary.weather.imperial') : undefined,
   ));
-  return when.readable ? summary : flagged(summary, 'error', t(ctx, 'flow.summary.weather.badDate', { date }));
+  const [refused] = WEATHER_ACTION.check({ date, hours });
+  if (!refused) return summary;
+  return refused.code === 'weatherHours'
+    ? flagged(summary, 'error', t(ctx, 'flow.error.weatherHours', { value: hours }))
+    : flagged(summary, 'error', t(ctx, 'flow.summary.weather.badDate', { date }));
 };
 
 const AIR_SOURCES = new Set(['auto', 'taiwan', 'global']);
@@ -171,17 +185,25 @@ const appStore: Summarizer = (step, ctx) => {
 const priceSearch: Summarizer = (step, ctx) => {
   const query = value(step, 'query');
   if (!query) return unset(ctx, 'price_search', ['query']);
+  const link = productLinkIn(query);
+  if (link) return named(step, ctx, shortUrl(link), value(step, 'variant') || undefined);
   const min = value(step, 'minPrice');
   const max = value(step, 'maxPrice');
   return named(step, ctx, query, min || max ? `NT${min || '0'}–${max}` : undefined);
 };
 
+function calendarWhen(step: SkillInstance, ctx: StepSummaryContext): string {
+  switch (value(step, 'range')) {
+    case 'tomorrow': return t(ctx, 'flow.summary.tomorrow');
+    case 'days': return t(ctx, 'flow.summary.calendar.days', { count: value(step, 'days') || '7' });
+    case 'soon': return t(ctx, 'flow.skill.calendar.startsWithin', { count: value(step, 'minutes') || String(DEFAULT_CALENDAR_MINUTES) });
+    default: return t(ctx, 'flow.summary.today');
+  }
+}
+
 const calendar: Summarizer = (step, ctx) => {
   const id = value(step, 'calendar');
-  const range = value(step, 'range') || 'today';
-  const when = range === 'tomorrow'
-    ? t(ctx, 'flow.summary.tomorrow')
-    : range === 'days' ? t(ctx, 'flow.summary.calendar.days', { count: value(step, 'days') || '7' }) : t(ctx, 'flow.summary.today');
+  const when = calendarWhen(step, ctx);
   const name = id ? ctx.lookup?.calendarName?.(id) : undefined;
   const shown = !id ? t(ctx, 'flow.summary.calendar.all') : name ?? (looksLikeId(id) ? t(ctx, 'flow.summary.calendar.one') : id);
   const summary = named(step, ctx, `${shown} · ${when}`, t(ctx, 'flow.summary.calendar.max', { count: value(step, 'maxEvents') || '20' }));

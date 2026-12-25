@@ -119,6 +119,24 @@ function collectPackages(): Pkg[] {
   return result.sort((a, b) => a.name.localeCompare(b.name));
 }
 
+const DATA_SOURCES = [
+  'DATA',
+  '',
+  'The list of Taiwan places built into Yobi is made from:',
+  '',
+  '- Place names, codes and boundaries: National Land Surveying and Mapping Center,',
+  '  Ministry of the Interior, Taiwan (內政部國土測繪中心「鄉鎮市區界線」),',
+  '  Open Government Data License, version 1.0 (政府資料開放授權條款－第1版),',
+  '  https://data.gov.tw/license',
+  '- Coordinates: GeoNames, https://www.geonames.org/, CC BY 4.0,',
+  '  https://creativecommons.org/licenses/by/4.0/ (matched to the places above)',
+  '',
+  'The list of Taiwan listed companies built into Yobi (codes and short names) is made',
+  'from open data of the Taiwan Stock Exchange (臺灣證券交易所,',
+  'https://openapi.twse.com.tw/) and the Taipei Exchange (證券櫃檯買賣中心,',
+  'https://www.tpex.org.tw/openapi/), Open Government Data License, version 1.0.',
+].join('\n');
+
 function render(pkgs: Pkg[]): string {
   const sep = '='.repeat(78);
   const rule = '-'.repeat(78);
@@ -142,7 +160,7 @@ function render(pkgs: Pkg[]): string {
     return `${meta.join('\n')}\n\n${text}\n${notice}\n${rule}\n`;
   }).join('\n');
 
-  return `${header}${body}`;
+  return `${header}${body}\n${sep}\n\n${DATA_SOURCES}\n`;
 }
 
 function main(): void {

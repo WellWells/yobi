@@ -1,7 +1,9 @@
 import { sendLog } from '../../helpers';
 import { makeCheckpointStore } from '../checkpoint';
 import { Semaphore } from '../lanes';
-import { cacheWindowMs, openSeenCache, type SeenCheckpoint } from '../seenCache';
+import { openSeenCache, type SeenCheckpoint } from '../seenCache';
+import { keptItems, newsOf, withWaiting, type NewsSource } from './listNews';
+import { throwIfStopped } from '../stopSignal';
 import { FlowUserError } from '../userError';
 import { BROWSER_STEP_TIMEOUT_MS } from '../runtime';
 import { parseXHandle, splitXAccountLines } from '../../../shared/xHandles';
@@ -57,17 +59,22 @@ function describePost(post: XPost, nowMs: number): string {
   return `${post.id} (${formatPostTime(post.createdAt)}, ${ageH} h ago)`;
 }
 
+function accountKeyOf(handle: string): string {
+  return `x:${handle.toLowerCase()}`;
+}
+
 interface AccountFetch {
   handle: string;
   posts?: XPost[];
+  limited?: boolean;
   logs: string[];
 }
 
-async function fetchAccount(handle: string, perAccount: number): Promise<AccountFetch> {
+async function fetchAccount(handle: string): Promise<AccountFetch> {
   const logs: string[] = [];
   let page: XRead<XPost[]>;
   try {
-    page = await readAccountPosts(handle, perAccount);
+    page = await readAccountPosts(handle);
   } catch (err) {
     logs.push(`🐦 [Flow] X Posts: @${handle} — failed to load: ${err instanceof Error ? err.message : String(err)}`);
     return { handle, logs };
@@ -75,8 +82,10 @@ async function fetchAccount(handle: string, perAccount: number): Promise<Account
   if (!page.value) {
     logs.push(page.status === 404
       ? `🐦 [Flow] X Posts: @${handle} — no such account`
-      : `🐦 [Flow] X Posts: @${handle} — the page carried no posts (HTTP ${page.status}; X may have changed the page)`);
-    return { handle, logs };
+      : page.status === 429
+        ? `🐦 [Flow] X Posts: @${handle} — X is limiting how often it answers (HTTP 429)`
+        : `🐦 [Flow] X Posts: @${handle} — the page carried no posts (HTTP ${page.status}; X may have changed the page)`);
+    return { handle, logs, limited: page.status === 429 };
   }
   return { handle, posts: page.value, logs };
 }
@@ -92,40 +101,44 @@ export async function execXPosts(config: Record<string, string>, stepId: string)
     }
     if (!handles.some((h) => h.toLowerCase() === handle.toLowerCase())) handles.push(handle);
   }
-  if (handles.length === 0) {
-    sendLog('🐦 [Flow] X Posts: no accounts configured');
-    return '[]';
-  }
+  if (handles.length === 0) throw new FlowUserError('flow.error.requiredXAccounts', {}, 'X Posts: no X account to read');
 
   const perAccount = Math.max(1, parseInt(config.perAccount ?? '', 10) || DEFAULT_PER_ACCOUNT);
   sendLog(`🐦 [Flow] X Posts step — ${handles.length} account(s), latest ${perAccount} each`);
 
   const nowIso = new Date().toISOString();
   const now = Date.parse(nowIso);
-  const windowMs = cacheWindowMs(undefined);
-  const windowDays = Math.round(windowMs / DAY_MS);
   const cache = await openSeenCache(xPostsCheckpoints, stepId);
-  const seen = { has: cache.isKnown };
-  const isFresh = (post: XPost): boolean => now - post.createdAt <= windowMs;
+  const windowDays = Math.round((now - cache.newSince) / DAY_MS);
+  const isFresh = (post: XPost): boolean => post.createdAt >= cache.newSince;
 
   const gate = new Semaphore(X_FETCH_CONCURRENCY);
-  const fetched = await Promise.all(handles.map((handle) => gate.runExclusive(() => fetchAccount(handle, perAccount))));
+  const fetched = await Promise.all(handles.map((handle) => gate.runExclusive(() => fetchAccount(handle))));
+
+  throwIfStopped();
 
   const emitted: XPost[] = [];
+  const held: XPost[] = [];
   const allKeys: string[] = [];
+  const unread: string[] = [];
   let readable = 0;
-  for (const { handle, posts, logs } of fetched) {
+  for (const { handle, posts: listed, logs } of fetched) {
     for (const line of logs) sendLog(line);
-    if (!posts) continue;
-    readable++;
-    if (posts.length === 0) {
-      sendLog(`🐦 [Flow] X Posts: @${handle} — no posts`);
+    if (!listed) {
+      unread.push(accountKeyOf(handle));
       continue;
     }
-    const accountKey = `x:${handle.toLowerCase()}`;
-    allKeys.push(accountKey, ...posts.map((p) => p.link));
+    readable++;
+    const source: NewsSource<XPost> = { key: accountKeyOf(handle), limit: perAccount, linkOf: (p) => p.link, timeOf: (p) => p.createdAt };
+    const posts = withWaiting(listed, cache, source);
+    if (posts.length === 0) {
+      sendLog(`🐦 [Flow] X Posts: @${handle} — no posts`);
+      unread.push(source.key);
+      continue;
+    }
+    allKeys.push(source.key, ...posts.map((p) => p.link));
 
-    if (!seen.has(accountKey)) {
+    if (!cache.isKnown(source.key) && !cache.lapsed) {
       if (isFresh(posts[0])) {
         sendLog(`🐦 [Flow] X Posts: @${handle} — new account, seeding latest 1: ${describePost(posts[0], now)}`);
         emitted.push(posts[0]);
@@ -134,26 +147,30 @@ export async function execXPosts(config: Record<string, string>, stepId: string)
       }
       continue;
     }
-    const unseen = posts.filter((p) => !seen.has(p.link));
-    const fresh = unseen.filter(isFresh);
+    const fresh = newsOf(posts, cache, source).filter((p) => isFresh(p) || cache.isWaiting(p.link));
     sendLog(`🐦 [Flow] X Posts: @${handle} — ${fresh.length} new post(s)`);
     for (const p of fresh) sendLog(`🐦 [Flow] X Posts: @${handle} — new: ${describePost(p, now)}`);
-    emitted.push(...fresh);
+    emitted.push(...fresh.slice(0, perAccount));
+    held.push(...fresh.slice(perAccount));
   }
 
   if (readable === 0) {
+    if (fetched.every(({ limited }) => limited)) throw new FlowUserError('flow.error.siteThrottled', { site: 'X' }, 'X Posts: X is limiting how often it answers (HTTP 429)');
     throw new FlowUserError('flow.error.xUnreadable', {}, 'X Posts: none of the listed accounts could be read');
   }
   let out = [...emitted].sort((a, b) => b.createdAt - a.createdAt);
-  let deferred: XPost[] = [];
   if (out.length > MAX_NEW_PER_RUN) {
     sendLog(`🐦 [Flow] X Posts: capping to the latest ${MAX_NEW_PER_RUN} new post(s)`);
-    deferred = out.slice(MAX_NEW_PER_RUN);
-    for (const p of deferred) sendLog(`🐦 [Flow] X Posts: held for the next run by the cap: ${describePost(p, now)}`);
+    held.push(...out.slice(MAX_NEW_PER_RUN));
     out = out.slice(0, MAX_NEW_PER_RUN);
   }
+  const waits = held.sort((a, b) => b.createdAt - a.createdAt);
+  for (const p of waits) sendLog(`🐦 [Flow] X Posts: held for the next run by the cap: ${describePost(p, now)}`);
   if (allKeys.length > 0) {
-    await cache.commit({ observed: allKeys, handed: out.map((p) => p.link), deferred: deferred.map((p) => p.link) });
+    await cache.commit({
+      observed: allKeys, handed: out.map((p) => p.link), deferred: waits.map((p) => p.link), unread,
+      keep: keptItems([...out, ...waits], (p) => accountKeyOf(p.author), (p) => p.link),
+    });
   }
 
   if (out.length === 0) {

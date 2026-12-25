@@ -1,14 +1,11 @@
+import { SLACK_MESSAGE_MAX, escapeSlack } from '../../shared/botMessageLimits';
 import { renderChatMarkdown, splitChatMessage, type ChatDialect } from '../botChat/chatMarkdown';
 
-export const SLACK_MESSAGE_MAX = 2_900;
+export { SLACK_MESSAGE_MAX, escapeSlack };
 export const SLACK_LABEL_MAX = 75;
 export const SLACK_BUTTONS_MAX = 25;
 export const SLACK_FILE_MAX_BYTES = 50 * 1_024 * 1_024;
 export const SLACK_FILES_MAX = 10;
-
-function escapeSlack(text: string): string {
-  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
 
 export const SLACK_DIALECT: ChatDialect = {
   bold: (text) => (text ? `*${text}*` : ''),

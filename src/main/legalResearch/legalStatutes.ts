@@ -1,5 +1,6 @@
-import { LAW_ALIASES, articleKey, datasetDate, foldLawText, lawUrl, parseArticleRef, parseArticleSpec } from '../twLaw/lawText';
+import { LAW_ALIASES, articleKey, articleOrder, datasetDate, foldLawText, lawUrl, parseArticleRef, parseArticleSpec, type ArticleSpecItem } from '../twLaw/lawText';
 import type { LawIndex, LawRow } from '../twLaw/lawIndex';
+import { itemCount, numberedParagraphs, paragraphCount } from '../../shared/lawArticle';
 
 export interface StatuteArticle {
   law: string;
@@ -24,34 +25,7 @@ export function resolveLaw(index: LawIndex, name: string): LawLookup {
   return law ? { law } : { candidates: index.findLaws(name.normalize('NFKC').trim(), 5).map((row) => row.name) };
 }
 
-const CLAUSE = /^[一二三四五六七八九十]+、/;
-
-export function numberedParagraphs(body: string): { paragraph: number; item?: number; text: string }[] {
-  const out: { paragraph: number; item?: number; text: string }[] = [];
-  let paragraph = 0;
-  let item = 0;
-  for (const raw of body.split(/\r?\n/)) {
-    const text = raw.trim();
-    if (!text) continue;
-    if (CLAUSE.test(text) && paragraph > 0) {
-      item += 1;
-      out.push({ paragraph, item, text });
-    } else {
-      paragraph += 1;
-      item = 0;
-      out.push({ paragraph, text });
-    }
-  }
-  return out;
-}
-
-export function paragraphCount(body: string): number {
-  return numberedParagraphs(body).reduce((max, row) => Math.max(max, row.paragraph), 0);
-}
-
-export function itemCount(body: string, paragraph: number): number {
-  return numberedParagraphs(body).filter((row) => row.paragraph === paragraph && row.item).length;
-}
+export { itemCount, numberedParagraphs, paragraphCount };
 
 function articleOf(index: LawIndex, law: LawRow, row: { no: string; chapter: string; body: string }): StatuteArticle {
   return {
@@ -60,10 +34,32 @@ function articleOf(index: LawIndex, law: LawRow, row: { no: string; chapter: str
   };
 }
 
-export function readArticles(index: LawIndex, law: LawRow, spec: string, limit = 6): { articles: StatuteArticle[]; unreadable: string[] } {
+const isOne = ({ from, to }: ArticleSpecItem): boolean => articleOrder(from) === articleOrder(to);
+
+const RANGE_COUNTED_MAX = 1_300;
+
+export function articlesNotRead(spec: string, read: readonly string[]): string[] {
+  const got = new Set(read);
+  return [...new Set(parseArticleSpec(spec).items.flatMap(({ from, to }) => [
+    articleKey(from),
+    ...Array.from({ length: Math.min(RANGE_COUNTED_MAX, to.main - from.main) }, (_, i) => String(from.main + 1 + i)),
+    articleKey(to),
+  ]))].filter((no) => !got.has(no));
+}
+
+export function readArticles(
+  index: LawIndex, law: LawRow, spec: string, limit = 6,
+): { articles: StatuteArticle[]; unreadable: string[]; unread: string[]; absent: string[] } {
   const { items, unreadable } = parseArticleSpec(spec);
   const rows = items.length ? index.articles(law.id, items, limit) : [];
-  return { articles: rows.map((row) => articleOf(index, law, row)), unreadable };
+  const read = new Set(rows.map((row) => row.no));
+  const all = index.articleList(law.id).map((row) => row.no);
+  const absent = items.filter(isOne).map(({ from }) => articleKey(from)).filter((no) => !read.has(no) && !all.includes(no));
+  const unread = rows.length < limit ? [] : all.filter((no) => {
+    const ref = read.has(no) ? null : parseArticleRef(no);
+    return ref && items.some((item) => articleOrder(ref) >= articleOrder(item.from) && articleOrder(ref) <= articleOrder(item.to));
+  });
+  return { articles: rows.map((row) => articleOf(index, law, row)), unreadable, unread, absent };
 }
 
 export function searchArticles(index: LawIndex, words: readonly string[], law?: LawRow, limit = 8): StatuteArticle[] {
@@ -81,6 +77,7 @@ export function renderArticle(article: StatuteArticle): string {
   const several = rows.filter((row) => !row.item).length > 1 || rows.some((row) => row.item);
   return rows.map((row) => {
     if (!several) return row.text;
+    if (row.sub) return `${'  '.repeat(row.sub + 1)}${row.text}`;
     return row.item ? `  第${row.item}款：${row.text}` : `第${row.paragraph}項：${row.text}`;
   }).join('\n');
 }

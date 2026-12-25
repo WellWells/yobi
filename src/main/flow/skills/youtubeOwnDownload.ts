@@ -4,34 +4,12 @@ import { downloadStreams } from '../../downloader/streamDownload';
 import { hostAllowlist } from '../../downloader/streamFetch';
 import type { StreamRequestOptions } from '../../downloader/streamFetch';
 import { readHlsMedia, readHlsPlaylist } from '../../downloader/streamRead';
-import { fetchRawResponse } from '../../pageLoader';
-import { userAgentForUrl } from '../../userAgent';
-import { youtubeClearanceCookie } from '../../youtubeClearance';
-import { stayOnHosts } from './siteFetch';
-import { readYoutubePageSession } from '../../youtubeDownload/pageSession';
+import { askYoutubePlayer } from '../../youtubePlayer';
 import type { YtdlDownloadResult } from '../../youtubeDownload';
 import { MP3_BITRATE_KBPS } from '../../../shared/ytdl';
 import type { DirectDownloadRequest } from './videoSiteTypes';
 
-const PLAYER_URL = 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false';
-const YOUTUBE_ORIGIN = 'https://www.youtube.com';
-
-export const VISIONOS_CLIENT = {
-  clientName: 'VISIONOS',
-  clientVersion: '1.02',
-  deviceMake: 'Apple',
-  deviceModel: 'RealityDevice17,1',
-  osName: 'visionOS',
-  osVersion: '26.5.23O471',
-  hl: 'en',
-  timeZone: 'UTC',
-  utcOffsetMinutes: 0,
-} as const;
-const VISIONOS_CLIENT_ID = '101';
-
-export function visionosPlayerBody(videoId: string): string {
-  return JSON.stringify({ context: { client: VISIONOS_CLIENT }, videoId, contentCheckOk: true, racyCheckOk: true });
-}
+export { VISIONOS_CLIENT, visionosPlayerBody } from '../../youtubePlayer';
 
 export function hlsManifestOf(answer: string): string {
   let data: { playabilityStatus?: { status?: unknown }; streamingData?: { hlsManifestUrl?: unknown } };
@@ -52,23 +30,7 @@ function googlevideoRequest(signal?: AbortSignal): StreamRequestOptions {
 }
 
 async function readMaster(videoId: string, signal: AbortSignal | undefined): Promise<HlsMaster> {
-  const session = await readYoutubePageSession(videoId, signal);
-  if (!session) throw new Error('the watch page gave no session');
-  const pass = await youtubeClearanceCookie();
-  const { status, text } = await fetchRawResponse(PLAYER_URL, {
-    headers: {
-      'User-Agent': userAgentForUrl(PLAYER_URL),
-      'X-Youtube-Client-Name': VISIONOS_CLIENT_ID,
-      'X-Youtube-Client-Version': VISIONOS_CLIENT.clientVersion,
-      'X-Goog-Visitor-Id': decodeURIComponent(session.visitorData),
-      ...(pass ? { Cookie: pass } : {}),
-    },
-    origin: YOUTUBE_ORIGIN,
-    post: { contentType: 'application/json', body: visionosPlayerBody(videoId) },
-    validateRedirectHost: stayOnHosts('YouTube', (host) => host === 'www.youtube.com'),
-    ...(signal ? { signal } : {}),
-  });
-  if (status >= 400) throw new Error(`the player answered HTTP ${status}`);
+  const text = await askYoutubePlayer(videoId, signal);
   const playlist = await readHlsPlaylist(hlsManifestOf(text), googlevideoRequest(signal));
   if (!playlist.master) throw new Error('the HLS link is no master playlist');
   return playlist.master;

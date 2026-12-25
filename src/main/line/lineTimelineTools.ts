@@ -1,3 +1,4 @@
+import type { ChangeGate } from './approvedSend';
 import { boolArg, invalid, limitArg, stringArg } from './lineArgs';
 import { ALBUM_ID_NAMES, NOTE_ID_NAMES, timelineArg } from './lineTimelineArgs';
 import { TOOL_WORDS } from './lineNotes';
@@ -193,11 +194,11 @@ const CALLS: Readonly<Record<string, (run: TimelineRun, args: Args) => Promise<T
   line_delete_album: removeAlbum,
 };
 
-export function callLineTimelineTool(service: LineServiceLike, name: string, args: Args, signal?: AbortSignal): Promise<TimelineAnswer> | null {
+export function callLineTimelineTool(service: LineServiceLike, name: string, args: Args, signal?: AbortSignal, mayGo?: ChangeGate): Promise<TimelineAnswer> | null {
   const call = Object.hasOwn(CALLS, name) ? CALLS[name] : undefined;
   if (!call) return null;
   return (async () => {
     if (!service.timelineHost) throw invalid('notes and albums are not available here');
-    return call(new TimelineRun(service.timelineHost(), signal), args);
+    return call(new TimelineRun(service.timelineHost(), signal, mayGo), args);
   })();
 }

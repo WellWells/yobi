@@ -2,6 +2,7 @@ import React from 'react';
 import { Textarea, type TextareaProps } from '@mantine/core';
 import { buildInputStyles, mergeInputStyles, type AppInputResize, type AppInputTone } from './inputStyles';
 import { useFieldName } from './fieldLabel';
+import { READING_TEXT_STYLE, WRITING_LINE } from '../styles/readingText';
 
 type AppTextareaTone = AppInputTone | 'prompt';
 
@@ -21,9 +22,9 @@ const PROMPT_TEXTAREA_STYLES = {
     outline: 'none',
     boxShadow: 'none',
     color: 'var(--mantine-color-text)',
-    fontSize: 'var(--font-size-xl)',
+    fontSize: READING_TEXT_STYLE.fontSize,
     fontFamily: 'var(--font-sans)',
-    lineHeight: 1.55,
+    lineHeight: WRITING_LINE,
     resize: 'none',
     padding: '2px 0',
   },

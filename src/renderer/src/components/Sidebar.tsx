@@ -1,4 +1,4 @@
-import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Stack, Tooltip } from '@mantine/core';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { measureElementKeepLast, observeRectKeepLast } from '../utils/virtualKeepLast';
@@ -12,7 +12,7 @@ import { folderKey } from '../../../shared/conversationFolders';
 import { ToolbarIconButton, ToolbarSearchButton } from './PanelToolbar';
 import { SidebarActionRow } from './SidebarActionRow';
 import { SidebarTop } from './SidebarTop';
-import { SettingsFooter } from './ViewNav';
+import { SidebarFoot } from './SidebarDock';
 import { SidebarRail } from './SidebarRail';
 import { SidebarResizeHandle } from './SidebarResizeHandle';
 import { sidebarWidthCss } from './sidebarWidth';
@@ -49,11 +49,13 @@ import { useFolderDrop } from './sidebar/useFolderDrop';
 import { FileDropZone } from './chat/FileDropZone';
 import { markInternalFileDrag } from '../utils/internalFileDrag';
 import { createSidebarKeyDownHandler, folderKeyActionsFor } from './sidebar/sidebarKeyNav';
+import { showConversation } from '../hooks/openConversationFile';
 import { useMultiSelect } from '../hooks/useMultiSelect';
 import { useConversationMoves } from '../store/conversationMoves';
 import { useSidebarViewStore } from '../store/sidebarViewStore';
 import { movedPathFor } from '../../../shared/conversationMove';
 import { useReloadOpenConversation } from '../hooks/useReloadOpenConversation';
+import { useRunsElsewhere } from '../hooks/useRunsElsewhere';
 import { useFormatTime } from '../hooks/useFormatTime';
 import { useScrollEdgeFade } from '../hooks/useScrollEdgeFade';
 import {
@@ -65,6 +67,7 @@ import type { SidebarSectionKey } from '../utils/timeGroups';
 import { folderRowKey } from '../utils/sidebarOrder';
 import { useSidebarLayoutStore } from '../store/sidebarLayoutStore';
 import { useSidebarDrawerStore } from '../store/sidebarDrawerStore';
+import { useHandheld } from '../hooks/useHandheld';
 import { useNarrowWindow } from '../hooks/useNarrowWindow';
 import { providerIconFor } from '../config/providerIcons';
 import type { ModelIcon } from '../config/models';
@@ -74,10 +77,12 @@ import { containsActiveElement } from '../utils/domUtils';
 import { useResolvedCombo } from '../store/shortcutStore';
 import { comboLabel } from '../../../shared/shortcuts';
 import { isMac } from '../utils/keyLabels';
+import { isWebClient } from '../utils/webClient';
 import { useShortcutAction } from '../shortcuts/useShortcutAction';
 
 interface SidebarProps {
   onNewConversation: () => void;
+  newChatOpen: boolean;
   onOpenSearch: () => void;
   onOpenedByClick?: (path: string) => void;
 }
@@ -91,7 +96,7 @@ const ROW_INSET = 6;
 const HEADER_INSET = 15;
 const FOLDER_CHILD_INSET = 32;
 
-export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSearch, onOpenedByClick }) => {
+export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, newChatOpen, onOpenSearch, onOpenedByClick }) => {
   const { files, selectedFile, selectFile, setFileContent, setFiles, unreadFilePaths, byokModels, byokGroupModels } = useAppStore(
     useShallow((s) => ({
       files: s.files,
@@ -124,6 +129,7 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
   const awaitingKey = useAppStore((s) => [...awaitingConversations(confirmQueue, s.pendingTurns)].sort().join('\n'));
   const awaitingPaths = useMemo(() => new Set(awaitingKey ? awaitingKey.split('\n') : []), [awaitingKey]);
   const narrowWindow = useNarrowWindow();
+  const handheld = useHandheld();
   const { setDrawerOpen, toggleDrawer } = useSidebarDrawerStore(
     useShallow((s) => ({ setDrawerOpen: s.setOpen, toggleDrawer: s.toggle })),
   );
@@ -158,6 +164,7 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
   }, [loadFiles, setFiles]);
 
   useReloadOpenConversation();
+  useRunsElsewhere();
 
   const newChatCombo = useResolvedCombo('chat.newConversation');
 
@@ -175,7 +182,8 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
   const knowledge = useSidebarKnowledge(t);
   const { rows, rowIndexByFileIndex, visibleFiles, providers, providerFilter } = useMemo(() => buildSidebarRows(files, new Date(), {
     folders, expanded: openFolders, view, compareTitles, folderLabel: (folder) => folderLabel(folder.name, t),
-    collapsed: collapsedSections, provider: chosenProvider, knowledge: knowledge.rows,
+    collapsed: collapsedSections, provider: chosenProvider,
+    knowledge: isWebClient() && knowledge.rows.length === 0 ? undefined : knowledge.rows,
   }), [files, folders, openFolders, view, compareTitles, t, collapsedSections, chosenProvider, knowledge.rows]);
 
   const openFile = selectedFile ? files.find((file) => file.path === selectedFile.path) ?? null : null;
@@ -257,14 +265,10 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
     return null;
   }, [files, visibleFiles]);
 
-  const handleSelect = useCallback(async (file: OutputFile) => {
+  const handleSelect = useCallback((file: OutputFile): Promise<void> => {
     noteConversationOpened(file.path);
-    selectFile(file);
-    const content = await fileApi.getContent(file.path);
-    startTransition(() => {
-      setFileContent(content);
-    });
-  }, [selectFile, setFileContent]);
+    return showConversation(file);
+  }, []);
 
   const handleRowClick = useCallback((file: OutputFile, mods: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) => {
     const result = selection.selectClick(file.path, {
@@ -319,7 +323,7 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
     openContextMenu, startEditH1, startDelete,
     handleCommitEdit, handleCancelEdit,
   } = useSidebarFileActions({
-    selectedFile, setFileContent, loadFiles, deleteConversations: trash.deleteConversations,
+    loadFiles, deleteConversations: trash.deleteConversations,
   });
   const closeContextMenu = useCallback(() => setContextMenu(null), [setContextMenu]);
   const handleOpenMenuAt = useCallback((file: OutputFile, at: MenuAnchor) => {
@@ -460,7 +464,7 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
     };
   }, [knowledge.rows, knowledge.open, knowledge.startRename]);
   const sectionActions = (key: SidebarSectionKey): React.ReactNode => {
-    if (key === 'knowledge') return <SectionActionButton icon={Plus} label={newKnowledgeLabel} onClick={addKnowledge} />;
+    if (key === 'knowledge') return isWebClient() ? null : <SectionActionButton icon={Plus} label={newKnowledgeLabel} onClick={addKnowledge} />;
     if (key === 'folders') return <SectionActionButton icon={FolderPlus} label={newFolderLabel} onClick={startNewFolder} />;
     if (key !== 'conversations') return null;
     return (
@@ -542,6 +546,8 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
     <SidebarResizeHandle pane={paneRef} folded={sidebarCollapsed} onFold={setStoredCollapsed} label={t('a11y.c.chatSidebar')} />
   );
 
+  const importMenu = <SidebarImportMenu onPickFiles={handleImportFiles} onOpenImported={handleOpenImported} t={t} />;
+
   if (sidebarCollapsed) {
     return (
       <FileDropZone
@@ -560,6 +566,7 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
               icon={SquarePen}
               label={newChatCombo ? `${t('chat.new')} (${comboLabel(newChatCombo, isMac)})` : t('chat.new')}
               onClick={onNewConversation}
+              current={newChatOpen}
             />
           )}
         >
@@ -595,10 +602,12 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
               icon={SquarePen}
               label={t('chat.new')}
               onClick={onNewConversation}
-              trailing={<SidebarImportMenu onPickFiles={handleImportFiles} onOpenImported={handleOpenImported} t={t} />}
+              current={newChatOpen}
+              trailing={importMenu}
             />
           </Tooltip>
         )}
+        more={importMenu}
       >
         <ToolbarSearchButton label={t('sidebar.search.tooltip')} onClick={onOpenSearch} />
         <ToolbarIconButton icon={PanelLeftClose} label={withCombo(t('sidebar.collapse'))} onClick={toggleSidebar} />
@@ -626,7 +635,7 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
               const row = rows[virtualRow.index];
               if (!row) return null;
               let padding = `2px ${ROW_INSET}px`;
-              if (row.kind === 'header') padding = `0 ${ROW_INSET}px 0 ${HEADER_INSET}px`;
+              if (row.kind === 'header') padding = `0 ${ROW_INSET}px 0 ${handheld ? `calc(${ROW_INSET}px + 0.75rem)` : `${HEADER_INSET}px`}`;
               else if (row.kind === 'section') padding = `${virtualRow.index > 0 ? SECTION_GAP : 0}px ${ROW_INSET}px 0`;
               else if (row.kind === 'file' && row.inFolder) padding = `2px ${ROW_INSET}px 2px ${FOLDER_CHILD_INSET}px`;
               return (
@@ -756,7 +765,11 @@ export const Sidebar = React.memo<SidebarProps>(({ onNewConversation, onOpenSear
           {...selectionProps}
         />
       )}
-      <SettingsFooter />
+      <SidebarFoot
+        action={{ icon: SquarePen, label: t('chat.new'), onClick: onNewConversation }}
+        search={{ label: t('sidebar.search.tooltip'), onClick: onOpenSearch }}
+        selecting={selection.selectMode}
+      />
 
       <SelectionContextMenu position={picked.selectionMenu} onClose={picked.closeSelectionMenu} busy={batch.running} {...selectionProps} />
 

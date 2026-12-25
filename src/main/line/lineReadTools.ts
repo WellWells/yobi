@@ -8,7 +8,9 @@ import type { ToolOutput } from './lineReadTool';
 import type { LineServiceLike } from './lineService';
 import { parseLineRange } from './lineTimeRange';
 import { DEFAULT_FIND_FILE_LIMIT, STATS_GROUPINGS, type LineReader } from './reader';
-import { saneLimit } from './schema';
+import { communityReactions } from './lineCommands';
+import { isCommunityChat } from './lineCommandHost';
+import { saneLimit, type ParsedMessage } from './schema';
 
 export { LINE_READ_TOOL_DEFS } from './lineReadToolDefs';
 
@@ -35,8 +37,9 @@ async function listChats(service: LineServiceLike, args: Args): Promise<ToolOutp
   const fields = fieldsArg('line_list_chats', args.fields);
   const chatType = chatTypeArg(argOf(args, 'chat_type', 'type'));
   const limit = limitArg(args.limit);
+  const folder = stringArg(args.folder);
   const { reader, notes } = await open(service);
-  const chats = reader.listChats({ query: stringArg(args.query), ...(chatType ? { chatType } : {}), limit });
+  const chats = reader.listChats({ query: stringArg(args.query), ...(chatType ? { chatType } : {}), ...(folder ? { folder } : {}), limit });
   notes.push(...notesOf(limitNote(chats.length, saneLimit(limit, 50), MORE)));
   return { value: selectFields(chats, fields), notes };
 }
@@ -95,9 +98,10 @@ async function searchMessages(service: LineServiceLike, args: Args): Promise<Too
   const chat = stringArg(argOf(args, 'chat', 'chat_id'));
   const from = stringArg(argOf(args, 'from', 'sender'));
   const type = stringArg(argOf(args, 'type', 'content_type'));
+  const mention = stringArg(args.mention).trim();
   const since = stringArg(args.since);
   const until = stringArg(args.until);
-  if (!text && !type && !from && !chat && !stringArg(args.chat_type) && !since && !until) {
+  if (!text && !type && !from && !mention && !chat && !stringArg(args.chat_type) && !since && !until) {
     throw invalid('line_search_messages requires text or at least one filter');
   }
   const chatType = chatTypeArg(args.chat_type);
@@ -113,6 +117,7 @@ async function searchMessages(service: LineServiceLike, args: Args): Promise<Too
     ...(chat ? { chat } : {}),
     ...(from ? { from } : {}),
     ...(type ? { contentType: type } : {}),
+    ...(mention ? { mention } : {}),
     ...(chatType ? { chatType } : {}),
     sinceTs,
     untilTs,
@@ -125,6 +130,18 @@ async function searchMessages(service: LineServiceLike, args: Args): Promise<Too
   return { value: selectFields(shapeSearchHits(hits, ids || selects(fields, 'sender_id')), fields), notes: [...linkNote, ...notes] };
 }
 
+async function addReactors(service: LineServiceLike, chat: { chat_id: string; type: string }, message: ParsedMessage | undefined): Promise<string[]> {
+  if (!service.commandHost || !isCommunityChat(chat.type) || !message?.id || message.type === 'event' || message.type === 'unsent') return [];
+  try {
+    const { reactions, notes } = await communityReactions(service.commandHost(), chat.chat_id, message.id);
+    if (reactions) message.reactions = reactions;
+    else delete message.reactions;
+    return notes;
+  } catch (err) {
+    return [`note: could not read who reacted to ${message.id} from LINE's server (${err instanceof Error ? err.message : String(err)})`];
+  }
+}
+
 async function readAround(service: LineServiceLike, args: Args): Promise<ToolOutput<unknown>> {
   const fields = fieldsArg('line_read_around', args.fields);
   const around = stringArg(argOf(args, 'message_id', 'id', 'around')).trim();
@@ -133,10 +150,12 @@ async function readAround(service: LineServiceLike, args: Args): Promise<ToolOut
   if (stringArg(args.since) || stringArg(args.until)) throw invalid('line_read_around cannot be combined with since or until');
   const limit = limitArg(args.limit);
   const ids = boolArg(args.ids, 'ids');
+  const offline = boolArg(args.offline, 'offline');
   const { reader, notes, hint } = await open(service);
   const chat = chatArg.trim() ? chatArg : reader.messageChat(around);
   const resolved = reader.resolveChatInfo(chat, false);
   const messages = reader.readAround(around, limit, resolved.chat_id);
+  if (!offline) notes.push(...await addReactors(service, resolved, messages.find((m) => m.id === around)));
   const fr = freshnessOf(reader, resolved.chat_id);
   notes.push(...notesOf(resolvedNote(chat, resolved), historyNote(resolved.chat_id, fr, messages.map((m) => m.id), 0, 0, hint)));
   return { value: selectFields(shapeAroundMessages(messages, ids || selects(fields, 'sender_id')), fields), notes };

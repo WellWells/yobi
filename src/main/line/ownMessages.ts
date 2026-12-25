@@ -27,6 +27,13 @@ export function latestMessageMark(access: Access): MessageMark {
   return { byRow: latestRow !== undefined, rowId: Number(latestRow?.r) || 0, createdMs };
 }
 
+export function markBefore(access: Pick<ReaderAccess, 'get'>, messageId: string): MessageMark | undefined {
+  const withRow = access.get(`SELECT rowid AS _rowid, _createdTime FROM ${MESSAGE_TABLE} WHERE _id = ?`, [messageId]);
+  const row = withRow ?? access.get(`SELECT _createdTime FROM ${MESSAGE_TABLE} WHERE _id = ?`, [messageId]);
+  if (!row) return undefined;
+  return { byRow: withRow !== undefined, rowId: Number(withRow?._rowid ?? 0) - 1, createdMs: Number(row._createdTime) - 1 };
+}
+
 function placeholders(count: number): string {
   return Array.from({ length: count }, () => '?').join(',');
 }
@@ -44,7 +51,7 @@ function wakeWordPrefilter(): string {
 export function watchedMessagesAfter(
   access: Access,
   mark: MessageMark,
-  opts: { ownIds: ReadonlySet<string>; limit: number },
+  opts: { ownIds: ReadonlySet<string>; limit: number; waitingForImages?: string[] },
 ): WatchedMessage[] {
   const own = [...opts.ownIds];
   const byRow = mark.byRow;
@@ -54,6 +61,11 @@ export function watchedMessagesAfter(
     scope.push(`(substr(_chatId, 1, 1) = 'u' AND _from = _chatId AND coalesce(_contentType, 0) = 0 AND ${wakeWordPrefilter()})`);
   }
   const params: unknown[] = [byRow ? mark.rowId : mark.createdMs];
+  const waiting = opts.waitingForImages ?? [];
+  if (waiting.length && stored.has('_contentType')) {
+    scope.push(`(_chatId IN (${placeholders(waiting.length)}) AND _from = _chatId AND _contentType IN (1,14))`);
+    params.push(...waiting);
+  }
   if (own.length > 0) {
     scope.push(`_from IN (${placeholders(own.length)})`);
     params.push(...own);

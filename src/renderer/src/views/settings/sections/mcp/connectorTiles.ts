@@ -2,6 +2,7 @@ import { findBuiltinConnector } from '../../../../../../shared/builtinConnectors
 import { findCatalogEntry, MCP_CATALOG, normalizeMcpUrl } from '../../../../../../shared/mcpCatalog';
 import type { McpCatalogCategory, McpCatalogEntry } from '../../../../../../shared/mcpCatalog';
 import type { McpServerView } from '../../../../../../shared/types';
+import { isOffered } from '../../../../../../shared/untried';
 
 export interface ConnectorTile {
   key: string;
@@ -18,12 +19,13 @@ export function connectorCardDetail(server: McpServerView | undefined, descripti
   return server.error;
 }
 
-export function buildTiles(servers: readonly McpServerView[], t: (key: string) => string): ConnectorTile[] {
+export function buildTiles(servers: readonly McpServerView[], t: (key: string) => string, showsUntried = false): ConnectorTile[] {
   const byUrl = new Map(servers.map((server) => [normalizeMcpUrl(server.url), server]));
   const tiles: ConnectorTile[] = [];
 
   for (const entry of MCP_CATALOG) {
     const server = byUrl.get(normalizeMcpUrl(entry.url));
+    if (!server && !isOffered(entry.id, showsUntried)) continue;
     const name = server?.name ?? entry.name;
     const description = t(`settings.mcp.catalog.${entry.id}.desc`);
     tiles.push({

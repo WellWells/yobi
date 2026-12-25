@@ -29,6 +29,12 @@ export function lineFollowManager(): LineFollowManager {
   return manager;
 }
 
+let botWithoutLogins = false;
+
+export function lineLoginsUnlisted(): void {
+  botWithoutLogins = true;
+}
+
 export async function refreshLineFollows(): Promise<void> {
   const { config } = await import('../config');
   if (!config.lineReaderEnabled) {
@@ -38,10 +44,14 @@ export async function refreshLineFollows(): Promise<void> {
   const { nativeCoreProblem } = await import('./nativeLineCore');
   if (await nativeCoreProblem()) return;
   const { getSharedLineAccounts } = await import('./sharedService');
-  const wanted = (await getSharedLineAccounts().list())
+  const wanted = (await getSharedLineAccounts().listWhole())
     .filter((a) => a.kind === 'native' && !a.signedOut)
     .map((a) => a.id);
   await lineFollowManager().want(wanted);
+  if (botWithoutLogins) {
+    botWithoutLogins = false;
+    lineReaderSwitched();
+  }
 }
 
 export function startLineFollows(sendLog: (line: string) => void): () => Promise<void> {

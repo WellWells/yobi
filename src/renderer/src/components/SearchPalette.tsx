@@ -1,9 +1,12 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { Box, Group, Modal, Text } from '@mantine/core';
+import { Box, Group, Text } from '@mantine/core';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Search } from 'lucide-react';
+import { AppModal } from './AppModal';
 import { AppTextInput } from './AppTextInput';
+import { SheetHeader } from './SheetHeader';
 import { ShortcutHint } from './ShortcutHint';
+import { useHandheld } from '../hooks/useHandheld';
 import { useI18nStore } from '../store/i18nStore';
 import { isComposingKey } from '../utils/imeKeys';
 import { measureElementKeepLast, observeRectKeepLast } from '../utils/virtualKeepLast';
@@ -78,6 +81,7 @@ export function SearchPalette<T>({
   opened, onClose, query, onQueryChange, items, getKey, renderRow, onSelect, placeholder, label, emptyLabel, onClosed,
 }: SearchPaletteProps<T>): React.ReactElement {
   const t = useI18nStore((s) => s.t);
+  const handheld = useHandheld();
   const [activeIndex, setActiveIndex] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
   const listId = `${useId()}-results`;
@@ -134,21 +138,22 @@ export function SearchPalette<T>({
   };
 
   return (
-    <Modal
+    <AppModal
       opened={opened}
       onClose={onClose}
       onExitTransitionEnd={onClosed}
-      withCloseButton={false}
       title={label}
+      sheetHeader={(header) => <SheetHeader ref={header} tall unfocused title={label} onClose={onClose} />}
       padding={0}
       size={560}
       radius="md"
+      centered={false}
       yOffset="12vh"
       xOffset={0}
       styles={{
-        content: { background: 'var(--bg-secondary)', border: '1px solid var(--border)', overflow: 'hidden' },
+        content: { overflow: 'hidden' },
         header: { display: 'none' },
-        body: { padding: 0 },
+        body: { padding: 0, paddingTop: 0 },
       }}
     >
       <Box style={{ borderBottom: '1px solid var(--border)', padding: '4px 8px' }}>
@@ -175,7 +180,7 @@ export function SearchPalette<T>({
         />
       </Box>
 
-      <Box ref={listRef} style={{ maxHeight: `${LIST_MAX_VH}vh`, overflowY: 'auto', padding: `0 ${LIST_PAD}px` }}>
+      <Box ref={listRef} style={{ ...(handheld ? { flex: 1, minHeight: 0, overscrollBehavior: 'contain' } : { maxHeight: `${LIST_MAX_VH}vh` }), overflowY: 'auto', padding: `0 ${LIST_PAD}px` }}>
         {items.length === 0 ? (
           <Text ta="center" c="dimmed" fz="var(--font-size-base)" py={28 + LIST_PAD}>{emptyLabel}</Text>
         ) : (
@@ -203,7 +208,7 @@ export function SearchPalette<T>({
         )}
       </Box>
 
-      <Group gap={16} justify="center" py={7} style={{ borderTop: '1px solid var(--border)' }}>
+      <Group gap={16} justify="center" py={7} data-key-hint="" style={{ borderTop: '1px solid var(--border)' }}>
         <Group gap={5} wrap="nowrap">
           {}
           <Group gap={3} wrap="nowrap">
@@ -221,6 +226,6 @@ export function SearchPalette<T>({
           <Text component="span" fz="var(--font-size-xs)" c="dimmed">{t('sidebar.search.hintClose')}</Text>
         </Group>
       </Group>
-    </Modal>
+    </AppModal>
   );
 }

@@ -1,74 +1,81 @@
-import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Box, Flex, Stack } from '@mantine/core';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Box, Stack } from '@mantine/core';
 import { FilePlus, Paperclip } from 'lucide-react';
 import { Sidebar } from '../components/Sidebar';
 import { SidebarDrawer } from '../components/SidebarDrawer';
 import { closeSidebarDrawer } from '../store/sidebarDrawerStore';
+import { useLayoutMode } from '../hooks/useLayoutMode';
+import { useHandheld } from '../hooks/useHandheld';
 import { useNarrowWindow } from '../hooks/useNarrowWindow';
 import { MarkdownView } from '../components/MarkdownView';
-import { ExportDialog } from '../components/ExportDialog';
+import { ConversationExportDialog } from '../components/chat/ConversationExportDialog';
 import { FileHeaderBar } from '../components/chat/FileHeaderBar';
-import type { HeaderTitleEditProps } from '../components/chat/HeaderTitleField';
-import type { AiNameSource } from '../../../shared/aiName';
-import { headerTitleFor } from '../components/chat/headerMenu/headerMenuModel';
-import { useHeaderTitleEdit } from '../components/chat/headerMenu/useHeaderTitleEdit';
+import { useOpenFileTitle } from '../components/chat/headerMenu/useOpenFileTitle';
 import { ConversationInfoDialog } from '../components/chat/ConversationInfoDialog';
 import { ConversationHistoryDialog } from '../components/chat/ConversationHistoryDialog';
+import { ConversationOpening } from '../components/chat/ConversationOpening';
+import { COMPOSER_MAX_WIDTH } from '../components/chat/ComposerLayout';
 import { PromptInputArea, type PromptInputAreaHandle } from '../components/chat/PromptInputArea';
 import { WelcomeHints, WelcomeScreen } from '../components/chat/WelcomeScreen';
 import { IncognitoHints, IncognitoWelcome } from '../components/chat/IncognitoWelcome';
-import { ChatHeaderRow, NewConversationContext } from '../components/chat/ChatHeaderRow';
+import { ChatHeaderRow, ChatPageContext } from '../components/chat/ChatHeaderRow';
 import { TempChatToggle } from '../components/chat/TempChatToggle';
 import { FileDragArea, FileDropZone } from '../components/chat/FileDropZone';
 import { LoginRequiredDialog } from '../components/chat/LoginRequiredDialog';
 import { ShareLinkDialog } from '../components/chat/ShareLinkDialog';
+import { stockChartsOf } from '../../../shared/stockChart';
+import { weatherChartsOf } from '../../../shared/weatherChart';
+import { widgetsOf } from '../../../shared/widgets/turnWidgets';
 import { buildShareMarkdown, isFailedTurn } from '../../../shared/conversationDoc';
-import { kbConnectorId } from '../../../shared/knowledgeBase';
+import { isKbCitationUrl, kbConnectorId } from '../../../shared/knowledgeBase';
 import { conversationPlainMarkdown } from '../../../shared/conversationPlain';
 import { isNotionDoc } from '../../../shared/notion/notionDoc';
+import { isWebClient } from '../utils/webClient';
 import { conversationAliases } from '../utils/parseMarkdownBlocks';
 import { withQuotedContext } from '../utils/composerQuotes';
 import { loadAgentDefault, saveAgentDefault } from '../utils/composerDefaults';
 import { useShallow } from 'zustand/react/shallow';
-import { NEW_CONVERSATION_KEY, selectHiddenSources, useAppStore } from '../store/appStore';
+import { NEW_CONVERSATION_KEY, useAppStore } from '../store/appStore';
 import { useI18nStore } from '../store/i18nStore';
 import { useGlobalHotkeys } from '../hooks/useGlobalHotkeys';
 import { usePromptAttachments } from '../hooks/usePromptAttachments';
 import { useRegionCaptureIntake } from '../hooks/useRegionCaptureIntake';
-import {
-  useCaptureExport,
-  CAPTURE_PALETTES,
-  type ExportToast,
-  type CaptureDirection,
-} from '../hooks/useCaptureExport';
+import { useCaptureExport, type ExportToast } from '../hooks/useCaptureExport';
 import { hideAppNotices, showAppNotice } from '../hooks/useUiNotifications';
 import { useExportSettingsStore } from '../store/exportSettingsStore';
 import type { CaptureFormat, CaptureTurn, FailedTurnDropResult, PromptRewindResult } from '../../../shared/types';
 import type { PromptEditSubmit } from '../components/chat/UserBubble';
 import { retryRouteFor, retryUsesComposerModel, type FailedTurnRetry } from '../utils/failedTurnRetry';
 import { useRewriteTask } from '../hooks/useRewriteTask';
-import { builtinChatCommand, turnCommandLine, useChatCommands, type ChatCommand } from '../hooks/useChatCommands';
+import { IMAGE_TOOLS_FLOW_ID } from '../../../shared/imageChat';
+import { parseImageCommand } from '../../../shared/imageTools';
+import { builtinChatCommand, imageChatCommand, turnCommandLine, type ChatCommand } from '../hooks/useChatCommands';
+import { useSlashCommands } from '../hooks/useSlashCommands';
 import { useChatCommandRunner } from '../hooks/useChatCommandRunner';
+import { useWaitingQuestion } from '../hooks/useWaitingQuestion';
 import { useAgentRunner } from '../hooks/useAgentRunner';
-import { useMcpCommands } from '../hooks/useMcpCommands';
+import { needComposerLists } from '../hooks/composerLists';
 import { useConversationConnectors, webForRun } from '../hooks/useConversationConnectors';
 import { composerConnectors } from '../../../shared/connectorKeywords';
 import { BUILTIN_LYRICS_SERVER_ID } from '../../../shared/builtinConnectors';
 import { lyricsTranslationIntent } from '../../../shared/lyricsTranslation';
 import { lyricsCommandInput, naturalLyricsInput } from '../../../shared/lyricsInput';
-import { CHAT_BUILTIN_COMMAND_NAMES, parseMcpCommandFlowId } from '../../../shared/mcpCommand';
+import { parseMcpCommandFlowId } from '../../../shared/mcpCommand';
 import { useAgentRunStore } from '../store/useAgentRunStore';
 import { useConversationTurns } from '../hooks/useConversationTurns';
+import { showText } from '../hooks/openConversationFile';
 import { ConversationView } from './chat/ConversationView';
 import { DocumentView } from './document/DocumentView';
+import { CitedFileArea } from './knowledge/CitedFileArea';
 import { KB_REGION_FOCUS, KnowledgeHeader, KnowledgePage } from './knowledge/KnowledgePage';
 import { importIntoKnowledgeBase } from './knowledge/knowledgeImport';
 import { useKnowledgeStore } from '../store/useKnowledgeStore';
 import { quoteIntoAssistant } from './document/docAssistantActions';
+import { openCitedFile } from '../store/citedFileStore';
 import { useDocAssistantStore } from '../store/docAssistantStore';
+import { OpenKbCitationContext, openKbCitationInProgram } from '../utils/kbCitationLink';
 import { openFocusTarget } from '../utils/openFocus';
 import type { PendingOpenFocus } from '../utils/openFocus';
-import { plainNotionTitle } from '../../../shared/notion/notionDisplay';
 import { shouldShowConversationView } from './chat/conversationViewRouting';
 import { RecapLine } from '../components/chat/RecapLine';
 import { RecapButton } from '../components/chat/RecapButton';
@@ -83,63 +90,47 @@ import { RewriteCardHost } from '../components/chat/RewriteCardHost';
 import { TranslateConversationMenu } from '../components/chat/translate/TranslateConversationMenu';
 import { ConversationTranslateStrip } from '../components/chat/translate/ConversationTranslateStrip';
 import { useTranslateStore } from '../store/translateStore';
-import { accountApi, agentApi, fileApi, settingsApi, clipboardApi } from '../api/electronApi';
+import { agentApi, botApi, fileApi, settingsApi, clipboardApi } from '../api/electronApi';
 import { useComposerStop } from '../hooks/useComposerStop';
+import { useReturnedSends } from '../hooks/useReturnedSends';
 import { sendOrInterject } from '../utils/agentInterject';
-import { DEFAULT_MODEL_URL, visibleModels } from '../config/models';
-import { buildModelStops, nextModelStop, type ModelStop } from '../config/modelStops';
-import { chooseModelStop, modelStopSources } from '../hooks/useModelStops';
+import { heldFor, sendHeld, sendOrigin, type SendOrigin } from '../utils/sendOrigin';
+import { useChatModel } from '../hooks/useChatModel';
 import { chatModeForCapabilities, type ChatMode } from '../config/chatModes';
-import {
-  BUILTIN_AGENT_COMMAND,
-  BUILTIN_AGENT_FLOW_ID,
-  BUILTIN_CHAT_COMMAND,
-  BUILTIN_CHAT_FLOW_ID,
-  BUILTIN_MODEL_COMMAND,
-  BUILTIN_MODEL_FLOW_ID,
-  BUILTIN_NEW_ALIAS,
-  BUILTIN_NEW_COMMAND,
-  BUILTIN_NEW_FLOW_ID,
-  BUILTIN_RECAP_COMMAND,
-  BUILTIN_RECAP_FLOW_ID,
-  isByokTargetUrl,
-  isModelUrlHidden,
-  loginRequiredProviderForUrl,
-} from '../../../shared/types';
-import type { LoginRequiredProvider } from '../../../shared/types';
+import { BUILTIN_AGENT_FLOW_ID, BUILTIN_NEW_FLOW_ID, BUILTIN_RECAP_FLOW_ID } from '../../../shared/types';
 import type { ConversationDoc } from '../../../shared/conversationDoc';
 import { desktopAnalyzeIdFor, xAnalyzeInput } from '../../../shared/builtinFlows';
 import { fillTemplate } from '../../../shared/fillTemplate';
 import { placeLineOf } from '../../../shared/placeLine';
 
 const FIND_PREFILL_MAX = 200;
+const ABOVE_COMPOSER = { w: '100%', maw: COMPOSER_MAX_WIDTH, mx: 'auto', px: 12 } as const;
 
 const EMPTY_CONVERSATION: ConversationDoc = {
   title: null, provider: null, time: null, thread: { v: 1 }, turns: [],
 };
 
 export const ChatView: React.FC = React.memo(() => {
-  const { selectedFile, fileContent, parsedBlocks, conversation, layoutMode, tempChatMode, tempChatContent, tempChatBlocks, tempChatConversation } = useAppStore(
+  const { selectedFile, fileContent, parsedBlocks, conversation, tempChatMode, tempChatContent, tempChatBlocks, tempChatConversation } = useAppStore(
     useShallow((s) => ({
       selectedFile: s.selectedFile,
       fileContent: s.fileContent,
       parsedBlocks: s.parsedBlocks,
       conversation: s.conversation,
-      layoutMode: s.layoutMode,
       tempChatMode: s.tempChatMode,
       tempChatContent: s.tempChatContent,
       tempChatBlocks: s.tempChatBlocks,
       tempChatConversation: s.tempChatConversation,
     })),
   );
-  const { setFileContent, selectFile, zoomInMarkdown, zoomOutMarkdown, resetMarkdownZoom, setAiUrl } = useAppStore(
+  const layoutMode = useLayoutMode();
+  const { setFileContent, selectFile, zoomInMarkdown, zoomOutMarkdown, resetMarkdownZoom } = useAppStore(
     useShallow((s) => ({
       setFileContent: s.setFileContent,
       selectFile: s.selectFile,
       zoomInMarkdown: s.zoomInMarkdown,
       zoomOutMarkdown: s.zoomOutMarkdown,
       resetMarkdownZoom: s.resetMarkdownZoom,
-      setAiUrl: s.setAiUrl,
     })),
   );
   const t = useI18nStore((s) => s.t);
@@ -157,8 +148,10 @@ export const ChatView: React.FC = React.memo(() => {
   const formatTime = useFormatTime();
 
   const activeModelUrl = useAppStore((s) => s.aiUrl);
-  const noop = useCallback((): void => {}, []);
   const {
+    ready: choicesReady,
+    listsMissing,
+    knowledgeGone,
     connectors,
     activeIds: activeConnectorIds,
     web,
@@ -177,12 +170,11 @@ export const ChatView: React.FC = React.memo(() => {
     remove: removeConnectors,
     clear: clearConnectors,
     replace: replaceConnectors,
-  } = useConversationConnectors(noop);
+  } = useConversationConnectors();
   const chatMode = useMemo<ChatMode>(
     () => chatModeForCapabilities(agent, web, activeConnectorIds),
     [agent, web, activeConnectorIds],
   );
-  const [pendingLoginModel, setPendingLoginModel] = useState<{ provider: LoginRequiredProvider; url: string } | null>(null);
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
@@ -190,6 +182,7 @@ export const ChatView: React.FC = React.memo(() => {
   const [historyDialogOpen, setHistoryDialogOpen] = useState(false);
   const translatingConversation = useTranslateStore((s) => s.conversation !== null);
   const sharingDocument = Boolean(fileContent && isNotionDoc(fileContent));
+  const languagePacks = useI18nStore((s) => s.localeTranslations);
   const shareMarkdown = useMemo(
     () => (sharingDocument ? conversationPlainMarkdown(fileContent ?? '', { unsupported: t('notion.block.unsupported') }) : buildShareMarkdown(fileContent ?? '', conversationAliases(), {
       question: (index) => fillTemplate(t('share.turnHeading'), { n: String(index) }),
@@ -201,7 +194,7 @@ export const ChatView: React.FC = React.memo(() => {
         count: String(turns),
       }),
     })),
-    [fileContent, sharingDocument, t],
+    [fileContent, sharingDocument, t, languagePacks],
   );
 
   const setExportToast = useCallback((toast: ExportToast): void => {
@@ -210,67 +203,53 @@ export const ChatView: React.FC = React.memo(() => {
       return;
     }
     showAppNotice({
-      message: toast.fileName ? `${toast.message} ${toast.fileName}` : toast.message,
+      message: toast.message,
       level: toast.level,
       filePath: toast.filePath,
     });
   }, []);
 
+  const needLists = useCallback(async (): Promise<boolean> => {
+    const here = await needComposerLists();
+    if (!here) setExportToast({ message: t('chat.composer.listsUnreadable'), level: 'error' });
+    return here;
+  }, [setExportToast, t]);
+  const mayAsk = useCallback((): boolean => {
+    if (listsMissing) void needLists();
+    if (!knowledgeGone) return choicesReady;
+    setExportToast({ message: t('agent.error.knowledgeGone'), level: 'warning' });
+    setKnowledgeOnly(false);
+    return false;
+  }, [choicesReady, listsMissing, needLists, knowledgeGone, setKnowledgeOnly, setExportToast, t]);
+
   const captureExport = useCaptureExport(setExportToast);
   const quickExportZip = useExportSettingsStore((s) => s.quick.zip);
-  const { startRewrite } = useRewriteTask(setExportToast);
 
   const handleTurnError = useCallback((message: string): void => {
     setExportToast({ message: message || t('chat.command.error'), level: 'error' });
   }, [t]);
-  const { sendTurn, runShell } = useConversationTurns(handleTurnError);
+  const { sendTurn, askApart, runShell } = useConversationTurns(handleTurnError);
+  const { startRewrite } = useRewriteTask(askApart, setExportToast);
 
-  const flowCommands = useChatCommands();
-  const describeMcpCommand = useCallback(
-    ({ connected }: { connected: boolean }) => (connected
-      ? t('chat.command.mcp.description')
-      : t('chat.command.mcp.disconnected')),
-    [t],
-  );
-  const mcpCommands = useMcpCommands(describeMcpCommand);
-  const chatCommands = useMemo<ChatCommand[]>(() => {
-    return [
-      {
-        flowId: BUILTIN_NEW_FLOW_ID,
-        command: BUILTIN_NEW_COMMAND,
-        aliases: [BUILTIN_NEW_ALIAS],
-        description: t('chat.command.new.description'),
-        action: true,
-      },
-      {
-        flowId: BUILTIN_MODEL_FLOW_ID,
-        command: BUILTIN_MODEL_COMMAND,
-        description: t('chat.command.model.description'),
-      },
-      ...(hasRecapTarget ? [{
-        flowId: BUILTIN_RECAP_FLOW_ID,
-        command: BUILTIN_RECAP_COMMAND,
-        description: t('chat.command.recap.description'),
-        action: true as const,
-      }] : []),
-      {
-        flowId: BUILTIN_CHAT_FLOW_ID,
-        command: BUILTIN_CHAT_COMMAND,
-        description: t('chat.command.chat.description'),
-      },
-      {
-        flowId: BUILTIN_AGENT_FLOW_ID,
-        command: BUILTIN_AGENT_COMMAND,
-        description: t('agent.command.description'),
-      },
-      ...mcpCommands,
-      ...flowCommands.filter((c) => !CHAT_BUILTIN_COMMAND_NAMES.has(c.command)),
-    ];
-  }, [flowCommands, mcpCommands, hasRecapTarget, t]);
+  const imageToolsEnabled = useAppStore((s) => s.imageToolsEnabled);
+  useEffect(() => {
+    let generation = 0;
+    const refresh = (): void => {
+      const current = ++generation;
+      void botApi.getBuiltinCommands().then((commands) => {
+        if (generation === current) useAppStore.setState({ imageToolsEnabled: commands.imageToolsEnabled !== false });
+      }).catch(() => {});
+    };
+    refresh();
+    const unsubscribe = settingsApi.onSettingsChanged(refresh);
+    return () => { generation++; unsubscribe(); };
+  }, []);
+  const chatCommands = useSlashCommands({ hasRecapTarget, imageToolsEnabled, t });
   const webRef = useRef({ web, webOff });
   webRef.current = { web, webOff };
   const [autoWebSignal, setAutoWebSignal] = useState(0);
-  const handleAgentUsedWeb = useCallback((): void => {
+  const handleAgentUsedWeb = useCallback((conversationPath: string): void => {
+    if ((useAppStore.getState().selectedFile?.path ?? '') !== conversationPath) return;
     if (webRef.current.web || webRef.current.webOff) return;
     setWeb(true);
     setAutoWebSignal((n) => n + 1);
@@ -288,13 +267,15 @@ export const ChatView: React.FC = React.memo(() => {
 
   const askAgentRef = useRef((_request: string, _conversationPath: string): void => {});
   askAgentRef.current = (request, conversationPath) => {
-    const stillOpen = (useAppStore.getState().selectedFile?.path ?? '') === conversationPath;
+    const stillOpen = choicesReady && (useAppStore.getState().selectedFile?.path ?? '') === conversationPath;
     const { attached, forThisMessage } = composerConnectors(request, connectors, stillOpen ? activeConnectorIds : [], webOff);
     const scope = stillOpen ? discloseConnectors(attached) : attached;
     void runAgentCommand(request, activeModelUrl, [], [...scope, ...forThisMessage], stillOpen ? webForRun(web, webOff) : undefined, false, undefined, conversationPath);
   };
   const askAgent = useCallback((request: string, conversationPath: string): void => askAgentRef.current(request, conversationPath), []);
   const { runCommand } = useChatCommandRunner(setExportToast, askAgent);
+
+  useWaitingQuestion(selectedFile?.path ?? '', recapConversation);
 
   useEffect(() => {
     void agentApi.listResumable().then((list) => useAgentRunStore.getState().setResumable(list));
@@ -310,17 +291,31 @@ export const ChatView: React.FC = React.memo(() => {
     restriction: attachRestriction,
     accept: attachAccept,
     notice: attachmentNotice,
+    arriving,
     addFiles,
     addFromClipboard,
     addStashed,
+    room: attachmentRoom,
+    restoreFiles,
     removeAttachment,
     clearAttachments,
-  } = usePromptAttachments(activeModelUrl, t);
+    canUpload,
+  } = usePromptAttachments(activeModelUrl, t, imageToolsEnabled);
 
   const promptAreaRef = useRef<PromptInputAreaHandle>(null);
-  const composerStop = useComposerStop(promptAreaRef);
-  const attachmentOverrideRef = useRef<string[] | null>(null);
-  const headerInputRef = useRef<HTMLInputElement>(null);
+  const composerStop = useComposerStop();
+  useReturnedSends(promptAreaRef, restoreFiles, attachmentRoom);
+  const overrideRef = useRef<{ files: string[]; from: SendOrigin } | null>(null);
+  const sendApart = useCallback((from: SendOrigin, text: string, files: string[], send?: (from: SendOrigin) => boolean): void => {
+    sendHeld(from, { text, files }, () => {
+      overrideRef.current = { files, from };
+      try {
+        return send?.(from) ?? false;
+      } finally {
+        overrideRef.current = null;
+      }
+    });
+  }, []);
   const contentAreaRef = useRef<HTMLDivElement>(null);
   const documentAreaRef = useRef<HTMLDivElement>(null);
   const viewMenuRef = useRef<HTMLDivElement>(null);
@@ -416,20 +411,9 @@ export const ChatView: React.FC = React.memo(() => {
 
   const openSearch = useCallback((): void => setSearchOpen(true), []);
 
-  const selectModel = useCallback((url: string): void => {
-    if (useAppStore.getState().aiUrl === url) return;
-    setAiUrl(url);
-    void settingsApi.updateAiUrl(url);
-  }, [setAiUrl]);
-
-  const handleCycleModel = useCallback((): void => {
-    const state = useAppStore.getState();
-    const sources = modelStopSources(state);
-    const next = nextModelStop(buildModelStops(sources), state.aiUrl, sources);
-    if (!next) return;
-    chooseModelStop(next);
-    selectModel(next.url);
-  }, [selectModel]);
+  const {
+    pendingLoginModel, askSignIn, handleAiUrlChange, handlePickModel, handleCycleModel, handleLoginConfirm, handleLoginCancel,
+  } = useChatModel(activeModelUrl);
 
   useGlobalHotkeys({
     contentAreaRef,
@@ -455,50 +439,22 @@ export const ChatView: React.FC = React.memo(() => {
     setViewMenuOpen(false);
   }, [selectedFile?.path]);
 
-  const aiUrlLoaded = useAppStore((s) => s.aiUrlLoaded);
-
-  const byokModels = useAppStore((s) => s.byokModels);
-  const byokGroupModels = useAppStore((s) => s.byokGroupModels);
-  const byokModelsLoaded = useAppStore((s) => s.byokModelsLoaded);
-  useEffect(() => {
-    if (!byokModelsLoaded || !aiUrlLoaded) return;
-    if (!isByokTargetUrl(activeModelUrl)) return;
-    const known = byokModels.some((m) => m.url === activeModelUrl)
-      || byokGroupModels.some((m) => m.url === activeModelUrl);
-    if (known) return;
-    selectModel(DEFAULT_MODEL_URL);
-  }, [activeModelUrl, byokModels, byokGroupModels, byokModelsLoaded, aiUrlLoaded, selectModel]);
-
-  const hidden = useAppStore(useShallow(selectHiddenSources));
-  const hiddenSourcesLoaded = useAppStore((s) => s.hiddenSourcesLoaded);
-  useEffect(() => {
-    if (!hiddenSourcesLoaded || !aiUrlLoaded) return;
-    if (!isModelUrlHidden(activeModelUrl, hidden)) return;
-    const next = visibleModels(useAppStore.getState(), hidden)[0];
-    if (!next) return;
-    selectModel(next.url);
-  }, [activeModelUrl, hidden, hiddenSourcesLoaded, aiUrlLoaded, selectModel]);
-
-  useEffect(() => {
-    hideAppNotices();
-  }, [selectedFile?.path]);
+  useEffect(() => hideAppNotices, [selectedFile?.path]);
 
   const handleSendPrompt = useCallback((text: string): boolean => {
-    const gated = loginRequiredProviderForUrl(activeModelUrl);
-    if (gated && useAppStore.getState().accountStatuses[gated] === false) {
-      setPendingLoginModel({ provider: gated, url: activeModelUrl });
-      return false;
-    }
-    const override = attachmentOverrideRef.current;
-    const attachmentPaths = override ?? attachments.map((a) => a.path).filter(Boolean);
-    sendOrInterject(text, attachmentPaths.length > 0, () => sendTurn({
+    const override = overrideRef.current;
+    if (!override && (!mayAsk() || !canUpload())) return false;
+    if (askSignIn(activeModelUrl)) return false;
+    const attachmentPaths = override?.files ?? attachments.map((a) => a.path).filter(Boolean);
+    sendOrInterject(text, attachmentPaths.length > 0, (from) => sendTurn({
       prompt: text,
       targetUrl: activeModelUrl,
       ...(attachmentPaths.length > 0 ? { attachments: attachmentPaths } : {}),
-    }));
+      from,
+    }), override?.from);
     if (!override && attachments.length > 0) clearAttachments();
     return true;
-  }, [activeModelUrl, attachments, clearAttachments, sendTurn]);
+  }, [activeModelUrl, askSignIn, attachments, clearAttachments, sendTurn, mayAsk, canUpload]);
 
   const handleRunShell = useCallback((command: string): boolean => {
     runShell({ command, targetUrl: activeModelUrl });
@@ -519,64 +475,57 @@ export const ChatView: React.FC = React.memo(() => {
       showRecapNow();
       return true;
     }
+    const override = overrideRef.current;
+    if (command.flowId === IMAGE_TOOLS_FLOW_ID) {
+      void runCommand(command, input, override?.files ?? attachments.map((file) => file.path), override?.from);
+      if (!override) clearAttachments();
+      return true;
+    }
     const directConnector = parseMcpCommandFlowId(command.flowId);
     if (command.flowId === BUILTIN_AGENT_FLOW_ID || directConnector) {
+      if (!override && (!(directConnector ? choicesReady : mayAsk()) || !canUpload())) return false;
       const named = connectorIds ?? (directConnector ? [directConnector] : activeConnectorIds);
       const onlyLyrics = named.includes(BUILTIN_LYRICS_SERVER_ID)
-        && (directConnector || !knowledgeOnly) && !(attachmentOverrideRef.current ?? attachments).length
+        && (directConnector || !knowledgeOnly) && !(override?.files ?? attachments).length
         && ((named.length === 1 ? lyricsCommandInput(input) : naturalLyricsInput(input)) !== null
           || lyricsTranslationIntent(input, useI18nStore.getState().locale) !== null);
-      const gated = onlyLyrics ? null : loginRequiredProviderForUrl(activeModelUrl);
-      if (gated && useAppStore.getState().accountStatuses[gated] === false) {
-        setPendingLoginModel({ provider: gated, url: activeModelUrl });
-        return false;
-      }
+      if (!onlyLyrics && askSignIn(activeModelUrl)) return false;
       if (!input.trim()) {
         setExportToast({ message: t('agent.error.empty'), level: 'warning' });
         return false;
       }
       const scope = connectorIds
         ?? (directConnector ? handleDiscloseConnector(directConnector) : activeConnectorIds);
-      const override = attachmentOverrideRef.current;
-      const attachmentPaths = override ?? attachments.map((a) => a.path).filter(Boolean);
+      const attachmentPaths = override?.files ?? attachments.map((a) => a.path).filter(Boolean);
       const onlyKnowledge = knowledgeOnly && !directConnector;
-      sendOrInterject(input, attachmentPaths.length > 0, () => {
-        void runAgentCommand(input, activeModelUrl, attachmentPaths, onlyLyrics ? [BUILTIN_LYRICS_SERVER_ID] : scope, webOverride ?? webForRun(web, webOff), onlyKnowledge, onlyKnowledge ? knowledgeFiles : undefined);
-      });
+      sendOrInterject(input, attachmentPaths.length > 0, (from) => {
+        void runAgentCommand(input, activeModelUrl, attachmentPaths, onlyLyrics ? [BUILTIN_LYRICS_SERVER_ID] : scope, webOverride ?? webForRun(web, webOff), onlyKnowledge, onlyKnowledge ? knowledgeFiles : undefined, undefined, from);
+      }, override?.from);
       if (!override && attachmentPaths.length > 0) clearAttachments();
       return true;
     }
-    void runCommand(command, input);
+    void runCommand(command, input, undefined, override?.from);
     return true;
   }, [
-    activeModelUrl, attachments, clearAttachments, activeConnectorIds, handleDiscloseConnector,
+    activeModelUrl, askSignIn, attachments, clearAttachments, choicesReady, mayAsk, activeConnectorIds, handleDiscloseConnector, canUpload,
     handleNewConversation, showRecapNow, runCommand, runAgentCommand, web, webOff, knowledgeOnly, knowledgeFiles, t,
   ]);
 
   const handleEditPrompt = useCallback(async (edit: PromptEditSubmit): Promise<boolean> => {
-    const filePath = useAppStore.getState().selectedFile?.path;
-    if (!filePath) return false;
-    const gated = loginRequiredProviderForUrl(activeModelUrl);
-    if (gated && useAppStore.getState().accountStatuses[gated] === false) {
-      setPendingLoginModel({ provider: gated, url: activeModelUrl });
-      return false;
-    }
-    const result = await fileApi.rewindConversation({ filePath, turnIndex: edit.turnIndex, expected: edit.original, text: edit.text })
-      .catch((): PromptRewindResult => ({ ok: false, reason: 'failed' }));
+    const from = sendOrigin();
+    if (!from.path || from.temporary || !mayAsk()) return false;
+    if (!parseImageCommand(edit.text) && askSignIn(activeModelUrl)) return false;
+    const send = promptAreaRef.current?.sendText(edit.text, edit.attachments.length > 0);
+    const result = await heldFor(from, fileApi.rewindConversation({ filePath: from.path, turnIndex: edit.turnIndex, expected: edit.original, text: edit.text })
+      .catch((): PromptRewindResult => ({ ok: false, reason: 'failed' })));
     if (!result.ok) {
       setExportToast({ message: t(result.reason === 'conflict' ? 'chat.promptEdit.conflict' : 'chat.promptEdit.failed'), level: 'error' });
       return false;
     }
-    if (useAppStore.getState().selectedFile?.path !== filePath) return true;
-    setFileContent(result.content);
-    attachmentOverrideRef.current = edit.attachments;
-    try {
-      promptAreaRef.current?.sendText(edit.text, edit.attachments.length > 0);
-    } finally {
-      attachmentOverrideRef.current = null;
-    }
+    showText(from.path, result.content);
+    sendApart(from, edit.text, edit.attachments, send);
     return true;
-  }, [activeModelUrl, setFileContent, t]);
+  }, [activeModelUrl, askSignIn, mayAsk, sendApart, t]);
 
   const handleAnalyzeXPost = useCallback((link: string): void => {
     const flowId = desktopAnalyzeIdFor(link);
@@ -584,130 +533,63 @@ export const ChatView: React.FC = React.memo(() => {
   }, [runCommand]);
 
   const handlePlaceButton = useCallback((line: string): void => {
-    const gated = placeLineOf(line)?.action === 'photos' ? null : loginRequiredProviderForUrl(activeModelUrl);
-    if (gated && useAppStore.getState().accountStatuses[gated] === false) {
-      setPendingLoginModel({ provider: gated, url: activeModelUrl });
+    if (placeLineOf(line)?.action !== 'photos' && askSignIn(activeModelUrl)) return;
+    sendTurn({ prompt: line, targetUrl: activeModelUrl });
+  }, [activeModelUrl, askSignIn, sendTurn]);
+
+  const handleAskStock = useCallback((question: string): void => {
+    if (mayAsk() && !askSignIn(activeModelUrl)) sendApart(sendOrigin(), question, [], promptAreaRef.current?.sendText(question, false));
+  }, [activeModelUrl, askSignIn, mayAsk, sendApart]);
+
+  const handleTurnButton = useCallback((commandLine: string, originals?: string[]): void => {
+    if (originals) {
+      void runCommand(imageChatCommand(), commandLine, originals);
       return;
     }
-    sendTurn({ prompt: line, targetUrl: activeModelUrl });
-  }, [activeModelUrl, sendTurn]);
-
-  const handleTurnButton = useCallback((commandLine: string): void => {
     const line = turnCommandLine(commandLine, chatCommands);
     if (line.kind === 'unknown') handleUnknownCommand(line.name);
     if (line.kind === 'run') void runCommand(line.command, line.input);
   }, [chatCommands, runCommand, handleUnknownCommand]);
 
   const handleRetryFailed = useCallback(async (retry: FailedTurnRetry): Promise<void> => {
-    const filePath = useAppStore.getState().selectedFile?.path;
-    if (!filePath) return;
+    const from = sendOrigin();
+    if (!from.path || from.temporary || !mayAsk()) return;
     const route = retryRouteFor(retry, useAgentRunStore.getState().resumable);
-    if (retryUsesComposerModel(route)) {
-      const gated = loginRequiredProviderForUrl(activeModelUrl);
-      if (gated && useAppStore.getState().accountStatuses[gated] === false) {
-        setPendingLoginModel({ provider: gated, url: activeModelUrl });
-        return;
-      }
-    }
+    if (retryUsesComposerModel(route) && askSignIn(activeModelUrl)) return;
     if (route.kind === 'resume') {
-      void resumeAgentRun(route.run, activeModelUrl, retry.prompt);
+      void resumeAgentRun(route.run, activeModelUrl, retry.prompt, retry.attachments);
       return;
     }
-    const line = route.kind === 'commandLine' ? turnCommandLine(retry.prompt, chatCommands) : null;
+    const localImage = retry.command === 'image' && parseImageCommand(retry.prompt);
+    const line = !localImage && route.kind === 'commandLine' ? turnCommandLine(retry.prompt, chatCommands) : null;
     if (line && line.kind !== 'run') {
       if (line.kind === 'unknown') handleUnknownCommand(line.name);
       else setExportToast({ message: t('chat.failed.retryFailed'), level: 'error' });
       return;
     }
-    const result = await fileApi.dropFailedTurn({ filePath, turnIndex: retry.turnIndex, expected: retry.prompt })
-      .catch((): FailedTurnDropResult => ({ ok: false, reason: 'failed' }));
+    const command = localImage ? imageChatCommand() : route.kind === 'builtin' ? builtinChatCommand(route.flowId) : line?.command;
+    const send = command
+      ? (origin: SendOrigin): boolean => {
+        void runCommand(command, line?.input ?? retry.prompt, localImage ? retry.attachments : undefined, origin);
+        return true;
+      }
+      : promptAreaRef.current?.sendText(retry.prompt, retry.attachments.length > 0);
+    const result = await heldFor(from, fileApi.dropFailedTurn({ filePath: from.path, turnIndex: retry.turnIndex, expected: retry.prompt })
+      .catch((): FailedTurnDropResult => ({ ok: false, reason: 'failed' })));
     if (!result.ok) {
       setExportToast({ message: t(result.reason === 'conflict' ? 'chat.failed.conflict' : 'chat.failed.retryFailed'), level: 'error' });
       return;
     }
     if (retry.runId) void discardAgentRun(retry.runId);
-    if (useAppStore.getState().selectedFile?.path !== filePath) return;
-    setFileContent(result.content);
-    if (route.kind === 'builtin') {
-      void runCommand(builtinChatCommand(route.flowId), retry.prompt);
-      return;
-    }
-    if (line) {
-      void runCommand(line.command, line.input);
-      return;
-    }
-    attachmentOverrideRef.current = retry.attachments;
-    try {
-      promptAreaRef.current?.sendText(retry.prompt, retry.attachments.length > 0);
-    } finally {
-      attachmentOverrideRef.current = null;
-    }
-  }, [activeModelUrl, chatCommands, discardAgentRun, handleUnknownCommand, resumeAgentRun, runCommand, setFileContent, t]);
-
-  const handleAiUrlChange = useCallback((nextUrl: string): void => {
-    const provider = loginRequiredProviderForUrl(nextUrl);
-    if (provider && useAppStore.getState().accountStatuses[provider] === false) {
-      setPendingLoginModel({ provider, url: nextUrl });
-      return;
-    }
-    selectModel(nextUrl);
-  }, [selectModel]);
-
-  const handlePickModel = useCallback((stop: ModelStop): void => {
-    chooseModelStop(stop);
-    handleAiUrlChange(stop.url);
-  }, [handleAiUrlChange]);
+    showText(from.path, result.content);
+    sendApart(from, retry.prompt, retry.attachments, send);
+  }, [activeModelUrl, askSignIn, chatCommands, mayAsk, discardAgentRun, handleUnknownCommand, resumeAgentRun, runCommand, sendApart, t]);
 
   const handleUnknownModel = useCallback((query: string): void => {
     setExportToast({ message: fillTemplate(t('chat.model.command.notFound'), { query }), level: 'warning' });
   }, [t]);
 
-  const handleLoginConfirm = useCallback((provider: LoginRequiredProvider): void => {
-    if (pendingLoginModel) selectModel(pendingLoginModel.url);
-    setPendingLoginModel(null);
-    void accountApi.openLogin(provider);
-  }, [pendingLoginModel, selectModel]);
-
-  const headerTitle = selectedFile
-    ? (selectedFile.notion ? plainNotionTitle(headerTitleFor(fileContent, selectedFile)) : headerTitleFor(fileContent, selectedFile))
-    : '';
-
-  const writeHeaderTitle = useCallback(async (path: string, title: string): Promise<void> => {
-    if (!await fileApi.updateH1(path, title)) return;
-    if (useAppStore.getState().selectedFile?.path !== path) return;
-    const updated = await fileApi.getContent(path);
-    if (useAppStore.getState().selectedFile?.path !== path) return;
-    startTransition(() => setFileContent(updated));
-  }, [setFileContent]);
-
-  const headerEdit = useHeaderTitleEdit({
-    path: selectedFile?.path ?? null,
-    title: headerTitle,
-    writeTitle: writeHeaderTitle,
-  });
-
-  useEffect(() => {
-    if (headerEdit.editing) {
-      window.requestAnimationFrame(() => headerInputRef.current?.select());
-    }
-  }, [headerEdit.editing]);
-
-  const titlePath = selectedFile?.path ?? null;
-  const titleAiSource = useMemo((): AiNameSource | null => (
-    titlePath ? { kind: sharingDocument ? 'document' : 'conversation', path: titlePath } : null
-  ), [titlePath, sharingDocument]);
-
-  const titleEdit = useMemo((): HeaderTitleEditProps => ({
-    title: headerTitle,
-    titleEditing: headerEdit.editing,
-    titleEditValue: headerEdit.value,
-    setTitleEditValue: headerEdit.setValue,
-    onCommitTitleEdit: headerEdit.commit,
-    onCancelTitleEdit: headerEdit.cancel,
-    onStartTitleEdit: headerEdit.start,
-    titleInputRef: headerInputRef,
-    aiSource: titleAiSource,
-  }), [headerTitle, headerEdit.editing, headerEdit.value, headerEdit.setValue, headerEdit.commit, headerEdit.cancel, headerEdit.start, titleAiSource]);
+  const titleEdit = useOpenFileTitle({ selectedFile, fileContent, isDocument: sharingDocument });
 
   const focusMoreButton = useCallback(() => {
     viewMenuRef.current?.querySelector<HTMLButtonElement>('button')?.focus();
@@ -719,6 +601,7 @@ export const ChatView: React.FC = React.memo(() => {
     pendingTurnCount: pendingSelectedTurns,
     hasContent: Boolean(fileContent) && Boolean(conversation),
     hasFailedTurn: conversation?.turns.some(isFailedTurn) ?? false,
+    hasChart: conversation?.turns.some((turn) => stockChartsOf(turn.meta).length > 0 || weatherChartsOf(turn.meta).length > 0 || widgetsOf(turn.meta).length > 0) ?? false,
   });
   const knowledgeOpen = openKnowledgeId !== null && !selectedFile && pendingNewTurns === 0;
   const knowledgeName = useKnowledgeStore((s) => (openKnowledgeId ? s.bases.find((kb) => kb.id === openKnowledgeId)?.name : undefined));
@@ -730,7 +613,12 @@ export const ChatView: React.FC = React.memo(() => {
     && pendingNewTurns === 0
     && !(tempChatMode && tempChatContent && tempChatBlocks);
   const narrowWindow = useNarrowWindow();
+  const handheld = useHandheld();
   const composerCentered = blankChat && !narrowWindow;
+  const chatPage = useMemo(
+    () => ({ onNewConversation: handleNewConversation, blank: blankChat }),
+    [handleNewConversation, blankChat],
+  );
 
   const handleCaptureTurnAs = useCallback(
     (format: CaptureFormat, turn: CaptureTurn) => captureExport.captureTurnAs(format, turn, quickExportZip),
@@ -809,15 +697,18 @@ export const ChatView: React.FC = React.memo(() => {
     if (selectedPath) quoteIntoAssistant(selectedPath, text);
   }, [selectedPath]);
 
+  const openKbCitation = documentConversation ? openKbCitationInProgram : openCitedFile;
   const handleOpenSource = useCallback((url: string): void => {
-    void clipboardApi.openExternalUrl(url);
-  }, []);
+    if (isKbCitationUrl(url)) openKbCitation(url);
+    else void clipboardApi.openExternalUrl(url);
+  }, [openKbCitation]);
 
   return (
-    <NewConversationContext.Provider value={handleNewConversation}>
+    <ChatPageContext.Provider value={chatPage}>
+    <OpenKbCitationContext.Provider value={openKbCitation}>
     <FileDragArea>
       <SidebarDrawer selection={selectedFile?.path ?? null}>
-        <Sidebar onNewConversation={handleNewConversation} onOpenSearch={openSearch} onOpenedByClick={handleOpenedByClick} />
+        <Sidebar onNewConversation={handleNewConversation} newChatOpen={blankChat && !tempChatMode} onOpenSearch={openSearch} onOpenedByClick={handleOpenedByClick} />
       </SidebarDrawer>
 
       {documentConversation && selectedFile && fileContent && (
@@ -886,6 +777,8 @@ export const ChatView: React.FC = React.memo(() => {
         )}
 
         {}
+        <CitedFileArea>
+        {}
         <Box flex={composerCentered ? 1 : 0} />
         <Box
           ref={contentAreaRef}
@@ -914,18 +807,17 @@ export const ChatView: React.FC = React.memo(() => {
               onChooseAnswer={answerAgentQuestion}
               onTurnButton={handleTurnButton}
               onPlaceButton={handlePlaceButton}
+              onAskStock={handleAskStock}
               onAnalyzeXPost={handleAnalyzeXPost}
-              {...(selectedFile ? { titleEdit, onEditPrompt: handleEditPrompt } : {})}
-              {...(selectedFile ? { onRetryFailed: handleRetryFailed } : {})}
+              {...(selectedFile ? { titleEdit } : {})}
+              {...(selectedFile && !tempChatMode ? { onEditPrompt: handleEditPrompt, onRetryFailed: handleRetryFailed } : {})}
             />
           ) : fileContent && parsedBlocks ? (
             <MarkdownView content={fileContent} blocks={parsedBlocks} />
           ) : selectedFile ? (
-            <Flex align="center" justify="center" h="100%" c="dimmed" fz="var(--font-size-md)">
-              {t('main.loading')}
-            </Flex>
+            <ConversationOpening path={selectedFile.path} />
           ) : tempChatMode && tempChatConversation && tempChatConversation.turns.length > 0 ? (
-            <ConversationView conversation={tempChatConversation} conversationPath={NEW_CONVERSATION_KEY} onChooseAnswer={answerAgentQuestion} onTurnButton={handleTurnButton} onPlaceButton={handlePlaceButton} onAnalyzeXPost={handleAnalyzeXPost} />
+            <ConversationView conversation={tempChatConversation} conversationPath={NEW_CONVERSATION_KEY} onChooseAnswer={answerAgentQuestion} onTurnButton={handleTurnButton} onPlaceButton={handlePlaceButton} onAnalyzeXPost={handleAnalyzeXPost} onAskStock={handleAskStock} />
           ) : pendingNewTurns > 0 ? (
             <ConversationView conversation={EMPTY_CONVERSATION} conversationPath={NEW_CONVERSATION_KEY} />
           ) : tempChatMode && tempChatContent && tempChatBlocks ? (
@@ -953,12 +845,12 @@ export const ChatView: React.FC = React.memo(() => {
           </Box>
         )}
 
-        <Box px="md" pb={translatingConversation ? 'xs' : 0}>
+        <Box {...ABOVE_COMPOSER} pb={translatingConversation ? 'xs' : 0}>
           <ConversationTranslateStrip t={t} />
         </Box>
 
         {conversationRecap.line && (
-          <Box px="md" pb="xs">
+          <Box {...ABOVE_COMPOSER} pb="xs">
             <RecapLine
               title={t('chat.recap.title')}
               lines={conversationRecap.line === 'recap' ? conversationRecap.recap?.lines ?? [] : []}
@@ -987,8 +879,9 @@ export const ChatView: React.FC = React.memo(() => {
           onPickModel={handlePickModel}
           onUnknownModel={handleUnknownModel}
           onSend={handleSendPrompt}
-          onRunShell={handleRunShell}
+          {...(isWebClient() ? {} : { onRunShell: handleRunShell })}
           attachments={attachments}
+          arriving={arriving}
           notice={attachmentNotice}
           onAddFiles={addFiles}
           onAddFromClipboard={addFromClipboard}
@@ -998,6 +891,8 @@ export const ChatView: React.FC = React.memo(() => {
           chatCommands={chatCommands}
           onRunCommand={handleRunChatCommand}
           onUnknownCommand={handleUnknownCommand}
+          choicesReady={choicesReady}
+          {...(listsMissing ? { onNeedLists: needLists } : {})}
           chatMode={chatMode}
           web={web}
           webOff={webOff}
@@ -1016,13 +911,14 @@ export const ChatView: React.FC = React.memo(() => {
           onDiscloseConnectors={handleDiscloseConnectors}
           onRemoveConnectors={removeConnectors}
           centered={composerCentered}
-          bare={blankChat}
           onStop={composerStop}
         />
         </Box>
-        <Box flex={composerCentered ? 1.25 : 0} pb={blankChat && narrowWindow ? 10 : 0}>
-          {blankChat && (tempChatMode ? <IncognitoHints /> : <WelcomeHints />)}
+        {}
+        <Box flex={composerCentered ? 1.25 : 0} pb={blankChat && narrowWindow && !handheld ? 10 : 0}>
+          {blankChat && !handheld && (tempChatMode ? <IncognitoHints /> : <WelcomeHints />)}
         </Box>
+        </CitedFileArea>
       </Stack>
       </FileDropZone>
       </Box>
@@ -1045,7 +941,7 @@ export const ChatView: React.FC = React.memo(() => {
       <LoginRequiredDialog
         provider={pendingLoginModel?.provider ?? null}
         t={t}
-        onCancel={() => setPendingLoginModel(null)}
+        onCancel={handleLoginCancel}
         onConfirm={handleLoginConfirm}
       />
 
@@ -1074,57 +970,10 @@ export const ChatView: React.FC = React.memo(() => {
         conversation={conversation}
       />
 
-      <ExportDialog
-        open={captureExport.captureDialogOpen}
-        palettes={CAPTURE_PALETTES}
-        selectedPalette={captureExport.capturePaletteKey}
-        setSelectedPalette={captureExport.setCapturePaletteKey}
-        backgroundStyle={captureExport.captureBackgroundStyle}
-        setBackgroundStyle={captureExport.setCaptureBackgroundStyle}
-        direction={captureExport.captureDirection}
-        setDirection={(value) => captureExport.setCaptureDirection(value as CaptureDirection)}
-        showPrompt={captureExport.captureShowPrompt}
-        setShowPrompt={captureExport.setCaptureShowPrompt}
-        showProvider={captureExport.captureShowProvider}
-        setShowProvider={captureExport.setCaptureShowProvider}
-        showTimestamp={captureExport.captureShowTimestamp}
-        setShowTimestamp={captureExport.setCaptureShowTimestamp}
-        showTokens={captureExport.captureShowTokens}
-        setShowTokens={captureExport.setCaptureShowTokens}
-        title={captureExport.captureTitle}
-        setTitle={captureExport.setCaptureTitle}
-        fileName={captureExport.captureFileName}
-        setFileName={captureExport.setCaptureFileName}
-        fileNameAi={titleAiSource}
-        format={captureExport.captureFormat}
-        setFormat={captureExport.setCaptureFormat}
-        cardLayout={captureExport.captureCardLayout}
-        setCardLayout={captureExport.setCaptureCardLayout}
-        range={captureExport.captureRange}
-        setRange={captureExport.setCaptureRange}
-        turnCount={captureExport.captureTurnCount}
-        width={captureExport.captureWidth}
-        setWidth={captureExport.setCaptureWidth}
-        margin={captureExport.captureMargin}
-        setMargin={captureExport.setCaptureMargin}
-        cardOpacity={captureExport.captureCardOpacity}
-        setCardOpacity={captureExport.setCaptureCardOpacity}
-        hiDpi={captureExport.captureHiDpi}
-        setHiDpi={captureExport.setCaptureHiDpi}
-        zip={captureExport.captureZip}
-        setZip={captureExport.setCaptureZip}
-        request={captureExport.captureRequest}
-        t={t}
-        busy={captureExport.captureBusy}
-        busyMode={captureExport.captureBusyMode}
-        onCopy={() => { void captureExport.handleCaptureImage('copy'); }}
-        onSave={() => { void captureExport.handleCaptureImage('save'); }}
-        onCancel={() => captureExport.setCaptureDialogOpen(false)}
-      />
-
-
+      <ConversationExportDialog captureExport={captureExport} fileNameAi={titleEdit.aiSource} t={t} />
     </FileDragArea>
-    </NewConversationContext.Provider>
+    </OpenKbCitationContext.Provider>
+    </ChatPageContext.Provider>
   );
 });
 

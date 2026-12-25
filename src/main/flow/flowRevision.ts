@@ -4,9 +4,7 @@ import { botStepTargets } from '../../shared/botRecipients';
 import { createEntityId } from './flowPersistence';
 import { botTriggerAccess, isBotCommandAdminOnly, isBotCommandRestricted } from '../../shared/botCommandAccess';
 
-export const SENSITIVE_STEP_TYPES: ReadonlySet<string> = new Set<string>([
-  'shell', 'run', 'js', 'browser_js', 'power', 'restart_app', 'file_delete',
-]);
+export { SENSITIVE_STEP_TYPES } from '../../shared/flowAtComputer';
 
 function comparableConfig(step: SkillInstance): string {
   const config: Record<string, string> = { ...(DEFAULT_SKILL_CONFIG[step.type] ?? {}), ...step.config };
@@ -29,11 +27,15 @@ function botCommandOf(trigger: TriggerConfig): string {
 const MEANING_FIELDS = [
   'type', 'keys', 'cronExpression', 'botCommand', 'botCommandDescription', 'botInputVariable',
   'chatCommand', 'chatCommandDescription', 'chatInputVariable', 'systemEvent',
-  'watchFolder', 'watchPattern', 'watchSubfolders', 'messagePlatform', 'messageChats', 'messageKeyword',
+  'watchFolder', 'watchPattern', 'watchSubfolders', 'messagePlatform', 'messageAccount', 'messageChats', 'messageKeyword',
 ] as const;
 
 function triggerMeaning(trigger: TriggerConfig): string {
-  return JSON.stringify(MEANING_FIELDS.map((field) => String(trigger[field] ?? '').trim()));
+  const plain = (value: unknown): string => String(value ?? '').trim();
+  return JSON.stringify(MEANING_FIELDS.map((field) => {
+    const value: unknown = trigger[field];
+    return Array.isArray(value) ? value.map(plain) : plain(value);
+  }));
 }
 
 type BotAccessFields = Pick<TriggerConfig, 'botAccess' | 'botAllowedUserIds'>;

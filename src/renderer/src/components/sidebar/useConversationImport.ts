@@ -1,9 +1,10 @@
 import { useCallback } from 'react';
-import { fileApi, systemApi } from '../../api/electronApi';
+import { fileApi } from '../../api/electronApi';
 import { showAppNotice } from '../../hooks/useUiNotifications';
 import { useI18nStore } from '../../store/i18nStore';
 import type { ConversationImportResult, OutputFile } from '../../../../shared/types';
 import { fillTemplate } from '../../../../shared/fillTemplate';
+import { pathsOf } from '../../utils/deviceFiles';
 
 export const IMPORT_ACCEPT = '.md,.markdown';
 
@@ -36,9 +37,9 @@ export function useConversationImport(onOpen: (file: OutputFile) => Promise<void
   const t = useI18nStore((s) => s.t);
 
   return useCallback((files: File[]) => {
-    const paths = files.map((file) => systemApi.getPathForFile(file)).filter(Boolean);
-    const unreadable = files.length - paths.length;
     void (async () => {
+      const paths = await pathsOf(files);
+      const unreadable = files.length - paths.length;
       let result: ConversationImportResult;
       try {
         result = paths.length > 0

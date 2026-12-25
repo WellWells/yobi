@@ -51,6 +51,7 @@ export function taskMayFallBack(task: Task, targetUrl: string, enabled: boolean)
 export interface CandidateNeeds {
   hidden: readonly Provider[];
   attachmentCount: number;
+  recording?: boolean;
   imageRequest: boolean;
   temporary: boolean;
 }

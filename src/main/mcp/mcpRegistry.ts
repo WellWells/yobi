@@ -11,8 +11,12 @@ import { errorText } from '../../shared/errorText';
 import { slugifyCommandName } from '../../shared/mcpCommand';
 import { connectsOnUse } from '../../shared/mcpConnectOnUse';
 import { BUILTIN_CONNECTORS, BUILTIN_LYRICS_SERVER_ID, findBuiltinConnector } from '../../shared/builtinConnectors';
+import type { ConnectorRef } from '../../shared/builtinConnectors';
 import type { McpConnectionStatus, McpServerActionResult, McpServerConfig, McpServerSaveRequest, McpServerView, McpToolInfo } from '../../shared/types';
-import { DISPLAY_TEXT_META_KEY, DOCUMENTS_META_KEY, PICTURES_META_KEY, VIDEO_LIST_META_KEY } from './mcpTypes';
+import { withCallStop } from './callStop';
+import { CONNECTOR_WITHDRAWN, isConnectorWithdrawn } from './connectorGate';
+import { ANSWER_LOST_META_KEY, DISPLAY_TEXT_META_KEY, DOCUMENTS_META_KEY, PICTURES_META_KEY, VIDEO_LIST_META_KEY, WIDGETS_META_KEY } from './mcpTypes';
+import { readWidget } from '../../shared/widgets/turnWidgets';
 import type { McpCallAccess, McpTool, McpToolResult } from './mcpTypes';
 import { McpAuthProvider } from './mcpAuthProvider';
 import { startCallbackServer } from './mcpCallbackServer';
@@ -34,6 +38,7 @@ export type { BuiltinConnection, BuiltinRuntime } from './builtinRuntimes';
 const CLIENT_NAME = 'Yobi';
 const AUTH_TIMEOUT_MS = 5 * 60_000;
 const CALL_TIMEOUT_MS = 120_000;
+export const STOP_GRACE_MS = 5_000;
 const BUILTIN_RETRY_MS = 10_000;
 
 export interface McpRegistryDeps {
@@ -86,6 +91,19 @@ export class McpCallNotSentError extends Error {
   readonly notSent = true;
 }
 
+async function withStopGrace(stop: AbortSignal, call: (signal: AbortSignal) => Promise<CallToolResult>): Promise<CallToolResult> {
+  const giveUp = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stopped = (): void => { timer = setTimeout(() => giveUp.abort(stop.reason), STOP_GRACE_MS); };
+  stop.addEventListener('abort', stopped, { once: true });
+  try {
+    return await withCallStop(stop, () => call(giveUp.signal));
+  } finally {
+    stop.removeEventListener('abort', stopped);
+    clearTimeout(timer);
+  }
+}
+
 function builtinFiles(result: CallToolResult, key: string): string[] {
   const files = result._meta?.[key];
   return Array.isArray(files) ? files.filter((file): file is string => typeof file === 'string' && file.length > 0) : [];
@@ -114,13 +132,17 @@ export function flattenResult(result: CallToolResult, builtin = false, allowDisp
   const pictures = ok ? builtinFiles(result, PICTURES_META_KEY) : [];
   const documents = ok ? builtinFiles(result, DOCUMENTS_META_KEY) : [];
   const videoList = ok ? result._meta?.[VIDEO_LIST_META_KEY] : undefined;
+  const given = ok ? result._meta?.[WIDGETS_META_KEY] : undefined;
+  const widgets = Array.isArray(given) ? given.map(readWidget).filter((widget) => widget !== null) : [];
   return {
     text,
     isError: result.isError === true,
+    ...(builtin && result.isError === true && result._meta?.[ANSWER_LOST_META_KEY] === true ? { answerLost: true as const } : {}),
     ...(typeof displayText === 'string' && displayText ? { displayText } : {}),
     ...(pictures.length > 0 ? { pictures } : {}),
     ...(documents.length > 0 ? { documents } : {}),
     ...(typeof videoList === 'string' && videoList ? { videoList } : {}),
+    ...(widgets.length > 0 ? { widgets } : {}),
   };
 }
 
@@ -381,7 +403,7 @@ export class McpRegistry {
     return { ok: view.status === 'connected', servers: this.listServers(), error: view.error };
   }
 
-  connectForUse(ids: readonly string[] | undefined, named: boolean): { names: string[]; settled: Promise<void> } {
+  connectForUse(ids: readonly string[] | undefined, named: boolean): { servers: ConnectorRef[]; settled: Promise<void> } {
     const wanted = ids ? new Set(ids) : null;
     const targets = [...this.runtimes.values()].filter((rt) => {
       if (wanted && !wanted.has(rt.config.id)) return false;
@@ -397,7 +419,7 @@ export class McpRegistry {
         this.deps.log(`[mcp] connect on use failed ${rt.config.name}: ${errorText(err)}`);
       }
     })).then(() => undefined);
-    return { names: targets.map((rt) => rt.config.name), settled };
+    return { servers: targets.map((rt) => ({ id: rt.config.id, name: rt.config.name })), settled };
   }
 
   async setBuiltinEnabled(id: string, enabled: boolean): Promise<McpServerActionResult> {
@@ -456,6 +478,7 @@ export class McpRegistry {
     const commandName = slugifyCommandName(req.commandName ?? '') || undefined;
     const id = (req.id ?? '').trim();
     const existing = id ? config.mcpServers.find((s) => s.id === id) : undefined;
+    if (id && !existing) return { ok: false, servers: this.listServers(), error: MCP_SERVER_NOT_FOUND };
 
     let targetId: string;
     if (existing) {
@@ -616,11 +639,15 @@ export class McpRegistry {
     const builtin = rt.kind === 'builtin' ? this.builtinRuntime(serverId) : undefined;
     const verdict = builtin?.prepareCall ? await builtin.prepareCall(name, args, access) : { args };
     if ('denied' in verdict) return { text: verdict.denied, isError: true };
+    if (isConnectorWithdrawn(serverId)) return { text: CONNECTOR_WITHDRAWN, isError: true };
     const timeout = builtin?.callTimeoutMs ?? CALL_TIMEOUT_MS;
     const lyrics = serverId === BUILTIN_LYRICS_SERVER_ID && name === 'lyrics_find';
+    const call = async (given?: AbortSignal): Promise<CallToolResult> =>
+      await client.callTool({ name, arguments: verdict.args }, undefined, { signal: given, timeout }) as CallToolResult;
+    if (!replayable && signal?.aborted) throw new McpCallNotSentError('The run was stopped; this call was not sent.');
     try {
-      const result = await client.callTool({ name, arguments: verdict.args }, undefined, { signal, timeout });
-      return flattenResult(await finished(builtin, name, result as CallToolResult), rt.kind === 'builtin', lyrics);
+      const result = builtin && !replayable && signal ? await withStopGrace(signal, call) : await call(signal);
+      return flattenResult(await finished(builtin, name, result), rt.kind === 'builtin', lyrics);
     } catch (err) {
       if (signal?.aborted || !isSessionLost(rt, transport, err)) throw err;
     }
@@ -628,6 +655,7 @@ export class McpRegistry {
     await this.renewSession(serverId, client);
     const fresh = this.runtimes.get(serverId);
     if (!fresh?.client || fresh.status !== 'connected') throw notConnectedError(serverId);
+    if (isConnectorWithdrawn(serverId)) return { text: CONNECTOR_WITHDRAWN, isError: true };
     if (!replayable) {
       throw new McpCallNotSentError(`MCP server "${serverId}" had dropped its session and has been reconnected; this call was not sent. Send it again if it is still wanted.`);
     }

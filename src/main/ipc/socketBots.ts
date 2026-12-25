@@ -10,6 +10,7 @@ import {
   revokeSocketBotPairingCode,
   unpairSocketBotAccount,
 } from '../socketBotBridge';
+import { applyBotEnabled } from './botSwitch';
 import type { IpcContext } from './context';
 
 function platformOf(value: unknown): SocketBotPlatform | null {
@@ -41,9 +42,7 @@ export function registerSocketBotHandlers(ctx: IpcContext): void {
   ipcMain.handle(IPC.SOCKET_BOT_UPDATE_ENABLED, async (_event, raw: unknown, value: unknown) => {
     const platform = platformOf(raw);
     if (!platform) return refused();
-    config[platform].enabled = Boolean(value);
-    saveConfig({ [platform]: config[platform] });
-    return sync(platform, config[platform].enabled ? 'enabled' : 'disabled');
+    return { ...await applyBotEnabled(platform, value, ctx.socketBots[platform]), snapshot: buildSocketBotSettingsSnapshot(platform) };
   });
 
   ipcMain.handle(IPC.SOCKET_BOT_UPDATE_SECRETS, async (_event, raw: unknown, secrets: unknown) => {

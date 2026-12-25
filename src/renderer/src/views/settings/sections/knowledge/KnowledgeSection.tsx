@@ -3,12 +3,13 @@ import { ActionIcon, Group, Stack, Text, Tooltip } from '@mantine/core';
 import { SearchSection } from '../../FreezeWhileHidden';
 import { Library, MessageSquarePlus, Pencil, Plus, RefreshCw, Trash } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
-import { SectionCard, SectionTitle, SettingDivider, SettingRow, StatusLine } from '../../components';
+import { AtComputer, SectionCard, SectionNote, SectionTitle, SettingDivider, SettingRow, StatusLine } from '../../components';
 import { AppButton } from '../../../../components/AppButton';
 import { knowledgeApi } from '../../../../api/electronApi';
 import { useKnowledgeStore } from '../../../../store/useKnowledgeStore';
 import { useAppStore } from '../../../../store/appStore';
 import { useFormatTime } from '../../../../hooks/useFormatTime';
+import { isWebClient } from '../../../../utils/webClient';
 import { fillTemplate } from '../../../../../../shared/fillTemplate';
 import type { KnowledgeBase } from '../../../../../../shared/knowledgeBase';
 import type { KnowledgeStatus } from '../../../../../../shared/knowledgeStatus';
@@ -37,7 +38,7 @@ function BaseRow({ base, status, onEdit, t }: { base: KnowledgeBase; status: Kno
   const startChat = useAppStore((s) => s.startKnowledgeChat);
   const indexing = status?.state === 'indexing';
   return (
-    <Stack gap={4}>
+    <Stack gap={4} data-setting="item">
       <SettingRow
         label={base.name}
         hint={(
@@ -58,16 +59,18 @@ function BaseRow({ base, status, onEdit, t }: { base: KnowledgeBase; status: Kno
                 <RefreshCw size={15} />
               </ActionIcon>
             </Tooltip>
-            <Tooltip label={t('settings.knowledge.edit')} position="bottom">
-              <ActionIcon variant="subtle" size={30} aria-label={t('settings.knowledge.edit')} onClick={onEdit}>
-                <Pencil size={15} />
-              </ActionIcon>
-            </Tooltip>
-            <Tooltip label={t('settings.knowledge.remove')} position="bottom">
-              <ActionIcon variant="subtle" color="red" size={30} aria-label={t('settings.knowledge.remove')} onClick={() => { void knowledgeApi.remove(base.id); }}>
-                <Trash size={15} />
-              </ActionIcon>
-            </Tooltip>
+            <AtComputer as="nothing">
+              <Tooltip label={t('settings.knowledge.edit')} position="bottom">
+                <ActionIcon variant="subtle" size={30} aria-label={t('settings.knowledge.edit')} onClick={onEdit}>
+                  <Pencil size={15} />
+                </ActionIcon>
+              </Tooltip>
+              <Tooltip label={t('settings.knowledge.remove')} position="bottom">
+                <ActionIcon variant="subtle" color="red" size={30} aria-label={t('settings.knowledge.remove')} onClick={() => { void knowledgeApi.remove(base.id); }}>
+                  <Trash size={15} />
+                </ActionIcon>
+              </Tooltip>
+            </AtComputer>
           </Group>
         )}
       />
@@ -84,6 +87,8 @@ export const KnowledgeSection: React.FC<Props> = ({ t, visible, sectionGap }) =>
   const { bases, statuses } = useKnowledgeStore(useShallow((s) => ({ bases: s.bases, statuses: s.statuses })));
   const [editing, setEditing] = useState<string | null>(null);
 
+  if (bases.length === 0 && isWebClient()) return null;
+
   return (
     <SearchSection shown={visible}>
       <SectionCard style={{ marginBottom: sectionGap }}>
@@ -91,23 +96,27 @@ export const KnowledgeSection: React.FC<Props> = ({ t, visible, sectionGap }) =>
           icon={<Library size={15} />}
           label={t('settings.knowledge.title')}
           rightSection={editing !== 'new' && (
-            <AppButton variant="default" size="xs" leftSection={<Plus size={13} />} onClick={() => setEditing('new')}>
-              {t('settings.knowledge.add')}
-            </AppButton>
+            <AtComputer as="nothing">
+              <AppButton variant="default" size="xs" leftSection={<Plus size={13} />} onClick={() => setEditing('new')}>
+                {t('settings.knowledge.add')}
+              </AppButton>
+            </AtComputer>
           )}
         />
-        <Stack gap={12}>
-          <Text fz="var(--font-size-sm)" c="var(--text-muted)" lh={1.6}>{t('settings.knowledge.hint')}</Text>
-          {editing === 'new' && <KnowledgeBaseForm onDone={() => setEditing(null)} t={t} />}
-          {bases.map((base, index) => (
-            <React.Fragment key={base.id}>
-              {(index > 0 || editing === 'new') && <SettingDivider my={0} />}
-              {editing === base.id
-                ? <KnowledgeBaseForm base={base} onDone={() => setEditing(null)} t={t} />
-                : <BaseRow base={base} status={statuses[base.id]} onEdit={() => setEditing(base.id)} t={t} />}
-            </React.Fragment>
-          ))}
-        </Stack>
+        <SectionNote mb={bases.length > 0 || editing === 'new' ? 12 : 0}>{t('settings.knowledge.hint')}</SectionNote>
+        {(bases.length > 0 || editing === 'new') && (
+          <Stack gap={12}>
+            {editing === 'new' && <KnowledgeBaseForm onDone={() => setEditing(null)} t={t} />}
+            {bases.map((base, index) => (
+              <React.Fragment key={base.id}>
+                {(index > 0 || editing === 'new') && <SettingDivider my={0} />}
+                {editing === base.id
+                  ? <KnowledgeBaseForm base={base} onDone={() => setEditing(null)} t={t} />
+                  : <BaseRow base={base} status={statuses[base.id]} onEdit={() => setEditing(base.id)} t={t} />}
+              </React.Fragment>
+            ))}
+          </Stack>
+        )}
       </SectionCard>
     </SearchSection>
   );

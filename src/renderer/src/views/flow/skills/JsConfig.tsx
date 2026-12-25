@@ -39,6 +39,7 @@ export const JsConfig: React.FC<SkillConfigProps> = ({ step, onChange, t }) => {
     <Stack gap="xs">
       <AppTextarea
         label={t('flow.skill.js.code')}
+        data-editor-field="code"
         placeholder={t('flow.skill.js.code.placeholder')}
         value={step.config.code ?? ''}
         onChange={(e) => onChange({ ...step.config, code: e.currentTarget.value })}

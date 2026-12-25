@@ -1,28 +1,40 @@
 import * as path from 'node:path';
-import {
-  IPC, PROVIDERS, PROVIDER_LABELS, PROVIDER_URLS, buildByokGroupUrl, buildByokUrl, isModelUrlHidden,
-} from '../../shared/types';
+import { IPC } from '../../shared/types';
 import type { BotPlatform, LinkAnalysisPreferences } from '../../shared/types';
 import { setChatTarget } from '../chatTarget';
-import { config, getHiddenSources, saveConfig } from '../config';
-import { applyLinkAnalysis } from '../ipc/settingsApply';
+import { config, saveConfig } from '../config';
+import { applyBuiltinCommands, applyLinkAnalysis, botRuntimeStatus } from '../ipc/settingsApply';
 import { buildSettingsCatalog } from './yobiSettingsCatalog';
-import { planSettings } from './yobiSettings';
-import { setYobiSettingsPrecheck } from '../flow/agent/connectors/yobiContract';
-import { getOutputDir, listOutputFiles } from '../files';
+import { settingsEffects } from './yobiSettings';
+import { setYobiPrechecks, setYobiQuestionRows } from '../flow/agent/connectors/yobiContract';
+import { setYobiSendChats } from '../flow/agent/connectors/yobiSendContract';
+import { loadRecipientDirectory } from '../flow/botRecipientDirectory';
+import { listSkills, setSkillEnabled } from '../agentSkills/skillStore';
+import { announceSkills } from '../ipc/skills';
+import { lineHealth } from '../line/lineHealth';
+import { shownAccountName } from '../line/lineAccountShownName';
+import type { YobiSkill } from './yobiSkills';
+import type { YobiLineAccount } from './yobiLine';
+import { getOutputDir, getOutputMarkdownPaths, listOutputFiles, loadMarkdownHeadingAliases, readOutputFiles } from '../files';
+import { logAccess } from '../flow/agent/agentAccessLog';
+import { agentReadFilter } from '../flow/agent/agentSandbox';
 import { resetFlowMetrics } from '../flowMetrics';
 import { previewSchedule } from '../flow/schedulePreview';
 import { describeSchedule } from '../../shared/flowScheduleSummary';
 import { getEnCache, t } from '../i18n';
 import { relaunchApp, sendLog, sendToRenderer } from '../helpers';
-import { moveToTrash } from '../ipc/conversationTrash';
+import { modelChoices } from '../modelChoices';
+import { moveToTrash, restoreTrashed } from '../ipc/conversationTrash';
+import { listTrash } from '../conversationTrash';
 import { connectInProcess, ToolError, type InProcessConnection } from '../mcp/inProcessServer';
 import { resetMetrics } from '../metrics';
 import { getAppVersion } from '../appVersion';
 import { testByokKeys } from '../byokKeyTest';
+import { currentWebCaller } from '../webClient/webCaller';
 import { checkForUpdates, installUpdate, updateState } from '../updater';
 import { getYobiControlHost, type YobiControlHost } from './yobiControlHost';
-import { createYobiMcpServer, type ModelChoice, type ModelTarget, type YobiControlDeps } from './yobiMcpServer';
+import { deletedRows, restoredRows } from './yobiConversationList';
+import { createYobiMcpServer, yobiPrechecks, type ModelTarget, type YobiControlDeps } from './yobiMcpServer';
 
 const BOT_TARGETS: Readonly<Partial<Record<ModelTarget, BotPlatform>>> = {
   telegram: 'telegram',
@@ -66,16 +78,6 @@ function whenIdle(reason: string, action: () => void): void {
   setTimeout(tick, IDLE_POLL_MS).unref?.();
 }
 
-function modelChoices(): ModelChoice[] {
-  const hidden = getHiddenSources();
-  const choices: ModelChoice[] = [
-    ...PROVIDERS.map((provider) => ({ id: provider, label: PROVIDER_LABELS[provider], url: PROVIDER_URLS[provider] })),
-    ...config.byokInstances.map((key) => ({ id: `byok:${key.id}`, label: key.name || key.model || key.id, url: buildByokUrl(key.id) })),
-    ...config.byokGroups.map((group) => ({ id: `byokgroup:${group.id}`, label: group.name || group.id, url: buildByokGroupUrl(group.id) })),
-  ];
-  return choices.filter((choice) => !isModelUrlHidden(choice.url, hidden));
-}
-
 function modelSettings(): Partial<Record<ModelTarget, string>> {
   const settings: Partial<Record<ModelTarget, string>> = {
     chat: config.targetUrl,
@@ -83,6 +85,7 @@ function modelSettings(): Partial<Record<ModelTarget, string>> {
     maps_analysis: config.linkAnalysis?.mapsTargetUrl ?? '',
     article_analysis: config.linkAnalysis?.articleTargetUrl ?? '',
     sticker_emoji: config.linkAnalysis?.stickerEmojiTargetUrl ?? '',
+    search_command: config.builtinCommands.search.targetUrl,
   };
   for (const [target, platform] of Object.entries(BOT_TARGETS)) {
     const direct = config[platform]?.llmDirect;
@@ -94,12 +97,16 @@ function modelSettings(): Partial<Record<ModelTarget, string>> {
 function setModel(target: ModelTarget, url: string): void {
   if (target === 'chat') {
     setChatTarget(url);
+    currentWebCaller()?.toPage?.(IPC.AI_URL_CHANGED, [url, true]);
     return;
   }
   const analysisField = ANALYSIS_FIELD_OF[target];
   if (target === 'flow_build') {
     config.flowGenerateUrl = url;
     saveConfig({ flowGenerateUrl: url });
+  } else if (target === 'search_command') {
+    void applyBuiltinCommands({ ...config.builtinCommands, search: { ...config.builtinCommands.search, targetUrl: url } });
+    sendToRenderer(IPC.SETTINGS_CHANGED);
   } else if (analysisField) {
     applyLinkAnalysis({ ...config.linkAnalysis, [analysisField]: url });
     sendToRenderer(IPC.SETTINGS_CHANGED);
@@ -108,17 +115,55 @@ function setModel(target: ModelTarget, url: string): void {
     if (!platform) return;
     config[platform].llmDirect = { targetUrl: url };
     saveConfig({ [platform]: config[platform] });
+    sendToRenderer(IPC.SETTINGS_CHANGED);
   }
   sendLog(`🌐 Default model of ${target} set from the Yobi connector`);
 }
 
+async function lineStates(): Promise<YobiLineAccount[] | null> {
+  if (!config.lineReaderEnabled) return null;
+  const { getSharedLineAccounts, linePcStaleSince } = await import('../line/sharedService');
+  const registry = getSharedLineAccounts();
+  const accounts = await registry.list();
+  const rows = await lineHealth({
+    list: async () => accounts,
+    follows: () => registry.follows(),
+    status: (id) => registry.service(id).status(),
+    pcStaleSince: linePcStaleSince,
+    now: Date.now,
+  });
+  return rows.map((row, i) => ({ ...row, name: shownAccountName(accounts[i]) }));
+}
+
+async function skills(): Promise<YobiSkill[]> {
+  return (await listSkills()).map(({ name, description, enabled, bundled }) => ({
+    name, description, enabled, installed: bundled?.installed ?? true, builtIn: bundled !== undefined,
+  }));
+}
+
 const deps: YobiControlDeps = {
+  lineStates,
+  syncLine: async (id) => {
+    const { getSharedLineAccounts } = await import('../line/sharedService');
+    const { result } = await getSharedLineAccounts().sync({ account: id });
+    return { messages: result?.messages ?? 0 };
+  },
+  skills,
+  setSkillEnabled: async (name, enabled) => {
+    const changed = await setSkillEnabled(name, enabled);
+    if (changed) sendLog(`🧩 [Skills] "${name}" ${enabled ? 'enabled' : 'disabled'} from the Yobi connector`);
+    return changed;
+  },
+  skillsChanged: announceSkills,
   now: () => new Date(),
   version: getAppVersion,
   listFlows: () => host().listFlows(),
   nextRuns: (trigger, count) => previewSchedule(trigger, count).runs,
   describeSchedule: (trigger) => describeSchedule(trigger, (key) => t(getEnCache(), key)),
   setFlowsEnabled: (ids, enabled) => host().setFlowsEnabled(ids, enabled),
+  bots: () => Object.entries(BOT_TARGETS).map(([name, platform]) => ({
+    name, enabled: config[platform].enabled, status: botRuntimeStatus(platform),
+  })),
   modelChoices,
   modelSettings,
   setModel,
@@ -130,6 +175,20 @@ const deps: YobiControlDeps = {
     const result = await moveToTrash(files.map((file) => file.path));
     return { moved: result.trashIds.length, failed: result.failed.length, busy: result.busy.length };
   },
+  conversationFiles: async () => {
+    const dir = await getOutputDir();
+    const saved = await getOutputMarkdownPaths(dir);
+    const mayRead = await agentReadFilter();
+    const open = mayRead ? await Promise.all(saved.map(async (file) => await mayRead(file) === 'allowed')) : null;
+    const readable = open ? saved.filter((_, i) => open[i]) : saved;
+    const withheld = saved.length - readable.length;
+    if (withheld > 0) logAccess('filter', 'restricted', { target: dir, count: withheld });
+    const files = await readOutputFiles(readable);
+    return { files, withheld, unreadable: readable.length - files.length };
+  },
+  headingAliases: loadMarkdownHeadingAliases,
+  listTrashed: listTrash,
+  restoreTrashed: async (ids) => (await restoreTrashed(ids)).length,
   updateState,
   checkForUpdates: async () => {
     await checkForUpdates();
@@ -154,6 +213,13 @@ const deps: YobiControlDeps = {
     sendLog(`🔑 API keys tested from the Yobi connector: ${results.filter((result) => result.outcome.ok).length}/${results.length} working`);
     return results.map(({ id, name, model, outcome }) => ({ id, name, model, ok: outcome.ok, ...(outcome.ok ? {} : { error: outcome.error }) }));
   },
+  sendChats: () => loadRecipientDirectory(),
+  botStatus: botRuntimeStatus,
+  ready: (platform) => host().botReady(platform),
+  sendToChat: async (platform, chatId, text, signal) => {
+    await host().sendToChat(platform, chatId, text, signal);
+    sendLog(`📨 The ${platform} bot sent a message the agent wrote (${text.length} characters)`);
+  },
   settingsCatalog: buildSettingsCatalog,
   settingsChanged: (ids) => {
     sendLog(`⚙️ Settings changed from the Yobi connector: ${ids.join(', ')}`);
@@ -162,6 +228,12 @@ const deps: YobiControlDeps = {
 };
 
 export async function connectYobiMcp(clientName: string, clientVersion: string): Promise<InProcessConnection> {
-  setYobiSettingsPrecheck(async (args) => planSettings(await buildSettingsCatalog(), args).refusal);
+  setYobiPrechecks(yobiPrechecks(deps));
+  setYobiSendChats(deps.sendChats);
+  setYobiQuestionRows({
+    yobi_set_settings: async (args) => settingsEffects(await buildSettingsCatalog(), args),
+    yobi_delete_conversations: (args, caller) => deletedRows(deps, args, caller),
+    yobi_restore_conversations: (args, caller) => restoredRows(deps, args, caller),
+  });
   return connectInProcess(createYobiMcpServer(deps), clientName, clientVersion);
 }

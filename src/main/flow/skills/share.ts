@@ -1,4 +1,5 @@
 import * as fs from 'node:fs/promises';
+import { prepareImageOutput } from '../../convert/imageTools';
 import type { CaptureFormat, MarkdownCapturePayload, ShareExpire } from '../../../shared/types';
 import { DEFAULT_CAPTURE_WIDTH, MAX_CAPTURE_WIDTH, MIN_CAPTURE_WIDTH, SHARE_EXPIRE_VALUES } from '../../../shared/types';
 import { effectiveExpire } from '../../share/instanceExpires';
@@ -125,6 +126,7 @@ async function shareAsFile(
   requestedFormat: CaptureFormat,
   requested: string,
   zip: boolean,
+  signal?: AbortSignal,
 ): Promise<string> {
   if (!deps.captureMarkdown) throw new Error('share requires captureMarkdown dependency');
   const capture = deps.captureMarkdown;
@@ -174,6 +176,9 @@ async function shareAsFile(
     filePath = await render(format);
   }
 
+  if (!zip && format !== 'pdf' && config.imageCompression) {
+    filePath = await prepareImageOutput(filePath, config.imageCompression, signal);
+  }
   const sizeText = await fileSizeText(filePath);
   const label = zip
     ? t(strings, 'flow.skill.share.summary.zipped', { format: format.toUpperCase() })
@@ -200,10 +205,11 @@ async function shareAsFile(
 export async function execShare(
   config: Record<string, string>,
   deps: FlowExecutorDeps,
+  signal?: AbortSignal,
 ): Promise<string> {
   const raw = config.content ?? '';
   if (!raw.trim()) throw new FlowUserError('flow.error.requiredShareContent', {}, 'share: content is empty');
-  // SECURITY: conversation markers are machine state. Nothing handed to someone else —
+  // SECURITY: conversation markers are machine state and never go to someone else.
   const content = stripConversationMarkers(raw);
 
   const requested = parseShareFormat(config.format);
@@ -212,5 +218,5 @@ export async function execShare(
   if (requested.format === 'text') {
     return shareAsLink(content, config, deps, requested.format);
   }
-  return shareAsFile(content, config, deps, shareCaptureFormat(requested.format), requested.format, zip);
+  return shareAsFile(content, config, deps, shareCaptureFormat(requested.format), requested.format, zip, signal);
 }

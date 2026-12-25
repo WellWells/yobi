@@ -1,14 +1,16 @@
 import { isAppleMapsUrl, type PlaceAction } from '../../shared/placeLine';
 import type { PlaceCard } from '../../shared/types';
+import type { PlaceDay, PlaceWidget } from '../../shared/widgets/place';
 import { escapePostMarkdown } from '../../shared/xMedia';
 import { fetchApplePlace, type ApplePlace } from '../appleMaps';
-import { config } from '../config';
 import { t } from '../i18n';
 import { placePhotoUrl } from '../mapPlacePhotos';
 import { shownPhotos } from '../mapUrlPrompt';
 import { mapsService } from './mapsConnection';
 import type { ShownPlace } from './mapsService';
 import type { TodaysHours } from './placeNode';
+import { appleWidget, googleWidget } from './placeWidget';
+import { askerLocale } from '../askerLanguage';
 
 type Strings = Record<string, string>;
 
@@ -37,13 +39,13 @@ function hoursLine(today: TodaysHours | null, strings: Strings): string {
   if (!today) return '';
   if (today.slots.length === 0) return t(strings, 'placeCard.closedToday');
   if (today.slots.some(({ from, to }) => to - from >= DAY_MINUTES)) return t(strings, 'placeCard.open24');
-  const separator = /^(?:zh|ja)\b/i.test(config.locale) ? '、' : ', ';
+  const separator = /^(?:zh|ja)\b/i.test(askerLocale()) ? '、' : ', ';
   return t(strings, 'placeCard.today', { hours: today.slots.map(({ from, to }) => `${clock(from)}–${clock(to)}`).join(separator) });
 }
 
 function ratingLine(rating: number | null, reviews: number | null, strings: Strings): string {
   if (rating === null) return '';
-  return t(strings, 'placeCard.rating', { rating: rating.toFixed(1), count: (reviews ?? 0).toLocaleString(config.locale) });
+  return t(strings, 'placeCard.rating', { rating: rating.toFixed(1), count: (reviews ?? 0).toLocaleString(askerLocale()) });
 }
 
 interface Facts {
@@ -63,6 +65,12 @@ function cardText(facts: Facts, strings: Strings): string {
     facts.map,
   ].filter(Boolean).join(' · ');
   return [placeHeading(facts.name), facts.rating, facts.hours, escapePostMarkdown(facts.address), ways].filter(Boolean).join('\n');
+}
+
+export interface PlaceRead {
+  card: PlaceCard;
+  widget: PlaceWidget;
+  photos: string[];
 }
 
 function googleCard(typed: string, { place, today, photos }: ShownPlace, strings: Strings): PlaceCard {
@@ -88,19 +96,22 @@ function googleCard(typed: string, { place, today, photos }: ShownPlace, strings
   };
 }
 
-function appleToday({ hours, coordinate }: ApplePlace): TodaysHours | null {
+function appleToday(place: ApplePlace): TodaysHours | null {
+  const { hours, coordinate } = place;
   const day = coordinate
     ? new Date(Date.now() + (coordinate.lng / 15) * 3_600_000).getUTCDay()
     : new Date().getDay();
   const line = hours[(day + 6) % 7];
-  if (!line) return null;
-  if (line.endsWith('open 24 hours')) return { slots: [{ from: 0, to: DAY_MINUTES }] };
-  return {
-    slots: [...line.matchAll(/(\d{2}):(\d{2})–(\d{2}):(\d{2})/g)].map(([, ...parts]) => {
-      const [fromHour, fromMinute, toHour, toMinute] = parts.map(Number);
-      return { from: fromHour * 60 + fromMinute, to: toHour * 60 + toMinute };
-    }),
-  };
+  return line ? { slots: appleSlots(line) } : null;
+}
+
+function appleSlots(line: string): TodaysHours['slots'] {
+  if (line.endsWith('open 24 hours')) return [{ from: 0, to: DAY_MINUTES }];
+  return [...line.matchAll(/(\d{2}):(\d{2})–(\d{2}):(\d{2})/g)].map(([, ...parts]) => {
+    const [fromHour, fromMinute, toHour, toMinute] = parts.map(Number);
+    const [from, to] = [fromHour * 60 + fromMinute, toHour * 60 + toMinute];
+    return { from, to: to <= from ? to + DAY_MINUTES : to };
+  });
 }
 
 function appleCard(typed: string, place: ApplePlace, strings: Strings): PlaceCard {
@@ -121,8 +132,15 @@ function appleCard(typed: string, place: ApplePlace, strings: Strings): PlaceCar
   };
 }
 
-export async function readPlaceCard(url: string, strings: Strings, signal?: AbortSignal): Promise<PlaceCard | null> {
-  if (isAppleMapsUrl(url)) return appleCard(url, await fetchApplePlace(url, config.locale), strings);
+export async function readPlaceCard(url: string, strings: Strings, signal?: AbortSignal): Promise<PlaceRead | null> {
+  if (isAppleMapsUrl(url)) {
+    const place = await fetchApplePlace(url, askerLocale(), signal);
+    const card = appleCard(url, place, strings);
+    const days = place.hours.slice(0, 7).map((line, i): PlaceDay => ({ w: i + 1, s: appleSlots(line).map(({ from, to }) => [from, to]) }));
+    return { card, widget: appleWidget(place, card.text, days), photos: [] };
+  }
   const shown = await mapsService().shown(url, signal);
-  return shown && googleCard(url, shown, strings);
+  if (!shown) return null;
+  const card = googleCard(url, shown, strings);
+  return { card, widget: googleWidget(shown, card.text), photos: shownPhotos(shown.photos) };
 }

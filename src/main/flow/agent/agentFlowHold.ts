@@ -1,5 +1,6 @@
 import type { AgentPendingFlow, FlowDefinition } from '../../../shared/types';
 import type { FlowRef } from '../flowEdit';
+import { FlowAbortError } from '../runtime';
 import { sendLog } from '../../helpers';
 import { buildHoldReason, describeSavedEdit, describeSavedFlow, oneTimeMomentPassed, ownerOnlyReason } from './agentFlowShared';
 import type { FlowHold, SavedFlowState } from './agentFlowShared';
@@ -11,6 +12,11 @@ export interface HeldFlowContext {
   listFlows?: () => readonly FlowDefinition[];
   recentFlows?: FlowRef[];
   holdFlows?: FlowHold;
+  signal?: AbortSignal;
+}
+
+function notStopped({ signal }: HeldFlowContext): void {
+  if (signal?.aborted) throw new FlowAbortError();
 }
 
 export interface HeldFlowOutcome {
@@ -25,10 +31,12 @@ function asSavedBy(flow: FlowDefinition, ctx: HeldFlowContext): FlowDefinition {
 async function commitBuild(pending: AgentPendingFlow, ctx: HeldFlowContext): Promise<HeldFlowOutcome> {
   if (!ctx.saveFlow) return { observation: 'ERROR: This run cannot save flows. Tell the user to save it from the desktop.', status: 'error' };
   const off = pending.off ?? (ctx.holdFlows ? buildHoldReason(pending.flow, pending.issues, ctx.holdFlows) : undefined);
+  notStopped(ctx);
   let saved = await ctx.saveFlow(asSavedBy(pending.flow, ctx));
   const passed = !off && oneTimeMomentPassed(saved);
   let state: SavedFlowState = off ? { how: 'off', why: off } : { how: 'off', why: passed ? 'passed' : 'settings' };
   if (!off && !passed && ctx.enableFlow) {
+    notStopped(ctx);
     const enabled = await ctx.enableFlow(saved.id);
     if (enabled?.enabled) {
       saved = enabled;
@@ -52,6 +60,7 @@ async function commitEdit(pending: AgentPendingFlow, ctx: HeldFlowContext): Prom
     };
   }
   const ownerPause = !pending.paused && pending.flow.enabled && ctx.holdFlows ? ownerOnlyReason(pending.flow, ctx.holdFlows) : undefined;
+  notStopped(ctx);
   const saved = await ctx.replaceFlow(asSavedBy(ownerPause ? { ...pending.flow, enabled: false } : pending.flow, ctx));
   ctx.recentFlows?.push({ id: saved.id, name: saved.name });
   sendLog(`🧩 [Agent] saved the approved change to "${saved.name}"`);
@@ -64,6 +73,7 @@ export async function commitHeldFlow(pending: AgentPendingFlow, ctx: HeldFlowCon
   try {
     return pending.mode === 'build' ? await commitBuild(pending, ctx) : await commitEdit(pending, ctx);
   } catch (err) {
+    if (err instanceof FlowAbortError) throw err;
     return { observation: `ERROR: ${err instanceof Error ? err.message : String(err)}`, status: 'error' };
   }
 }

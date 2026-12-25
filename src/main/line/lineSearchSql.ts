@@ -1,4 +1,5 @@
 import { isGoSpace } from './lineGoText';
+import { cardWords } from './lineCard';
 import { goTrimSpace } from './lineMessageParts';
 import { CONTENT_TYPE_FILTERS, contentTypeCode } from './schema';
 
@@ -55,11 +56,12 @@ export function visibleSql(has: HasColumn): string {
  WHEN ${unsentSql(has)} THEN ''
  WHEN ${eventSql(has)} THEN coalesce(${renamedSql(has)},'')
  WHEN _contentType=0 THEN coalesce(${text},'') || CASE WHEN json_valid(${urlPreview}) THEN coalesce((SELECT group_concat(coalesce(json_extract(value,'$.title'),'') || char(10) || coalesce(json_extract(value,'$.desc'),''), char(10)) FROM json_each(${urlPreview},'$.urlPreview') WHERE type='object'),'') ELSE '' END
- WHEN _contentType IN (1,2,3,7) THEN ''
+ WHEN _contentType IN (1,2,3) THEN ''
+ WHEN _contentType=7 THEN coalesce(${metaText(has, 'STK_MESSAGE')},'')
  WHEN _contentType=14 THEN coalesce(${jsonText(contentInfo, 'fileName')},${metaText(has, 'FILE_NAME', 'fileName')},'') || char(10) || coalesce(${text},'')
  WHEN _contentType=13 THEN coalesce(${metaText(has, 'displayName')},${text},'')
  WHEN _contentType=16 THEN coalesce(${metaText(has, 'officialName', 'albumName', 'serviceName', 'title')},'') || char(10) || coalesce(${metaText(has, 'text', 'desc')},'')
- WHEN _contentType IN (17,22) THEN coalesce(${metaText(has, 'ALT_TEXT')},${text},'')
+ WHEN _contentType IN (17,22) THEN ${CARD_FN}(${col('_contentMetadata', has)}) || char(10) || coalesce(${text},'')
  WHEN _contentType=15 THEN coalesce(${text},'') || char(10) || coalesce(${jsonText(location, 'address')},'') || char(10) || coalesce(${jsonText(location, 'title')},'')
  ELSE coalesce(${text},'')
 END`;
@@ -135,9 +137,28 @@ export function searchTerms(query: string): string[] {
   return out;
 }
 
+function mentionSql(entry: string, has: HasColumn): string {
+  const meta = col('_contentMetadata', has);
+  return `${plainKindSql(has)} AND CASE WHEN ${meta} LIKE '%MENTION%' AND json_valid(${meta}) THEN
+ CASE WHEN json_valid(json_extract(${meta},'$.MENTION')) THEN
+  EXISTS (SELECT 1 FROM json_each(json_extract(${meta},'$.MENTION'),'$.MENTIONEES') WHERE type='object' AND (${entry})) END END`;
+}
+
+const MENTION_ALL = "CAST(json_extract(value,'$.A') AS INTEGER)=1";
+
+export function mentionFilter(mids: readonly string[] | null, mine: boolean, has: HasColumn): TypeClause {
+  if (mids === null) return { clause: mentionSql(MENTION_ALL, has), params: [] };
+  const inList = `IN (${mids.map(() => '?').join(',')})`;
+  const tagged = `json_extract(value,'$.M') ${inList}`;
+  if (!mine) return { clause: mentionSql(tagged, has), params: [...mids] };
+  return { clause: `${mentionSql(`${tagged} OR ${MENTION_ALL}`, has)} AND _from NOT ${inList}`, params: [...mids, ...mids] };
+}
+
 export const MATCH_FN = 'yobi_line_match';
+const CARD_FN = 'yobi_line_card';
 
 export function registerLineMatch(register: (name: string, fn: (...args: unknown[]) => unknown) => void): void {
+  register(CARD_FN, (metadata: unknown) => cardWords(metadata == null ? '' : String(metadata)));
   register(MATCH_FN, (text: unknown, terms: unknown) => {
     const folded = foldString(text == null ? '' : String(text));
     for (const t of String(terms).split('\x1f')) {

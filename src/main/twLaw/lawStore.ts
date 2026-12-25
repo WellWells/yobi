@@ -101,6 +101,11 @@ export class LawStore {
     return this.rebuild();
   }
 
+  held(): LawIndex | null {
+    if (!this.index) this.index = this.openExisting();
+    return this.index;
+  }
+
   prepare(): void {
     this.ready().catch(() => {});
   }

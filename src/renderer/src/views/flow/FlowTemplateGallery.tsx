@@ -1,23 +1,23 @@
 import React, { useMemo } from 'react';
-import { Button, Group, Stack, Text } from '@mantine/core';
-import { Plus, Search, Sparkles } from 'lucide-react';
-import { AppTextInput } from '../../components/AppTextInput';
+import { Stack, Text } from '@mantine/core';
+import { Sparkles } from 'lucide-react';
+import { AppButton } from '../../components/AppButton';
 import { FLOW_TEMPLATES, type FlowTemplate, type TemplateCategory } from './examples';
 import { TemplateRail } from './TemplateRail';
 
 interface FlowTemplateGalleryProps {
   t: (key: string) => string;
   query: string;
-  onQueryChange?: (query: string) => void;
   onPick: (template: FlowTemplate) => void;
-  onBlank: () => void;
-  onGenerate: (seed: string) => void;
+  onDescribe: (words: string) => void;
 }
 
 const CATEGORIES: { key: TemplateCategory; labelKey: string; descKey: string }[] = [
   { key: 'hotkey', labelKey: 'flow.templates.category.hotkey', descKey: 'flow.templates.category.hotkey.desc' },
   { key: 'file', labelKey: 'flow.templates.category.file', descKey: 'flow.templates.category.file.desc' },
   { key: 'brief', labelKey: 'flow.templates.category.brief', descKey: 'flow.templates.category.brief.desc' },
+  { key: 'alert', labelKey: 'flow.templates.category.alert', descKey: 'flow.templates.category.alert.desc' },
+  { key: 'money', labelKey: 'flow.templates.category.money', descKey: 'flow.templates.category.money.desc' },
   { key: 'follow', labelKey: 'flow.templates.category.follow', descKey: 'flow.templates.category.follow.desc' },
   { key: 'chats', labelKey: 'flow.templates.category.chats', descKey: 'flow.templates.category.chats.desc' },
   { key: 'command', labelKey: 'flow.templates.category.command', descKey: 'flow.templates.category.command.desc' },
@@ -34,7 +34,7 @@ function haystack(tpl: FlowTemplate, t: (key: string) => string): string {
 }
 
 export const FlowTemplateGallery: React.FC<FlowTemplateGalleryProps> = ({
-  t, query, onQueryChange, onPick, onBlank, onGenerate,
+  t, query, onPick, onDescribe,
 }) => {
   const matches = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -58,39 +58,13 @@ export const FlowTemplateGallery: React.FC<FlowTemplateGalleryProps> = ({
 
   return (
     <Stack gap="lg">
-      <Stack gap="sm">
-        {onQueryChange && (
-          <AppTextInput
-            autoFocus
-            aria-label={t('flow.templates.search.placeholder')}
-            value={query}
-            onChange={(e) => onQueryChange(e.currentTarget.value)}
-            placeholder={t('flow.templates.search.placeholder')}
-            leftSection={<Search size={14} />}
-            tone="tertiary"
-          />
-        )}
-
-        {}
-        <Group gap="xs">
-          <Button variant="default" size="xs" leftSection={<Plus size={14} />} onClick={onBlank}>
-            {t('flow.templates.blank')}
-          </Button>
-          <Button
-            variant="default"
-            size="xs"
-            leftSection={<Sparkles size={14} />}
-            onClick={() => onGenerate(matches.length === 0 ? query.trim() : '')}
-          >
-            {t('flow.generate')}
-          </Button>
-        </Group>
-      </Stack>
-
       {matches.length === 0 && (
-        <Text fz="sm" c="var(--text-muted)" ta="center" py="lg">
-          {t('flow.templates.search.noMatch')}
-        </Text>
+        <Stack gap="sm" align="center" py="lg">
+          <Text fz="sm" c="var(--text-muted)">{t('flow.templates.search.noMatch')}</Text>
+          <AppButton size="xs" variant="default" leftSection={<Sparkles size={14} />} onClick={() => onDescribe(query.trim())}>
+            {t('flow.generate')}
+          </AppButton>
+        </Stack>
       )}
 
       {CATEGORIES.map(({ key, labelKey, descKey }) => {

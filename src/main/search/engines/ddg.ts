@@ -1,9 +1,9 @@
 import { load } from 'cheerio';
-import { fetchRawText } from '../../pageLoader';
+import { fetchRawResponse } from '../../pageLoader';
 import { CLEAN_UA } from '../../userAgent';
 import { MAX_PLAN_QUERIES } from '../types';
 import type { SerpHit, TemporalFilter } from '../types';
-import { createEngineGate, SerpChallengeError } from './gate';
+import { createEngineGate, retryAfterMs, SerpChallengeError } from './gate';
 
 const ENGINE = 'DuckDuckGo';
 
@@ -40,14 +40,19 @@ export async function searchDdg(query: string, temporal: TemporalFilter, locale:
   if (region) params.set('kl', region);
   if (DDG_DF[temporal]) params.set('df', DDG_DF[temporal]);
 
-  const html = await gate.run(() => fetchRawText(`https://html.duckduckgo.com/html/?${params.toString()}`, {
+  const { status, text: html, headers } = await gate.run(() => fetchRawResponse(`https://html.duckduckgo.com/html/?${params.toString()}`, {
     headers: { 'User-Agent': CLEAN_UA, 'Accept-Language': locale },
   }));
+  if (status === 429) {
+    gate.block(retryAfterMs(headers?.['retry-after']));
+    throw new SerpChallengeError(ENGINE, 'HTTP 429');
+  }
   const hits = parseDdgSerp(html);
   if (hits.length === 0 && html.includes('anomaly-modal')) {
     gate.block();
     throw new SerpChallengeError(ENGINE, 'anomaly page');
   }
+  if (status >= 400) throw new Error(`${ENGINE} answered HTTP ${status}`);
   gate.answered();
   return hits;
 }

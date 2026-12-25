@@ -1,9 +1,10 @@
 import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
-import { randomBytes } from 'node:crypto';
 import type AdmZip from 'adm-zip';
 import { sendLog } from '../helpers';
 import type { CategoryDef } from './manifest';
+import { categoryEntries } from './backupArchive';
+import { holdingDirFor } from './holdingDirs';
 import { safeResolveWithin, walkDirFiles } from './fsUtils';
 
 export interface IncomingFile {
@@ -25,22 +26,13 @@ export class RestoreStrandedError extends Error {
 
 export function readIncomingFiles(zip: AdmZip, def: CategoryDef, targetDir: string): IncomingFile[] {
   const root = path.resolve(targetDir);
-  const prefix = `${def.zipPrefix}/`;
   const files: IncomingFile[] = [];
-  for (const entry of zip.getEntries()) {
-    if (entry.isDirectory) continue;
-    const name = entry.entryName.replace(/\\/g, '/');
-    if (!name.startsWith(prefix)) continue;
-    if (def.fileFilter && !def.fileFilter(name.slice(prefix.length))) continue;
-    const dest = safeResolveWithin(root, name.slice(prefix.length));
+  for (const { entry, rel } of categoryEntries(zip, def)) {
+    const dest = safeResolveWithin(root, rel);
     if (!dest || dest === root) continue;
     files.push({ dest, data: entry.getData() });
   }
   return files;
-}
-
-function holdingDirFor(root: string): string {
-  return path.join(path.dirname(root), `.${path.basename(root)}.restore-${randomBytes(6).toString('hex')}`);
 }
 
 async function moveAside(root: string, holding: string, filter: CategoryDef['fileFilter'], moved: MovedFile[]): Promise<void> {

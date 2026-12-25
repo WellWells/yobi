@@ -1,13 +1,15 @@
 import React from 'react';
-import { ActionIcon, Menu as MMenu, Tooltip } from '@mantine/core';
+import { ActionIcon, Tooltip } from '@mantine/core';
+import { Menu as MMenu } from '../AppMenu';
 import { Folder, FolderInput, FolderOpen, FolderOutput, FolderPlus, Pencil, RefreshCw, Trash } from 'lucide-react';
 import type { ConversationFolder } from '../../../../shared/conversationFolders';
 import type { OutputFile } from '../../../../shared/types';
 import { useResolvedCombo } from '../../store/shortcutStore';
 import { isMac } from '../../utils/keyLabels';
 import type { SidebarKnowledgeBase } from '../../utils/timeGroups';
+import { isWebClient } from '../../utils/webClient';
 import type { KnowledgeMenuState } from './useSidebarKnowledge';
-import { ContextMenuPortal } from '../ContextMenuPortal';
+import { ContextMenuPortal, useLastOpened } from '../ContextMenuPortal';
 import type { MenuAnchor } from '../ContextMenuPortal';
 import { DangerMenuItem } from '../DangerMenuItem';
 import { ShortcutHint } from '../ShortcutHint';
@@ -95,10 +97,11 @@ interface FolderContextMenuProps {
 export const FolderContextMenu: React.FC<FolderContextMenuProps> = ({ menu, onClose, onRename, onDelete, t }) => {
   const editTitleCombo = useResolvedCombo('files.editTitle');
   const deleteCombo = useResolvedCombo('files.delete');
-  if (!menu) return null;
-  const { folder } = menu;
+  const last = useLastOpened(menu);
+  if (!last) return null;
+  const { folder } = last;
   return (
-    <ContextMenuPortal position={menu} onClose={onClose}>
+    <ContextMenuPortal position={menu} onClose={onClose} title={folderLabel(folder.name, t)}>
       {!folder.system && (
         <MMenu.Item
           leftSection={<Pencil size={13} />}
@@ -132,18 +135,24 @@ interface KnowledgeContextMenuProps {
 export const KnowledgeContextMenu: React.FC<KnowledgeContextMenuProps> = ({
   menu, onClose, onRename, onSync, onOpenFolder, onRemove, t,
 }) => {
-  if (!menu) return null;
-  const { base } = menu;
+  const last = useLastOpened(menu);
+  if (!last) return null;
+  const { base } = last;
+  const here = !isWebClient();
   const run = (action: (target: SidebarKnowledgeBase) => void) => () => { onClose(); action(base); };
   return (
-    <ContextMenuPortal position={menu} onClose={onClose}>
-      <MMenu.Item leftSection={<Pencil size={13} />} onClick={run(onRename)}>{t('sidebar.knowledge.rename')}</MMenu.Item>
+    <ContextMenuPortal position={menu} onClose={onClose} title={base.name}>
+      {here && <MMenu.Item leftSection={<Pencil size={13} />} onClick={run(onRename)}>{t('sidebar.knowledge.rename')}</MMenu.Item>}
       <MMenu.Item leftSection={<RefreshCw size={13} />} onClick={run(onSync)}>{t('settings.knowledge.sync')}</MMenu.Item>
-      <MMenu.Item leftSection={<FolderOpen size={13} />} onClick={run(onOpenFolder)}>
-        {t(isMac ? 'context.showInFolder.mac' : 'context.showInFolder')}
-      </MMenu.Item>
-      <MMenu.Divider />
-      <DangerMenuItem leftSection={<Trash size={13} />} onClick={run(onRemove)}>{t('settings.knowledge.remove')}</DangerMenuItem>
+      {here && (
+        <>
+          <MMenu.Item leftSection={<FolderOpen size={13} />} onClick={run(onOpenFolder)}>
+            {t(isMac ? 'context.showInFolder.mac' : 'context.showInFolder')}
+          </MMenu.Item>
+          <MMenu.Divider />
+          <DangerMenuItem leftSection={<Trash size={13} />} onClick={run(onRemove)}>{t('settings.knowledge.remove')}</DangerMenuItem>
+        </>
+      )}
     </ContextMenuPortal>
   );
 };

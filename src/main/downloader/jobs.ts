@@ -5,7 +5,7 @@ import { DOWNLOADS_KEEP_MS } from '../../shared/downloads';
 import type { VideoSiteId } from '../../shared/linkSites/types';
 import { isChatDestination } from '../../shared/ytdl';
 import type { DownloadKind, YtdlDestination } from '../../shared/ytdl';
-import { currentDownloadsKeepMs, recordDownloads } from '../downloadsCache';
+import { currentDownloadsKeepMs, isCachedDownload, recordDownloads } from '../downloadsCache';
 import { isInsideDir, ytdlDataDir } from '../youtubeDownload/paths';
 
 const RECORD_FILE = 'job.json';
@@ -141,6 +141,7 @@ export async function findDownloadJob(
   if (!best) return null;
   const touched = new Date(now);
   await fs.utimes(best.dir, touched, touched).catch(() => {});
-  await recordDownloads([best.record.filePath], now).catch(() => {});
+  const untouched = await isCachedDownload(best.record.filePath).catch(() => false);
+  if (untouched) await recordDownloads([best.record.filePath], now).catch(() => {});
   return { dir: best.dir, record: best.record };
 }

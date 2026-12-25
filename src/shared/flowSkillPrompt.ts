@@ -2,6 +2,7 @@ import type { SkillSpec, SkillType } from './flowSkillSpecs';
 import { SKILL_OUTPUT, SKILL_SPECS, SKILLS_WITHOUT_OUTPUT_KEY } from './flowSkillSpecs';
 import { SKILL_NOTES } from './flowSkillNotes';
 import { formatLocalMoment } from './flowRunAt';
+import { isOffered } from './untried';
 import type { FlowClarification } from './types';
 
 export const ALWAYS_INCLUDED_SKILLS: readonly SkillType[] = [
@@ -9,6 +10,8 @@ export const ALWAYS_INCLUDED_SKILLS: readonly SkillType[] = [
 ];
 
 export const MAX_SELECTED_SKILLS = 8;
+
+export const NAMES_TRIGGER_ACCOUNT = isOffered('line-trigger-accounts', false);
 
 export const REPAIR_EXCERPT_MAX_CHARS = 2_000;
 
@@ -233,16 +236,16 @@ export function flowCompilerRules(
     '- chat:   {"type":"chat","chatCommand":"my_cmd","chatCommandDescription":"...","chatInputVariable":"input"}  (an in-app chat /command)',
     '- file:   {"type":"file","watchFolder":"~/Downloads","watchPattern":"*.pdf"}  (runs once per NEW file there)',
     '- system: {"type":"system","systemEvent":"signin"}  (signin = logs in or unlocks; startup = app starts; resume, unlock, lock)',
-    '- message: {"type":"message","messagePlatform":"lineSelf","messageChats":["Family"]}  (LINE chats on this PC; "telegram" = groups the bot is in; seeds {{message}} and its .text .from .chat .files (attachment paths))',
+    `- message: {"type":"message","messagePlatform":"lineSelf","messageChats":["Family"]}  (LINE chats on this PC; ${NAMES_TRIGGER_ACCOUNT ? '"messageAccount":"<label or email>" = another LINE account; ' : ''}"telegram" = groups the bot is in; seeds {{message}} and its .text .from .chat .files (attachment paths))`,
     'Infer the trigger from the request (e.g. "every morning at 8" -> cron "0 8 * * *").',
     ...(triggerHint
       ? [`- The assessment already chose "${triggerHint}" for this request; use it unless the request plainly contradicts it.`]
       : []),
-    '- botCommand/chatCommand grammar: start with a lowercase letter, then only a-z 0-9 _, max 32 chars, no leading "/" (e.g. "daily_digest").',
+    '- botCommand/chatCommand grammar: start with a lowercase letter, then only a-z 0-9 _, max 32 chars, no leading "/".',
     '- A bot/chat trigger seeds the user\'s argument text as botInputVariable/chatInputVariable (default {{input}}); a bot trigger also exposes {{bot.triggerChatId}} (the sender\'s chat, for a bot step\'s chatIds) and {{bot.triggerUserId}}.',
     '- A hotkey trigger seeds {{selection}} (the text selected in the foreground app at the press; empty if none) for "select text, press keys" flows, never {{input}}.',
     '- cron/system/manual triggers seed NO input variable — such a flow must start from a data-producing step (rss, browser, clipboard, …), never from {{input}} or {{selection}}.',
-    '- Multiple triggers: keep the primary in "trigger" and put the rest in "extraTriggers" — e.g. a cron PLUS a chat command.',
+    '- Multiple triggers: keep the primary in "trigger" and put the rest in "extraTriggers".',
     '',
     'STEPS — these skills were selected for this request; use ONLY these:',
     skillLines,

@@ -1,3 +1,4 @@
+import { matchLineAccounts } from '../../shared/lineAccountMatch';
 import { LineError } from './errors';
 
 export interface LineAccountInfo {
@@ -15,33 +16,8 @@ export interface LineAccountInfo {
   reloginAt?: number;
 }
 
-type Tier = (a: LineAccountInfo, target: string, index: number) => boolean;
-
-const lower = (s: string): string => s.toLowerCase();
-
-const TIERS: readonly Tier[] = [
-  (_a, t, i) => String(i + 1) === t,
-  (a, t) => a.kind === 'pc' && (t === 'pc' || t === 'ide'),
-  (a, t) => a.kind === 'native' && a.me === t,
-  (a, t) => a.email !== '' && lower(a.email) === lower(t),
-  (a, t) => a.label !== '' && a.label === t,
-  (a, t) => a.label !== '' && lower(a.label) === lower(t),
-  (a, t) => a.label !== '' && t !== '' && lower(a.label).includes(lower(t)),
-  (a, t) => a.name !== '' && a.name === t,
-  (a, t) => a.name !== '' && lower(a.name) === lower(t),
-];
-
 export function accountCandidate(a: LineAccountInfo): Record<string, string> {
   return { account: a.id, handle: a.handle, ...(a.name ? { name: a.name } : {}), ...(a.email ? { email: a.email } : {}) };
-}
-
-export function matchLineAccounts(arg: string, accounts: readonly LineAccountInfo[]): LineAccountInfo[] {
-  const target = arg.trim();
-  for (const matches of TIERS) {
-    const found = accounts.filter((a, i) => matches(a, target, i));
-    if (found.length > 0) return found;
-  }
-  return [];
 }
 
 export function resolveLineAccount(arg: string, accounts: readonly LineAccountInfo[]): LineAccountInfo {

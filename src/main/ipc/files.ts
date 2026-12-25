@@ -34,11 +34,15 @@ import {
 } from '../files';
 import { IMPORT_MAX_FILES, importConversationFiles } from '../conversationImport';
 import { createConversationPlaceholder } from '../output';
+import { isTempChatMode } from '../tempChat';
+import { madeForFirstQuestion } from '../tempChatScope';
 import { captureMarkdownDocument } from '../capture';
+import { compressCapture, imageErrorText } from '../convert/imageTools';
 import { writeCaptureToClipboard, writeFilesToClipboard, zipSingleFile } from '../captureClipboard';
 import { openWithChooser } from '../openWith';
 import { isAllowedFilePath, showSaveDialogForWin } from './context';
 import { takePageCapture } from '../flow/skills/browserPages';
+import { getLangCache, localizeUserFacingError } from '../i18n';
 
 let appIconCache: NativeImage | null = null;
 const fileIconCache = new Map<string, NativeImage>();
@@ -131,7 +135,7 @@ export function registerFileHandlers(): void {
 
   ipcMain.handle(IPC.REWIND_CONVERSATION, async (_event, request: unknown): Promise<PromptRewindResult> => {
     const parsed = parsePromptRewindRequest(request);
-    if (!parsed || !await isAllowedFilePath(parsed.filePath)) return { ok: false, reason: 'failed' };
+    if (!parsed || isTempChatMode() || !await isAllowedFilePath(parsed.filePath)) return { ok: false, reason: 'failed' };
     try {
       const result = await rewindConversation(parsed);
       if (result.ok) {
@@ -147,7 +151,7 @@ export function registerFileHandlers(): void {
 
   ipcMain.handle(IPC.DROP_FAILED_TURN, async (_event, request: unknown): Promise<FailedTurnDropResult> => {
     const parsed = parseFailedTurnDropRequest(request);
-    if (!parsed || !await isAllowedFilePath(parsed.filePath)) return { ok: false, reason: 'failed' };
+    if (!parsed || isTempChatMode() || !await isAllowedFilePath(parsed.filePath)) return { ok: false, reason: 'failed' };
     try {
       const result = await dropFailedTurn(parsed);
       if (result.ok) {
@@ -167,6 +171,7 @@ export function registerFileHandlers(): void {
         outputDir: await getOutputDir(),
         prompt,
       });
+      madeForFirstQuestion(filePath);
       const files = await listOutputFiles();
       const file = files.find((candidate) => candidate.path === filePath);
       if (!file) return null;
@@ -182,10 +187,21 @@ export function registerFileHandlers(): void {
     try {
       const requestedFileName = (request?.options?.fileName ?? '').trim();
       const fileStem = requestedFileName ? buildSafeFileNameFromTitle(requestedFileName) : buildSnapshotFileName();
+      const { format, imageCompression } = request.options;
+      const compress = (format === 'webp' || format === 'png') && imageCompression && imageCompression !== 'original';
       const resultDoc = await captureMarkdownDocument({
         ...request,
-        options: { ...request.options, fileName: fileStem },
+        options: { ...request.options, format: compress ? 'png' : format, fileName: fileStem },
       });
+      if (compress && imageCompression && (format === 'png' || format === 'webp')) {
+        try {
+          resultDoc.buffer = await compressCapture(resultDoc.buffer, format, imageCompression);
+          resultDoc.ext = format;
+        } catch (error) {
+          sendLog(`[image] Capture compression failed: ${String(error)}`);
+          return { ok: false, error: imageErrorText(error) };
+        }
+      }
       if (resultDoc.mode === 'copy') {
         const outcome = await writeCaptureToClipboard(
           resultDoc.buffer,
@@ -211,7 +227,7 @@ export function registerFileHandlers(): void {
         return canceledResult;
       }
       const filePath = dialogResult.filePath;
-      await fs.writeFile(
+      await writeFileAtomic(
         filePath,
         zipped ? zipSingleFile(resultDoc.buffer, `${fileStem}.${resultDoc.ext}`) : resultDoc.buffer,
       );
@@ -221,7 +237,7 @@ export function registerFileHandlers(): void {
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'capture failed';
       sendLog(`❌ Failed to capture snapshot: ${message}`);
-      const result: MarkdownCaptureResult = { ok: false, error: message };
+      const result: MarkdownCaptureResult = { ok: false, error: localizeUserFacingError(message, getLangCache()) };
       return result;
     }
   });
@@ -238,6 +254,12 @@ export function registerFileHandlers(): void {
 
   ipcMain.handle(IPC.ATTACHMENT_FROM_CLIPBOARD, (): Promise<StashedAttachment | null> =>
     attachmentFromClipboard());
+
+  ipcMain.handle(IPC.ATTACHMENTS_LEFT, async (_event, paths: unknown): Promise<Pick<StashedAttachment, 'path' | 'size'>[]> => {
+    const named = Array.isArray(paths) ? paths.filter((file): file is string => typeof file === 'string') : [];
+    const found = await Promise.all(named.map(async (file) => ({ file, stat: await fs.stat(file).catch(() => null) })));
+    return found.flatMap(({ file, stat }) => (stat?.isFile() ? [{ path: file, size: stat.size }] : []));
+  });
 
   ipcMain.handle(IPC.CLIPBOARD_PASTE_PATHS, async (event): Promise<string[]> => {
     if (event.sender !== getMainWindow()?.webContents) return [];

@@ -1,12 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Box, Divider, Group, Menu, SimpleGrid, Stack, Text, Title } from '@mantine/core';
+import { Box, Divider, Group, SimpleGrid, Stack, Text, Title } from '@mantine/core';
+import { Menu } from '../../components/AppMenu';
 import {
-  ArrowUpDown, Check, ChevronDown, Download, LayoutTemplate, ListFilter, Plus, Search, Sparkles, Workflow,
+  ArrowUpDown, Check, ListFilter, Plus, Search, Sparkles, Workflow,
 } from 'lucide-react';
 import type { FlowDefinition, TriggerType } from '../../../../shared/types';
 import type { FlowFolder } from '../../../../shared/flowFolders';
 import { AppButton } from '../../components/AppButton';
-import { AppSegmentedControl } from '../../components/AppSegmentedControl';
 import { GroupHeader } from '../../components/GroupHeader';
 import { ToolbarIconButton, ToolbarSearchInput } from '../../components/PanelToolbar';
 import { Z_POPOVER } from '../../config/zLayers';
@@ -18,7 +18,6 @@ import { homeGroupKey, useFlowFolderStore } from '../../store/flowFolderStore';
 import { searchFlows } from './flowSearch';
 import { useFlowSearchIndex } from './useFlowSearchIndex';
 import type { FlowTemplate } from './examples';
-import { FlowTemplateGallery } from './FlowTemplateGallery';
 import { FlowCard, TRIGGER_ICON, TemplateCard } from './FlowHomeCards';
 import {
   featuredTemplates, filterFlows, groupByCategory, sortFlows, triggerKindsOf,
@@ -28,8 +27,6 @@ import { flowRowStatus } from './flowRowStatus';
 import { attentionOf } from './flowSidebarRows';
 import { FlowHomeGroupHeader } from './FlowHomeGroupHeader';
 import { useFlowLastRuns, useFlowNextRuns } from './useFlowRowFacts';
-
-type HomeTab = 'flows' | 'templates';
 
 const TWO_CARDS_FROM = '520px';
 const NO_FILTER: FlowHomeFilter = { status: 'all', kinds: [] };
@@ -47,18 +44,15 @@ interface FlowHomeProps {
   onStopFlow: (flowId: string) => void;
   onRunFolder: (name: string) => void;
   onStopFolder: (name: string) => void;
-  onBlank: () => void;
-  onGenerate: (seed: string) => void;
-  onImport: () => void;
+  onNewFlow: () => void;
   onPickTemplate: (template: FlowTemplate) => void;
 }
 
 export const FlowHome: React.FC<FlowHomeProps> = ({
   flows, folders, t, locale, onSmartSort, onOpenFlow, onRunFlow, onStopFlow, onRunFolder, onStopFolder,
-  onBlank, onGenerate, onImport, onPickTemplate,
+  onNewFlow, onPickTemplate,
 }) => {
-  const [tab, setTab] = useState<HomeTab>('flows');
-  const [queries, setQueries] = useState<Record<HomeTab, string>>({ flows: '', templates: '' });
+  const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [filter, setFilter] = useState<FlowHomeFilter>(NO_FILTER);
   const [sort, setSort] = useState<FlowHomeSort>('order');
@@ -71,7 +65,6 @@ export const FlowHome: React.FC<FlowHomeProps> = ({
   const homeClosed = useFlowFolderStore((s) => s.homeClosed);
   const toggleHomeClosed = useFlowFolderStore((s) => s.toggleHomeClosed);
   const folderRuns = useFlowFolderStore((s) => s.runs);
-  const query = queries[tab];
   const showSearch = searchOpen || query !== '';
 
   useEffect(() => {
@@ -79,14 +72,14 @@ export const FlowHome: React.FC<FlowHomeProps> = ({
   }, [searchOpen]);
 
   const compareNames = useMemo(() => new Intl.Collator(locale, { numeric: true, sensitivity: 'base' }).compare, [locale]);
-  const searching = queries.flows.trim() !== '';
+  const searching = query.trim() !== '';
   const searchIndex = useFlowSearchIndex(flows, searching);
-  const hits = useMemo(() => (searching ? searchFlows(flows, searchIndex, queries.flows) : null), [searching, flows, searchIndex, queries.flows]);
+  const hits = useMemo(() => (searching ? searchFlows(flows, searchIndex, query) : null), [searching, flows, searchIndex, query]);
   const requestFind = useFlowOutlineStore((s) => s.requestFind);
   const openFlow = (flowId: string): void => {
     onOpenFlow(flowId);
     const hit = hits?.get(flowId);
-    if (hit) requestFind({ flowId, target: hit.place.target, query: queries.flows.trim(), stops: hit.stops });
+    if (hit) requestFind({ flowId, target: hit.place.target, query: query.trim(), stops: hit.stops });
   };
   const groups = useMemo(() => {
     const shown = sortFlows(
@@ -103,7 +96,6 @@ export const FlowHome: React.FC<FlowHomeProps> = ({
   const allOpen = searching || filtered;
   const shownCount = groups.reduce((sum, group) => sum + group.flows.length, 0);
 
-  const setQuery = (value: string): void => setQueries((current) => ({ ...current, [tab]: value }));
   const closeSearch = (): void => {
     setQuery('');
     setSearchOpen(false);
@@ -122,84 +114,68 @@ export const FlowHome: React.FC<FlowHomeProps> = ({
           miw={140}
           value={query}
           onChange={setQuery}
-          placeholder={t(tab === 'flows' ? 'flow.home.search' : 'flow.templates.search.placeholder')}
+          placeholder={t('flow.home.search')}
           clearLabel={t('flow.home.search.clear')}
           onKeyDown={(e) => { if (!isComposingKey(e.nativeEvent) && e.key === 'Escape') { e.preventDefault(); closeSearch(); } }}
         />
       ) : (
         <ToolbarIconButton icon={Search} label={t('flow.home.search')} onClick={() => setSearchOpen(true)} />
       )}
-      {tab === 'flows' && flows.length > 0 && (
-        <>
-          <Menu position="bottom-end" offset={4} withinPortal zIndex={Z_POPOVER} closeOnItemClick={false}>
-            <Menu.Target>
-              <ToolbarIconButton icon={ListFilter} label={t('flow.home.filter')} active={filtered} onClick={() => undefined} />
-            </Menu.Target>
-            <Menu.Dropdown>
-              <Menu.Label>{t('flow.home.filter.status')}</Menu.Label>
-              {STATUSES.map((status) => (
-                <Menu.Item
-                  key={status}
-                  rightSection={filter.status === status ? <Check size={13} /> : null}
-                  onClick={() => setFilter((current) => ({ ...current, status }))}
-                >
-                  {t(`flow.home.filter.status.${status}`)}
-                </Menu.Item>
-              ))}
-              <Menu.Divider />
-              <Menu.Label>{t('flow.home.filter.trigger')}</Menu.Label>
-              {kinds.map((kind) => {
-                const Icon = TRIGGER_ICON[kind];
-                return (
-                  <Menu.Item
-                    key={kind}
-                    leftSection={<Icon size={13} />}
-                    rightSection={filter.kinds.includes(kind) ? <Check size={13} /> : null}
-                    onClick={() => toggleKind(kind)}
-                  >
-                    {t(`flow.trigger.${kind}`)}
-                  </Menu.Item>
-                );
-              })}
-              {filtered && (
-                <>
-                  <Menu.Divider />
-                  <Menu.Item onClick={() => setFilter(NO_FILTER)}>{t('flow.home.filter.clear')}</Menu.Item>
-                </>
-              )}
-            </Menu.Dropdown>
-          </Menu>
-          <Menu position="bottom-end" offset={4} withinPortal zIndex={Z_POPOVER}>
-            <Menu.Target>
-              <ToolbarIconButton icon={ArrowUpDown} label={t('flow.home.sort')} onClick={() => undefined} />
-            </Menu.Target>
-            <Menu.Dropdown>
-              {SORTS.map((each) => (
-                <Menu.Item key={each} rightSection={sort === each ? <Check size={13} /> : null} onClick={() => setSort(each)}>
-                  {t(`flow.home.sort.${each}`)}
-                </Menu.Item>
-              ))}
-            </Menu.Dropdown>
-          </Menu>
-          {onSmartSort && <ToolbarIconButton icon={Sparkles} label={t('flow.folder.sort.title')} onClick={onSmartSort} />}
-        </>
-      )}
-      {}
-      <Menu position="bottom-end" offset={4} withinPortal zIndex={Z_POPOVER}>
+      <Menu position="bottom-end" offset={4} withinPortal zIndex={Z_POPOVER} closeOnItemClick={false}>
         <Menu.Target>
-          <AppButton size="xs" variant="default" leftSection={<Plus size={14} />} rightSection={<ChevronDown size={13} />} ml={4}>
-            {t('flow.newFlow')}
-          </AppButton>
+          <ToolbarIconButton icon={ListFilter} label={t('flow.home.filter')} active={filtered} onClick={() => undefined} />
         </Menu.Target>
         <Menu.Dropdown>
-          <Menu.Item leftSection={<LayoutTemplate size={13} />} onClick={() => { setSearchOpen(false); setTab('templates'); }}>
-            {t('flow.home.new.template')}
-          </Menu.Item>
-          <Menu.Item leftSection={<Plus size={13} />} onClick={onBlank}>{t('flow.templates.blank')}</Menu.Item>
-          <Menu.Item leftSection={<Sparkles size={13} />} onClick={() => onGenerate('')}>{t('flow.generate')}</Menu.Item>
-          <Menu.Item leftSection={<Download size={13} />} onClick={onImport}>{t('flow.import')}</Menu.Item>
+          <Menu.Label>{t('flow.home.filter.status')}</Menu.Label>
+          {STATUSES.map((status) => (
+            <Menu.Item
+              key={status}
+              rightSection={filter.status === status ? <Check size={13} /> : null}
+              onClick={() => setFilter((current) => ({ ...current, status }))}
+            >
+              {t(`flow.home.filter.status.${status}`)}
+            </Menu.Item>
+          ))}
+          <Menu.Divider />
+          <Menu.Label>{t('flow.home.filter.trigger')}</Menu.Label>
+          {kinds.map((kind) => {
+            const Icon = TRIGGER_ICON[kind];
+            return (
+              <Menu.Item
+                key={kind}
+                leftSection={<Icon size={13} />}
+                rightSection={filter.kinds.includes(kind) ? <Check size={13} /> : null}
+                onClick={() => toggleKind(kind)}
+              >
+                {t(`flow.trigger.${kind}`)}
+              </Menu.Item>
+            );
+          })}
+          {filtered && (
+            <>
+              <Menu.Divider />
+              <Menu.Item onClick={() => setFilter(NO_FILTER)}>{t('flow.home.filter.clear')}</Menu.Item>
+            </>
+          )}
         </Menu.Dropdown>
       </Menu>
+      <Menu position="bottom-end" offset={4} withinPortal zIndex={Z_POPOVER}>
+        <Menu.Target>
+          <ToolbarIconButton icon={ArrowUpDown} label={t('flow.home.sort')} onClick={() => undefined} />
+        </Menu.Target>
+        <Menu.Dropdown>
+          {SORTS.map((each) => (
+            <Menu.Item key={each} rightSection={sort === each ? <Check size={13} /> : null} onClick={() => setSort(each)}>
+              {t(`flow.home.sort.${each}`)}
+            </Menu.Item>
+          ))}
+        </Menu.Dropdown>
+      </Menu>
+      {onSmartSort && <ToolbarIconButton icon={Sparkles} label={t('flow.folder.sort.title')} onClick={onSmartSort} />}
+      {}
+      <AppButton size="xs" variant="default" leftSection={<Plus size={14} />} ml={4} onClick={onNewFlow}>
+        {t('flow.newFlow')}
+      </AppButton>
     </Group>
   );
 
@@ -210,8 +186,8 @@ export const FlowHome: React.FC<FlowHomeProps> = ({
           <Stack gap="sm" align="center" py="xl">
             <Box c="var(--text-muted)"><Workflow size={72} strokeWidth={1} aria-hidden /></Box>
             <Text fz="sm" c="var(--text-muted)">{t('flow.home.none')}</Text>
-            <AppButton size="xs" variant="default" leftSection={<Plus size={14} />} onClick={onBlank}>
-              {t('flow.home.blank')}
+            <AppButton size="xs" variant="default" leftSection={<Plus size={14} />} onClick={onNewFlow}>
+              {t('flow.newFlow')}
             </AppButton>
           </Stack>
           <Divider />
@@ -280,33 +256,15 @@ export const FlowHome: React.FC<FlowHomeProps> = ({
   return (
     <Box ref={scrollRef} flex={1} className={fadeClass} style={{ overflowY: 'auto' }}>
       <Box maw={880} mx="auto" px={32} pt={8} pb={40}>
-        <Title order={1} fz="var(--font-size-3xl)" fw={700} c="var(--mantine-color-text)" mb={16}>
-          {t('nav.flow')}
-        </Title>
         <Group justify="space-between" wrap="wrap" gap="sm" mb={12}>
-          <AppSegmentedControl
-            size="xs"
-            quiet
-            fullWidth={false}
-            value={tab}
-            onChange={(next) => { if (next === 'flows' || next === 'templates') setTab(next); }}
-            options={[
-              { value: 'flows', label: t('flow.home.tab.flows') },
-              { value: 'templates', label: t('flow.home.tab.templates') },
-            ]}
-          />
-          {toolbar}
+          <Title order={1} fz="var(--font-size-3xl)" fw={700} c="var(--mantine-color-text)">
+            {t('nav.flow')}
+          </Title>
+          {}
+          {flows.length > 0 && toolbar}
         </Group>
         <Divider mb="lg" />
-        {tab === 'flows' ? renderFlows() : (
-          <FlowTemplateGallery
-            t={t}
-            query={queries.templates}
-            onPick={onPickTemplate}
-            onBlank={onBlank}
-            onGenerate={onGenerate}
-          />
-        )}
+        {renderFlows()}
       </Box>
     </Box>
   );

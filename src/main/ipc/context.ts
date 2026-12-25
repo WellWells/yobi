@@ -9,17 +9,20 @@ import type {
 import type { SettingsSnapshot } from '../../shared/types';
 import { config } from '../config';
 import { isInsideOutputDir } from '../outputPaths';
+import { currentWebCaller } from '../webClient/webCaller';
 import type { QueueManager } from '../queueManager';
 import type { TelegramRuntime } from '../telegram';
 import type { LineRuntime } from '../line';
 import type { FlowManager } from '../flow';
 import type { SocketBotRuntimes } from '../bootstrap/socketBotSetup';
+import type { ApiRuntime } from '../yobiApi/apiRuntime';
 
 export interface IpcContext {
   queue: QueueManager;
   telegramRuntime: TelegramRuntime;
   lineRuntime: LineRuntime;
   socketBots: SocketBotRuntimes;
+  yobiApiRuntime: ApiRuntime;
   getMainWin: () => BrowserWindow | null;
   bindHotkey: () => boolean;
   bindQuickExportHotkey: () => boolean;
@@ -60,16 +63,19 @@ export function isAllowedFilePath(filePath: string): Promise<boolean> {
   return isInsideOutputDir(filePath);
 }
 
-export function showSaveDialogForWin(
+export async function showSaveDialogForWin(
   win: BrowserWindow | null,
   opts: SaveDialogOptions,
 ): Promise<SaveDialogReturnValue> {
+  const web = currentWebCaller();
+  if (web) return { canceled: false, filePath: await web.saveAs(opts.defaultPath ?? '') };
   return win && !win.isDestroyed() ? dialog.showSaveDialog(win, opts) : dialog.showSaveDialog(opts);
 }
 
-export function showOpenDialogForWin(
+export async function showOpenDialogForWin(
   win: BrowserWindow | null,
   opts: OpenDialogOptions,
 ): Promise<OpenDialogReturnValue> {
+  if (currentWebCaller()) return { canceled: true, filePaths: [] };
   return win && !win.isDestroyed() ? dialog.showOpenDialog(win, opts) : dialog.showOpenDialog(opts);
 }

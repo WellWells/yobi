@@ -1,5 +1,7 @@
+import { formatCardTime } from '../../../../shared/captureCard';
 import type { FlowExecutionLog, FlowExecutionResult, SkillInstance } from '../../../../shared/types';
 import { stepHasOutput } from './StepCard';
+import { stepReadNote } from './stepRunNote';
 
 const STATUS_SYMBOL: Record<string, string> = {
   completed: '✓',
@@ -15,17 +17,10 @@ function fence(text: string): string {
   return `${ticks}\n${text}\n${ticks}`;
 }
 
-function formatTimestamp(iso: string | undefined): string {
-  if (!iso) return '';
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? '' : date.toLocaleString();
-}
-
 export function stepLogsById(logs: FlowExecutionLog[]): Map<string, FlowExecutionLog> {
   const latest = new Map<string, FlowExecutionLog>();
   const failed = new Map<string, FlowExecutionLog>();
   for (const log of logs) {
-    if (log.stepIndex === 0 && log.status === 'running') failed.clear();
     latest.set(log.stepId, log);
     if (log.error) failed.set(log.stepId, log);
   }
@@ -69,13 +64,14 @@ export function buildFlowRunMarkdown(
   logs: FlowExecutionLog[],
   result: FlowExecutionResult | null,
   t: (k: string) => string,
+  locale: string,
 ): string {
   const title = flowName.trim() || t('flow.flowName');
   const stepsWord = t('flow.steps').toLowerCase();
   const byStep = stepLogsById(logs);
   const completed = steps.filter((step) => byStep.get(step.id)?.status === 'completed').length;
 
-  const time = formatTimestamp(result?.completedAt) || formatTimestamp(logs[logs.length - 1]?.timestamp);
+  const time = formatCardTime(result?.completedAt || logs[logs.length - 1]?.timestamp || '', locale);
   const successMark = result ? (result.success ? '✓' : '✗') : '';
   const summary = [
     t('flow.export.result.run'),
@@ -105,8 +101,10 @@ export function buildFlowRunMarkdown(
       lines.push(`_${t(log.note ? `flow.execution.note.${log.note}` : 'flow.export.result.skipped')}_`, '');
     } else if (log.error) {
       lines.push(`**${t('flow.export.result.error')}:**`, '', fence(log.error), '');
-    } else if (log.output) {
-      lines.push(fence(log.output), '');
+    } else if (log.output || log.read) {
+      const readNote = stepReadNote(step, log, t);
+      if (readNote) lines.push(`_${readNote}_`, '');
+      if (log.output) lines.push(fence(log.output), '');
     } else {
       lines.push(`_${t('flow.export.result.noOutput')}_`, '');
     }

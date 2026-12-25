@@ -1,7 +1,10 @@
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { createToolServer, ToolError, ToolResultWithNotes, type ToolServer } from '../mcp/inProcessServer';
+import { approvedFacts } from '../mcp/approvedFacts';
 import { ALSO_NAMED } from '../mcp/schemaAliases';
+import { changeGate, holdsTo, type ApprovedChange, type ApprovedSend } from './approvedSend';
 import { isLineError } from './errors';
+import type { ReactOptions } from './lineAction';
 import { REACTION_NAMES } from './lineMessageParts';
 import { argOf, boolArg, invalid, limitArg, stringArg } from './lineArgs';
 import type { LineServiceLike } from './lineService';
@@ -16,6 +19,9 @@ import { callLineReadTool, LINE_READ_TOOL_DEFS } from './lineReadTools';
 import { checkMaxThreads, readHistory, readUnreadChats, type OnlineDeps } from './lineReadTool';
 import { parseLineRange } from './lineTimeRange';
 import { LINE_TIMELINE_DOWNLOAD_TOOLS, LINE_TIMELINE_GET_TOOLS, LINE_TIMELINE_WRITE_TOOLS } from './lineTimelineToolDefs';
+import { callLineCommandTool, communityMembers, searchNotes, senderNames } from './lineCommands';
+import type { CommandHost } from './lineCommandHost';
+import { LINE_COMMAND_READ_TOOLS, LINE_COMMAND_WRITE_TOOLS } from './lineCommandToolDefs';
 import { callLinePollTool, LINE_POLL_TOOL_NAMES } from './linePolls';
 import { LINE_POLL_TOOLS } from './linePollToolDefs';
 import { callLineTimelineTool } from './lineTimelineTools';
@@ -62,12 +68,13 @@ export const LINE_TOOLS: Tool[] = withAccount([
   ...LINE_READ_TOOL_DEFS.slice(0, STATS_AT),
   ...LINE_TIMELINE_GET_TOOLS,
   ...LINE_READ_TOOL_DEFS.slice(STATS_AT),
+  ...LINE_COMMAND_READ_TOOLS,
   {
     name: 'line_get_history',
     description:
       "Read one LINE chat's messages, oldest first: the newest ones by default, or a since/until range. " +
       "Without since/until: the newest limit messages (default 200). With since: the first N from since on; with only until: the last N up to until (default 500 with a range). Page older with until = the first sent_at, newer with since = the last sent_at (the boundary second repeats, so dedupe by id, or without ids: true by sent_at, sender and content); if a full page shares one sent_at, raise limit instead. This always returns a window, never the whole chat, so absence of something here is not evidence it was never said — use line_search_messages to look across all of history and all chats. Messages the user sent themselves carry from_me: true. Notes before the JSON say which chat a name resolved to, when the limit was reached and what this computer does not store. " +
-      "Open chats (m…) and threads (t…): LINE for PC never stores thread replies, and stores an open chat's messages only as far as it has synced, so this tool reads the rest from LINE's server (LINE must be running and signed in; an account signed in from Yobi reads with its own sign-in, first its open chat's newest messages; it only reads, nothing changes on LINE). A thread: its first message and every reply. An open chat: its messages, including the ones this computer lacks, with the replies of its threads active in the span merged in by sent_at. A reply has thread_id; the message that starts a thread has thread_id and thread_replies. limit counts the open chat's own messages, not replies. At most max_threads threads are read (default 20), most recently active first, about one second per call to LINE's server: read only what the user needs. LINE's server keeps thread replies for only about 5 months, so a thread can have fewer replies than thread_replies (a note says so): tell the user rather than retrying. If LINE's server cannot be reached, it still returns what this computer stores and a note says what is missing; offline: true never contacts LINE's server. Messages read from LINE's server are not stored on this computer: line_search_messages and line_get_stats do not see them, and line_read_around cannot find their ids. Windows only.",
+      "Open chats (m…) and threads (t…): LINE for PC never stores thread replies, and stores an open chat's messages only as far as it has synced, so this tool reads the rest from LINE's server (LINE must be running and signed in; an account signed in from Yobi reads with its own sign-in, first its open chat's newest messages; it only reads, nothing changes on LINE). A thread: its first message and every reply. An open chat: its messages, including the ones this computer lacks, with the replies of its threads active in the span merged in by sent_at. A reply has thread_id; the message that starts a thread has thread_id and thread_replies. limit counts the open chat's own messages, not replies. At most max_threads threads are read (default 20), most recently active first, about one second per call to LINE's server: read only what the user needs. LINE's server keeps thread replies for only about 5 months, so a thread can have fewer replies than thread_replies (a note says so): tell the user rather than retrying. If LINE's server cannot be reached, it still returns what this computer stores and a note says what is missing; offline: true never contacts LINE's server. Messages read from LINE's server are not stored on this computer (an account signed in from Yobi keeps them): line_search_messages and line_get_stats do not see them, and line_read_around cannot find their ids. Windows only.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -109,9 +116,9 @@ export const LINE_TOOLS: Tool[] = withAccount([
     description:
       'Send a LINE text or files AS THE USER to a one-to-one chat or group: dry_run first, then the real send (the app asks the user). '
       + 'Steps: (1) call with dry_run: true; (2) call again with the same to, message, file and reply_to, without dry_run: the app shows the user the recipient, the text and the files and asks before anything is sent, so never ask the user to approve it yourself. '
-      + 'Prefer the chat_id for to; a name must match exactly one chat. An open chat (m…) gets text only, as LINE\'s apps send it there: not encrypted, and everyone in it sees it from the user\'s profile in that community (from is that member id); file, reply_to and mention are refused there. A thread is refused (INVALID_ARGUMENT lists that chat as the candidate). '
+      + 'Prefer the chat_id for to; a name must match exactly one chat. An open chat (m…) or one of its threads (t…: the message then answers in that thread; a new thread cannot be started) works too: not encrypted, and everyone in the community sees it from the user\'s profile there (from is that member id). reply_to there needs message, and mention_all is refused. Stickers: line_send_sticker. '
       + "reply_to sends it as LINE's Reply, quoting a message someone sent in the same chat: an id from line_search_messages or line_read_around, or from line_get_history / line_get_unread with ids: true. "
-      + 'mention tags group members with a word written in the text: write @Name in message, and pass a member id, a member\'s exact name, or <word>=<id> when the word differs from the name here; mention_all with @All in the text tags everyone. Each person gets a notification, so tag only who the user asked for. '
+      + 'mention tags members of the group or open chat with a word written in the text: write @Name in message, and pass a member id, a member\'s exact name, or <word>=<id> when the word differs from the name here; mention_all with @All in the text tags everyone. Each person gets a notification, so tag only who the user asked for. '
       + 'End-to-end encrypted (Letter Sealing). A chat without it, as many official accounts, gets text as LINE\'s apps send it there, not encrypted (e2ee_version 0, with a note); files cannot go there (E2EE_DISABLED). Text: at most 10000 characters; a leading BOM is removed, CRLF and CR become LF, trailing line breaks are trimmed; other control characters are refused. '
       + "Files: up to 50 in file, each at most 1 GB (1 GB a day in all), each its own message, after the text when message is given too. JPEG, PNG and GIF go as photos (kind image; a GIF that moves plays in the chat), H.264 MP4 as videos (kind video), other videos as files (a note says why; as_file sends them all as files); a JPEG goes without its location (gps_removed). as_voice sends each file as a voice message instead (kind audio), which plays in the chat: it must be AAC sound in an MP4 (.m4a) file; anything else (MP3, WAV, a video ...) is INVALID_ARGUMENT and nothing is sent, so convert it first. Only types LINE allows: an INVALID_ARGUMENT naming types such as .exe means put them in a ZIP file. LINE deletes a file from its server after 7 days (expires_at). A send that stops at a failed file still returns every file, with error and message at the top: files with status sent were delivered, never resend them; uncertain (SEND_UNCERTAIN) may have been delivered, so check line_get_history before sending it again; not_sent ones were not tried. "
       + 'sent:true means LINE accepted it, even with verified:false: never resend. SEND_UNCERTAIN: check line_get_history before any retry. DUPLICATE_SEND: the same text or file went to this chat within 10 minutes; pass allow_duplicate only if the user really wants it sent again. '
@@ -119,7 +126,7 @@ export const LINE_TOOLS: Tool[] = withAccount([
     inputSchema: {
       type: 'object',
       properties: {
-        to: { type: 'string', description: 'Chat id (preferred) or exact name of a one-to-one chat, group or open chat (text only)' },
+        to: { type: 'string', description: 'Chat id (preferred) or exact name of a one-to-one chat, group, open chat or thread' },
         message: { type: 'string', description: 'The text to send (UTF-8, at most 10000 characters); with file, sent first. Needed unless file is given' },
         file: {
           type: 'array',
@@ -135,7 +142,7 @@ export const LINE_TOOLS: Tool[] = withAccount([
         mention: {
           type: 'array',
           items: { type: 'string' },
-          description: 'Optional, groups only, not with file: members to tag, each a member id, an exact name, or <word>=<id>; the text must contain @ and that word',
+          description: 'Optional, groups and open chats, not with file: members to tag, each a member id, an exact name, or <word>=<id>; the text must contain @ and that word',
         },
         mention_all: { type: 'boolean', description: 'Optional, groups only, not with file: tag everyone; the text must contain @All' },
         dry_run: { type: 'boolean', description: 'Build and show the message without sending (default false); always do this first' },
@@ -149,14 +156,14 @@ export const LINE_TOOLS: Tool[] = withAccount([
     name: 'line_react',
     description:
       'React to a LINE message AS THE USER, or remove your reaction: dry_run first, then the real call (the app asks the user). '
-      + 'One-to-one chats and groups only. '
+      + 'One-to-one chats, groups, open chats and their threads. '
       + 'Steps: (1) call with dry_run: true and check the message it shows; (2) call again with the same arguments, without dry_run. '
       + 'id comes from line_search_messages or line_read_around, or from line_get_history / line_get_unread with ids: true; it must be a stored message of that chat. Give reaction or remove, not both. '
       + 'sent:true means LINE accepted it, even with verified:false. SEND_UNCERTAIN: check line_get_history before any retry. Windows only.',
     inputSchema: {
       type: 'object',
       properties: {
-        to: { type: 'string', description: 'Chat id (preferred) or exact name of a one-to-one chat or group' },
+        to: { type: 'string', description: 'Chat id (preferred) or exact name of the chat or thread' },
         id: { type: 'string', description: 'Id (digits) of the message, as a string' },
         reaction: { type: 'string', enum: Object.values(REACTION_NAMES), description: 'The reaction to add' },
         remove: { type: 'boolean', description: 'Remove your reaction instead (default false)' },
@@ -170,14 +177,14 @@ export const LINE_TOOLS: Tool[] = withAccount([
     name: 'line_unsend',
     description:
       'Take back one of the user\'s own LINE messages: dry_run first, then the real call (the app asks the user). '
-      + 'One-to-one chats and groups only. '
+      + 'One-to-one chats, groups, open chats and their threads. '
       + 'Steps: (1) call with dry_run: true and check the message it shows; (2) call again with the same arguments, without dry_run. '
-      + 'id comes from line_search_messages or line_read_around, or from line_get_history / line_get_unread with ids: true; a message someone else sent is refused. How old a message may be is LINE\'s rule: the error says so when it is too late. '
+      + 'id comes from line_search_messages or line_read_around, or from line_get_history / line_get_unread with ids: true; a message someone else sent is refused. How old a message may be is LINE\'s rule (about an hour, 24 hours in open chats): the error says so when it is too late. '
       + 'This cannot be undone. sent:true means LINE accepted it, even with verified:false. SEND_UNCERTAIN: check line_get_history before any retry. Windows only.',
     inputSchema: {
       type: 'object',
       properties: {
-        to: { type: 'string', description: 'Chat id (preferred) or exact name of a one-to-one chat or group' },
+        to: { type: 'string', description: 'Chat id (preferred) or exact name of the chat or thread' },
         id: { type: 'string', description: 'Id (digits) of the message, as a string' },
         dry_run: { type: 'boolean', description: 'Show the message without unsending it (default false); always do this first' },
         confirm: { type: 'string', description: "One line in the user's language naming the message, shown before the real call" },
@@ -185,6 +192,7 @@ export const LINE_TOOLS: Tool[] = withAccount([
       required: ['to', 'id'],
     },
   },
+  ...LINE_COMMAND_WRITE_TOOLS,
   ...LINE_TIMELINE_WRITE_TOOLS,
   ...LINE_POLL_TOOLS,
   ...LINE_MEDIA_TOOLS,
@@ -202,7 +210,12 @@ function requireString(value: unknown, field: string): string {
 }
 
 function onlineDeps(service: LineServiceLike, signal?: AbortSignal): OnlineDeps {
-  return { connect: service.connectSquare ? () => service.connectSquare!() : undefined, signal };
+  return {
+    connect: service.connectSquare ? () => service.connectSquare!() : undefined,
+    ...(service.commandHost ? { names: (chatId, ids) => senderNames(service.commandHost!(), chatId, ids) } : {}),
+    ...(service.saveReplies ? { saveReplies: (replies, removed) => service.saveReplies!(replies, removed) } : {}),
+    signal,
+  };
 }
 
 async function fetchOpenChatFirst(service: LineServiceLike, reader: LineReader, chat: string, offline: boolean): Promise<{ reader: LineReader; notes: string[] }> {
@@ -263,7 +276,7 @@ function fileArgs(value: unknown): string[] {
   }).filter((entry) => entry !== '');
 }
 
-async function callLineSend(service: LineServiceLike, args: Record<string, unknown>): Promise<unknown> {
+async function callLineSend(service: LineServiceLike, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
   const notes: string[] = [];
   const notify = (note: string): number => notes.push(note);
   const to = requireString(args.to, 'to');
@@ -282,9 +295,13 @@ async function callLineSend(service: LineServiceLike, args: Record<string, unkno
     if (files.length > 0) throw invalid('mention and mention_all apply to a text message; send the files in a separate call');
     if (mention.includes('')) throw invalid('mention needs a member id or exact name');
   }
+  const dryRun = args.dry_run === true;
+  const approved = dryRun ? undefined : approvedFacts<ApprovedSend>();
   const common = {
     to,
-    dryRun: args.dry_run === true,
+    dryRun,
+    ...(signal ? { signal } : {}),
+    ...(approved ? { authorize: holdsTo(approved) } : {}),
     allowDuplicate: args.allow_duplicate === true,
     ...(replyTo !== undefined ? { replyTo } : {}),
     notify,
@@ -307,35 +324,67 @@ function messageIdArgument(value: unknown): string {
   throw invalid('id needs a LINE message id (digits), as a string');
 }
 
-async function callLineReact(service: LineServiceLike, args: Record<string, unknown>): Promise<unknown> {
+function lastLook(dryRun: boolean, signal: AbortSignal | undefined): Pick<ReactOptions, 'mayGo' | 'signal'> {
+  return dryRun ? {} : { mayGo: changeGate(approvedFacts<ApprovedChange>(), signal), signal };
+}
+
+async function callLineReact(service: LineServiceLike, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
   if (!service.react) throw invalid('reacting is not available here');
   const reaction = typeof args.reaction === 'string' ? args.reaction : '';
   const remove = boolArg(args.remove, 'remove');
   if ((reaction === '') === !remove) throw invalid('line_react needs either reaction or remove');
+  const dryRun = args.dry_run === true;
   return service.react({
-    to: requireString(args.to, 'to'), id: messageIdArgument(args.id), ...(remove ? { remove } : { reaction }), dryRun: args.dry_run === true,
+    to: requireString(args.to, 'to'), id: messageIdArgument(args.id), ...(remove ? { remove } : { reaction }), dryRun, ...lastLook(dryRun, signal),
   });
 }
 
-async function callLineUnsend(service: LineServiceLike, args: Record<string, unknown>): Promise<unknown> {
+async function callLineUnsend(service: LineServiceLike, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
   if (!service.unsend) throw invalid('unsending is not available here');
-  return service.unsend({ to: requireString(args.to, 'to'), id: messageIdArgument(args.id), dryRun: args.dry_run === true });
+  const dryRun = args.dry_run === true;
+  const notes: string[] = [];
+  const plan = await service.unsend({ to: requireString(args.to, 'to'), id: messageIdArgument(args.id), dryRun, notify: (note) => notes.push(note), ...lastLook(dryRun, signal) });
+  return withNotes(plan, notes);
+}
+
+function commandHost(service: LineServiceLike): CommandHost {
+  if (!service.commandHost) throw invalid('this is not available here');
+  return service.commandHost();
+}
+
+async function askLine(service: LineServiceLike, name: string, args: Record<string, unknown>): Promise<{ value: unknown; notes: string[] } | null> {
+  if (name === 'line_get_notes') return stringArg(args.search).trim() ? searchNotes(commandHost(service), args) : null;
+  if (name !== 'line_get_members' || !service.commandHost) return null;
+  const chat = stringArg(argOf(args, 'chat', 'chat_id'));
+  if (!chat.trim()) return null;
+  const found = (await service.getReader()).resolveChatInfo(chat, false);
+  if (found.type === 'open') return communityMembers(service.commandHost(), found, args);
+  if (stringArg(args.query).trim()) throw invalid('query of line_get_members works in open chats only; read the whole list instead');
+  return null;
 }
 
 async function dispatch(service: LineServiceLike, name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
+  const asked = await askLine(service, name, args);
+  if (asked) return withNotes(asked.value, asked.notes);
   const read = callLineReadTool(service, name, args);
   if (read) {
     const answer = await read;
     return withNotes(answer.value, answer.notes);
   }
-  const timeline = callLineTimelineTool(service, name, args, signal);
+  const mayGo = changeGate(approvedFacts<ApprovedChange>(), signal);
+  const timeline = callLineTimelineTool(service, name, args, signal, mayGo);
   if (timeline) {
     const answer = await timeline;
     return withNotes(answer.value, answer.notes);
   }
+  const command = callLineCommandTool(() => commandHost(service), name, args, mayGo);
+  if (command) {
+    const answer = await command;
+    return withNotes(answer.value, answer.notes);
+  }
   if (LINE_POLL_TOOL_NAMES.has(name)) {
     if (!service.pollHost) throw invalid('polls are not available here');
-    const answer = await callLinePollTool(service.pollHost(), name, args);
+    const answer = await callLinePollTool(service.pollHost(), name, args, mayGo);
     return withNotes(answer.value, answer.notes);
   }
   switch (name) {
@@ -348,11 +397,11 @@ async function dispatch(service: LineServiceLike, name: string, args: Record<str
     case 'line_get_unread':
       return getUnread(service, args, signal);
     case 'line_send':
-      return callLineSend(service, args);
+      return callLineSend(service, args, signal);
     case 'line_react':
-      return callLineReact(service, args);
+      return callLineReact(service, args, signal);
     case 'line_unsend':
-      return callLineUnsend(service, args);
+      return callLineUnsend(service, args, signal);
     case 'line_download': {
       const answer = await callLineDownload(service, args);
       return withNotes(answer.value, answer.notes);

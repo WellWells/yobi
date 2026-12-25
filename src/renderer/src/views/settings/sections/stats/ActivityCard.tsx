@@ -1,9 +1,8 @@
 import React from 'react';
 import { Group, Stack, Text } from '@mantine/core';
 import { Activity } from 'lucide-react';
-import { SectionCard, SectionTitle } from '../../components';
 import { TrendBarChart } from '../../../../components/TrendBarChart';
-import { Figure, HelpDot, InlineStat, LegendItem } from './parts';
+import { Figure, InlineStat, Legend, LegendItem, StatCard } from './parts';
 import { DOMAINS, OUTCOME_KEYS, formatShare } from './aggregate';
 import type { StatsAggregate, StatsScope } from './aggregate';
 import { OUTCOME_COLORS, OUTCOME_TEXT } from './colors';
@@ -18,18 +17,13 @@ interface Props {
 export const ActivityCard: React.FC<Props> = ({ stats, scope, t, onInspectFailures }) => {
   const failed = stats.runs.failure + stats.runs.timeout;
   return (
-    <SectionCard>
-      {}
-      <Group gap={7} align="center" mb={10} wrap="nowrap">
-        <SectionTitle icon={<Activity size={15} />} label={t('settings.stats.runs.title')} mb={0} />
-        <HelpDot hint={t('settings.stats.runs.hint')} />
-      </Group>
+    <StatCard icon={<Activity size={15} />} title={t('settings.stats.runs.title')} hint={t('settings.stats.runs.hint')}>
       <Stack gap={16}>
         <Group justify="space-between" align="flex-start" wrap="nowrap" gap={16}>
           <Figure
             value={stats.runTotal.toLocaleString()}
             caption={
-              <Group gap={16} wrap="wrap">
+              <Group gap="4px 16px" wrap="wrap">
                 <Text component="span" fz="var(--font-size-sm)" c="dimmed">
                   {t('settings.stats.runs.caption')}
                 </Text>
@@ -69,7 +63,7 @@ export const ActivityCard: React.FC<Props> = ({ stats, scope, t, onInspectFailur
           }))}
         />
 
-        <Group gap={2} wrap="wrap">
+        <Legend>
           {OUTCOME_KEYS.map((key) => (
             <LegendItem
               key={key}
@@ -80,8 +74,8 @@ export const ActivityCard: React.FC<Props> = ({ stats, scope, t, onInspectFailur
               onClick={key === 'success' ? undefined : onInspectFailures}
             />
           ))}
-        </Group>
+        </Legend>
       </Stack>
-    </SectionCard>
+    </StatCard>
   );
 };

@@ -1,5 +1,5 @@
 export function splitTerms(raw: string | undefined): string[] {
-  return (raw ?? '').split(/[,，、]/).map((term) => term.trim()).filter(Boolean);
+  return (raw ?? '').split(/[,，、]/).map((term) => term.trim()).filter((term) => term.replace(/["“”]/g, '').trim());
 }
 
 export function splitSymbols(raw: string | undefined): string[] {

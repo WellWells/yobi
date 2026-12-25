@@ -1,5 +1,6 @@
 import { byokConcurrencyCeiling } from '../providers/byokClient';
 import { Semaphore } from '../flow/lanes';
+import { throwIfStopped } from '../flow/stopSignal';
 import { sendLog } from '../helpers';
 import { isByokTargetUrl } from '../../shared/types';
 import { charsPlusBreaks, truncateToCharsPlusBreaks } from '../../shared/textBudget';
@@ -24,9 +25,13 @@ export const MAP_MIN_DOC_CHARS = 1_500;
 
 const MAX_CHUNKS_PER_DOC = 3;
 
+export type PageOutcome = 'kept' | 'irrelevant' | 'failed';
+
+type PageSummary = { outcome: 'kept'; doc: SourceDoc } | { outcome: 'irrelevant' } | { outcome: 'failed'; error: unknown };
+
 export interface DocumentMapper {
   enqueue(doc: SourceDoc): void;
-  collect(docs: SourceDoc[], onEach?: (kept: boolean) => void): Promise<SourceDoc[]>;
+  collect(docs: SourceDoc[], onEach?: (outcome: PageOutcome) => void): Promise<SourceDoc[]>;
 }
 
 export function splitForBudget(text: string, budget: number, maxPieces: number): string[] {
@@ -67,50 +72,53 @@ export const MAP_TRIM_CHARS = 12_000;
 export function createDocumentMapper(query: string, targetUrl: string, locale: string, trimFor?: string): DocumentMapper {
   const language = languageForLocale(locale);
   const semaphore = new Semaphore(mapConcurrency(targetUrl));
-  const started = new Map<number, Promise<SourceDoc | null>>();
+  const started = new Map<number, Promise<PageSummary>>();
   const chunkBudget = mapDocInputChars(targetUrl);
   const trims = trimFor !== undefined && isByokTargetUrl(targetUrl);
   const scoredBy = [query, trimFor ?? ''].filter(Boolean).join('\n');
 
-  const summarize = async (doc: SourceDoc): Promise<SourceDoc | null> => {
+  const summarize = async (doc: SourceDoc): Promise<PageSummary> => {
     const body = trims ? relevantWindows(doc.text, scoredBy, MAP_TRIM_CHARS) : doc.text;
     if (body.length < doc.text.length) {
       sendLog(`🔎 [Search] map ✂️ [${doc.id}] ${doc.url} — read ${doc.text.length} chars, summarizing the ${body.length} about the question`);
     }
     const pieces = splitForBudget(body, chunkBudget, MAX_CHUNKS_PER_DOC);
-    if (pieces.length === 0) return null;
+    if (pieces.length === 0) return { outcome: 'irrelevant' };
     if (pieces.length > 1) {
       sendLog(`🔎 [Search] map ✂️ [${doc.id}] ${doc.url} — ${doc.text.length} chars over ${chunkBudget}, ${pieces.length} pieces`);
     }
     const summaries: string[] = [];
+    const failures: unknown[] = [];
     for (const [index, piece] of pieces.entries()) {
       try {
         const response = await runMapCompletion(targetUrl, buildMapPrompt(query, doc, piece, language));
         const summary = response.trim();
         if (summary && !isIrrelevant(summary)) summaries.push(summary);
       } catch (err) {
+        failures.push(err);
         const label = pieces.length > 1 ? `[${doc.id}.${index + 1}]` : `[${doc.id}]`;
         sendLog(`🔎 [Search] map ✗ ${label} ${doc.url} — ${err instanceof Error ? err.message : String(err)}`);
       }
     }
     if (summaries.length === 0) {
+      if (failures.length > 0) return { outcome: 'failed', error: failures[0] };
       sendLog(`🔎 [Search] map – [${doc.id}] no relevant content — dropped`);
-      return null;
+      return { outcome: 'irrelevant' };
     }
     const text = summaries.join('\n');
     sendLog(`🔎 [Search] map ✓ [${doc.id}] ${doc.url} (${text.length} chars)`);
-    return { ...doc, text };
+    return { outcome: 'kept', doc: { ...doc, text } };
   };
 
-  const run = (doc: SourceDoc): Promise<SourceDoc | null> => {
+  const run = (doc: SourceDoc): Promise<PageSummary> => {
     if (doc.text.length <= MAP_MIN_DOC_CHARS) {
       sendLog(`🔎 [Search] map ⤳ [${doc.id}] ${doc.url} (${doc.text.length} chars — carried whole)`);
-      return Promise.resolve(doc);
+      return Promise.resolve({ outcome: 'kept', doc });
     }
     return semaphore.runExclusive(() => summarize(doc));
   };
 
-  const start = (doc: SourceDoc): Promise<SourceDoc | null> => {
+  const start = (doc: SourceDoc): Promise<PageSummary> => {
     const existing = started.get(doc.id);
     if (existing) return existing;
     const fresh = run(doc);
@@ -124,12 +132,16 @@ export function createDocumentMapper(query: string, targetUrl: string, locale: s
     },
     async collect(docs, onEach) {
       const settled = await Promise.all(docs.map((doc) => start(doc).then((result) => {
-        onEach?.(result !== null);
+        onEach?.(result.outcome);
         return result;
       })));
-      return settled
-        .filter((doc): doc is SourceDoc => doc !== null)
-        .map((doc, index) => ({ ...doc, id: index + 1 }));
+      const kept = settled.flatMap((result) => (result.outcome === 'kept' ? [result.doc] : []));
+      if (kept.length === 0) {
+        throwIfStopped();
+        const failed = settled.find((result) => result.outcome === 'failed');
+        if (failed?.outcome === 'failed') throw failed.error;
+      }
+      return kept.map((doc, index) => ({ ...doc, id: index + 1 }));
     },
   };
 }
@@ -139,7 +151,7 @@ export async function mapDocuments(
   query: string,
   targetUrl: string,
   locale: string,
-  onEach?: (kept: boolean) => void,
+  onEach?: (outcome: PageOutcome) => void,
   trimFor?: string,
 ): Promise<SourceDoc[]> {
   const mapper = createDocumentMapper(query, targetUrl, locale, trimFor);

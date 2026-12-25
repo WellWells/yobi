@@ -13,8 +13,10 @@ import { flowApi } from '../../api/electronApi';
 import { useCopyFeedback } from '../../hooks/useCopyFeedback';
 import { stepHasOutput } from './StepCard';
 import { buildFlowRunMarkdown, stepLogsById } from './flowRunExport';
+import { stepProgressNote, stepReadNote } from './stepRunNote';
 import { isCodeOutput } from './flowCapabilities';
 import { useFlowStore } from '../../store/useFlowStore';
+import { useI18nStore } from '../../store/i18nStore';
 import { stepRunKey } from '../../store/flowHelpers';
 import type { FlowStepStatus, SkillInstance } from '../../../../shared/types';
 
@@ -37,6 +39,7 @@ interface ExecutionStepRowProps {
   status: FlowStepStatus;
   output?: string;
   note?: string;
+  runNote?: string;
   error?: string;
   displayError?: string;
   flowRunning: boolean;
@@ -45,7 +48,7 @@ interface ExecutionStepRowProps {
 }
 
 const ExecutionStepRow = React.memo(({
-  step, status, output, note, error, displayError, flowRunning, changedSince, t,
+  step, status, output, note, runNote, error, displayError, flowRunning, changedSince, t,
 }: ExecutionStepRowProps) => {
   const copyLabel = t('common.copy');
   const copiedLabel = t('common.copied');
@@ -68,6 +71,7 @@ const ExecutionStepRow = React.memo(({
           )}
         </Group>
       </Box>
+      {runNote && <Text fz="xs" c="dimmed" mt={2} pl={LABEL_OFFSET} style={{ fontVariantNumeric: 'tabular-nums' }}>{runNote}</Text>}
       {output && (
         <Group gap={4} wrap="nowrap" align="flex-start" mt={2} pl={LABEL_OFFSET}>
           <Box style={{ flex: 1, minWidth: 0 }}>
@@ -105,14 +109,23 @@ export interface ExecutionResultPanelProps {
 export const ExecutionResultPanel: React.FC<ExecutionResultPanelProps> = React.memo(({
   steps, flowName, t,
 }) => {
+  const locale = useI18nStore((s) => s.locale);
   const executionLogs = useFlowStore((s) => s.executionLogs);
   const executionResult = useFlowStore((s) => s.executionResult);
   const flowRunning = useFlowStore((s) => s.selectedFlowId !== null && s.runningFlowIds.includes(s.selectedFlowId));
   const snapshot = useFlowStore((s) => (s.selectedFlowId ? s.runSnapshots[s.selectedFlowId] : undefined));
+  const ranName = snapshot?.name ?? flowName;
+  const ranSteps = snapshot?.steps ?? steps;
+  const ranKeys = useMemo(() => new Map(snapshot?.steps.map((step) => [step.id, stepRunKey(step)])), [snapshot]);
+  const stepsNow = useMemo(() => new Map(steps.map((step) => [step.id, step])), [steps]);
+  const isChanged = (id: string): boolean => {
+    const now = stepsNow.get(id);
+    return ranKeys.has(id) && (!now || stepRunKey(now) !== ranKeys.get(id));
+  };
   const copiedLabel = t('common.copied');
   const buildMarkdown = useCallback(
-    () => buildFlowRunMarkdown(flowName, steps, executionLogs, executionResult, t),
-    [flowName, steps, executionLogs, executionResult, t],
+    () => buildFlowRunMarkdown(ranName, ranSteps, executionLogs, executionResult, t, locale),
+    [ranName, ranSteps, executionLogs, executionResult, t, locale],
   );
   const copyAllClipboard = useCopyFeedback();
   const copyAll = copyAllClipboard.copy;
@@ -120,8 +133,8 @@ export const ExecutionResultPanel: React.FC<ExecutionResultPanelProps> = React.m
     void copyAll(buildMarkdown());
   }, [copyAll, buildMarkdown]);
   const handleSave = useCallback(() => {
-    void flowApi.exportFlowResult(buildMarkdown(), flowName);
-  }, [buildMarkdown, flowName]);
+    void flowApi.exportFlowResult(buildMarkdown(), ranName);
+  }, [buildMarkdown, ranName]);
   const latestLogByStep = useMemo(() => stepLogsById(executionLogs), [executionLogs]);
   return (
     <SectionCard>
@@ -152,7 +165,7 @@ export const ExecutionResultPanel: React.FC<ExecutionResultPanelProps> = React.m
           </Group>
         </Group>
         <Stack gap="sm">
-          {steps.map((step) => {
+          {ranSteps.map((step) => {
             const log = latestLogByStep.get(step.id);
             if (!log) return null;
             if (step.type === 'comment' && !log.error) return null;
@@ -163,10 +176,11 @@ export const ExecutionResultPanel: React.FC<ExecutionResultPanelProps> = React.m
                 status={log.status}
                 output={log.output}
                 note={log.note}
+                runNote={stepProgressNote(log, flowRunning, t) ?? stepReadNote(step, log, t)}
                 error={log.error}
                 displayError={log.displayError}
                 flowRunning={flowRunning}
-                changedSince={snapshot?.[step.id] !== undefined && snapshot[step.id] !== stepRunKey(step)}
+                changedSince={isChanged(step.id)}
                 t={t}
               />
             );

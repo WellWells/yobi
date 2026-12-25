@@ -1,6 +1,5 @@
 import { postReadsAsPage } from '../../shared/linkSites/rows';
 import { parseXMediaInput } from '../../shared/xMedia';
-import { config } from '../config';
 import { mediaReferer } from '../flow/skills/mediaReferer';
 import { NAVIGATION_HEADERS } from '../flow/skills/siteFetch';
 import { execXThread } from '../flow/skills/x';
@@ -11,6 +10,7 @@ import { fetchRawResponse, loadPageResult } from '../pageLoader';
 import { userAgentForUrl } from '../userAgent';
 import { createGoogleNewsResolver } from './googleNewsLink';
 import { readPage, type PageRead, type PageReaderDeps } from './pageReader';
+import { askerLocale } from '../askerLanguage';
 
 const POST_MAX_REPLIES = 100;
 const POST_TITLE_MAX_CHARS = 100;
@@ -76,7 +76,7 @@ export const LIVE_DEPS: PageReaderDeps = {
   renderPage: (url, signal) => pageFetchLane.runExclusive(() => loadPageResult(url, undefined, signal)),
   resolveGoogleNews,
   readPost: readPublicPost,
-  locale: () => config.locale,
+  locale: () => askerLocale(),
   log: sendLog,
 };
 

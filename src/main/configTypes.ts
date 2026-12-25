@@ -1,3 +1,7 @@
+import { DEFAULT_AGENT_ACCESS } from '../shared/agentAccess';
+import { DEFAULT_YOBI_API_CONFIG, type YobiApiConfig } from '../shared/yobiApi';
+import type { Person } from '../shared/people';
+import type { AgentAccess } from '../shared/agentAccess';
 import { PROVIDER_URLS } from '../shared/types';
 import { DEFAULT_CAPTURE_MARGIN, DEFAULT_CAPTURE_WIDTH, DEFAULT_CARD_OPACITY, defaultMainHotkey, defaultQuickExportHotkey, defaultRegionHotkey } from '../shared/types';
 import { DEFAULT_LINK_ANALYSIS, DEFAULT_SHARE_INSTANCE } from '../shared/types';
@@ -91,6 +95,9 @@ export interface Config extends SiteConnectorFlags {
   taiwanRailEnabled: boolean | null;
   pttConnectorEnabled: boolean | null;
   taiwanLawEnabled: boolean;
+  taiwanStockEnabled: boolean | null;
+  taiwanLifeEnabled: boolean | null;
+  taiwanCompanyEnabled: boolean;
   yahooRealtimeEnabled: boolean;
   lyricsConnectorEnabled: boolean;
   mapsConnectorEnabled: boolean;
@@ -130,7 +137,10 @@ export interface Config extends SiteConnectorFlags {
   botDownloadCap: BotDownloadCap;
   botDownloadCaps: Record<string, BotDownloadCap>;
   agentTrustedCommands: TrustedCommand[];
+  agentAccess: AgentAccess;
   netflixBrowser: NetflixBrowserState;
+  yobiApi: YobiApiConfig;
+  people: Person[];
 }
 
 export interface ByokInstance {
@@ -346,6 +356,8 @@ export const defaultStored: StoredConfig = {
   builtinCommands: {
     search: { enabled: true, command: '', targetUrl: '' },
     askTtlMinutes: DEFAULT_AGENT_ASK_TTL_MINUTES,
+    imageToolsEnabled: true,
+    imageCompression: 'optimized',
   },
   botByokCommands: {},
   telegram: {
@@ -426,6 +438,9 @@ export const defaultStored: StoredConfig = {
   taiwanRailEnabled: null,
   pttConnectorEnabled: null,
   taiwanLawEnabled: false,
+  taiwanStockEnabled: null,
+  taiwanLifeEnabled: null,
+  taiwanCompanyEnabled: false,
   yahooRealtimeEnabled: false,
   lyricsConnectorEnabled: true,
   mapsConnectorEnabled: true,
@@ -451,5 +466,8 @@ export const defaultStored: StoredConfig = {
   botDownloadCap: DEFAULT_BOT_DOWNLOAD_CAP,
   botDownloadCaps: {},
   agentTrustedCommands: [],
+  agentAccess: DEFAULT_AGENT_ACCESS,
   netflixBrowser: DEFAULT_NETFLIX_BROWSER,
+  yobiApi: DEFAULT_YOBI_API_CONFIG,
+  people: [],
 };

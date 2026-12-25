@@ -5,11 +5,12 @@ import { existsSync } from 'node:fs';
 import { fdir } from 'fdir';
 import dayjs from 'dayjs';
 import type { OutputFile } from '../shared/types';
-import { latestTurnProvider, parseConversationDoc, visibleConversationText, withoutMarkerLines } from '../shared/conversationDoc';
+import { latestTurnProvider, parseConversationDoc, visibleConversationText, visibleTurnText, withoutMarkerLines } from '../shared/conversationDoc';
 import type { ConversationDoc, ConversationHeadingAliases, ConversationTurn } from '../shared/conversationDoc';
 import { notionDocParts } from '../shared/notion/notionDoc';
 import { plainNotionTitle } from '../shared/notion/notionDisplay';
 import { withoutLeadingThreadMarker } from '../shared/conversationHistory';
+import { searchConversations, type StoredConversation } from '../shared/conversationSearch';
 import { folderOfRelativePath } from '../shared/conversationFolders';
 
 type MarkdownHeadingAliases = ConversationHeadingAliases;
@@ -92,30 +93,29 @@ export async function listOutputFiles(): Promise<OutputFile[]> {
 }
 
 export async function searchOutputFiles(query: string): Promise<OutputFile[]> {
-  const keyword = query.trim().toLowerCase();
-  if (!keyword) return listOutputFiles();
+  if (!query.trim()) return listOutputFiles();
 
   const dir = await getOutputDir();
   try {
     const headingAliases = await loadMarkdownHeadingAliases();
-    const filePaths = await getOutputMarkdownPaths(dir);
-    const matches = await Promise.all(
-      filePaths.map(async (filePath) => {
-        try {
-          const content = await fs.readFile(filePath, 'utf-8');
-          const match = matchOutputFile(filePath, content, headingAliases, keyword);
-          return match ? inFolder(match, dir) : null;
-        } catch {
-          return null;
-        }
-      }),
-    );
-    return matches
-      .filter((file): file is OutputFile => file !== null)
-      .sort(compareOutputFilesByTime);
+    const files = (await readOutputFiles(await getOutputMarkdownPaths(dir)))
+      .map(({ path: filePath, content }) => searchableFile(filePath, content, headingAliases));
+    return searchConversations(query, files, compareOutputFilesByTime)
+      .map(({ item, piece }) => inFolder(piece ? { ...item, foundBy: piece } : item, dir));
   } catch {
     return [];
   }
+}
+
+export async function readOutputFiles(filePaths: readonly string[]): Promise<Array<{ path: string; content: string }>> {
+  const files = await Promise.all(filePaths.map(async (filePath) => {
+    try {
+      return [{ path: filePath, content: await fs.readFile(filePath, 'utf-8') }];
+    } catch {
+      return [];
+    }
+  }));
+  return files.flat();
 }
 
 export function inFolder(file: OutputFile, outputDir: string): OutputFile {
@@ -199,7 +199,7 @@ function extractMetaByAliases(content: string, headingAliases: Set<string>): str
   return null;
 }
 
-function readOutputFile(
+export function readOutputFile(
   filePath: string,
   content: string,
   headingAliases: MarkdownHeadingAliases,
@@ -258,20 +258,24 @@ export function buildOutputFile(filePath: string, content: string, headingAliase
   return readOutputFile(filePath, content, headingAliases).file;
 }
 
-export function matchOutputFile(
+export function searchableFile(
   filePath: string,
   content: string,
   headingAliases: MarkdownHeadingAliases,
-  keyword: string,
-): OutputFile | null {
-  if (!`${path.basename(filePath)}\n${content}`.toLowerCase().includes(keyword)) return null;
-  const { file, doc } = readOutputFile(filePath, content, headingAliases);
-  const visible = [
-    file.preview,
-    file.provider ?? '',
-    content ? visibleConversationText(content, headingAliases, doc ?? undefined) : '',
-  ].join('\n').toLowerCase();
-  return visible.includes(keyword) ? file : null;
+): StoredConversation<OutputFile> {
+  return {
+    raw: `${path.basename(filePath)}\n${content}`,
+    read: () => {
+      const { file, doc } = readOutputFile(filePath, content, headingAliases);
+      const visible = content ? visibleConversationText(content, headingAliases, doc ?? undefined) : '';
+      return {
+        item: file,
+        title: file.preview,
+        turns: doc?.turns.map(visibleTurnText) ?? [],
+        text: [file.preview, file.provider ?? '', visible].join('\n'),
+      };
+    },
+  };
 }
 
 export function safeFileStem(title: string): string {

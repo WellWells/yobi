@@ -1,6 +1,7 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import { load } from 'cheerio';
-import { fetchAndParse, fetchRawText, parseRssFeed, type RssFeedItem } from '../../urlParser';
-import { feedItemKey } from '../../feedParse';
+import { fetchAndParse, fetchRawResponse, fetchRawText, parseRssFeed, type RssFeedItem } from '../../urlParser';
+import { feedItemKey, isFeedDocument } from '../../feedParse';
 import { feedItemTitle, readFeed, RSS_BURST_CAP } from './rssRead';
 import { judgeFeedItems, parseSkipRules, type SkipJudge } from './feedSkip';
 import { recordSkipped } from './feedSkipLog';
@@ -9,9 +10,11 @@ import { pageFetchLane, Semaphore } from '../lanes';
 import { extractYoutubeVideoId, youtubeThumbnailUrl } from '../../youtubeTranscript';
 import { sendLog } from '../../helpers';
 import { FlowUserError } from '../userError';
-import { BROWSER_STEP_TIMEOUT_MS, withStepTimeout } from '../runtime';
+import { BROWSER_STEP_TIMEOUT_MS, FlowAbortError, withStepTimeout } from '../runtime';
 import { makeCheckpointStore } from '../checkpoint';
-import { cacheWindowMs, openSeenCache, readSeenEntries, type SeenCheckpoint } from '../seenCache';
+import { openSeenCache, readSeenEntries, type SeenCheckpoint } from '../seenCache';
+import { keptItems, newsOf, withWaiting, type NewsSource } from './listNews';
+import { CAPTIONS_WAIT_MS, hasCaptions } from './youtubeCaptionWait';
 import { YOUTUBE_SUBS_MAX_PER_RUN } from '../../../shared/flowFeedCaps';
 
 export { buildYoutubeEnvelope, execYoutube } from './youtube';
@@ -123,9 +126,10 @@ export async function execRss(
     const key = feedItemKey(item);
     if (key && !byKey.has(key)) byKey.set(key, item);
   }
-  const keys = [...byKey.keys()];
   const feedKey = `rss-feed:${url}`;
   const cache = await openSeenCache(rssCheckpoints, stepId);
+  for (const [key, item] of cache.waiting<RssFeedItem>(feedKey)) if (!byKey.has(key)) byKey.set(key, item);
+  const keys = [...byKey.keys()];
   const isFresh = (key: string): boolean => !cache.isKnown(key) && !cache.isKnown(byKey.get(key)?.link ?? key);
   const freshSet = new Set(keys.filter(isFresh));
   const newFeed = !cache.lapsed && !cache.isKnown(feedKey) && keys.every((key) => freshSet.has(key));
@@ -136,17 +140,17 @@ export async function execRss(
     sendLog(`📡 [Flow] RSS: ${cache.isFirstRun ? 'first run' : 'new feed address'} — seeding the checkpoint, returning the latest ${FIRST_RUN_COUNT} item`);
     newKeys = keys.slice(0, FIRST_RUN_COUNT);
   } else {
-    const oldest = Date.now() - cacheWindowMs(undefined);
     const recent = newKeys.filter((key) => {
+      if (cache.isWaiting(key)) return true;
       const published = Date.parse(byKey.get(key)?.pubDate ?? '');
-      return !Number.isFinite(published) || published >= oldest;
+      return !Number.isFinite(published) || published >= cache.newSince;
     });
     if (recent.length < newKeys.length) {
       sendLog(`📡 [Flow] RSS: ${newKeys.length - recent.length} unseen item(s) published before the seen window — dropped`);
     }
     newKeys = recent;
     if (newKeys.length > BURST_CAP) {
-      sendLog(`📡 [Flow] RSS: burst of ${newKeys.length} — returning the first ${BURST_CAP} unseen in feed order, the rest next run`);
+      sendLog(`📡 [Flow] RSS: burst of ${newKeys.length} — returning the newest ${BURST_CAP} unseen, the rest next run`);
       deferred = newKeys.slice(BURST_CAP);
       newKeys = newKeys.slice(0, BURST_CAP);
     } else {
@@ -155,7 +159,11 @@ export async function execRss(
   }
   newKeys = await keptBySkipRules(newKeys, byKey, parseSkipRules(config.skip), judge, stepId);
   const linkOf = new Map(newKeys.map((key) => [key, byKey.get(key)?.link ?? key]));
-  await cache.commit({ observed: [feedKey, ...keys], handed: newKeys, deferred, linkOf });
+  const keep = new Map([...newKeys, ...deferred].flatMap((key) => {
+    const item = byKey.get(key);
+    return item ? [[key, { source: feedKey, item }] as const] : [];
+  }));
+  await cache.commit({ observed: [feedKey, ...keys], handed: newKeys, deferred, linkOf, keep });
 
   if (newKeys.length === 0) return '[]';
 
@@ -199,8 +207,12 @@ export async function execScraper(
   config: Record<string, string>,
   stepId: string,
 ): Promise<string> {
-  const url = config.url ?? '';
-  if (!url) return '[]';
+  const url = (config.url ?? '').trim();
+  const itemSel = (config.itemSelector ?? '').trim();
+  const titleSel = (config.titleSelector ?? '').trim();
+  const linkSel = (config.linkSelector ?? '').trim();
+  if (!url) throw new FlowUserError('flow.error.requiredScraperUrl', {}, 'The scraper step has no page address');
+  if (!titleSel && !linkSel) throw new FlowUserError('flow.error.requiredScraperSelector', {}, 'The scraper step has neither a title nor a link selector');
 
   sendLog(`🔍 [Flow] Web Scraper step — fetching page: ${url}`);
   const result = await pageFetchLane.runExclusive(() => fetchAndParse(url, { rawHtml: true, maxChars: SCRAPER_MAX_HTML_CHARS }));
@@ -211,15 +223,6 @@ export async function execScraper(
   const legacy: LegacyLinks = { origin: originOf(url), byLink: new Map() };
 
   const items: Array<{ title: string; link: string }> = [];
-
-  const itemSel = (config.itemSelector ?? '').trim();
-  const titleSel = (config.titleSelector ?? '').trim();
-  const linkSel = (config.linkSelector ?? '').trim();
-
-  if (!titleSel && !linkSel) {
-    sendLog(`⚠️ [Flow] Scraper: Both titleSelector and linkSelector are empty!`);
-    return '[]';
-  }
 
   if (itemSel) {
     const within = (row: ReturnType<typeof $>, sel: string): ReturnType<typeof $> =>
@@ -282,15 +285,24 @@ export async function execScraper(
 
   const seenAsLegacy = await legacySeenLinks(stepId, legacy.byLink);
   const cache = await openSeenCache(scraperCheckpoints, stepId);
+  const pageKey = `scraper-page:${url}`;
+  items.push(...cache.waiting<{ title: string; link: string }>(pageKey).values());
   const pageLinks = items.map((item) => item.link);
   const freshSet = new Set(cache.freshOf(pageLinks).filter((link) => !seenAsLegacy.has(link)));
-  const newItems = items.filter((item) => freshSet.has(item.link.trim()));
+  const taken = new Set<string>();
+  const newItems = items.filter((item) => {
+    const link = item.link.trim();
+    if (!freshSet.has(link) || taken.has(link)) return false;
+    taken.add(link);
+    return true;
+  });
 
   const parsedMax = parseInt(config.maxItems ?? '', 10);
   const INITIAL_FETCH_COUNT = Number.isFinite(parsedMax) && parsedMax > 0 ? parsedMax : 5;
   const itemsToReturn = newItems.slice(0, INITIAL_FETCH_COUNT);
   const deferred = cache.isFirstRun ? [] : newItems.slice(INITIAL_FETCH_COUNT).map((item) => item.link);
-  await cache.commit({ observed: pageLinks, handed: itemsToReturn.map((item) => item.link), deferred });
+  const keep = keptItems(newItems, () => pageKey, (item) => item.link);
+  await cache.commit({ observed: pageLinks, handed: itemsToReturn.map((item) => item.link), deferred, keep });
 
   if (cache.isFirstRun) {
     sendLog(`🔍 [Flow] Scraper: First run — returning ${itemsToReturn.length} latest items`);
@@ -306,44 +318,32 @@ const ytSubsCheckpoints = makeCheckpointStore<SeenCheckpoint>('youtube_subs');
 const YT_RSS_BASE = 'https://www.youtube.com/feeds/videos.xml?channel_id=';
 
 const YT_SUBS_CONCURRENCY = 5;
+const CAPTION_CHECKS_AT_ONCE = 2;
+
+interface KeptFeed {
+  url: string;
+  at: string;
+}
 
 interface ChannelFeedCheckpoint {
-  feeds: Record<string, string>;
-  updatedAt: string;
+  feeds: Record<string, KeptFeed | string>;
+  updatedAt?: string;
 }
 
 const ytChannelCheckpoints = makeCheckpointStore<ChannelFeedCheckpoint>('youtube_channels');
 
 const CHANNEL_FEED_TTL_MS = 30 * 86_400_000;
 
-function readChannelFeeds(raw: unknown, nowMs: number): Record<string, string> {
-  if (!raw || typeof raw !== 'object') return {};
-  const saved = raw as ChannelFeedCheckpoint;
+function readChannelFeeds(raw: unknown, nowMs: number): Record<string, KeptFeed> {
+  const saved = raw as ChannelFeedCheckpoint | null;
+  if (!saved?.feeds || typeof saved.feeds !== 'object') return {};
 
-  const updatedAt = Date.parse(saved.updatedAt ?? '');
-  if (!Number.isFinite(updatedAt) || nowMs - updatedAt > CHANNEL_FEED_TTL_MS) return {};
-
-  const feeds = saved.feeds;
-  if (!feeds || typeof feeds !== 'object') return {};
-
-  const out: Record<string, string> = {};
-  for (const [entry, feedUrl] of Object.entries(feeds)) {
-    if (typeof feedUrl === 'string' && feedUrl) out[entry] = feedUrl;
+  const out: Record<string, KeptFeed> = {};
+  for (const [entry, kept] of Object.entries(saved.feeds)) {
+    const feed = typeof kept === 'string' ? { url: kept, at: saved.updatedAt ?? '' } : kept;
+    if (feed?.url && nowMs - Date.parse(feed.at) <= CHANNEL_FEED_TTL_MS) out[entry] = feed;
   }
   return out;
-}
-
-async function saveChannelFeeds(
-  stepId: string,
-  cached: Record<string, string>,
-  learned: Record<string, string>,
-): Promise<void> {
-  const changed = Object.entries(learned).some(([entry, feedUrl]) => cached[entry] !== feedUrl);
-  if (!changed) return;
-  await ytChannelCheckpoints.save(stepId, {
-    feeds: { ...cached, ...learned },
-    updatedAt: new Date().toISOString(),
-  });
 }
 
 interface ChannelFetch {
@@ -351,6 +351,32 @@ interface ChannelFetch {
   feedUrl?: string;
   latest?: RssFeedItem[];
   logs: string[];
+}
+
+type FeedAnswer = { items: RssFeedItem[] } | { problem: string; gone: boolean; passing?: boolean };
+
+const FEED_AGAIN_AFTER_MS = [1_000, 3_000, 8_000];
+
+async function readChannelFeed(feedUrl: string, signal: AbortSignal | undefined): Promise<FeedAnswer> {
+  let answer = await readChannelFeedOnce(feedUrl, signal);
+  for (const pause of FEED_AGAIN_AFTER_MS) {
+    if (!('problem' in answer) || !answer.passing) break;
+    await sleep(pause, undefined, { signal }).catch(() => undefined);
+    if (signal?.aborted) break;
+    answer = await readChannelFeedOnce(feedUrl, signal);
+  }
+  return answer;
+}
+
+async function readChannelFeedOnce(feedUrl: string, signal: AbortSignal | undefined): Promise<FeedAnswer> {
+  try {
+    const { text, status } = await fetchRawResponse(feedUrl, { signal });
+    const items = parseRssFeed(text);
+    if (items.length > 0 || (status < 400 && isFeedDocument(text))) return { items };
+    return { problem: status >= 400 ? `HTTP ${status}` : 'the answer is not a feed', gone: status === 404 || status === 410, passing: status >= 500 };
+  } catch (err) {
+    return { problem: err instanceof Error ? err.message : String(err), gone: false };
+  }
 }
 
 function isYoutubeShort(link: string): boolean {
@@ -407,6 +433,7 @@ function channelIdFromPage(html: string): string | null {
 async function resolveFeedFromChannelPage(
   entry: string,
   onLog: (message: string) => void,
+  signal: AbortSignal | undefined,
 ): Promise<string | null> {
   const pageUrl = /^https?:\/\//i.test(entry)
     ? entry
@@ -414,7 +441,7 @@ async function resolveFeedFromChannelPage(
 
   let html: string;
   try {
-    html = await fetchRawText(pageUrl);
+    html = await fetchRawText(pageUrl, { signal });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     onLog(`📺 [Flow] YT Subs: failed to load channel page ${pageUrl}: ${msg}`);
@@ -435,6 +462,7 @@ async function resolveFeedFromChannelPage(
 export async function execYoutubeSubs(
   config: Record<string, string>,
   stepId: string,
+  signal?: AbortSignal,
 ): Promise<string> {
   const MAX_NEW_PER_RUN = YOUTUBE_SUBS_MAX_PER_RUN;
 
@@ -443,77 +471,132 @@ export async function execYoutubeSubs(
     .map((line) => line.trim())
     .filter(Boolean);
 
-  if (channels.length === 0) {
-    sendLog('📺 [Flow] YT Subs: no channels configured');
-    return '[]';
-  }
+  if (channels.length === 0) throw new FlowUserError('flow.error.requiredYoutubeChannels', {}, 'YT Subs: no channels to read');
 
   const perChannel = Math.max(1, parseInt(config.perChannel ?? '3', 10) || 3);
   const skipShorts = config.skipShorts !== 'false';
+  const waitCaptions = config.waitCaptions === 'true';
   sendLog(`📺 [Flow] YouTube Subscriptions step — ${channels.length} channel(s), latest ${perChannel} each${skipShorts ? ' (Shorts excluded)' : ''}`);
 
   const nowIso = new Date().toISOString();
   const now = Date.parse(nowIso);
-  const windowMs = cacheWindowMs(undefined);
-  const windowDays = Math.round(windowMs / DAY_MS);
   const cache = await openSeenCache(ytSubsCheckpoints, stepId);
+  const windowDays = Math.round((now - cache.newSince) / DAY_MS);
 
   const emitted: RssFeedItem[] = [];
   const allKeys: string[] = [];
+  const held: RssFeedItem[] = [];
+  const channelOf = new Map<string, string>();
 
   const isFresh = (v: RssFeedItem): boolean =>
-    !v.pubDate || now - Date.parse(v.pubDate) <= windowMs;
+    !v.pubDate || Date.parse(v.pubDate) >= cache.newSince;
 
-  const cachedFeeds = readChannelFeeds(await ytChannelCheckpoints.load(stepId), now);
-  const learnedFeeds: Record<string, string> = {};
+  let feedsRead = true;
+  const cachedFeeds = readChannelFeeds(await ytChannelCheckpoints.load(stepId).catch(() => { feedsRead = false; return null; }), now);
+  const learnedFeeds: Record<string, KeptFeed> = {};
 
   const gate = new Semaphore(YT_SUBS_CONCURRENCY);
-  const fetched = await Promise.all(channels.map((entry) => gate.runExclusive(
-    async (): Promise<ChannelFetch> => {
-      const logs: string[] = [];
-      const direct = feedUrlFromEntry(entry);
-      const feedUrl = direct
-        ?? cachedFeeds[entry]
-        ?? await resolveFeedFromChannelPage(entry, (message) => logs.push(message));
-      if (!feedUrl) return { entry, logs };
-      if (!direct) learnedFeeds[entry] = feedUrl;
+  const readChannel = async (entry: string): Promise<ChannelFetch> => {
+    if (signal?.aborted) throw new FlowAbortError();
+    const logs: string[] = [];
+    const lookUp = (): Promise<string | null> => resolveFeedFromChannelPage(entry, (message) => logs.push(message), signal);
+    const known = feedUrlFromEntry(entry) ?? cachedFeeds[entry]?.url;
+    let feedUrl = known ?? await lookUp();
+    if (!feedUrl) return { entry, logs };
 
-      try {
-        const rawXml = await fetchRawText(feedUrl);
-        const videos = parseRssFeed(rawXml).filter((item) => !skipShorts || !isYoutubeShort(item.link));
-        return { entry, feedUrl, latest: sortByPubDateDesc(videos).slice(0, perChannel), logs };
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        logs.push(`📺 [Flow] YT Subs: failed to read feed for ${entry}: ${msg}`);
-        return { entry, logs };
+    let answer = await readChannelFeed(feedUrl, signal);
+    if ('problem' in answer && answer.gone && feedUrl === cachedFeeds[entry]?.url) {
+      const found = await lookUp();
+      if (found && found !== feedUrl) {
+        feedUrl = found;
+        answer = await readChannelFeed(found, signal);
       }
-    },
-  )));
+    }
+    if ('problem' in answer) {
+      logs.push(`📺 [Flow] YT Subs: failed to read feed for ${entry}: ${answer.problem}`);
+      return { entry, feedUrl, logs };
+    }
+    if (feedUrl !== known) learnedFeeds[entry] = { url: feedUrl, at: nowIso };
+    const videos = answer.items.filter((item) => !skipShorts || !isYoutubeShort(item.link));
+    return { entry, feedUrl, latest: sortByPubDateDesc(videos), logs };
+  };
+  const reading = Promise.all(channels.map((entry) => gate.runExclusive(() => readChannel(entry), signal)));
+  const fetched = await reading.catch((err: unknown) => { throw signal?.aborted ? new FlowAbortError() : err; });
+  if (signal?.aborted) throw new FlowAbortError();
 
-  await saveChannelFeeds(stepId, cachedFeeds, learnedFeeds);
+  if (feedsRead && Object.keys(learnedFeeds).length > 0) {
+    await ytChannelCheckpoints.save(stepId, { feeds: { ...cachedFeeds, ...learnedFeeds } });
+    if (signal?.aborted) throw new FlowAbortError();
+  }
 
-  for (const { entry, feedUrl, latest, logs } of fetched) {
-    for (const line of logs) sendLog(line);
-    if (!feedUrl || !latest || latest.length === 0) continue;
+  for (const { logs } of fetched) for (const line of logs) sendLog(line);
+  if (fetched.every(({ latest }) => !latest)) {
+    throw new FlowUserError('flow.error.ytSubsUnreadable', {}, 'YT Subs: none of the listed channels could be read');
+  }
 
-    allKeys.push(feedUrl, ...latest.map((v) => v.link));
+  const unread: string[] = [];
+  const withNews = fetched.map(({ entry, feedUrl, latest }) => {
+    if (!feedUrl) return null;
+    if (!latest) {
+      unread.push(feedUrl);
+      return null;
+    }
+    const source: NewsSource<RssFeedItem> = {
+      key: feedUrl, limit: perChannel, linkOf: (v) => v.link, timeOf: (v) => Date.parse(v.pubDate ?? ''),
+    };
+    const videos = withWaiting(latest, cache, source);
+    if (videos.length === 0) {
+      unread.push(feedUrl);
+      return null;
+    }
 
-    if (!cache.isKnown(feedUrl)) {
-      if (isFresh(latest[0])) {
-        sendLog(`📺 [Flow] YT Subs: ${entry} — new channel, seeding latest 1: ${describeVideo(latest[0], now)}`);
-        emitted.push(latest[0]);
+    allKeys.push(feedUrl, ...videos.map((v) => v.link));
+    for (const v of videos) channelOf.set(v.link, feedUrl);
+
+    if (!cache.isKnown(feedUrl) && !cache.lapsed) {
+      if (isFresh(videos[0])) {
+        sendLog(`📺 [Flow] YT Subs: ${entry} — new channel, seeding latest 1: ${describeVideo(videos[0], now)}`);
+        return { entry, fresh: [videos[0]] };
+      }
+      sendLog(`📺 [Flow] YT Subs: ${entry} — new channel, latest upload ${describeVideo(videos[0], now)} is older than ${windowDays} days — seeding none`);
+      return null;
+    }
+    const unseen = newsOf(videos, cache, source);
+    const isDue = (v: RssFeedItem): boolean => isFresh(v) || cache.isWaiting(v.link);
+    const fresh = unseen.filter(isDue);
+    sendLog(`📺 [Flow] YT Subs: ${entry} — ${fresh.length} new video(s)`);
+    for (const v of fresh) sendLog(`📺 [Flow] YT Subs: ${entry} — new: ${describeVideo(v, now)}`);
+    for (const v of unseen.filter((u) => !isDue(u))) {
+      sendLog(`📺 [Flow] YT Subs: ${entry} — skipped ${describeVideo(v, now)}: older than ${windowDays} days`);
+    }
+    return { entry, fresh };
+  });
+
+  const withoutCaptions = new Set<string>();
+  if (waitCaptions) {
+    const recent = withNews.flatMap((channel) => channel?.fresh ?? []).filter((v) => now - Date.parse(v.pubDate ?? '') < CAPTIONS_WAIT_MS);
+    const ask = new Semaphore(CAPTION_CHECKS_AT_ONCE);
+    await Promise.all(recent.map((v) => ask.runExclusive(async () => {
+      if (signal?.aborted) return;
+      const has = await hasCaptions(v.link, signal);
+      if (has === false || (has === null && cache.isWaiting(v.link))) withoutCaptions.add(v.link);
+    })));
+    if (signal?.aborted) throw new FlowAbortError();
+  }
+
+  for (const channel of withNews) {
+    let taken = 0;
+    for (const v of channel?.fresh ?? []) {
+      if (withoutCaptions.has(v.link)) {
+        sendLog(`📺 [Flow] YT Subs: held until its captions are there: ${describeVideo(v, now)}`);
+        held.push(v);
+      } else if (taken >= perChannel) {
+        sendLog(`📺 [Flow] YT Subs: held for the next run, ${channel!.entry} is at ${perChannel}: ${describeVideo(v, now)}`);
+        held.push(v);
       } else {
-        sendLog(`📺 [Flow] YT Subs: ${entry} — new channel, latest upload ${describeVideo(latest[0], now)} is older than ${windowDays} days — seeding none`);
+        emitted.push(v);
+        taken += 1;
       }
-    } else {
-      const unseen = latest.filter((v) => !cache.isKnown(v.link));
-      const fresh = unseen.filter(isFresh);
-      sendLog(`📺 [Flow] YT Subs: ${entry} — ${fresh.length} new video(s)`);
-      for (const v of fresh) sendLog(`📺 [Flow] YT Subs: ${entry} — new: ${describeVideo(v, now)}`);
-      for (const v of unseen.filter((u) => !isFresh(u))) {
-        sendLog(`📺 [Flow] YT Subs: ${entry} — skipped ${describeVideo(v, now)}: older than ${windowDays} days`);
-      }
-      emitted.push(...fresh);
     }
   }
 
@@ -522,15 +605,19 @@ export async function execYoutubeSubs(
     if (!byLink.has(v.link)) byLink.set(v.link, v);
   }
   let out = [...byLink.values()];
-  let deferred: RssFeedItem[] = [];
   if (out.length > MAX_NEW_PER_RUN) {
     sendLog(`📺 [Flow] YT Subs: capping to the latest ${MAX_NEW_PER_RUN} new video(s)`);
-    deferred = out.slice(MAX_NEW_PER_RUN);
-    for (const v of deferred) sendLog(`📺 [Flow] YT Subs: held for the next run by the cap: ${describeVideo(v, now)}`);
+    const over = out.slice(MAX_NEW_PER_RUN);
+    for (const v of over) sendLog(`📺 [Flow] YT Subs: held for the next run by the cap: ${describeVideo(v, now)}`);
+    held.push(...over);
     out = out.slice(0, MAX_NEW_PER_RUN);
   }
   if (allKeys.length > 0) {
-    await cache.commit({ observed: allKeys, handed: out.map((v) => v.link), deferred: deferred.map((v) => v.link) });
+    const waits = sortByPubDateDesc(held);
+    await cache.commit({
+      observed: allKeys, handed: out.map((v) => v.link), deferred: waits.map((v) => v.link), unread,
+      keep: keptItems([...out, ...waits], (v) => channelOf.get(v.link) ?? '', (v) => v.link),
+    });
   }
 
   if (out.length === 0) {

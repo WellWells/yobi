@@ -4,8 +4,7 @@ import {
   RESEARCH_FOREIGN_LANGUAGE_NOTE, SEARCH_BLOCKED_KEY, SEARCH_PARTIAL_BLOCK_NOTE, SearchBlockedError,
 } from '../../search/blocked';
 import { answeredInAnotherLanguage } from '../../../shared/answerLanguage';
-import { config } from '../../config';
-import { getLangCache, t } from '../../i18n';
+import { t } from '../../i18n';
 import { sendLog } from '../../helpers';
 import type { SearchMode } from '../../../shared/types';
 import type { SearchProgress } from '../../search';
@@ -15,6 +14,7 @@ import type { FlowExecutorDeps } from '../types';
 import { parseWebUrls } from './urlList';
 import { FlowAbortError } from '../runtime';
 import { stopSignal } from '../stopSignal';
+import { askerLocale, askerStrings } from '../../askerLanguage';
 
 const MIN_SOURCES = 1;
 const MAX_SOURCES = 8;
@@ -67,14 +67,14 @@ export async function execResearch(
   try {
     const plannedQuestion = skillConfig.plannedQuestion === 'true';
     const outcome = await runWebSearch(
-      query, providerUrl, config.locale, progress.onProgress, mode, maxSources, '', urls, plannedQuestion, deps.researchAsker,
+      query, providerUrl, askerLocale(), progress.onProgress, mode, maxSources, '', urls, plannedQuestion, deps.researchAsker,
       parseRecent(skillConfig.recent),
     );
     sendLog(`🔬 [Flow] Research: ${outcome.sources.length} source(s) → ${outcome.answer.length} chars`);
     progress.finish(outcome.sources.map((doc) => doc.url));
     const asker = deps.researchAsker;
     const foreign = asker !== undefined
-      && answeredInAnotherLanguage(outcome.answer, asker.words, config.locale, asker.uiLanguage === true);
+      && answeredInAnotherLanguage(outcome.answer, asker.words, askerLocale(), asker.uiLanguage === true);
     if (foreign) sendLog('🔬 [Flow] Research: the answer came back in another language than the request — the agent writes it');
     return JSON.stringify({
       output: outcome.answer,
@@ -90,7 +90,7 @@ export async function execResearch(
       throw new FlowAbortError();
     }
     const message = err instanceof SearchPipelineError
-      ? t(getLangCache(), err.i18nKey)
+      ? t(askerStrings(), err.i18nKey)
       : err instanceof Error ? err.message : String(err);
     sendLog(`⚠️ [Flow] Research failed: ${message}`);
     if (err instanceof SearchPipelineError && err.i18nKey === SEARCH_BLOCKED_KEY) throw new SearchBlockedError(message);

@@ -90,6 +90,17 @@ function gaveUp(why: string): null {
   return null;
 }
 
+interface MusicWords { text: string; title?: string; artist?: string }
+
+export function creditsMismatch(query: LyricsQuery, words: MusicWords, fold: (value: string) => string): string {
+  const titles = [query.title, ...(query.titleAliases ?? [])].map(fold);
+  const artists = [query.artist ?? '', ...(query.artistAliases ?? [])].filter(Boolean).map(fold);
+  const credits = songFromVideo(words.title ?? '', words.artist ?? '');
+  const shown = `(${words.title || 'no title'} / ${words.artist || 'no artist'})`;
+  if (words.title && !titles.includes(fold(words.title)) && !titles.includes(fold(credits.title))) return `the page plays a song by another title ${shown}`;
+  return !words.artist || artists.includes(fold(words.artist)) ? '' : `the page credits another artist ${shown}`;
+}
+
 async function readMusicPage(query: LyricsQuery, id: string | null, signal: AbortSignal, fold: (value: string) => string): Promise<LyricsDocument | null> {
   return withMusicWindow(signal, async (contents, current) => {
     const watch = (videoId: string): string => `${YOUTUBE_MUSIC_ORIGIN}/watch?v=${videoId}`;
@@ -112,14 +123,11 @@ async function readMusicPage(query: LyricsQuery, id: string | null, signal: Abor
     if (tab !== 'on') return current() ? gaveUp(`lyrics tab ${tab ?? 'not drawn'}`) : null;
     const shown = await waitFor<boolean>(contents, SHOW_LYRICS, Boolean, current);
     if (!shown || strictYoutubeVideoId(contents.getURL()) !== videoId) return current() ? gaveUp(shown ? 'the page moved to another song' : 'the lyrics shelf never opened') : null;
-    const words = await waitFor<{ text: string; title?: string; artist?: string }>(contents, READ_WORDS, (row) => Boolean(row.text), current);
+    const words = await waitFor<MusicWords>(contents, READ_WORDS, (row) => Boolean(row.text), current);
     if (!words?.text || strictYoutubeVideoId(contents.getURL()) !== videoId) return current() ? gaveUp(words?.text ? 'the page moved to another song' : 'the lyrics shelf stayed empty') : null;
     if (!id) {
-      const titles = [query.title, ...(query.titleAliases ?? [])].map(fold);
-      const artists = [query.artist ?? '', ...(query.artistAliases ?? [])].filter(Boolean).map(fold);
-      const credits = songFromVideo(words.title ?? '', words.artist ?? '');
-      if (!titles.includes(fold(words.title ?? '')) && !titles.includes(fold(credits.title))) return gaveUp('the page plays a song by another title');
-      if (!artists.includes(fold(words.artist ?? ''))) return gaveUp('the page credits another artist');
+      const mismatch = creditsMismatch(query, words, fold);
+      if (mismatch) return gaveUp(mismatch);
     }
     return { title: words.title || query.title || videoId, artist: words.artist || query.artist || '', source: 'YouTube Music', url, text: words.text };
   });

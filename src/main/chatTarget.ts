@@ -6,17 +6,17 @@ import { getProviderLabel } from './providers';
 import { getWorkerWin } from './windows';
 
 export function setChatTarget(nextUrl: string): string {
-  const normalized = normalizeAiUrl(nextUrl);
-  config.targetUrl = normalized;
-  saveConfig({ targetUrl: normalized });
-  if (!isByokTargetUrl(normalized)) {
+  config.targetUrl = normalizeAiUrl(nextUrl);
+  saveConfig({ targetUrl: config.targetUrl });
+  const kept = config.targetUrl;
+  if (!isByokTargetUrl(kept)) {
     void llmLane.runExclusive(async () => {
       const worker = getWorkerWin();
-      if (!worker || worker.isDestroyed() || config.targetUrl !== normalized) return;
-      await worker.loadURL(normalized).catch(() => undefined);
+      if (!worker || worker.isDestroyed() || config.targetUrl !== kept) return;
+      await worker.loadURL(kept).catch(() => undefined);
     });
   }
-  sendLog(`🌐 AI target updated: ${getProviderLabel(normalized)}`);
-  sendToRenderer(IPC.AI_URL_CHANGED, normalized);
-  return normalized;
+  sendLog(`🌐 AI target updated: ${getProviderLabel(kept)}`);
+  sendToRenderer(IPC.AI_URL_CHANGED, kept);
+  return kept;
 }

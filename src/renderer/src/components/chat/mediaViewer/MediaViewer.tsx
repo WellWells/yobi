@@ -1,12 +1,17 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ActionIcon, Box, Group, Image, Modal, Text, Tooltip, UnstyledButton } from '@mantine/core';
-import { ChevronLeft, ChevronRight, ExternalLink, FolderOpen, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, ExternalLink, FolderOpen, X } from 'lucide-react';
 import { fileApi } from '../../../api/electronApi';
+import { useBackCloses } from '../../../hooks/useBackCloses';
+import { useHandheld } from '../../../hooks/useHandheld';
 import { useI18nStore } from '../../../store/i18nStore';
 import { isMac } from '../../../utils/keyLabels';
-import { turnMediaKind, turnMediaUrl } from '../../../../../shared/turnMedia';
+import { turnMediaKind } from '../../../../../shared/turnMedia';
+import { mediaSrc } from '../../../utils/mediaSrc';
+import { isWebClient } from '../../../utils/webClient';
 import { noDrag } from '../../titlebar/constants';
 import { STRIP_HEIGHT, ThumbStrip } from './ThumbStrip';
+import { useWalk } from './useWalk';
 import { useZoomPan } from './useZoomPan';
 import { viewerKeyAction, wheelSteps, type Point, type Size } from './viewerMath';
 import styles from './MediaViewer.module.css';
@@ -52,14 +57,26 @@ function useIdleChrome(): { idle: boolean; wake: () => void; onMouseMove: (event
   return { idle, wake, onMouseMove };
 }
 
+const Neighbour: React.FC<{ file: string; side: -1 | 1; onSize: (file: string, size: Size) => void }> = ({ file, side, onSize }) => {
+  const style: React.CSSProperties = { position: 'absolute', inset: MARGIN, width: `calc(100% - ${MARGIN * 2}px)`, height: `calc(100% - ${MARGIN * 2}px)`, objectFit: 'scale-down' };
+  return (
+    <Box pos="absolute" top={0} bottom={0} w="100%" left={`${side * 100}%`} aria-hidden data-viewer-neighbour="">
+      {turnMediaKind(file) === 'video'
+        ? <Box component="video" src={`${mediaSrc(file)}#t=0.1`} preload="metadata" muted playsInline tabIndex={-1} style={style} />
+        : <Image src={mediaSrc(file)} alt="" draggable={false} style={style} onLoad={(event) => onSize(file, { w: event.currentTarget.naturalWidth, h: event.currentTarget.naturalHeight })} />}
+    </Box>
+  );
+};
+
 interface BodyProps {
   files: readonly string[];
   index: number;
+  leaving: boolean;
   onIndexChange: (index: number) => void;
   onClose: () => void;
 }
 
-const ViewerBody: React.FC<BodyProps> = ({ files, index, onIndexChange, onClose }) => {
+const ViewerBody: React.FC<BodyProps> = ({ files, index, leaving, onIndexChange, onClose }) => {
   const t = useI18nStore((s) => s.t);
   const file = files[index];
   const video = turnMediaKind(file) === 'video';
@@ -73,11 +90,20 @@ const ViewerBody: React.FC<BodyProps> = ({ files, index, onIndexChange, onClose 
   const { idle, wake, onMouseMove } = useIdleChrome();
   const drag = useRef<{ pointer: Point; offset: Point; moved: boolean } | null>(null);
   const dragged = useRef(false);
+  const rowRef = useRef<HTMLDivElement>(null);
+  const handheld = useHandheld();
+  useEffect(() => { if (leaving) videoRef.current?.pause(); }, [leaving]);
 
   const go = (step: -1 | 1): void => {
     const next = index + step;
     if (next >= 0 && next < files.length) onIndexChange(next);
   };
+  const { walk, ...finger } = useWalk({ row: rowRef, index, count: files.length, slides: handheld, leaving, held: view.canPan, go, onMoved: () => { dragged.current = true; } });
+
+  const sizes = useRef<Record<string, Size>>({});
+  const { setNatural } = view;
+  const known = view.shown === null ? sizes.current[file] : undefined;
+  useLayoutEffect(() => { if (known) setNatural(known); }, [known, setNatural]);
 
   useLayoutEffect(() => {
     const stage = stageRef.current;
@@ -135,6 +161,8 @@ const ViewerBody: React.FC<BodyProps> = ({ files, index, onIndexChange, onClose 
     }
   };
 
+  const beside = (event: React.MouseEvent): boolean => event.target === event.currentTarget || event.target === rowRef.current;
+
   const placed: React.CSSProperties = view.shown
     ? {
       position: 'absolute',
@@ -168,66 +196,72 @@ const ViewerBody: React.FC<BodyProps> = ({ files, index, onIndexChange, onClose 
         left={0}
         right={0}
         bottom={band}
-        style={{ overflow: 'hidden' }}
+        style={{ overflow: 'hidden', touchAction: 'pinch-zoom' }}
+        {...finger}
         onMouseDown={(event) => {
-          if (event.button === 0 && event.target === event.currentTarget) dragged.current = false;
+          if (event.button === 0 && beside(event)) dragged.current = false;
           if (event.button !== 1) return;
           event.preventDefault();
           view.toggle();
         }}
         onClick={(event) => {
-          if (event.target === event.currentTarget && !dragged.current) onClose();
+          if (beside(event) && !dragged.current) onClose();
         }}
       >
-        {video ? (
-          <Box
-            key={file}
-            component="video"
-            ref={videoRef}
-            src={turnMediaUrl(file)}
-            controls
-            autoPlay
-            playsInline
-            onLoadedMetadata={(event: React.SyntheticEvent<HTMLVideoElement>) => view.setNatural({ w: event.currentTarget.videoWidth, h: event.currentTarget.videoHeight })}
-            style={{ ...placed, background: '#000' }}
-          />
-        ) : (
-          <Image
-            key={file}
-            src={turnMediaUrl(file)}
-            alt=""
-            draggable={false}
-            onLoad={(event) => view.setNatural({ w: event.currentTarget.naturalWidth, h: event.currentTarget.naturalHeight })}
-            onPointerDown={(event) => {
-              dragged.current = false;
-              if (event.button !== 0 || !view.canPan) return;
-              event.currentTarget.setPointerCapture(event.pointerId);
-              drag.current = { pointer: { x: event.clientX, y: event.clientY }, offset: view.offset, moved: false };
-            }}
-            onPointerMove={(event) => {
-              const start = drag.current;
-              if (!start) return;
-              const dx = event.clientX - start.pointer.x;
-              const dy = event.clientY - start.pointer.y;
-              if (!start.moved && Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
-              start.moved = true;
-              dragged.current = true;
-              view.panTo({ x: start.offset.x + dx, y: start.offset.y + dy });
-            }}
-            onPointerUp={() => { drag.current = null; }}
-            onPointerCancel={() => { drag.current = null; }}
-            style={{ ...placed, cursor: view.canPan ? 'grab' : 'default', userSelect: 'none' }}
-          />
-        )}
+        <Box ref={rowRef} pos="absolute" top={0} left={0} right={0} bottom={0}>
+          {handheld && index > 0 && <Neighbour key={`${files[index - 1]}-before`} file={files[index - 1]} side={-1} onSize={(which, size) => { sizes.current[which] = size; }} />}
+          {handheld && index < files.length - 1 && <Neighbour key={`${files[index + 1]}-after`} file={files[index + 1]} side={1} onSize={(which, size) => { sizes.current[which] = size; }} />}
+          {video ? (
+            <Box
+              key={file}
+              component="video"
+              ref={videoRef}
+              src={mediaSrc(file)}
+              controls
+              autoPlay
+              playsInline
+              onLoadedMetadata={(event: React.SyntheticEvent<HTMLVideoElement>) => view.setNatural({ w: event.currentTarget.videoWidth, h: event.currentTarget.videoHeight })}
+              style={{ ...placed, background: '#000' }}
+            />
+          ) : (
+            <Image
+              key={file}
+              src={mediaSrc(file)}
+              alt=""
+              draggable={false}
+              decoding="sync"
+              onLoad={(event) => view.setNatural({ w: event.currentTarget.naturalWidth, h: event.currentTarget.naturalHeight })}
+              onPointerDown={(event) => {
+                dragged.current = false;
+                if (event.button !== 0 || !view.canPan) return;
+                event.currentTarget.setPointerCapture(event.pointerId);
+                drag.current = { pointer: { x: event.clientX, y: event.clientY }, offset: view.offset, moved: false };
+              }}
+              onPointerMove={(event) => {
+                const start = drag.current;
+                if (!start) return;
+                const dx = event.clientX - start.pointer.x;
+                const dy = event.clientY - start.pointer.y;
+                if (!start.moved && Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
+                start.moved = true;
+                dragged.current = true;
+                view.panTo({ x: start.offset.x + dx, y: start.offset.y + dy });
+              }}
+              onPointerUp={() => { drag.current = null; }}
+              onPointerCancel={() => { drag.current = null; }}
+              style={{ ...placed, cursor: view.canPan ? 'grab' : 'default', userSelect: 'none' }}
+            />
+          )}
+        </Box>
       </Box>
 
       {index > 0 && (
-        <UnstyledButton aria-label={t('chat.mediaViewer.previous')} className={`${styles.chrome} ${styles.nav}`} style={{ left: 20 }} onClick={() => go(-1)}>
+        <UnstyledButton aria-label={t('chat.mediaViewer.previous')} className={`${styles.chrome} ${styles.nav}`} style={{ left: 20 }} onClick={() => walk(-1)}>
           <ChevronLeft size={24} />
         </UnstyledButton>
       )}
       {index < files.length - 1 && (
-        <UnstyledButton aria-label={t('chat.mediaViewer.next')} className={`${styles.chrome} ${styles.nav}`} style={{ right: 20 }} onClick={() => go(1)}>
+        <UnstyledButton aria-label={t('chat.mediaViewer.next')} className={`${styles.chrome} ${styles.nav}`} style={{ right: 20 }} onClick={() => walk(1)}>
           <ChevronRight size={24} />
         </UnstyledButton>
       )}
@@ -250,12 +284,20 @@ const ViewerBody: React.FC<BodyProps> = ({ files, index, onIndexChange, onClose 
           </Box>
         )}
         <Group gap={4} wrap="nowrap" pos="absolute" right={10} top="50%" style={{ transform: 'translateY(-50%)' }}>
-          <ViewerButton label={t('chat.mediaViewer.openExternal')} onClick={() => { void fileApi.openPath(file); }}>
-            <ExternalLink size={18} />
-          </ViewerButton>
-          <ViewerButton label={t(isMac ? 'context.showInFolder.mac' : 'context.showInFolder')} onClick={() => { void fileApi.showInFolder(file); }}>
-            <FolderOpen size={18} />
-          </ViewerButton>
+          {isWebClient() ? (
+            <ViewerButton label={t('web.saveFile')} onClick={() => { void fileApi.turnFileAction('copy', file); }}>
+              <Download size={18} />
+            </ViewerButton>
+          ) : (
+            <ViewerButton label={t('chat.mediaViewer.openExternal')} onClick={() => { void fileApi.openPath(file); }}>
+              <ExternalLink size={18} />
+            </ViewerButton>
+          )}
+          {!isWebClient() && (
+            <ViewerButton label={t(isMac ? 'context.showInFolder.mac' : 'context.showInFolder')} onClick={() => { void fileApi.showInFolder(file); }}>
+              <FolderOpen size={18} />
+            </ViewerButton>
+          )}
         </Group>
       </Box>
     </Box>
@@ -272,6 +314,9 @@ export const MediaViewer: React.FC<{
   const close = (): void => {
     if (!document.fullscreenElement) onClose();
   };
+  useBackCloses(opened, onClose);
+  const last = useRef<{ files: readonly string[]; index: number } | null>(null);
+  if (opened) last.current = { files, index };
   return (
     <Modal
       opened={opened}
@@ -279,9 +324,12 @@ export const MediaViewer: React.FC<{
       fullScreen
       withCloseButton={false}
       padding={0}
-      styles={{ content: { background: BACKDROP }, body: { padding: 0, height: '100%' } }}
+      styles={{
+        content: { background: BACKDROP, height: 'var(--app-height, 100dvh)', maxHeight: 'none' },
+        body: { padding: 0, marginTop: 'var(--safe-top, 0px)', height: 'calc(100% - var(--safe-top, 0px) - var(--safe-bottom, 0px))' },
+      }}
     >
-      {opened && <ViewerBody files={files} index={index} onIndexChange={onIndexChange} onClose={onClose} />}
+      {last.current && <ViewerBody {...last.current} leaving={!opened} onIndexChange={onIndexChange} onClose={onClose} />}
     </Modal>
   );
 };

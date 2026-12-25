@@ -3,6 +3,7 @@ import { Input, Stack, Text } from '@mantine/core';
 import { AppSegmentedControl } from '../../../components/AppSegmentedControl';
 import { PathInput } from '../../../components/PathInput';
 import type { SkillConfigProps } from './types';
+import { ImageCompressionField } from './ImageCompressionField';
 
 export const ScreenCaptureConfig: React.FC<SkillConfigProps> = ({ step, onChange, t }) => (
   <Stack gap="xs">
@@ -19,6 +20,7 @@ export const ScreenCaptureConfig: React.FC<SkillConfigProps> = ({ step, onChange
         size="sm"
       />
     </Input.Wrapper>
+    <ImageCompressionField t={t} value={step.config.imageCompression} onChange={(imageCompression) => onChange({ ...step.config, imageCompression })} />
     <PathInput
       label={t('flow.skill.capture.output')}
       placeholder={t('flow.skill.capture.output.placeholder')}

@@ -1,5 +1,6 @@
 import React from 'react';
-import { ActionIcon, Menu as MMenu, Tooltip } from '@mantine/core';
+import { ActionIcon, Tooltip } from '@mantine/core';
+import { Menu as MMenu } from '../AppMenu';
 import { Pin, PinOff } from 'lucide-react';
 import type { OutputFile } from '../../../../shared/types';
 

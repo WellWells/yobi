@@ -1,12 +1,16 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Menu } from '@mantine/core';
+import { Menu } from '../AppMenu';
 import { ClipboardPaste, Copy, Scissors, TextSelect } from 'lucide-react';
 import { ContextMenuPortal } from '../ContextMenuPortal';
 import { ShortcutHint } from '../ShortcutHint';
 import { copyToClipboard } from '../../hooks/useCopyFeedback';
+import { useHandheld } from '../../hooks/useHandheld';
 import { useI18nStore } from '../../store/i18nStore';
 import { isMac } from '../../utils/keyLabels';
-import { deleteFromField, insertIntoField, keepsSelectionOnPress, pasteIntoField, resolveTextMenuTarget, restoreField, type FieldTarget, type TextMenuTarget } from './textMenuTarget';
+import {
+  deleteFromField, insertIntoField, keepsSelectionOnPress, pasteIntoField, resolveTextMenuTarget, restoreField, takesInsertedText,
+  type FieldTarget, type TextMenuTarget,
+} from './textMenuTarget';
 import { textMenuExtraFor, type TextMenuExtra } from './textMenuExtras';
 
 interface OpenMenu {
@@ -37,7 +41,10 @@ export const TextContextMenu: React.FC = () => {
 
   const dropdownRef = useRef<HTMLDivElement | null>(null);
 
+  const handheld = useHandheld();
+
   useEffect(() => {
+    if (handheld) return undefined;
     const onPress = (e: MouseEvent) => {
       if (keepsSelectionOnPress(e, isMac)) e.preventDefault();
     };
@@ -46,7 +53,7 @@ export const TextContextMenu: React.FC = () => {
       const target = resolveTextMenuTarget(e.target, window.getSelection()?.toString() ?? '');
       if (!target) return;
       e.preventDefault();
-      const extra = target.kind === 'field' && !target.el.readOnly && !target.el.disabled ? textMenuExtraFor(target.el) : null;
+      const extra = target.kind === 'field' && takesInsertedText(target.el) ? textMenuExtraFor(target.el) : null;
       const point = menuPoint(e, target);
       setMenu({ ...point, target, extra, fromKeyboard: point.x !== e.clientX || point.y !== e.clientY });
     };
@@ -56,7 +63,7 @@ export const TextContextMenu: React.FC = () => {
       window.removeEventListener('mousedown', onPress, true);
       window.removeEventListener('contextmenu', onContextMenu);
     };
-  }, []);
+  }, [handheld]);
 
   useEffect(() => {
     if (!menu) return;
@@ -116,7 +123,7 @@ export const TextContextMenu: React.FC = () => {
     await copyToClipboard(selectedSlice(target));
   };
   const paste = async () => {
-    const text = await navigator.clipboard.readText().catch(() => '');
+    const text = await navigator.clipboard?.readText().catch(() => '');
     if (text) pasteIntoField(target, text);
     else restoreField(target);
   };
@@ -147,7 +154,7 @@ export const TextContextMenu: React.FC = () => {
       {extra && (
         <>
           <Menu.Divider />
-          {extra(insert)}
+          {extra(insert, close)}
         </>
       )}
     </ContextMenuPortal>

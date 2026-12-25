@@ -1,12 +1,13 @@
 export interface AgentWriteOutcome {
   attempted: number;
   succeeded: number;
+  unconfirmed?: number;
 }
 
 export const NO_WRITES: AgentWriteOutcome = { attempted: 0, succeeded: 0 };
 
 export function writesAllFailed(writes: AgentWriteOutcome | undefined): boolean {
-  return writes !== undefined && writes.attempted > 0 && writes.succeeded === 0;
+  return writes !== undefined && writes.attempted > 0 && writes.succeeded === 0 && !writes.unconfirmed;
 }
 
 export function withWriteFailureNotice(

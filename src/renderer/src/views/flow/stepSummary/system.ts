@@ -1,4 +1,5 @@
 import { resolveSysInfoSelection } from '../../../../../shared/sysinfoFields';
+import { paramOf, readInteger } from '../../../../../shared/actions';
 import { cut, flagged, isNamed, lines, list, middle, num, ok, outputToken, parts, t, unset, value, wholeRef } from './core';
 import type { StepSummaryContext, Summarizer } from './types';
 
@@ -82,7 +83,7 @@ const restartApp: Summarizer = (_step, ctx) => {
   return after > 0 ? flagged(summary, 'warning', t(ctx, 'flow.summary.restart.after', { count: after })) : summary;
 };
 
-const MAX_DELAY_MS = 3_600_000;
+const DELAY_MS = paramOf('delay', 'delayMs');
 
 export function delayText(ctx: StepSummaryContext, ms: number): string {
   if (ms >= 60_000 && ms % 6_000 === 0) return t(ctx, 'flow.summary.delay.minutes', { count: num(ctx, ms / 60_000, 1) });
@@ -92,13 +93,15 @@ export function delayText(ctx: StepSummaryContext, ms: number): string {
 
 const delay: Summarizer = (step, ctx) => {
   const raw = value(step, 'delayMs');
-  const ms = raw === '' ? 1_000 : Number(raw);
+  const read = readInteger(DELAY_MS, raw);
   const named = isNamed(step, ctx.t);
   const shape = (what: string) => (named ? ok(step.label.trim(), what) : ok(what));
   if (wholeRef(raw)) return shape(t(ctx, 'flow.summary.delay.wait', { time: raw }));
-  if (!Number.isFinite(ms) || ms < 0) return flagged(shape(t(ctx, 'flow.summary.delay.wait', { time: raw })), 'error', t(ctx, 'flow.summary.delay.notNumber'));
-  if (ms > MAX_DELAY_MS) return shape(t(ctx, 'flow.summary.delay.capped', { time: delayText(ctx, MAX_DELAY_MS) }));
-  return shape(t(ctx, 'flow.summary.delay.wait', { time: delayText(ctx, ms) }));
+  if (read.state === 'bad' || read.state === 'low' || read.state === 'reference') {
+    return flagged(shape(t(ctx, 'flow.summary.delay.wait', { time: raw })), 'error', t(ctx, 'flow.summary.delay.notNumber'));
+  }
+  if (read.state === 'high') return shape(t(ctx, 'flow.summary.delay.capped', { time: delayText(ctx, read.value) }));
+  return shape(t(ctx, 'flow.summary.delay.wait', { time: delayText(ctx, read.value) }));
 };
 
 const comment: Summarizer = (step, ctx) => {

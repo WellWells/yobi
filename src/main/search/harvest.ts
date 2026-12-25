@@ -274,11 +274,13 @@ async function fetchClean(hit: SerpHit, signal: AbortSignal): Promise<{ page: Re
   let publishedAt = '';
   let status = 0;
   let scripted = false;
+  let whole = false;
   if (policy.readsRaw(host)) {
     try {
       const raw = await readRawPage(hit.url, host, policy, assertPublicHost, signal);
-      ({ status, scripted, text, title, publishedAt } = raw);
+      ({ status, scripted, whole, text, title, publishedAt } = raw);
       if (raw.walled) {
+        whole = false;
         text = '';
         title = '';
         publishedAt = '';
@@ -288,12 +290,13 @@ async function fetchClean(hit: SerpHit, signal: AbortSignal): Promise<{ page: Re
   }
   if (GONE_STATUSES.has(status)) {
     if (text.length >= MIN_TEXT_CHARS || !scripted) throw new PageUnreadableError(`HTTP ${status}`);
+    whole = false;
     text = '';
     title = '';
     publishedAt = '';
   }
 
-  if (text.length < MIN_TEXT_CHARS) {
+  if (!whole && text.length < MIN_TEXT_CHARS) {
     if (signal.aborted) throw new Error('page fetch cancelled (deadline exceeded)');
     assertNotPaused(policy, host);
     await policy.waitTurn(host, signal);
@@ -309,14 +312,15 @@ async function fetchClean(hit: SerpHit, signal: AbortSignal): Promise<{ page: Re
     if (isVerificationWall(html, rendered.cleanedText.length)) {
       throw new PageUnreadableError(VERIFICATION_WALL_FAILURE);
     }
-    if (rendered.cleanedText.length > text.length) {
+    if (rendered.whole || rendered.cleanedText.length > text.length) {
       text = rendered.cleanedText;
+      whole = rendered.whole;
       if (rendered.title && rendered.title !== hit.url) title = rendered.title;
     }
     if (!publishedAt) publishedAt = extractPublishedAt(html);
   }
 
-  if (text.length < MIN_TEXT_CHARS) {
+  if (!whole && text.length < MIN_TEXT_CHARS) {
     const message = `too little readable text (${text.length} chars)`;
     throw status === 429 || status >= 500 ? new Error(message) : new PageUnreadableError(message);
   }

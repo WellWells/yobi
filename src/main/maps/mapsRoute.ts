@@ -1,5 +1,5 @@
 import { at, listAt, numberAt, textAt } from './googleJson';
-import { GOOGLE_ORIGIN, UNREADABLE, readPreloaded, type MapsFetch } from './mapsSource';
+import { GOOGLE_ORIGIN, UNREADABLE, readPageAnswer, type PageAnswerFetch } from './mapsSource';
 import { placeLink } from './placeNode';
 
 export const TRAVEL_MODES = { drive: 0, scooter: 9, transit: 3, walk: 2, bike: 1 } as const;
@@ -175,19 +175,22 @@ export function parseRoute(root: unknown, asked: readonly Waypoint[], link: stri
   return { stops: waypoints.map((waypoint) => parseStop(at(waypoint, 0))), trips: trips.map(parseTrip), minutesByMode, link };
 }
 
-function readDirections(fetch: MapsFetch, link: string, hl: string, signal?: AbortSignal): Promise<unknown[]> {
-  return readPreloaded(fetch, `${link}?hl=${encodeURIComponent(hl)}`, 'directions', signal);
+function readDirections(pageAnswer: PageAnswerFetch, link: string, mode: TravelMode, hl: string, signal?: AbortSignal): Promise<unknown[]> {
+  const question = { kind: 'directions', about: `!20m\\d+!1e${TRAVEL_MODES[mode]}!` } as const;
+  return readPageAnswer(pageAnswer, `${link}?hl=${encodeURIComponent(hl)}`, question, signal);
 }
 
 export async function readRoute(
-  fetch: MapsFetch,
+  pageAnswer: PageAnswerFetch,
   stops: readonly Waypoint[],
   options: { mode: TravelMode; time?: RouteTime; hl: string; signal?: AbortSignal },
 ): Promise<RouteAnswer> {
   const link = routeUrl(stops, options.mode, options.time);
-  return parseRoute(await readDirections(fetch, link, options.hl, options.signal), stops, link);
+  return parseRoute(await readDirections(pageAnswer, link, options.mode, options.hl, options.signal), stops, link);
 }
 
-export async function settledId(fetch: MapsFetch, text: string, hl: string, signal?: AbortSignal): Promise<string> {
-  return textAt(await readDirections(fetch, routeUrl([{ text }, { text }], 'drive'), hl, signal), 0, 0, 0, 0, 0, 1);
+export async function settledId(pageAnswer: PageAnswerFetch, text: string, hl: string, signal?: AbortSignal): Promise<string> {
+  const [stop] = listAt(await readDirections(pageAnswer, routeUrl([{ text }, { text }], 'drive'), 'drive', hl, signal), 0, 0);
+  if (stop === undefined) throw new Error(UNREADABLE);
+  return textAt(stop, 0, 0, 1);
 }

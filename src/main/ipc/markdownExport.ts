@@ -1,4 +1,4 @@
-import { app, ipcMain } from 'electron';
+import { ipcMain } from 'electron';
 import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
 import { IPC } from '../../shared/types';
@@ -7,14 +7,16 @@ import { conversationPlainMarkdown } from '../../shared/conversationPlain';
 import type { NotionDisplayLabels } from '../../shared/notion/notionDisplay';
 import { getMainWindow, sendLog } from '../helpers';
 import { getLangCache, t } from '../i18n';
+import { currentWebCaller } from '../webClient/webCaller';
 import { isAllowedFilePath, showSaveDialogForWin } from './context';
+
+let lastExportFolder = '';
 
 export interface MarkdownExportIo {
   isAllowed: (filePath: string) => Promise<boolean>;
   read: (filePath: string) => Promise<string>;
   pickTarget: (defaultPath: string) => Promise<string | null>;
   write: (target: string, text: string) => Promise<void>;
-  defaultDir: () => string;
   notionLabels: () => NotionDisplayLabels;
 }
 
@@ -22,9 +24,10 @@ export async function exportConversationMarkdown(filePath: unknown, io: Markdown
   if (typeof filePath !== 'string' || !await io.isAllowed(filePath)) return { ok: false, error: 'invalid' };
   try {
     const text = conversationPlainMarkdown(await io.read(filePath), io.notionLabels());
-    const target = await io.pickTarget(path.join(io.defaultDir(), path.basename(filePath)));
+    const target = await io.pickTarget(path.join(lastExportFolder, path.basename(filePath)));
     if (!target) return { ok: false, canceled: true };
     await io.write(target, `${text}\n`);
+    if (!currentWebCaller()) lastExportFolder = path.dirname(target);
     return { ok: true, filePath: target };
   } catch (err: unknown) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -42,7 +45,6 @@ const electronIo: MarkdownExportIo = {
     return picked.canceled || !picked.filePath ? null : picked.filePath;
   },
   write: (target, text) => fs.writeFile(target, text, 'utf-8'),
-  defaultDir: () => app.getPath('documents'),
   notionLabels: () => ({ unsupported: t(getLangCache(), 'notion.block.unsupported') }),
 };
 

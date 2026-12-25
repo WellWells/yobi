@@ -2,7 +2,7 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { DOCUMENTS_META_KEY, PICTURES_META_KEY } from '../mcp/mcpTypes';
+import { DOCUMENTS_META_KEY } from '../mcp/mcpTypes';
 
 export interface AttachmentMoveDeps {
   save: (name: string, content: Buffer) => Promise<string>;
@@ -72,15 +72,12 @@ async function rewrite(node: unknown, root: string, deps: AttachmentMoveDeps, sa
   }
 }
 
-function withoutBridgeFiles(result: CallToolResult): CallToolResult {
-  const meta = result._meta;
-  if (!meta || !(DOCUMENTS_META_KEY in meta || PICTURES_META_KEY in meta)) return result;
-  const { [DOCUMENTS_META_KEY]: _documents, [PICTURES_META_KEY]: _pictures, ...rest } = meta;
-  return { ...result, _meta: rest };
+function withoutBridgeMeta({ _meta: _ignored, ...result }: CallToolResult): CallToolResult {
+  return result;
 }
 
 export async function finishThunderbirdCall(toolName: string, reply: CallToolResult, deps: AttachmentMoveDeps): Promise<CallToolResult> {
-  const result = withoutBridgeFiles(reply);
+  const result = withoutBridgeMeta(reply);
   if (!MOVED_TOOLS.has(toolName) || result.isError === true || !result.content?.some((item) => item.type === 'text' && item.text.includes('filePath'))) return result;
   const root = (await realOrNull(deps.tempRoot ?? thunderbirdTempRoot())) ?? (deps.tempRoot ?? thunderbirdTempRoot());
   const saved: string[] = [];
@@ -101,5 +98,5 @@ export async function finishThunderbirdCall(toolName: string, reply: CallToolRes
     content.push({ ...item, text: JSON.stringify(parsed) });
   }
   if (saved.length === 0) return { ...result, content };
-  return { ...result, content, _meta: { ...(result._meta ?? {}), [DOCUMENTS_META_KEY]: saved } };
+  return { ...result, content, _meta: { [DOCUMENTS_META_KEY]: saved } };
 }

@@ -320,6 +320,15 @@ export const SHORTCUTS = [
     lockReasonKey: 'settings.shortcut.lock.composer',
   },
   {
+    id: 'flow.externalEditor',
+    group: 'flow',
+    scope: { kind: 'widget', owner: 'stepField' },
+    defaultCombo: 'Control+G',
+    rebindable: false,
+    hintKey: 'settings.shortcut.flow.externalEditor.hint',
+    lockReasonKey: 'settings.shortcut.lock.convention',
+  },
+  {
     id: 'composer.pastePath',
     group: 'chat',
     scope: { kind: 'widget', owner: 'composer' },

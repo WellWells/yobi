@@ -4,7 +4,7 @@ export const TURN_MEDIA_SCHEME = 'yobi-media';
 
 export type TurnMediaKind = 'image' | 'video' | 'audio';
 
-const IMAGE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif']);
+const IMAGE_EXTENSIONS = new Set(['jpg', 'jpeg', 'jfif', 'png', 'webp', 'gif', 'avif', 'bmp', 'ico']);
 const VIDEO_EXTENSIONS = new Set(['mp4', 'webm', 'mov', 'm4v']);
 const AUDIO_EXTENSIONS = new Set(['mp3', 'm4a']);
 
@@ -13,6 +13,10 @@ const OPENABLE_TEXT_EXTENSIONS = new Set(['txt', 'md', 'markdown', 'csv', 'tsv',
 const MIME_TYPES: Record<string, string> = {
   jpg: 'image/jpeg',
   jpeg: 'image/jpeg',
+  jfif: 'image/jpeg',
+  avif: 'image/avif',
+  bmp: 'image/bmp',
+  ico: 'image/x-icon',
   png: 'image/png',
   webp: 'image/webp',
   gif: 'image/gif',

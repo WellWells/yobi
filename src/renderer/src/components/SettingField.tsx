@@ -1,5 +1,6 @@
 import React, { useId } from 'react';
 import { Group, Stack, Text } from '@mantine/core';
+import styles from '../styles/SettingRow.module.css';
 import { FieldLabelContext } from './fieldLabel';
 
 export interface SettingFieldProps {
@@ -11,9 +12,9 @@ export interface SettingFieldProps {
 
 export const SettingField: React.FC<SettingFieldProps> = ({ label, hint, children, action }) => {
   const labelId = useId();
-  const title = <Text id={labelId} fz="var(--font-size-base)" fw={600} c="var(--mantine-color-default-color)">{label}</Text>;
+  const title = <Text id={labelId} className={styles.name} fz="var(--font-size-base)" c="var(--mantine-color-default-color)">{label}</Text>;
   return (
-    <Stack gap={6}>
+    <Stack gap={6} data-setting="field">
       {action ? (
         <Group justify="space-between" align="center" wrap="nowrap" gap={8}>
           {title}
@@ -21,7 +22,7 @@ export const SettingField: React.FC<SettingFieldProps> = ({ label, hint, childre
         </Group>
       ) : title}
       <FieldLabelContext value={labelId}>{children}</FieldLabelContext>
-      {hint && <Text fz="var(--font-size-sm)" c="dimmed" lh={1.6}>{hint}</Text>}
+      {hint && <Text fz="var(--font-size-sm)" c="dimmed" className={styles.hint}>{hint}</Text>}
     </Stack>
   );
 };

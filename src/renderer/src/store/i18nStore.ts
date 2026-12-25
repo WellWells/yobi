@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { onIdle } from '../utils/idle';
+import { isWebClient } from '../utils/webClient';
 
 type Translations = Record<string, string>;
 const FALLBACK_LOCALE = 'en-US';
@@ -93,7 +94,7 @@ export const useI18nStore = create<I18nState>((set, get) => ({
     const { locale: persistedLocale, setByUser } = await window.electronAPI.getCurrentLocale();
 
     let resolvedLocale: string;
-    if (setByUser) {
+    if (setByUser || isWebClient()) {
       resolvedLocale = findBestLocaleMatch(list, persistedLocale) ?? FALLBACK_LOCALE;
     } else {
       resolvedLocale = resolveUiLocale(list, []);

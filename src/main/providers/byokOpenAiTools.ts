@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { repeatsAField } from '../../shared/llmJsonWhole';
 import { byokMessages } from './byokCore';
 import type { ByokNativeReply, ByokPrompt, ByokToolCall, ByokToolSpec } from './byokCore';
 
@@ -48,7 +49,7 @@ export function parseToolArguments(text: string): Pick<ByokToolCall, 'input' | '
   if (!text.trim()) return { input: {} };
   try {
     const parsed: unknown = JSON.parse(text);
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return { input: parsed as Record<string, unknown> };
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && !repeatsAField(text)) return { input: parsed as Record<string, unknown> };
   } catch {
   }
   return { input: {}, invalidArguments: text };

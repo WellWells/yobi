@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Box, Image, UnstyledButton } from '@mantine/core';
-import { turnMediaKind, turnMediaUrl } from '../../../../../shared/turnMedia';
+import { turnMediaKind } from '../../../../../shared/turnMedia';
+import { mediaSrc } from '../../../utils/mediaSrc';
 import styles from './MediaViewer.module.css';
 
 export const STRIP_HEIGHT = 80;
@@ -54,7 +55,7 @@ export const ThumbStrip: React.FC<{
               {turnMediaKind(file) === 'video' ? (
                 <Box
                   component="video"
-                  src={`${turnMediaUrl(file)}#t=0.1`}
+                  src={`${mediaSrc(file)}#t=0.1`}
                   preload="metadata"
                   muted
                   tabIndex={-1}
@@ -63,7 +64,7 @@ export const ThumbStrip: React.FC<{
                 />
               ) : (
                 <Image
-                  src={turnMediaUrl(file)}
+                  src={mediaSrc(file)}
                   draggable={false}
                   onLoad={(event) => remember(file, event.currentTarget.naturalWidth, event.currentTarget.naturalHeight)}
                   style={fill}

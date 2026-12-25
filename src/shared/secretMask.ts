@@ -15,6 +15,7 @@ const STRUCTURED: SecretPattern[] = [
   { re: /\bxapp-\d-[0-9A-Za-z-]{10,}\b/g, label: 'TOKEN' },
   { re: /(?<!\d)\d{8,10}:AA[\w-]{33}(?![\w-])/g, label: 'TOKEN' },
   { re: /\b(?:gsk_|xai-|pplx-)[A-Za-z0-9]{20,}\b/g, label: 'TOKEN' },
+  { re: /\byobi_[A-Za-z0-9_-]{43}(?![\w-])/g, label: 'TOKEN' },
   { re: /\b(?:ntn|secret)_[A-Za-z0-9]{40,}\b/g, label: 'TOKEN' },
   { re: /\bglpat-[A-Za-z0-9_-]{20,}\b/g, label: 'TOKEN' },
   { re: /\bdop_v1_[a-f0-9]{64}\b/g, label: 'TOKEN' },

@@ -3,7 +3,7 @@ name: legal-advisor
 description: Taiwan legal questions answered from statutes and real court judgments (法律諮詢、這樣違法嗎、會不會被告、可以告嗎、要賠多少、判決怎麼判、法院見解、民法第幾條、刑法、繼承、車禍、租屋、借錢不還、離婚、詐騙、誹謗、加班費、資遣、欠薪、解僱、職災). Use when the user describes a legal situation, including a workplace dispute, or asks what a law, article, case or judgment says.
 metadata:
   author: Yobi
-  version: "1.0.0"
+  version: "1"
 ---
 
 # Legal Research Adviser (Taiwan)

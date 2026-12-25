@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Menu as MMenu, Stack, Text } from '@mantine/core';
+import { Stack, Text } from '@mantine/core';
+import { Menu as MMenu } from './AppMenu';
 import {
   ArrowUpRight, BookOpen, Bug, Check, ChevronsUpDown, CircleQuestionMark, Download, Info, KeyRound, Keyboard, Languages,
   Monitor, Moon, Palette, ScrollText, Settings, Sun, Tag, type LucideIcon,
@@ -14,6 +15,7 @@ import { updateStatus, useUpdateStore } from '../store/useUpdateStore';
 import { secretFailureCategory, useSecretHealthStore } from '../store/secretHealthStore';
 import { useResolvedCombo } from '../store/shortcutStore';
 import { fillTemplate } from '../../../shared/fillTemplate';
+import { previewOn } from '../utils/hoverPreview';
 import { GITHUB_ISSUES_URL, GITHUB_RELEASES_URL, howItWorksUrl } from '../config/projectLinks';
 import { ShortcutHint } from './ShortcutHint';
 import { SidebarActionRow } from './SidebarActionRow';
@@ -66,6 +68,97 @@ const ClearThemePreviewOnClose: React.FC = () => {
   return null;
 };
 
+export const AppearanceSub: React.FC<{ onMore?: () => void }> = ({ onMore }) => {
+  const t = useI18nStore((s) => s.t);
+  const { preference, setTheme, previewTheme } = useThemeStore(useShallow((s) => ({
+    preference: s.preference,
+    setTheme: s.setTheme,
+    previewTheme: s.previewTheme,
+  })));
+  return (
+    <MMenu.Sub position="right-end" offset={6}>
+      <MMenu.Sub.Target>
+        <MMenu.Sub.Item leftSection={<Palette size={ICON} />}>
+          <ValueLabel label={t('settings.group.appearance')} value={t(`settings.theme.${preference}`)} />
+        </MMenu.Sub.Item>
+      </MMenu.Sub.Target>
+      <MMenu.Sub.Dropdown onMouseLeave={() => previewTheme(null)}>
+        <ClearThemePreviewOnClose />
+        {}
+        {MENU_THEME_MODES.map((mode) => (
+          <MenuChoiceItem
+            key={mode}
+            kind="radio"
+            checked={preference === mode}
+            onClick={() => setTheme(mode)}
+            {...previewOn(() => previewTheme(mode))}
+            icon={React.createElement(THEME_MODE_ICON[mode], { size: ICON })}
+            rightSection={preference === mode ? CHECK_MARK : null}
+          >
+            {t(`settings.theme.${mode}`)}
+          </MenuChoiceItem>
+        ))}
+        {onMore && (
+          <>
+            <MMenu.Divider />
+            <MMenu.Item
+              leftSection={<Palette size={ICON} />}
+              {...previewOn(() => previewTheme(null))}
+              onClick={onMore}
+            >
+              {t('nav.menu.moreThemes')}
+            </MMenu.Item>
+          </>
+        )}
+      </MMenu.Sub.Dropdown>
+    </MMenu.Sub>
+  );
+};
+
+export function useLocaleName(): (code: string) => string {
+  const localeTranslations = useI18nStore((s) => s.localeTranslations);
+  return (code) => {
+    const name = localeTranslations[code]?.['language.name.self'];
+    return typeof name === 'string' && name.trim() ? name : code;
+  };
+}
+
+export const LanguageSub: React.FC = () => {
+  const t = useI18nStore((s) => s.t);
+  const { locale, availableLocales, setLocale } = useI18nStore(useShallow((s) => ({
+    locale: s.locale,
+    availableLocales: s.availableLocales,
+    setLocale: s.setLocale,
+  })));
+  const localeName = useLocaleName();
+  return (
+    <MMenu.Sub position="right-end" offset={6}>
+      <MMenu.Sub.Target>
+        <MMenu.Sub.Item leftSection={<Languages size={ICON} />}>
+          <ValueLabel label={t('settings.language')} value={localeName(locale)} />
+        </MMenu.Sub.Item>
+      </MMenu.Sub.Target>
+      <MMenu.Sub.Dropdown mah={360} style={{ overflowY: 'auto' }}>
+        {}
+        {availableLocales.map((code) => (
+          <MMenu.RadioItem
+            key={code}
+            value={code}
+            lang={code}
+            checked={locale === code}
+            onClick={() => { void setLocale(code); }}
+            closeMenuOnClick
+            styles={HIDE_INDICATOR}
+            rightSection={locale === code ? CHECK_MARK : null}
+          >
+            {localeName(code)}
+          </MMenu.RadioItem>
+        ))}
+      </MMenu.Sub.Dropdown>
+    </MMenu.Sub>
+  );
+};
+
 const EXTERNAL_MARK = <ArrowUpRight size={12} color="var(--text-muted)" aria-hidden />;
 
 interface SettingsMenuDropdownProps {
@@ -76,28 +169,22 @@ function openExternal(url: string): void {
   void window.electronAPI.openExternalUrl(url);
 }
 
+export const HowItWorksItem: React.FC = () => {
+  const t = useI18nStore((s) => s.t);
+  const locale = useI18nStore((s) => s.locale);
+  return (
+    <MMenu.Item leftSection={<BookOpen size={ICON} />} rightSection={EXTERNAL_MARK} onClick={() => openExternal(howItWorksUrl(locale))}>
+      {t('about.disclosure.title')}
+    </MMenu.Item>
+  );
+};
+
 export const SettingsMenuDropdown: React.FC<SettingsMenuDropdownProps> = ({ version }) => {
   const t = useI18nStore((s) => s.t);
-  const { locale, availableLocales, localeTranslations, setLocale } = useI18nStore(useShallow((s) => ({
-    locale: s.locale,
-    availableLocales: s.availableLocales,
-    localeTranslations: s.localeTranslations,
-    setLocale: s.setLocale,
-  })));
-  const { preference, setTheme, previewTheme } = useThemeStore(useShallow((s) => ({
-    preference: s.preference,
-    setTheme: s.setTheme,
-    previewTheme: s.previewTheme,
-  })));
   const { setView, openSettingsCategory } = useAppStore(useShallow((s) => ({ setView: s.setView, openSettingsCategory: s.openSettingsCategory })));
   const statuses = useSettingsMenuStatus();
   const settingsCombo = useResolvedCombo('nav.openSettings');
   const shortcutsCombo = useResolvedCombo('nav.openShortcuts');
-
-  const localeName = (code: string): string => {
-    const name = localeTranslations[code]?.['language.name.self'];
-    return typeof name === 'string' && name.trim() ? name : code;
-  };
 
   const statusIcon: Record<MenuStatus['id'], LucideIcon> = { secrets: KeyRound, update: Download };
   const runStatus = (id: MenuStatus['id']): void => {
@@ -128,65 +215,9 @@ export const SettingsMenuDropdown: React.FC<SettingsMenuDropdownProps> = ({ vers
 
       <MMenu.Divider />
 
-      <MMenu.Sub position="right-end" offset={6}>
-        <MMenu.Sub.Target>
-          <MMenu.Sub.Item leftSection={<Palette size={ICON} />}>
-            <ValueLabel label={t('settings.group.appearance')} value={t(`settings.theme.${preference}`)} />
-          </MMenu.Sub.Item>
-        </MMenu.Sub.Target>
-        <MMenu.Sub.Dropdown onMouseLeave={() => previewTheme(null)}>
-          <ClearThemePreviewOnClose />
-          {}
-          {MENU_THEME_MODES.map((mode) => (
-            <MenuChoiceItem
-              key={mode}
-              kind="radio"
-              checked={preference === mode}
-              onClick={() => setTheme(mode)}
-              onMouseEnter={() => previewTheme(mode)}
-              onFocus={() => previewTheme(mode)}
-              icon={React.createElement(THEME_MODE_ICON[mode], { size: ICON })}
-              rightSection={preference === mode ? CHECK_MARK : null}
-            >
-              {t(`settings.theme.${mode}`)}
-            </MenuChoiceItem>
-          ))}
-          <MMenu.Divider />
-          <MMenu.Item
-            leftSection={<Palette size={ICON} />}
-            onMouseEnter={() => previewTheme(null)}
-            onFocus={() => previewTheme(null)}
-            onClick={() => openSettingsCategory('appearance')}
-          >
-            {t('nav.menu.moreThemes')}
-          </MMenu.Item>
-        </MMenu.Sub.Dropdown>
-      </MMenu.Sub>
+      <AppearanceSub onMore={() => openSettingsCategory('appearance')} />
 
-      <MMenu.Sub position="right-end" offset={6}>
-        <MMenu.Sub.Target>
-          <MMenu.Sub.Item leftSection={<Languages size={ICON} />}>
-            <ValueLabel label={t('settings.language')} value={localeName(locale)} />
-          </MMenu.Sub.Item>
-        </MMenu.Sub.Target>
-        <MMenu.Sub.Dropdown mah={360} style={{ overflowY: 'auto' }}>
-          {}
-          {availableLocales.map((code) => (
-            <MMenu.RadioItem
-              key={code}
-              value={code}
-              lang={code}
-              checked={locale === code}
-              onClick={() => { void setLocale(code); }}
-              closeMenuOnClick
-              styles={HIDE_INDICATOR}
-              rightSection={locale === code ? CHECK_MARK : null}
-            >
-              {localeName(code)}
-            </MMenu.RadioItem>
-          ))}
-        </MMenu.Sub.Dropdown>
-      </MMenu.Sub>
+      <LanguageSub />
 
       <MMenu.Divider />
 
@@ -195,9 +226,7 @@ export const SettingsMenuDropdown: React.FC<SettingsMenuDropdownProps> = ({ vers
           <MMenu.Sub.Item leftSection={<CircleQuestionMark size={ICON} />}>{t('nav.menu.help')}</MMenu.Sub.Item>
         </MMenu.Sub.Target>
         <MMenu.Sub.Dropdown>
-          <MMenu.Item leftSection={<BookOpen size={ICON} />} rightSection={EXTERNAL_MARK} onClick={() => openExternal(howItWorksUrl(locale))}>
-            {t('about.disclosure.title')}
-          </MMenu.Item>
+          <HowItWorksItem />
           <MMenu.Item leftSection={<Keyboard size={ICON} />} rightSection={<ShortcutHint combo={shortcutsCombo} />} onClick={() => openSettingsCategory('shortcuts')}>
             {t('settings.group.shortcuts')}
           </MMenu.Item>
@@ -221,7 +250,7 @@ export const SettingsMenuDropdown: React.FC<SettingsMenuDropdownProps> = ({ vers
   );
 };
 
-const MENU_STYLES = {
+export const MENU_STYLES = {
   item: { fontSize: 'var(--font-size-md)' },
 } as const;
 

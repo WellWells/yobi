@@ -1,5 +1,5 @@
 import type { ChatSummary, ReaderAccess } from './reader';
-import { MAX_LIMIT, parseMessageRow, saneLimit, type ParsedMessage } from './schema';
+import { MAX_LIMIT, saneLimit, type MessageRow, type ParsedMessage } from './schema';
 import { markThreadRoot, type ThreadRoot } from './lineThreadMark';
 import { freshness, isBehind, STALE_SLACK_MS, timeIso, type Freshness } from './lineFreshness';
 import { effectiveReadLimit, inSpan, limitTimed, pageSpan, rangeMs, readRange, sortTimed, type RangeOptions, type Timed } from './lineReadRange';
@@ -21,13 +21,12 @@ export interface ReadResult {
 export interface ReadContext {
   acc: ReaderAccess;
   parse: (row: Record<string, unknown>) => ParsedMessage;
-  contacts: Map<string, string>;
-  own: Set<string>;
+  message: (row: MessageRow) => ParsedMessage;
   roots: Map<string, ThreadRoot>;
 }
 
 export function readContext(acc: ReaderAccess): ReadContext {
-  return { acc, parse: acc.parser(), contacts: acc.contacts(), own: acc.ownMids(), roots: acc.threadRoots() };
+  return { acc, parse: acc.parser(), message: acc.message, roots: acc.threadRoots() };
 }
 
 function online(server: OnlineServer | null): server is OnlineServer {
@@ -39,8 +38,9 @@ function createdOf(m: SquareMessage): number {
 }
 
 export function squareToMessage(ctx: ReadContext, m: SquareMessage, thread: string): ParsedMessage {
-  const msg = parseMessageRow(m.row, ctx.contacts, ctx.own);
+  const msg = ctx.message(m.row);
   msg.id = m.id;
+  if (m.sender && msg.sender === m.row._from) msg.sender = m.sender;
   if (thread) msg.thread_id = thread;
   else markThreadRoot(msg, ctx.roots);
   return msg;
@@ -65,10 +65,38 @@ function readStored(ctx: ReadContext, chat: ChatSummary, opt: RangeOptions): Rea
   if (timed.length > 0 && timed.length === effectiveReadLimit(opt)) {
     ({ lo, hi } = pageSpan(lo, hi, timed[0].created, timed[timed.length - 1].created, opt.sinceSec !== 0));
   }
-  const threads = threadsInSpan(ctx, chat.chat_id, lo, hi).filter((t) => t.replies > 0);
-  res.threadsNotRead = threads.length;
-  res.repliesNotRead = threads.reduce((sum, t) => sum + t.replies, 0);
+  const threads = threadsInSpan(ctx, chat.chat_id, lo, hi);
+  const replies = storedReplies(ctx, chat.chat_id, lo, hi);
+  const stored = new Map<string, number>();
+  for (const { msg } of replies) stored.set(msg.thread_id ?? '', (stored.get(msg.thread_id ?? '') ?? 0) + 1);
+  if (replies.length > 0) {
+    const all = [...timed, ...replies];
+    all.sort((a, b) => a.created - b.created);
+    res.messages = all.map((t) => t.msg);
+  }
+  const missing = threads.map((t) => t.replies - (stored.get(t.id) ?? 0)).filter((n) => n > 0);
+  res.threadsNotRead = missing.length;
+  res.repliesNotRead = missing.reduce((sum, n) => sum + n, 0);
   return res;
+}
+
+function storedReplies(ctx: ReadContext, chatId: string, lo: number, hi: number): Timed[] {
+  return ctx.acc
+    .all(
+      'SELECT * FROM _message WHERE _chatId IN (SELECT _threadMid FROM _squareThread WHERE _chatMid=?) AND _createdTime>=? AND (?=0 OR _createdTime<=?) ORDER BY _createdTime',
+      [chatId, lo, hi, hi],
+    )
+    .map((row) => ({ msg: ctx.parse(row), created: Number(row._createdTime) || 0, main: false }));
+}
+
+function markRemoved(ctx: ReadContext, all: Timed[], server: OnlineServer | null): void {
+  if (!server || server.removed.size === 0) return;
+  for (const [i, t] of all.entries()) {
+    const thread = server.removed.get(t.msg.id ?? '');
+    if (!thread || t.msg.thread_id !== thread) continue;
+    const row: MessageRow = { _attribute: 1, _from: t.msg.sender_id ?? '', _createdTime: t.created };
+    all[i] = { ...t, msg: squareToMessage(ctx, { row, id: t.msg.id ?? '', chatMid: '', threadMid: thread, threadRoot: false, state: 0 }, thread) };
+  }
 }
 
 function threadMetaOf(row: Record<string, unknown>, id: string, chat: string): ThreadMeta {
@@ -110,12 +138,17 @@ async function readThreadChat(ctx: ReadContext, chat: ChatSummary, opt: RangeOpt
   const t = threadMeta(ctx, chat.chat_id);
   if (!t.chat) t.chat = chat.parent_chat_id ?? '';
   const all: Timed[] = [];
-  const seen = new Set<string>();
+  const seen = new Map<string, number>();
   const add = (msg: ParsedMessage, created: number): void => {
     const id = msg.id ?? '';
     if (seen.has(id)) return;
-    seen.add(id);
+    seen.set(id, all.length);
     all.push({ msg, created, main: false });
+  };
+  const fresher = (msg: ParsedMessage, created: number): void => {
+    const at = seen.get(msg.id ?? '');
+    if (at === undefined) add(msg, created);
+    else if (msg.id !== t.rootId && all[at].msg.type !== 'unsent') all[at] = { msg, created, main: false };
   };
   if (t.rootId) {
     const root = messageById(ctx, t.rootId);
@@ -138,10 +171,11 @@ async function readThreadChat(ctx: ReadContext, chat: ChatSummary, opt: RangeOpt
         server.report.threads++;
         complete = true;
       }
-      for (const m of replies) add(squareToMessage(ctx, m, t.id), createdOf(m));
+      for (const m of replies) fresher(squareToMessage(ctx, m, t.id), createdOf(m));
     }
   }
   const { lo, hi } = rangeMs(opt.sinceSec, opt.untilSec);
+  markRemoved(ctx, all, server);
   const span = inSpan(all, lo, hi);
   sortTimed(span);
   const messages = limitTimed(span, effectiveReadLimit(opt), opt.sinceSec !== 0).map((x) => x.msg);
@@ -191,6 +225,14 @@ async function readOpenChat(ctx: ReadContext, chat: ChatSummary, opt: RangeOptio
     threads = threads.slice(0, n);
   }
   const seen = new Set(all.map((t) => t.msg.id ?? ''));
+  const storedAt = new Map<string, number>();
+  for (const reply of storedReplies(ctx, chat.chat_id, lo, hi)) {
+    const id = reply.msg.id ?? '';
+    if (seen.has(id)) continue;
+    seen.add(id);
+    storedAt.set(id, all.length);
+    all.push(reply);
+  }
   for (const [i, t] of threads.entries()) {
     if (!server.isDown()) server.notify(`reading thread ${i + 1}/${threads.length} (${t.id}) from LINE's server`);
     const idx = rootAt.get(t.id);
@@ -209,11 +251,16 @@ async function readOpenChat(ctx: ReadContext, chat: ChatSummary, opt: RangeOptio
       }
     }
     for (const m of replies) {
-      if (seen.has(m.id)) continue;
-      seen.add(m.id);
-      all.push({ msg: squareToMessage(ctx, m, t.id), created: createdOf(m), main: false });
+      const at = storedAt.get(m.id);
+      if (at !== undefined && all[at].msg.type !== 'unsent') {
+        all[at] = { msg: squareToMessage(ctx, m, t.id), created: createdOf(m), main: false };
+      } else if (!seen.has(m.id)) {
+        seen.add(m.id);
+        all.push({ msg: squareToMessage(ctx, m, t.id), created: createdOf(m), main: false });
+      }
     }
   }
+  markRemoved(ctx, all, server);
   all = inSpan(all, lo, hi);
   sortTimed(all);
   return { messages: all.map((t) => t.msg), counted, complete };

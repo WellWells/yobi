@@ -1,7 +1,10 @@
 import React from 'react';
-import { ActionIcon, Badge, Box, Group, Loader, Menu, Stack, Text } from '@mantine/core';
+import { ActionIcon, Badge, Box, Group, Loader, Stack, Text } from '@mantine/core';
+import { Menu } from '../../../../components/AppMenu';
 import { KeyRound, LogIn, EllipsisVertical, Pencil, Plug, Trash, Unplug } from 'lucide-react';
 import { AppButton } from '../../../../components/AppButton';
+import { AtComputer } from '../../../../components/AtComputer';
+import { isWebClient } from '../../../../utils/webClient';
 import { DangerMenuItem } from '../../../../components/DangerMenuItem';
 import { TooltipTarget } from '../../../../components/TooltipTarget';
 import { Z_POPOVER } from '../../../../config/zLayers';
@@ -60,12 +63,25 @@ export const ConnectorCard: React.FC<ConnectorCardProps> = ({
   const interactive = connected && toolCount > 0;
   const kind = connectorCardAction(entry, server);
   const action = kind ? ACTION_LOOK[kind] : null;
+  const actionButton = action && (
+    <AppButton
+      variant="default"
+      size="compact-xs"
+      leftSection={action.icon}
+      onClick={server ? onConnect : onAdd}
+      style={{ flexShrink: 0 }}
+    >
+      {t(action.labelKey)}
+    </AppButton>
+  );
 
   return (
     <Box
       p={12}
       h="100%"
       className={classes.card}
+      data-setting="item"
+      data-mark="tile"
       data-interactive={interactive || undefined}
       style={{
         border: '1px solid var(--border)',
@@ -106,18 +122,10 @@ export const ConnectorCard: React.FC<ConnectorCardProps> = ({
 
         <Group gap={4} wrap="nowrap" align="center" style={{ flexShrink: 0 }} onClick={(e) => e.stopPropagation()}>
           {pending && <Loader size={16} />}
-          {!pending && action && (
-            <AppButton
-              variant="default"
-              size="compact-xs"
-              leftSection={action.icon}
-              onClick={server ? onConnect : onAdd}
-              style={{ flexShrink: 0 }}
-            >
-              {t(action.labelKey)}
-            </AppButton>
-          )}
-          {server && (
+          {}
+          {!pending && (kind === 'signIn' ? <AtComputer as="word">{actionButton}</AtComputer> : actionButton)}
+          {}
+          {server && (connected || !isWebClient()) && (
             <Menu position="bottom-end" withinPortal zIndex={Z_POPOVER}>
               <Menu.Target>
                 <TooltipTarget label={t('common.moreActions')} position="bottom">
@@ -132,12 +140,14 @@ export const ConnectorCard: React.FC<ConnectorCardProps> = ({
                     {t('settings.mcp.disconnect')}
                   </Menu.Item>
                 )}
-                <Menu.Item leftSection={<Pencil size={14} />} onClick={onEdit}>
-                  {t('settings.mcp.edit')}
-                </Menu.Item>
-                <DangerMenuItem leftSection={<Trash size={14} />} onClick={onRemove}>
-                  {t('settings.mcp.delete')}
-                </DangerMenuItem>
+                <AtComputer as="nothing">
+                  <Menu.Item leftSection={<Pencil size={14} />} onClick={onEdit}>
+                    {t('settings.mcp.edit')}
+                  </Menu.Item>
+                  <DangerMenuItem leftSection={<Trash size={14} />} onClick={onRemove}>
+                    {t('settings.mcp.delete')}
+                  </DangerMenuItem>
+                </AtComputer>
               </Menu.Dropdown>
             </Menu>
           )}

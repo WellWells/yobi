@@ -1,6 +1,7 @@
 import React from 'react';
 import { Group, Stack, Text } from '@mantine/core';
 import { TriangleExclamationPoint } from 'lucide-react';
+import { connectorTitle } from '../../../../../../shared/builtinConnectors';
 import { assignMcpCommandNames } from '../../../../../../shared/mcpCommand';
 import type { McpCommandAssignment, McpCommandClash, McpCommandOwner } from '../../../../../../shared/mcpCommand';
 import type { McpServerConfig } from '../../../../../../shared/types';
@@ -16,7 +17,7 @@ function lostLine(command: string, owner: McpCommandOwner, t: (key: string) => s
   switch (owner.kind) {
     case 'builtin': return fill(t('settings.mcp.command.clash.builtin'), command, '');
     case 'flow': return fill(t('settings.mcp.command.clash.flow'), command, owner.name);
-    case 'connector': return fill(t('settings.mcp.command.clash.connector'), command, owner.name);
+    case 'connector': return fill(t('settings.mcp.command.clash.connector'), command, connectorTitle({ id: owner.serverId, name: owner.name }, t));
   }
 }
 
@@ -31,7 +32,7 @@ export function commandClashLines<T extends { id: string; name: string }>(
   }
   for (const clash of assignment.clashes) {
     if (clash.owner.kind !== 'connector' || clash.owner.serverId !== serverId) continue;
-    lines.push(fill(t('settings.mcp.command.clash.kept'), clash.command, clash.server.name));
+    lines.push(fill(t('settings.mcp.command.clash.kept'), clash.command, connectorTitle(clash.server, t)));
   }
   return lines;
 }

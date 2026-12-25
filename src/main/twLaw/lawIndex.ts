@@ -114,6 +114,14 @@ export class LawIndex {
     return this.byName.get(foldLawText(name)) ?? [];
   }
 
+  lawByCode(pcode: string): LawRow | undefined {
+    return this.laws.find((law) => law.pcode === pcode);
+  }
+
+  namesEndingWith(names: readonly string[]): string[] {
+    return [...new Set(this.laws.map(({ name }) => name).filter((name) => names.some((one) => name !== one && name.endsWith(one)) && name !== names[0]))];
+  }
+
   law(id: number): LawRow | undefined {
     return this.byId.get(id);
   }

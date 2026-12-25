@@ -8,7 +8,7 @@ import { stayOnHosts } from './siteFetch';
 import type { XPost, XThread } from './xPosts';
 import type { XRead } from './xReader';
 
-const API = 'https://server.matters.town/graphql';
+const API = 'https://server.matters.news/graphql';
 const API_HOST = new URL(API).hostname;
 const MAX_COMMENTS = 40;
 const MAX_COMMENT_PAGES = 3;

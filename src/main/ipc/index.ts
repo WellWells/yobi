@@ -1,30 +1,15 @@
 import { ipcMain, nativeImage, shell } from 'electron';
 import * as fs from 'node:fs/promises';
 import { IPC } from '../../shared/types';
-import type { AgentConfirmChoice, PromptTriggerOptions, SelectPathRequest, SelectPathResult } from '../../shared/types';
-import { resolveAgentConfirm } from '../chat/agentConfirmBridge';
+import type { SelectPathRequest, SelectPathResult } from '../../shared/types';
+import { previewAgentConfirm, resolveAgentConfirm } from '../chat/agentConfirmBridge';
+import { recordIpcHandlers } from '../webClient/ipcRecorder';
 import { config, saveConfig } from '../config';
-import { getProviderLabel } from '../providers';
-import {
-  sendLog,
-  sendToRenderer,
-  isHttpUrl,
-  normalizeAiUrl,
-  createTaskId,
-  getAssetPath,
-} from '../helpers';
-import { loadLanguageData, localizeUserFacingError } from '../i18n';
-import { reportSendFailure } from '../taskReporting';
-import { keepQuestionAtQuit } from '../chat/unansweredAtQuit';
-import { titleFromPrompt } from '../output';
-import { whileConversationBusy } from '../conversationBusy';
-import { pinsProvider, resolveUrlPrompt } from '../urlParser';
-import { providerAttachmentCapacity } from '../botChat/attachmentPlan';
+import { sendLog, sendToRenderer, isHttpUrl, getAssetPath } from '../helpers';
 import { showWorkerWindow } from '../windows';
 import { openOfferedSiteVerification } from '../siteVerification';
 import type { IpcContext } from './context';
 import { showOpenDialogForWin } from './context';
-import { landPlaceAnswer, readPlaceAnswer } from './placeSend';
 import { registerFileHandlers } from './files';
 import { registerConversationMoveHandlers } from './conversationMove';
 import { registerConversationTrashHandlers } from './conversationTrash';
@@ -39,14 +24,19 @@ import { registerTelegramHandlers } from './telegram';
 import { registerLineHandlers } from './line';
 import { registerLineAccountsHandlers } from './lineAccounts';
 import { registerSocketBotHandlers } from './socketBots';
+import { registerYobiApiHandlers } from './yobiApi';
+import { registerPeopleHandlers } from './people';
 import { announceBotPermissionsChanged, registerBotPermissionsHandlers } from './botPermissions';
 import { registerBotHandlers } from './bot';
 import { registerLocaleHandlers } from './locale';
 import { registerSettingsHandlers } from './settings';
-import { registerBackupHandlers } from './backup';
+import { whileNotRestoring } from '../backup';
+import { forgetConversationCopies, registerBackupHandlers } from './backup';
 import { registerFlowHandlers } from './flow';
 import { registerFeedPreviewHandlers } from './feedPreview';
+import { registerWidgetHandlers } from './widgets';
 import { registerPttBoardHandlers } from './pttBoard';
+import { registerPricePageHandlers } from './pricePage';
 import { registerKnowledgeHandlers } from './knowledge';
 import { registerAgentHandlers } from './agent';
 import { registerShellHandlers } from './shell';
@@ -75,6 +65,7 @@ import { registerConversationPinHandlers } from './conversationPin';
 import { registerConversationMenuHandlers } from './conversationMenu';
 import { registerRegionCaptureHandlers } from '../regionCapture';
 import { registerSystemTextScaleHandlers } from './systemTextScale';
+import { registerChatSendHandlers } from './chatSend';
 
 let _ipcInitialized = false;
 
@@ -84,107 +75,12 @@ export function setupIpcHandlers(deps: IpcContext): void {
     return;
   }
   _ipcInitialized = true;
+  recordIpcHandlers(ipcMain, () => registerAll(deps));
+}
 
+function registerAll(deps: IpcContext): void {
   const { queue, getMainWin, checkForUpdates, installUpdate } = deps;
   const ctx = deps;
-
-  async function enqueuePromptFromUi(
-    rawPrompt: string,
-    targetUrl?: string,
-    attachments?: string[],
-    conversation?: { conversationPath?: string; sendId?: string },
-  ): Promise<string | null> {
-    const text = (rawPrompt ?? '').trim();
-    if (!text) {
-      sendLog('⚠️ Empty UI prompt ignored');
-      return null;
-    }
-    return whileConversationBusy(
-      conversation?.conversationPath,
-      'sending',
-      () => queuePromptFromUi(text, targetUrl, attachments, conversation),
-      conversation?.sendId,
-    );
-  }
-
-  async function queuePromptFromUi(
-    text: string,
-    targetUrl?: string,
-    attachments?: string[],
-    conversation?: { conversationPath?: string; sendId?: string },
-  ): Promise<string | null> {
-    const resolvedTargetUrl = targetUrl?.trim()
-      ? normalizeAiUrl(targetUrl)
-      : config.targetUrl;
-    const unanswered = {
-      sendId: conversation?.sendId ?? '',
-      conversationPath: conversation?.conversationPath ?? '',
-      prompt: text,
-      ...(attachments?.length ? { attachments } : {}),
-    };
-    let keptAtQuit = false;
-    const releaseQuit = keepQuestionAtQuit((reason) => {
-      if (!unanswered.sendId || !unanswered.conversationPath) return null;
-      keptAtQuit = true;
-      return queue.stoppedBeforeQueue(unanswered.sendId)
-        ? reportSendFailure(unanswered, '', true)
-        : reportSendFailure(unanswered, reason);
-    });
-
-    let resolved: Awaited<ReturnType<typeof resolveUrlPrompt>>;
-    let langData: Record<string, string> = {};
-    try {
-      langData = (await loadLanguageData(config.locale) ?? {}) as Record<string, string>;
-      const place = attachments?.length ? null : await readPlaceAnswer(text, langData);
-      if (place) {
-        releaseQuit();
-        if (keptAtQuit) return null;
-        if (queue.stoppedBeforeQueue(unanswered.sendId)) await reportSendFailure(unanswered, '', true);
-        else await landPlaceAnswer(unanswered, place, langData);
-        return null;
-      }
-      resolved = await resolveUrlPrompt(text, {
-        langData,
-        youtubePrompt: config.youtubePrompt,
-        targetUrl: resolvedTargetUrl,
-        onLog: sendLog,
-        hotelReviews: true,
-        ...(providerAttachmentCapacity(resolvedTargetUrl) > (attachments?.length ?? 0) ? { pictures: true } : {}),
-      });
-    } catch (err) {
-      releaseQuit();
-      if (keptAtQuit) return null;
-      const raw = err instanceof Error ? err.message : String(err);
-      sendLog(`⚠️ UI prompt not queued: ${raw}`);
-      await reportSendFailure(unanswered, localizeUserFacingError(raw, langData));
-      return null;
-    }
-    releaseQuit();
-    if (keptAtQuit) return null;
-    const finalTargetUrl = resolved.forceProviderUrl ?? resolvedTargetUrl;
-
-    const id = createTaskId();
-    queue.enqueue({
-      id,
-      prompt: resolved.prompt,
-      displayPrompt: resolved.displayPrompt,
-      targetUrl: finalTargetUrl,
-      title: resolved.title,
-      source: 'ui',
-      ...(resolved.picture
-        ? { attachments: [...(attachments ?? []), resolved.picture], ephemeralAttachments: true }
-        : { attachments }),
-      conversationPath: conversation?.conversationPath,
-      placeholderTitle: titleFromPrompt(text),
-      sendId: conversation?.sendId,
-      ...(resolved.prompt !== text ? { external: true } : {}),
-      ...(resolved.map ? { mapPlace: resolved.map } : {}),
-      ...(resolved.placePhotos?.length ? { placePhotos: resolved.placePhotos } : {}),
-      ...(pinsProvider(resolved) ? { providerPinned: true as const } : {}),
-    });
-    sendLog(`[${id}] 🎯 UI prompt queued for ${getProviderLabel(finalTargetUrl)}`);
-    return id;
-  }
 
   ipcMain.on(IPC.SHOW_WORKER, () => {
     void showWorkerWindow(config.targetUrl);
@@ -247,19 +143,7 @@ export function setupIpcHandlers(deps: IpcContext): void {
     return true;
   });
 
-  ipcMain.handle(IPC.TRIGGER_PROMPT_WITH_OPTIONS, (_event, options: PromptTriggerOptions) =>
-    enqueuePromptFromUi(options?.prompt ?? '', options?.targetUrl, options?.attachments, {
-      conversationPath: options?.conversationPath,
-      sendId: options?.sendId,
-    }),
-  );
-
-  ipcMain.handle(IPC.CHAT_STOP_SEND, (_event, sendId: unknown) => {
-    if (typeof sendId !== 'string') return false;
-    const stopped = queue.stopSend(sendId.trim());
-    if (stopped) sendLog(`🛑 Stop pressed for chat send ${sendId}`);
-    return stopped;
-  });
+  registerChatSendHandlers(ctx);
 
   ipcMain.handle(IPC.CANCEL_QUEUE_TASK, (_event, taskId: string) => {
     const normalizedTaskId = (taskId ?? '').trim();
@@ -276,9 +160,8 @@ export function setupIpcHandlers(deps: IpcContext): void {
     return skipped;
   });
 
-  ipcMain.on(IPC.AGENT_CONFIRM_RESPOND, (_event, id: string, choice: AgentConfirmChoice) => {
-    resolveAgentConfirm(id, choice);
-  });
+  ipcMain.handle(IPC.AGENT_CONFIRM_RESPOND, (_event, id: unknown, choice: unknown, answer: unknown) => resolveAgentConfirm(id, choice, answer));
+  ipcMain.handle(IPC.AGENT_CONFIRM_PREVIEW, (_event, id: unknown, answer: unknown) => previewAgentConfirm(id, answer));
 
   ipcMain.on(IPC.RESPOND_CLOSE_DIALOG, (_event, action: 'quit' | 'hide', remember: boolean) => {
     if (remember) {
@@ -298,7 +181,7 @@ export function setupIpcHandlers(deps: IpcContext): void {
 
   registerFileHandlers();
   registerConversationMoveHandlers();
-  registerConversationTrashHandlers();
+  registerConversationTrashHandlers({ whileNotRestoring, afterClearingAll: forgetConversationCopies });
   registerConversationFolderHandlers();
   registerConversationHistoryHandlers();
   registerNotionHandlers();
@@ -310,6 +193,8 @@ export function setupIpcHandlers(deps: IpcContext): void {
   registerLineHandlers(ctx);
   registerLineAccountsHandlers();
   registerSocketBotHandlers(ctx);
+  registerYobiApiHandlers(ctx);
+  registerPeopleHandlers(ctx);
   registerBotPermissionsHandlers(ctx);
   registerBotHandlers(ctx);
   registerLocaleHandlers(ctx);
@@ -317,7 +202,9 @@ export function setupIpcHandlers(deps: IpcContext): void {
   registerBackupHandlers(ctx);
   registerFlowHandlers(ctx);
   registerFeedPreviewHandlers();
+  registerWidgetHandlers();
   registerPttBoardHandlers();
+  registerPricePageHandlers();
   registerKnowledgeHandlers();
   registerAgentHandlers(ctx);
   registerShellHandlers(ctx);

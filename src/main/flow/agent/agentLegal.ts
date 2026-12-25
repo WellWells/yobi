@@ -1,3 +1,4 @@
+import type { LawWidget } from '../../../shared/widgets/law';
 import { sendLog } from '../../helpers';
 import type { LegalEvidence } from '../../legalResearch/legalEvidence';
 import type { LegalJurisdiction, LegalSource } from '../../legalResearch/officialSources';
@@ -95,9 +96,9 @@ async function runLegalSource(config: Record<string, string>, evidence: LegalEvi
   return finish(list, lines, evidence);
 }
 
-export async function runLegalTool(tool: LegalTool, config: Record<string, string>, evidence: LegalEvidence | undefined, signal?: AbortSignal): Promise<LegalToolOutcome> {
+export async function runLegalTool(tool: LegalTool, config: Record<string, string>, evidence: LegalEvidence | undefined, signal?: AbortSignal, onWidget?: (widget: LawWidget) => void): Promise<LegalToolOutcome> {
   try {
-    if (tool === 'statute') return await runStatute(config, evidence, signal);
+    if (tool === 'statute') return await runStatute(config, evidence, signal, onWidget);
     if (tool === 'court_search') return await runCourtSearch(config, evidence, signal);
     if (tool === 'court_read') return await runCourtRead(config, evidence, signal);
     return await runLegalSource(config, evidence, signal);

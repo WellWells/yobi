@@ -16,6 +16,8 @@ import {
   LINE_ALBUMS_TOKEN_TEXT, LINE_FIREWALL_BLOCKED_TEXT, LINE_LOGIN_ENDED_TEXT, LINE_LOGIN_TOO_SOON_TEXT, LINE_NOTES_TOKEN_TEXT, LINE_PC_OFF_TEXT, LINE_UNAVAILABLE_TEXT,
 } from './line/errors';
 import { lineCoreShipped } from './line/linePlatform';
+import { classifySendFailure } from './botDirectory/state';
+import { NOTHING_SENT } from './botChat/partlySent';
 import { LINE_CHAT_KEY_MISSING_TEXT, LINE_GROUP_KEY_MISSING_TEXT, LINE_SEALING_OFF_TEXT } from './line/sendKeyErrors';
 import { QUEUE_CANCELLED } from './flow/flowQueue';
 import { parseFlowRequestTooLong, parseFlowTooLongToRevise } from './flow/flowBuildTooLong';
@@ -38,10 +40,9 @@ import { parseUploadFailure } from './providers/fileDrop';
 import type { PromptPreferences, Provider } from '../shared/types';
 import { BYOK_IMAGE_PROVIDER_LABELS, PROVIDER_ATTACHMENT_POLICIES, PROVIDER_LABELS } from '../shared/types';
 import { megabytesLabel } from '../shared/attachmentFormats';
+import { isValidLocaleTag } from '../shared/localeLanguage';
 
-export function isValidLocaleTag(tag: string): boolean {
-  return /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/.test(tag);
-}
+export { isValidLocaleTag };
 
 let langCache: Record<string, string> = {};
 let enCache: Record<string, string> = {};
@@ -120,8 +121,22 @@ const PROVIDER_ERROR_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
   [/^(Gemini) accepted the prompt but never started generating/, 'main.error.answerNotStarted'],
 ];
 
-const TELEGRAM_CHAT_NOT_FOUND_RE = /\bBad Request: chat not found\b/i;
+const TELEGRAM_REFUSAL_RE = /\b(?:Bad Request|Forbidden): \w/;
+const TELEGRAM_REFUSAL_KEYS: Partial<Record<ReturnType<typeof classifySendFailure>, string>> = {
+  blocked: 'main.error.telegramBlocked',
+  deactivated: 'main.error.telegramDeactivated',
+  removed: 'main.error.telegramRemoved',
+  not_found: 'main.error.telegramChatNotFound',
+  no_rights: 'main.error.telegramNoRights',
+};
+const BOT_ERROR_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\b(Telegram|LINE PC|LINE|Discord|Slack) bot is not running\b/, 'main.error.botNotRunning'],
+  [/\b(Telegram|LINE|Discord|Slack) bot is on but not connected\b/, 'main.error.botNotConnected'],
+  [/\bchat the user approved is no longer paired\b/, 'main.error.botChatUnpaired'],
+  [/^LINE API 429: You have reached your monthly limit\b/, 'main.error.lineMonthlyLimit'],
+];
 const PAGE_READ_TIMEOUT_RE = /^DOM serialization timed out after \d+s$/;
+const CAPTURE_TIMEOUT_RE = /^Capture timed out after (\d+)s$/;
 
 const AUTOMATION_FAILED_RE =/^(ChatGPT|Claude|Gemini|Perplexity|DeepSeek) automation failed: ([\s\S]*)$/;
 const AUTOMATION_FAILED_KEYS: Record<string, string> = {
@@ -178,6 +193,13 @@ export function localizeUploadFailure(raw: string, strings: Record<string, strin
   });
 }
 
+const BYOK_EMPTY_FIELD_RE = /^BYOK configuration incomplete: (API key|base URL|model) is not set(?: for "(.+)")?$/;
+const BYOK_EMPTY_FIELD_KEYS: Readonly<Record<string, string>> = {
+  'API key': 'main.error.byokNoKey',
+  'base URL': 'main.error.byokNoUrl',
+  model: 'main.error.byokNoModel',
+};
+
 function localizeKnownError(raw: string, strings: Record<string, string>): string | null {
   const exactMap: Record<string, string> = {
     [MAP_REPORT_PROMPT_TOO_LONG]: t(strings, 'linkAnalysis.error.promptTooLong'),
@@ -206,11 +228,6 @@ function localizeKnownError(raw: string, strings: Record<string, string>): strin
     'BYOK group not found — it may have been deleted': t(strings, 'main.error.byokGroupMissing'),
     'BYOK group has no usable keys — add at least one key to the group': t(strings, 'main.error.byokGroupEmpty'),
     'BYOK group has no key that takes images': t(strings, 'main.error.byokNoImageKey', { providers: BYOK_IMAGE_PROVIDER_LABELS }),
-    'Telegram bot is not running': t(strings, 'main.error.botNotRunning', { bot: 'Telegram' }),
-    'LINE bot is not running': t(strings, 'main.error.botNotRunning', { bot: 'LINE' }),
-    'LINE PC bot is not running': t(strings, 'main.error.botNotRunning', { bot: 'LINE PC' }),
-    'Discord bot is not running': t(strings, 'main.error.botNotRunning', { bot: 'Discord' }),
-    'Slack bot is not running': t(strings, 'main.error.botNotRunning', { bot: 'Slack' }),
     [QUEUE_CANCELLED]: t(strings, 'main.error.cancelledInQueue'),
     [ATTACHMENT_OUTSIDE_OUTPUT]: t(strings, 'main.error.attachmentOutsideOutput'),
     [ATTACHMENT_NETWORK_PATH]: t(strings, 'main.error.attachmentNetworkPath'),
@@ -241,7 +258,12 @@ function localizeKnownError(raw: string, strings: Record<string, string>): strin
   if (overChars !== null) return t(strings, 'main.error.flowRequestTooLong', { chars: overChars.toLocaleString('en-US') });
   const flowOverChars = parseFlowTooLongToRevise(raw);
   if (flowOverChars !== null) return t(strings, 'main.error.flowTooLongToRevise', { chars: flowOverChars.toLocaleString('en-US') });
-  if (TELEGRAM_CHAT_NOT_FOUND_RE.test(raw)) return t(strings, 'main.error.telegramChatNotFound');
+  const refusal = TELEGRAM_REFUSAL_RE.test(raw) ? TELEGRAM_REFUSAL_KEYS[classifySendFailure(raw)] : undefined;
+  if (refusal) return t(strings, refusal);
+  for (const [pattern, key] of BOT_ERROR_PATTERNS) {
+    const match = pattern.exec(raw);
+    if (match) return t(strings, key, { bot: match[1] ?? '' });
+  }
   if (raw.includes(PRIVATE_ADDRESS_REFUSAL)) return t(strings, 'main.error.privateAddress');
   if (PAGE_READ_TIMEOUT_RE.test(raw)) return t(strings, 'main.error.pageReadTimeout');
   const verify = SITE_VERIFICATION_RE.exec(raw);
@@ -265,6 +287,8 @@ function localizeKnownError(raw: string, strings: Record<string, string>): strin
     const notice = / — (.+)$/.exec(raw)?.[1]?.trim() ?? '';
     return t(strings, notice ? 'main.error.deepseekRefused' : 'main.error.deepseekRefusedNoNotice', { notice });
   }
+  const captureTime = CAPTURE_TIMEOUT_RE.exec(raw);
+  if (captureTime) return t(strings, 'main.error.captureTimeout', { seconds: captureTime[1] });
   for (const [pattern, key] of PROVIDER_ERROR_PATTERNS) {
     const match = pattern.exec(raw);
     if (match) return t(strings, key, { provider: match[1] });
@@ -273,6 +297,7 @@ function localizeKnownError(raw: string, strings: Record<string, string>): strin
 }
 
 export function localizeUserFacingError(raw: string, strings: Record<string, string>): string {
+  if (raw.startsWith(NOTHING_SENT)) return localizeUserFacingError(raw.slice(NOTHING_SENT.length), strings);
   const usageLimit = parseClaudeUsageLimit(raw);
   if (usageLimit) {
     return usageLimit.resetsAt === null
@@ -290,8 +315,10 @@ export function localizeUserFacingError(raw: string, strings: Record<string, str
       ?? t(strings, AUTOMATION_FAILED_KEYS[wrapped[1]], { error: inner });
   }
 
+  const empty = BYOK_EMPTY_FIELD_RE.exec(raw);
+  if (empty) return t(strings, BYOK_EMPTY_FIELD_KEYS[empty[1]], { name: empty[2] ?? 'BYOK' });
+
   const prefixHandlers: [string, string][] = [
-    ['BYOK configuration incomplete: ', 'main.error.byokConfigIncomplete'],
     ['BYOK image unusable: ', 'main.error.byokImageUnusable'],
     ['BYOK refused: ', 'main.error.byokRefused'],
     ['BYOK request failed: ', 'main.error.byokRequestFailed'],

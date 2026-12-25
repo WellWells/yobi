@@ -6,6 +6,7 @@ import { ASSISTANT_TEXT, AssistantComposer, AssistantSuggestions } from '../../c
 import { PanelToolbar, ToolbarIconButton } from '../../components/PanelToolbar';
 import { ensureWritingModel } from '../../components/chat/writingToolsActions';
 import { ResizeHandle } from '../../components/ResizeHandle';
+import { isModelGone, useAppStore } from '../../store/appStore';
 import {
   ASSISTANT_WIDTH_MAX, ASSISTANT_WIDTH_MIN, threadOf, useDocAssistantStore, type AssistantEditCard,
 } from '../../store/docAssistantStore';
@@ -43,9 +44,10 @@ export const DocAssistantPanel: React.FC<DocAssistantPanelProps> = ({ path, cont
   const { messages, job, error, selection } = thread;
 
   useEffect(() => subscribeAssistantProgress(), []);
+  const unset = useAppStore((s) => !modelUrl || isModelGone(s, modelUrl));
   useEffect(() => {
     void ensureWritingModel();
-  }, []);
+  }, [unset]);
   useEffect(() => {
     if (selection) inputRef.current?.focus();
   }, [selection]);

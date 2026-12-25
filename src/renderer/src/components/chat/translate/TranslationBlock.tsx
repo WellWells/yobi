@@ -83,7 +83,7 @@ export const TranslationBlock: React.FC<TranslationBlockProps> = ({
   const language = isTranslateLanguage(translation.to) ? languageDisplayName(translation.to, locale) : translation.to;
   const source = translation.by === 'opencc'
     ? t('chat.translate.byLocal')
-    : fillTemplate(t('chat.translate.byProvider'), { provider: translation.p ?? '' });
+    : translation.p && fillTemplate(t('chat.translate.byProvider'), { provider: translation.p });
 
   const copy = (): void => {
     void copyText(translation.text);
@@ -112,14 +112,16 @@ export const TranslationBlock: React.FC<TranslationBlockProps> = ({
           <Text component="div" fz="var(--font-size-sm)" fw={600} c="var(--text-secondary)" truncate>
             {fillTemplate(t('chat.translate.title'), { language })}
           </Text>
-          <Tooltip
-            label={translation.by === 'opencc' ? t('chat.translate.byLocal.hint') : translation.by === 'microsoft' ? t('flow.skill.translate.hint') : t('chat.translate.providerHint')}
-            position="bottom"
-            multiline
-            maw={280}
-          >
-            <Text component="div" fz="var(--font-size-xs)" c="var(--text-muted)" style={{ flexShrink: 0 }}>{source}</Text>
-          </Tooltip>
+          {source && (
+            <Tooltip
+              label={translation.by === 'opencc' ? t('chat.translate.byLocal.hint') : translation.by === 'microsoft' ? t('flow.skill.translate.hint') : t('chat.translate.providerHint')}
+              position="bottom"
+              multiline
+              maw={280}
+            >
+              <Text component="div" fz="var(--font-size-xs)" c="var(--text-muted)" style={{ flexShrink: 0 }}>{source}</Text>
+            </Tooltip>
+          )}
           {outdated && <Badge variant="light" size="sm">{t('chat.translate.outdated')}</Badge>}
         </Group>
         <Group gap={4} wrap="nowrap">
@@ -174,7 +176,7 @@ export const TranslationBlock: React.FC<TranslationBlockProps> = ({
         px={12}
         pt={6}
         pb={10}
-        style={{ ...READING_TEXT_STYLE, lineHeight: 1.75, color: 'var(--text-primary)' }}
+        style={{ ...READING_TEXT_STYLE, color: 'var(--text-primary)' }}
       >
         {lyrics ? <Box style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{translation.text}</Box> : <MessageMarkdown>{translation.text}</MessageMarkdown>}
       </Box>

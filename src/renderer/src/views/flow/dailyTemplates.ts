@@ -1,0 +1,227 @@
+import { MAX_CALENDAR_MAX_EVENTS } from '../../../../shared/calendars';
+import { DEFAULT_SKILL_CONFIG } from '../../../../shared/flowSkillSchema';
+import { BOT_PLATFORMS } from '../../../../shared/types';
+import type { FlowDefinition } from '../../../../shared/types';
+import {
+  chatVar, dailyCron, deliverSteps, desktopChatVar, eachOf, intervalCron, makeId, numberVar, recipientGuard, selectVar, step, stopWhen, textVar, timestamps,
+} from './templateParts';
+import type { FlowTemplate } from './templateTypes';
+
+const AIR_ALERT_LEVEL = '3';
+
+export const DAILY_TEMPLATES: FlowTemplate[] = [
+  {
+    key: 'daily_news',
+    category: 'brief',
+    titleKey: 'flow.templates.dailyNews',
+    descKey: 'flow.templates.dailyNews.desc',
+    primarySkill: 'research',
+    hue: 'indigo',
+    setupCount: 2,
+    build: (t): FlowDefinition => ({
+      id: makeId(),
+      name: t('flow.templates.dailyNews'),
+      description: t('flow.templates.dailyNews.desc'),
+      enabled: false,
+      trigger: dailyCron(8),
+      variables: [
+        { ...textVar('newsTopic', t, false), value: t('flow.templates.dailyNews.defaultTopic') },
+        chatVar(t),
+      ],
+      steps: [
+        recipientGuard(t),
+        step('stop', { value: '{{var.newsTopic}}' }, t('flow.templates.dailyNews.step.needTopic')),
+        step('research', {
+          ...DEFAULT_SKILL_CONFIG.research, query: t('flow.templates.dailyNews.query'), depth: 'quick',
+        }, t('flow.templates.dailyNews.step.research'), 'news_1'),
+        step('stop', { value: '{{news_1}}' }, t('flow.templates.dailyNews.step.stopEmpty')),
+        step('bot', {
+          chatId: '{{var.chatId}}', message: '{{news_1}}', attachment: '', attachmentType: 'auto', emitFailFlag: 'false',
+        }, t('flow.templates.step.bot'), 'bot_1'),
+      ],
+      ...timestamps(),
+    }),
+  },
+  {
+    key: 'rain_alert',
+    category: 'alert',
+    titleKey: 'flow.templates.rainAlert',
+    descKey: 'flow.templates.rainAlert.desc',
+    primarySkill: 'weather',
+    hue: 'blue',
+    setupCount: 3,
+    build: (t): FlowDefinition => ({
+      id: makeId(),
+      name: t('flow.templates.rainAlert'),
+      description: t('flow.templates.rainAlert.desc'),
+      enabled: false,
+      trigger: dailyCron(7),
+      variables: [textVar('city', t), { ...numberVar('rainChance', t, '60'), max: '100' }, desktopChatVar(t)],
+      steps: [
+        step('weather', { ...DEFAULT_SKILL_CONFIG.weather, location: '{{var.city}}', units: 'metric' }, t('flow.templates.step.weather'), 'weather_1'),
+        step('if', { left: '{{weather_1.rainChance}}', operator: 'at_least', right: '{{var.rainChance}}' }, t('flow.templates.rainAlert.step.ifRain')),
+        step('text', { text: 'rain' }, t('flow.templates.rainAlert.step.markRain'), 'rain'),
+        step('end_if', {}, t('flow.skill.end_if')),
+        step('stop', { value: '{{rain}}' }, t('flow.templates.rainAlert.step.stopDry')),
+        ...deliverSteps(t, t('flow.templates.rainAlert.notify.title'), t('flow.templates.rainAlert.message')),
+      ],
+      ...timestamps(),
+    }),
+  },
+  {
+    key: 'air_alert',
+    category: 'alert',
+    titleKey: 'flow.templates.airAlert',
+    descKey: 'flow.templates.airAlert.desc',
+    primarySkill: 'air_quality',
+    hue: 'green',
+    setupCount: 2,
+    build: (t): FlowDefinition => ({
+      id: makeId(),
+      name: t('flow.templates.airAlert'),
+      description: t('flow.templates.airAlert.desc'),
+      enabled: false,
+      trigger: dailyCron(7),
+      variables: [
+        { ...textVar('city', t), question: t('flow.templates.airAlert.var.city.question') },
+        desktopChatVar(t),
+      ],
+      steps: [
+        step('air_quality', { ...DEFAULT_SKILL_CONFIG.air_quality, location: '{{var.city}}' }, t('flow.templates.airAlert.step.read'), 'air_1'),
+        ...stopWhen(t, '{{air_1.level}}', 'less_than', AIR_ALERT_LEVEL, 'flow.templates.airAlert.step.ifFine', 'flow.templates.airAlert.step.stopFine'),
+        step('if', { left: '{{air_1.aqi}}', operator: 'is_true', right: '' }, t('flow.templates.airAlert.step.ifNumber')),
+        step('text', { text: t('flow.templates.airAlert.number') }, t('flow.templates.airAlert.step.number'), 'aqi'),
+        step('end_if', {}, t('flow.skill.end_if')),
+        ...deliverSteps(t, t('flow.templates.airAlert.notify.title'), t('flow.templates.airAlert.message')),
+      ],
+      ...timestamps(),
+    }),
+  },
+  {
+    key: 'lunar_days',
+    category: 'alert',
+    titleKey: 'flow.templates.lunarDays',
+    descKey: 'flow.templates.lunarDays.desc',
+    primarySkill: 'almanac',
+    hue: 'yellow',
+    setupCount: 1,
+    build: (t): FlowDefinition => ({
+      id: makeId(),
+      name: t('flow.templates.lunarDays'),
+      description: t('flow.templates.lunarDays.desc'),
+      enabled: false,
+      trigger: dailyCron(18),
+      variables: [desktopChatVar(t)],
+      steps: [
+        step('almanac', { ...DEFAULT_SKILL_CONFIG.almanac, date: 'tomorrow' }, t('flow.templates.lunarDays.step.read'), 'day_1'),
+        step('if', { left: '{{day_1.lunar}}', operator: 'contains', right: '初一' }, t('flow.templates.lunarDays.step.ifFirst')),
+        step('text', { text: t('flow.templates.lunarDays.message') }, t('flow.templates.lunarDays.step.message'), 'msg'),
+        step('end_if', {}, t('flow.skill.end_if')),
+        step('if', { left: '{{day_1.lunar}}', operator: 'contains', right: '十五' }, t('flow.templates.lunarDays.step.ifFifteenth')),
+        step('text', { text: t('flow.templates.lunarDays.message') }, t('flow.templates.lunarDays.step.message'), 'msg_15'),
+        step('end_if', {}, t('flow.skill.end_if')),
+        step('stop', { value: '{{msg}}{{msg_15}}' }, t('flow.templates.lunarDays.step.stopOther')),
+        ...deliverSteps(t, t('flow.templates.lunarDays.notify.title'), '{{msg}}{{msg_15}}'),
+      ],
+      ...timestamps(),
+    }),
+  },
+  {
+    key: 'signin_notice',
+    category: 'alert',
+    titleKey: 'flow.templates.signinNotice',
+    descKey: 'flow.templates.signinNotice.desc',
+    primarySkill: 'sysinfo',
+    hue: 'violet',
+    setupCount: 1,
+    build: (t): FlowDefinition => ({
+      id: makeId(),
+      name: t('flow.templates.signinNotice'),
+      description: t('flow.templates.signinNotice.desc'),
+      enabled: false,
+      trigger: { type: 'system', systemEvent: 'signin' },
+      variables: [{ ...chatVar(t), hint: t('flow.templates.signinNotice.var.chatId.hint') }],
+      steps: [
+        recipientGuard(t),
+        step('sysinfo', { ...DEFAULT_SKILL_CONFIG.sysinfo, fields: 'hostname' }, t('flow.templates.signinNotice.step.name'), 'pc_1'),
+        step('bot', {
+          chatId: '{{var.chatId}}', message: t('flow.templates.signinNotice.message'), attachment: '', attachmentType: 'auto', emitFailFlag: 'false',
+        }, t('flow.templates.step.bot'), 'bot_1'),
+      ],
+      ...timestamps(),
+    }),
+  },
+  {
+    key: 'battery_alert',
+    category: 'alert',
+    titleKey: 'flow.templates.batteryAlert',
+    descKey: 'flow.templates.batteryAlert.desc',
+    primarySkill: 'sysinfo',
+    hue: 'cyan',
+    setupCount: 0,
+    build: (t): FlowDefinition => ({
+      id: makeId(),
+      name: t('flow.templates.batteryAlert'),
+      description: t('flow.templates.batteryAlert.desc'),
+      enabled: false,
+      trigger: intervalCron(30),
+      steps: [
+        step('sysinfo', { ...DEFAULT_SKILL_CONFIG.sysinfo, fields: 'deviceBatteryList' }, t('flow.templates.batteryAlert.step.read'), 'pc_1'),
+        step('stop', { value: '{{pc_1.deviceBatteryList}}' }, t('flow.templates.batteryAlert.step.stopNone')),
+        eachOf('{{pc_1.deviceBatteryList}}', 'item', t('flow.templates.batteryAlert.step.loop')),
+        step('on_change', { value: '{{item.state}}', key: '{{item.name}}' }, t('flow.templates.batteryAlert.step.onlyOnce'), 'changed_1'),
+        step('stop', { value: '{{changed_1}}' }, t('flow.templates.batteryAlert.step.stopSame')),
+        step('if', { left: '{{item.state}}', operator: 'equals', right: 'low' }, t('flow.templates.batteryAlert.step.ifLow')),
+        step('notify', {
+          title: t('flow.templates.batteryAlert.notify.title'), body: '{{item.name}} {{item.percent}}%',
+        }, t('flow.templates.step.notify')),
+        step('end_if', {}, t('flow.skill.end_if')),
+        step('end_loop', {}, t('flow.skill.end_loop')),
+      ],
+      ...timestamps(),
+    }),
+  },
+  {
+    key: 'before_event',
+    category: 'alert',
+    titleKey: 'flow.templates.beforeEvent',
+    descKey: 'flow.templates.beforeEvent.desc',
+    primarySkill: 'calendar',
+    hue: 'pink',
+    setupCount: 3,
+    build: (t): FlowDefinition => ({
+      id: makeId(),
+      name: t('flow.templates.beforeEvent'),
+      description: t('flow.templates.beforeEvent.desc'),
+      enabled: false,
+      trigger: intervalCron(10),
+      variables: [
+        {
+          ...selectVar('botPlatform', t, BOT_PLATFORMS.map((p) => ({ value: p, label: t(`flow.skill.bot.platform.${p}`) })), 'telegram'),
+          question: t('flow.templates.beforeEvent.var.botPlatform.question'),
+        },
+        { ...chatVar(t), platformKey: 'botPlatform' },
+      ],
+      steps: [
+        recipientGuard(t),
+        step('calendar', {
+          ...DEFAULT_SKILL_CONFIG.calendar, range: 'soon', minutes: '20', maxEvents: String(MAX_CALENDAR_MAX_EVENTS),
+        }, t('flow.templates.beforeEvent.step.read'), 'events_1'),
+        step('stop', { value: '{{events_1}}' }, t('flow.templates.beforeEvent.step.stopNone')),
+        eachOf('{{events_1}}', 'item', t('flow.templates.beforeEvent.step.loop')),
+        step('on_change', {
+          value: '{{item.start}} {{item.title}} {{item.location}}', key: '{{item.start}} | {{item.title}} | {{item.location}}',
+        }, t('flow.templates.beforeEvent.step.onlyOnce'), 'changed_1'),
+        step('stop', { value: '{{changed_1}}' }, t('flow.templates.beforeEvent.step.stopSame')),
+        step('if', { left: '{{item.location}}', operator: 'is_true', right: '' }, t('flow.templates.beforeEvent.step.ifPlace')),
+        step('text', { text: t('flow.templates.beforeEvent.place') }, t('flow.templates.beforeEvent.step.place'), 'place'),
+        step('end_if', {}, t('flow.skill.end_if')),
+        step('bot', {
+          platform: '{{var.botPlatform}}', chatIds: '{{var.chatId}}', message: t('flow.templates.beforeEvent.message'), attachment: '', attachmentType: 'auto', emitFailFlag: 'true',
+        }, t('flow.templates.beforeEvent.step.bot'), 'bot_1'),
+        step('end_loop', {}, t('flow.skill.end_loop')),
+      ],
+      ...timestamps(),
+    }),
+  },
+];

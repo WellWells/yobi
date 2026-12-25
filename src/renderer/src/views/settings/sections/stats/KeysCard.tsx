@@ -1,12 +1,11 @@
 import React, { useMemo } from 'react';
 import { Box, Group, Stack, Text, Tooltip } from '@mantine/core';
 import { KeyRound } from 'lucide-react';
-import { SectionCard, SectionTitle } from '../../components';
 import { formatTokenCount } from '../../../../../../shared/tokenEstimate';
 import { fillTemplate } from '../../../../../../shared/fillTemplate';
 import type { ByokInstanceSnapshot, KeyCacheCounts } from '../../../../../../shared/types';
 import { byokModelLabel } from '../../../../../../shared/byokModelLabel';
-import { HelpDot } from './parts';
+import { StatCard } from './parts';
 import { OUTCOME_TEXT } from './colors';
 import { formatShare, sumCounts } from './aggregate';
 import type { StatsAggregate } from './aggregate';
@@ -75,22 +74,19 @@ export const KeysCard: React.FC<Props> = ({ stats, instances, t }) => {
   if (rows.length === 0) return null;
 
   return (
-    <SectionCard>
-      <Group gap={7} align="center" mb={10} wrap="nowrap">
-        <SectionTitle icon={<KeyRound size={15} />} label={t('settings.stats.keys')} mb={0} />
-        <HelpDot hint={t('settings.stats.keys.hint')} />
-      </Group>
+    <StatCard icon={<KeyRound size={15} />} title={t('settings.stats.keys')} hint={t('settings.stats.keys.hint')}>
       <Box>
         {rows.map((row) => (
           <Stack key={row.id} gap={6} py={10} className={classes.keyRow}>
-            <Group justify="space-between" gap={12} wrap="nowrap">
+            <Group justify="space-between" gap={12} wrap="nowrap" className={classes.split}>
               <Group gap={7} wrap="nowrap" style={{ minWidth: 0 }}>
-                <Text fz="var(--font-size-base)" fw={600} c="var(--mantine-color-text)" truncate>
+                {}
+                <Text fz="var(--font-size-base)" fw={600} c="var(--mantine-color-text)" truncate maw="70%" style={{ flexShrink: 0 }}>
                   {row.name}
                 </Text>
                 <Text fz="var(--font-size-sm)" c="dimmed" truncate>{byokModelLabel(row.model)}</Text>
               </Group>
-              <Group gap={14} wrap="nowrap" style={{ flexShrink: 0 }}>
+              <Group gap={14} wrap="nowrap" className={classes.figures}>
                 {row.cooldowns > 0 && (
                   <Figure
                     text={fillTemplate(t('settings.stats.keys.cooldownCount'), { count: row.cooldowns.toLocaleString() })}
@@ -135,6 +131,6 @@ export const KeysCard: React.FC<Props> = ({ stats, instances, t }) => {
           </Stack>
         ))}
       </Box>
-    </SectionCard>
+    </StatCard>
   );
 };

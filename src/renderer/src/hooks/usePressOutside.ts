@@ -1,6 +1,6 @@
 import { useEffect, useRef, type RefObject } from 'react';
 
-const PORTALLED = '.mantine-Menu-dropdown, .mantine-Popover-dropdown, .mantine-Tooltip-tooltip';
+const PORTALLED = '.mantine-Menu-dropdown, .mantine-Popover-dropdown, .mantine-Tooltip-tooltip, .mantine-Drawer-root';
 
 export function usePressOutside(
   refs: ReadonlyArray<RefObject<HTMLElement | null>>,

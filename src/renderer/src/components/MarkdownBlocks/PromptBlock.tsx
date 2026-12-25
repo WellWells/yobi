@@ -54,7 +54,6 @@ export const PromptBlock = React.memo<PromptBlockProps>(({
         style={{
           overflow: 'hidden',
           ...READING_TEXT_STYLE,
-          lineHeight: 1.6,
           color: 'var(--text-secondary)',
           whiteSpace: 'pre-wrap',
           overflowWrap: isSideBySide ? 'anywhere' : undefined,

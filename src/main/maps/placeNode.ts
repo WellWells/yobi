@@ -1,5 +1,6 @@
 import type { Coordinate } from '../appleMaps';
-import { googleWeeklyHours, slotMinutes } from '../mapPlaceFacts';
+import { googleDay, googleWeeklyHours, slotMinutes } from '../mapPlaceFacts';
+import { FEATURE_ID } from '../mapPlaceId';
 import { GOOGLE_ORIGIN } from './mapsSource';
 import { at, listAt, numberAt, textAt } from './googleJson';
 
@@ -21,7 +22,6 @@ export interface MapsPlace {
   openNow: boolean | null;
 }
 
-const FEATURE_ID = /^0x[0-9a-f]+:0x([0-9a-f]+)$/i;
 const PERMANENTLY_CLOSED = 1;
 const DAY_MINUTES = 1_440;
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -29,14 +29,6 @@ const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 export function placeLink(featureId: string): string {
   const match = FEATURE_ID.exec(featureId);
   return match ? `${GOOGLE_ORIGIN}/maps?cid=${BigInt(`0x${match[1]}`)}` : '';
-}
-
-export function featureIdOfCid(cid: string): string {
-  return /^\d{1,20}$/.test(cid) ? `0x0:0x${BigInt(cid).toString(16)}` : '';
-}
-
-export function isFeatureId(id: string): boolean {
-  return FEATURE_ID.test(id);
 }
 
 function localClock(now: Date, timeZone: string): { weekday: number; minute: number } | null {
@@ -110,6 +102,11 @@ export function todaysHours(root: unknown, now: Date): TodaysHours | null {
   const clock = localClock(now, textAt(node, 30));
   const day = clock ? listAt(node, 203, 0).find((entry) => at(entry, 1) === clock.weekday) : undefined;
   return day ? { slots: listAt(day, 3).flatMap((slot) => slotMinutes(slot) ?? []) } : null;
+}
+
+export function weekAhead(root: unknown): { zone: string; days: NonNullable<ReturnType<typeof googleDay>>[] } {
+  const node = at(root, 6);
+  return { zone: textAt(node, 30), days: listAt(node, 203, 0).flatMap((day) => googleDay(day) ?? []) };
 }
 
 export interface PlaceDetails extends MapsPlace {

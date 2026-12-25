@@ -2,10 +2,10 @@ import { load } from 'cheerio';
 import { fetchRawResponse } from '../pageLoader';
 import { stayOnHosts } from '../flow/skills/siteFetch';
 import { raceAbort } from '../promiseRace';
-import { config } from '../config';
 import { searchWeb } from '../search/serp';
 import type { LyricsQuery } from './lyricsService';
 import type { LyricsDocument } from './lyricsOutput';
+import { askerLocale } from '../askerLanguage';
 
 const geniusHost = (host: string): boolean => host === 'genius.com' || host === 'www.genius.com';
 const stayOnGenius = stayOnHosts('Genius', geniusHost);
@@ -60,7 +60,7 @@ export async function readGenius(query: LyricsQuery, signal: AbortSignal, fold: 
   const candidate = geniusCandidate(query);
   const direct = candidate ? await read(candidate) : null;
   if (direct) return direct;
-  const hits = await raceAbort(searchWeb(`site:genius.com "${query.artist}" "${query.title}"`, 'none', config.locale), stop);
+  const hits = await raceAbort(searchWeb(`site:genius.com "${query.artist}" "${query.title}"`, 'none', askerLocale()), stop);
   for (const hit of hits) {
     const url = geniusPage(hit.url);
     if (!url || tried.has(url.toLowerCase())) continue;

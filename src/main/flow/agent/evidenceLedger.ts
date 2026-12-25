@@ -22,9 +22,13 @@ export interface ActionRecord {
   outcome?: ActionOutcome;
   failure?: FailureClass;
   summary?: string;
+  answer?: string;
   notice?: OutcomeNotice;
   verification?: VerificationResult;
-  recheck?: { at: string; outcome?: ActionOutcome; notice?: OutcomeNotice; verification?: VerificationResult };
+  pending?: true;
+  exact?: string[];
+  edited?: string[];
+  recheck?: { of?: string; at: string; outcome?: ActionOutcome; notice?: OutcomeNotice; verification?: VerificationResult };
 }
 
 export interface EvidenceSnapshot {
@@ -36,6 +40,7 @@ export interface EvidenceSnapshot {
 
 export interface EvidenceLedger extends LedgerView {
   add: (facts: readonly Fact[]) => void;
+  addOlder: (facts: readonly Fact[]) => void;
   addObservation: (text: string) => void;
   addUserWords: (text: string) => void;
   actions: ActionRecord[];
@@ -52,6 +57,14 @@ const MAX_PRIOR_OBSERVATIONS = 60;
 
 export function actionId(record: Pick<ActionRecord, 'runId' | 'step'>): string {
   return `${record.runId}#${record.step}`;
+}
+
+export function sentButNotFound(record: ActionRecord): boolean {
+  return record.risk === 'external' && record.outcome === 'claimed' && record.verification?.status === 'not_found';
+}
+
+export function wasMade(record: ActionRecord): boolean {
+  return record.verdict === 'ready' && record.confirmed !== 'denied' && record.outcome !== undefined && record.outcome !== 'failed';
 }
 
 function squash(text: string): string {
@@ -92,6 +105,12 @@ export function createLedger(userWords: string, prior?: EvidenceSnapshot): Evide
     get priorActions() { return priorActions; },
     checked: new Set<string>(),
     add,
+    addOlder: (older) => {
+      const held = [...facts.values()];
+      facts.clear();
+      add(older);
+      add(held);
+    },
     addObservation,
     addUserWords: (text) => { if (text.trim()) words = `${words}\n${text}`; },
     facts: (kind) => [...facts.values()].filter((fact) => fact.kind === kind),
@@ -125,6 +144,15 @@ export function createLedger(userWords: string, prior?: EvidenceSnapshot): Evide
     if (prior.userWords) ledger.addUserWords(prior.userWords);
   }
   return ledger;
+}
+
+export function withTypedWords(ledger: EvidenceLedger, typed: readonly string[]): EvidenceLedger {
+  if (typed.length === 0) return ledger;
+  const named = new Set(typed.map((one) => one.trim().toLowerCase()));
+  return Object.create(ledger, {
+    userWords: { get: () => [ledger.userWords, ...typed].join('\n') },
+    hasValue: { value: (value: string) => named.has(value.trim().toLowerCase()) || ledger.hasValue(value) },
+  }) as EvidenceLedger;
 }
 
 export function allActions(ledger: EvidenceLedger): ActionRecord[] {

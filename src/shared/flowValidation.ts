@@ -10,7 +10,7 @@ import { checkVariableReferences } from './flowReferenceCheck';
 import { sanitizeFlowVariables } from './flowVariables';
 import { checkBlockStructure, describeBlockIssue } from './flowBlockStructure';
 import { unwrapMarkdownLink } from './markdownLinkUnwrap';
-import { isCaptureFormat, parseLlmExportFormats } from './fileOutputStep';
+import { actionDef, checkModelConfig, coerceString } from './actions';
 
 export { extractJsonFromLlmResponse } from './llmJsonExtract';
 export { checkBlockStructure, describeBlockIssue } from './flowBlockStructure';
@@ -29,17 +29,6 @@ const CONFIG_KEY_ALIASES: Partial<Record<SkillType, Record<string, string>>> = {
   bot: { chatId: 'chatIds' },
 };
 
-function coerceString(value: unknown): string {
-  if (typeof value === 'string') return value;
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
-  if (value === null || value === undefined) return '';
-  try {
-    return JSON.stringify(value);
-  } catch {
-    return '';
-  }
-}
-
 const URL_VALUED_KEYS = new Set(['url', 'urls', 'provider', 'attachment', 'channels', 'accounts']);
 
 function unwrapFlow(obj: Record<string, unknown>): Record<string, unknown> {
@@ -49,7 +38,7 @@ function unwrapFlow(obj: Record<string, unknown>): Record<string, unknown> {
   return obj;
 }
 
-function validateStep(raw: unknown, index: number): StepValidationResult {
+function validateStep(raw: unknown, index: number, saved: ReadonlyMap<string, SkillInstance>): StepValidationResult {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
     return { ok: false, error: `Step ${index + 1} is not an object` };
   }
@@ -60,29 +49,37 @@ function validateStep(raw: unknown, index: number): StepValidationResult {
     return { ok: false, error: `Step ${index + 1} has unknown type "${String(type)}"` };
   }
 
-  const config: Record<string, string> = { ...DEFAULT_SKILL_CONFIG[skillType] };
+  let config: Record<string, string> = { ...DEFAULT_SKILL_CONFIG[skillType] };
+  const ignored: Record<string, string> = {};
+  const written: Record<string, string> = {};
   if (typeof s.config === 'object' && s.config !== null) {
     const aliases = CONFIG_KEY_ALIASES[skillType] ?? {};
     const entries = Object.entries(s.config as Record<string, unknown>);
     for (const [rawKey, value] of entries) {
       const key = aliases[rawKey] ?? rawKey;
       if (key !== rawKey && entries.some(([other]) => other === key)) continue;
-      if (!(key in config)) continue;
+      if (!(key in config)) {
+        ignored[key] = coerceString(value);
+        continue;
+      }
       const text = coerceString(value);
       config[key] = URL_VALUED_KEYS.has(key) ? unwrapMarkdownLink(text) : text;
+      written[key] = config[key]!;
     }
   }
 
-  if (skillType === 'llm') {
-    const exportFormat = (config.exportFormat ?? '').trim().toLowerCase();
-    if (exportFormat && exportFormat.split(',').some((format) => !isCaptureFormat(format.trim()))) {
-      return { ok: false, error: `Step ${index + 1} ("llm") has invalid exportFormat "${config.exportFormat}" — use a comma-separated list of "png", "webp", "pdf", or ""` };
-    }
-    config.exportFormat = parseLlmExportFormats(exportFormat).join(',');
+  const before = typeof s.id === 'string' ? saved.get(s.id.trim()) : undefined;
+  const savedConfig = before?.type === skillType ? before.config : undefined;
+  const action = actionDef(skillType);
+  if (action) {
+    const checked = checkModelConfig(skillType, written, ignored, action.params.map((param) => param.key), savedConfig);
+    if (checked.error) return { ok: false, error: `Step ${index + 1} (${JSON.stringify(skillType)}): ${checked.error}` };
+    config = { ...config, ...checked.config };
   }
 
   for (const key of REQUIRED_KEYS[skillType] ?? []) {
-    if (!(config[key] ?? '').trim()) {
+    const blankBefore = savedConfig !== undefined && !coerceString(savedConfig[key]).trim();
+    if (!(config[key] ?? '').trim() && !blankBefore) {
       return { ok: false, error: `Step ${index + 1} ("${skillType}") is missing required "${key}"` };
     }
   }
@@ -121,7 +118,7 @@ function assignFallbackOutputKeys(steps: SkillInstance[]): void {
   });
 }
 
-export function validateFlowCandidate(raw: unknown): FlowGenerationResult {
+export function validateFlowCandidate(raw: unknown, saved: readonly SkillInstance[] = []): FlowGenerationResult {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
     return { ok: false, error: 'Response is not a JSON object' };
   }
@@ -135,8 +132,9 @@ export function validateFlowCandidate(raw: unknown): FlowGenerationResult {
   }
 
   const steps: SkillInstance[] = [];
+  const savedById = new Map(saved.map((step) => [step.id, step]));
   for (let i = 0; i < inner.steps.length; i++) {
-    const result = validateStep(inner.steps[i], i);
+    const result = validateStep(inner.steps[i], i, savedById);
     if (!result.ok) return result;
     steps.push(result.step);
   }

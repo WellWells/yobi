@@ -1,5 +1,6 @@
 import { app } from 'electron';
 import { mkdtempSync } from 'node:fs';
+import type { Stats } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -12,6 +13,7 @@ import { sendLog } from './helpers';
 const DAY_MS = 24 * 60 * 60_000;
 const FIRST_SWEEP_MS = 60_000;
 const SWEEP_INTERVAL_MS = 60 * 60_000;
+const SAVED_SLACK_MS = 2_000;
 
 interface LedgerEntry {
   path: string;
@@ -44,6 +46,10 @@ export function downloadsLedgerPath(): string {
 function insideYobiDownloads(file: string): boolean {
   const rel = path.relative(path.resolve(yobiDownloadsDir()), path.resolve(file));
   return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
+function asYobiLeftIt(stat: Stats, entry: LedgerEntry): boolean {
+  return stat.isFile() && stat.size === entry.size && stat.mtimeMs <= entry.savedAt + SAVED_SLACK_MS;
 }
 
 function asEntries(value: unknown): LedgerEntry[] {
@@ -110,8 +116,7 @@ export async function findSourcedDownload(
     .sort((a, b) => Number(b.inFolder) - Number(a.inFolder) || b.entry.savedAt - a.entry.savedAt);
   for (const { entry, inFolder } of candidates) {
     try {
-      const stat = await fs.stat(entry.path);
-      if (stat.isFile() && stat.size === entry.size) return { path: entry.path, size: entry.size, inFolder };
+      if (asYobiLeftIt(await fs.stat(entry.path), entry)) return { path: entry.path, size: entry.size, inFolder };
     } catch {
     }
   }
@@ -124,8 +129,7 @@ export async function isCachedDownload(file: string): Promise<boolean> {
   const entry = (await readLedger()).find((e) => e.path === wanted);
   if (!entry) return false;
   try {
-    const stat = await fs.stat(wanted);
-    return stat.isFile() && stat.size === entry.size;
+    return asYobiLeftIt(await fs.stat(wanted), entry);
   } catch {
     return false;
   }
@@ -155,7 +159,7 @@ export async function sweepDownloads(now = Date.now()): Promise<number> {
       }
       try {
         const stat = await fs.stat(entry.path);
-        if (!stat.isFile() || stat.size !== entry.size || !insideYobiDownloads(entry.path)) continue;
+        if (!asYobiLeftIt(stat, entry) || !insideYobiDownloads(entry.path)) continue;
         await fs.rm(entry.path, { force: true });
         removed++;
         await removeEmptyFolders(path.dirname(entry.path));

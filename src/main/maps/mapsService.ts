@@ -1,15 +1,16 @@
 import type { Coordinate } from '../appleMaps';
 import { distanceMeters } from '../mapGoogleMatch';
+import { linkedPlaceId, placePageUrl } from '../mapPlaceId';
 import {
-  extractPlaceId, extractPlaceIdFromHtml, isMapsUrl, type MapReviewOptions, type MapReviewsResult, type PlaceRef,
+  extractPlaceIdFromHtml, isMapsUrl, type MapReviewOptions, type MapReviewsResult, type PlaceRef,
 } from '../mapReviews';
 import { listIdOf, readSharedList, type SharedList } from './mapsList';
 import { readRoute, settledId, type RouteAnswer, type RouteTime, type TravelMode, type Waypoint } from './mapsRoute';
 import { SEARCH_PAGE_SIZE, WORLD, searchPage, type MapView } from './mapsSearch';
-import { GOOGLE_ORIGIN, UNREADABLE, readMapsPage, readPreloaded, type MapsFetch } from './mapsSource';
+import { UNREADABLE, readMapsPage, readPlaceJson, type MapsFetch, type PageAnswerFetch } from './mapsSource';
 import { placePhotosIn } from '../mapPlacePhotos';
 import {
-  featureIdOfCid, isFeatureId, parsePlaceDetails, placeLink, todaysHours,
+  parsePlaceDetails, placeLink, todaysHours, weekAhead,
   type MapsPlace, type PlaceDetails, type TodaysHours,
 } from './placeNode';
 
@@ -22,6 +23,7 @@ const COORDINATE = /^\s*\(?(-?\d{1,2}(?:\.\d+)?)\s*[,，]\s*(-?\d{1,3}(?:\.\d+)?
 
 export interface MapsDeps {
   fetch: MapsFetch;
+  pageAnswer: PageAnswerFetch;
   reviews: (ref: PlaceRef, options: MapReviewOptions) => Promise<MapReviewsResult>;
   hl: () => string;
   now: () => Date;
@@ -67,6 +69,7 @@ export interface MapsService {
 export interface ShownPlace {
   place: PlaceDetails;
   today: TodaysHours | null;
+  week: ReturnType<typeof weekAhead>;
   photos: string[];
 }
 
@@ -91,18 +94,12 @@ function viewAround(centre: Coordinate, radius: number): MapView {
   return { centre, zoom: Math.min(17, Math.max(8, Math.round(zoom))) };
 }
 
-function linkedId(url: string): string {
-  const params = new URL(url).searchParams;
-  const shared = params.get('ftid') ?? '';
-  return featureIdOfCid(params.get('cid') ?? '') || (isFeatureId(shared) ? shared : '') || extractPlaceId(url);
-}
-
 function noSuchPlace(text: string): Error {
   return new Error(`Google Maps found no place for "${text}". Use a fuller name with its city, or an address.`);
 }
 
 export function createMapsService(deps: MapsDeps): MapsService {
-  const { fetch } = deps;
+  const { fetch, pageAnswer } = deps;
   const options = (signal?: AbortSignal): { hl: string; now: Date; signal?: AbortSignal } => ({
     hl: deps.hl(), now: deps.now(), ...(signal ? { signal } : {}),
   });
@@ -111,12 +108,12 @@ export function createMapsService(deps: MapsDeps): MapsService {
     const text = input.trim();
     if (!/^https?:\/\//i.test(text)) return { text };
     if (!isMapsUrl(text)) throw new Error(`Not a Google Maps link: ${text}. Pass a Google Maps link, a name or an address.`);
-    const known = linkedId(text);
+    const known = linkedPlaceId(text);
     if (known) return { id: known };
     const page = await readMapsPage(fetch, text, signal);
     if (listIdOf(page.finalUrl)) throw new Error('This link is a saved list, not one place. Read it with maps_list.');
     const landed = new URL(page.finalUrl);
-    const id = linkedId(page.finalUrl);
+    const id = linkedPlaceId(page.finalUrl);
     if (id) return { id };
     const words = landed.searchParams.get('q') ?? landed.searchParams.get('query') ?? '';
     if (words.trim()) return { text: words.trim() };
@@ -131,7 +128,7 @@ export function createMapsService(deps: MapsDeps): MapsService {
     const found = { matches, extentMeters: matches.length === 1 ? page.extentMeters : 0 };
     const scattered = matches.length > 1 && page.extentMeters > SCATTERED_EXTENT_M;
     if (matches.length > 0 && !scattered) return found;
-    const id = await settledId(fetch, text, deps.hl(), signal);
+    const id = await settledId(pageAnswer, text, deps.hl(), signal);
     if (!id) return found;
     const settled = await byId(id, signal);
     if (!scattered) return settled;
@@ -146,11 +143,11 @@ export function createMapsService(deps: MapsDeps): MapsService {
 
   async function shownOf(id: string, signal?: AbortSignal): Promise<ShownPlace> {
     const { hl, now } = options(signal);
-    const page = `${GOOGLE_ORIGIN}/maps/place//data=!4m2!3m1!1s${id}?hl=${encodeURIComponent(hl)}`;
-    const root = await readPreloaded(fetch, page, 'place', signal);
+    const page = `${placePageUrl(id)}?hl=${encodeURIComponent(hl)}`;
+    const root = await readPlaceJson(fetch, pageAnswer, { pageUrl: page, id }, signal);
     const place = parsePlaceDetails(root, now);
     if (!place) throw new Error(UNREADABLE);
-    return { place, today: todaysHours(root, now), photos: placePhotosIn(root) };
+    return { place, today: todaysHours(root, now), week: weekAhead(root), photos: placePhotosIn(root) };
   }
 
   async function detailsOf(id: string, signal?: AbortSignal): Promise<PlaceDetails> {
@@ -230,12 +227,12 @@ export function createMapsService(deps: MapsDeps): MapsService {
       const found = 'id' in waypoint ? await detailsOf(waypoint.id, signal) : (await lookUp(waypoint.text, signal)).matches[0];
       if (!found) throw noSuchPlace(input);
       signal?.throwIfAborted();
-      return deps.reviews({ placeId: found.id, place: found.name, placeUrl: placeLink(found.id) }, { sort, count, hl: deps.hl() });
+      return deps.reviews({ placeId: found.id, place: found.name, placeUrl: placeLink(found.id) }, { sort, count, hl: deps.hl(), ...(signal ? { signal } : {}) });
     },
 
     async route({ stops, mode, time }, signal) {
       const waypoints = await Promise.all(stops.map((stop) => waypointOf(stop, signal)));
-      return readRoute(fetch, waypoints, { mode, hl: deps.hl(), ...(time ? { time } : {}), ...(signal ? { signal } : {}) });
+      return readRoute(pageAnswer, waypoints, { mode, hl: deps.hl(), ...(time ? { time } : {}), ...(signal ? { signal } : {}) });
     },
 
     async list(link, signal) {

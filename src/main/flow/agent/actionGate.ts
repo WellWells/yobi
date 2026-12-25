@@ -1,8 +1,9 @@
 import type { McpTool } from '../../mcp/mcpTypes';
 import { ACTION_BOUNDARIES, isIdLikeKey } from './toolContracts';
 import type { ActionBoundary, Args, ContractCheck, GateReason, ToolContract } from './toolContracts';
-import { actionId, allActions } from './evidenceLedger';
+import { actionId, allActions, sentButNotFound } from './evidenceLedger';
 import type { ActionRecord, EvidenceLedger } from './evidenceLedger';
+import { maskSecrets } from './secretMask';
 
 export interface GoalIntent {
   change: ActionBoundary[];
@@ -82,6 +83,8 @@ export interface GateInput {
   runId?: string;
   blockedSoFar: number;
   signature: string;
+  exact?: string;
+  told?: ReadonlySet<string>;
 }
 
 export type GateDecision =
@@ -123,22 +126,70 @@ export function genericIdCheck(args: Args, ledger: EvidenceLedger): ContractChec
   return { reasons };
 }
 
-function priorNeedingRecheck(input: GateInput, key: string): ActionRecord | undefined {
+function priorNeedingRecheck(input: GateInput, key: string | null): ActionRecord | undefined {
   return allActions(input.ledger).reverse().find((record) => record.serverId === input.serverId
-    && record.targetKey === key
+    && ((key !== null && record.targetKey === key) || (record.pending === true && record.runId === input.runId && record.tool === input.tool.name))
     && record.verdict === 'ready'
     && record.confirmed !== 'denied'
     && RECHECK_OUTCOMES.has(record.outcome ?? '')
     && record.verification?.status !== 'verified'
-    && !input.ledger.checked.has(actionId(record)));
+    && !input.ledger.checked.has(actionId(record))
+    && !checkedBeforePause(input, record));
+}
+
+function checkedBeforePause(input: GateInput, record: ActionRecord): boolean {
+  return input.ledger.priorActions.some((held) => held.runId === input.runId && held.recheck?.of === actionId(record));
 }
 
 function recheckMessage(prior: ActionRecord): string {
   const when = timeOf(prior.at);
+  if (prior.pending) {
+    return `At ${when} this was started (${prior.label}) and its result never came back, so it may have gone through. What could be looked up about it is below. Do not do it again on your own: tell the user it may already have happened, and repeat it only if they then ask for that. Only a call for something else altogether may be proposed again as it is.`;
+  }
   if (prior.outcome === 'review_opened') {
     return `At ${when} a window was already opened for this (${prior.label}). It may still be open and unsaved in the user's app. Tell the user about it; open another only if that is what they want.`;
   }
-  return `At ${when} this was already done (${prior.label}) and never confirmed. Its current state is checked below — use that before doing it again.`;
+  return `At ${when} this was already done (${prior.label}) and never confirmed. Its current state is checked below — use that before doing it again.${prior.risk === 'external' ? ` ${NOT_FOUND_IS_NO_PROOF}` : ''}`;
+}
+
+const NOT_FOUND_IS_NO_PROOF = 'Not finding it where it should be is no proof that it was not sent. Send it again only when the user asks for that knowing it; if they have not, ask them with "choices", the FIRST one agreeing to it.';
+
+const REPEAT_CODES = new Set(['prior_action_unchecked', 'already_made']);
+
+function repeatAgreed(input: GateInput, made: ActionRecord): boolean {
+  const { exact } = input;
+  if (input.latestPickedFirst !== true || !exact) return false;
+  const same = made.edited?.length ? [exact] : [exact, ...made.exact ?? []];
+  const { priorActions } = input.ledger;
+  const at = priorActions.indexOf(made);
+  return at >= 0 && priorActions.slice(at + 1).some((record) => record.runId === input.runId
+    && record.verdict === 'blocked'
+    && REPEAT_CODES.has(record.reasons?.[0]?.code ?? '')
+    && record.exact?.some((one) => same.includes(one)));
+}
+
+function alreadyMade(input: GateInput): ActionRecord | undefined {
+  const { exact, runId } = input;
+  if (!exact || !runId) return undefined;
+  return allActions(input.ledger).reverse().find((record) => record.runId === runId
+    && record.exact?.includes(exact)
+    && record.verdict === 'ready'
+    && record.confirmed !== 'denied'
+    && record.outcome !== 'failed'
+    && (record.verification?.status !== 'not_found' || (sentButNotFound(record) && !input.told?.has(actionId(record))))
+    && !repeatAgreed(input, record));
+}
+
+export function repeatIsForTheGate(ledger: EvidenceLedger, runId: string, exact: string): boolean {
+  const last = allActions(ledger).reverse().find((record) => record.runId === runId && record.verdict === 'ready' && record.exact?.includes(exact));
+  return runId !== '' && last !== undefined && last.confirmed !== 'denied' && (last.outcome === 'uncertain' || sentButNotFound(last));
+}
+
+function madeMessage(made: ActionRecord): string {
+  const when = timeOf(made.at);
+  if (sentButNotFound(made)) return `Exactly this went out at ${when}${made.edited ? ', in the version the user changed' : ''}. ${NOT_FOUND_IS_NO_PROOF} What a new look-up finds is below.`;
+  if (made.pending || made.outcome === 'uncertain') return `Exactly this was started at ${when} and may have gone through. It is never repeated by itself: tell the user it may already have happened and what could be checked.`;
+  return `Exactly this was already done at ${when}${made.edited ? ', in the version the user changed' : ''}. It is not done twice: go on with the next thing, or finish.`;
 }
 
 export function decideAction(input: GateInput): GateDecision {
@@ -184,13 +235,24 @@ export function decideAction(input: GateInput): GateDecision {
   }
 
   const key = contract.targetKey?.(args) ?? null;
-  const prior = key ? priorNeedingRecheck(input, key) : undefined;
+  const prior = priorNeedingRecheck(input, key || null);
   if (prior) {
     return {
       verdict: 'blocked',
       transient: true,
       recheck: prior,
       reasons: [{ code: 'prior_action_unchecked', message: recheckMessage(prior) }],
+    };
+  }
+
+  const made = alreadyMade(input);
+  if (made) {
+    const missed = sentButNotFound(made);
+    return {
+      verdict: 'blocked',
+      transient: missed,
+      ...(missed ? { recheck: made } : {}),
+      reasons: [{ code: 'already_made', message: madeMessage(made) }],
     };
   }
 
@@ -201,7 +263,7 @@ export function decideAction(input: GateInput): GateDecision {
 }
 
 export function formatBlocked(reasons: readonly GateReason[], extra: readonly string[] = []): string {
-  return [
+  return maskSecrets([
     'BLOCKED — this call did not run and nothing changed:',
     ...reasons.map((reason) => {
       const choices = reason.choices?.length
@@ -211,5 +273,5 @@ export function formatBlocked(reasons: readonly GateReason[], extra: readonly st
     }),
     ...extra,
     'Fix what is named above, or ask the user. Do not send this call again unchanged.',
-  ].join('\n');
+  ].join('\n'), false);
 }

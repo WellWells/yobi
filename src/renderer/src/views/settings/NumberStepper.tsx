@@ -2,6 +2,7 @@ import React from 'react';
 import { ActionIcon, Box, Group, Text } from '@mantine/core';
 import { Minus, Plus } from 'lucide-react';
 import { AppTextInput } from '../../components/AppTextInput';
+import { useHandheld } from '../../hooks/useHandheld';
 
 interface Props {
   value: number;
@@ -28,18 +29,9 @@ export function stepperBase(input: string, value: number): number {
 export const NumberStepper: React.FC<Props> = ({
   value, input, onInputChange, onCommit, min, max, unit, unitWidth = 30, range,
   decreaseLabel, increaseLabel, error, disabled, 'aria-label': ariaLabel,
-}) => (
-  <Group gap={10} align="center">
-    <ActionIcon
-      variant="default"
-      size={32}
-      aria-label={decreaseLabel}
-      onClick={() => onCommit(stepperBase(input, value) - 1)}
-      disabled={disabled || value <= min}
-    >
-      <Minus size={14} />
-    </ActionIcon>
-
+}) => {
+  const handheld = useHandheld();
+  const box = (
     <Box pos="relative" w={120}>
       <AppTextInput
         type="text"
@@ -60,21 +52,37 @@ export const NumberStepper: React.FC<Props> = ({
         rightSectionWidth={unitWidth}
       />
     </Box>
+  );
+  return (
+    <Group gap={10} align="center" data-stepper="">
+      {handheld && box}
+      <ActionIcon
+        variant="default"
+        size={32}
+        aria-label={decreaseLabel}
+        onClick={() => onCommit(stepperBase(input, value) - 1)}
+        disabled={disabled || value <= min}
+      >
+        <Minus size={14} />
+      </ActionIcon>
 
-    <ActionIcon
-      variant="default"
-      size={32}
-      aria-label={increaseLabel}
-      onClick={() => onCommit(stepperBase(input, value) + 1)}
-      disabled={disabled || value >= max}
-    >
-      <Plus size={14} />
-    </ActionIcon>
+      {!handheld && box}
 
-    {range && (
-      <Text fz="var(--font-size-sm)" c="dimmed">
-        {range}
-      </Text>
-    )}
-  </Group>
-);
+      <ActionIcon
+        variant="default"
+        size={32}
+        aria-label={increaseLabel}
+        onClick={() => onCommit(stepperBase(input, value) + 1)}
+        disabled={disabled || value >= max}
+      >
+        <Plus size={14} />
+      </ActionIcon>
+
+      {range && (
+        <Text fz="var(--font-size-sm)" c="dimmed">
+          {range}
+        </Text>
+      )}
+    </Group>
+  );
+};

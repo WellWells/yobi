@@ -15,6 +15,7 @@ export interface MailQuery {
   unread?: boolean;
   starred?: boolean;
   hasAttachment?: boolean;
+  messageId?: string;
   since?: Date;
   before?: Date;
 }
@@ -70,6 +71,7 @@ export function parseMailQuery(input: string, now: Date): MailQuery {
         if (value.toLowerCase() !== 'attachment') throw new MailQueryError(`Unsupported "has:${value}"; only has:attachment works here`);
         query.hasAttachment = true;
         break;
+      case 'rfc822msgid': query.messageId = value.replace(/^<|>$/g, ''); break;
       case 'after': case 'since': query.since = parseDay(value); break;
       case 'before': case 'until': query.before = parseDay(value); break;
       case 'newer_than': query.since = parseAge(value, now); break;
@@ -98,6 +100,7 @@ export function toImapSearches(query: MailQuery): SearchObject[] {
   put('text', query.words);
   if (query.unread !== undefined) base.seen = !query.unread;
   if (query.starred) base.flagged = true;
+  if (query.messageId) base.header = { 'message-id': query.messageId };
   if (query.since) base.since = query.since;
   if (query.before) base.before = query.before;
   const searches = [base, ...extra];

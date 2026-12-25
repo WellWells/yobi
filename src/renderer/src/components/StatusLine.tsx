@@ -32,7 +32,7 @@ export const StatusLine: React.FC<{ tone: StatusTone; children: React.ReactNode 
   return (
     <Group gap={6} align="flex-start" wrap="nowrap" fz="var(--font-size-sm)" lh={LINE_HEIGHT} role={tone === 'error' ? 'alert' : undefined}>
       <Box c={ICON_COLOR[tone]} style={ICON_SLOT_STYLE}><Icon size={14} /></Box>
-      <Text ref={textRef} inherit c={TEXT_COLOR[tone]}>{children}</Text>
+      <Text ref={textRef} inherit c={TEXT_COLOR[tone]} style={{ whiteSpace: 'pre-line' }}>{children}</Text>
     </Group>
   );
 };

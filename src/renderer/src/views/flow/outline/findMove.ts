@@ -3,6 +3,7 @@ import type { FlowDefinition, SkillInstance } from '../../../../../shared/types'
 import { useFlowOutlineStore, type FindAt } from '../../../store/useFlowOutlineStore';
 import { useFlowStore } from '../../../store/useFlowStore';
 import { useI18nStore } from '../../../store/i18nStore';
+import { useMcpStore } from '../../../store/useMcpStore';
 import { findInFlow, flowPlaces, sameTarget, type FindStop, type FindTarget } from '../flowFind';
 import { ATOMIC_STEPS } from '../stepLabelRules';
 import type { StepSummaryContext } from '../stepSummary';
@@ -84,6 +85,6 @@ export function useFindMove(flowId: string, t: (key: string) => string): (delta:
   const locale = useI18nStore((s) => s.locale);
   return useCallback((delta) => {
     const flow = useFlowStore.getState().flows.find((each) => each.id === flowId);
-    return flow ? moveFind(flow, summaryContext(flow, t, models, locale), delta) : false;
+    return flow ? moveFind(flow, summaryContext(flow, t, models, locale, null, useMcpStore.getState().servers), delta) : false;
   }, [flowId, t, models, locale]);
 }

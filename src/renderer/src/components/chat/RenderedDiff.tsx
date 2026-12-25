@@ -23,7 +23,7 @@ const Side: React.FC<{ label: string; boxRef: React.RefObject<HTMLDivElement | n
     <Box
       ref={boxRef}
       className="md-content"
-      style={{ ...READING_TEXT_STYLE, lineHeight: 1.7, flex: 1, minWidth: 0, color: muted ? 'var(--text-secondary)' : 'var(--text-primary)' }}
+      style={{ ...READING_TEXT_STYLE, flex: 1, minWidth: 0, color: muted ? 'var(--text-secondary)' : 'var(--text-primary)' }}
     >
       <MessageMarkdown notion>{children}</MessageMarkdown>
     </Box>

@@ -30,11 +30,17 @@ export const MCP_CATALOG: readonly McpCatalogEntry[] = [
   { id: 'linear', name: 'Linear', url: 'https://mcp.linear.app/mcp', auth: 'oauth', category: 'work' },
   { id: 'asana', name: 'Asana', url: 'https://mcp.asana.com/mcp', auth: 'oauth', category: 'work' },
   { id: 'atlassian', name: 'Atlassian', url: 'https://mcp.atlassian.com/v2/mcp', auth: 'oauth', category: 'work', keywords: ['jira', 'confluence'] },
+  { id: 'clickup', name: 'ClickUp', url: 'https://mcp.clickup.com/mcp', auth: 'oauth', category: 'work' },
+  { id: 'todoist', name: 'Todoist', url: 'https://ai.todoist.net/mcp', auth: 'oauth', category: 'work' },
+  { id: 'ticktick', name: 'TickTick', url: 'https://mcp.ticktick.com', auth: 'oauth', category: 'work' },
   { id: 'airtable', name: 'Airtable', url: 'https://mcp.airtable.com/mcp', auth: 'oauth', category: 'work' },
   { id: 'dropbox', name: 'Dropbox', url: 'https://mcp.dropbox.com/mcp', auth: 'oauth', category: 'work' },
+  { id: 'readwise', name: 'Readwise', url: 'https://mcp2.readwise.io/mcp', auth: 'oauth', category: 'work' },
+  { id: 'raindrop', name: 'Raindrop.io', url: 'https://api.raindrop.io/rest/v2/ai/mcp', auth: 'oauth', category: 'work', keywords: ['raindrop'] },
   { id: 'zapier', name: 'Zapier', url: 'https://mcp.zapier.com/api/mcp/mcp', auth: 'oauth', category: 'work' },
 
   { id: 'figma', name: 'Figma', url: 'https://mcp.figma.com/mcp', auth: 'oauth', category: 'design' },
+  { id: 'miro', name: 'Miro', url: 'https://mcp.miro.com/', auth: 'oauth', category: 'design' },
   { id: 'webflow', name: 'Webflow', url: 'https://mcp.webflow.com/mcp', auth: 'oauth', category: 'design' },
   { id: 'wix', name: 'Wix', url: 'https://mcp.wix.com/mcp', auth: 'oauth', category: 'design' },
 
@@ -50,6 +56,7 @@ export const MCP_CATALOG: readonly McpCatalogEntry[] = [
   { id: 'square', name: 'Square', url: 'https://mcp.squareup.com/mcp', auth: 'oauth', category: 'business' },
   { id: 'paypal', name: 'PayPal', url: 'https://mcp.paypal.com/mcp', auth: 'oauth', category: 'business' },
   { id: 'intercom', name: 'Intercom', url: 'https://mcp.intercom.com/mcp', auth: 'oauth', category: 'business' },
+  { id: 'invos', name: '發票存摺', url: 'https://mdata-mcp.invos.com.tw/invoice/mcp', auth: 'token', category: 'business', keywords: ['invos'] },
 ];
 
 export function normalizeMcpUrl(url: string): string {
@@ -89,6 +96,7 @@ export function connectorHoldsUserData(url: string): boolean {
   const trimmed = (url ?? '').trim().toLowerCase();
   if (
     trimmed === 'builtin://x' || trimmed === 'builtin://ptt' || trimmed === 'builtin://translate' || trimmed === 'builtin://page'
+    || trimmed === 'builtin://twstock' || trimmed === 'builtin://twlife' || trimmed === 'builtin://twcompany'
     || trimmed === 'builtin://twlaw' || trimmed === 'builtin://lyrics' || trimmed === 'builtin://maps' || trimmed === 'builtin://youtube'
     || isSiteConnectorUrl(trimmed)
   ) return false;

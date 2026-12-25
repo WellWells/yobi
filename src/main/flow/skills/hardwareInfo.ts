@@ -1,6 +1,6 @@
 import { statfs } from 'node:fs/promises';
 import { screen } from 'electron';
-import si from 'systeminformation';
+import { systemInfo } from '../../hardware/systemInfo';
 import { formatDiskSize, formatGb, joinParts, once, safe } from './hardwareUtils';
 import { createWindowsInventory } from './windowsHardware';
 import { readDnsServers, resolveActiveInterfaceName, resolvePrimaryMac } from './networkInfo';
@@ -29,13 +29,13 @@ async function readVolumes(): Promise<string> {
 }
 
 function createSiInventory(): Record<string, () => Promise<string>> {
-  const getCpu = once(() => si.cpu());
-  const getSystem = once(() => si.system());
-  const getBaseboard = once(() => si.baseboard());
-  const getBios = once(() => si.bios());
-  const getMem = once(() => si.memLayout());
-  const getDisks = once(() => si.diskLayout());
-  const getGraphics = once(() => si.graphics());
+  const getCpu = once(async () => (await systemInfo()).cpu());
+  const getSystem = once(async () => (await systemInfo()).system());
+  const getBaseboard = once(async () => (await systemInfo()).baseboard());
+  const getBios = once(async () => (await systemInfo()).bios());
+  const getMem = once(async () => (await systemInfo()).memLayout());
+  const getDisks = once(async () => (await systemInfo()).diskLayout());
+  const getGraphics = once(async () => (await systemInfo()).graphics());
 
   return {
     manufacturer: () => safe(async () => {
@@ -82,7 +82,7 @@ function createSiInventory(): Record<string, () => Promise<string>> {
       })
       .join('; ')),
     networkAdapters: () => safe(async () => {
-      const list = await si.networkInterfaces();
+      const list = await (await systemInfo()).networkInterfaces();
       const interfaces = Array.isArray(list) ? list : [list];
       return interfaces
         .filter((i) => !i.internal && !i.virtual)
@@ -107,7 +107,7 @@ function createSharedResolvers(): Record<string, () => Promise<string>> {
     volumes: () => safe(readVolumes),
     printers: () => safe(readPrinters),
     netInterface: () => safe(async () => (await resolveActiveInterfaceName()) || 'unknown'),
-    gateway: () => safe(() => si.networkGatewayDefault()),
+    gateway: () => safe(async () => (await systemInfo()).networkGatewayDefault()),
     dns: () => safe(async () => readDnsServers()),
   };
 }

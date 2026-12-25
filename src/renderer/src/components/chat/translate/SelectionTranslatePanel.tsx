@@ -1,5 +1,6 @@
 import React from 'react';
-import { Box, Group, Loader, Menu, ScrollArea, Text, Tooltip } from '@mantine/core';
+import { Box, Group, Loader, ScrollArea, Text, Tooltip } from '@mantine/core';
+import { Menu } from '../../AppMenu';
 import { Check, ChevronDown, Copy, Quote, TriangleExclamationPoint } from 'lucide-react';
 import { languageDisplayName, type TranslateLanguage } from '../../../../../shared/translateLanguages';
 import { useCopyFeedback } from '../../../hooks/useCopyFeedback';
@@ -24,7 +25,7 @@ interface SelectionTranslatePanelProps {
 
 export const SelectionTranslatePanel: React.FC<SelectionTranslatePanelProps> = ({ state, onRetarget, onQuote, t }) => {
   const locale = useI18nStore((s) => s.locale);
-  const providerLabel = useProviderLabel();
+  const translatedBy = useProviderLabel()(state.providerUrl);
   const { copied, copy } = useCopyFeedback();
   const busy = state.status !== 'done' && state.status !== 'error';
 
@@ -41,10 +42,10 @@ export const SelectionTranslatePanel: React.FC<SelectionTranslatePanelProps> = (
             <LanguageMenuItems microsoft={state.providerUrl === MICROSOFT_TRANSLATOR} defaultTag={state.to} onPick={onRetarget} t={t} />
           </Menu.Dropdown>
         </Menu>
-        {state.providerUrl && (
+        {translatedBy && (
           <Tooltip label={state.providerUrl === MICROSOFT_TRANSLATOR ? t('flow.skill.translate.hint') : t('chat.translate.providerHint')} position="bottom" multiline maw={280}>
             <Text component="div" fz="var(--font-size-xs)" c="var(--text-muted)" style={{ flexShrink: 0 }}>
-              {providerLabel(state.providerUrl)}
+              {translatedBy}
             </Text>
           </Tooltip>
         )}
@@ -70,7 +71,7 @@ export const SelectionTranslatePanel: React.FC<SelectionTranslatePanelProps> = (
             <Text component="div" fz="var(--font-size-sm)" c="var(--text-secondary)">{t('chat.translate.unmatched')}</Text>
           )}
           <ScrollArea.Autosize mah={360} type="auto" style={{ flex: '1 1 auto', minHeight: 0 }}>
-            <Box className="md-content" style={{ ...READING_TEXT_STYLE, lineHeight: 1.7, color: 'var(--text-primary)' }}>
+            <Box className="md-content" style={{ ...READING_TEXT_STYLE, color: 'var(--text-primary)' }}>
               {state.providerUrl === MICROSOFT_TRANSLATOR ? <Box style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{state.result}</Box> : <MessageMarkdown>{state.result}</MessageMarkdown>}
             </Box>
           </ScrollArea.Autosize>

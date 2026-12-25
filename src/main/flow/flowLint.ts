@@ -5,6 +5,7 @@ import { parseBotPlatform } from '../../shared/types';
 import { SKILL_SPECS } from '../../shared/flowSkillSpecs';
 import { botStepTargets, LINE_SELF_MAX_RECIPIENTS, splitTargets } from '../../shared/botRecipients';
 import type { RecipientIssue } from '../../shared/botRecipients';
+import type { CalendarIssue } from './flowCalendars';
 import { variableRunAsCommand } from './shellValues';
 import { isPcAccount } from '../line/flowLineAccount';
 
@@ -140,6 +141,10 @@ export function lintGeneratedFlow(
     ...shellVariableIssues(flow.steps),
     ...lineUseIssues(flow.steps, line),
   ];
+}
+
+export function calendarBuildIssues(issues: readonly CalendarIssue[]): FlowBuildIssue[] {
+  return issues.map((issue): FlowBuildIssue => ({ kind: 'calendar', step: issue.index + 1, skill: 'calendar', detail: issue.name }));
 }
 
 export function recipientBuildIssues(issues: readonly RecipientIssue[]): FlowBuildIssue[] {

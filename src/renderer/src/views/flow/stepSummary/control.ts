@@ -93,15 +93,17 @@ const ifStep: Summarizer = (step, ctx) => {
 const onChange: Summarizer = (step, ctx) => {
   const watched = value(step, 'value');
   if (!watched) return unset(ctx, 'on_change', ['value'], outputPart(ctx, step));
+  const keyed = Boolean(value(step, 'key'));
   const refs = refsIn(watched).map((ref) => `{{${ref}}}`);
   const what = t(ctx, 'flow.summary.onChange.what', { value: refs.length > 0 ? refs.join(t(ctx, 'flow.summary.sep')) : cut(watched.replace(/\s+/g, ' '), 32) });
   const detail = parts(
     sourceOf(ctx, watched),
+    keyed ? t(ctx, 'flow.summary.onChange.keyed') : undefined,
     step.config.withDiff === 'true' ? t(ctx, 'flow.summary.onChange.diff') : undefined,
     outputPart(ctx, step),
   );
   const summary = isNamed(step, ctx.t) ? ok(step.label.trim(), parts(what, detail)) : ok(what, detail);
-  return innermostLoop(ctx.steps, ctx.index) === null ? summary : flagged(summary, 'warning', t(ctx, 'flow.summary.onChange.inLoop'));
+  return keyed || innermostLoop(ctx.steps, ctx.index) === null ? summary : flagged(summary, 'warning', t(ctx, 'flow.summary.onChange.inLoop'));
 };
 
 function condition(ctx: StepSummaryContext, loopIndex: number): string | undefined {

@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { Menu as MMenu, Stack, Text } from '@mantine/core';
+import { Stack, Text } from '@mantine/core';
+import { Menu as MMenu } from '../AppMenu';
 import { useFileDialog } from '@mantine/hooks';
-import { ChevronDown, Download } from 'lucide-react';
+import { ChevronDown, Download, Ellipsis } from 'lucide-react';
 import { NotionIcon } from '../../config/brandIcons';
-import { ToolbarIconButton } from '../PanelToolbar';
+import { ToolbarIconButton, useToolbarButtonLook } from '../PanelToolbar';
 import { NotionImportDialog } from './NotionImportDialog';
 import { IMPORT_ACCEPT } from './useConversationImport';
 
@@ -14,6 +15,7 @@ interface SidebarImportMenuProps {
 }
 
 export const SidebarImportMenu: React.FC<SidebarImportMenuProps> = ({ onPickFiles, onOpenImported, t }) => {
+  const { round } = useToolbarButtonLook();
   const [notionOpen, setNotionOpen] = useState(false);
   const filePicker = useFileDialog({
     multiple: true,
@@ -24,7 +26,7 @@ export const SidebarImportMenu: React.FC<SidebarImportMenuProps> = ({ onPickFile
     <>
       <MMenu position="bottom-end" offset={4} withinPortal shadow="md" width={280}>
         <MMenu.Target>
-          <ToolbarIconButton icon={ChevronDown} label={t('chat.new.more')} onClick={() => undefined} />
+          <ToolbarIconButton icon={round ? Ellipsis : ChevronDown} label={t('chat.new.more')} onClick={() => undefined} />
         </MMenu.Target>
         <MMenu.Dropdown>
           <MMenu.Item leftSection={<Download size={14} />} onClick={filePicker.open}>

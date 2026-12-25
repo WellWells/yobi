@@ -1,0 +1,64 @@
+.almanac-print {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 26px;
+  margin: 10px 0;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  color: var(--cap-text, #1e293b);
+}
+
+.almanac-print-month {
+  flex: 0 1 290px;
+  align-self: flex-start;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 2px;
+}
+
+.almanac-print-month caption { padding-bottom: 6px; font-weight: 700; }
+.almanac-print-month th { padding: 2px 0; font-size: 12px; font-weight: 400; color: var(--cap-muted, #64748b); }
+
+.almanac-print-month td {
+  position: relative;
+  padding: 3px 0;
+  border: 2px solid transparent;
+  border-radius: 8px;
+  text-align: center;
+}
+
+.almanac-print-number { display: block; font-size: 16px; font-weight: 600; line-height: 1.2; }
+.almanac-print-lunar { display: block; font-size: 11px; line-height: 1.3; white-space: nowrap; color: var(--cap-muted, #64748b); }
+.almanac-print-mark { position: absolute; top: -2px; right: -1px; font-size: 10px; color: var(--cap-text-secondary, #334155); }
+
+.almanac-print-month .is-rest .almanac-print-number { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }
+.almanac-print-month .is-outside .almanac-print-number { font-weight: 400; color: var(--cap-muted, #64748b); }
+.almanac-print-month .is-ringed { border-color: var(--cap-text-secondary, #334155); }
+.almanac-print-month .is-open { background: var(--cap-table-head-bg, rgba(15, 23, 42, 0.08)); outline: 2px solid var(--cap-link, #1d4ed8); }
+
+.almanac-print-day { flex: 1 1 210px; min-width: 0; }
+.almanac-print-lunar-date { font-size: 16px; font-weight: 600; }
+
+.almanac-print-rows { width: 100%; margin-top: 8px; border-collapse: collapse; line-height: 1.6; }
+
+.almanac-print-rows th,
+.almanac-print-rows td {
+  padding: 6px 0;
+  text-align: left;
+  vertical-align: top;
+  border-top: 1px solid var(--cap-table-border, rgba(15, 23, 42, 0.15));
+}
+
+.almanac-print-rows th { width: 1%; padding-right: 16px; font-weight: 600; white-space: nowrap; }
+
+.almanac-print-word {
+  display: inline-block;
+  margin: 0 5px 4px 0;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: var(--cap-table-head-bg, rgba(15, 23, 42, 0.08));
+}
+
+.almanac-print-together { display: inline-block; margin-right: 14px; white-space: nowrap; }
+.almanac-print-word.is-avoid { border-color: var(--cap-table-border, rgba(15, 23, 42, 0.15)); background: none; }

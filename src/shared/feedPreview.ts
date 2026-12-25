@@ -1,7 +1,7 @@
 import { FLOW_VAR_PREFIX } from './flowVariables';
 import { escapeRegExp } from './regex';
 import { isHttpUrl } from './webUrl';
-import type { FlowVariable, SkillInstance } from './types';
+import type { FeedCandidate, FlowVariable, SkillInstance } from './types';
 
 export interface FeedPreviewItem {
   title: string;
@@ -14,6 +14,11 @@ export type FeedPreviewResult =
   | { status: 'empty'; notFeed: boolean }
   | { status: 'error'; message: string }
   | { status: 'cancelled' };
+
+export type FeedDiscoveryResult =
+  | { status: 'found'; feeds: FeedCandidate[] }
+  | { status: 'none' }
+  | { status: 'error'; message: string };
 
 export interface FeedPreviewRequest {
   url: string;

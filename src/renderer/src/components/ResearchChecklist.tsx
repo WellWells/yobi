@@ -32,8 +32,11 @@ export function phaseText(phase: ResearchPhase, t: Translate): string {
         : base;
     }
     case 'summarize': {
-      const base = researchPhaseBrief(phase, t);
-      return phase.dropped ? `${base} · ${fill(t('agent.research.dropped'), { count: phase.dropped })}` : base;
+      return [
+        researchPhaseBrief(phase, t),
+        ...(phase.dropped ? [fill(t('agent.research.dropped'), { count: phase.dropped })] : []),
+        ...(phase.failed ? [fill(t('agent.research.summarizeFailed'), { count: phase.failed })] : []),
+      ].join(' · ');
     }
     case 'analyze':
     case 'write':

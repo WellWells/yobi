@@ -1,6 +1,7 @@
 import { load, type CheerioAPI } from 'cheerio';
 import type { Element } from 'domhandler';
 import { Marked } from 'marked';
+import { cjkStrong } from '../../markdownCjkStrong';
 
 const SITE = 'https://hackmd.io/';
 const NOT_TEXT = 'script, style, noscript, iframe, object, embed, svg, template';
@@ -134,7 +135,7 @@ export interface NoteText {
 export function noteText(markdown: string, hardBreaks: boolean): NoteText {
   const { header, body } = splitFrontMatter(markdown);
   const legacy = tagLines(body);
-  const html = new Marked({ gfm: true, breaks: hardBreaks }).parse(withoutHackmdSyntax(legacy.body), { async: false });
+  const html = new Marked({ gfm: true, breaks: hardBreaks, extensions: [cjkStrong] }).parse(withoutHackmdSyntax(legacy.body), { async: false });
   const $ = load(`<body>${html}</body>`);
   const root = $('body').get(0);
   if (!root) return { header, text: '', pictures: [] };

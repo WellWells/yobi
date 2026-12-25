@@ -30,7 +30,7 @@ export const DiffLine: React.FC<{
       component="div"
       ff={READING_TEXT_STYLE.fontFamily}
       fz={READING_TEXT_STYLE.fontSize}
-      lh={1.75}
+      lh={READING_TEXT_STYLE.lineHeight}
       c={side === 'removed' ? 'var(--text-secondary)' : 'var(--text-primary)'}
       style={{ flex: 1, minWidth: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}
     >

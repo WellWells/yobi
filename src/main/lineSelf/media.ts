@@ -3,22 +3,26 @@ import { join } from 'node:path';
 import { t } from '../i18n';
 import {
   BOT_MEDIA_MAX_BYTES,
+  isRecording,
   providerAttachmentCapacity,
   resolveAttachmentPlan,
   uploadTargetFor,
+  wantsConversion,
   type AttachmentCandidate,
   type AttachmentPlan,
   type AttachmentRejectReason,
 } from '../botChat/attachmentPlan';
 import { botMediaTempDir, deleteTempAttachments, readTextAttachment, safeLocalFileName } from '../botChat/mediaTemp';
 import type { BotAgentMedia } from '../botChat/types';
+import { localizeStepError } from '../flow/userError';
 import type { MessageDownloadRequest } from '../line/lineMessageDownload';
 import type { DownloadResult } from '../line/lineMediaRows';
+import { firstPart, quotedRecording } from '../recordings/recordingText';
 import { UPLOAD_CAPABLE_PROVIDER_LABELS } from '../../shared/types';
 import type { AgentReplyContext } from '../../shared/types';
 import type { LineSelfMediaRef, LineSelfMediaRow } from './mediaRows';
 
-const INLINE_TEXT_MAX = 4_096;
+type FetchRoute = Exclude<AttachmentPlan['route'], 'reject'>;
 
 const REJECT_KEYS: Readonly<Record<AttachmentRejectReason, string>> = {
   'too-large': 'bot.lineSelf.media.tooLarge',
@@ -33,6 +37,7 @@ export interface LineSelfMediaDeps {
   download?: (req: MessageDownloadRequest) => Promise<DownloadResult>;
   tokens: () => Promise<string[]>;
   fallbackUrl: string;
+  transcribe?: (file: string, signal?: AbortSignal) => Promise<string>;
   strings: Record<string, string>;
   onLog: (message: string) => void;
   dir?: string;
@@ -42,7 +47,7 @@ export interface LineSelfMediaTarget {
   chatId: string;
   userId: string;
   targetUrl: string;
-  forTools?: boolean;
+  asked?: string;
 }
 
 function candidateOf(row: LineSelfMediaRow): AttachmentCandidate {
@@ -53,17 +58,21 @@ function candidateOf(row: LineSelfMediaRow): AttachmentCandidate {
   return { kind: 'document', ...(row.fileName ? { fileName: row.fileName } : {}), ...size };
 }
 
-function planOf(row: LineSelfMediaRow, targetUrl: string, forTools: boolean): AttachmentPlan {
-  return resolveAttachmentPlan(candidateOf(row), targetUrl, { forTools });
-}
-
-function scratchName(row: LineSelfMediaRow, route: 'upload' | 'inline' | 'tools'): string {
+function scratchName(row: LineSelfMediaRow, route: FetchRoute): string {
   if (route === 'inline') return safeLocalFileName(undefined, 'txt');
   const fallback = row.kind === 'image' ? 'jpg' : row.kind === 'video' ? 'mp4' : row.kind === 'audio' ? 'm4a' : 'bin';
   return safeLocalFileName(row.fileName, fallback);
 }
 
-async function fetchRow(row: LineSelfMediaRow, route: 'upload' | 'inline' | 'tools', target: LineSelfMediaTarget, deps: LineSelfMediaDeps, dir: string): Promise<string> {
+export async function pinSavedCopy(row: LineSelfMediaRow): Promise<() => Promise<LineSelfMediaRow>> {
+  const { localPath, ...onLine } = row;
+  if (!localPath) return async () => row;
+  const stamp = () => stat(localPath).then(({ size, mtimeMs }) => `${size}:${mtimeMs}`, () => '');
+  const before = await stamp();
+  return async () => (before !== '' && before === await stamp() ? row : onLine);
+}
+
+export async function fetchRow(row: LineSelfMediaRow, route: FetchRoute, target: Pick<LineSelfMediaTarget, 'chatId'>, deps: Pick<LineSelfMediaDeps, 'download' | 'tokens'>, dir: string): Promise<string> {
   const name = scratchName(row, route);
   if (row.localPath) {
     const { size } = await stat(row.localPath);
@@ -77,6 +86,12 @@ async function fetchRow(row: LineSelfMediaRow, route: 'upload' | 'inline' | 'too
   const result = await deps.download({ chatId: target.chatId, id: row.id, dir, fileName: name, maxBytes: BOT_MEDIA_MAX_BYTES, tokens: deps.tokens });
   if (result.status !== 'downloaded' || !result.saved_as) throw new Error(`${result.status}${result.note ? `: ${result.note}` : ''}`);
   return result.saved_as;
+}
+
+async function wordsIn(file: string, route: 'inline' | 'transcribe', sentWith: string, { transcribe }: LineSelfMediaDeps, signal?: AbortSignal): Promise<string | null> {
+  if (route === 'transcribe' && transcribe) return quotedRecording([await transcribe(file, signal)], sentWith);
+  const text = await readTextAttachment(file).catch(() => null);
+  return text === null ? null : firstPart(text);
 }
 
 function replyFor(ref: LineSelfMediaRef, userId: string, text: string): AgentReplyContext | undefined {
@@ -96,11 +111,11 @@ export function lineSelfMediaUnavailable(targetUrl: string, strings: Record<stri
   return refused(t(strings, 'bot.lineSelf.media.downloadFailed'), targetUrl);
 }
 
-export async function prepareLineSelfMedia(ref: LineSelfMediaRef, target: LineSelfMediaTarget, deps: LineSelfMediaDeps): Promise<BotAgentMedia> {
+export async function prepareLineSelfMedia(ref: LineSelfMediaRef, target: LineSelfMediaTarget, deps: LineSelfMediaDeps, signal?: AbortSignal): Promise<BotAgentMedia> {
   const dir = deps.dir ?? botMediaTempDir();
   const fetched: string[] = [];
   const dispose = (): Promise<void> => deleteTempAttachments(fetched, dir);
-  const forTools = target.forTools === true;
+  const hears = Boolean(deps.transcribe && deps.fallbackUrl);
   const planTarget = uploadTargetFor(ref.rows.filter((row) => row.kind !== 'video').map(candidateOf), target.targetUrl, deps.fallbackUrl);
   const viaFallback = planTarget !== target.targetUrl;
   if (viaFallback) deps.onLog('[lineSelf] the bot model takes no uploads — this media goes to the fallback model');
@@ -108,16 +123,18 @@ export async function prepareLineSelfMedia(ref: LineSelfMediaRef, target: LineSe
   const attachments: string[] = [];
   const rejections: AttachmentRejectReason[] = [];
   let failures = 0;
-  let inlineText = '';
+  let unheard: unknown;
+  let words = '';
   let uploads = 0;
 
   for (const row of ref.rows) {
-    const plan = planOf(row, planTarget, forTools);
+    const candidate = candidateOf(row);
+    const plan = resolveAttachmentPlan(candidate, planTarget, { forTools: wantsConversion(target.asked ?? '', candidate), hears });
     if (plan.route === 'reject') {
       rejections.push(plan.reason);
       continue;
     }
-    if ((plan.route === 'upload' && uploads >= capacity) || (plan.route === 'inline' && inlineText)) {
+    if (plan.route === 'upload' && uploads >= capacity) {
       failures += 1;
       continue;
     }
@@ -135,20 +152,30 @@ export async function prepareLineSelfMedia(ref: LineSelfMediaRef, target: LineSe
       attachments.push(file);
       continue;
     }
-    const text = await readTextAttachment(file).catch(() => null);
-    await deleteTempAttachments([file], dir);
-    if (text === null) rejections.push('format-unsupported');
-    else inlineText = text.slice(0, INLINE_TEXT_MAX);
+    const kept = plan.route === 'transcribe' && plan.keep === true;
+    if (kept) attachments.push(file);
+    try {
+      const found = await wordsIn(file, plan.route, ref.text, deps, signal);
+      if (found === null) rejections.push('format-unsupported');
+      else words = found;
+    } catch (err: unknown) {
+      deps.onLog(`[lineSelf] could not write down message ${row.id}: ${err instanceof Error ? err.message : String(err)}`);
+      unheard = err;
+      if (!kept) failures += 1;
+    } finally {
+      if (!kept) await deleteTempAttachments([file], dir);
+    }
   }
 
-  if (attachments.length === 0 && !inlineText) {
+  if (attachments.length === 0 && !words) {
     await dispose();
+    if (unheard !== undefined) return refused(localizeStepError(unheard, deps.strings), target.targetUrl);
     const key = rejections.length > 0 ? REJECT_KEYS[rejections[0]] : 'bot.lineSelf.media.downloadFailed';
     return refused(t(deps.strings, key, { providers: UPLOAD_CAPABLE_PROVIDER_LABELS }), target.targetUrl);
   }
   const skipped = rejections.length + failures;
   if (skipped > 0) deps.onLog(`[lineSelf] ${skipped} of ${ref.rows.length} picture(s) or file(s) not handed to the model`);
-  const replyTo = replyFor(ref, target.userId, inlineText);
+  const replyTo = replyFor(ref, target.userId, words);
   return {
     attachments,
     targetUrl: planTarget,
@@ -158,7 +185,8 @@ export async function prepareLineSelfMedia(ref: LineSelfMediaRef, target: LineSe
   };
 }
 
-export function defaultMediaPrompt(ref: LineSelfMediaRef, strings: Record<string, string>): string {
-  const pictures = ref.rows.every((row) => row.kind === 'image');
-  return t(strings, pictures ? 'bot.lineSelf.media.defaultPrompt.image' : 'bot.lineSelf.media.defaultPrompt.document');
+export function defaultMediaPrompt({ rows }: LineSelfMediaRef, strings: Record<string, string>): string {
+  if (rows.every((row) => row.kind === 'image')) return t(strings, 'bot.lineSelf.media.defaultPrompt.image');
+  if (rows.every((row) => isRecording(candidateOf(row)))) return t(strings, 'bot.lineSelf.media.defaultPrompt.recording');
+  return t(strings, 'bot.lineSelf.media.defaultPrompt.document');
 }

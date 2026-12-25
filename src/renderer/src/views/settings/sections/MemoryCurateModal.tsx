@@ -132,7 +132,7 @@ export const MemoryCurateModal: React.FC<Props> = ({ open, focus, source = '', i
   useEffect(() => { roomRef.current = snapshot.maxChars - snapshot.usedChars; });
   useEffect(() => {
     if (!open) return;
-    requestSeq.current += 1;
+    const opened = ++requestSeq.current;
     setFeedback('');
     setError('');
     setApplied(null);
@@ -148,11 +148,12 @@ export const MemoryCurateModal: React.FC<Props> = ({ open, focus, source = '', i
     setInstruction(focus);
     setProposal(null);
     setPicks({});
+    setModelUrl('');
     let cancelled = false;
     void userMemoryApi.getCurateModel().then((url) => {
       if (cancelled) return;
-      setModelUrl(url);
-      if (source.trim()) void runRef.current(false, url);
+      setModelUrl((picked) => picked || url);
+      if (source.trim() && opened === requestSeq.current) void runRef.current(false, url);
     }).catch(() => {
       if (!cancelled && source.trim()) setScreen('start');
     });

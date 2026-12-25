@@ -1,5 +1,5 @@
 import { t } from '../i18n';
-import { telegramCallbackData } from './callbackRouter';
+import { answerPress, telegramCallbackData } from './callbackRouter';
 import { PAIRING_CODE_TTL_MS } from '../pairingCodes';
 import { inviteRevokePayload, localClock, otherInvites, parseInviteRevokePayload, revokeListedInvite } from '../botPermissions/invites';
 import type { InviteStore, PendingInvite } from '../botPermissions/invites';
@@ -88,7 +88,7 @@ export async function handleInviteCallback(ctx: TelegramContext, options: Invite
   }
   const known = revokeListedInvite(deps, press.code);
   if (known) options.onLog(`[telegram] pairing code revoked from Telegram by ${ctx.from?.id}`);
-  await ctx.answerCallbackQuery({ text: t(s, known ? 'telegram.invite.toast.revoked' : 'telegram.invite.toast.gone') });
+  await answerPress(ctx, options.onLog, { text: t(s, known ? 'telegram.invite.toast.revoked' : 'telegram.invite.toast.gone') });
   const view = inviteView(null, deps.list(), options.getBotUsername?.() ?? '', s);
   try {
     await ctx.editMessageText(view.text, { reply_markup: view.keyboard });

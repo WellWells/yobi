@@ -1,25 +1,26 @@
+import { sendChatTurn } from '../chat/chatRuns';
 import { pickConversationTitle } from '../../shared/conversationTitle';
 import { IPC } from '../../shared/types';
-import type { ChatTurnEvent } from '../../shared/types';
+import type { PlaceWidget } from '../../shared/widgets/place';
 import { deliverCommandResultToTempChat, saveCommandOutput } from '../chat/commandOutput';
 import { listOutputFiles } from '../files';
 import { sendLog, sendToRenderer } from '../helpers';
-import { placeReplyTo, placeTurnMedia, placeTurnOf, type PlaceTurn } from '../maps/placeReply';
+import { placeReplyTo, placeTurnOf, placeTurnShown, type PlaceTurn } from '../maps/placeReply';
 import { isTempChatMode } from '../tempChat';
 
 type Strings = Record<string, string>;
 
 export interface PlaceAnswer extends PlaceTurn {
   media: string[];
+  widgets: PlaceWidget[];
   startedAt: number;
   temporary: boolean;
 }
 
-export async function readPlaceAnswer(text: string, strings: Strings): Promise<PlaceAnswer | null> {
+export async function readPlaceAnswer(text: string, strings: Strings, signal?: AbortSignal): Promise<PlaceAnswer | null> {
   const startedAt = Date.now();
-  const temporary = isTempChatMode();
-  const reply = await placeReplyTo(text, strings);
-  return reply && { ...placeTurnOf(reply, strings), media: await placeTurnMedia(reply), startedAt, temporary };
+  const reply = await placeReplyTo(text, strings, signal);
+  return reply && { ...placeTurnOf(reply, strings), ...await placeTurnShown(reply, signal), startedAt, temporary: isTempChatMode() };
 }
 
 export async function landPlaceAnswer(
@@ -45,6 +46,7 @@ export async function landPlaceAnswer(
     startedAt: place.startedAt,
     ...(place.media.length > 0 ? { chatMedia: place.media } : {}),
     ...(place.place ? { place: place.place } : {}),
+    ...(place.widgets.length > 0 ? { widgets: place.widgets } : {}),
   };
   let conversationPath = '';
   if (place.temporary) {
@@ -53,6 +55,6 @@ export async function landPlaceAnswer(
     conversationPath = await saveCommandOutput({ ...result, conversationPath: send.conversationPath || undefined });
     sendToRenderer(IPC.FILE_LIST, await listOutputFiles());
   }
-  sendToRenderer(IPC.CHAT_TURN, { sendId, conversationPath, phase: 'done', prompt, response: place.answer } satisfies ChatTurnEvent);
+  sendChatTurn({ sendId, conversationPath, phase: 'done', prompt, response: place.answer });
   sendLog(`🗺️ Place shown without a model: ${place.title || prompt}`);
 }

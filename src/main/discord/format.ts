@@ -1,6 +1,7 @@
+import { DISCORD_MESSAGE_MAX } from '../../shared/botMessageLimits';
 import { renderChatMarkdown, splitChatMessage, type ChatDialect } from '../botChat/chatMarkdown';
 
-export const DISCORD_MESSAGE_MAX = 2_000;
+export { DISCORD_MESSAGE_MAX };
 export const DISCORD_ROW_BUTTONS = 5;
 export const DISCORD_ROWS = 5;
 export const DISCORD_LABEL_MAX = 80;

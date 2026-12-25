@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
-import { ActionIcon, Loader, Menu } from '@mantine/core';
+import { ActionIcon, Loader } from '@mantine/core';
+import { Menu } from '../../../components/AppMenu';
 import { Copy, Download, EllipsisVertical, Upload } from 'lucide-react';
+import { AtComputer } from '../../../components/AtComputer';
 import { TooltipTarget } from '../../../components/TooltipTarget';
 import { Z_POPOVER } from '../../../config/zLayers';
 import { userMemoryApi } from '../../../api/electronApi';
@@ -72,9 +74,11 @@ export const MemoryTransferMenu: React.FC<Props> = ({ entries, onImported, t }) 
         <Menu.Item leftSection={<Upload size={14} />} disabled={empty} onClick={() => { void exportFile(); }}>
           {t('settings.memory.export')}
         </Menu.Item>
-        <Menu.Item leftSection={<Download size={14} />} onClick={() => { void importFile(); }}>
-          {t('settings.memory.import')}
-        </Menu.Item>
+        <AtComputer as="nothing">
+          <Menu.Item leftSection={<Download size={14} />} onClick={() => { void importFile(); }}>
+            {t('settings.memory.import')}
+          </Menu.Item>
+        </AtComputer>
       </Menu.Dropdown>
     </Menu>
   );

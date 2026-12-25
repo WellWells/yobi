@@ -1,22 +1,26 @@
 import { sendLog } from '../../helpers';
-import { getLangCache, t } from '../../i18n';
-import { config as appConfig } from '../../config';
+import { t } from '../../i18n';
 import { FlowUserError } from '../userError';
 import { clampIntField } from './numberField';
 import { envelope } from './dataSources';
 import { almanacActivityNames, almanacDays, almanacHour, solarFromLunar, solarSpanOfLunar } from '../../almanac/almanac';
 import type { AlmanacDay, AlmanacHour, AlmanacScript, YmdDate } from '../../almanac/almanac';
 import { toHant } from '../../almanac/almanacHant';
-import { MAX_ALMANAC_DAYS, MAX_ALMANAC_FILTER_DAYS } from '../../../shared/almanac';
+import { almanacWidget } from '../../almanac/almanacWidget';
+import { ALMANAC_ACTIVITY_PRESETS, MAX_ALMANAC_DAYS, MAX_ALMANAC_FILTER_DAYS } from '../../../shared/almanac';
 import {
   ALMANAC_BARE_YEAR, ALMANAC_DAY_COUNT, almanacSpanShape, gregorianSpan, parseYmdParts, ymdDayNumber,
 } from '../../../shared/almanacSpan';
+import { localToday } from '../../../shared/dateSpan';
+import type { AlmanacWidget } from '../../../shared/widgets/almanac';
+import { askerLocale, askerStrings } from '../../askerLanguage';
 
 export interface AlmanacStepDeps {
   now: () => Date;
   script: AlmanacScript;
   strings: Record<string, string>;
   log: (line: string) => void;
+  onWidget?: (widget: AlmanacWidget) => void;
 }
 
 export function almanacScriptFor(locale: string): AlmanacScript {
@@ -30,7 +34,7 @@ function localYmd(d: Date): YmdDate {
 const parseYmd: (raw: string) => YmdDate | null = parseYmdParts;
 
 function badDate(value: string): FlowUserError {
-  return new FlowUserError('flow.error.almanacDate', { value }, `Not a date the almanac can read: "${value}"`);
+  return new FlowUserError('flow.error.almanacDate', { value }, `Not a date the almanac can read: "${value}"; "date" takes YYYY-MM-DD, a month "2027-03", a year "2027" or a span "2027-01-01 to 2027-03-31", and "days" a count`);
 }
 
 interface Span {
@@ -257,6 +261,28 @@ function describeFilters(from: string, to: string, activity: string, zodiac: str
   ].filter(Boolean).join('; ');
 }
 
+const SIGN_IDS: Readonly<Record<string, string>> = {
+  鼠: 'rat', 牛: 'ox', 虎: 'tiger', 兔: 'rabbit', 龍: 'dragon', 蛇: 'snake', 馬: 'horse', 羊: 'goat', 猴: 'monkey', 雞: 'rooster', 狗: 'dog', 豬: 'pig',
+};
+
+function searchedFor(activity: string, zodiac: string[], weekends: boolean, strings: Record<string, string>): string[] {
+  const preset = ALMANAC_ACTIVITY_PRESETS.find(({ term }) => term === toHant(activity));
+  return [
+    ...(activity ? [preset ? t(strings, `flow.skill.almanac.activity.${preset.id}`) : activity] : []),
+    ...zodiac.map((sign) => t(strings, 'widget.almanac.asked.noClash', { sign: t(strings, `flow.skill.almanac.sign.${SIGN_IDS[sign]}`) })),
+    ...(weekends ? [t(strings, 'widget.almanac.asked.weekends')] : []),
+  ];
+}
+
+async function drawDays(days: readonly AlmanacDay[], deps: AlmanacStepDeps, words?: string[]): Promise<void> {
+  if (!deps.onWidget || days.length === 0) return;
+  const dates = days.map(({ date }) => date);
+  const today = localToday(deps.now());
+  const open = dates.find((date) => date >= today) ?? dates[0];
+  const widget = await almanacWidget(open, deps.script, dates, words && { d: dates, w: words });
+  if (widget) deps.onWidget(widget);
+}
+
 export async function runAlmanacStep(config: Record<string, string>, deps: AlmanacStepDeps): Promise<string> {
   const span = await resolveSpan(config, deps.now());
   const start = span.start;
@@ -278,6 +304,7 @@ export async function runAlmanacStep(config: Record<string, string>, deps: Alman
     const hour = time ? await almanacHour(start, time.hour, time.minute, deps.script) : null;
     deps.log(`📅 [Flow] Almanac: ${day.date}${hour ? ` ${hour.time}` : ''} = ${day.lunar}`);
     const text = formatAlmanacDay(day, deps.strings);
+    if (!hour) await drawDays(list, deps);
     return envelope(JSON.stringify(hour ? { ...day, hour } : day), {
       text: hour ? `${text}\n${hourLines(hour, deps.strings)}` : text,
       date: day.date,
@@ -292,6 +319,7 @@ export async function runAlmanacStep(config: Record<string, string>, deps: Alman
 
   if (!filtered) {
     deps.log(`📅 [Flow] Almanac: ${list[0].date} +${days}d`);
+    await drawDays(list, deps, []);
     return envelope(JSON.stringify(list.map(compact)), {
       text: list.map((d) => compactLine(d, deps.strings)).join('\n'),
       date: list[0].date,
@@ -304,6 +332,7 @@ export async function runAlmanacStep(config: Record<string, string>, deps: Alman
   const picked = list.filter((d) => (!activity || (d.yi.includes(activity) && !d.ji.includes(activity)))
     && !clashes(d) && (!weekends || isWeekend(d)));
   deps.log(`📅 [Flow] Almanac: ${list[0].date} +${days}d${activity ? ` "${activity}"` : ''}${zodiac.length ? ` not clashing ${zodiac.join('')}` : ''}${weekends ? ' weekends' : ''} → ${picked.length} day(s)`);
+  await drawDays(picked, deps, searchedFor(activity, zodiac, weekends, deps.strings));
   return envelope(JSON.stringify(picked.map(brief)), {
     text: picked.map((d) => briefLine(d, deps.strings)).join('\n'),
     date: picked[0]?.date ?? '',
@@ -313,11 +342,12 @@ export async function runAlmanacStep(config: Record<string, string>, deps: Alman
   });
 }
 
-export function execAlmanac(config: Record<string, string>): Promise<string> {
+export function execAlmanac(config: Record<string, string>, onWidget?: AlmanacStepDeps['onWidget']): Promise<string> {
   return runAlmanacStep(config, {
     now: () => new Date(),
-    script: almanacScriptFor(appConfig.locale ?? ''),
-    strings: getLangCache(),
+    script: almanacScriptFor(askerLocale() ?? ''),
+    strings: askerStrings(),
     log: sendLog,
+    onWidget,
   });
 }

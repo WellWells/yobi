@@ -30,6 +30,7 @@ import {
 import type { ShareExpire, ShareSettings } from '../../../../../shared/types';
 import { buildCapturePaletteOptions } from './captureConfig';
 import type { SkillConfigProps } from './types';
+import { ImageCompressionField } from './ImageCompressionField';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
 
 export const ShareConfig: React.FC<SkillConfigProps> = ({ step, onChange, t }) => {
@@ -80,6 +81,7 @@ export const ShareConfig: React.FC<SkillConfigProps> = ({ step, onChange, t }) =
           size="sm"
         />
       </Input.Wrapper>
+      {!zip && (parsed.format === 'png' || parsed.format === 'webp') && <ImageCompressionField t={t} value={step.config.imageCompression} onChange={(imageCompression) => onChange({ ...step.config, imageCompression })} />}
       {unknownFormat && (
         <Text fz="xs" c="var(--warning-text)">
           {fillTemplate(t('flow.skill.share.format.unknown'), { format: rawFormat })}

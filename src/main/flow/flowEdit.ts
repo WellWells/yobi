@@ -7,13 +7,16 @@ import type { RecipientWording } from '../../shared/botRecipientQuestion';
 import { lazyRecipients, recipientWording } from './botRecipientDirectory';
 import { assessFlowSupport, flowPromptOverflow, reviseFlowDefinition } from './flowGenerator';
 import { revisionTooLong } from './flowBuildTooLong';
-import { lintGeneratedFlow, recipientBuildIssues } from './flowLint';
+import { calendarBuildIssues, lintGeneratedFlow, recipientBuildIssues } from './flowLint';
+import { exactFlows, fragmentFlows, normalizeFlowName, searchFlows } from './flowQuery';
 import { SENSITIVE_STEP_TYPES, diffFlows, isEmptyDiff, mergeRevision, sameStep } from './flowRevision';
 import type { FlowDiff } from './flowRevision';
 import { lineIntegrations, probeReadiness, snapshotIntegrations } from './flowReadiness';
 import type { IntegrationSnapshot } from './flowReadiness';
 import type { FlowExecutorDeps } from './types';
 import { sendLog } from '../helpers';
+import { settleFlowCalendars } from './flowCalendars';
+import type { CalendarLookup } from '../calendar/calendarStore';
 
 export { diffFlows, isEmptyDiff, mergeRevision } from './flowRevision';
 export type { FlowDiff, StepRef } from './flowRevision';
@@ -23,9 +26,6 @@ export interface FlowRef {
   name: string;
 }
 
-function normalizeName(value: string): string {
-  return value.normalize('NFKC').toLowerCase().replace(/[「」『』"“”'‘’]/g, '').replace(/\s+/g, ' ').trim();
-}
 
 export type EditTarget =
   | { kind: 'found'; flow: FlowDefinition }
@@ -57,27 +57,20 @@ export function resolveEditTarget(
   flows: readonly FlowDefinition[],
   recent: readonly FlowRef[],
 ): EditTarget {
-  const wanted = normalizeName(query);
-  if (!wanted) {
+  if (!normalizeFlowName(query)) {
     const last = preferRecent(flows, recent);
     return last ? { kind: 'found', flow: last } : { kind: 'none', candidates: candidatesFrom(flows, recent) };
   }
-  const byId = flows.find((flow) => flow.id === query.trim());
-  if (byId) return { kind: 'found', flow: byId };
-
-  const exact = flows.filter((flow) => normalizeName(flow.name) === wanted);
-  const matches = exact.length > 0
-    ? exact
-    : flows.filter((flow) => {
-      const name = normalizeName(flow.name);
-      return name.length > 0 && (name.includes(wanted) || wanted.includes(name));
-    });
+  const exact = exactFlows(query, flows);
+  const matches = exact.length > 0 ? exact : fragmentFlows(query, flows);
   if (matches.length === 1) return { kind: 'found', flow: matches[0]! };
   if (matches.length > 1) {
     const recentHit = preferRecent(matches, recent);
     return recentHit ? { kind: 'found', flow: recentHit } : { kind: 'ambiguous', candidates: candidatesFrom(flows, recent, matches) };
   }
-  return { kind: 'none', candidates: candidatesFrom(flows, recent) };
+  const fits = searchFlows(query, flows);
+  const rest = candidatesFrom(flows, recent).filter((flow) => !fits.includes(flow));
+  return { kind: 'none', candidates: [...fits, ...rest].slice(0, MAX_CANDIDATES) };
 }
 
 const SAVED_FLOW_RE = /Saved the flow "(.+?)"/;
@@ -141,6 +134,7 @@ export interface FlowEditRequest {
   recipients?: RecipientDirectory;
   wording?: RecipientWording;
   snapshot?: IntegrationSnapshot;
+  calendars?: (ref: string) => CalendarLookup;
 }
 
 export type FlowEditOutcome =
@@ -186,7 +180,7 @@ export async function runFlowEdit(request: FlowEditRequest): Promise<FlowEditOut
 
   request.onPhase?.('verify');
   let next = mergeRevision(original, revised.flow, revised.stepIds);
-  const diff = diffFlows(original, next);
+  let diff = diffFlows(original, next);
   if (isEmptyDiff(diff)) return { status: 'unchanged' };
 
   const snapshot = request.snapshot ?? { ...snapshotIntegrations(), ...(await lineIntegrations()) };
@@ -204,6 +198,17 @@ export async function runFlowEdit(request: FlowEditRequest): Promise<FlowEditOut
     issues.push(...recipientBuildIssues(resolved.issues));
     sendsTo = flowRecipients(next, directory, touched);
   }
+  const calendarSteps = new Set(next.steps
+    .map((step, index) => ({ step, index }))
+    .filter(({ step }) => step.type === 'calendar' && !original.steps.some((before) => before.id === step.id && sameStep(before, step)))
+    .map(({ index }) => index));
+  if (calendarSteps.size > 0) {
+    const calendars = await settleFlowCalendars(next, request.calendars, calendarSteps);
+    next = calendars.flow;
+    issues.push(...calendarBuildIssues(calendars.issues));
+  }
+  diff = diffFlows(original, next);
+  if (isEmptyDiff(diff)) return { status: 'unchanged' };
 
   const paused = next.enabled && ([...diff.added, ...diff.changed].some((ref) => SENSITIVE_STEP_TYPES.has(ref.type))
     || (await request.pausesFor?.(next)) === true);

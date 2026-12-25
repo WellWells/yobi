@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { ActionIcon, Group, Loader, Menu, Progress, Stack, Text, Tooltip } from '@mantine/core';
+import { ActionIcon, Group, Loader, Progress, Stack, Text, Tooltip } from '@mantine/core';
+import { Menu } from '../AppMenu';
 import { Download, EllipsisVertical, ExternalLink, FolderSearch, RefreshCw, Trash } from 'lucide-react';
 import { AppButton } from '../AppButton';
 import { DangerMenuItem } from '../DangerMenuItem';

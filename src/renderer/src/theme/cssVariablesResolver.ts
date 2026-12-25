@@ -1,7 +1,7 @@
 import { DEFAULT_THEME } from '@mantine/core';
 import type { CSSVariablesResolver } from '@mantine/core';
-import { THEME_DEFS, VALID_THEMES, themeDef } from '../../../shared/themes';
-import type { Theme, ThemeColors, ThemeDef } from '../../../shared/themes';
+import { PICKABLE_THEMES, THEME_DEFS, themeDef } from '../../../shared/themes';
+import type { PickableTheme, Theme, ThemeColors, ThemeDef } from '../../../shared/themes';
 import { backdropLayers, backdropSurfaces } from './backdrop';
 import { contrastRatio, lerpHex, hexToRgba, relativeLuminance } from './colorUtils';
 import { flowStepColorVars } from './flowStepColors';
@@ -175,10 +175,19 @@ function liftUntilReadable(color: string, backgrounds: readonly string[]): strin
   return '#ffffff';
 }
 
+function brandLightAlpha(base: ThemeColors): number {
+  const off = relativeLuminance(base.bgSurface);
+  let alpha = BRAND_LIGHT_ALPHA;
+  while (alpha < 0.5 && relativeLuminance(lerpHex(base.bgPrimary, base.accent, alpha)) <= off) alpha += 0.01;
+  return Number(alpha.toFixed(2));
+}
+
 function brandLightVars(def: ThemeDef): Record<string, string> {
   const base = def.colors;
   const isLight = def.light === true;
   if (isLight) return {};
+  const alpha = brandLightAlpha(base);
+  const hoverAlpha = Number((alpha + BRAND_LIGHT_HOVER_ALPHA - BRAND_LIGHT_ALPHA).toFixed(2));
   const backdrops = [
     base.bgPrimary,
     base.bgSurface,
@@ -189,24 +198,24 @@ function brandLightVars(def: ThemeDef): Record<string, string> {
     ...backdropSurfaces(def),
   ];
   const fills = backdrops.flatMap((bg) => [
-    lerpHex(bg, base.accent, BRAND_LIGHT_ALPHA),
-    lerpHex(bg, base.accent, BRAND_LIGHT_HOVER_ALPHA),
+    lerpHex(bg, base.accent, alpha),
+    lerpHex(bg, base.accent, hoverAlpha),
   ]);
   return {
-    '--mantine-color-brand-light': hexToRgba(base.accent, BRAND_LIGHT_ALPHA),
-    '--mantine-color-brand-light-hover': hexToRgba(base.accent, BRAND_LIGHT_HOVER_ALPHA),
+    '--mantine-color-brand-light': hexToRgba(base.accent, alpha),
+    '--mantine-color-brand-light-hover': hexToRgba(base.accent, hoverAlpha),
     '--mantine-color-brand-light-color': liftUntilReadable(base.accent, fills),
   };
 }
 
 export interface ThemeSwatch {
-  theme: Theme;
+  theme: PickableTheme;
   background: string;
   accent: string;
   border: string;
 }
 
-export const THEME_SWATCHES: readonly ThemeSwatch[] = VALID_THEMES.map((theme) => ({
+export const THEME_SWATCHES: readonly ThemeSwatch[] = PICKABLE_THEMES.map((theme) => ({
   theme,
   background: backdropLayers(themeDef(theme))?.swatch ?? THEME_DEFS[theme].colors.bgPrimary,
   accent: THEME_DEFS[theme].colors.accent,

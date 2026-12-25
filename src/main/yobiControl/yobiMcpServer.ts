@@ -1,20 +1,26 @@
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
-import type { FlowDefinition, OutputFile, TriggerConfig } from '../../shared/types';
+import { DEFAULT_FLOW_PROVIDER, PROVIDER_LABELS } from '../../shared/types';
+import type { FlowDefinition, TriggerConfig } from '../../shared/types';
 import { ToolError, createToolServer, type ToolServer } from '../mcp/inProcessServer';
+import { exactFlows, flowStepKinds, searchFlows } from '../flow/flowQuery';
+import { inputsEntry } from '../../shared/flowRunInputs';
+import { comboLabel } from '../../shared/shortcuts';
 import { ALSO_NAMED, ENUM_ALIASES } from '../mcp/schemaAliases';
-import { YOBI_SETTINGS_TOOLS, getSettings, setSettings, type SettingSpec } from './yobiSettings';
+import { YOBI_SETTINGS_TOOLS, getSettings, planSettings, setSettings, type SettingCaller, type SettingSpec } from './yobiSettings';
+import type { ModelChoice } from '../modelChoices';
+import { localTime } from './localTime';
 import { YOBI_API_KEY_TOOLS, testApiKeys, type YobiApiKeyDeps } from './yobiApiKeys';
+import { conversationsRequest, deleteConversations, listConversations, type YobiConversationListDeps } from './yobiConversationList';
+import { YOBI_CONVERSATION_SEARCH_TOOLS, searchPastConversations } from './yobiConversationSearch';
+import { YOBI_LINE_TOOLS, lineStatus, lineSync, type YobiLineDeps } from './yobiLine';
+import { YOBI_TRASH_TOOLS, listDeleted, planRestore, restoreDeleted, type YobiTrashDeps } from './yobiTrash';
+import { YOBI_SKILL_TOOLS, listYobiSkills, planSkills, setSkillsEnabled, type YobiSkillDeps } from './yobiSkills';
+import { YOBI_SEND_TOOLS, planSend, sendMessage, type YobiSendDeps } from './yobiSend';
 
 export const YOBI_SERVER_NAME = 'Yobi Control';
 
-export const MODEL_TARGETS = ['chat', 'flow_build', 'maps_analysis', 'article_analysis', 'sticker_emoji', 'telegram', 'line', 'line_pc', 'discord', 'slack'] as const;
+export const MODEL_TARGETS = ['chat', 'flow_build', 'maps_analysis', 'article_analysis', 'sticker_emoji', 'search_command', 'telegram', 'line', 'line_pc', 'discord', 'slack'] as const;
 export type ModelTarget = (typeof MODEL_TARGETS)[number];
-
-export interface ModelChoice {
-  id: string;
-  label: string;
-  url: string;
-}
 
 export interface YobiUpdateState {
   current: string;
@@ -24,26 +30,18 @@ export interface YobiUpdateState {
   installsItself: boolean;
 }
 
-export type YobiConversation = OutputFile & { id: string };
+export type { YobiConversation } from './yobiConversationList';
 
-export interface YobiTrashResult {
-  moved: number;
-  failed: number;
-  busy: number;
-}
-
-export interface YobiControlDeps extends YobiApiKeyDeps {
-  now: () => Date;
+export interface YobiControlDeps extends YobiApiKeyDeps, YobiConversationListDeps, YobiLineDeps, YobiSkillDeps, YobiTrashDeps, YobiSendDeps {
   version: () => string;
   listFlows: () => readonly FlowDefinition[];
   nextRuns: (trigger: TriggerConfig, count: number) => string[];
   describeSchedule: (trigger: TriggerConfig) => string;
   setFlowsEnabled: (ids: readonly string[], enabled: boolean) => Promise<string[]>;
+  bots: () => Array<{ name: string; enabled: boolean; status: string | null }>;
   modelChoices: () => ModelChoice[];
   modelSettings: () => Partial<Record<ModelTarget, string>>;
   setModel: (target: ModelTarget, url: string) => void;
-  listConversations: () => Promise<YobiConversation[]>;
-  trashConversations: (files: readonly YobiConversation[]) => Promise<YobiTrashResult>;
   updateState: () => YobiUpdateState;
   checkForUpdates: () => Promise<void>;
   scheduleInstall: () => boolean;
@@ -68,16 +66,17 @@ const FLOWS_ARG = {
 export const YOBI_TOOLS: Tool[] = [
   {
     name: 'yobi_overview',
-    description: 'Yobi\'s own state in short: version, update status, default models, counts of flows and conversations, tasks running, and the names of the other yobi_ tools.',
+    description: 'Yobi\'s own state in short: version, update status, default models, which bots are on, counts of flows and conversations, tasks running, and the names of the other yobi_ tools.',
     inputSchema: { type: 'object', properties: {} },
     annotations: { title: 'Yobi overview', ...READ },
   },
   {
     name: 'yobi_list_flows',
-    description: 'List the user\'s Yobi flows with on/off state, trigger and next scheduled runs (local time). from/to (HH:MM) keep flows that run in that time of day.',
+    description: 'List the user\'s Yobi flows: on/off, trigger, next runs (local time), kinds of step. from/to (HH:MM) keep flows that run in that time of day.',
     inputSchema: {
       type: 'object',
       properties: {
+        query: { type: 'string', description: 'words; only flows whose name, description or steps fit, best first', [ALSO_NAMED]: ['search', 'q', 'name'] },
         from: { type: 'string', description: 'HH:MM, local time; with to, only flows scheduled to run between them', [ALSO_NAMED]: ['start', 'after'] },
         to: { type: 'string', description: 'HH:MM, local time', [ALSO_NAMED]: ['end', 'before', 'until'] },
         enabled: { type: 'boolean', description: 'true = only flows that are on; false = only flows that are off' },
@@ -103,18 +102,18 @@ export const YOBI_TOOLS: Tool[] = [
   },
   {
     name: 'yobi_set_model',
-    description: 'Set Yobi\'s default model for the chat, AI flow building or a bot; model = a choice from yobi_list_models, or "default" to follow the chat.',
+    description: `Set Yobi's default model for the chat, AI flow building or a bot; model = a choice from yobi_list_models, or "default" to follow the chat (flow_build: ${PROVIDER_LABELS[DEFAULT_FLOW_PROVIDER]}).`,
     inputSchema: {
       type: 'object',
       properties: {
         target: {
           type: 'string',
           enum: [...MODEL_TARGETS],
-          description: 'chat = Yobi\'s own chat; maps_analysis / article_analysis = the Google Maps review and post analysis buttons; sticker_emoji = the model that looks at a LINE or Kakao pack made into Telegram stickers and names each sticker\'s emoji (it must take pictures); a bot platform = that bot\'s answers',
+          description: 'chat = Yobi\'s own chat; maps_analysis / article_analysis = the Google Maps review and post analysis buttons; sticker_emoji = the model that looks at a LINE or Kakao pack made into Telegram stickers and names each sticker\'s emoji (it must take pictures); search_command = the bots\' web search command; a bot platform = that bot\'s answers',
           [ENUM_ALIASES]: {
             app: 'chat', desktop: 'chat', yobi: 'chat', linepc: 'line_pc', lineself: 'line_pc', flow: 'flow_build', flows: 'flow_build', build: 'flow_build',
             maps: 'maps_analysis', map: 'maps_analysis', reviews: 'maps_analysis', article: 'article_analysis', post: 'article_analysis', posts: 'article_analysis',
-            sticker: 'sticker_emoji', stickers: 'sticker_emoji', emoji: 'sticker_emoji',
+            search: 'search_command', sticker: 'sticker_emoji', stickers: 'sticker_emoji', emoji: 'sticker_emoji',
           },
           [ALSO_NAMED]: ['for', 'where', 'platform'],
         },
@@ -147,6 +146,7 @@ export const YOBI_TOOLS: Tool[] = [
     },
     annotations: { title: 'Delete conversations', ...DELETE },
   },
+  ...YOBI_CONVERSATION_SEARCH_TOOLS,
   {
     name: 'yobi_check_update',
     description: 'Check now whether a newer Yobi version is out.',
@@ -173,22 +173,15 @@ export const YOBI_TOOLS: Tool[] = [
   },
   ...YOBI_SETTINGS_TOOLS,
   ...YOBI_API_KEY_TOOLS,
+  ...YOBI_LINE_TOOLS,
+  ...YOBI_SKILL_TOOLS,
+  ...YOBI_TRASH_TOOLS,
+  ...YOBI_SEND_TOOLS,
 ];
 
-const CONVERSATION_LIMIT = 20;
-const CONVERSATION_LIMIT_MAX = 100;
 const RUNS_LOOKED_AT = 24 * 7;
 const RUNS_SHOWN = 3;
 const WEEK_MS = 7 * 24 * 60 * 60_000;
-const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
-
-function pad(value: number): string {
-  return String(value).padStart(2, '0');
-}
-
-function localTime(date: Date): string {
-  return `${WEEKDAYS[date.getDay()]} ${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
 
 function minutesOf(value: unknown, field: string): number | null {
   if (value === undefined || value === null || value === '') return null;
@@ -212,7 +205,7 @@ function triggerList(flow: FlowDefinition): TriggerConfig[] {
 
 function triggerName(deps: YobiControlDeps, trigger: TriggerConfig): string {
   if (trigger.type === 'bot' && trigger.botCommand) return `bot command /${trigger.botCommand}`;
-  if (trigger.type === 'hotkey' && trigger.keys) return `hotkey ${trigger.keys}`;
+  if (trigger.type === 'hotkey' && trigger.keys) return `hotkey ${comboLabel(trigger.keys, process.platform === 'darwin')}`;
   if (trigger.type !== 'cron') return trigger.type;
   const said = deps.describeSchedule(trigger).trim();
   return said ? `schedule: ${said}` : 'schedule';
@@ -240,7 +233,9 @@ function listFlows(deps: YobiControlDeps, args: Record<string, unknown>): unknow
   const all = deps.listFlows();
   const wantEnabled = typeof args.enabled === 'boolean' ? args.enabled : null;
   const horizon = deps.now().getTime() + WEEK_MS;
-  const flows = all.flatMap((flow) => {
+  const query = typeof args.query === 'string' ? args.query.trim() : '';
+  const pool = query ? searchFlows(query, all) : all;
+  const flows = pool.flatMap((flow) => {
     if (wantEnabled !== null && flow.enabled !== wantEnabled) return [];
     const windowed = from !== null && to !== null;
     const runs = upcomingRuns(deps, flow, windowed ? RUNS_LOOKED_AT : RUNS_SHOWN);
@@ -254,6 +249,8 @@ function listFlows(deps: YobiControlDeps, args: Record<string, unknown>): unknow
       enabled: flow.enabled,
       triggers: triggerList(flow).map((trigger) => triggerName(deps, trigger)),
       ...(shown.length > 0 ? { next_runs: shown.slice(0, RUNS_SHOWN).map(localTime) } : {}),
+      ...(flow.steps.length > 0 ? { steps: flowStepKinds(flow) } : {}),
+      ...inputsEntry(flow),
     }];
   });
   return {
@@ -274,9 +271,8 @@ function namedFlows(deps: YobiControlDeps, raw: unknown): FlowDefinition[] {
   const all = deps.listFlows();
   const picked = new Map<string, FlowDefinition>();
   for (const name of wanted) {
-    const byId = all.find((flow) => flow.id === name);
-    const byName = byId ? [byId] : all.filter((flow) => flow.name.trim().toLowerCase() === name.toLowerCase());
-    if (byName.length === 0) throw new ToolError('not_found', `No flow is named "${name.slice(0, 80)}". List the flows and use a name exactly as given.`);
+    const byName = exactFlows(name, all);
+    if (byName.length === 0) throw new ToolError('not_found', `No flow is named "${name.slice(0, 80)}". List the flows and use a name exactly as given. A bot is not a flow: yobi_set_settings turns it on or off (bots.*).`);
     if (byName.length > 1) {
       throw new ToolError('ambiguous', `${byName.length} flows are named "${name.slice(0, 80)}". Pass their ids instead.`, { ids: byName.map((flow) => flow.id) });
     }
@@ -285,10 +281,13 @@ function namedFlows(deps: YobiControlDeps, raw: unknown): FlowDefinition[] {
   return [...picked.values()];
 }
 
-async function setFlowsEnabled(deps: YobiControlDeps, args: Record<string, unknown>): Promise<unknown> {
+function flowsRequest(deps: YobiControlDeps, args: Record<string, unknown>): { enabled: boolean; flows: FlowDefinition[] } {
   if (typeof args.enabled !== 'boolean') throw new ToolError('invalid_arguments', 'enabled must be true or false.');
-  const enabled = args.enabled;
-  const flows = namedFlows(deps, args.flows);
+  return { enabled: args.enabled, flows: namedFlows(deps, args.flows) };
+}
+
+async function setFlowsEnabled(deps: YobiControlDeps, args: Record<string, unknown>): Promise<unknown> {
+  const { enabled, flows } = flowsRequest(deps, args);
   const wasEnabled = new Map(flows.map((flow) => [flow.id, flow.enabled]));
   const toChange = flows.filter((flow) => flow.enabled !== enabled);
   const changed = new Set(toChange.length > 0 ? await deps.setFlowsEnabled(toChange.map((flow) => flow.id), enabled) : []);
@@ -300,8 +299,14 @@ async function setFlowsEnabled(deps: YobiControlDeps, args: Record<string, unkno
   return { flows: result };
 }
 
-function modelLabel(choices: readonly ModelChoice[], url: string, unset: string): string {
-  if (!url) return unset;
+function ownDefault(target: ModelTarget): string {
+  if (target === 'chat') return 'not set';
+  if (target === 'flow_build') return `the default for building flows (${PROVIDER_LABELS[DEFAULT_FLOW_PROVIDER]})`;
+  return 'follows the chat model';
+}
+
+function modelLabel(choices: readonly ModelChoice[], target: ModelTarget, url: string): string {
+  if (!url) return ownDefault(target);
   return choices.find((choice) => choice.url === url)?.label ?? 'a model no longer available';
 }
 
@@ -312,7 +317,7 @@ function modelSettings(deps: YobiControlDeps): Record<string, string> {
   for (const target of MODEL_TARGETS) {
     const url = settings[target];
     if (url === undefined) continue;
-    out[target] = modelLabel(choices, url, target === 'chat' ? 'not set' : 'follows the chat model');
+    out[target] = modelLabel(choices, target, url);
   }
   return out;
 }
@@ -326,7 +331,7 @@ function listModels(deps: YobiControlDeps): unknown {
 
 const FOLLOW_WORDS = new Set(['default', 'follow', 'follow chat', 'none', 'app', '預設', '预设', '默认', '跟隨', '跟随']);
 
-function setModel(deps: YobiControlDeps, args: Record<string, unknown>): unknown {
+function modelRequest(deps: YobiControlDeps, args: Record<string, unknown>): { target: ModelTarget; url: string } {
   const target = typeof args.target === 'string' ? args.target.trim() : '';
   if (!(MODEL_TARGETS as readonly string[]).includes(target)) {
     throw new ToolError('invalid_arguments', `target must be one of: ${MODEL_TARGETS.join(', ')}.`);
@@ -350,71 +355,17 @@ function setModel(deps: YobiControlDeps, args: Record<string, unknown>): unknown
     }
     url = match.url;
   }
-  const before = settings[target as ModelTarget] ?? '';
-  if (before === url) return { target, model: modelLabel(choices, url, 'follows the chat model'), result: 'already set' };
-  deps.setModel(target as ModelTarget, url);
-  return {
-    target,
-    model: modelLabel(choices, url, 'follows the chat model'),
-    previous: modelLabel(choices, before, target === 'chat' ? 'not set' : 'follows the chat model'),
-    result: 'set',
-  };
+  return { target: target as ModelTarget, url };
 }
 
-function ageDays(file: OutputFile, now: Date): number | null {
-  const time = Date.parse(file.timestamp);
-  return Number.isNaN(time) ? null : (now.getTime() - time) / (24 * 60 * 60_000);
-}
-
-async function listConversations(deps: YobiControlDeps, args: Record<string, unknown>): Promise<unknown> {
-  const files = await deps.listConversations();
-  const query = typeof args.query === 'string' ? args.query.trim().toLowerCase() : '';
-  const olderThan = typeof args.older_than_days === 'number' && args.older_than_days > 0 ? args.older_than_days : null;
-  const limit = Math.min(Math.max(Math.floor(typeof args.limit === 'number' ? args.limit : CONVERSATION_LIMIT), 1), CONVERSATION_LIMIT_MAX);
-  const now = deps.now();
-  const matching = files.filter((file) => {
-    if (query && !file.name.toLowerCase().includes(query)) return false;
-    if (olderThan === null) return true;
-    const age = ageDays(file, now);
-    return age !== null && age > olderThan;
-  });
-  return {
-    total: files.length,
-    matching: matching.length,
-    conversations: matching.slice(0, limit).map((file) => {
-      const time = new Date(file.timestamp);
-      return {
-        id: file.id,
-        title: file.name,
-        ...(Number.isNaN(time.getTime()) ? {} : { last_changed: localTime(time) }),
-        ...(file.turns ? { turns: file.turns } : {}),
-        ...(file.pinned ? { pinned: true } : {}),
-        ...(file.folder ? { folder: file.folder } : {}),
-      };
-    }),
-    ...(matching.length > limit ? { note: `Only the newest ${limit} are listed.` } : {}),
-  };
-}
-
-async function deleteConversations(deps: YobiControlDeps, args: Record<string, unknown>): Promise<unknown> {
-  const ids = (Array.isArray(args.ids) ? args.ids : typeof args.ids === 'string' ? [args.ids] : [])
-    .filter((value): value is string => typeof value === 'string' && value.trim() !== '')
-    .map((value) => value.trim().replace(/\\/g, '/'));
-  if (ids.length === 0) throw new ToolError('invalid_arguments', 'ids must name at least one conversation.');
-  const files = await deps.listConversations();
-  const byId = new Map(files.map((file) => [file.id, file]));
-  const unknown = ids.filter((id) => !byId.has(id));
-  if (unknown.length > 0) {
-    throw new ToolError('not_found', `No conversation has the id ${unknown.slice(0, 3).map((id) => `"${id.slice(0, 80)}"`).join(', ')}. List the conversations and use their ids exactly; nothing was deleted.`);
-  }
-  const picked = [...new Set(ids)].map((id) => byId.get(id)!);
-  const result = await deps.trashConversations(picked);
-  return {
-    moved_to_recently_deleted: result.moved,
-    ...(result.busy > 0 ? { left_in_use: result.busy } : {}),
-    ...(result.failed > 0 ? { failed: result.failed } : {}),
-    note: 'They can be restored from Recently Deleted in Yobi\'s sidebar for a while.',
-  };
+function setModel(deps: YobiControlDeps, args: Record<string, unknown>): unknown {
+  const { target, url } = modelRequest(deps, args);
+  const choices = deps.modelChoices();
+  const before = deps.modelSettings()[target] ?? '';
+  const model = modelLabel(choices, target, url);
+  if (before === url) return { target, model, result: 'already set' };
+  deps.setModel(target, url);
+  return { target, model, previous: modelLabel(choices, target, before), result: 'set' };
 }
 
 function updateView(state: YobiUpdateState): Record<string, unknown> {
@@ -453,6 +404,13 @@ function restart(deps: YobiControlDeps): unknown {
   return { result: 'scheduled', note: 'Yobi restarts once the running tasks finish.' };
 }
 
+function botState({ enabled, status }: { enabled: boolean; status: string | null }): string {
+  if (!enabled) return 'off';
+  if (status === 'running' || status === null) return 'on';
+  if (status === 'starting' || status === 'reconnecting') return `on, ${status}`;
+  return 'on, but not connected: the user checks it in Settings';
+}
+
 function overview(deps: YobiControlDeps, conversations: number): unknown {
   const flows = deps.listFlows();
   return {
@@ -460,9 +418,39 @@ function overview(deps: YobiControlDeps, conversations: number): unknown {
     update: updateView(deps.updateState()).status,
     default_models: modelSettings(deps),
     flows: { total: flows.length, enabled: flows.filter((flow) => flow.enabled).length },
+    bots: Object.fromEntries(deps.bots().map((bot) => [bot.name, botState(bot)])),
     conversations,
     tasks_running_or_waiting: deps.queueSize(),
     tools: YOBI_TOOLS.filter((tool) => tool.name !== 'yobi_overview').map((tool) => tool.name),
+  };
+}
+
+async function refusalOf(read: () => unknown): Promise<string | null> {
+  try {
+    await read();
+    return null;
+  } catch (err: unknown) {
+    if (err instanceof ToolError) {
+      const extra = Object.keys(err.extra).length > 0 ? ` ${JSON.stringify(err.extra)}` : '';
+      return `Nothing was changed. ${err.message}${extra}`;
+    }
+    throw err;
+  }
+}
+
+export function yobiPrechecks(deps: YobiControlDeps): Record<string, (args: Record<string, unknown>, caller: SettingCaller) => Promise<string | null>> {
+  const planned = async (plan: Promise<unknown>): Promise<string | null> => {
+    const result = await plan;
+    return typeof result === 'string' ? result : null;
+  };
+  return {
+    yobi_set_flows_enabled: (args) => refusalOf(() => flowsRequest(deps, args)),
+    yobi_set_model: (args) => refusalOf(() => modelRequest(deps, args)),
+    yobi_delete_conversations: (args) => refusalOf(() => conversationsRequest(deps, args)),
+    yobi_set_settings: async (args, caller) => planSettings(await deps.settingsCatalog(), args, caller).refusal,
+    yobi_restore_conversations: (args) => planned(planRestore(deps, args)),
+    yobi_set_skills_enabled: (args) => planned(planSkills(deps, args)),
+    yobi_send_message: (args, caller) => planned(planSend(deps, args, caller)),
   };
 }
 
@@ -470,7 +458,7 @@ export function createYobiMcpServer(deps: YobiControlDeps): ToolServer {
   return createToolServer({
     name: YOBI_SERVER_NAME,
     tools: YOBI_TOOLS,
-    dispatch: async (toolName, args) => {
+    dispatch: async (toolName, args, signal) => {
       switch (toolName) {
         case 'yobi_overview': return overview(deps, (await deps.listConversations()).length);
         case 'yobi_list_flows': return listFlows(deps, args);
@@ -479,12 +467,20 @@ export function createYobiMcpServer(deps: YobiControlDeps): ToolServer {
         case 'yobi_set_model': return setModel(deps, args);
         case 'yobi_list_conversations': return listConversations(deps, args);
         case 'yobi_delete_conversations': return deleteConversations(deps, args);
+        case 'yobi_search_conversations': return searchPastConversations(deps, args);
         case 'yobi_check_update': return checkUpdate(deps);
         case 'yobi_install_update': return installUpdate(deps);
         case 'yobi_restart': return restart(deps);
         case 'yobi_get_settings': return getSettings(await deps.settingsCatalog(), args);
         case 'yobi_set_settings': return setSettings(await deps.settingsCatalog(), args, deps.settingsChanged);
         case 'yobi_test_api_keys': return testApiKeys(deps, args);
+        case 'yobi_line_status': return lineStatus(deps);
+        case 'yobi_line_sync': return lineSync(deps, args);
+        case 'yobi_list_deleted_conversations': return listDeleted(deps, args);
+        case 'yobi_restore_conversations': return restoreDeleted(deps, args);
+        case 'yobi_list_skills': return listYobiSkills(deps);
+        case 'yobi_set_skills_enabled': return setSkillsEnabled(deps, args);
+        case 'yobi_send_message': return sendMessage(deps, args, signal);
         case 'yobi_reset_statistics':
           deps.resetStatistics();
           return { result: 'cleared' };

@@ -57,6 +57,13 @@ function dateText(date: unknown): string {
   return parts.every((part) => typeof part === 'number') ? parts.map((part) => String(part).padStart(2, '0')).join('-') : '';
 }
 
+export function googleDay(day: unknown): { weekday: number; date: string; slots: { from: number; to: number }[]; special: boolean; holiday: string } | null {
+  const weekday = at(day, 1);
+  const slots = at(day, 3);
+  if (typeof weekday !== 'number' || weekday < 1 || weekday > 7 || !Array.isArray(slots)) return null;
+  return { weekday, date: dateText(at(day, 2)), slots: slots.flatMap((slot) => slotMinutes(slot) ?? []), special: at(day, 4) === 1, holiday: text(at(day, 6, 1), 80) };
+}
+
 function exceptionNote(day: unknown, weekday: string): string {
   const date = dateText(at(day, 2));
   if (!date) return '';
@@ -88,14 +95,21 @@ function website(entry: unknown): string {
   return /^https?:\/\//i.test(url) ? url : '';
 }
 
-export function placeFactsFromPreview(raw: string | null | undefined): PlaceFacts | null {
-  if (!raw) return null;
-  let place: unknown;
+function placeIn(raw: string | null | undefined): unknown {
+  if (!raw) return undefined;
   try {
-    place = at(JSON.parse(raw.replace(/^\)\]\}'\s*/, '')), 6);
+    return at(JSON.parse(raw.replace(/^\)\]\}'\s*/, '')), 6);
   } catch {
-    return null;
+    return undefined;
   }
+}
+
+export function placeNameFromPreview(raw: string | null | undefined): string {
+  return text(at(placeIn(raw), 11));
+}
+
+export function placeFactsFromPreview(raw: string | null | undefined): PlaceFacts | null {
+  const place = placeIn(raw);
   if (!Array.isArray(place)) return null;
   const facts: PlaceFacts = {
     address: text(at(place, 149)) || text(at(place, 39)),

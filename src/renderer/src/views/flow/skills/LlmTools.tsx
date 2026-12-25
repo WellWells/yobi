@@ -10,6 +10,7 @@ import { flowSkillChoices, scriptsNotRun } from '../flowSkillChoices';
 import { bundledSkillName } from '../../settings/sections/skills/skillText';
 import { innermostLoop } from '../stepSummary/structure';
 import type { SkillConfigProps } from './types';
+import { llmFlag, llmLabel } from './llmParams';
 
 type Props = Pick<SkillConfigProps, 'step' | 'onChange' | 't'>;
 
@@ -35,7 +36,7 @@ const SkillPicker: React.FC<Props> = ({ step, onChange, t }) => {
   return (
     <Stack gap={4} data-llm-tools="">
       <SelectDropdown
-        label={t('flow.skill.llm.skill')}
+        label={t(llmLabel('skill'))}
         options={[
           { value: '', label: t('flow.skill.llm.skill.auto') },
           ...choices.map((skill) => ({ value: skill.name, label: bundledSkillName(skill, t) })),
@@ -57,12 +58,12 @@ const SkillPicker: React.FC<Props> = ({ step, onChange, t }) => {
 
 export const LlmTools: React.FC<Props> = (props) => {
   const { step, onChange, t } = props;
-  const on = step.config.useTools === 'true';
+  const on = llmFlag(step.config, 'useTools');
   return (
     <Stack gap="xs">
       <Stack gap={2}>
         <ToggleSwitch
-          label={t('flow.skill.llm.useTools')}
+          label={t(llmLabel('useTools'))}
           size="sm"
           checked={on}
           onChange={(e) => onChange({ ...step.config, useTools: e.currentTarget.checked ? 'true' : 'false' })}

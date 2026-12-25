@@ -3,8 +3,6 @@ export interface TicketNumber {
   digits: string;
 }
 
-export const MAX_TICKET_NUMBERS = 200;
-
 export function parseTicketNumbers(raw: string): { numbers: TicketNumber[]; bad: string[] } {
   const text = raw.normalize('NFKC').toUpperCase();
   const numbers: TicketNumber[] = [];
@@ -21,7 +19,7 @@ export function parseTicketNumbers(raw: string): { numbers: TicketNumber[]; bad:
     seen.add(digits);
     numbers.push({ display, digits });
   }
-  return { numbers: numbers.slice(0, MAX_TICKET_NUMBERS), bad };
+  return { numbers, bad };
 }
 
 export function ticketNumbersRefusal(raw: string): string | null {

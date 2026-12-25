@@ -74,7 +74,7 @@ export const MEMORY_NOTE_KEYS: Record<MemoryNoteOp, string> = {
   review: 'memory.note.review',
 };
 
-export type MemoryEditFailure = 'empty' | 'full' | 'duplicate' | 'notFound';
+export type MemoryEditFailure = 'empty' | 'full' | 'duplicate' | 'notFound' | 'changed';
 
 export type MemoryEditResult =
   | { ok: true; snapshot: UserMemorySnapshot }

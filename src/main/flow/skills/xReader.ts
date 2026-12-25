@@ -1,12 +1,11 @@
-import { fetchRawResponse } from '../../urlParser';
 import { sendLog } from '../../helpers';
 import { getSiteAccountStatus } from '../../siteAccounts';
 import { FlowUserError } from '../userError';
 import { signedInOnlyError } from './readAccess';
-import { readSsrGraphql, type XGraphqlResult } from './xSsr';
-import { readSignedInXPage } from './xSignedIn';
+import type { XGraphqlResult } from './xSsr';
+import { readSignedInXPage, readVisitorXPage } from './xPageWindow';
 import {
-  hasTrendingTimeline, isHiddenPost, postLink, readProfilePosts, readSearchPosts, readThread, readTrends,
+  hasTrendingTimeline, isHiddenPost, isMissingOnX, postLink, readProfilePosts, readSearchPosts, readThread, readTrends,
   type XPost, type XThread, type XTrend,
 } from './xPosts';
 
@@ -26,13 +25,18 @@ interface PageRead<T> extends XRead<T> {
   signedIn: boolean;
 }
 
-async function readPublicPage<T>(url: string, pick: (results: XGraphqlResult[]) => T | null, signal?: AbortSignal): Promise<PageRead<T>> {
-  const { status, text } = await fetchRawResponse(url, signal ? { signal } : undefined);
-  return { status, value: pick(readSsrGraphql(text)), signedIn: false };
+async function readPublicPage<T>(url: string, wanted: string, pick: (results: XGraphqlResult[]) => T | null, signal?: AbortSignal): Promise<PageRead<T>> {
+  const page = await readVisitorXPage(url, (results) => pick(results) !== null || isMissingOnX(results, wanted), signal);
+  const value = pick(page.results);
+  if (value === null && isMissingOnX(page.results, wanted)) return { status: 404, value, signedIn: false };
+  if (value === null) sendLog(`🐦 [Flow] X: the public page held nothing readable (HTTP ${page.status}; page called: ${page.operations.join(', ') || 'no GraphQL'}) — ${url}`);
+  const limited = value === null && page.operations.some((operation) => operation.endsWith(':429'));
+  return { status: limited ? 429 : page.status, value, signedIn: false };
 }
 
 async function readXPage<T>(
   url: string,
+  wanted: string,
   pick: (results: XGraphqlResult[]) => T | null,
   signal?: AbortSignal,
   signedIn = true,
@@ -51,11 +55,11 @@ async function readXPage<T>(
       sendLog(`🐦 [Flow] X: signed-in read failed: ${err instanceof Error ? err.message : String(err)} — reading the public page instead`);
     }
   }
-  return readPublicPage(url, pick, signal);
+  return readPublicPage(url, wanted, pick, signal);
 }
 
-export async function readAccountPosts(handle: string, limit: number): Promise<XRead<XPost[]>> {
-  const page = await readXPage(`https://x.com/${handle}`, (results) => readProfilePosts(results, handle));
+export async function readAccountPosts(handle: string, limit = Number.POSITIVE_INFINITY): Promise<XRead<XPost[]>> {
+  const page = await readXPage(`https://x.com/${handle}`, handle, (results) => readProfilePosts(results, handle));
   if (!page.value) return { status: page.status, value: null };
   const posts = page.value
     .map(({ post }) => (post.author ? post : { ...post, author: handle, link: postLink(handle, post.id) }))
@@ -79,7 +83,7 @@ export async function readPostThread(ref: { author: string; id: string }, signal
   const url = postLink(ref.author, ref.id);
   const pick = (results: XGraphqlResult[]): XThread | typeof HIDDEN | null =>
     readThread(results, ref.id) ?? (isHiddenPost(results, ref.id) ? HIDDEN : null);
-  const page = await readXPage(url, pick, signal, signedIn);
+  const page = await readXPage(url, ref.id, pick, signal, signedIn);
   if (page.value === HIDDEN) throw hiddenPostError(url, page.signedIn, signedIn);
   return { status: page.status, value: page.value };
 }

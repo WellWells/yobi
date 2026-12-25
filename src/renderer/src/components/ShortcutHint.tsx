@@ -13,7 +13,7 @@ export const ShortcutHint: React.FC<ShortcutHintProps> = ({ combo, muted }) => {
   const keys = toTokens(combo, isMac);
   if (keys.length === 0) return null;
   return (
-    <Group gap={3} wrap="nowrap" component="span">
+    <Group gap={3} wrap="nowrap" component="span" data-key-hint="">
       {keys.map((key, index) => (
         <Kbd key={`${key}-${index}`} variant={muted ? KBD_SECONDARY : undefined}>
           {key}

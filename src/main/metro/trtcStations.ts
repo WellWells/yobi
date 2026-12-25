@@ -143,3 +143,7 @@ const BY_CODE = new Map(TRTC_STATIONS.flatMap((station) => station.codes.map((co
 export function trtcStationByCode(code: string): MetroStation | undefined {
   return BY_CODE.get(code.toUpperCase());
 }
+
+export function onCircular({ codes }: MetroStation): boolean {
+  return codes.some((code) => code.startsWith('Y'));
+}

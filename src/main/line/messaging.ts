@@ -8,15 +8,17 @@ export async function safePush(
   to: string,
   text: string,
   onLog: LogFn,
-): Promise<void> {
+): Promise<boolean> {
   if (!client) {
     onLog('[line] push skipped — client not ready');
-    return;
+    return false;
   }
   try {
     await client.pushText(to, text);
+    return true;
   } catch (err: unknown) {
     onLog(`[line] push failed for ${to}: ${err instanceof Error ? err.message : String(err)}`);
+    return false;
   }
 }
 

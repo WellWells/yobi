@@ -2,6 +2,7 @@ import React from 'react';
 import { Stack, Text } from '@mantine/core';
 import { Wrench } from 'lucide-react';
 import { AppModal } from '../../../../components/AppModal';
+import { connectorTitle } from '../../../../../../shared/builtinConnectors';
 import type { McpServerView } from '../../../../../../shared/types';
 
 interface Props {
@@ -17,7 +18,7 @@ export const ConnectorToolsModal: React.FC<Props> = ({ server, onClose, t }) => 
       opened={server !== null}
       onClose={onClose}
       icon={<Wrench size={16} />}
-      title={server?.name ?? ''}
+      title={server ? connectorTitle(server, t) : ''}
       size="md"
     >
       <Stack gap={8}>

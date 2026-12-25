@@ -1,3 +1,3 @@
-import { applyProjectTmp } from './projectTmp';
+import { applyProjectTmp } from './projectTmp.ts';
 
 applyProjectTmp(process.env);

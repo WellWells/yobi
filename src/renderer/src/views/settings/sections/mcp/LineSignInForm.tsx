@@ -1,13 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Box, Group, Image, Stack, Text } from '@mantine/core';
 import { Mail, QrCode } from 'lucide-react';
-import QRCode from 'qrcode';
 import { AppButton } from '../../../../components/AppButton';
 import { AppPasswordInput } from '../../../../components/AppPasswordInput';
 import { AppTextInput } from '../../../../components/AppTextInput';
 import { StatusLine } from '../../../../components/StatusLine';
 import { lineAccountsApi } from '../../../../api/electronApi';
 import { announce } from '../../../../store/announcerStore';
+import { qrImage } from '../../../../utils/qrImage';
 import type { LineLoginResult, LineLoginStart } from '../../../../../../shared/types';
 
 const QR_RENEWALS = 3;
@@ -20,11 +20,6 @@ interface Props {
   onClose: () => void;
   onDone: () => void;
   t: (key: string) => string;
-}
-
-async function qrImage(url: string): Promise<string> {
-  const svg = await QRCode.toString(url, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' });
-  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
 export const LineSignInForm: React.FC<Props> = ({ onClose, onDone, t }) => {

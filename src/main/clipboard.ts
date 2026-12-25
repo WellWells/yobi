@@ -2,6 +2,7 @@ import { ClipboardItem, clipboard, systemPreferences } from 'electron';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
+import { pressCopyKeys } from './windowsCopyKeys';
 
 export function checkMacosAccessibility(): boolean {
   if (process.platform !== 'darwin') return true;
@@ -23,6 +24,7 @@ const RESTORABLE_TYPES: readonly string[] = [
 
 const POLL_INTERVAL_MS = 20;
 const POLL_MAX_ATTEMPTS = 150;
+const COPY_TOOL_TIMEOUT_MS = 10_000;
 
 interface ClipboardEntry {
   type: string;
@@ -97,16 +99,13 @@ export async function restoreClipboard(snapshot: ClipboardSnapshot): Promise<voi
   }
 }
 
-async function pollClipboard(finish: (value: string) => Promise<void>): Promise<void> {
+async function pollClipboard(): Promise<string> {
   for (let attempt = 0; attempt <= POLL_MAX_ATTEMPTS; attempt++) {
     const text = (await readClipboardText()).trim();
-    if (text) {
-      await finish(text);
-      return;
-    }
+    if (text) return text;
     await delay(POLL_INTERVAL_MS);
   }
-  await finish('');
+  return '';
 }
 
 export async function restoreClipboardAfterTask(
@@ -167,52 +166,53 @@ export function captureSelectedText(): Promise<string> {
 async function runCapture(): Promise<string> {
   const snapshot = await backupClipboard();
   clipboard.clear();
+  try {
+    return await readSelection();
+  } finally {
+    await restoreClipboard(snapshot);
+  }
+}
 
+async function readSelection(): Promise<string> {
+  switch (process.platform) {
+    case 'darwin': {
+      const script = [
+        'tell application "System Events"',
+        '    set frontProc to first application process whose frontmost is true',
+        '    try',
+        '        set sel to value of attribute "AXSelectedText" of (value of attribute "AXFocusedUIElement" of frontProc)',
+        '        if sel is not "" then return sel',
+        '    end try',
+        '    tell frontProc to keystroke "c" using {command down}',
+        '    return ""',
+        'end tell',
+      ].join('\n');
+
+      const printed = await runCopyTool('/usr/bin/osascript', ['-e', script]);
+      if (printed === null) return '';
+      return printed.trim() || pollClipboard();
+    }
+    case 'linux':
+      await runCopyTool('xdotool', ['key', 'ctrl+c']);
+      return pollClipboard();
+    default:
+      if (!await pressCopyKeys()) await copyThroughPowerShell();
+      return pollClipboard();
+  }
+}
+
+function runCopyTool(file: string, args: string[]): Promise<string | null> {
   return new Promise((resolve) => {
-    const finish = async (value: string): Promise<void> => {
-      await restoreClipboard(snapshot);
-      resolve(value);
-    };
-
-    switch (process.platform) {
-      case 'darwin': {
-        const script = [
-          'tell application "System Events"',
-          '    set frontProc to first application process whose frontmost is true',
-          '    try',
-          '        set sel to value of attribute "AXSelectedText" of (value of attribute "AXFocusedUIElement" of frontProc)',
-          '        if sel is not "" then return sel',
-          '    end try',
-          '    tell frontProc to keystroke "c" using {command down}',
-          '    return ""',
-          'end tell',
-        ].join('\n');
-
-        execFile('/usr/bin/osascript', ['-e', script], (err, stdout) => {
-          if (err) {
-            void finish('');
-            return;
-          }
-          const axText = stdout.trim();
-          if (axText) {
-            void finish(axText);
-            return;
-          }
-          void pollClipboard(finish);
-        });
-        break;
-      }
-      case 'linux':
-        execFile('xdotool', ['key', 'ctrl+c'], () => void pollClipboard(finish));
-        break;
-      default:
-        execFile(
-          'powershell.exe',
-          ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command',
-            'Add-Type -A System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait("^c")'],
-          { windowsHide: true },
-          () => void pollClipboard(finish),
-        );
+    const options = { windowsHide: true, timeout: COPY_TOOL_TIMEOUT_MS };
+    try {
+      execFile(file, args, options, (err, stdout) => resolve(err ? null : stdout));
+    } catch {
+      resolve(null);
     }
   });
+}
+
+async function copyThroughPowerShell(): Promise<void> {
+  await runCopyTool('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command',
+    'Add-Type -A System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait("^c")']);
 }

@@ -5,13 +5,14 @@ import { withSourcesSection } from '../flow/agent/agentCitations';
 import { runUseSkill } from '../flow/agent/agentSkillTool';
 import { skillNamedTools, type AgentToolScope } from '../flow/agent/agentTools';
 import { getByokContextTokensForUrl } from '../providers/byokModelLimits';
-import { getLangCache, t } from '../i18n';
+import { t } from '../i18n';
 import { installedSkillDir, listAgentSkills } from './skillStore';
+import { askerStrings } from '../askerLanguage';
 
 export async function runLegalAdvisor(
   preview: unknown, providerUrl: string, deps: FlowExecutorDeps, signal: AbortSignal, previousAnswer?: unknown,
 ): Promise<LegalConsultationResult> {
-  const strings = getLangCache();
+  const strings = askerStrings();
   if (typeof preview !== 'string' || !preview.trim() || preview.length > LEGAL_INTAKE_MAX_CHARS) {
     return { ok: false, error: t(strings, 'legalIntake.invalid') };
   }

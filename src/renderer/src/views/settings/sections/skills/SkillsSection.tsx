@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { ActionIcon, Badge, Group, Menu, Stack, Text } from '@mantine/core';
+import { ActionIcon, Badge, Group, Stack, Text } from '@mantine/core';
+import { Menu } from '../../../../components/AppMenu';
 import { SearchSection } from '../../FreezeWhileHidden';
 import {
   Bot, Download, ExternalLink, FileArchive, Folder, FolderOpen, Link, ListChecks, EllipsisVertical, Pencil, Plus, Puzzle, RefreshCw, Trash, Upload,
@@ -10,9 +11,11 @@ import { DangerMenuItem } from '../../../../components/DangerMenuItem';
 import { TooltipTarget } from '../../../../components/TooltipTarget';
 import { EmptyState } from '../../../../components/EmptyState';
 import { WebDialog } from '../../../../components/WebDialog';
-import { SectionCard, SectionTitle, StatusLine, ToggleSwitch } from '../../components';
+import { AtComputer, SectionCard, SectionNote, SectionTitle, StatusLine, ToggleSwitch } from '../../components';
 import { skillsApi, updateApi } from '../../../../api/electronApi';
 import { Z_POPOVER } from '../../../../config/zLayers';
+import { useOpenEditor } from '../../../../utils/openEditors';
+import { isWebClient } from '../../../../utils/webClient';
 import { TAG_SETS } from '../../hooks/useSettingsNav';
 import { useAgentSkills } from '../../hooks/useAgentSkills';
 import { SkillImportModal } from './SkillImportModal';
@@ -20,6 +23,7 @@ import type { SkillImportStart } from './SkillImportModal';
 import { SkillEditorModal } from './SkillEditorModal';
 import { BundledSkillsCard } from './BundledSkillsCard';
 import type { SkillEditTarget } from './SkillEditorModal';
+import { SkillTokens } from './SkillTokens';
 import { runtimeLabels, skillIssueText } from './skillText';
 import type { AgentSkillView } from '../../../../../../shared/agentSkills';
 import { fillTemplate } from '../../../../../../shared/fillTemplate';
@@ -53,6 +57,7 @@ const SkillRow: React.FC<{
       wrap="nowrap"
       gap={10}
       p="10px 12px"
+      data-setting="item"
       style={{ border: '1px solid var(--mantine-color-default-border)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-secondary)' }}
     >
       <Stack gap={3} miw={0} flex={1}>
@@ -64,6 +69,7 @@ const SkillRow: React.FC<{
           {skill.version && <Badge variant="default" size="sm">{skill.version}</Badge>}
         </Group>
         <Text fz="var(--font-size-sm)" c="var(--text-muted)" lh={1.5} lineClamp={2}>{skill.description}</Text>
+        <SkillTokens tokens={skill.tokens} t={t} />
         {skill.source && (
           <Text fz="var(--font-size-xs)" c="var(--text-muted)" truncate>
             {fillTemplate(t('settings.skills.source'), { source: skill.source })}
@@ -85,13 +91,17 @@ const SkillRow: React.FC<{
           </Menu.Target>
           <Menu.Dropdown>
             {skill.update && (
-              <Menu.Item leftSection={<RefreshCw size={14} />} onClick={onUpdate}>{t('settings.skills.update.open')}</Menu.Item>
+              <AtComputer as="nothing">
+                <Menu.Item leftSection={<RefreshCw size={14} />} onClick={onUpdate}>{t('settings.skills.update.open')}</Menu.Item>
+              </AtComputer>
             )}
             <Menu.Item leftSection={<Pencil size={14} />} onClick={onEdit}>{t('settings.skills.edit')}</Menu.Item>
             <Menu.Item leftSection={<ListChecks size={14} />} onClick={onTest}>{t('settings.skills.test')}</Menu.Item>
-            <Menu.Item leftSection={<FolderOpen size={14} />} onClick={() => { void skillsApi.openFolder(skill.name); }}>
-              {t('settings.skills.openFolder')}
-            </Menu.Item>
+            <AtComputer as="nothing">
+              <Menu.Item leftSection={<FolderOpen size={14} />} onClick={() => { void skillsApi.openFolder(skill.name); }}>
+                {t('settings.skills.openFolder')}
+              </Menu.Item>
+            </AtComputer>
             <Menu.Item leftSection={<Upload size={14} />} onClick={() => { void skillsApi.exportZip(skill.name); }}>
               {t('settings.skills.export')}
             </Menu.Item>
@@ -107,6 +117,7 @@ export const SkillsSection: React.FC<Props> = ({ t, showSection, sectionGap }) =
   const { skills, setEnabled, remove } = useAgentSkills();
   const [importStart, setImportStart] = useState<SkillImportStart | null>(null);
   const [editTarget, setEditTarget] = useState<SkillEditTarget | null>(null);
+  useOpenEditor(editTarget !== null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
   const visible = showSection(TAG_SETS.skills, 'skills');
@@ -154,45 +165,47 @@ export const SkillsSection: React.FC<Props> = ({ t, showSection, sectionGap }) =
           label={t('settings.skills.personal')}
           rightSection={(
             <Group gap={8} wrap="nowrap">
-              <Menu position="bottom-end" withinPortal zIndex={Z_POPOVER}>
-                <Menu.Target>
-                  <AppButton variant="default" size="xs" loading={picking} leftSection={<Download size={13} />}>
-                    {t('settings.skills.import')}
-                  </AppButton>
-                </Menu.Target>
-                <Menu.Dropdown>
-                  <Menu.Item leftSection={<Folder size={14} />} onClick={() => { void fromPicker('folder'); }}>
-                    {t('settings.skills.import.folder')}
-                  </Menu.Item>
-                  <Menu.Item leftSection={<FileArchive size={14} />} onClick={() => { void fromPicker('file'); }}>
-                    {t('settings.skills.import.file')}
-                  </Menu.Item>
-                  <Menu.Item leftSection={<Link size={14} />} onClick={() => setImportStart({ kind: 'url' })}>
-                    {t('settings.skills.import.url')}
-                  </Menu.Item>
-                  <Menu.Item leftSection={<Bot size={14} />} onClick={() => { void fromAgents(); }}>
-                    {t('settings.skills.import.agents')}
-                  </Menu.Item>
-                  <Menu.Divider />
-                  <Menu.Label>{t('settings.skills.import.recommended')}</Menu.Label>
-                  {RECOMMENDED_SOURCES.map((source) => (
-                    <Menu.Item key={source.url} leftSection={<source.Icon size={14} />} onClick={() => { void fromUrl(source.url); }}>
-                      {t(source.labelKey)}
+              <AtComputer as="nothing">
+                <Menu position="bottom-end" withinPortal zIndex={Z_POPOVER}>
+                  <Menu.Target>
+                    <AppButton variant="default" size="xs" loading={picking} leftSection={<Download size={13} />}>
+                      {t('settings.skills.import')}
+                    </AppButton>
+                  </Menu.Target>
+                  <Menu.Dropdown>
+                    <Menu.Item leftSection={<Folder size={14} />} onClick={() => { void fromPicker('folder'); }}>
+                      {t('settings.skills.import.folder')}
                     </Menu.Item>
-                  ))}
-                  <Menu.Item leftSection={<ExternalLink size={14} />} onClick={() => { void updateApi.openExternal(SKILLS_DIRECTORY_URL); }}>
-                    {t('settings.skills.import.directory')}
-                  </Menu.Item>
-                </Menu.Dropdown>
-              </Menu>
+                    <Menu.Item leftSection={<FileArchive size={14} />} onClick={() => { void fromPicker('file'); }}>
+                      {t('settings.skills.import.file')}
+                    </Menu.Item>
+                    <Menu.Item leftSection={<Link size={14} />} onClick={() => setImportStart({ kind: 'url' })}>
+                      {t('settings.skills.import.url')}
+                    </Menu.Item>
+                    <Menu.Item leftSection={<Bot size={14} />} onClick={() => { void fromAgents(); }}>
+                      {t('settings.skills.import.agents')}
+                    </Menu.Item>
+                    <Menu.Divider />
+                    <Menu.Label>{t('settings.skills.import.recommended')}</Menu.Label>
+                    {RECOMMENDED_SOURCES.map((source) => (
+                      <Menu.Item key={source.url} leftSection={<source.Icon size={14} />} onClick={() => { void fromUrl(source.url); }}>
+                        {t(source.labelKey)}
+                      </Menu.Item>
+                    ))}
+                    <Menu.Item leftSection={<ExternalLink size={14} />} onClick={() => { void updateApi.openExternal(SKILLS_DIRECTORY_URL); }}>
+                      {t('settings.skills.import.directory')}
+                    </Menu.Item>
+                  </Menu.Dropdown>
+                </Menu>
+              </AtComputer>
               <AppButton variant="default" size="xs" leftSection={<Plus size={13} />} onClick={() => setEditTarget({ kind: 'new' })}>
                 {t('settings.skills.new')}
               </AppButton>
             </Group>
           )}
         />
+        <SectionNote mb={10}>{t('settings.skills.hint')}</SectionNote>
         <Stack gap={10}>
-          <Text fz="var(--font-size-sm)" c="var(--text-muted)" lh={1.6}>{t('settings.skills.hint')}</Text>
           {skills === null && <EmptyState icon={Puzzle} label="" busy />}
           {personal?.length === 0 && (
             <Text fz="var(--font-size-sm)" c="dimmed" fs="italic">{t('settings.skills.empty')}</Text>
@@ -209,16 +222,20 @@ export const SkillsSection: React.FC<Props> = ({ t, showSection, sectionGap }) =
               onUpdate={() => { if (skill.update) void fromUrl(skill.update); }}
             />
           ))}
-          <Group justify="flex-start" gap={4}>
-            <AppButton variant="subtle" size="compact-sm" leftSection={<FolderOpen size={13} />} onClick={() => { void skillsApi.openFolder(); }}>
-              {t('settings.skills.openRoot')}
-            </AppButton>
-            {fromGithub && (
-              <AppButton variant="subtle" size="compact-sm" loading={checking} leftSection={<RefreshCw size={13} />} onClick={() => { void checkUpdates(); }}>
-                {t('settings.skills.update.check')}
-              </AppButton>
-            )}
-          </Group>
+          {(fromGithub || !isWebClient()) && (
+            <Group justify="flex-start" gap={4} data-setting="action">
+              <AtComputer as="nothing">
+                <AppButton variant="subtle" size="compact-sm" leftSection={<FolderOpen size={13} />} onClick={() => { void skillsApi.openFolder(); }}>
+                  {t('settings.skills.openRoot')}
+                </AppButton>
+              </AtComputer>
+              {fromGithub && (
+                <AppButton variant="subtle" size="compact-sm" loading={checking} leftSection={<RefreshCw size={13} />} onClick={() => { void checkUpdates(); }}>
+                  {t('settings.skills.update.check')}
+                </AppButton>
+              )}
+            </Group>
+          )}
         </Stack>
       </SectionCard>
 

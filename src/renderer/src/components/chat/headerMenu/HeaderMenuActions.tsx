@@ -1,5 +1,6 @@
 import React from 'react';
-import { Menu as MMenu, Stack, Text } from '@mantine/core';
+import { Stack, Text } from '@mantine/core';
+import { Menu as MMenu } from '../../AppMenu';
 import {
   Copy, FileCode, FileImage, FolderOpen, Globe, Link2, Puzzle, RefreshCw, RotateCcwClock, Share2, Upload,
   type LucideIcon,
@@ -9,9 +10,11 @@ import { conversationPlainMarkdown } from '../../../../../shared/conversationPla
 import { canVersionConversation } from '../../../../../shared/conversationHistory';
 import { fileApi } from '../../../api/electronApi';
 import { copyToClipboard } from '../../../hooks/useCopyFeedback';
+import { useHandheld } from '../../../hooks/useHandheld';
 import { showAppNotice } from '../../../hooks/useUiNotifications';
 import { exportConversationMarkdown } from '../../../utils/conversationMarkdownExport';
 import { isMac } from '../../../utils/keyLabels';
+import { isWebClient } from '../../../utils/webClient';
 import { ModelMenuItems } from '../ModelMenuItems';
 import { SUB_POSITION, threadLink } from './headerMenuModel';
 import { searchRowLabel } from './headerMenuSearch';
@@ -55,6 +58,7 @@ export const HeaderMenuActions: React.FC<HeaderMenuActionsProps> = ({
   t, filePath, fileContent, conversation, captureBusy,
   onOpenCaptureDialog, onOpenShareDialog, onStartRewrite, leadingAction, onOpenHistory, onSaveAsSkill, translateMenu, searching, show, onClose,
 }) => {
+  const handheld = useHandheld();
   const hasContent = Boolean(fileContent);
   const link = threadLink(conversation);
 
@@ -125,7 +129,10 @@ export const HeaderMenuActions: React.FC<HeaderMenuActionsProps> = ({
 
       {show('translate') && translateMenu}
 
-      {show('copyPath') && (
+      {handheld && <MMenu.Divider />}
+
+      {}
+      {!handheld && show('copyPath') && (
         <MMenu.Item leftSection={<Link2 size={14} />} onClick={() => copy(filePath, 'header.menu.copied.path')}>
           {t('header.menu.copyPath')}
         </MMenu.Item>
@@ -151,6 +158,8 @@ export const HeaderMenuActions: React.FC<HeaderMenuActionsProps> = ({
       )}
 
       {renderExport()}
+
+      {handheld && <MMenu.Divider />}
 
       {onSaveAsSkill && show('saveAsSkill') && (
         <MMenu.Item
@@ -182,7 +191,7 @@ export const HeaderMenuActions: React.FC<HeaderMenuActionsProps> = ({
         />
       ))}
 
-      {show('showInFolder') && (
+      {show('showInFolder') && !isWebClient() && (
         <MMenu.Item
           leftSection={<FolderOpen size={14} />}
           onClick={() => {

@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
-import { Group, HoverCard, Menu as MMenu, Stack, Text } from '@mantine/core';
+import { Group, HoverCard, Stack, Text } from '@mantine/core';
+import { Menu as MMenu } from '../../AppMenu';
 import type { ConversationDoc } from '../../../../../shared/conversationDoc';
 import { useI18nStore } from '../../../store/i18nStore';
 import { summarizeConversation } from '../../../utils/conversationInfo';

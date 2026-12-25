@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { clipLine } from '../../shared/textBudget';
 import { t } from '../i18n';
-import { telegramCallbackData } from './callbackRouter';
+import { answerPress, telegramCallbackData } from './callbackRouter';
 import { flowButtonRows } from './flowButtons';
 import type { TelegramContext } from './commandHandlers';
 
@@ -124,7 +124,7 @@ async function retireKeyboard(ctx: TelegramContext, keyboard: AskKeyboard): Prom
 export async function handleAskButton(ctx: TelegramContext, payload: string, deps: AskButtonDeps): Promise<void> {
   const s = deps.getStrings();
   if (payload === ANSWERED_PAYLOAD) {
-    await ctx.answerCallbackQuery({ text: t(s, 'telegram.ask.alreadyAnswered') });
+    await answerPress(ctx, deps.onLog, { text: t(s, 'telegram.ask.alreadyAnswered') });
     return;
   }
   const match = /^([\w-]{16}):(\d{1,2})$/.exec(payload);
@@ -132,24 +132,24 @@ export async function handleAskButton(ctx: TelegramContext, payload: string, dep
   const chatId = ctx.chat?.id;
   const userId = ctx.from?.id;
   if (!match || !record || chatId === undefined || userId === undefined) {
-    await ctx.answerCallbackQuery({ text: t(s, 'telegram.ask.expired'), show_alert: true });
+    await answerPress(ctx, deps.onLog, { text: t(s, 'telegram.ask.expired'), show_alert: true });
     await retireKeyboard(ctx, { inline_keyboard: [] });
     return;
   }
   if (record.chatId !== chatId || record.userId !== userId) {
-    await ctx.answerCallbackQuery({ text: t(s, 'telegram.ask.otherUser'), show_alert: true });
+    await answerPress(ctx, deps.onLog, { text: t(s, 'telegram.ask.otherUser'), show_alert: true });
     return;
   }
   const choice = record.choices[Number(match[2])];
   if (choice === undefined || deps.pendingRunId(chatId, userId) !== record.runId) {
     live.delete(match[1]);
-    await ctx.answerCallbackQuery({ text: t(s, 'telegram.ask.expired'), show_alert: true });
+    await answerPress(ctx, deps.onLog, { text: t(s, 'telegram.ask.expired'), show_alert: true });
     await retireKeyboard(ctx, { inline_keyboard: [] });
     return;
   }
   live.delete(match[1]);
   deps.onLog(`[telegram] question answered with button ${Number(match[2]) + 1} by ${userId}`);
-  await ctx.answerCallbackQuery();
+  await answerPress(ctx, deps.onLog);
   await retireKeyboard(ctx, chosenKeyboard(s, choice));
   await deps.answer(ctx, choice);
 }

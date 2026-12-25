@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useDropzone } from 'react-dropzone';
 import { Box, Flex, Group, Stack, Text, Checkbox } from '@mantine/core';
 import { Download, FileArchive } from 'lucide-react';
@@ -12,8 +12,12 @@ import type {
   BackupInspectResult,
 } from '../../../../../shared/types';
 import { Z_MODAL } from '../../../config/zLayers';
-import { backupImpactLabel, backupRestoreFailure } from './backupLabels';
+import { useI18nStore } from '../../../store/i18nStore';
+import { backupImpactLabel, backupRestoreFailure, backupRestoreNotes } from './backupLabels';
+import { baseNameOf } from '../../../../../shared/conversationMove';
+import { formatCardTime } from '../../../../../shared/captureCard';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
+import { RESTORE_POINT_CAP, RESTORE_POINT_DAYS } from '../../../../../shared/restorePoints';
 
 interface Props {
   open: boolean;
@@ -23,20 +27,23 @@ interface Props {
 }
 
 export const BackupImportModal: React.FC<Props> = ({ open, t, onClose, onImported }) => {
+  const locale = useI18nStore((s) => s.locale);
   const [zipPath, setZipPath] = useState('');
   const [inspect, setInspect] = useState<BackupInspectResult | null>(null);
   const [selected, setSelected] = useState<Set<BackupCategoryId>>(new Set());
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [pausedFlows, setPausedFlows] = useState(0);
+  const [notes, setNotes] = useState<string[]>([]);
+  const reading = useRef(0);
 
   const reset = useCallback(() => {
+    reading.current += 1;
     setZipPath('');
     setInspect(null);
     setSelected(new Set());
     setError('');
     setBusy(false);
-    setPausedFlows(0);
+    setNotes([]);
   }, []);
 
   useEffect(() => {
@@ -44,14 +51,17 @@ export const BackupImportModal: React.FC<Props> = ({ open, t, onClose, onImporte
   }, [open, reset]);
 
   const inspectPath = useCallback(async (path: string) => {
+    reading.current += 1;
+    const mine = reading.current;
     if (!path) {
       setError(t('settings.backup.import.invalid'));
       return;
     }
     setError('');
     const result = await backupApi.inspect(path);
+    if (reading.current !== mine) return;
     if (!result.valid || result.items.length === 0) {
-      setError(t('settings.backup.import.invalid'));
+      setError(result.error === 'too-large' ? t('settings.backup.import.tooLarge') : t('settings.backup.import.invalid'));
       return;
     }
     setZipPath(path);
@@ -103,12 +113,14 @@ export const BackupImportModal: React.FC<Props> = ({ open, t, onClose, onImporte
         } catch {
         }
       }
+      const left = backupRestoreNotes(t, result);
       if (!result.ok) {
-        setError(backupRestoreFailure(t, result));
+        setError([backupRestoreFailure(t, result), ...left].join('\n'));
+        if (result.failed?.length) setSelected(new Set(result.failed));
         return;
       }
-      if (result.flowsPaused) {
-        setPausedFlows(result.flowsPaused);
+      if (left.length > 0) {
+        setNotes(left);
         return;
       }
       onClose();
@@ -118,21 +130,21 @@ export const BackupImportModal: React.FC<Props> = ({ open, t, onClose, onImporte
   }, [zipPath, selected, onImported, onClose, t]);
 
   const metaLine = inspect
-    ? fillTemplate(t('settings.backup.import.meta'), { date: inspect.createdAt ? new Date(inspect.createdAt).toLocaleString() : '—', version: inspect.appVersion ?? '—' })
+    ? fillTemplate(t('settings.backup.import.meta'), { date: formatCardTime(inspect.createdAt ?? '', locale) || '—', version: inspect.appVersion ?? '—' })
     : '';
 
   return (
     <AppModal
       opened={open}
       onClose={onClose}
-      title={pausedFlows > 0 ? t('settings.backup.import.doneTitle') : inspect ? t('settings.backup.import.warningTitle') : t('settings.backup.import.title')}
+      title={notes.length > 0 ? t('settings.backup.import.doneTitle') : inspect ? t('settings.backup.import.warningTitle') : t('settings.backup.import.title')}
       icon={<Download size={16} />}
       size="md"
       zIndex={Z_MODAL}
     >
-      {pausedFlows > 0 ? (
+      {notes.length > 0 ? (
         <Stack gap="md">
-          <Text fz="sm">{fillTemplate(t('settings.backup.import.flowsPaused'), { count: String(pausedFlows) })}</Text>
+          {notes.map((note) => <Text key={note} fz="sm">{note}</Text>)}
           <Group justify="flex-end">
             <AppButton variant="filled" onClick={onClose}>{t('settings.backup.import.close')}</AppButton>
           </Group>
@@ -171,8 +183,13 @@ export const BackupImportModal: React.FC<Props> = ({ open, t, onClose, onImporte
         </Stack>
       ) : (
         <Stack gap="md">
-          <Text fz="xs" c="dimmed">{metaLine}</Text>
-          <Text fz="sm" c="var(--error-text)">{t('settings.backup.import.warningDesc')}</Text>
+          <Stack gap={2}>
+            <Text fz="sm" fw={600} style={{ wordBreak: 'break-word' }}>{baseNameOf(zipPath)}</Text>
+            <Text fz="xs" c="dimmed">{metaLine}</Text>
+          </Stack>
+          <Text fz="sm" c="var(--error-text)">
+            {fillTemplate(t('settings.backup.import.warningDesc'), { days: String(RESTORE_POINT_DAYS), count: String(RESTORE_POINT_CAP) })}
+          </Text>
 
           <Stack gap={10}>
             {inspect.items.map((item) => (

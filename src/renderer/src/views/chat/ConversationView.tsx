@@ -12,6 +12,7 @@ import { useI18nStore } from '../../store/i18nStore';
 import { useConversationMoves } from '../../store/conversationMoves';
 import { movedPathFor } from '../../../../shared/conversationMove';
 import { useFormatTime } from '../../hooks/useFormatTime';
+import { useLayoutMode } from '../../hooks/useLayoutMode';
 import { scrollMoveFor, useStickToBottom, type ScrollSnapshot } from '../../hooks/useStickToBottom';
 import { UserBubble, type PromptEditSubmit } from '../../components/chat/UserBubble';
 import { AssistantTurn } from '../../components/chat/AssistantTurn';
@@ -40,19 +41,21 @@ interface ConversationViewProps {
   conversationPath: string;
   onCaptureTurnAs?: (format: CaptureFormat, turn: CaptureTurn) => Promise<boolean>;
   onChooseAnswer?: (pick: AgentChoicePick) => void;
-  onTurnButton?: (commandLine: string) => void;
+  onTurnButton?: (commandLine: string, originals?: string[]) => void;
   onAnalyzeXPost?: (link: string) => void;
   onPlaceButton?: (line: string) => void;
+  onAskStock?: (question: string) => void;
   titleEdit?: HeaderTitleEditProps;
   onEditPrompt?: (edit: PromptEditSubmit) => Promise<boolean>;
   onRetryFailed?: (retry: FailedTurnRetry) => void;
+  readOnly?: boolean;
 }
 
-function ConversationViewInner({ conversation, conversationPath, onCaptureTurnAs, onChooseAnswer, onTurnButton, onAnalyzeXPost, onPlaceButton, titleEdit, onEditPrompt, onRetryFailed }: ConversationViewProps) {
+function ConversationViewInner({ conversation, conversationPath, onCaptureTurnAs, onChooseAnswer, onTurnButton, onAnalyzeXPost, onPlaceButton, onAskStock, titleEdit, onEditPrompt, onRetryFailed, readOnly = false }: ConversationViewProps) {
   const t = useI18nStore((s) => s.t);
   const formatTime = useFormatTime();
   const markdownZoom = useAppStore((state) => state.markdownZoom);
-  const layoutMode = useAppStore((state) => state.layoutMode);
+  const layoutMode = useLayoutMode();
   const showTokenUsage = useAppStore((state) => state.showTokenUsage);
   const fullWidth = useReadingStore((state) => state.prefs.fullWidth);
   const pending = useAppStore(
@@ -99,7 +102,8 @@ function ConversationViewInner({ conversation, conversationPath, onCaptureTurnAs
     );
   };
 
-  const editPath = conversationPath && conversationPath !== NEW_CONVERSATION_KEY ? conversationPath : undefined;
+  const editPath = !readOnly && conversationPath && conversationPath !== NEW_CONVERSATION_KEY ? conversationPath : undefined;
+  const turnIndexFor = (index: number): number | undefined => (readOnly ? undefined : index);
   const unsentEdits = useMemo(() => new Set(unsentEditedTurns(conversation.turns)), [conversation.turns]);
   const editPropsFor = (index: number) => {
     const edited = editedAt(conversation.turns[index]);
@@ -126,7 +130,7 @@ function ConversationViewInner({ conversation, conversationPath, onCaptureTurnAs
         t={t}
         attachments={turn.meta.a}
         attachmentFiles={turn.meta.af}
-        turnIndex={index}
+        turnIndex={turnIndexFor(index)}
         bare={bare}
         {...(onEditPrompt && editPath ? { onEditPrompt, editBlockedReason: promptEditBlocked } : {})}
       />
@@ -249,12 +253,13 @@ function ConversationViewInner({ conversation, conversationPath, onCaptureTurnAs
                     meta={turnMetas[index]}
                     formattedTime={formatTime(turn.meta.t ?? conversation.time ?? '') || null}
                     t={t}
-                    turnIndex={index}
+                    turnIndex={turnIndexFor(index)}
                     onCaptureAs={onCaptureTurnAs}
                     onChoose={onChooseAnswer}
                     onTurnButton={onTurnButton}
                     onAnalyzeXPost={onAnalyzeXPost}
                     onPlaceButton={onPlaceButton}
+                    onAskStock={onAskStock}
                     {...editPropsFor(index)}
                   />
                 ) : failureNotice(index)}
@@ -290,12 +295,13 @@ function ConversationViewInner({ conversation, conversationPath, onCaptureTurnAs
                     meta={turnMetas[index]}
                     formattedTime={formatTime(turn.meta.t ?? conversation.time ?? '') || null}
                     t={t}
-                    turnIndex={index}
+                    turnIndex={turnIndexFor(index)}
                     onCaptureAs={onCaptureTurnAs}
                     onChoose={onChooseAnswer}
                     onTurnButton={onTurnButton}
                     onAnalyzeXPost={onAnalyzeXPost}
                     onPlaceButton={onPlaceButton}
+                    onAskStock={onAskStock}
                     {...editPropsFor(index)}
                   />
                 )

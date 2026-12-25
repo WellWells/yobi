@@ -1,10 +1,11 @@
 import { LINK_SITE_ROWS } from './linkSites/rows';
 import type { LinkSiteId, LinkSiteRow } from './linkSites/types';
 
-export type LinkRecognitionTarget = 'maps' | LinkSiteId;
+export type LinkRecognitionTarget = 'maps' | 'sites' | LinkSiteId;
 
 export interface LinkRecognitionPrefs {
   maps?: boolean;
+  sitesOn?: boolean;
   sites?: Partial<Record<LinkSiteId, boolean>>;
 }
 
@@ -20,6 +21,7 @@ export interface LinkRecognitionSite {
 
 export interface LinkRecognitionState {
   maps: boolean;
+  sitesOn: boolean;
   sites: LinkRecognitionSite[];
 }
 
@@ -38,13 +40,15 @@ function defaultFor(row: LinkSiteRow, region: LinkRecognitionRegion): boolean {
 export function resolveLinkRecognition(prefs: LinkRecognitionPrefs, region: LinkRecognitionRegion): LinkRecognitionState {
   return {
     maps: prefs.maps ?? true,
+    sitesOn: prefs.sitesOn ?? true,
     sites: LINK_SITE_ROWS
       .filter((row) => shownIn(row, region))
       .map((row) => ({ site: row.id, on: prefs.sites?.[row.id] ?? defaultFor(row, region) })),
   };
 }
 
-export function linkSiteFilter(state: Pick<LinkRecognitionState, 'sites'>): LinkSiteFilter {
+export function linkSiteFilter(state: Pick<LinkRecognitionState, 'sites' | 'sitesOn'>): LinkSiteFilter {
+  if (!state.sitesOn) return () => false;
   const on = new Set(state.sites.filter((entry) => entry.on).map((entry) => entry.site));
   return (site) => on.has(site);
 }
@@ -58,6 +62,7 @@ export function normalizeLinkRecognition(raw: unknown): LinkRecognitionPrefs {
   const source = raw as Record<string, unknown>;
   const prefs: LinkRecognitionPrefs = {};
   if (typeof source.maps === 'boolean') prefs.maps = source.maps;
+  if (typeof source.sitesOn === 'boolean') prefs.sitesOn = source.sitesOn;
   const sites: Partial<Record<LinkSiteId, boolean>> = {};
   for (const row of LINK_SITE_ROWS) {
     const group = source[row.region === 'tw' ? 'taiwan' : 'media'];
@@ -73,10 +78,11 @@ export function normalizeLinkRecognition(raw: unknown): LinkRecognitionPrefs {
 }
 
 export function isLinkRecognitionTarget(value: unknown): value is LinkRecognitionTarget {
-  return value === 'maps' || isLinkSiteId(value);
+  return value === 'maps' || value === 'sites' || isLinkSiteId(value);
 }
 
 export function withLinkRecognition(prefs: LinkRecognitionPrefs, target: LinkRecognitionTarget, on: boolean): LinkRecognitionPrefs {
   if (target === 'maps') return { ...prefs, maps: on };
+  if (target === 'sites') return { ...prefs, sitesOn: on };
   return { ...prefs, sites: { ...prefs.sites, [target]: on } };
 }

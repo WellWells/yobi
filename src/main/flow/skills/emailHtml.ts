@@ -2,6 +2,7 @@ import { Marked, Renderer, type Tokens } from 'marked';
 import { promoteDisplayMath, promoteInlineMath } from '../../../shared/inlineMathDelimiters';
 import { flattenFootnotes } from '../../../shared/markdownFootnotes';
 import { htmlAsPlainText } from '../../../shared/markdownHtmlWhitelist';
+import { cjkStrong } from '../../markdownCjkStrong';
 import { mathTokenExtensions } from '../../markdownMathTokens';
 
 const FONT_STACK = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif";
@@ -188,7 +189,7 @@ class EmailRenderer extends Renderer {
 }
 
 const emailMarked = new Marked({
-  extensions: mathTokenExtensions({ display: preBlock, inline: inlineCode }),
+  extensions: [...mathTokenExtensions({ display: preBlock, inline: inlineCode }), cjkStrong],
 });
 
 export function renderEmailHtml(markdown: string): string {

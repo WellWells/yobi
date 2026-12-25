@@ -1,8 +1,8 @@
 import type { BrowserWindow } from 'electron';
 import type {
-  FlowAssessResult, FlowAssessment, FlowBuildFailureReason, FlowDefinition, FlowGenerationResult, TriggerType,
+  FlowAssessResult, FlowAssessment, FlowBuildFailureReason, FlowDefinition, FlowGenerationResult, SkillInstance, TriggerType,
 } from '../../shared/types';
-import { PROVIDER_URLS, TRIGGER_TYPES, isByokTargetUrl } from '../../shared/types';
+import { DEFAULT_FLOW_PROVIDER, PROVIDER_URLS, TRIGGER_TYPES, isByokTargetUrl } from '../../shared/types';
 import {
   ALWAYS_INCLUDED_SKILLS,
   MAX_ASSESS_QUESTIONS,
@@ -15,6 +15,7 @@ import {
   buildFlowRepairPrompt,
   resolveSelectedSkills,
 } from '../../shared/flowSkillSchema';
+import { withHiddenTriggerFields } from '../../shared/flowExport';
 import { extractJsonFromLlmResponse, validateFlowCandidate } from '../../shared/flowValidation';
 import { getProviderLabel, preparePromptForProvider, promptOverflow, runAutomation } from '../providers';
 import { runByokCompletion } from '../providers/byokClient';
@@ -31,7 +32,7 @@ const DEFAULT_GENERATION_TIMEOUT_MS = 120_000;
 
 export const MAX_ATTEMPTS = 3;
 
-const FALLBACK_PROVIDER_URL = PROVIDER_URLS.gemini;
+const FALLBACK_PROVIDER_URL = PROVIDER_URLS[DEFAULT_FLOW_PROVIDER];
 
 export interface FlowPhaseOptions {
   providerUrl?: string;
@@ -180,10 +181,13 @@ export async function assessFlowSupport(
   return asked.ok ? { ok: true, assessment: asked.value } : asked;
 }
 
-function judgeFlow(prepare: (json: unknown) => unknown = (json) => json): AttemptPhase<FlowDefinition>['validate'] {
+function judgeFlow(
+  prepare: (json: unknown) => unknown = (json) => json,
+  saved: readonly SkillInstance[] = [],
+): AttemptPhase<FlowDefinition>['validate'] {
   return (json) => {
     if (json === null) return { ok: false, error: 'No JSON found in the AI response' };
-    const validation = validateFlowCandidate(prepare(json));
+    const validation = validateFlowCandidate(prepare(json), saved);
     return validation.ok
       ? { ok: true, value: validation.flow, summary: `"${validation.flow.name}" (${validation.flow.steps.length} steps)` }
       : validation;
@@ -260,9 +264,14 @@ export async function reviseFlowDefinition(
             return typeof id === 'string' && id.trim() ? id.trim() : undefined;
           })
           : [];
-        const carried = Array.isArray(inner.steps) ? { ...inner, steps: carryRenamedOutputKeys(flow.steps, inner.steps) } : inner;
+        const [trigger, ...extraTriggers] = withHiddenTriggerFields(
+          [inner.trigger, ...(Array.isArray(inner.extraTriggers) ? inner.extraTriggers : [])],
+          [flow.trigger, ...(flow.extraTriggers ?? [])],
+        );
+        const whole = { ...inner, trigger, extraTriggers };
+        const carried = Array.isArray(inner.steps) ? { ...whole, steps: carryRenamedOutputKeys(flow.steps, inner.steps) } : whole;
         return flow.variables?.length ? { ...carried, variables: flow.variables } : carried;
-      }),
+      }, flow.steps),
     },
   );
   return compiled.ok ? { ok: true, flow: compiled.value, stepIds } : compiled;

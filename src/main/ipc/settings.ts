@@ -8,12 +8,12 @@ import { mergeSidebarView, normalizeSidebarView } from '../../shared/sidebarView
 import { setChatTarget } from '../chatTarget';
 import { config, saveConfig, clearStoredSecret, getHiddenSources } from '../config';
 import type { Config } from '../config';
-import { sendLog, applyLaunchAtStartup, relaunchApp } from '../helpers';
+import { sendLog, applyLaunchAtStartup, relaunchApp, systemRefusesNotices } from '../helpers';
 import { getLogDir, queryLogHistory } from '../logFile';
 import type { LogHistoryRequest } from '../../shared/logLine';
 import { getAppVersion } from '../appVersion';
 import { getMetricsSnapshot, resetMetrics } from '../metrics';
-import { getFlowMetricsView, resetFlowMetrics } from '../flowMetrics';
+import { dismissFlowHabit, flowHabitFor, getFlowMetricsView, resetFlowMetrics } from '../flowMetrics';
 import { getConversationTokenStats } from '../conversationTokenStats';
 import { loadLanguageData, setLangCache, setEnCache } from '../i18n';
 import { requestFactoryReset } from '../factoryReset';
@@ -32,6 +32,7 @@ import type { ShortcutOverride } from '../../shared/shortcuts';
 import type { LinkRecognitionState } from '../../shared/linkRecognition';
 import { currentLinkRecognition } from '../linkRecognition';
 import { buildSettingsSnapshot } from './context';
+import { followRestoredLineSettings } from './lineAccounts';
 import {
   applyCaptureSettings, applyCloseToTray, applyHiddenSources, applyHotkey, applyLaunchAtStartupSetting, applyLayoutMode,
   applyLinkAnalysis, applyLinkRecognition, applyMarkdownZoom, applyMetricsEnabled, applyNotifyEvents, applyNotifyOnComplete,
@@ -39,6 +40,11 @@ import {
   applyStoryStyle, applyTheme, applyYoutubePrompt, setSettingsContext,
 } from './settingsApply';
 import type { IpcContext } from './context';
+
+const NOTIFY_SYSTEM_PAGE: Partial<Record<NodeJS.Platform, string>> = {
+  win32: 'ms-settings:notifications',
+  darwin: 'x-apple.systempreferences:com.apple.Notifications-Settings.extension',
+};
 
 export function applyImportedConfigLiveEffects(importedConfig: Config, ctx: IpcContext): void {
   releaseHotkeySlots();
@@ -69,7 +75,8 @@ export function applyImportedConfigLiveEffects(importedConfig: Config, ctx: IpcC
 
   ctx.telegramRuntime.syncWithConfig().catch(() => undefined);
   ctx.lineRuntime.syncWithConfig().catch(() => undefined);
-  for (const runtime of Object.values(ctx.socketBots)) void runtime.syncWithConfig();
+  for (const [platform, runtime] of Object.entries(ctx.socketBots)) if (platform !== 'lineSelf') void runtime.syncWithConfig();
+  followRestoredLineSettings();
 }
 
 const SECRET_SCOPES = new Set<SecretScope>(['telegram', 'line', 'discord', 'slack', 'smtp', 'byok', 'mcp', 'dataKey', 'calendar']);
@@ -96,6 +103,10 @@ async function clearBrokenSecret(raw: unknown): Promise<{ ok: boolean }> {
   return { ok: true };
 }
 
+function withChanges<T extends object>(saved: T, changes: unknown): T {
+  return { ...saved, ...(changes && typeof changes === 'object' ? changes : {}) };
+}
+
 export function registerSettingsHandlers(ctx: IpcContext): void {
   ipcMain.handle(IPC.GET_SECRET_HEALTH, async () => {
     const wasAvailable = isSecretEncryptionAvailable();
@@ -118,8 +129,8 @@ export function registerSettingsHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle(IPC.GET_SHORTCUTS, () => config.shortcuts);
-  ipcMain.handle(IPC.UPDATE_SHORTCUTS, (_event, next: Record<string, ShortcutOverride>) => {
-    const shortcuts = normalizeShortcuts(next);
+  ipcMain.handle(IPC.UPDATE_SHORTCUTS, (_event, changes: Record<string, ShortcutOverride | null>) => {
+    const shortcuts = normalizeShortcuts(withChanges(config.shortcuts, changes));
     config.shortcuts = shortcuts;
     saveConfig({ shortcuts });
     return shortcuts;
@@ -140,7 +151,7 @@ export function registerSettingsHandlers(ctx: IpcContext): void {
 
   ipcMain.handle(IPC.GET_PROMPT_PREFERENCES, () => config.promptPreferences);
   ipcMain.handle(IPC.UPDATE_PROMPT_PREFERENCES, (_event, prefs: unknown) => {
-    applyPromptPreferences(prefs);
+    applyPromptPreferences(withChanges(config.promptPreferences, prefs));
     return true;
   });
 
@@ -151,7 +162,7 @@ export function registerSettingsHandlers(ctx: IpcContext): void {
     return config.storyStyle;
   });
   ipcMain.handle(IPC.GET_LINK_ANALYSIS_PREFERENCES, () => config.linkAnalysis);
-  ipcMain.handle(IPC.UPDATE_LINK_ANALYSIS_PREFERENCES, (_event, prefs: unknown) => applyLinkAnalysis(prefs));
+  ipcMain.handle(IPC.UPDATE_LINK_ANALYSIS_PREFERENCES, (_event, prefs: unknown) => applyLinkAnalysis(withChanges(config.linkAnalysis, prefs)));
   ipcMain.handle(IPC.UPDATE_YOUTUBE_PROMPT, (_event, prompt: unknown) => {
     applyYoutubePrompt(prompt);
     return true;
@@ -184,10 +195,15 @@ export function registerSettingsHandlers(ctx: IpcContext): void {
     return true;
   });
 
+  ipcMain.handle(IPC.GET_NOTIFY_REFUSED, () => systemRefusesNotices());
+  ipcMain.handle(IPC.OPEN_NOTIFY_SYSTEM_SETTINGS, async () => {
+    const page = NOTIFY_SYSTEM_PAGE[process.platform];
+    if (page) await shell.openExternal(page);
+  });
   ipcMain.handle(IPC.GET_NOTIFY_EVENTS, () => config.notifyEvents);
   ipcMain.handle(IPC.UPDATE_NOTIFY_EVENTS, (_event, prefs: unknown) => {
-    applyNotifyEvents(prefs);
-    return true;
+    applyNotifyEvents(withChanges(config.notifyEvents, prefs));
+    return config.notifyEvents;
   });
 
   ipcMain.handle(IPC.GET_LAUNCH_AT_STARTUP, () => config.launchAtStartup);
@@ -262,8 +278,8 @@ export function registerSettingsHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle(IPC.GET_CAPTURE_SETTINGS, () => config.captureSettings);
-  ipcMain.handle(IPC.UPDATE_CAPTURE_SETTINGS, (_event, settings: CaptureSettings) => {
-    applyCaptureSettings(settings);
+  ipcMain.handle(IPC.UPDATE_CAPTURE_SETTINGS, (_event, settings: Partial<CaptureSettings>) => {
+    applyCaptureSettings(withChanges(config.captureSettings, settings));
     return true;
   });
 
@@ -272,6 +288,10 @@ export function registerSettingsHandlers(ctx: IpcContext): void {
 
   ipcMain.handle(IPC.METRICS_GET, () => getMetricsSnapshot());
   ipcMain.handle(IPC.FLOW_METRICS_GET, () => getFlowMetricsView());
+  ipcMain.handle(IPC.FLOW_HABIT_GET, (_event, flowId: unknown) => (typeof flowId === 'string' ? flowHabitFor(flowId) : null));
+  ipcMain.handle(IPC.FLOW_HABIT_DISMISS, (_event, flowId: unknown) => {
+    if (typeof flowId === 'string') dismissFlowHabit(flowId);
+  });
   ipcMain.handle(IPC.METRICS_CONVERSATION_TOKENS, () => getConversationTokenStats());
   ipcMain.handle(IPC.METRICS_RESET, () => {
     sendLog('📊 Usage statistics cleared');

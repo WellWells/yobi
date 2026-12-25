@@ -1,7 +1,7 @@
 import { browserHeaders, railJson } from '../rail/railHttp';
 import type { FetchFn } from '../rail/railHttp';
 import { DAY_MINUTES } from '../rail/railTime';
-import type { LegQuote, LineStatus, MetroDeps, MetroStation, NetworkSource, QuoteWhen, StatusSource, TicketPrice } from './metroTypes';
+import type { LegQuote, LineStatus, MetroDeps, MetroInterval, MetroStation, NetworkSource, QuoteWhen, StatusSource, TicketPrice } from './metroTypes';
 import { stationNode } from './metroTypes';
 import { TMRT_LINE_NAME, TMRT_TERMINALS, tidyTmrtName, tmrtIndex } from './tmrtStations';
 import { calendarKnown, isOffDay, isWeekdayHoliday } from './taiwanCalendar';
@@ -163,6 +163,15 @@ export function tmrtHeadwayNote(site: TmrtSite, day: TmrtDayType): string {
   return `Taichung MRT publishes no timetable; trains run every ${gap(peak)} at peak, ${gap(offPeak)} off-peak and ${gap(lateNight)} late at night (${label})${remark ? `. ${remark}` : '.'}`;
 }
 
+export function tmrtInterval(site: TmrtSite, day: TmrtDayType): MetroInterval | undefined {
+  const { peak, offPeak, lateNight } = site.headway[day];
+  if (offPeak <= 0) return undefined;
+  const hours = [...(site.peakRemark[day] ?? '').matchAll(/(\d{1,2}:\d{2})\s*[-–~～]\s*(\d{1,2}:\d{2})/gu)].map(([, from, to]) => `${from}–${to}`);
+  return {
+    offPeak: offPeak / 60, ...(peak > 0 ? { peak: peak / 60 } : {}), ...(lateNight > 0 ? { late: lateNight / 60 } : {}), ...(hours.length > 0 ? { peakHours: hours } : {}),
+  };
+}
+
 function stationOf(station: MetroStation): { id: string; index: number } {
   const index = tmrtIndex(station);
   if (index < 0 || !station.ref) throw new Error(`${station.zh} is not a Taichung MRT station`);
@@ -188,6 +197,7 @@ async function quote(from: MetroStation, to: MetroStation, when: QuoteWhen, deps
   const day = tmrtDayType(when.date);
   const site = sitesResult.status === 'fulfilled' ? sitesResult.value.find((s) => s.id === start.id) : undefined;
   const trains = site?.trains[day][direction];
+  const headway = site && tmrtInterval(site, day);
   const tickets: TicketPrice[] = fare.concession !== undefined ? [{ kind: TMRT_CONCESSION_KIND, ntd: fare.concession }] : [];
   const notes: string[] = [];
   if (site) notes.push(tmrtHeadwayNote(site, day));
@@ -207,6 +217,7 @@ async function quote(from: MetroStation, to: MetroStation, when: QuoteWhen, deps
     route: `${TMRT_LINE_NAME}（往${TMRT_TERMINALS[direction]}）`,
     ...(trains ? { firstTrain: clock(trains.first) } : {}),
     ...(trains?.last !== undefined ? { lastTrain: clock(trains.last) } : {}),
+    ...(headway ? { headway } : {}),
     notes,
     sources: site ? [TMRT_FARE_PAGE, TMRT_FIRST_LAST_PAGE] : [TMRT_FARE_PAGE],
   };

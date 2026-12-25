@@ -177,15 +177,34 @@ async function fetchOrdered(plan: SegmentPlan, handle: fs.FileHandle, options: S
   }
 }
 
+function pieceOf(response: Response, offset: number, pieceBytes: number): { end: number; total: number } | null {
+  const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(response.headers.get('content-range') ?? '');
+  if (!range) return null;
+  const [start, last, total] = range.slice(1).map(Number);
+  return start === offset && last >= start && last < offset + pieceBytes && last < total ? { end: last + 1, total } : null;
+}
+
 async function fetchWhole(ref: SegmentRef, handle: fs.FileHandle, options: SegmentFetchOptions): Promise<number> {
+  const { pieceBytes } = ref;
   const count = counter(options.onBytes);
   let written = 0;
-  await withRetries(options, async () => {
+  let total: number | null = null;
+  let complete = false;
+  const request = async (): Promise<void> => {
     const stall = stallTimer();
     try {
-      const { response } = await streamRequest(ref.url, options, { ...(written > 0 ? { range: { offset: written } } : {}), signal: stall.signal });
+      const range = pieceBytes ? { offset: written, length: pieceBytes } : written > 0 ? { offset: written } : undefined;
+      const { response } = await streamRequest(ref.url, options, { ...(range ? { range } : {}), signal: stall.signal });
+      const piece = pieceBytes && response.status === 206 ? pieceOf(response, written, pieceBytes) : null;
+      const mismatched = response.status === 206 ? !piece || (total !== null && piece.total !== total) : response.ok && total !== null;
+      if (pieceBytes && mismatched) {
+        await response.body?.cancel().catch(() => {});
+        throw new StreamHttpError('The answer is not the piece asked for', 416);
+      }
       const resumed = written > 0 && response.status === 206 && (response.headers.get('content-range') ?? '').startsWith(`bytes ${written}-`);
-      if (!resumed) {
+      if (piece) {
+        total = piece.total;
+      } else if (!resumed) {
         if (!response.ok || response.status === 206) {
           await response.body?.cancel().catch(() => {});
           throw new StreamHttpError(`HTTP ${response.status} for the file`, response.status);
@@ -196,14 +215,18 @@ async function fetchWhole(ref: SegmentRef, handle: fs.FileHandle, options: Segme
       }
       for await (const chunk of chunksOf(response, stall)) {
         options.budget?.take(chunk.length);
+        if (piece && written + chunk.length > piece.end) throw new StreamHttpError('A piece is larger than announced', 0);
         await handle.write(chunk, 0, chunk.length, written);
         written += chunk.length;
         count.add(chunk.length);
       }
+      if (piece && written < piece.end) throw new StreamHttpError(`A piece ended at ${written} of ${piece.end} bytes`, 0);
+      complete = !piece || written === piece.total;
     } finally {
       stall.stop();
     }
-  });
+  };
+  while (!complete) await withRetries(options, request);
   return written;
 }
 

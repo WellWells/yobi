@@ -4,8 +4,10 @@ import { importIntoKnowledgeBase } from '../../views/knowledge/knowledgeImport';
 import { showAppNotice } from '../../hooks/useUiNotifications';
 import { useAppStore } from '../../store/appStore';
 import { useKnowledgeStore } from '../../store/useKnowledgeStore';
+import { useSidebarDrawerStore } from '../../store/sidebarDrawerStore';
 import type { KnowledgeSaveError, KnowledgeStatus } from '../../../../shared/knowledgeStatus';
 import { fillTemplate } from '../../../../shared/fillTemplate';
+import { isWebClient } from '../../utils/webClient';
 import type { SidebarKnowledgeBase } from '../../utils/timeGroups';
 import type { MenuAnchor } from '../RowMoreButton';
 import { addKnowledgeFromFolder } from './knowledgeActions';
@@ -52,10 +54,13 @@ export function useSidebarKnowledge(t: Translate) {
     openKnowledge(result.id);
   }, [openKnowledge, t]);
 
-  const open = useCallback((base: SidebarKnowledgeBase) => openKnowledge(base.id), [openKnowledge]);
+  const open = useCallback((base: SidebarKnowledgeBase) => {
+    openKnowledge(base.id);
+    useSidebarDrawerStore.getState().close();
+  }, [openKnowledge]);
 
   const importFiles = useCallback((base: SidebarKnowledgeBase, dropped: File[]) => {
-    importIntoKnowledgeBase(base.id, dropped, t);
+    void importIntoKnowledgeBase(base.id, dropped, t);
   }, [t]);
 
   const openMenu = useCallback((e: React.MouseEvent<HTMLElement>, base: SidebarKnowledgeBase) => {
@@ -69,6 +74,7 @@ export function useSidebarKnowledge(t: Translate) {
   const closeMenu = useCallback(() => setMenu(null), []);
 
   const startRename = useCallback((base: SidebarKnowledgeBase) => {
+    if (isWebClient()) return;
     setMenu(null);
     setRenameText(base.name);
     setRenaming(base.id);

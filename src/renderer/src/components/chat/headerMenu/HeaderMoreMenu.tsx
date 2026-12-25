@@ -1,6 +1,8 @@
 import React from 'react';
-import { ActionIcon, Menu as MMenu, Tooltip } from '@mantine/core';
+import { ActionIcon, Tooltip } from '@mantine/core';
+import { Menu as MMenu } from '../../AppMenu';
 import { EllipsisVertical } from 'lucide-react';
+import { ROUND_FILL, useToolbarButtonLook } from '../../PanelToolbar';
 
 interface HeaderMoreMenuProps {
   opened: boolean;
@@ -21,7 +23,9 @@ const MENU_STYLES = {
   },
 } as const;
 
-export const HeaderMoreMenu: React.FC<HeaderMoreMenuProps> = ({ opened, onToggle, onClose, t, children }) => (
+export const HeaderMoreMenu: React.FC<HeaderMoreMenuProps> = ({ opened, onToggle, onClose, t, children }) => {
+  const { round, box, icon } = useToolbarButtonLook();
+  return (
   <MMenu
     opened={opened}
     onChange={(next) => { if (!next) onClose(); }}
@@ -34,11 +38,12 @@ export const HeaderMoreMenu: React.FC<HeaderMoreMenuProps> = ({ opened, onToggle
     <MMenu.Target>
       {}
       <Tooltip label={t('common.moreActions')} position="bottom" disabled={opened}>
-        <ActionIcon onClick={onToggle} aria-label={t('common.moreActions')} variant="subtle" size="md" radius="xl" c="dimmed">
-          <EllipsisVertical size={16} />
+        <ActionIcon onClick={onToggle} aria-label={t('common.moreActions')} variant={round ? 'default' : 'subtle'} {...(round ? ROUND_FILL : {})} size={round ? box : 'md'} radius="xl" c={round ? undefined : 'dimmed'}>
+          <EllipsisVertical size={round ? icon : 16} />
         </ActionIcon>
       </Tooltip>
     </MMenu.Target>
     <MMenu.Dropdown>{children}</MMenu.Dropdown>
   </MMenu>
-);
+  );
+};

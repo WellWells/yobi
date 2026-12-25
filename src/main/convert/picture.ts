@@ -135,7 +135,7 @@ const ENCODE_SCRIPT = `(async (o) => {
 interface Decoded { width?: number; height?: number; error?: string }
 interface Encoded { data?: string; error?: string }
 
-async function withPage<T>(work: (win: BrowserWindow) => Promise<T>, signal?: AbortSignal): Promise<T> {
+export async function withPage<T>(work: (win: BrowserWindow) => Promise<T>, signal?: AbortSignal): Promise<T> {
   if (signal?.aborted) throw new PictureError('Stopped.');
   if (!guardInstalled) {
     guardInstalled = true;

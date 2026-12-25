@@ -96,14 +96,20 @@ export function parseSearchResults(raw: string | null): { landed: string; links:
   }
 }
 
-export async function findGooglePlace(place: ApplePlace, onLog?: (message: string) => void): Promise<GoogleMatch | null> {
+export async function findGooglePlace(
+  place: ApplePlace,
+  onLog?: (message: string) => void,
+  signal?: AbortSignal,
+): Promise<GoogleMatch | null> {
   const log = onLog ?? (() => {});
   const results = await readHiddenMapsPage(
     googleSearchUrl(place),
     { landed: '', links: [] },
     async (evaluate) => parseSearchResults(await evaluate(SEARCH_RESULTS_SCRIPT)),
     () => log('Apple Maps: gave up searching Google Maps (page never settled)'),
+    signal,
   );
+  signal?.throwIfAborted();
   const match = pickGooglePlace(results.landed, results.links, place.coordinate);
   if (match) {
     log(`Apple Maps: matched on Google Maps${match.meters === null ? '' : ` ${match.meters} m from the Apple pin`}`);

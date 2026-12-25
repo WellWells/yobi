@@ -4,7 +4,7 @@ import type { YoutubeSearchPeriod, YoutubeSearchSort } from '../../shared/linkSi
 import { strictYoutubeVideoId } from '../../shared/youtubeUrl';
 import type { YoutubeFetch } from './innertube';
 import { YoutubeShapeError, YoutubeStatusError, askInnertube } from './innertube';
-import { readChannelFeed } from './youtubeFeed';
+import { readChannelList } from './youtubeFeed';
 import type { YoutubeChannelOrder, YoutubeFeedVideo } from './youtubeFeed';
 import {
   readChannelResults, readCommentPage, readReplies, readResolvedChannel, readSearchPage, readVideoDetails, youtubeChannelUrl,
@@ -61,6 +61,7 @@ export interface YoutubeChannelAnswer {
   channel: { name: string; url: string };
   videos: YoutubeFeedVideo[];
   others: YoutubeChannel[];
+  rough?: true;
 }
 
 export interface YoutubeService {
@@ -183,8 +184,8 @@ export function createYoutubeService({ fetch, hl }: YoutubeServiceDeps): Youtube
 
     async channel(input, order, signal) {
       const { id, others } = await findChannel(input, signal);
-      const feed = await readChannelFeed(fetch, id, order, signal);
-      return { channel: { name: feed.name, url: youtubeChannelUrl(id) }, videos: feed.videos, others };
+      const feed = await readChannelList(fetch, id, order, hl(), signal);
+      return { channel: { name: feed.name, url: youtubeChannelUrl(id) }, videos: feed.videos, others, ...(feed.rough ? { rough: true as const } : {}) };
     },
 
     video: details,

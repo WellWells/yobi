@@ -1,3 +1,4 @@
+import { BUILTIN_YOBI_SERVER_ID } from '../../shared/builtinConnectors';
 import type { McpServerView } from '../../shared/types';
 import {
   findStepServer,
@@ -39,7 +40,8 @@ export async function connectStepServer(
 }
 
 export function liveTools(registry: Pick<McpStepRegistry, 'getConnectedTools'>, serverId: string): McpTool[] {
-  return registry.getConnectedTools().find((entry) => entry.serverId === serverId)?.tools ?? [];
+  const tools = registry.getConnectedTools().find((entry) => entry.serverId === serverId)?.tools ?? [];
+  return serverId === BUILTIN_YOBI_SERVER_ID ? tools.filter((tool) => tool.name !== 'yobi_search_conversations') : tools;
 }
 
 function editorArguments(text: string | undefined): Record<string, unknown> {

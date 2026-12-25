@@ -3,7 +3,7 @@ import { Group, Stack, Text } from '@mantine/core';
 import { FolderOpen } from 'lucide-react';
 import { AppButton } from '../../../../components/AppButton';
 import { AppTextarea } from '../../../../components/AppTextarea';
-import { GroupHeader } from '../../components';
+import { AtComputer, GroupHeader } from '../../components';
 import { skillsApi } from '../../../../api/electronApi';
 import { formatByteSize } from '../../../../utils/byteSize';
 import { fileOrder } from './skillEditorModel';
@@ -52,9 +52,11 @@ export const SkillFileTabs: React.FC<Props> = ({ files, active, onActive, onChan
         <Group justify="space-between" align="center" wrap="nowrap">
           <GroupHeader variant="plain" label={t('settings.skills.others')} />
           {installed && (
-            <AppButton variant="subtle" size="compact-xs" leftSection={<FolderOpen size={12} />} onClick={() => { void skillsApi.openFolder(installed); }}>
-              {t('settings.skills.openFolder')}
-            </AppButton>
+            <AtComputer as="nothing">
+              <AppButton variant="subtle" size="compact-xs" leftSection={<FolderOpen size={12} />} onClick={() => { void skillsApi.openFolder(installed); }}>
+                {t('settings.skills.openFolder')}
+              </AppButton>
+            </AtComputer>
           )}
         </Group>
         {others.map((file) => (

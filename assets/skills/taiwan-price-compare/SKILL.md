@@ -3,7 +3,7 @@ name: taiwan-price-compare
 description: Compare Taiwan shopping prices from a product name or URL. Use for requests such as "幫我比價", "查一下價格", "哪裡買最便宜", "最低價有哪些", "均價多少", "這個有便宜嗎", or "歷史低價". Read the shops with price_search, narrow the result to the exact product, then cross-check merchant pages when it matters.
 metadata:
   author: Yobi
-  version: "1.1.0"
+  version: "3"
 ---
 
 # Taiwan Price Comparison
@@ -12,7 +12,7 @@ Answer what a product costs in Taiwan's online shops: the cheapest shop, the off
 
 TOOLS:
 
-- `price_search` with `query` asks PChome 24h, momo, Yahoo Shopping, Ruten, Rakuten, Costco, the Wanjiafu hypermarket (formerly Carrefour), the Watsons, Cosmed and Poya drugstores, Senao, and the TR Plus and HOLA home stores at once, plus Costco warehouse prices and the shops a comparison site lists (Shopee Mall, Coupang, friDay and others), and returns one JSON document: `stats` (lowest, median, average, highest over every in-stock match), `bands` (how many offers fall in each price range), `unitStats`, `stores` (each shop's state) and `offers` (shop, title, price, stock, unit price, link). Optional fields: `exclude` (comma-separated words; a title holding any is dropped), `minPrice`, `maxPrice`, `sort` ("price", "unit" or "relevance"), `limit`, `stores`.
+- `price_search` with `query` asks PChome 24h, momo, Yahoo Shopping, Ruten, Rakuten, Costco, the Wanjiafu hypermarket (formerly Carrefour), the Watsons, Cosmed and Poya drugstores, Senao, and the TR Plus and HOLA home stores at once, plus Costco warehouse prices and the shops a comparison site lists (Shopee Mall, Coupang, friDay and others), and returns one JSON document: `stats` (lowest, median, average, highest over every match not marked sold out; `inStock: null` means the shop does not say), `bands` (how many offers fall in each price range), `unitStats`, `stores` (each shop's state) and `offers` (shop, title, price, stock, unit price, link). Optional fields: `exclude` (comma-separated words; a title holding any is dropped), `minPrice`, `maxPrice`, `sort` ("price", "unit" or "relevance"), `limit`, `stores`.
 - Call `price_search` first for every price question. Use only tools offered in this run: when it is not offered, or it fails, fall back to `research` and `browser` on the comparison sites listed under FALLBACK, and say the prices were read from pages rather than from the shops.
 - `browser` with `url` reads one public page's visible text. Use it to confirm a single offer (variant, seller, shipping) when the answer depends on it. It cannot click, log in or read a chart image.
 - Use `tool_help` with `tool` before relying on optional fields you do not know. Use `use_skill` to run this skill's calculator. Do not fetch through shell commands, install packages or build a scraper; skill JavaScript has no network access.

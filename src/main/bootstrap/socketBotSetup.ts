@@ -3,7 +3,7 @@ import type { SocketBotPlatform } from '../../shared/types';
 import { notifyBotGroupJoined, noteBotPairingRequest, registerBotPairer } from '../botPermissions';
 import { clearBotPairingRequest, listBotContacts } from '../botDirectory';
 import { config, getHiddenSources } from '../config';
-import { pcInUse } from '../../shared/lineAccountsConfig';
+import { botEnabledFor, normalizeLineAccounts, pcInUse } from '../../shared/lineAccountsConfig';
 import { uploadFallbackUrl } from '../botChat/attachmentPlan';
 import { sweepOrphanTempAttachments } from '../botChat/mediaTemp';
 import { sendActionNeededNotification, sendLog, sendToRenderer } from '../helpers';
@@ -30,9 +30,10 @@ import type { LineAccountInfo } from '../line/lineAccountResolve';
 import { onLineLoginEnded } from '../line/loginEnded';
 import { pairLineSelfOwner } from '../lineSelf/owner';
 import { LineSelfRuntime, type LineSelfService, type LineSelfTextEvent } from '../lineSelf/runtime';
-import { onLineReaderSwitched } from '../line/readerSwitch';
+import { onLineAccountsRenamed, onLineReaderSwitched } from '../line/readerSwitch';
 import { getLineBotUserId } from '../lineBridge';
-import { deliverChatMessage, heardChats, onHeardChatsChanged } from '../flow/messageTriggers';
+import { deliverChatMessage, heardChats, heardLineAccounts, onHeardChatsChanged, setLineAccountsOff } from '../flow/messageTriggers';
+import { transcribeRecording } from '../recordings/transcribe';
 import { botChatDeps } from './botChatDeps';
 import { lineSelfAdminSource } from './lineSelfAdmin';
 import type { FlowManager } from '../flow';
@@ -97,6 +98,11 @@ function createLineSelfRuntime(getFlowManager: () => FlowManager | null): LineSe
     coreProblem: async () => (await import('../line/nativeLineCore')).nativeCoreProblem(),
     accounts: lineSelfAccounts,
     followEnded: onLineLoginEnded,
+    freshLogin: async (id) => {
+      if (!botEnabledFor(normalizeLineAccounts(config.lineAccounts), id)) return;
+      const { getSharedLineAccounts } = await import('../line/sharedService');
+      for (const note of await getSharedLineAccounts().ensureFresh(id)) sendLog(`[lineSelf] before a flow's message: ${note}`);
+    },
     loginEnded: (name) => {
       const strings = getLangCache();
       sendActionNeededNotification(
@@ -109,6 +115,7 @@ function createLineSelfRuntime(getFlowManager: () => FlowManager | null): LineSe
     pictureFile: async (url) => (await import('../lineSelf/pictures')).appLinePictureFile(url, sendLog),
     photoFile: async (file) => (await import('../lineSelf/pictures')).appLinePhotoFile(file, sendLog),
     uploadFallbackUrl: () => uploadFallbackUrl(getHiddenSources()),
+    transcribe: (file, signal) => transcribeRecording(file, signal, 'LINE PC'),
     appModelUrl: () => config.targetUrl,
     ensureOwner: async (owner) => {
       if (await pairLineSelfOwner(owner)) sendLog(`[lineSelf] paired ${owner.userId} as your own account`);
@@ -138,25 +145,36 @@ function botService(id: string, name: string, make: () => LineSelfService): Line
 const PC_INFO: LineAccountInfo = { id: PC_ACCOUNT, kind: 'pc', me: '', email: '', name: '', label: '', handle: PC_ACCOUNT, signedOut: false, conflict: false };
 
 async function lineSelfAccounts(): Promise<LineSelfAccounts> {
-  const [{ getSharedLineAccounts, getSharedLineService }, { normalizeLineAccounts }] = await Promise.all([
-    import('../line/sharedService'),
-    import('../../shared/lineAccountsConfig'),
-  ]);
+  const { getSharedLineAccounts, getSharedLineService } = await import('../line/sharedService');
   const settings = normalizeLineAccounts(config.lineAccounts);
   const pcTokens = async (): Promise<string[]> => (await import('../line/tokenExtractor')).extractAccessTokens();
   const registry = getSharedLineAccounts();
   const { LineService } = await import('../line/lineService');
   const { NativeBacking } = await import('../line/nativeBacking');
   let accounts: readonly LineAccountInfo[];
+  let whole = true;
   try {
-    accounts = await registry.list();
+    accounts = await registry.listWhole();
   } catch (err: unknown) {
     sendLog(`[lineSelf] could not list the LINE accounts; answering in LINE for PC alone: ${err instanceof Error ? err.message : String(err)}`);
-    accounts = pcInUse(settings) ? [PC_INFO] : [];
+    whole = false;
+    accounts = await registry.list().catch(() => (pcInUse(settings) ? [PC_INFO] : []));
+    (await import('../line/lineFollows')).lineLoginsUnlisted();
   }
-  return botAccountSources(accounts, settings, (a, name) => (a.kind === 'pc'
-    ? { id: PC_ACCOUNT, name, service: async () => getSharedLineService(), scanTokens: pcTokens }
+  const own = new Map<string, LineSelfService>();
+  const loginService = (id: string): LineSelfService => {
+    const service = own.get(id) ?? new LineService(new NativeBacking(id));
+    own.set(id, service);
+    return service;
+  };
+  const sendsAs: LineSelfAccountSource['sendsAs'] = async () => {
+    const { login } = await registry.pcNow();
+    return login ? { id: login.id, service: async () => loginService(login.id) } : null;
+  };
+  const sources = botAccountSources(accounts, settings, (a, name) => (a.kind === 'pc'
+    ? { id: PC_ACCOUNT, name, service: async () => getSharedLineService(), scanTokens: pcTokens, sendsAs }
     : botService(a.id, name, () => new LineService(new NativeBacking(a.id)))));
+  return whole ? sources : { ...sources, partial: true };
 }
 
 export function createSocketBotRuntimes(deps: { getFlowManager: () => FlowManager | null }): SocketBotRuntimes {
@@ -172,26 +190,44 @@ export function createSocketBotRuntimes(deps: { getFlowManager: () => FlowManage
 }
 
 function startLineMessageSource(runtime: LineSelfRuntime): void {
-  let source: import('../lineSelf/messageSource').LineMessageSource | null = null;
-  const refresh = async (): Promise<void> => {
-    if (!source) {
-      if (heardChats('lineSelf').length === 0) return;
-      const { LineMessageSource } = await import('../lineSelf/messageSource');
-      source ??= new LineMessageSource({
-        enabled: () => config.lineReaderEnabled && process.platform === 'win32' && pcInUse(config.lineAccounts),
-        service: async () => (await import('../line/sharedService')).getSharedLineService(),
+  let sources: import('../lineSelf/messageSources').LineMessageSources | null = null;
+  const refresh = async (automatic: boolean): Promise<void> => {
+    if (!sources) {
+      if (heardLineAccounts().length === 0) return;
+      const { LineMessageSources } = await import('../lineSelf/messageSources');
+      const logins = new Map<string, import('../lineSelf/messageSource').LineMessageService>();
+      sources ??= new LineMessageSources({
+        connectorOn: () => config.lineReaderEnabled,
+        pcOn: () => process.platform === 'win32' && pcInUse(config.lineAccounts),
+        accounts: async () => {
+          const registry = (await import('../line/sharedService')).getSharedLineAccounts();
+          const [accounts, follows] = await Promise.all([registry.listWhole(), registry.follows().catch(() => [])]);
+          const ended = new Set(follows.filter((follow) => follow.ended).map((follow) => follow.account));
+          return accounts.map((account) => (ended.has(account.id) ? { ...account, ended: true } : account));
+        },
+        service: async (id) => {
+          if (id === PC_ACCOUNT) return (await import('../line/sharedService')).getSharedLineService();
+          const [{ LineService }, { NativeBacking }] = await Promise.all([import('../line/lineService'), import('../line/nativeBacking')]);
+          const service = logins.get(id) ?? new LineService(new NativeBacking(id));
+          logins.set(id, service);
+          return service;
+        },
         scanTokens: async () => (await import('../line/tokenExtractor')).extractAccessTokens(),
         sentByYobi: (id) => runtime.sentByYobi(id),
         botUserId: getLineBotUserId,
-        heard: () => heardChats('lineSelf'),
+        heardAccounts: heardLineAccounts,
+        heardChats: (account) => heardChats('lineSelf', account),
         deliver: deliverChatMessage,
+        onOff: setLineAccountsOff,
         onLog: sendLog,
       });
     }
-    await source.refresh();
+    await sources.refresh(automatic);
   };
-  const kick = (): void => { void refresh().catch((err: unknown) => sendLog(`[lineMessages] ${err instanceof Error ? err.message : String(err)}`)); };
-  onHeardChatsChanged(kick);
-  onLineReaderSwitched(kick);
+  const kick = (automatic = false): void => { void refresh(automatic).catch((err: unknown) => sendLog(`[lineMessages] ${err instanceof Error ? err.message : String(err)}`)); };
+  onHeardChatsChanged(() => kick());
+  onLineReaderSwitched(() => kick());
+  onLineAccountsRenamed(() => kick());
+  onLineLoginEnded(() => kick(true));
   kick();
 }

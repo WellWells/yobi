@@ -9,6 +9,7 @@ import { fillTemplate } from '../../../../../shared/fillTemplate';
 import { recipientTokens } from '../../../utils/recipientChoices';
 import { FieldLabelRow } from './FieldLabelRow';
 import type { SkillConfigProps } from './types';
+import { ImageCompressionField } from './ImageCompressionField';
 
 export function lineSendRecipientError(to: string, t: (key: string) => string): string | undefined {
   if (to.includes('{{')) return t('flow.error.lineSendVariableRecipient');
@@ -65,6 +66,7 @@ export const LineSendConfig: React.FC<SkillConfigProps> = ({ step, onChange, t, 
         mono
       />
       <Text fz="xs" c="dimmed">{t('flow.skill.line_send.attachment.hint')}</Text>
+      {step.config.attachment?.trim() && <ImageCompressionField t={t} value={step.config.imageCompression} onChange={(imageCompression) => onChange({ ...step.config, imageCompression })} />}
       <ToggleSwitch
         label={t('flow.skill.bot.emitFailFlag')}
         size="sm"

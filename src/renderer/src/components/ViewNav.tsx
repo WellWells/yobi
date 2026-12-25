@@ -8,6 +8,7 @@ import { useI18nStore } from '../store/i18nStore';
 import { useUpdateStore } from '../store/useUpdateStore';
 import { useSecretHealthStore } from '../store/secretHealthStore';
 import { useFlowStore } from '../store/useFlowStore';
+import { useHandheld } from '../hooks/useHandheld';
 import { useFlowIssues } from '../hooks/useFlowIssues';
 import { hasAnyFlowIssue } from '../../../shared/flowIssues';
 import { AppSegmentedControl } from './AppSegmentedControl';
@@ -68,11 +69,12 @@ const ViewSwitchControl: React.FC<{ folded: boolean }> = ({ folded }) => {
   const { onFlow, setView } = useAppStore(useShallow((s) => ({ onFlow: s.currentView === 'flow', setView: s.setView })));
   const t = useI18nStore((s) => s.t);
   const flowBroken = hasAnyFlowIssue(useFlowIssues());
+  const handheld = useHandheld();
   const backToFlowHome = useRef(false);
   const value: MainView = onFlow ? 'flow' : 'chat';
   return (
     <AppSegmentedControl
-      size="xs"
+      size={handheld ? 'md' : 'xs'}
       quiet
       orientation={folded ? 'vertical' : undefined}
       fullWidth={!folded}

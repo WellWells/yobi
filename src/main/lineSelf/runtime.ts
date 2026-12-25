@@ -1,41 +1,48 @@
 import type { LineSelfTargetOption, SocketBotAccountInfo } from '../../shared/types';
 import { t } from '../i18n';
 import { LineError } from '../line/errors';
-import type { BotBuiltinRunResult } from '../botBuiltinCommands';
 import { FlowUserError } from '../flow/userError';
 import type { FlowBotMessage } from '../flow/types';
 import { SocketBotRuntime, type SocketBotOutgoing, type SocketBotRuntimeDeps } from '../botChat/socketRuntime';
-import { pageAnalyzeChoice, pageForwardForLine } from '../botChat/pageForward';
-import { placeCardChoices } from '../botChat/placeCard';
-import { answerBeforeList, videoListChoices } from '../botChat/videoList';
 import { singleLinkOf } from '../../shared/linkQuestion';
 import { targetMessage } from '../line/lineSendReply';
 import type { BotAgentContext, BotAgentMedia, BotChatEvent, BotChatOutput, BotChatRouterDeps, BotPairingProfileInput } from '../botChat/types';
-import { formatLineReply, formatLineText, verbatimLineText } from '../line/format';
 import type { SendFilesRequest, SendRequest } from '../line/lineService';
 import type { DownloadResult } from '../line/lineMediaRows';
 import type { MessageDownloadRequest } from '../line/lineMessageDownload';
 import type { SendFilesPlan } from '../line/lineSendFiles';
 import type { SendPlan } from '../line/lineSendText';
-import type { WatchedMessage } from '../line/ownMessages';
+import { parseBotCommand } from '../botChat/commands';
+import { isBotImageRequest, type ImageSource } from '../botChat/imageCommands';
+import { acceptsImage } from '../botChat/imageAttachments';
+import { botMediaTempDir } from '../botChat/mediaTemp';
+import { chatMessagesAfter, markBefore, watchedMessagesAfter, type MessageMark, type WatchedMessage } from '../line/ownMessages';
+import { MAX_LIMIT } from '../line/schema';
 import { lineSendsSettled, sentThroughLine } from '../line/sentMessages';
 import type { LineReader } from '../line/reader';
 import { createLineSelfAdmin, LINE_SELF_OWNER_ONLY_COMMANDS, type LineSelfAdmin, type LineSelfAdminSource } from './admin';
 import { lineSelfChatContext } from './chatContext';
-import { defaultMediaPrompt, lineSelfMediaUnavailable, prepareLineSelfMedia } from './media';
+import { fetchRow, defaultMediaPrompt, lineSelfMediaUnavailable, pinSavedCopy, prepareLineSelfMedia } from './media';
 import { requestMedia, type LineSelfMediaRef } from './mediaRows';
-import { asksForAFile } from '../botChat/attachmentPlan';
 import { BotConnectError, type BotRetryTiming } from '../botChat/botRetry';
 import { isLineDirectChat, isLineGroupChat } from './chats';
+import { inOwnGroup, LineSelfDelivery, type TypedLine } from './delivery';
 import { lineSelfRunStatus } from './runStatus';
-import { createLineSelfSender, type LineSelfFileOptions, type LineSelfQuote, type LineSelfSenderDeps } from './sender';
-import { addressedText, groupRequest, isYobiReply, menuPick, numberedMenu, withReplyPrefix } from './text';
-import { LineSelfWatcher, type LineSelfStore, type LineSelfWatcherDeps } from './watcher';
+import { createLineSelfSender, type LineSelfSenderDeps } from './sender';
+import { addressedText, groupRequest, isYobiReply } from './text';
+import { LineSelfWatcher, START_GRACE_MS, type LineSelfStore, type LineSelfWatcherDeps } from './watcher';
 import { lineSelfChatKey, parseLineSelfChatKey, PC_ACCOUNT } from './accountKeys';
-import { answeringOrder, GroupOwners, lendFrom, pcOnly, type LineSelfAccountLink, type LineSelfAccounts, type LineSelfAccountSource } from './accountWatchers';
+import { answeringOrder, GroupOwners, lendFrom, pcOnly, sendsOf, type LineSelfAccountLink, type LineSelfAccounts, type LineSelfAccountSource } from './accountWatchers';
+
+async function within(work: Promise<unknown>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([work, new Promise((resolve) => { timer = setTimeout(resolve, ms); })]);
+  clearTimeout(timer);
+}
 
 export interface LineSelfTextEvent extends BotChatEvent {
   lineChatId: string;
+  row: number;
   messageId: string;
   replyToId?: string;
   fromQuotedLink?: true;
@@ -60,6 +67,7 @@ export interface LineSelfRuntimeDeps extends SocketBotRuntimeDeps<LineSelfTextEv
   coreProblem: () => Promise<string>;
   accounts?: () => Promise<LineSelfAccounts>;
   followEnded?: (listener: (accountId: string) => void) => () => void;
+  freshLogin?: (accountId: string) => Promise<void>;
   loginEnded?: (name: string) => void;
   ensureOwner: (owner: { userId: string; displayName?: string }) => Promise<void>;
   knownChats: () => Promise<readonly string[]>;
@@ -67,6 +75,7 @@ export interface LineSelfRuntimeDeps extends SocketBotRuntimeDeps<LineSelfTextEv
   pictureFile?: (url: string) => Promise<string>;
   photoFile?: (file: string) => Promise<string>;
   uploadFallbackUrl?: () => string;
+  transcribe?: (file: string, signal?: AbortSignal) => Promise<string>;
   appModelUrl?: () => string;
   mediaDir?: string;
   admin?: LineSelfAdminSource;
@@ -76,7 +85,8 @@ export interface LineSelfRuntimeDeps extends SocketBotRuntimeDeps<LineSelfTextEv
 }
 
 const AUDIENCE_TTL_MS = 60_000;
-const MENU_TTL_MS = 30 * 60_000;
+const LAST_SEND_WAIT_MS = 10_000;
+const READ_BACK_ROWS = 200;
 const TAKEN_IDS_KEPT = 2_000;
 
 function noAccountKey(none: LineSelfAccounts['none']): string {
@@ -95,15 +105,25 @@ export class LineSelfRuntime extends SocketBotRuntime<LineSelfTextEvent> {
     inGroup: (account, chatId) => this.inGroup(account, chatId),
   });
   private readonly audience = new Map<string, { solo: boolean; at: number }>();
-  private readonly menus = new Map<string, { lines: string[]; at: number }>();
   private readonly askedIn = new Map<string, string>();
   private readonly directChats = new Set<string>();
   private homeChat = '';
   private readonly homes = new Set<string>();
+  private readonly delivery: LineSelfDelivery;
+  private lastSends: Promise<unknown> = Promise.resolve();
+  private readonly leftOff = new Map<string, { ownMid: string; mark: MessageMark; at: number }>();
+  private allOpen: Promise<void> = Promise.resolve();
   private readonly adminMenus: LineSelfAdmin;
 
   constructor(private readonly selfDeps: LineSelfRuntimeDeps) {
     super('lineSelf', { ...selfDeps, groupPairingRequests: true, groupCommands: true });
+    this.delivery = new LineSelfDelivery({
+      where: (key) => this.where(key),
+      hasPendingAgentAsk: selfDeps.hasPendingAgentAsk,
+      pictureFile: selfDeps.pictureFile,
+      getStrings: selfDeps.getStrings,
+      onLog: selfDeps.onLog,
+    });
     const asked = (event: BotChatEvent): LineSelfTextEvent => event as LineSelfTextEvent;
     this.adminMenus = createLineSelfAdmin({
       source: () => selfDeps.admin,
@@ -111,12 +131,12 @@ export class LineSelfRuntime extends SocketBotRuntime<LineSelfTextEvent> {
       isOwner: (mid) => this.isOwnMid(mid),
       isFlowAdmin: (chatId, userId) => selfDeps.isFlowAdmin?.(chatId, userId) ?? Promise.resolve(false),
       getStrings: selfDeps.getStrings,
-      send: (event, message) => this.sendToTarget(asked(event).lineChatId, {
+      send: (event, message) => this.delivery.sendToTarget(asked(event).lineChatId, {
         text: message.text,
         buttons: message.buttons,
         ...(asked(event).messageId ? { replyTo: asked(event).messageId } : {}),
       }),
-      reply: (event, text) => this.post(asked(event).lineChatId, text, { replyTo: asked(event).messageId }),
+      reply: (event, text) => this.delivery.post(asked(event).lineChatId, text, { replyTo: asked(event).messageId }),
       onLog: selfDeps.onLog,
     });
   }
@@ -138,37 +158,43 @@ export class LineSelfRuntime extends SocketBotRuntime<LineSelfTextEvent> {
         return;
       }
       const notice = (numbered: boolean): SocketBotOutgoing => this.adminMenus.requestNotice(user, group, numbered);
-      await this.sendToTarget(target, notice(true), { unlessMenuOpen: notice(false) });
+      await this.delivery.sendToTarget(target, notice(true), { unlessMenuOpen: notice(false) });
     })().catch((err: unknown) => this.deps.onLog(`[lineSelf] could not post ${user.userId}'s request: ${err instanceof Error ? err.message : String(err)}`));
   }
 
   protected output(): BotChatOutput<LineSelfTextEvent> {
     return {
-      reply: (event, text) => this.post(event.lineChatId, text, { replyTo: event.messageId }),
-      push: (event, text) => this.post(event.lineChatId, text, { replyTo: event.messageId }),
+      reply: (event, text, signal) => this.delivery.post(event.lineChatId, text, { replyTo: event.messageId, signal }),
+      push: (event, text, signal) => this.delivery.post(event.lineChatId, text, { replyTo: event.messageId, signal }),
       quietStart: true,
+      belowQuestion: (event) => this.delivery.belowQuestion(event),
       pairingCodes: false,
       listsOwnerCommand: (name, userId) => !LINE_SELF_OWNER_ONLY_COMMANDS.has(name) || this.isOwnMid(userId),
-      pushResult: (event, result) => this.pushResult(event, result),
+      pushResult: (event, result, signal) => this.delivery.pushResult(event, result, signal),
       displayName: (event) => this.nameOf(event.userId, event.lineChatId),
       groupName: (chatId) => this.chatName(chatId),
       replyRef: (event) => event.messageId,
+      sendImage: (event, message) => this.delivery.sendImage(event, message),
       agentContext: (event, input) => this.agentContext(event, input),
-      agentMedia: (event, targetUrl) => this.agentMedia(event, targetUrl),
+      agentMedia: (event, targetUrl, signal) => this.agentMedia(event, targetUrl, signal),
       runStatus: (event, board) => lineSelfRunStatus(board, {
-        solo: event.chatKind === 'user' && isLineGroupChat(parseLineSelfChatKey(event.lineChatId).chatId),
-        send: (text) => this.post(event.lineChatId, text),
+        solo: inOwnGroup(event),
+        send: (text) => this.delivery.post(event.lineChatId, text),
         getStrings: this.deps.getStrings,
       }),
     };
   }
 
-  private async agentMedia(event: LineSelfTextEvent, targetUrl: string): Promise<BotAgentMedia | null> {
+  private awaitsAnswer(line: TypedLine & Pick<LineSelfTextEvent, 'chatId' | 'lineChatId'>): boolean {
+    return this.selfDeps.hasPendingAgentAsk(line.chatId, line.userId) && this.delivery.belowQuestion(line);
+  }
+
+  private async agentMedia(event: LineSelfTextEvent, targetUrl: string, signal: AbortSignal): Promise<BotAgentMedia | null> {
     if (!event.media || !this.deps.isPairedUser(event.userId)) return null;
     const aboutMedia = event.media.quoted || event.mediaOnly === true;
     let media: BotAgentMedia;
     try {
-      media = await this.prepareMedia(event.media, event, targetUrl);
+      media = await this.prepareMedia(event.media, event, targetUrl, signal);
     } catch (err: unknown) {
       this.deps.onLog(`[lineSelf] could not prepare the media of message ${event.messageId}: ${err instanceof Error ? err.message : String(err)}`);
       return aboutMedia ? lineSelfMediaUnavailable(targetUrl, this.deps.getStrings()) : null;
@@ -178,27 +204,29 @@ export class LineSelfRuntime extends SocketBotRuntime<LineSelfTextEvent> {
     return null;
   }
 
-  private async prepareMedia(ref: LineSelfMediaRef, event: LineSelfTextEvent, targetUrl: string): Promise<BotAgentMedia> {
+  private async prepareMedia(ref: LineSelfMediaRef, event: LineSelfTextEvent, targetUrl: string, signal: AbortSignal): Promise<BotAgentMedia> {
     const { link, chatId } = this.running(event.lineChatId);
     const service = await link.service();
     const download = service.downloadMessage?.bind(service);
     const effective = targetUrl || (this.selfDeps.appModelUrl?.() ?? '');
-    const forTools = asksForAFile(event.text ?? '');
-    const media = await prepareLineSelfMedia(ref, { chatId, userId: event.userId, targetUrl: effective, forTools }, {
+    const media = await prepareLineSelfMedia(ref, { chatId, userId: event.userId, targetUrl: effective, asked: event.text }, {
       ...(download ? { download } : {}),
       tokens: () => link.sender.tokens(),
       fallbackUrl: this.selfDeps.uploadFallbackUrl?.() ?? '',
+      ...(this.selfDeps.transcribe ? { transcribe: this.selfDeps.transcribe } : {}),
       strings: this.deps.getStrings(),
       onLog: this.deps.onLog,
       ...(this.selfDeps.mediaDir ? { dir: this.selfDeps.mediaDir } : {}),
-    });
+    }, signal);
     return media.targetUrl === effective ? { ...media, targetUrl } : media;
   }
 
-  private async requestMediaOf(chatId: string, speaker: string, request: { id: string; createdMs: number; replyTo?: string }): Promise<LineSelfMediaRef | null> {
+  private async requestMediaOf(chatId: string, speaker: string, request: { id: string; text: string; row: number; createdMs: number; replyTo?: string; explicitImage?: boolean }): Promise<LineSelfMediaRef | null> {
     const at = this.where(chatId);
     if (!at || !this.deps.isPairedUser(speaker)) return null;
-    if (this.deps.hasPendingAgentAsk(chatId, speaker) || this.deps.hasPendingAgentAsk(at.link.ownMid, speaker)) return null;
+    const line = { messageId: request.id, userId: speaker, lineChatId: chatId, text: request.text, row: request.row, ...(request.replyTo ? { replyToId: request.replyTo } : {}) };
+    const answers = [chatId, at.link.ownMid].some((asked) => this.awaitsAnswer({ ...line, chatId: asked }));
+    if (!request.explicitImage && answers) return null;
     try {
       const { reader, close } = await (await at.link.service()).openFresh();
       try {
@@ -223,7 +251,7 @@ export class LineSelfRuntime extends SocketBotRuntime<LineSelfTextEvent> {
     const { link, chatId } = this.running(event.lineChatId);
     const { reader, close } = await (await link.service()).openFresh();
     try {
-      const ownGroup = event.chatKind === 'user' && isLineGroupChat(chatId);
+      const ownGroup = inOwnGroup(event);
       return lineSelfChatContext(reader, {
         lineChatId: chatId,
         userId: event.userId,
@@ -244,6 +272,16 @@ export class LineSelfRuntime extends SocketBotRuntime<LineSelfTextEvent> {
   }
 
   protected async connect(_secrets: Record<string, string>, automatic: boolean): Promise<SocketBotAccountInfo> {
+    let opened: () => void = () => undefined;
+    this.allOpen = new Promise((resolve) => { opened = resolve; });
+    try {
+      return await this.openAccounts(automatic);
+    } finally {
+      opened();
+    }
+  }
+
+  private async openAccounts(automatic: boolean): Promise<SocketBotAccountInfo> {
     const s = this.deps.getStrings();
     const supported = (this.selfDeps.platformSupported ?? (() => process.platform === 'win32'))();
     if (!supported && (!this.selfDeps.accounts || await this.selfDeps.coreProblem())) throw new BotConnectError(t(s, 'bot.lineSelf.windowsOnly'), { fatal: true });
@@ -251,8 +289,10 @@ export class LineSelfRuntime extends SocketBotRuntime<LineSelfTextEvent> {
     if (await this.selfDeps.coreProblem()) throw new BotConnectError(t(s, 'bot.lineSelf.coreMissing'), { fatal: true });
     const wanted = this.selfDeps.accounts ? await this.selfDeps.accounts() : pcOnly(this.selfDeps.service, this.selfDeps.scanTokens);
     const list = wanted.list.filter((a) => supported || a.id !== PC_ACCOUNT);
+    if (!wanted.partial) for (const id of this.leftOff.keys()) if (!list.some((a) => a.id === id)) this.leftOff.delete(id);
     if (list.length === 0) throw new BotConnectError(t(s, supported ? noAccountKey(wanted.none) : 'bot.lineSelf.windowsOnly'), { fatal: true });
     this.scope = wanted.scope;
+    if (this.delivery.sending()) await within(this.lastSends, LAST_SEND_WAIT_MS);
     for (const source of list) {
       try {
         this.links.set(source.id, await this.startAccount(source, automatic));
@@ -263,6 +303,9 @@ export class LineSelfRuntime extends SocketBotRuntime<LineSelfTextEvent> {
     const first = this.primary();
     if (!first) throw new BotConnectError(t(s, list.some((a) => a.id === PC_ACCOUNT) ? 'bot.lineSelf.cannotRead' : 'bot.lineSelf.cannotRead.accounts'));
     this.stopHearingEnds = this.selfDeps.followEnded?.((accountId) => this.loginEnded(accountId)) ?? null;
+    for (const link of this.links.values()) {
+      await this.readBackSent(link).catch((err: unknown) => this.deps.onLog(`[lineSelf] could not read back what was sent before connecting anew: ${err instanceof Error ? err.message : String(err)}`));
+    }
     return { id: first.ownMid, name: first.ownName || 'LINE' };
   }
 
@@ -278,14 +321,13 @@ export class LineSelfRuntime extends SocketBotRuntime<LineSelfTextEvent> {
       this.deps.onLog(`[lineSelf] could not pair the account as yours: ${err instanceof Error ? err.message : String(err)}`);
     });
     const sender = createLineSelfSender({
-      send: (req) => lend((service) => service.send(req)),
-      sendFiles: (req) => lend((service) => service.sendFiles(req)),
+      ...sendsOf(source, lend),
       scanTokens: source.scanTokens,
       ...(this.selfDeps.photoFile ? { photoFile: this.selfDeps.photoFile } : {}),
       onLog: this.deps.onLog,
       ...this.selfDeps.sender,
     });
-    const watcher = new LineSelfWatcher({
+    const watcher: LineSelfWatcher = new LineSelfWatcher({
       store: {
         openFresh: async () => {
           if (!this.selfDeps.readerEnabled()) throw new Error('the LINE connector is off');
@@ -294,11 +336,21 @@ export class LineSelfRuntime extends SocketBotRuntime<LineSelfTextEvent> {
         databasePath: async () => (await source.service()).databasePath(),
       },
       ownMid,
-      onMessages: (rows) => this.onRows(source.id, rows),
+      query: (reader, mark, limit) => {
+        const waitingForImages = this.router.images.waitingScopes().flatMap((key) => {
+          const [chat, speaker] = JSON.parse(key) as string[];
+          if (!this.deps.isPairedUser(speaker) || !isLineDirectChat(speaker)) return [];
+          return lineSelfChatKey(source.id, speaker) === chat ? [speaker] : [];
+        });
+        return watchedMessagesAfter(reader.access(), mark, { ownIds: new Set([ownMid]), limit, waitingForImages });
+      },
+      onMessages: (rows) => this.onRows(source.id, watcher, rows),
       onLog: this.deps.onLog,
       ...this.selfDeps.watcher,
     });
-    await watcher.start();
+    const left = this.leftOff.get(source.id);
+    await watcher.start(left?.ownMid === ownMid && Date.now() - left.at < START_GRACE_MS ? left.mark : undefined);
+    this.leftOff.delete(source.id);
     return { ...source, ownMid, ownName, sender, watcher, lend };
   }
 
@@ -306,7 +358,7 @@ export class LineSelfRuntime extends SocketBotRuntime<LineSelfTextEvent> {
     const link = this.links.get(accountId);
     if (!link || accountId === PC_ACCOUNT) return;
     link.watcher.stop();
-    link.sender.reset();
+    void link.sender.stop();
     this.links.delete(accountId);
     this.groupOwners.clear();
     this.deps.onLog(`[lineSelf] LINE ended the sign-in of ${link.name}; the Bot no longer answers there until it is signed in again`);
@@ -316,16 +368,19 @@ export class LineSelfRuntime extends SocketBotRuntime<LineSelfTextEvent> {
   protected async disconnect(): Promise<void> {
     this.stopHearingEnds?.();
     this.stopHearingEnds = null;
-    for (const link of this.links.values()) {
-      link.watcher.stop();
-      link.sender.reset();
+    if (this.links.size > 0) this.lastSends = Promise.all([...this.links.values()].map((link) => link.sender.stop()));
+    for (const { id, ownMid, watcher } of this.links.values()) {
+      watcher.stop();
+      this.leftOff.set(id, { ownMid, mark: watcher.position(), at: Date.now() });
     }
     this.links.clear();
     this.groupOwners.clear();
-    this.taken.clear();
     this.audience.clear();
-    this.menus.clear();
     this.homes.clear();
+    if (this.deps.getEnabled() && this.selfDeps.readerEnabled()) return;
+    this.leftOff.clear();
+    this.taken.clear();
+    this.delivery.turnedOff();
   }
 
   async poll(): Promise<void> {
@@ -336,9 +391,13 @@ export class LineSelfRuntime extends SocketBotRuntime<LineSelfTextEvent> {
     return this.links.values().next().value;
   }
 
+  private ownLink(mid: string): LineSelfAccountLink | undefined {
+    for (const link of this.links.values()) if (link.ownMid === mid) return link;
+    return undefined;
+  }
+
   private isOwnMid(mid: string): boolean {
-    for (const link of this.links.values()) if (link.ownMid === mid) return true;
-    return false;
+    return this.ownLink(mid) !== undefined;
   }
 
   private where(key: string): { link: LineSelfAccountLink; chatId: string } | undefined {
@@ -358,50 +417,112 @@ export class LineSelfRuntime extends SocketBotRuntime<LineSelfTextEvent> {
     if (!link) return false;
     const { reader, close } = await (await link.service()).openFresh();
     try {
-      return reader.members(chatId).members.some((member) => member.is_me === true);
+      const { members, note } = reader.members(chatId, MAX_LIMIT);
+      if (note) throw new Error(note);
+      return members.some((member) => member.is_me === true && !member.invited);
+    } catch (err: unknown) {
+      if (err instanceof LineError && err.code === 'CHAT_NOT_FOUND') return false;
+      throw err;
     } finally {
       close();
     }
   }
 
-  private async onRows(accountId: string, rows: WatchedMessage[]): Promise<void> {
+  private async onRows(accountId: string, watcher: LineSelfWatcher, rows: WatchedMessage[]): Promise<void> {
+    await this.allOpen;
     for (const row of rows) {
       const link = this.links.get(accountId);
-      if (!link) return;
+      if (link?.watcher !== watcher) return;
       try {
         await this.onRow(link, row);
       } catch (err: unknown) {
-        this.deps.onLog(`[lineSelf] message ${row.message.id ?? ''} failed: ${err instanceof Error ? err.message : String(err)}`);
+        this.logFailed(row.message.id ?? '', err);
       }
     }
   }
 
-  private async onRow(link: LineSelfAccountLink, { chatId: own, createdMs, message, mentions }: WatchedMessage): Promise<void> {
+  private readBack(link: LineSelfAccountLink, { rowId, chatId: own, createdMs, message }: WatchedMessage): void {
+    const writer = message.from_me === true ? link : isLineGroupChat(own) ? this.ownLink(message.sender_id ?? '') : undefined;
+    if (!writer) return;
+    const text = message.type === 'unsent' ? '' : message.content ?? '';
+    this.delivery.shown(lineSelfChatKey(writer.id, own), { id: message.id ?? '', text, row: rowId || createdMs }, lineSelfChatKey(link.id, own));
+  }
+
+  private async readBackSent(link: LineSelfAccountLink): Promise<void> {
+    const sent = this.delivery.unread(link.id);
+    if (sent.length === 0) return;
+    const { reader, close } = await (await link.service()).openFresh();
+    try {
+      const access = reader.access();
+      for (const chatId of new Set(sent.map((one) => one.chatId))) {
+        const marks = sent.flatMap((one) => (one.chatId === chatId ? markBefore(access, one.id) ?? [] : []));
+        const [first] = marks.sort((a, b) => a.rowId - b.rowId || a.createdMs - b.createdMs);
+        if (first) for (const row of chatMessagesAfter(access, first, { chatIds: [chatId], limit: READ_BACK_ROWS })) this.readBack(link, row);
+      }
+    } finally {
+      close();
+    }
+  }
+
+  private async onRow(link: LineSelfAccountLink, stored: WatchedMessage): Promise<void> {
+    const { rowId, chatId: own, createdMs, message, mentions } = stored;
     const text = message.content ?? '';
     const id = message.id ?? '';
+    const row = rowId || createdMs;
     const fromMe = message.from_me === true;
     const speaker = fromMe ? link.ownMid : message.sender_id ?? '';
+    const chatId = lineSelfChatKey(link.id, own);
+    const group = isLineGroupChat(own);
+    this.readBack(link, stored);
     if (fromMe && id && !isYobiReply(text) && !this.sentByYobi(id)) await lineSendsSettled();
     if (!id || !speaker || isYobiReply(text) || this.sentByYobi(id) || this.taken.has(id)) return;
     if (!this.deps.isPairedUser(link.ownMid)) return;
-    const chatId = lineSelfChatKey(link.id, own);
-    const group = isLineGroupChat(own);
     if (group && !fromMe) this.audience.set(chatId, { solo: false, at: Date.now() });
-    if (message.type !== 'text' || message.undecryptable) return;
-    if (group && !(await this.groupOwners.answers(link.id, own))) return;
-    const asked = this.requestIn(link, own, fromMe, speaker, text, mentions);
-    const said = asked ?? (await this.ownReply(link, chatId, fromMe, text));
+    if (message.undecryptable) return;
+    const next = (message.type === 'image' || (message.type === 'file' && acceptsImage(message.filename)))
+      && this.router.images.expects(JSON.stringify([chatId, speaker, '']));
+    if (message.type !== 'text' && !next) return;
+    const asked = next ? '/image' : this.requestIn(link, own, fromMe, speaker, text, mentions);
+    const typed: TypedLine = { messageId: id, userId: speaker, text: asked ?? text.trim(), row, ...(message.reply_to ? { replyToId: message.reply_to } : {}) };
+    if (!next && typed.text && !(await this.stillThere(link, chatId, typed))) {
+      this.take(id);
+      this.deps.onLog(`[lineSelf] message ${id} answers one that was unsent, not what stands above it — ignored`);
+      return;
+    }
+    const said = asked ?? (fromMe ? await this.ownReply(link, chatId, typed) : null);
+    if (said === null) return;
+    if (group && !next && !(await this.answersHere(link, own, typed))) return;
     const linked = said === '' && message.reply_to ? await this.quotedLink(chatId, message.reply_to) : '';
-    const media = asked !== null && !linked
-      ? await this.requestMediaOf(chatId, speaker, { id, createdMs, ...(message.reply_to ? { replyTo: message.reply_to } : {}) })
+    const choice = said ? this.delivery.menuLine(chatId, { ...typed, text: said }) : null;
+    const explicit = asked !== null && isBotImageRequest(asked);
+    const replyTo = next ? id : message.reply_to;
+    const media = asked !== null && !linked && !choice && (!explicit || replyTo)
+      ? await this.requestMediaOf(chatId, speaker, { id, text: asked, row, createdMs, explicitImage: explicit, ...(replyTo ? { replyTo } : {}) })
       : null;
+    const originals = media?.senderId === speaker && media.quoted
+      ? media.rows.filter((row) => !this.sentByYobi(row.id) && (row.kind === 'image' || (row.kind === 'file' && acceptsImage(row.fileName))))
+      : [];
+    const sources: ImageSource[] = await Promise.all(originals.map(async (row) => {
+      const current = await pinSavedCopy(row);
+      return {
+        sizeBytes: row.sizeBytes,
+        tempDir: this.selfDeps.mediaDir,
+        load: async () => {
+          const at = this.running(chatId);
+          const service = await at.link.service();
+          return fetchRow(await current(), 'upload', { chatId: at.chatId }, {
+            download: service.downloadMessage?.bind(service), tokens: () => at.link.sender.tokens(),
+          }, this.selfDeps.mediaDir ?? botMediaTempDir());
+        },
+      };
+    }));
     const request = linked || said || (media ? defaultMediaPrompt(media, this.deps.getStrings()) : '');
-    if (!request) return;
-    this.take(id);
     const solo = group && fromMe && (await this.isSolo(chatId));
+    if (solo && request) await this.rememberHome(chatId);
+    if (!request || this.taken.has(id) || this.links.get(link.id) !== link) return;
+    this.take(id);
     const theirs = isLineDirectChat(own) && !fromMe;
-    if (solo) await this.rememberHome(chatId);
-    else if (group && !fromMe) this.askedIn.set(speaker, chatId);
+    if (group && !fromMe) this.askedIn.set(speaker, chatId);
     else if (isLineDirectChat(own)) this.directChats.add(chatId);
     const event: LineSelfTextEvent = {
       userId: speaker,
@@ -411,18 +532,54 @@ export class LineSelfRuntime extends SocketBotRuntime<LineSelfTextEvent> {
       mentionsBot: true,
       sentAt: createdMs,
       lineChatId: chatId,
+      row,
+      imageScope: chatId,
+      ...(sources.length ? { imageSources: sources } : replyTo ? { imageMissing: true } : {}),
+      ...(next ? { imageOnly: true } : {}),
       messageId: id,
       ...(message.reply_to ? { replyToId: message.reply_to } : {}),
       ...(linked ? { fromQuotedLink: true as const } : {}),
       ...(media ? { media } : {}),
       ...(media && !linked && !said ? { mediaOnly: true as const } : {}),
     };
-    const line = this.menuLine(chatId, request);
-    if (line && !this.deps.hasPendingAgentAsk(event.chatId, event.userId)) {
-      await this.dispatchButtonLine({ ...event, text: line });
+    if (choice && !this.awaitsAnswer(event)) {
+      await this.runChoice({ ...event, text: choice, replyToId: undefined });
       return;
     }
     this.dispatch(event);
+  }
+
+  private async stillThere(link: LineSelfAccountLink, chatId: string, line: TypedLine): Promise<boolean> {
+    const id = this.delivery.answers(chatId, line);
+    if (!id) return true;
+    const { reader, close } = await (await link.service()).openFresh();
+    try {
+      const stored = reader.storedMessage(id);
+      if (!stored) throw new Error(`cannot read message ${id}, which it answers`);
+      if (stored.type !== 'unsent') return true;
+    } finally {
+      close();
+    }
+    this.delivery.takenBack(id);
+    return this.delivery.answers(chatId, line) === undefined;
+  }
+
+  private async answersHere(link: LineSelfAccountLink, own: string, line: TypedLine): Promise<boolean> {
+    const chatId = lineSelfChatKey(link.id, own);
+    const keys = [...this.links.values()].filter((one) => this.deps.isPairedUser(one.ownMid)).map((one) => lineSelfChatKey(one.id, own));
+    const account = keys.length > 1 ? this.delivery.accountFor(chatId, keys, line) : null;
+    return account ? account === chatId : this.groupOwners.answers(link.id, own);
+  }
+
+  private async runChoice(event: LineSelfTextEvent): Promise<void> {
+    const manages = Object.hasOwn(this.ownerCommands() ?? {}, parseBotCommand(event.text)?.name ?? '');
+    const run = this.dispatchButtonLine(event);
+    if (manages) await run;
+    else void run.catch((err: unknown) => this.logFailed(event.messageId, err));
+  }
+
+  private logFailed(messageId: string, err: unknown): void {
+    this.deps.onLog(`[lineSelf] message ${messageId} failed: ${err instanceof Error ? err.message : String(err)}`);
   }
 
   private requestIn(link: LineSelfAccountLink, chatId: string, fromMe: boolean, speaker: string, text: string, mentions: WatchedMessage['mentions']): string | null {
@@ -431,7 +588,8 @@ export class LineSelfRuntime extends SocketBotRuntime<LineSelfTextEvent> {
       return fromMe || speaker === chatId ? addressedText(text) : null;
     }
     if (!isLineGroupChat(chatId)) return null;
-    return groupRequest(text, this.deps.isPairedUser(speaker) ? mentions : [], link.ownMid);
+    const ours = mentions.map((mention) => (this.isOwnMid(mention.id) ? { ...mention, id: link.ownMid } : mention));
+    return groupRequest(text, this.deps.isPairedUser(speaker) ? ours : [], link.ownMid);
   }
 
   private take(id: string): void {
@@ -453,11 +611,11 @@ export class LineSelfRuntime extends SocketBotRuntime<LineSelfTextEvent> {
     }
   }
 
-  private async ownReply(link: LineSelfAccountLink, chatId: string, fromMe: boolean, text: string): Promise<string | null> {
-    const line = text.trim();
-    if (!fromMe || !line || !isLineGroupChat(parseLineSelfChatKey(chatId).chatId)) return null;
-    const awaited = this.menuLine(chatId, line) !== null || this.deps.hasPendingAgentAsk(link.ownMid, link.ownMid);
-    return awaited && (await this.isSolo(chatId)) ? line : null;
+  private async ownReply(link: LineSelfAccountLink, chatId: string, line: TypedLine): Promise<string | null> {
+    if (!line.text || !isLineGroupChat(parseLineSelfChatKey(chatId).chatId)) return null;
+    const awaited = this.delivery.menuLine(chatId, line) !== null
+      || this.awaitsAnswer({ ...line, chatId: link.ownMid, lineChatId: chatId });
+    return awaited && (await this.isSolo(chatId)) ? line.text : null;
   }
 
   private async rememberHome(chatId: string): Promise<void> {
@@ -468,38 +626,25 @@ export class LineSelfRuntime extends SocketBotRuntime<LineSelfTextEvent> {
     this.deps.onGroupSeen?.({ chatId, chatKind: 'group', ...(title ? { title } : {}) });
   }
 
-  private openMenu(chatId: string): { lines: string[]; at: number } | undefined {
-    const menu = this.menus.get(chatId);
-    if (menu && Date.now() - menu.at > MENU_TTL_MS) {
-      this.menus.delete(chatId);
-      return undefined;
-    }
-    return menu;
-  }
-
-  private menuLine(chatId: string, text: string): string | null {
-    const menu = this.openMenu(chatId);
-    return menu ? menuPick(text, menu.lines) : null;
-  }
-
   private async isSolo(chatId: string): Promise<boolean> {
     const known = this.audience.get(chatId);
     if (known && Date.now() - known.at < AUDIENCE_TTL_MS) return known.solo;
-    let solo = false;
     try {
       const at = this.running(chatId);
       const { reader, close } = await (await at.link.service()).openFresh();
       try {
         const list = reader.members(at.chatId);
-        solo = !list.note && list.members.length > 0 && list.members.every((member) => member.is_me === true);
+        if (list.note || list.members.length === 0) return false;
+        const solo = list.members.every((member) => member.is_me === true);
+        this.audience.set(chatId, { solo, at: Date.now() });
+        return solo;
       } finally {
         close();
       }
     } catch (err: unknown) {
       this.deps.onLog(`[lineSelf] could not read who is in ${chatId}: ${err instanceof Error ? err.message : String(err)}`);
+      return false;
     }
-    this.audience.set(chatId, { solo, at: Date.now() });
-    return solo;
   }
 
   private async nameOf(mid: string, key = ''): Promise<string | undefined> {
@@ -516,77 +661,18 @@ export class LineSelfRuntime extends SocketBotRuntime<LineSelfTextEvent> {
     return name && name !== chatId ? name : undefined;
   }
 
-  private async pushResult(event: LineSelfTextEvent, result: BotBuiltinRunResult): Promise<boolean> {
-    const s = this.deps.getStrings();
-    const quote = { replyTo: event.messageId };
-    if (result.ok && result.pageForward) {
-      const choice = pageAnalyzeChoice(result.pageForward, s);
-      await this.sendToTarget(event.lineChatId, {
-        text: pageForwardForLine(result.pageForward, s, Array.from(withReplyPrefix(numberedMenu('x', [choice.label]))).length),
-        pictures: result.pageForward.images,
-        buttons: [choice],
-        ...(event.messageId ? { replyTo: event.messageId } : {}),
-      });
-      return true;
-    }
-    if (result.ok && result.placeCard) {
-      const covered = (await this.sendFilesTo(event.lineChatId, result.files ?? [], quote)) > 0;
-      await this.sendToTarget(event.lineChatId, {
-        text: result.text,
-        buttons: placeCardChoices(result.placeCard, s),
-        ...(!covered && event.messageId ? { replyTo: event.messageId } : {}),
-      });
-      return true;
-    }
-    if (result.ok && result.videoList) {
-      const before = answerBeforeList(result);
-      if (before) await this.pushResult(event, before);
-      await this.sendToTarget(event.lineChatId, {
-        text: result.videoList.plain,
-        buttons: videoListChoices(result.videoList),
-        ...(!before && event.messageId ? { replyTo: event.messageId } : {}),
-      });
-      return true;
-    }
-    if (result.ok && result.verbatim) {
-      const verbatim = verbatimLineText(result.text);
-      if (verbatim === null) return false;
-      await this.post(event.lineChatId, verbatim, quote);
-      return true;
-    }
-    const files = result.ok ? result.files ?? [] : [];
-    const documents = result.ok ? result.documents ?? [] : [];
-    const leadPhotos = result.ok ? result.leadPhotos ?? [] : [];
-    const leadSent = leadPhotos.length > 0 && (await this.sendFilesTo(event.lineChatId, leadPhotos, quote)) > 0;
-    const firstQuote = leadSent ? {} : quote;
-    const withText = !result.ok || Boolean(result.text.trim()) || files.length + documents.length === 0;
-    if (withText) {
-      const text = result.ok
-        ? formatLineReply(result.text, t(s, 'bot.chat.emptyResponse'))
-        : `${t(s, 'bot.chat.runFailed', { provider: result.providerLabel })}\n${result.text}`;
-      await this.post(event.lineChatId, text, firstQuote);
-    }
-    await this.postFiles(event.lineChatId, files, withText ? {} : firstQuote);
-    await this.postFiles(event.lineChatId, documents, { asFile: true, ...(withText || files.length > 0 ? {} : firstQuote) });
-    return true;
-  }
-
-  private async postFiles(chatId: string, paths: readonly string[], options: LineSelfFileOptions = {}): Promise<number> {
-    if (paths.length === 0) return 0;
-    const delivered = await this.sendFilesTo(chatId, paths, options);
-    const missed = paths.length - delivered;
-    if (missed > 0) await this.post(chatId, t(this.deps.getStrings(), 'bot.lineSelf.filesOnComputer', { count: String(missed) }));
-    return delivered;
-  }
-
   sentByYobi(messageId: string): boolean {
     for (const link of this.links.values()) if (link.sender.sentByBot(messageId)) return true;
     return sentThroughLine(messageId);
   }
 
-  private async sendFilesTo(key: string, paths: readonly string[], options: LineSelfFileOptions = {}): Promise<number> {
-    const at = this.where(key);
-    return at ? at.link.sender.sendFiles(at.chatId, paths, options) : 0;
+  override async sendWhenReady(chatId: string, message: FlowBotMessage): Promise<void> {
+    const { account } = parseLineSelfChatKey(chatId);
+    if (account !== PC_ACCOUNT && this.selfDeps.freshLogin && this.deps.getEnabled() && this.selfDeps.readerEnabled()) {
+      await this.selfDeps.freshLogin(account);
+      await this.connectsSettled();
+    }
+    await super.sendWhenReady(chatId, message);
   }
 
   async sendToChat(chatId: string, message: FlowBotMessage): Promise<void> {
@@ -594,7 +680,7 @@ export class LineSelfRuntime extends SocketBotRuntime<LineSelfTextEvent> {
     const { picked, ...outgoing } = message;
     const target = await this.flowTarget(chatId, picked === true);
     try {
-      await this.sendToTarget(target.id, outgoing);
+      await this.delivery.sendToTarget(target.id, outgoing);
     } catch (err: unknown) {
       throw await this.flowSendFailure(err, target);
     }
@@ -613,7 +699,7 @@ export class LineSelfRuntime extends SocketBotRuntime<LineSelfTextEvent> {
     if (this.directChats.has(chatId)) return { id: chatId };
     const live = picked ? await this.liveChat(chatId) : null;
     if (live) return { id: chatId, name: live.name };
-    const asked = this.askedIn.get(chatId);
+    const asked = picked ? undefined : this.askedIn.get(chatId);
     if (asked) return { id: asked };
     if ((await this.selfDeps.knownChats()).includes(chatId)) return { id: chatId };
     throw new FlowUserError('flow.error.lineSelfChatNotFound', { id: own }, `LINE PC has no chat ${chatId} to send to: no group or friend with that id on this computer`);
@@ -641,45 +727,6 @@ export class LineSelfRuntime extends SocketBotRuntime<LineSelfTextEvent> {
       : new FlowUserError('flow.error.lineSelfSealingOff', { name }, `${target.id} has Letter Sealing off, so Yobi sends no files there`);
   }
 
-  private async sendToTarget(target: string, message: SocketBotOutgoing, options: { unlessMenuOpen?: SocketBotOutgoing } = {}): Promise<void> {
-    const at = this.where(target);
-    if (!at) throw new Error('LINE PC bot is not running');
-    const buttons = message.buttons ?? [];
-    const files = message.files ?? [];
-    const { photos, links } = await this.picturesAsPhotos(message.pictures ?? []);
-    const taken = (): boolean => Boolean(this.openMenu(target)) || this.deps.hasPendingAgentAsk(at.link.ownMid, at.link.ownMid);
-    if (options.unlessMenuOpen && buttons.length > 0 && taken()) {
-      await this.sendToTarget(target, options.unlessMenuOpen);
-      return;
-    }
-    const body = formatLineText([message.text, ...links].filter(Boolean).join('\n'));
-    if (buttons.length > 0) this.menus.set(target, { lines: buttons.map((button) => button.line), at: Date.now() });
-    const withText = Boolean(body.trim()) || buttons.length > 0 || files.length + photos.length === 0;
-    const quote = message.replyTo ? { replyTo: message.replyTo } : {};
-    let went = 0;
-    if (photos.length > 0) went += await at.link.sender.sendFiles(at.chatId, photos, quote);
-    if (withText) {
-      await this.post(target, numberedMenu(body, buttons.map((button) => button.label)), { throwOnFailure: true, ...(went === 0 ? quote : {}) });
-      went += 1;
-    }
-    went += await this.postFiles(target, files, went === 0 ? quote : {});
-    const count = files.length + photos.length;
-    if (went === 0 && count > 0) {
-      throw new FlowUserError('flow.error.lineSelfFilesUnsent', { count: String(count) }, `LINE PC could not send any of the ${count} file(s), and this step has no message, so nothing was sent`);
-    }
-  }
-
-  private async picturesAsPhotos(pictures: readonly string[]): Promise<{ photos: string[]; links: string[] }> {
-    const photos: string[] = [];
-    const links: string[] = [];
-    for (const url of pictures) {
-      const file = (await this.selfDeps.pictureFile?.(url).catch(() => '')) ?? '';
-      if (file) photos.push(file);
-      else links.push(url);
-    }
-    return { photos, links };
-  }
-
   protected async approvalText(userId: string): Promise<string> {
     const direct = [...this.directChats].some((key) => parseLineSelfChatKey(key).chatId === userId);
     return t(this.deps.getStrings(), direct ? 'bot.lineSelf.approvedDirect' : 'bot.lineSelf.approved');
@@ -696,19 +743,5 @@ export class LineSelfRuntime extends SocketBotRuntime<LineSelfTextEvent> {
       if (inAccount(chatId) && (await this.isSolo(chatId))) return chatId;
     }
     return '';
-  }
-
-  private async post(chatId: string, text: string, options: LineSelfQuote & { throwOnFailure?: boolean } = {}): Promise<void> {
-    const at = this.where(chatId);
-    if (!at) {
-      this.deps.onLog('[lineSelf] send skipped — not connected');
-      return;
-    }
-    try {
-      await at.link.sender.send(at.chatId, withReplyPrefix(text), options.replyTo ? { replyTo: options.replyTo } : {});
-    } catch (err: unknown) {
-      this.deps.onLog(`⚠️ [lineSelf] could not send to ${chatId}:${err instanceof Error ? err.message : String(err)}`);
-      if (options.throwOnFailure) throw err;
-    }
   }
 }

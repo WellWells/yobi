@@ -1,4 +1,4 @@
-import React, { startTransition, useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Flex, Stack, Text } from '@mantine/core';
 import { Pin } from 'lucide-react';
 import type { OutputFile } from '../../../../shared/types';
@@ -8,6 +8,7 @@ import { useAppStore } from '../../store/appStore';
 import { useI18nStore } from '../../store/i18nStore';
 import { noteConversationOpened } from '../../store/recapStore';
 import { useConversationFindStore } from '../../store/conversationFindStore';
+import { showConversation } from '../../hooks/openConversationFile';
 import { useFormatTime } from '../../hooks/useFormatTime';
 import { fileApi } from '../../api/electronApi';
 import { folderLabel } from '../sidebar/folderActions';
@@ -26,8 +27,6 @@ interface ConversationSearchOverlayProps {
 export const ConversationSearchOverlay: React.FC<ConversationSearchOverlayProps> = ({ opened, onClose }) => {
   const t = useI18nStore((s) => s.t);
   const files = useAppStore((s) => s.files);
-  const selectFile = useAppStore((s) => s.selectFile);
-  const setFileContent = useAppStore((s) => s.setFileContent);
   const formatTime = useFormatTime();
   const turnsLabel = t('chat.turns');
   const pinnedLabel = t('sidebar.group.pinned');
@@ -60,14 +59,12 @@ export const ConversationSearchOverlay: React.FC<ConversationSearchOverlayProps>
     if (keyword) useConversationFindStore.getState().show(keyword);
   }, []);
 
-  const openFile = useCallback(async (file: OutputFile) => {
-    findOnCloseRef.current = query.trim();
+  const openFile = useCallback(async ({ foundBy, ...file }: OutputFile) => {
+    findOnCloseRef.current = foundBy ?? query.trim();
     onClose();
     noteConversationOpened(file.path);
-    selectFile(file);
-    const content = await fileApi.getContent(file.path);
-    startTransition(() => setFileContent(content));
-  }, [onClose, query, selectFile, setFileContent]);
+    await showConversation(file);
+  }, [onClose, query]);
 
   const selectFileRow = useCallback((file: OutputFile) => { void openFile(file); }, [openFile]);
 

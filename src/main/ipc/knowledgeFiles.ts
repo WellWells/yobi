@@ -18,10 +18,11 @@ import { ensureWorkerWindow } from '../windows';
 import { KbAnalyzeQueue, KB_ANALYZE_ERROR_KEYS } from '../knowledge/kbAnalyze';
 import type { AnalyzeInput } from '../knowledge/kbAnalyze';
 import { deleteKbFiles, importIntoKb, joinKbFiles, readKbPreview, resolveKbFile } from '../knowledge/kbFiles';
+import { uploadedName } from '../attachmentStash';
 import { ocrAvailable, renderPdfPages } from '../knowledge/kbOcr';
-import { knowledgeBaseIndex, refreshKbStatus } from '../knowledge/kbStore';
+import { foldOlderIndex, knowledgeBaseIndex, refreshKbStatus } from '../knowledge/kbStore';
 import { searchKbContent } from '../knowledge/kbContentSearch';
-import { listKbFolder } from '../knowledge/kbSync';
+import { listKbFolder, statKbFile } from '../knowledge/kbSync';
 import { showOpenDialogForWin } from './context';
 
 const KB_ANALYZE_TIMEOUT_MS = 5 * 60_000;
@@ -87,15 +88,24 @@ const queue = new KbAnalyzeQueue({
   log: sendLog,
 });
 
-export async function listKnowledgeFiles(id: unknown): Promise<{ files: KnowledgeFile[]; analysis: KnowledgeAnalysisEvent[] }> {
+export async function listKnowledgeFiles(id: unknown, rel?: unknown): Promise<{ files: KnowledgeFile[]; analysis: KnowledgeAnalysisEvent[] }> {
   const kb = findKb(id);
   if (!kb) return { files: [], analysis: [] };
+  if (typeof rel === 'string') {
+    const abs = resolveKbFile(kb, rel);
+    const file = abs ? await statKbFile(abs, rel).catch(() => null) : null;
+    const row = knowledgeBaseIndex(kb).fileByPath(rel);
+    return {
+      files: file ? joinKbFiles([file], row ? [row] : []) : [],
+      analysis: queue.pending(kb.id).filter((event) => event.path === rel),
+    };
+  }
   const { files } = await listKbFolder(kb.folder).catch(() => ({ files: [] }));
   return { files: joinKbFiles(files, knowledgeBaseIndex(kb).files()), analysis: queue.pending(kb.id) };
 }
 
 export function registerKnowledgeFileHandlers(): void {
-  ipcMain.handle(IPC.KB_FILES, (_event, id: unknown) => listKnowledgeFiles(id));
+  ipcMain.handle(IPC.KB_FILES, (_event, id: unknown, rel: unknown) => listKnowledgeFiles(id, rel));
 
   ipcMain.handle(IPC.KB_FILE_DETAIL, (_event, id: unknown, rel: unknown): KnowledgeFileDetail | null => {
     const kb = findKb(id);
@@ -111,9 +121,10 @@ export function registerKnowledgeFileHandlers(): void {
     };
   });
 
-  ipcMain.handle(IPC.KB_SEARCH, (_event, id: unknown, query: unknown): KnowledgeSearchResult | null => {
+  ipcMain.handle(IPC.KB_SEARCH, async (_event, id: unknown, query: unknown): Promise<KnowledgeSearchResult | null> => {
     const kb = findKb(id);
     if (!kb || typeof query !== 'string') return null;
+    await foldOlderIndex(kb);
     return searchKbContent(knowledgeBaseIndex(kb), query.slice(0, KB_SEARCH_QUERY_MAX));
   });
 
@@ -131,7 +142,7 @@ export function registerKnowledgeFileHandlers(): void {
   ipcMain.handle(IPC.KB_IMPORT, async (_event, id: unknown, paths: unknown): Promise<KnowledgeImportResult | null> => {
     const kb = findKb(id);
     if (!kb) return null;
-    const result = await importIntoKb(kb, strings(paths));
+    const result = await importIntoKb(kb, strings(paths), uploadedName);
     sendLog(`📚 [KB] "${kb.name}": ${result.added} file(s) added${result.skipped ? `, ${result.skipped} skipped` : ''}${result.failed ? `, ${result.failed} failed` : ''}`);
     return result;
   });

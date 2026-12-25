@@ -1,11 +1,14 @@
 import type { LegalEvidence } from '../../legalResearch/legalEvidence';
-import { readArticles, renderArticle, resolveLaw, searchArticles, type StatuteArticle } from '../../legalResearch/legalStatutes';
+import { articlesNotRead, readArticles, renderArticle, resolveLaw, searchArticles, type StatuteArticle } from '../../legalResearch/legalStatutes';
 import { within } from '../../legalResearch/officialSources';
-import { parseArticleSpec } from '../../twLaw/lawText';
+import type { LawWidget } from '../../../shared/widgets/law';
+import { articleKey, parseArticleRef, parseArticleSpec } from '../../twLaw/lawText';
+import { lawWidget } from '../../twLaw/lawWidget';
 import { FlowAbortError } from '../runtime';
 import { deadline, failure, finish, SourceList, type LegalToolOutcome } from './agentLegalShared';
 
 const INDEX_WAIT_MS = 300_000;
+const UNREAD_NAMED_MAX = 20;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 function articleBlock(list: SourceList, article: StatuteArticle): string {
@@ -26,10 +29,20 @@ async function historical(law: string, articles: string, asOf: string, list: Sou
     const mark = list.add(row.title, row.url, row.text, 'statute');
     return `${mark} ${row.title} · version ${row.dateBasis} ${row.asOf ?? ''} (asked for ${asOf})\n${row.text}`;
   });
+  const read = dated.flatMap((row) => {
+    const ref = parseArticleRef(/第[^第條]+條(?:之\s*\d+)?/u.exec(row.title.replace(/\s+/g, ''))?.[0] ?? '');
+    return ref ? [articleKey(ref)] : [];
+  });
+  const left = articlesNotRead(articles, read);
+  if (left.length) lines.unshift(`NOT READ in a version of ${asOf}: ${named(left)}. Either one call does not give them all, or that version has none of that number; articles with 之 inside a range are not named here. Call "statute" again with the ones the question needs, or say they were not read.`);
   return finish(list, lines, evidence);
 }
 
-export async function runStatute(config: Record<string, string>, evidence: LegalEvidence | undefined, signal?: AbortSignal): Promise<LegalToolOutcome> {
+function named(numbers: readonly string[]): string {
+  return numbers.length > UNREAD_NAMED_MAX ? `${numbers.slice(0, UNREAD_NAMED_MAX).join(', ')} … (${numbers.length} in all)` : numbers.join(', ');
+}
+
+export async function runStatute(config: Record<string, string>, evidence: LegalEvidence | undefined, signal?: AbortSignal, onWidget?: (widget: LawWidget) => void): Promise<LegalToolOutcome> {
   const lawName = (config.law ?? '').trim();
   const articles = (config.articles ?? '').trim();
   const query = (config.query ?? '').trim();
@@ -54,17 +67,21 @@ export async function runStatute(config: Record<string, string>, evidence: Legal
   const unchangedSince = Boolean(asOf && law?.modified && asOf.replaceAll('-', '') >= law.modified);
   if (articles && asOf && (!law || !unchangedSince)) return historical(law?.name ?? lawName, articles, asOf, list, evidence, wait);
   if (articles && law) {
-    const { articles: rows, unreadable } = readArticles(index, law, articles);
+    const { articles: rows, unreadable, unread, absent } = readArticles(index, law, articles);
     if (unreadable.length) return failure(`unreadable article number(s): ${unreadable.join(', ')}. Write them like 184, 184-1 or 1~5.`);
     if (!rows.length) {
       const wanted = parseArticleSpec(articles).items.length;
       return failure(`${law.name} has no article ${articles}${wanted ? '' : ' that could be read'}. Check the number; use "query" to find the right article.`);
     }
     const blocks = rows.map((row) => articleBlock(list, row));
+    if (unread.length) blocks.unshift(`NOT READ, one call gives ${rows.length} articles: ${named(unread)}. Call "statute" again with the ones the question needs, or say they were not read.`);
+    if (absent.length) blocks.unshift(`NO SUCH ARTICLE: ${law.name} has no article ${named(absent)}. Say so; never describe one.`);
     if (unchangedSince) {
       const amended = law.modified.replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3');
       blocks.unshift(`${law.name} was last amended ${amended}, before ${asOf}: this current text is the version that applied on ${asOf} (check the effective date only if the amendment was close to it).`);
     }
+    const widget = onWidget && lawWidget(index, law, rows.map((row) => ({ no: row.article, chapter: row.chapter, body: row.body })));
+    if (widget) onWidget(widget);
     return finish(list, blocks, evidence);
   }
   const hits = searchArticles(index, query.split(/\s+/), law);

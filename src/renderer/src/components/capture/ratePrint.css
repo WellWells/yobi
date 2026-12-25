@@ -1,0 +1,53 @@
+.rate-print-body {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 32px;
+  margin-bottom: 6px;
+}
+
+.rate-print-body > * {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.rate-print-amounts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 12px;
+  margin-top: 8px;
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.rate-print-amounts b {
+  font-size: 24px;
+}
+
+.rate-print {
+  margin: 4px 0 0;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  color: var(--cap-text-secondary, #334155);
+}
+
+.rate-print th,
+.rate-print td {
+  padding: 5px 0;
+  text-align: right;
+}
+
+.rate-print th {
+  font-weight: 400;
+  color: var(--cap-muted, #64748b);
+}
+
+.rate-print td {
+  border-top: 1px solid var(--cap-table-border, rgba(15, 23, 42, 0.15));
+}
+
+.rate-print td:last-child {
+  color: var(--cap-text, #1e293b);
+}

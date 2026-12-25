@@ -1,3 +1,7 @@
+import type { ChatRun } from '../../../shared/chatRuns';
+import type { AccessRequest, AgentAccessView } from '../../../shared/agentAccess';
+import type { ConfirmReply, FormAnswer, FormPreviewReply } from '../../../shared/actionForm';
+import type { WidgetQuery, WidgetReply } from '../../../shared/widgets/turnWidgets';
 import type { GeminiModelChoice, GeminiModelState } from '../../../shared/geminiModels';
 import type { ClaudeModelChoice, ClaudeModelState } from '../../../shared/claudeModels';
 import type { ChatgptModelChoice, ChatgptModelState } from '../../../shared/chatgptModels';
@@ -68,7 +72,7 @@ import type {
   NotionPushResult,
   NotionSearchResult,
 } from '../../../shared/notion/notionSyncTypes';
-import type { FlowSaveSource, FlowVersionList, FlowVersionRestoreResult } from '../../../shared/flowVersions';
+import type { FlowSaveReply, FlowSaveSource, FlowVersionList, FlowVersionRestoreResult } from '../../../shared/flowVersions';
 import type {
   MarkdownExportResult,
   AccountStatus,
@@ -104,7 +108,6 @@ import type {
   ChatCommandResult,
   ComposerEditorEventPayload,
   ExternalEditorSettings,
-  FeedCandidate,
   ScraperPickRequest,
   ScraperPickResult,
   FlowDefinition,
@@ -135,6 +138,7 @@ import type {
   TrashResult,
   ResponseEditRequest,
   ResponseEditResult,
+  RestorePointInfo,
   PromptRewindRequest,
   PromptRewindResult,
   FailedTurnDropRequest,
@@ -185,16 +189,22 @@ import type {
   UiNotificationPayload,
   HotkeyBindResult,
 } from '../../../shared/types';
+import type {
+  PersonSaveResult, YobiApiActionResult, YobiApiKeyResult, YobiApiServerPatch, YobiApiSnapshot, YobiConnectRequest, YobiConnectResult, YobiJoinAs, YobiJoinResult, YobiLoginResult,
+} from '../../../shared/yobiApi';
+import type { PersonConversationDoc, PersonDirectoryEntry, PersonPatch } from '../../../shared/people';
 import type { BotAudienceSnapshot, BotPlatform, ReadingZoomCommand, TrackpadGestureEvent } from '../../../shared/types';
 import type { StepProgress } from '../../../shared/stepProgress';
 import type { CalendarSaveRequest, CalendarSaveResult, CalendarSummary, CalendarTestRequest, CalendarTestResult } from '../../../shared/calendars';
 import type { CalDavAccountInput, CalDavRefreshResult, CalDavSaveResult, CalDavSnapshot } from '../../../shared/calDav';
 import type { FlowMetricsSnapshot } from '../../../shared/flowMetrics';
+import type { ScheduleHabit } from '../../../shared/flowHabits';
 import type { LogHistoryRequest, LogHistoryResult } from '../../../shared/logLine';
 import type { ConversationTokenStats } from '../../../shared/tokenEstimate';
-import type { FeedPreviewRequest, FeedPreviewResult } from '../../../shared/feedPreview';
+import type { FeedDiscoveryResult, FeedPreviewRequest, FeedPreviewResult } from '../../../shared/feedPreview';
 import type { FeedKindsRequest, FeedKindsResult, FeedSkipTryRequest, FeedSkipTryResult, SkippedArticle } from '../../../shared/feedSkip';
 import type { PttBoardChoice, PttBoardPreviewRequest, PttBoardPreviewResult } from '../../../shared/pttBoard';
+import type { PricePagePreview, PricePageRequest } from '../../../shared/pricePage';
 import type { KnowledgeBase, KnowledgeFileScope } from '../../../shared/knowledgeBase';
 import type {
   KnowledgeAnalysisEvent,
@@ -359,17 +369,17 @@ export const settingsApi = {
   updateRegionHotkey: (hotkey: string): Promise<HotkeyBindResult> => window.electronAPI.updateRegionHotkey(hotkey),
   setHotkeyPaused: (paused: boolean): Promise<boolean> => window.electronAPI.setHotkeyPaused(paused),
   getShortcuts: (): Promise<Record<string, ShortcutOverride>> => window.electronAPI.getShortcuts(),
-  updateShortcuts: (next: Record<string, ShortcutOverride>): Promise<Record<string, ShortcutOverride>> =>
-    window.electronAPI.updateShortcuts(next),
+  updateShortcuts: (changes: Record<string, ShortcutOverride | null>): Promise<Record<string, ShortcutOverride>> =>
+    window.electronAPI.updateShortcuts(changes),
   getAiUrl: (): Promise<string> => window.electronAPI.getAiUrl(),
   updateAiUrl: (url: string): Promise<boolean> => window.electronAPI.updateAiUrl(url),
-  onAiUrlChanged: (cb: (url: string) => void): (() => void) => window.electronAPI.onAiUrlChanged(cb),
+  onAiUrlChanged: (cb: (url: string, mine?: boolean) => void): (() => void) => window.electronAPI.onAiUrlChanged(cb),
   onSettingsChanged: (cb: () => void): (() => void) => window.electronAPI.onSettingsChanged(cb),
   getHiddenSources: (): Promise<HiddenSources> => window.electronAPI.getHiddenSources(),
   updateHiddenSources: (next: HiddenSources): Promise<{ ok: boolean }> =>
     window.electronAPI.updateHiddenSources(next),
   getPromptPreferences: (): Promise<PromptPreferences> => window.electronAPI.getPromptPreferences(),
-  updatePromptPreferences: (prefs: PromptPreferences): Promise<boolean> =>
+  updatePromptPreferences: (prefs: Partial<PromptPreferences>): Promise<boolean> =>
     window.electronAPI.updatePromptPreferences(prefs),
   getYoutubePrompt: (): Promise<string> => window.electronAPI.getYoutubePrompt(),
   updateYoutubePrompt: (prompt: string): Promise<boolean> => window.electronAPI.updateYoutubePrompt(prompt),
@@ -378,7 +388,7 @@ export const settingsApi = {
   generatePromptDraft: (request: PromptAuthorRequest): Promise<PromptAuthorResult> => window.electronAPI.generatePromptDraft(request),
   cancelPromptDraft: (id: string): Promise<boolean> => window.electronAPI.cancelPromptDraft(id),
   getLinkAnalysisPreferences: (): Promise<LinkAnalysisPreferences> => window.electronAPI.getLinkAnalysisPreferences(),
-  updateLinkAnalysisPreferences: (prefs: LinkAnalysisPreferences): Promise<LinkAnalysisPreferences> => window.electronAPI.updateLinkAnalysisPreferences(prefs),
+  updateLinkAnalysisPreferences: (prefs: Partial<LinkAnalysisPreferences>): Promise<LinkAnalysisPreferences> => window.electronAPI.updateLinkAnalysisPreferences(prefs),
   getSyncSystemLanguageToModel: (): Promise<boolean> => window.electronAPI.getSyncSystemLanguageToModel(),
   updateSyncSystemLanguageToModel: (enabled: boolean): Promise<boolean> =>
     window.electronAPI.updateSyncSystemLanguageToModel(enabled),
@@ -392,8 +402,10 @@ export const settingsApi = {
   updateNotifyOnComplete: (enabled: boolean): Promise<boolean> =>
     window.electronAPI.updateNotifyOnComplete(enabled),
   getNotifyEvents: (): Promise<NotifyEventPrefs> => window.electronAPI.getNotifyEvents(),
-  updateNotifyEvents: (prefs: NotifyEventPrefs): Promise<boolean> =>
+  updateNotifyEvents: (prefs: Partial<NotifyEventPrefs>): Promise<NotifyEventPrefs> =>
     window.electronAPI.updateNotifyEvents(prefs),
+  getNotifyRefused: (): Promise<boolean> => window.electronAPI.getNotifyRefused(),
+  openNotifySystemSettings: (): Promise<void> => window.electronAPI.openNotifySystemSettings(),
   getCloseToTray: (): Promise<boolean> => window.electronAPI.getCloseToTray(),
   updateCloseToTray: (enabled: boolean): Promise<boolean> =>
     window.electronAPI.updateCloseToTray(enabled),
@@ -414,7 +426,7 @@ export const settingsApi = {
   getMarkdownZoom: (): Promise<number> => window.electronAPI.getMarkdownZoom(),
   onReadingZoomCommand: (cb: (command: ReadingZoomCommand) => void) => window.electronAPI.onReadingZoomCommand(cb),
   getCaptureSettings: (): Promise<CaptureSettings> => window.electronAPI.getCaptureSettings(),
-  updateCaptureSettings: (settings: CaptureSettings): Promise<boolean> => window.electronAPI.updateCaptureSettings(settings),
+  updateCaptureSettings: (settings: Partial<CaptureSettings>): Promise<boolean> => window.electronAPI.updateCaptureSettings(settings),
   getQuickExport: (): Promise<QuickExportSettings> => window.electronAPI.getQuickExport(),
   updateQuickExport: (settings: QuickExportSettings): Promise<HotkeyBindResult> => window.electronAPI.updateQuickExport(settings),
 };
@@ -434,6 +446,8 @@ export const metricsApi = {
 
 export const flowMetricsApi = {
   get: (): Promise<FlowMetricsSnapshot> => window.electronAPI.getFlowMetrics(),
+  habit: (flowId: string): Promise<ScheduleHabit | null> => window.electronAPI.getFlowHabit(flowId),
+  dismissHabit: (flowId: string): Promise<void> => window.electronAPI.dismissFlowHabit(flowId),
 };
 
 export const telegramApi = {
@@ -488,7 +502,10 @@ export const botApi = {
     window.electronAPI.getBotAudience(platform),
 };
 
+export type LineImageRelay = NonNullable<Parameters<typeof window.electronAPI.lineImageRelays>[0]>;
+
 export const lineApi = {
+  imageRelays: (update?: LineImageRelay): Promise<LineImageRelay[]> => window.electronAPI.lineImageRelays(update),
   getSettings: (): Promise<LineSettingsSnapshot> => window.electronAPI.getLineSettings(),
   listChats: (account?: string): Promise<LineChatListResult> => window.electronAPI.listLineChats(account),
   listSelfTargets: (account?: string): Promise<LineSelfTargetListResult> => window.electronAPI.listLineSelfTargets(account),
@@ -513,7 +530,7 @@ export const lineApi = {
 };
 
 export const lineAccountsApi = {
-  list: (): Promise<LineAccountsResult> => window.electronAPI.listLineAccounts(),
+  list: (written?: string): Promise<LineAccountsResult> => window.electronAPI.listLineAccounts(written),
   label: (id: string, label: string): Promise<LineAccountsResult> => window.electronAPI.labelLineAccount(id, label),
   logout: (id: string, history: 'keep' | 'delete'): Promise<LineAccountsResult> => window.electronAPI.logoutLineAccount(id, history),
   setScope: (scope: string): Promise<LineAccountsResult> => window.electronAPI.setLineAccountScope(scope),
@@ -545,6 +562,32 @@ export const socketBotApi = {
     window.electronAPI.onSocketBotRuntime(cb),
 };
 
+export const peopleApi = {
+  save: (id: string | null, patch: PersonPatch): Promise<PersonSaveResult> => window.electronAPI.savePerson(id, patch),
+  remove: (id: string): Promise<YobiApiSnapshot> => window.electronAPI.removePerson(id),
+  directory: (): Promise<PersonDirectoryEntry[]> => window.electronAPI.listPeopleConversations(),
+  read: (person: string, conversation: string): Promise<PersonConversationDoc | null> =>
+    window.electronAPI.readPersonConversation(person, conversation),
+  copy: (person: string, conversation: string): Promise<string | null> => window.electronAPI.copyPersonConversation(person, conversation),
+};
+
+export const yobiApi = {
+  getSettings: (): Promise<YobiApiSnapshot> => window.electronAPI.getYobiApiSettings(),
+  updateEnabled: (enabled: boolean): Promise<YobiApiActionResult> => window.electronAPI.updateYobiApiEnabled(enabled),
+  updateServer: (patch: YobiApiServerPatch): Promise<YobiApiActionResult> => window.electronAPI.updateYobiApiServer(patch),
+  updateModel: (targetUrl: string): Promise<YobiApiActionResult> => window.electronAPI.updateYobiApiModel(targetUrl),
+  createKey: (name: string): Promise<YobiApiKeyResult> => window.electronAPI.createYobiApiKey(name),
+  renameYobiApiKey: (id: string, name: string): Promise<YobiApiSnapshot> => window.electronAPI.renameYobiApiKey(id, name),
+  grantFlow: (id: string, flowId: string, granted: boolean): Promise<YobiApiSnapshot> => window.electronAPI.setYobiApiKeyFlow(id, flowId, granted),
+  removeKey: (id: string): Promise<YobiApiSnapshot> => window.electronAPI.removeYobiApiKey(id),
+  connectYobiPhone: (request: YobiConnectRequest = {}): Promise<YobiConnectResult> => window.electronAPI.connectYobiPhone(request),
+  endYobiPairing: (id?: string): Promise<YobiApiSnapshot> => window.electronAPI.endYobiPairing(id),
+  allowYobiJoin: (id: string, as: YobiJoinAs): Promise<YobiJoinResult> => window.electronAPI.allowYobiJoin(id, as),
+  setYobiLogin: (login: { name: string; password: string } | null, person?: string): Promise<YobiLoginResult> => window.electronAPI.setYobiLogin(login, person),
+  dropYobiJoin: (id?: string): Promise<YobiApiSnapshot> => window.electronAPI.dropYobiJoin(id),
+  onChanged: (cb: (snapshot: YobiApiSnapshot) => void) => window.electronAPI.onYobiApiChanged(cb),
+};
+
 export const dataKeyApi = {
   getStatus: (name: string): Promise<DataKeyStatus> => window.electronAPI.getDataKeyStatus(name),
   update: (name: string, value: string): Promise<{ ok: boolean }> => window.electronAPI.updateDataKey(name, value),
@@ -572,6 +615,7 @@ export const emailApi = {
 
 export const byokApi = {
   getSettings: (): Promise<ByokSettingsSnapshot> => window.electronAPI.getByokSettings(),
+  onChanged: (cb: () => void): (() => void) => window.electronAPI.onByokChanged(cb),
   saveInstance: (req: ByokInstanceSaveRequest): Promise<{ ok: boolean; snapshot: ByokSettingsSnapshot }> =>
     window.electronAPI.saveByokInstance(req),
   deleteInstance: (id: string): Promise<{ ok: boolean; snapshot: ByokSettingsSnapshot }> =>
@@ -642,6 +686,7 @@ export const skillsApi = {
   cancelDraft: (): Promise<void> => window.electronAPI.cancelSkillDraft(),
   draftModel: (): Promise<string> => window.electronAPI.getSkillDraftModel(),
   checkUpdates: (): Promise<AgentSkillView[]> => window.electronAPI.checkSkillUpdates(),
+  agentAccess: (request: AccessRequest): Promise<AgentAccessView> => window.electronAPI.agentAccess(request),
   trustedCommands: (): Promise<TrustedCommand[]> => window.electronAPI.listTrustedCommands(),
   removeTrustedCommand: (entry: Pick<TrustedCommand, 'program' | 'verb'>): Promise<TrustedCommand[]> => window.electronAPI.removeTrustedCommand(entry),
   clearTrustedCommands: (): Promise<TrustedCommand[]> => window.electronAPI.clearTrustedCommands(),
@@ -652,8 +697,8 @@ export const userMemoryApi = {
   get: (): Promise<UserMemorySnapshot> => window.electronAPI.getUserMemory(),
   setEnabled: (enabled: boolean): Promise<UserMemorySnapshot> => window.electronAPI.setUserMemoryEnabled(enabled),
   add: (text: string): Promise<MemoryEditResult> => window.electronAPI.addUserMemory(text),
-  update: (id: string, text: string): Promise<MemoryEditResult> => window.electronAPI.updateUserMemory(id, text),
-  remove: (id: string): Promise<MemoryEditResult> => window.electronAPI.deleteUserMemory(id),
+  update: (id: string, text: string, shown: string): Promise<MemoryEditResult> => window.electronAPI.updateUserMemory(id, text, shown),
+  remove: (id: string, shown: string): Promise<MemoryEditResult> => window.electronAPI.deleteUserMemory(id, shown),
   clear: (): Promise<UserMemorySnapshot> => window.electronAPI.clearUserMemory(),
   undo: (note: MemoryNote): Promise<{ ok: boolean; snapshot: UserMemorySnapshot }> => window.electronAPI.undoUserMemoryNote(note),
   setBotSelf: (change: BotSelfChange): Promise<UserMemorySnapshot> => window.electronAPI.setUserMemoryBotSelf(change),
@@ -756,7 +801,7 @@ export const shellApi = {
 };
 
 export const composerEditorApi = {
-  open: (text: string): Promise<string | null> => window.electronAPI.openComposerEditor(text),
+  open: (text: string, kind?: 'code'): Promise<string | null> => window.electronAPI.openComposerEditor(text, kind),
   finish: (id: string): Promise<string | null> => window.electronAPI.finishComposerEditor(id),
   onEvent: (cb: (event: ComposerEditorEventPayload) => void) => window.electronAPI.onComposerEditorEvent(cb),
   getSettings: (): Promise<ExternalEditorSettings> => window.electronAPI.getExternalEditorSettings(),
@@ -807,6 +852,7 @@ export const attachmentApi = {
   stashBytes: (request: AttachmentStashRequest): Promise<StashedAttachment> =>
     window.electronAPI.stashAttachmentBytes(request),
   fromClipboard: (): Promise<StashedAttachment | null> => window.electronAPI.attachmentFromClipboard(),
+  left: (paths: string[]): Promise<Pick<StashedAttachment, 'path' | 'size'>[]> => window.electronAPI.attachmentsLeft(paths),
   pastePaths: (): Promise<string[]> => window.electronAPI.clipboardPastePaths(),
   takeRegionCapture: (): Promise<StashedAttachment | null> => window.electronAPI.takeRegionCapture(),
   onRegionCaptureReady: (cb: () => void): (() => void) => window.electronAPI.onRegionCaptureReady(cb),
@@ -819,6 +865,11 @@ export const backupApi = {
   inspect: (zipPath: string): Promise<BackupInspectResult> => window.electronAPI.backupInspect(zipPath),
   import: (zipPath: string, categories: BackupCategoryId[]): Promise<BackupImportResult> =>
     window.electronAPI.backupImport(zipPath, categories),
+  restorePoints: (): Promise<RestorePointInfo[]> => window.electronAPI.restorePointList(),
+  putBack: (id: string): Promise<BackupImportResult> => window.electronAPI.restorePointApply(id),
+  deleteRestorePoint: (id: string): Promise<boolean> => window.electronAPI.restorePointDelete(id),
+  onRestorePointsChanged: (cb: (points: RestorePointInfo[]) => void): (() => void) =>
+    window.electronAPI.onRestorePointsChanged(cb),
 };
 
 export const windowApi = {
@@ -827,8 +878,14 @@ export const windowApi = {
   onTrackpadGesture: (cb: (event: TrackpadGestureEvent) => void) => window.electronAPI.onTrackpadGesture(cb),
   respondCloseDialog: (action: 'quit' | 'hide', remember: boolean): void =>
     window.electronAPI.respondCloseDialog(action, remember),
-  respondAgentConfirm: (id: string, choice: AgentConfirmChoice): void =>
-    window.electronAPI.respondAgentConfirm(id, choice),
+  respondAgentConfirm: (id: string, choice: AgentConfirmChoice, answer?: FormAnswer): Promise<ConfirmReply> =>
+    window.electronAPI.respondAgentConfirm(id, choice, answer),
+  previewAgentConfirm: (id: string, answer: FormAnswer): Promise<FormPreviewReply> =>
+    window.electronAPI.previewAgentConfirm(id, answer),
+};
+
+export const widgetApi = {
+  read: (query: WidgetQuery): Promise<WidgetReply> => window.electronAPI.readWidget(query),
 };
 
 export const ipcEvents = {
@@ -838,17 +895,22 @@ export const ipcEvents = {
   onOutputFilesChanged: (cb: () => void) => window.electronAPI.onOutputFilesChanged(cb),
   onConversationMoved: (cb: (event: ConversationMovedEvent) => void) => window.electronAPI.onConversationMoved(cb),
   onChatTurn: (cb: (event: ChatTurnEvent) => void) => window.electronAPI.onChatTurn(cb),
+  getChatRuns: () => window.electronAPI.getChatRuns(),
+  onChatRuns: (cb: (runs: ChatRun[]) => void) => window.electronAPI.onChatRuns(cb),
   onUiNotification: (cb: (payload: UiNotificationPayload) => void) =>
     window.electronAPI.onUiNotification(cb),
   onNavigateSettings: (cb: (category?: string) => void) => window.electronAPI.onNavigateSettings(cb),
   onShowCloseDialog: (cb: () => void) => window.electronAPI.onShowCloseDialog(cb),
   onAgentConfirm: (cb: (payload: AgentConfirmPayload) => void) => window.electronAPI.onAgentConfirm(cb),
-  onAgentConfirmDismiss: (cb: (id: string) => void) => window.electronAPI.onAgentConfirmDismiss(cb),
+  onAgentConfirmDismiss: (cb: (id: string, answered: boolean) => void) => window.electronAPI.onAgentConfirmDismiss(cb),
   onFlowCreated: (cb: (flow: FlowDefinition) => void) => window.electronAPI.onFlowCreated(cb),
   onFlowUpdated: (cb: (flow: FlowDefinition) => void) => window.electronAPI.onFlowUpdated(cb),
   onFlowRemoved: (cb: (flowId: string) => void) => window.electronAPI.onFlowRemoved(cb),
+  onFlowsChanged: (cb: () => void) => window.electronAPI.onFlowsChanged(cb),
   onNotifyOnCompleteChanged: (cb: (enabled: boolean) => void) =>
     window.electronAPI.onNotifyOnCompleteChanged(cb),
+  onNotifyRefusedChanged: (cb: (refused: boolean) => void) =>
+    window.electronAPI.onNotifyRefusedChanged(cb),
   onLaunchAtStartupChanged: (cb: (enabled: boolean) => void) =>
     window.electronAPI.onLaunchAtStartupChanged(cb),
   onCloseToTrayChanged: (cb: (enabled: boolean) => void) =>
@@ -872,7 +934,7 @@ export const ipcEvents = {
 export const flowApi = {
   getAll: (): Promise<FlowDefinition[]> => window.electronAPI.getFlows(),
   previewSchedule: (trigger: TriggerConfig): Promise<SchedulePreview> => window.electronAPI.previewSchedule(trigger),
-  save: (flow: FlowDefinition, source?: FlowSaveSource, reviewed?: boolean): Promise<FlowDefinition | null> =>
+  save: (flow: FlowDefinition, source?: FlowSaveSource, reviewed?: boolean): Promise<FlowSaveReply> =>
     reviewed ? window.electronAPI.saveFlow(flow, source, true) : window.electronAPI.saveFlow(flow, source),
   listVersions: (flowId: string): Promise<FlowVersionList> => window.electronAPI.listFlowVersions(flowId),
   restoreVersion: (flowId: string, vid: string): Promise<FlowVersionRestoreResult> =>
@@ -887,8 +949,8 @@ export const flowApi = {
   reorderFlows: (orderedIds: string[]): Promise<FlowDefinition[]> =>
     window.electronAPI.reorderFlows(orderedIds),
   execute: (flowId: string): Promise<FlowExecutionResult> => window.electronAPI.executeFlow(flowId),
-  runChatCommand: (flowId: string, command: string, input: string, conversationPath?: string, progressId?: string, modelUrl?: string): Promise<ChatCommandResult> =>
-    window.electronAPI.runChatCommand(flowId, command, input, conversationPath, progressId, modelUrl),
+  runChatCommand: (flowId: string, command: string, input: string, conversationPath?: string, progressId?: string, modelUrl?: string, attachments?: string[]): Promise<ChatCommandResult> =>
+    window.electronAPI.runChatCommand(flowId, command, input, conversationPath, progressId, modelUrl, attachments),
   onChatCommandProgress: (cb: (payload: { progressId: string; progress: StepProgress }) => void) =>
     window.electronAPI.onChatCommandProgress(cb),
   abort: (flowId: string): Promise<boolean> => window.electronAPI.abortFlow(flowId),
@@ -909,8 +971,8 @@ export const agentApi = {
     window.electronAPI.runAgentCommand(goal, targetUrl, runId, conversationPath, attachments, mcpServerIds, web, knowledgeOnly, knowledgeFiles),
   setConversationConnectors: (filePath: string, serverIds: string[], web?: boolean, agent?: boolean, knowledgeOnly?: boolean, knowledgeFiles?: KnowledgeFileScope): Promise<boolean> =>
     window.electronAPI.setConversationConnectors(filePath, serverIds, web, agent, knowledgeOnly, knowledgeFiles),
-  resume: (runId: string, answer?: string, providerUrl?: string): Promise<AgentCommandResult> =>
-    window.electronAPI.resumeAgentRun(runId, answer, providerUrl),
+  resume: (runId: string, answer?: string, providerUrl?: string, attachments?: string[]): Promise<AgentCommandResult> =>
+    window.electronAPI.resumeAgentRun(runId, answer, providerUrl, attachments),
   cancel: (runId: string, takeBack?: boolean): Promise<boolean> => window.electronAPI.cancelAgentRun(runId, takeBack),
   note: (runId: string, text: string): Promise<boolean> => window.electronAPI.noteAgentRun(runId, text),
   listResumable: (): Promise<AgentRunSummary[]> => window.electronAPI.listResumableAgentRuns(),
@@ -922,7 +984,7 @@ export const agentApi = {
 export const rssApi = {
   hasCheckpoint: (stepId: string): Promise<boolean> => window.electronAPI.rssHasCheckpoint(stepId),
   clearCheckpoint: (stepId: string): Promise<boolean> => window.electronAPI.rssClearCheckpoint(stepId),
-  discoverFeed: (siteUrl: string): Promise<FeedCandidate[]> => window.electronAPI.rssDiscoverFeed(siteUrl),
+  discoverFeed: (siteUrl: string): Promise<FeedDiscoveryResult> => window.electronAPI.rssDiscoverFeed(siteUrl),
   previewFeed: (request: FeedPreviewRequest): Promise<FeedPreviewResult> => window.electronAPI.rssPreviewFeed(request),
   cancelPreview: (slot: string): Promise<boolean> => window.electronAPI.rssCancelPreview(slot),
   analyzeKinds: (request: FeedKindsRequest): Promise<FeedKindsResult> => window.electronAPI.rssAnalyzeKinds(request),
@@ -961,7 +1023,7 @@ export const knowledgeApi = {
   sync: (id: string): Promise<boolean> => window.electronAPI.kbSync(id),
   openCitation: (url: string): Promise<boolean> => window.electronAPI.kbOpenCitation(url),
   openFolder: (id: string): Promise<boolean> => window.electronAPI.kbOpenFolder(id),
-  files: (id: string): Promise<{ files: KnowledgeFile[]; analysis: KnowledgeAnalysisEvent[] }> => window.electronAPI.kbFiles(id),
+  files: (id: string, rel?: string): Promise<{ files: KnowledgeFile[]; analysis: KnowledgeAnalysisEvent[] }> => window.electronAPI.kbFiles(id, rel),
   fileDetail: (id: string, rel: string): Promise<KnowledgeFileDetail | null> => window.electronAPI.kbFileDetail(id, rel),
   filePreview: (id: string, rel: string): Promise<KnowledgeFilePreview | null> => window.electronAPI.kbFilePreview(id, rel),
   search: (id: string, query: string): Promise<KnowledgeSearchResult | null> => window.electronAPI.kbSearch(id, query),
@@ -984,5 +1046,10 @@ export const pttBoardApi = {
   findBoards: (query: string): Promise<PttBoardChoice[]> => window.electronAPI.pttFindBoards(query),
   preview: (request: PttBoardPreviewRequest): Promise<PttBoardPreviewResult> => window.electronAPI.pttPreviewBoard(request),
   cancelPreview: (slot: string): Promise<boolean> => window.electronAPI.pttCancelPreview(slot),
+};
+
+export const pricePageApi = {
+  preview: (request: PricePageRequest): Promise<PricePagePreview> => window.electronAPI.pricePagePreview(request),
+  cancelPreview: (slot: string): Promise<boolean> => window.electronAPI.pricePageCancelPreview(slot),
 };
 

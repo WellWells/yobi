@@ -1,3 +1,4 @@
+import { NotPublishedError } from '../rail/railData';
 import { browserHeaders, railText } from '../rail/railHttp';
 import { DAY_MINUTES, addDays, isIsoDate } from '../rail/railTime';
 import { stationNode } from './metroTypes';
@@ -106,6 +107,13 @@ export const tymcSource: NetworkSource = {
         : Promise.resolve(null),
     ]);
     return tymcQuote(page, previous, from, to, when);
+  },
+  async serviceDay(from, to, date, deps) {
+    const page = await fetchTymcSearch(checkStation(from), checkStation(to), date, deps);
+    const { rows, horizon } = page;
+    if (page.date === date && rows.length === 0 && horizon !== null && date > horizon) throw new NotPublishedError(timetableNotes(page, date)[0]);
+    if (page.date !== date || (rows.length === 0 && horizon === null)) throw new Error(timetableNotes(page, date)[0]);
+    return { trains: page.rows.map((row) => ({ minute: row.depart, arrive: row.arrive, type: row.type })) };
   },
 };
 

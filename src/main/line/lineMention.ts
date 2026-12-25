@@ -14,6 +14,10 @@ export interface MentionSpan {
   end: number;
 }
 
+export function taggedIds(spans: readonly Pick<MentionSpan, 'id'>[]): string[] {
+  return [...new Set(spans.map(({ id }) => id || `@${MENTION_ALL_LABEL}`))].sort();
+}
+
 export interface MentionTarget {
   id: string;
   name: string;

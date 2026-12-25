@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Box, Group, Image, Text, UnstyledButton } from '@mantine/core';
 import type { TurnButton } from '../../../../shared/conversationDoc';
-import { turnMediaUrl } from '../../../../shared/turnMedia';
+import { mediaSrc } from '../../utils/mediaSrc';
 import styles from './TurnPickTiles.module.css';
 
 export const TurnPickTiles: React.FC<{ buttons: readonly TurnButton[]; onPress: (commandLine: string) => void }> = ({ buttons, onPress }) => {
@@ -12,7 +12,7 @@ export const TurnPickTiles: React.FC<{ buttons: readonly TurnButton[]; onPress: 
         <UnstyledButton key={button.i} className={styles.tile} onClick={() => onPress(button.i)}>
           {button.p && !missing.has(button.p) && (
             <Image
-              src={turnMediaUrl(button.p)}
+              src={mediaSrc(button.p)}
               alt=""
               className={styles.picture}
               onError={() => setMissing((prev) => new Set(prev).add(button.p ?? ''))}

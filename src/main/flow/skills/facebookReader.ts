@@ -1,3 +1,4 @@
+import { load } from 'cheerio';
 import { sendLog } from '../../helpers';
 import { fetchRawResponse } from '../../pageLoader';
 import { getSiteAccountStatus, siteSession } from '../../siteAccounts';
@@ -304,15 +305,29 @@ async function withPostText(read: FacebookRead, postId: string, signedIn: boolea
   const owner = parseFacebookUrl(read.thread.focal.link) ? new URL(read.thread.focal.link).pathname.split('/')[1] : '';
   const post = postId && owner ? parseFacebookUrl(`${ORIGIN}/${owner}/posts/${postId}/`) : null;
   if (!post) return read;
+  const until = Date.now() + ASK_AGAIN_WITHIN_MS;
+  let words = '';
+  let opening = '';
   try {
-    const { status, text } = await page(post.url, signedIn, signal);
-    const words = status < 400 ? readPostPage(readFacebookPage(text), post)?.thread.focal.text ?? '' : '';
-    return words ? { ...read, thread: { ...read.thread, focal: { ...read.thread.focal, text: words } } } : read;
+    for (let ask = 0; ask <= EMPTY_PAGE_RETRIES && Date.now() < until; ask += 1) {
+      const { status, text, finalUrl } = await page(post.url, signedIn, signal);
+      const found = status < 400 ? readPostPage(readFacebookPage(text), post) : null;
+      words = found?.thread.focal.text ?? '';
+      if (found || status >= 400 || isSignInWall(finalUrl, text)) break;
+      opening ||= openingOf(text, post.id);
+    }
   } catch (err) {
     signal?.throwIfAborted();
     sendLog(`📘 [Facebook] The photo's post text was unreadable: ${err instanceof Error ? err.message : String(err)}`);
-    return read;
   }
+  words ||= opening;
+  return words ? { ...read, thread: { ...read.thread, focal: { ...read.thread.focal, text: words } } } : read;
+}
+
+function openingOf(html: string, postId: string): string {
+  const $ = load(html.slice(0, Math.max(0, html.indexOf('</head>'))));
+  const meta = (name: string): string => ($(`meta[property="og:${name}"]`).attr('content') ?? '').trim();
+  return meta('url').includes(postId) ? meta('description') : '';
 }
 
 async function readWith(ref: FacebookRef, signedIn: boolean, options: ReadOptions): Promise<PageRead> {
@@ -390,6 +405,20 @@ function signInRequired(url: string, allowed: boolean): FlowUserError {
   );
 }
 
+const EMPTY_PAGE_RETRIES = 2;
+const ASK_AGAIN_WITHIN_MS = 20_000;
+
+async function readPublic(ref: FacebookRef, options: ReadOptions): Promise<PageRead> {
+  const until = Math.min(Date.now() + ASK_AGAIN_WITHIN_MS, options.deadline ?? Infinity);
+  let read = await readWith(ref, false, options);
+  for (let again = 0; again < EMPTY_PAGE_RETRIES; again += 1) {
+    if (read.value || read.status >= 400 || read.wall || read.unavailable || Date.now() >= until) break;
+    sendLog('📘 [Facebook] The public page came without its post — asking again');
+    read = await readWith(ref, false, options);
+  }
+  return read;
+}
+
 function noAccess(url: string): FlowUserError {
   return new FlowUserError(
     'flow.error.facebookNoAccess',
@@ -450,7 +479,7 @@ export async function readFacebookThread(url: string, options: ReadOptions = { c
       sendLog(`📘 [Facebook] Signed-in read failed: ${err instanceof Error ? err.message : String(err)} — reading the public page instead`);
     }
   }
-  const read = await readWith(ref, false, options);
+  const read = await readPublic(ref, options);
   if (!read.value && read.status < 400 && (!signedIn || signInEnded)) throw signInRequired(ref.url, allowed);
   if (!read.value && (read.wall || read.unavailable) && signedInEmpty) throw noAccess(ref.url);
   if (read.value) sendLog(`📘 [Facebook] Read — ${read.value.focal.media.length} media, ${read.value.replies.length} comment(s)`);

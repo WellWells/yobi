@@ -11,12 +11,14 @@ export interface LineSelfAccountSource {
   name: string;
   service: () => Promise<LineSelfService>;
   scanTokens: () => Promise<string[]>;
+  sendsAs?: () => Promise<{ id: string; service: () => Promise<LineSelfService> } | null>;
 }
 
 export interface LineSelfAccounts {
   list: LineSelfAccountSource[];
   scope: string;
   none?: 'botOff' | 'pcOff';
+  partial?: true;
 }
 
 export function botAccountSources(
@@ -78,9 +80,9 @@ export class GroupOwners {
     const key = `${account}|${chatId}`;
     const cached = this.known.get(key);
     if (cached && this.now() - cached.at < MEMBERSHIP_TTL_MS) return cached.member;
-    const member = await this.deps.inGroup(account, chatId).catch(() => false);
-    this.known.set(key, { member, at: this.now() });
-    return member;
+    const member = await this.deps.inGroup(account, chatId).catch(() => null);
+    if (member !== null) this.known.set(key, { member, at: this.now() });
+    return member === true;
   }
 }
 
@@ -99,6 +101,21 @@ export function lendFrom(id: string, service: () => Promise<LineSelfService>): L
     const next = queue.then(run, run);
     queue = next.catch(() => undefined);
     return next;
+  };
+}
+
+export function sendsOf(source: LineSelfAccountSource, own: LineSelfAccountLink['lend']): Pick<LineSelfService, 'send' | 'sendFiles'> {
+  const lends = new Map<string, LineSelfAccountLink['lend']>();
+  const through = async <T>(run: (service: LineSelfService, tokens?: () => Promise<string[]>) => Promise<T>): Promise<T> => {
+    const other = await source.sendsAs?.();
+    if (!other) return own((service) => run(service));
+    const lend = lends.get(other.id) ?? lendFrom(other.id, other.service);
+    lends.set(other.id, lend);
+    return lend((service) => run(service, async () => []));
+  };
+  return {
+    send: (req) => through((service, tokens) => service.send(tokens ? { ...req, tokens } : req)),
+    sendFiles: (req) => through((service, tokens) => service.sendFiles(tokens ? { ...req, tokens } : req)),
   };
 }
 

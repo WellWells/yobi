@@ -7,6 +7,7 @@ import { inWriteOrder, replaceFile, writeFileAtomic } from '../../atomicWrite';
 import { conversationPathKey } from '../../conversationPaths';
 import { resolveConversationPath } from '../../conversationIndex';
 import { sendLog } from '../../helpers';
+import { currentTempChat } from '../../tempChatScope';
 
 const RUNS_DIRNAME = 'agent-runs';
 const STALE_AFTER_MS = 7 * 24 * 60 * 60 * 1_000;
@@ -86,6 +87,11 @@ export function dropUnansweredAsk(turns: AgentTurnRecord[]): AgentTurnRecord[] {
   return turns.filter((turn) => !isPendingAsk(turn));
 }
 
+export function askedOfRun({ goal, reply, attachments = [] }: AgentRunState): { prompt: string; attachments: string[] } {
+  if (!reply) return { prompt: goal, attachments };
+  return { prompt: reply.text, attachments: reply.files > 0 ? attachments.slice(-reply.files) : [] };
+}
+
 export function isStale(state: AgentRunState, nowMs: number): boolean {
   const updated = Date.parse(state.updatedAt);
   return Number.isFinite(updated) && nowMs - updated > STALE_AFTER_MS;
@@ -115,7 +121,12 @@ function normalizeRunState(state: AgentRunState): AgentRunState {
   return { ...rest, turns: rest.turns.map(withSubagentSteps), ...(ids.length > 0 ? { mcpServerIds: ids } : {}) };
 }
 
-export function saveRunState(state: AgentRunState): Promise<void> {
+export function keepWithTempChat(state: AgentRunState): void {
+  currentTempChat()?.runs.set(state.runId, structuredClone(state));
+}
+
+export async function saveRunState(state: AgentRunState): Promise<void> {
+  if (currentTempChat()?.runs.has(state.runId)) return keepWithTempChat(state);
   const file = runFile(state.runId);
   return inWriteOrder(file, async () => {
     await fs.mkdir(runsDir(), { recursive: true });
@@ -124,6 +135,8 @@ export function saveRunState(state: AgentRunState): Promise<void> {
 }
 
 export async function loadRunState(runId: string): Promise<AgentRunState | null> {
+  const ofTempChat = currentTempChat()?.runs.get(runId);
+  if (ofTempChat !== undefined) return structuredClone(ofTempChat);
   try {
     const parsed = JSON.parse(await fs.readFile(runFile(runId), 'utf-8'));
     return isRunState(parsed) ? normalizeRunState(parsed) : null;
@@ -133,7 +146,9 @@ export async function loadRunState(runId: string): Promise<AgentRunState | null>
   }
 }
 
-export function deleteRunState(runId: string): Promise<void> {
+export async function deleteRunState(runId: string): Promise<void> {
+  const ofTempChat = currentTempChat()?.runs;
+  if (ofTempChat?.has(runId)) return void ofTempChat.set(runId, null);
   const file = runFile(runId);
   return inWriteOrder(file, () => fs.rm(file, { force: true }));
 }

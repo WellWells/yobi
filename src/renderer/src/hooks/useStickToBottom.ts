@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, type RefObject } from 'react';
+import { isTypingTarget } from '../utils/domUtils';
 import { scrollBehavior } from '../utils/motion';
 
 const NEAR_BOTTOM_PX = 80;
@@ -78,7 +79,8 @@ export function useStickToBottom(
     container.addEventListener(RELEASE_FOLLOW_EVENT, release);
 
     const observer = new ResizeObserver(() => {
-      if (!following.current) return;
+      const writing = content.contains(document.activeElement) && isTypingTarget(document.activeElement);
+      if (!following.current || writing) return;
       container.scrollTop = container.scrollHeight;
       last = readMetrics(container);
     });

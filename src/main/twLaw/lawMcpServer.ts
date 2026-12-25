@@ -1,9 +1,11 @@
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
-import { createToolServer, type ToolServer } from '../mcp/inProcessServer';
+import { createToolServer, ToolResultWithWidgets, type ToolServer } from '../mcp/inProcessServer';
+import { alsoNamed } from '../rail/railToolAliases';
 import type { ArticleRow, LawIndex, LawRow } from './lawIndex';
 import { datasetDate, lawUrl, parseArticleSpec, splitLawAndArticles, ymd } from './lawText';
 import { readLaborEdition } from './lawEditions';
 import { readWageAdjustments } from './lawWages';
+import { lawWidget } from './lawWidget';
 
 export const LAW_SERVER_NAME = 'Taiwan Law';
 
@@ -47,11 +49,12 @@ export const LAW_TOOLS: Tool[] = [
     inputSchema: {
       type: 'object',
       properties: {
-        law: { type: 'string', description: 'The law name or short name; "民法第184條" also works' },
+        law: { type: 'string', description: 'The law name or short name; "民法第184條" also works', ...alsoNamed('law_name', 'name') },
         as_of: { type: 'string', description: 'Event date YYYY-MM-DD: read the published edition of 勞動基準法, 勞工退休金條例 or 勞資爭議處理法 on or before this date. Requires articles. Check effective dates separately.' },
         articles: {
           type: 'string',
           description: 'Article numbers: one (24, 184-1, 第184條之1), a list (24、32) or a range (1~5, 第24條至第26條). Leave out for the outline',
+          ...alsoNamed('article', 'article_no', 'article_number', 'article_numbers', 'numbers'),
         },
       },
       required: ['law'],
@@ -224,7 +227,9 @@ async function find(deps: LawMcpDeps, args: Record<string, unknown>): Promise<un
 async function articles(deps: LawMcpDeps, args: Record<string, unknown>): Promise<unknown> {
   const typed = requireString(args.law, 'law');
   const split = splitLawAndArticles(typed);
-  const spec = articleNumbers(args.articles) ?? split.articles;
+  const given = articleNumbers(args.articles);
+  const inName = given && split.articles ? parseArticleSpec(split.articles) : null;
+  const spec = given ? (inName?.items.length && !inName.unreadable.length ? `${split.articles}、${given}` : given) : split.articles;
   if (args.as_of !== undefined) return readLaborEdition(split.law, requireString(args.as_of, 'as_of'), spec || '');
   const index = await deps.index();
   const law = resolveLaw(index, split.law);
@@ -247,7 +252,7 @@ async function articles(deps: LawMcpDeps, args: Record<string, unknown>): Promis
   if (rows.length === 0) notes.push(`${law.name} has no article ${spec}; it has ${law.articles} articles. Read the outline (leave articles out) to see the numbers.`);
   if (rows.length >= ARTICLES_MAX) notes.push(`At most ${ARTICLES_MAX} articles per call; ask for the next range for more.`);
   if (law.abolished) notes.push('This law is abolished: its text is history, not the law in force.');
-  return fitList(
+  const read = fitList(
     (count) => ({
       ...head,
       articles: rows.slice(0, count).map((row) => articleOut(law, row)),
@@ -257,6 +262,8 @@ async function articles(deps: LawMcpDeps, args: Record<string, unknown>): Promis
     rows.length,
     'articles',
   );
+  const widget = lawWidget(index, law, rows);
+  return widget ? new ToolResultWithWidgets(read, [widget]) : read;
 }
 
 function outline(index: LawIndex, law: LawRow, head: Record<string, unknown>): Record<string, unknown> {

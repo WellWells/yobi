@@ -18,10 +18,10 @@ import type { FlowVariable } from '../../../../../shared/types';
 
 const WHOLE_SETTING = new RegExp(`^\\{\\{\\s*${FLOW_VAR_PREFIX}\\.([^}\\s]+)\\s*\\}\\}$`);
 
-export function feedSettingName(address: string, variables: readonly FlowVariable[] | undefined): string | null {
-  const key = WHOLE_SETTING.exec(address.trim())?.[1];
-  if (!key) return null;
-  return variables?.find((variable) => variable.key === key)?.label.trim() || key;
+function wholeSettingName(value: string, variables: readonly FlowVariable[] | undefined): string | null {
+  const key = WHOLE_SETTING.exec(value.trim())?.[1];
+  const variable = variables?.find((one) => one.key === key);
+  return variable ? variable.label.trim() || variable.key : null;
 }
 
 export const RssConfig: React.FC<SkillConfigProps> = ({ step, onChange, t, flowVariables }) => {
@@ -31,9 +31,9 @@ export const RssConfig: React.FC<SkillConfigProps> = ({ step, onChange, t, flowV
   const [hasRecord, clearRecord] = useSeenRecord(step.id, rssApi);
   const [openedWith] = useState(address);
   const [touched, setTouched] = useState(false);
-  const setting = feedSettingName(address, flowVariables);
+  const setting = wholeSettingName(address, flowVariables);
   const previewable = isPreviewableFeedUrl(address);
-  const skipSetting = feedSettingName(step.config.skip ?? '', flowVariables);
+  const skipSetting = wholeSettingName(step.config.skip ?? '', flowVariables);
 
   const setUrl = useCallback((value: string) => {
     onChange({ ...step.config, url: value });

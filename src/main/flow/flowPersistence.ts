@@ -2,6 +2,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { writeFileAtomic } from '../atomicWrite';
 import { sendLog } from '../helpers';
+import { Mutex } from './lanes';
 import { getFlowDataDir } from './paths';
 import { migrateRemovedTargetUrl } from '../../shared/types';
 import type { FlowDefinition } from '../../shared/types';
@@ -72,9 +73,13 @@ async function keepUnreadFile(target: string): Promise<void> {
   unread = false;
 }
 
-export async function saveFlowsToDisk(flows: FlowDefinition[]): Promise<void> {
-  const target = getFlowsPath();
-  await fs.mkdir(path.dirname(target), { recursive: true });
-  if (unread) await keepUnreadFile(target);
-  await writeFileAtomic(target, JSON.stringify(flows, null, 2));
+const saves = new Mutex();
+
+export function saveFlowsToDisk(flows: FlowDefinition[]): Promise<void> {
+  return saves.runExclusive(async () => {
+    const target = getFlowsPath();
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    if (unread) await keepUnreadFile(target);
+    await writeFileAtomic(target, JSON.stringify(flows, null, 2));
+  });
 }

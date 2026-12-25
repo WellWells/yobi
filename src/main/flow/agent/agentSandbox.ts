@@ -1,3 +1,8 @@
+import { logAccess } from './agentAccessLog';
+import { agentAccess, readFilter } from './agentAccess';
+import type { ReadFilter } from './agentAccess';
+import { limitsAgentFiles } from '../../../shared/agentAccess';
+import type { AccessReason } from '../../../shared/agentAccess';
 import { existsSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
@@ -5,8 +10,7 @@ import * as path from 'node:path';
 import { app } from 'electron';
 import type { SkillType } from '../../../shared/types';
 import { getOutputDir } from '../../files';
-import { yobiDownloadsDir } from '../../downloadsCache';
-import { resolveWritePath } from '../skills/fileOps';
+import { downloadsFolder, resolveWritePath, workspacePath } from '../skills/fileOps';
 import { sensitivePathReason } from './sensitivePaths';
 import { withTypographyFallback } from './agentPathTypography';
 import { chatMediaDir } from '../../chatMedia';
@@ -17,14 +21,6 @@ import { isNonLocal, isWithinRoots, resolveReal } from './rootContainment';
 export { isWithinRoots, isWithinRootsReal } from './rootContainment';
 
 export const WORKSPACE_FOLDER = 'the workspace folder (Downloads/Yobi)';
-
-function workspacePath(): string {
-  try {
-    return yobiDownloadsDir();
-  } catch {
-    return '';
-  }
-}
 
 interface ReadFolder {
   name: string;
@@ -105,6 +101,8 @@ function inside(dir: string, file: string): string | null {
 
 export async function agentReadPathFor(file: string): Promise<string | null> {
   const workspace = workspacePath();
+  const filter = await agentReadFilter();
+  if (filter && await filter(file) !== 'allowed') return null;
   const own = workspace ? inside(workspace, file) : null;
   if (own && !READ_FOLDERS[own.split('/')[0].toLowerCase()]) return own;
   for (const folder of Object.values(READ_FOLDERS)) {
@@ -131,8 +129,22 @@ export async function withAgentReadPath(
   return { ...config, [field]: await resolveAgentReadPath(raw) };
 }
 
-export async function getAgentFileRoots(): Promise<string[]> {
-  const roots: string[] = [await agentWorkspaceDir(), await getOutputDir()];
+export async function agentReadFilter(): Promise<ReadFilter | undefined> {
+  if (!limitsAgentFiles(agentAccess())) return undefined;
+  const filter = await readFilter(await agentWorkspaceDir(false));
+  if (!filter) return undefined;
+  return async (file, real, tree) => {
+    if (real || isNonLocal(file) || !(await isRemoteDrive(file))) return filter(file, real, tree);
+    const roots = (await getAgentFileRoots(false)).filter((root) => isWithinRoots(file, [root]));
+    if (!roots.length) return 'nonlocal';
+    const target = await resolveReal(file);
+    if (!isWithinRoots(target, await Promise.all(roots.map(resolveReal)))) return 'nonlocal';
+    return filter(file, target, tree);
+  };
+}
+
+export async function getAgentFileRoots(create = true): Promise<string[]> {
+  const roots: string[] = [await agentWorkspaceDir(create), await getOutputDir()];
   for (const folder of Object.values(READ_FOLDERS)) {
     const dir = folderDir(folder);
     if (dir) roots.push(dir);
@@ -144,8 +156,9 @@ export async function getAgentWriteRoots(): Promise<string[]> {
   return [await agentWorkspaceDir()];
 }
 
-export async function agentWorkspaceDir(): Promise<string> {
+export async function agentWorkspaceDir(create = true): Promise<string> {
   const dir = workspacePath() || await getOutputDir();
+  if (!create) return dir;
   await fs.mkdir(dir, { recursive: true });
   return dir;
 }
@@ -165,6 +178,7 @@ async function targetPathForTool(
   if (tool === 'file_write') {
     return resolveAgentWritePath(config.folder ?? '', config.filename ?? '');
   }
+  if (tool === 'file_download') return path.join(downloadsFolder(config.folder), 'download');
   return undefined;
 }
 
@@ -180,10 +194,14 @@ export async function denyReasonForFileTool(
   roots: string[],
   readAnywhere = false,
 ): Promise<string | null> {
-  const write = tool === 'file_write';
+  const write = tool === 'file_write' || tool === 'file_download';
   const rawFields = write ? [config.folder, config.filename] : tool === 'file_list' ? [config.directory] : tool === 'file_read' ? [config.path] : [];
   const spelling = rawFields.map((raw) => (raw ? driveRelativeReason(raw) ?? unexpandedVariableReason(raw) : null)).find((reason) => reason !== null);
-  if (spelling) return spelling;
+  const action = write ? 'write' : tool === 'file_list' ? 'list' : 'read';
+  if (spelling) {
+    logAccess(action, 'invalid_path', { target: rawFields.filter(Boolean).join(' / ') });
+    return spelling;
+  }
   const resolved = await targetPathForTool(tool, config);
   if (resolved === undefined) return null;
 
@@ -196,23 +214,43 @@ export async function denyReasonForFileTool(
   const deny = (): string => template.replace('%s', shown);
   const offDisk = (): string => (anywhere ? NETWORK_DENIAL.replace('%s', shown) : deny());
 
-  if (isNonLocal(resolved)) return offDisk();
+  const decision = await checkAgentPath(resolved, roots, write, readAnywhere);
+  logAccess(action, decision.reason, { target: resolved });
+  switch (decision.reason) {
+    case 'allowed': return null;
+    case 'protected': return SENSITIVE_DENIAL(decision.detail ?? 'protected location');
+    case 'nonlocal': return offDisk();
+    case 'blocked': case 'outside':
+      return 'access denied: this path is restricted by the user in Agent permissions. Do not retry it or use another tool to bypass the restriction.';
+    default: return deny();
+  }
+}
+
+export async function checkAgentPath(
+  resolved: string, roots: string[], write: boolean, readAnywhere: boolean,
+): Promise<{ reason: AccessReason; detail?: string }> {
+  const anywhere = readAnywhere && !write;
+  if (isNonLocal(resolved)) return { reason: 'nonlocal' };
   const realNamed = await Promise.all(roots.map((root) => resolveReal(root)));
   const underNamed = isWithinRoots(resolved, roots) || isWithinRoots(resolved, realNamed);
-  if (!underNamed && await isRemoteDrive(resolved)) return offDisk();
+  if (!underNamed && await isRemoteDrive(resolved)) return { reason: 'nonlocal' };
 
   const appPrivate = appPrivateDirs();
   const sensitive = sensitivePathReason(resolved, roots, appPrivate);
-  if (sensitive) return SENSITIVE_DENIAL(sensitive);
+  if (sensitive) return { reason: 'protected', detail: sensitive };
 
-  const realRoots = write ? await Promise.all((await getAgentWriteRoots()).map((root) => resolveReal(root))) : realNamed;
+  const realRoots = write ? [await resolveReal(await agentWorkspaceDir(false))] : realNamed;
   const realTarget = await resolveReal(resolved);
-  if (isNonLocal(realTarget) && !isWithinRoots(realTarget, realRoots)) return offDisk();
+  if (isNonLocal(realTarget) && !isWithinRoots(realTarget, realRoots)) return { reason: 'nonlocal' };
   if (realTarget !== resolved) {
     const realPrivate = await Promise.all(appPrivate.map((dir) => resolveReal(dir)));
     const sensitiveReal = sensitivePathReason(realTarget, [...realNamed, ...realRoots], [...appPrivate, ...realPrivate]);
-    if (sensitiveReal) return SENSITIVE_DENIAL(sensitiveReal);
+    if (sensitiveReal) return { reason: 'protected', detail: sensitiveReal };
   }
-  if (anywhere) return null;
-  return isWithinRoots(realTarget, realRoots) ? null : deny();
+  if (!anywhere && !isWithinRoots(realTarget, realRoots)) return { reason: write ? 'workspace' : 'account' };
+  if (!write && limitsAgentFiles(agentAccess())) {
+    const filter = await readFilter(await agentWorkspaceDir(false));
+    if (filter) return { reason: await filter(resolved, realTarget) };
+  }
+  return { reason: 'allowed' };
 }

@@ -2,6 +2,7 @@ import {
   BOT_BUILTIN_COMMAND_KEYS,
   BOT_COMMAND_RE,
   BUILTIN_NEW_COMMAND,
+  BUILTIN_STOP_COMMAND,
   DEFAULT_BUILTIN_COMMANDS,
   DEFAULT_PROVIDER_COMMANDS,
   PROVIDERS,
@@ -37,7 +38,7 @@ const PROVIDER_DESCRIPTION_KEYS: Record<Provider, string> = {
 };
 
 const BOT_RESERVED_STATIC_COMMANDS = [
-  'start', 'init', 'status', 'restart', 'groups', 'users', 'invite', 'pair', 'help', BUILTIN_NEW_COMMAND,
+  'start', 'init', 'status', 'restart', 'groups', 'users', 'invite', 'pair', 'help', BUILTIN_NEW_COMMAND, BUILTIN_STOP_COMMAND,
 ];
 
 const BOT_STATIC_COMMANDS = [

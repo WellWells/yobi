@@ -8,9 +8,17 @@ import type { ResearchProgress } from '../../shared/researchProgress';
 import type { SearchAsker } from '../search/types';
 import type { RecipientDirectory } from '../../shared/botRecipients';
 import type { StepProgress } from '../../shared/stepProgress';
+import type { TurnStockChart } from '../../shared/stockChart';
+import type { TurnWeatherChart } from '../../shared/weatherChart';
+import type { TurnWidget } from '../../shared/widgets/turnWidgets';
 import type { LineCarouselItem } from '../line/pickCarousel';
 import type { LineFlowMenu } from '../line/flowMenu';
 import type { TelegramStickerApi } from '../stickerStore/telegramSet';
+
+export interface KeptFlowIds {
+  flowIds: string[];
+  stepIds: string[];
+}
 
 export type LogCallback = (log: FlowExecutionLog) => void;
 
@@ -25,6 +33,10 @@ export interface FlowExecutorDeps {
   getWorkerWin: () => BrowserWindow | null;
   onStepOutput?: (fields: Record<string, string>) => void;
   onResearchProgress?: (progress: ResearchProgress) => void;
+  onStockChart?: (chart: TurnStockChart) => void;
+  onWeatherChart?: (chart: TurnWeatherChart) => void;
+  onWidget?: (widget: TurnWidget) => void;
+  drawsWidgets?: boolean;
   researchAsker?: SearchAsker;
   onStepProgress?: (progress: StepProgress) => void;
   onMaybeDelivered?: (maybe: boolean) => void;
@@ -36,6 +48,8 @@ export interface FlowExecutorDeps {
   deleteTelegramMessage?: (chatId: number, messageId: number) => Promise<boolean>;
   telegramStickers?: () => TelegramStickerApi;
   getPairedUsers?: () => Array<{ userId: number; username?: string; firstName?: string }>;
+  imageRelayId?: (source: string) => string | null;
+  sendImageRelay?: (source: string, files: readonly string[], compression?: string, signal?: AbortSignal) => Promise<void>;
   sendLineMessage?: (userId: string, text: string) => Promise<void>;
   sendLineImage?: (userId: string, imageUrl: string) => Promise<void>;
   sendLineVideo?: (userId: string, videoUrl: string, previewUrl: string) => Promise<void>;
@@ -44,7 +58,7 @@ export interface FlowExecutorDeps {
   getLinePairedUsers?: () => Array<{ userId: string; displayName?: string }>;
   sendSocketBot?: (platform: SocketBotPlatform, chatId: string, message: FlowBotMessage) => Promise<void>;
   getSocketBotPairedUsers?: (platform: SocketBotPlatform) => Array<{ userId: string; displayName?: string }>;
-  lineAccount?: (arg: string) => Promise<{ id: string; name: string } | null>;
+  lineAccount?: (arg: string) => Promise<{ id: string; name: string; signedOut?: true; ended?: true } | null>;
   getBotRecipients?: () => Promise<RecipientDirectory>;
   captureMarkdown?: (
     payload: MarkdownCapturePayload,
@@ -94,6 +108,8 @@ export interface FlowExecutorDeps {
     caption?: string,
     authorizedPaths?: string[],
     replyTo?: number,
+    imageCompression?: string,
+    asFiles?: boolean,
   ) => Promise<void>;
   telegramSendersUntil?: (signal: AbortSignal) => TelegramSenders;
 }
@@ -110,10 +126,12 @@ export interface FlowBotMessage extends SocketBotOutgoing {
 }
 
 export interface BotSendExtras {
+  imageCompression?: string;
   buttons?: {
     flowId: string;
     userId?: number;
     items: FlowButton[];
   };
   replyTo?: number;
+  whole?: boolean;
 }

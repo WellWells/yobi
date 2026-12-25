@@ -7,13 +7,72 @@
   overflow-wrap: anywhere;
 }
 
+.name {
+  font-weight: 600;
+}
+
+.name[data-sub] {
+  font-weight: 500;
+}
+
+.hint {
+  line-height: 1.6;
+}
+
 .control {
   max-width: 100%;
 }
 
+.control:has([data-row-value]) {
+  margin-left: auto;
+}
+
 @container (max-width: 28rem) {
-  .row:not(:has([role='switch'])) > .label,
-  .row:not(:has([role='switch'])) > .control {
+  .row:not(:has([role='switch'], [data-row-value])) > .label,
+  .row:not(:has([role='switch'], [data-row-value])) > .control {
     flex-basis: 100%;
+  }
+}
+
+@media (pointer: coarse) and (max-width: 899px) {
+  .name,
+  .name[data-sub] {
+    font-weight: 400;
+  }
+
+  .hint {
+    line-height: 1.45;
+  }
+
+  .control {
+    margin-left: auto;
+  }
+
+  .row:has([role='switch']) > .label {
+    flex-basis: 6rem;
+  }
+
+  .row > .control:has([data-fills], :global(.mantine-SegmentedControl-root), :global(.mantine-TextInput-root)) {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .control :global(.mantine-SegmentedControl-root) {
+    width: 100%;
+  }
+
+  .control :global(.mantine-SegmentedControl-control) {
+    flex: 1 1 0 !important;
+    min-width: max-content;
+  }
+
+  .row:has(> .control [data-row-value], > .control [data-stepper], > .control > button:only-child) > .label {
+    flex-basis: 7rem;
+  }
+
+  .row:has(> .control [data-row-value], > .control [data-stepper], > .control > button:only-child) > .control {
+    flex: 0 1 auto;
+    min-width: 0;
+    margin-left: auto;
   }
 }

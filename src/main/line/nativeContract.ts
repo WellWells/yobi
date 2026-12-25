@@ -4,7 +4,7 @@ import type { MessageRow } from './schema';
 export const NATIVE_CORE_UNAVAILABLE = 'NATIVE_CORE_UNAVAILABLE' as const;
 export const NATIVE_CORE_UNAVAILABLE_TEXT = 'LINE native send core is unavailable';
 
-export const NATIVE_CORE_VERSION = '1.4.0';
+export const NATIVE_CORE_VERSION = '1.5.0';
 
 export type NativeClientEnv = Record<string, string>;
 
@@ -47,6 +47,8 @@ export interface NativeSquareMessage {
   threadMid: string;
   threadRoot: boolean;
   state: number;
+  sender?: string;
+  sync?: string;
 }
 
 export interface NativeSquareReply {
@@ -55,6 +57,7 @@ export interface NativeSquareReply {
   lastEventAt: number;
   syncToken: string;
   continuation: string;
+  unsent?: string[];
 }
 
 export interface NativeSquareResult {

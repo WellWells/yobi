@@ -2,13 +2,13 @@ import React from 'react';
 import { Stack, Text } from '@mantine/core';
 import { AppTextarea } from '../../../components/AppTextarea';
 import { SelectDropdown } from '../../../components/SelectDropdown';
-import { hostPlatform } from '../../../utils/hostPlatform';
+import { computerPlatform } from '../../../utils/computerPlatform';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
 import { hiddenShellCharacter } from '../../../../../shared/shellHiddenCharacter';
 import type { SkillConfigProps } from './types';
 
-const IS_WINDOWS = hostPlatform === 'win32';
-const IS_MAC = hostPlatform === 'darwin';
+const IS_WINDOWS = computerPlatform === 'win32';
+const IS_MAC = computerPlatform === 'darwin';
 
 const SYSTEM_SHELL = 'auto';
 

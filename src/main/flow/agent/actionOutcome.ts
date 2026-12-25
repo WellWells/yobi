@@ -1,31 +1,55 @@
 import { UNSENT_NOTICE_KEYS } from './toolContracts';
-import type { InterpretedResult, OutcomeNotice, VerificationResult } from './toolContracts';
+import type { FailureClass, InterpretedResult, OutcomeNotice, VerificationResult } from './toolContracts';
+import { sentButNotFound, wasMade } from './evidenceLedger';
 import type { ActionRecord } from './evidenceLedger';
+import type { AgentWriteOutcome } from './writeOutcome';
 import { toolTitleKey } from './contractRegistry';
+import { maskSecrets } from './secretMask';
 import { readableToolId } from '../../../shared/agentStepLabel';
 
 export { readableToolId };
 
 export function resultCheckLine(result: InterpretedResult): string {
+  return maskSecrets(resultCheck(result), false);
+}
+
+function resultCheck(result: InterpretedResult): string {
   switch (result.outcome) {
     case 'claimed': return `RESULT CHECK: CLAIMED — ${result.summary}.`;
     case 'review_opened': return `RESULT CHECK: REVIEW WINDOW OPENED — ${result.summary}.`;
     case 'partial': return `RESULT CHECK: PARTIAL — ${result.summary}.`;
     case 'uncertain': return `RESULT CHECK: UNCLEAR — ${result.summary}. Do not claim it worked.`;
     case 'failed':
-      return `RESULT CHECK: FAILED — ${result.summary}. Nothing changed.${result.failure === 'not_found'
+      return `RESULT CHECK: FAILED — ${result.summary}.${nothingChanged(result) ? ' Nothing changed.' : ' The answer does not say whether anything changed before it failed: look before repeating it.'}${result.failure === 'not_found'
         ? ' Find the item again with a (read) tool instead of resending this call.'
         : ''}`;
     default: return '';
   }
 }
 
-export function verificationLine(result: VerificationResult): string {
+const UNSENT_KEYS: ReadonlySet<string> = new Set(Object.values(UNSENT_NOTICE_KEYS));
+const REFUSED = new Set<FailureClass>(['not_found', 'invalid_args', 'permission', 'unavailable']);
+
+function nothingChanged(result: InterpretedResult): boolean {
+  return REFUSED.has(result.failure ?? 'unknown') || UNSENT_KEYS.has(result.notice?.key ?? '');
+}
+
+export function verificationLine(result: VerificationResult, accepted = false): string {
+  const evidence = maskSecrets(result.evidence, false);
   switch (result.status) {
-    case 'verified': return `RESULT CHECK: VERIFIED — ${result.evidence}.`;
-    case 'not_found': return `RESULT CHECK: NOT VERIFIED — the tool said it was done, but ${result.evidence}. Do not claim it worked.`;
-    default: return `RESULT CHECK: COULD NOT VERIFY — ${result.evidence}. Say it could not be confirmed.`;
+    case 'verified': return `RESULT CHECK: VERIFIED — ${evidence}.`;
+    case 'not_found': return accepted
+      ? `RESULT CHECK: ACCEPTED, NOT CONFIRMED — the tool took it for sending, but ${evidence}. That is no proof that it was not sent: tell the user it was accepted and could not be confirmed, and do not send it again by yourself.`
+      : `RESULT CHECK: NOT VERIFIED — the tool said it was done, but ${evidence}. Do not claim it worked.`;
+    default: return `RESULT CHECK: COULD NOT VERIFY — ${evidence}. Say it could not be confirmed.`;
   }
+}
+
+export function writesMade(records: readonly ActionRecord[]): AgentWriteOutcome {
+  const made = records.filter((record) => wasMade(record) && (record.verification?.status !== 'not_found' || sentButNotFound(record)));
+  const unconfirmed = made.filter((record) => record.verification?.status !== 'verified'
+    && (record.outcome === 'uncertain' || record.outcome === 'partial' || sentButNotFound(record))).length;
+  return { attempted: made.length, succeeded: made.length - unconfirmed, ...(unconfirmed > 0 ? { unconfirmed } : {}) };
 }
 
 export function recordNotice(record: ActionRecord): OutcomeNotice | null {
@@ -52,6 +76,7 @@ export function heldBackNotice(record: ActionRecord, later: readonly ActionRecor
   if (record.verdict !== 'blocked') return null;
   if (laterCallGotPast(record, later)) return null;
   if (record.reasons?.[0]?.code === 'prior_action_unchecked' && record.recheck) return earlierChangeNotice(record);
+  if (record.reasons?.[0]?.code === 'already_made') return null;
   const key = HELD_BACK_KEYS[record.reasons?.[0]?.code ?? ''] ?? 'agent.outcome.heldBack.other';
   return { key, vars: { tool: record.tool } };
 }
@@ -60,11 +85,11 @@ function earlierChangeNotice(record: ActionRecord): OutcomeNotice {
   const recheck = record.recheck!;
   const time = hhmm(recheck.at);
   if (recheck.outcome === 'review_opened') return { key: 'agent.outcome.heldBack.windowOpen', vars: { tool: record.tool, time } };
+  const found = recheck.verification?.status === 'verified' || recheck.verification?.status === 'not_found';
+  if (found && recheck.verification?.notice) return recheck.verification.notice;
   if (recheck.outcome === 'partial' || recheck.outcome === 'uncertain') {
     return recheck.notice ?? { key: 'agent.outcome.heldBack.other', vars: { tool: record.tool } };
   }
-  const found = recheck.verification?.status === 'verified' || recheck.verification?.status === 'not_found';
-  if (found && recheck.verification?.notice) return recheck.verification.notice;
   return { key: 'agent.outcome.heldBack.doneEarlier', vars: { tool: record.tool, time } };
 }
 
@@ -99,8 +124,6 @@ function laterCallGotPast(record: ActionRecord, later: readonly ActionRecord[]):
     && next.tool === record.tool);
 }
 
-const UNSENT_KEYS: ReadonlySet<string> = new Set(Object.values(UNSENT_NOTICE_KEYS));
-
 function footerNotice(record: ActionRecord, later: readonly ActionRecord[]): OutcomeNotice | null {
   const notice = recordNotice(record);
   if (notice && UNSENT_KEYS.has(notice.key) && laterCallGotPast(record, later)) return null;
@@ -122,18 +145,35 @@ function noticeText(record: ActionRecord, notice: OutcomeNotice, translate: Tran
   return translate(notice.key, vars).trim();
 }
 
+function editedNotice(record: ActionRecord): OutcomeNotice | null {
+  const went = record.outcome === 'succeeded' || record.outcome === 'claimed';
+  if (!record.edited?.length || !went || record.verification?.status === 'not_found') return null;
+  return { key: record.risk === 'external' ? 'agent.outcome.editedSent' : 'agent.outcome.editedDone', vars: { tool: record.tool } };
+}
+
 export function buildActionFooter(
   records: readonly ActionRecord[],
   translate: Translate,
 ): string {
   const lines = [...new Set(records
-    .map((record, index) => {
-      const notice = footerNotice(record, records.slice(index + 1));
-      return notice ? noticeText(record, notice, translate) : '';
-    })
+    .flatMap((record, index) => [footerNotice(record, records.slice(index + 1)), editedNotice(record)]
+      .map((notice) => (notice ? noticeText(record, notice, translate) : '')))
     .filter(Boolean))];
   if (lines.length === 0) return '';
   return [`**${translate('agent.outcome.heading', {})}**`, ...lines.map((line) => `- ${line}`)].join('\n');
+}
+
+function foundDone(record: ActionRecord): boolean {
+  return record.verification?.status === 'verified'
+    || (record.verdict === 'blocked' && record.recheck?.verification?.status === 'verified');
+}
+
+export function unsettledLines(records: readonly ActionRecord[], translate: Translate): string[] {
+  return [...new Set(records.flatMap((record, index) => {
+    const notice = foundDone(record) ? null : footerNotice(record, records.slice(index + 1));
+    if (!notice) return [];
+    return [maskSecrets(noticeText(record, { key: notice.key, vars: { ...notice.vars, ...notice.modelVars } }, translate), false)];
+  }))].filter(Boolean);
 }
 
 export function withActionFooter(answer: string, footer: string): string {
@@ -150,6 +190,8 @@ function hhmm(iso: string): string {
 function statusOf(record: ActionRecord): string {
   if (record.confirmed === 'denied') return 'DECLINED BY THE USER';
   if (record.verification?.status === 'verified') return `VERIFIED (${record.verification.evidence})`;
+  if (record.pending) return 'STARTED, RESULT UNKNOWN (it may have gone through; never repeat it by yourself)';
+  if (sentButNotFound(record)) return `ACCEPTED, NOT CONFIRMED (${record.verification?.evidence ?? ''}; no proof that it was not sent, never send it again by yourself)`;
   if (record.verification?.status === 'not_found') return `SAID DONE, BUT NOT FOUND (${record.verification.evidence})`;
   switch (record.outcome) {
     case 'review_opened': return 'REVIEW WINDOW OPENED (nothing saved, nothing sent)';
@@ -169,7 +211,7 @@ export function renderActionLines(records: readonly ActionRecord[], limit = EARL
   const lines: string[] = [];
   let used = 0;
   for (const record of [...ran].reverse()) {
-    const line = `- ${hhmm(record.at)} ${record.server} ${record.label} → ${statusOf(record)}`.replace(/\s+/g, ' ');
+    const line = maskSecrets(`- ${hhmm(record.at)} ${record.server} ${record.label} → ${statusOf(record)}`, false).replace(/\s+/g, ' ');
     if (used + line.length > EARLIER_ACTIONS_MAX_CHARS) break;
     lines.unshift(line);
     used += line.length + 1;

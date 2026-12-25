@@ -6,6 +6,7 @@ import {
   cut, firstLine, flagged, isHttpUrl, isNamed, lines, list, missing, num, ok, outputPart, parts, t, unset, value, wholeRef,
 } from './core';
 import { describeRef, scopeAt, sourceOf } from './refs';
+import { LLM_ACTION, TRANSLATE_ACTION } from '../../../../../shared/actions';
 import type { StepSummary, StepSummaryContext, Summarizer } from './types';
 
 const ROLE_OPENING = /^(你是|您是|你现在是|你現在是|you are|you're|act as)/i;
@@ -55,6 +56,8 @@ const llm: Summarizer = (step, ctx) => {
     : ok(task, parts(source, tools, model, exported));
   if (ctx.modelLabel && provider && isByokTargetUrl(provider) && !model) return flagged(summary, 'error', t(ctx, 'flow.summary.llm.keyMissing'));
   if (skill && ctx.lookup?.skillName && !skillName) return flagged(summary, 'error', t(ctx, 'flow.summary.llm.skillMissing', { skill }));
+  const [refused] = LLM_ACTION.check(step.config);
+  if (refused) return flagged(summary, 'error', t(ctx, refused.code === 'llmPalette' ? 'flow.summary.llm.badPalette' : 'flow.summary.llm.badExportWidth'));
   return summary;
 };
 
@@ -101,7 +104,9 @@ const translate: Summarizer = (step, ctx) => {
   const what = from
     ? t(ctx, 'flow.summary.translate.fromTo', { from: languageName(ctx, from), to: languageName(ctx, to) })
     : t(ctx, 'flow.summary.translate.to', { to: languageName(ctx, to) });
-  return isNamed(step, ctx.t) ? ok(step.label.trim(), parts(what, source)) : ok(what, source);
+  const summary = isNamed(step, ctx.t) ? ok(step.label.trim(), parts(what, source)) : ok(what, source);
+  const [refused] = TRANSLATE_ACTION.check({ to, from });
+  return refused ? flagged(summary, 'error', t(ctx, `flow.error.${refused.code}`)) : summary;
 };
 
 const LEADING_COMMENT = /^\s*\/\/\s*(.+)$/;

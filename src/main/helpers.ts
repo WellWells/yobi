@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import type { UiNotificationPayload, WorkerAttention } from '../shared/types';
 import { canonicalProviderUrl, IPC, PROVIDER_URLS } from '../shared/types';
 import { appendLogLine, fileStamp } from './logFile';
+import { eventWithoutClipboard, withoutClipboard } from './clipboardPrivacy';
 import { currentLogTag } from './logScope';
 import { relaunchArgs } from './relaunchFlag';
 
@@ -69,7 +70,8 @@ export function relaunchApp(reason = 'restart requested'): void {
 
 export function sendLog(text: string): void {
   const tag = currentLogTag();
-  const msg = tag ? `[${tag}] ${text}` : text;
+  const safe = withoutClipboard(text);
+  const msg = tag ? `[${tag}] ${safe}` : safe;
   const now = new Date();
   const time = now.toLocaleTimeString('en-GB', { hour12: false });
   console.log(`[${time}] ${msg}`);
@@ -78,10 +80,23 @@ export function sendLog(text: string): void {
   appendLogLine(line);
 }
 
+let tellBrowsers: ((channel: string, args: unknown[]) => void) | null = null;
+let browsersOver: (() => void) | null = null;
+
+export function setWebBroadcast(send: (channel: string, args: unknown[]) => void, startOver?: () => void): void {
+  tellBrowsers = send;
+  browsersOver = startOver ?? null;
+}
+
+export function startBrowsersOver(): void {
+  browsersOver?.();
+}
+
 export function sendToRenderer(channel: string, ...args: unknown[]): void {
   if (_mainWin && !_mainWin.isDestroyed()) {
     _mainWin.webContents.send(channel, ...args);
   }
+  tellBrowsers?.(channel, eventWithoutClipboard(args));
 }
 
 export function getMainWindow(): BrowserWindow | null {
@@ -141,19 +156,37 @@ export interface NativeDeliveryEvents {
 
 export function watchNativeDelivery(
   notification: NativeDeliveryEvents,
-  onUndelivered: (reason: string) => void,
+  onUndelivered: (reason: string, refused: boolean) => void,
   graceMs: number = NATIVE_SHOW_GRACE_MS,
+  onDelivered: () => void = () => {},
 ): void {
+  let shown = false;
   let settled = false;
-  const settle = (reason: string | null): void => {
+  const undelivered = (reason: string, refused: boolean): void => {
     if (settled) return;
     settled = true;
     clearTimeout(timer);
-    if (reason !== null) onUndelivered(reason);
+    onUndelivered(reason, refused);
   };
-  const timer = setTimeout(() => settle(`no show within ${graceMs} ms`), graceMs);
-  notification.once('show', () => settle(null));
-  notification.once('failed', (_event, error) => settle(`failed: ${error}`));
+  const timer = setTimeout(() => {
+    if (!shown) return undelivered(`no show within ${graceMs} ms`, false);
+    settled = true;
+    onDelivered();
+  }, graceMs);
+  notification.once('show', () => { shown = true; });
+  notification.once('failed', (_event, error) => undelivered(`failed: ${error}`, true));
+}
+
+let _systemRefusesNotices = false;
+
+export function systemRefusesNotices(): boolean {
+  return _systemRefusesNotices;
+}
+
+function setSystemRefusesNotices(refused: boolean): void {
+  if (_systemRefusesNotices === refused) return;
+  _systemRefusesNotices = refused;
+  sendToRenderer(IPC.NOTIFY_REFUSED_CHANGED, refused);
 }
 
 function emitNotification(
@@ -187,15 +220,24 @@ function emitNotification(
     const reveal = _settingsCategoryReveal;
     notification.on('click', () => reveal('bots'));
   }
+  if (action?.id === 'open-connector-settings' && _settingsCategoryReveal) {
+    const reveal = _settingsCategoryReveal;
+    notification.on('click', () => reveal('connectors'));
+  }
+  if (action?.id === 'open-device-settings' && _settingsCategoryReveal) {
+    const reveal = _settingsCategoryReveal;
+    notification.on('click', () => reveal('phone'));
+  }
   if (action?.id === 'open-site-verification' && action.site && _siteVerificationOpener) {
     const { site } = action;
     const open = _siteVerificationOpener;
     notification.on('click', () => open(site));
   }
-  watchNativeDelivery(notification, (reason) => {
+  watchNativeDelivery(notification, (reason, refused) => {
     appendLogLine(`[${fileStamp(new Date())}] Native notification not shown (${reason}); falling back to the in-app toast`);
     showInApp();
-  });
+    if (refused) setSystemRefusesNotices(true);
+  }, NATIVE_SHOW_GRACE_MS, () => setSystemRefusesNotices(false));
   notification.show();
 }
 

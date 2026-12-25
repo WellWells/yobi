@@ -11,7 +11,8 @@
     "skipLibCheck": true,
     "resolveJsonModule": true,
     "esModuleInterop": true,
-    "outDir": "out"
+    "allowImportingTsExtensions": true,
+    "noEmit": true
   },
   "include": [
     "package.json",

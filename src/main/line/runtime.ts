@@ -177,6 +177,8 @@ export class LineRuntime {
 
       if (this.server?.isListening() && this.currentSecret === secret && this.currentPort === port) {
         if (this.currentToken !== token) {
+          this.deps.onBotUserId?.('');
+          this.dispatcher.clearImages();
           this.client = createLineClient(token);
           this.currentToken = token;
           this.deps.onLog('[line] channel access token updated');
@@ -254,8 +256,12 @@ export class LineRuntime {
     await client.pushFlex(userId, lineMenuMessage({ ...menu, text: formatLineText(menu.text) }));
   }
 
+  ready(): Promise<void> {
+    return this.retry.ready();
+  }
+
   private async requireClient(): Promise<LineClient> {
-    await this.retry.ready();
+    await this.ready();
     if (!this.client) throw new Error('LINE bot is not running');
     return this.client;
   }
@@ -310,11 +316,12 @@ export class LineRuntime {
     this.updateStatus(status);
   }
 
-  private push(to: string, text: string): Promise<void> {
-    return safePush(this.client, to, text, this.deps.onLog);
+  private async push(to: string, text: string): Promise<void> {
+    await safePush(this.client, to, text, this.deps.onLog);
   }
 
   private async stopInternal(): Promise<void> {
+    this.dispatcher.clearImages();
     this.client = null;
     this.account = undefined;
     this.deps.onBotUserId?.('');

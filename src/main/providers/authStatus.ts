@@ -8,8 +8,7 @@ import { isPerplexitySessionCookie } from './perplexitySession';
 import { DEEPSEEK_SIGN_IN_URL, isDeepseekSignedIn, noteDeepseekSignedIn } from './deepseekSession';
 import { PROVIDER_URLS, AUTH_PROVIDERS } from '../../shared/types';
 import type { AccountStatus, AuthProvider, Provider } from '../../shared/types';
-
-const WORKER_PARTITION = 'persist:gemini';
+import { WORKER_PARTITION } from '../workerPartition';
 
 interface AuthProviderConfig {
   loginUrl: string;

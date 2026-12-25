@@ -4,8 +4,11 @@ import type {
   ActionBoundary, Args, ConfirmPolicy, ContractCheck, DescribedRow, Fact, GateReason, InterpretedResult,
   LedgerView, ReadCaller, ToolContract, ToolRisk, VerificationResult,
 } from '../toolContracts';
+import { escapeText, shownList, textRow } from './lineContractParts';
+import { bareAddresses } from './mailFacts';
+import { applyThunderbirdEdits, composeThunderbirdMail, precheckThunderbirdMail } from './thunderbirdForm';
 import {
-  accountForFolder, emailsIn, extractThunderbirdFacts, findIdentity, identities, identityLabel,
+  accountForFolder, actingIdentity, emailsIn, extractThunderbirdFacts, findIdentity, identities, identityLabel,
   isOwnAuthor, mentionedByUser, messageLabel, normalizeSubject, rowsOf, TB_FOLDER, TB_MESSAGE,
 } from './thunderbirdFacts';
 import type { MailIdentity } from './thunderbirdFacts';
@@ -338,14 +341,6 @@ function interpretFor(tool: string, kind: Kind) {
   };
 }
 
-function actingIdentity(tool: string, args: Args, ledger: LedgerView): MailIdentity | undefined {
-  const from = str(args.from);
-  if (from) return findIdentity(ledger, from);
-  if (tool === 'replyToMessage' || tool === 'forwardMessage') return accountForFolder(ledger, str(args.folderPath));
-  const all = identities(ledger);
-  return all.length === 1 ? all[0] : undefined;
-}
-
 async function verifyStored(tool: string, args: Args, at: string, ledger: LedgerView, read: ReadCaller): Promise<VerificationResult> {
   const drafts = tool === 'saveDraft';
   const original = targetFact(ledger, args);
@@ -400,7 +395,7 @@ function targetKeyFor(tool: string) {
       case 'saveDraft': return str(args.subject).trim() ? `draft:${normalizeSubject(str(args.subject))}` : null;
       case 'replyToMessage': return str(args.messageId) ? `reply:${str(args.messageId)}` : null;
       case 'forwardMessage': return str(args.messageId) ? `forward:${str(args.messageId)}` : null;
-      case 'sendMail': return `mail:${str(args.to).toLowerCase()}:${normalizeSubject(str(args.subject))}`;
+      case 'sendMail': return `mail:${bareAddresses(str(args.to)).sort().join(',')}:${normalizeSubject(str(args.subject))}`;
       case 'deleteMessages': return Array.isArray(args.messageIds) ? `delete:${[...args.messageIds].map(String).sort().join(',')}` : null;
       default: return null;
     }
@@ -429,19 +424,23 @@ function describeFor(tool: string) {
       rows.push(identity ? { key: 'account', value: identityLabel(identity) } : { key: 'account', value: '', valueKey: 'agent.mcp.confirm.defaultAccount' });
     }
     const target = targetFact(ledger, args);
-    if (target) rows.push({ key: 'target', value: messageLabel(target) });
+    if (target) rows.push({ key: 'target', value: escapeText(messageLabel(target)) });
     if (tool === 'replyToMessage' && target) {
       const others = recipientCount(target, ledger);
       if (args.replyAll === true) rows.push({ key: 'recipients', value: '', valueKey: 'agent.mcp.confirm.recipientsAll', vars: { count: String(others + 1) } });
-      else if (others > 0) rows.push({ key: 'recipients', value: '', valueKey: 'agent.mcp.confirm.recipientsDropped', vars: { count: String(others) } });
-    } else if (str(args.to) || str(args.cc)) {
-      rows.push({ key: 'recipients', value: [str(args.to), str(args.cc)].filter(Boolean).join(', ') });
+      else if (others > 0 && !str(args.to)) rows.push({ key: 'recipients', value: '', valueKey: 'agent.mcp.confirm.recipientsDropped', vars: { count: String(others) } });
     }
+    const named = [str(args.to), str(args.cc), str(args.bcc) ? `Bcc: ${str(args.bcc)}` : ''].filter(Boolean).join(', ');
+    if (named) rows.push({ key: 'recipients', value: escapeText(named) });
+    if (str(args.subject)) rows.push({ key: 'subject', value: escapeText(str(args.subject)) });
     if (Array.isArray(args.messageIds)) {
       const labels = args.messageIds.map((id) => ledger.fact(TB_MESSAGE, String(id))).map((fact, index) => (fact ? messageLabel(fact) : String((args.messageIds as unknown[])[index])));
-      rows.push({ key: 'items', value: labels.join('\n') });
+      rows.push({ key: 'items', value: shownList(labels) });
     }
-    if (str(args.body)) rows.push({ key: 'content', value: clipLine(str(args.body), 300) });
+    if (str(args.body)) rows.push(textRow('content', str(args.body)));
+    if (COMPOSING_TOOLS.has(tool) && Array.isArray(args.attachments) && args.attachments.length > 0) {
+      rows.push({ key: 'items', value: shownList(args.attachments.map((file) => (typeof file === 'string' ? file : str(asRecord(file)?.name)))) });
+    }
     return rows;
   };
 }
@@ -480,6 +479,8 @@ function contractFor(tool: string, kind: Kind): ToolContract {
     }),
     extractFacts: (args, text) => extractThunderbirdFacts(tool, args, text),
     ...(stored ? { verify: (args: Args, at: string, ledger: LedgerView, read: ReadCaller) => verifyStored(tool, args, at, ledger, read) } : {}),
+    ...(COMPOSING_TOOLS.has(tool) ? { precheck: precheckThunderbirdMail } : {}),
+    ...(tool === 'sendMail' ? { compose: composeThunderbirdMail, applyEdits: applyThunderbirdEdits } : {}),
   };
 }
 

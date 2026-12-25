@@ -204,12 +204,15 @@ async function withScannedPages(file: string, text: string, signal?: AbortSignal
 
 export async function extractKbDocument(file: string, uiLanguage: string, signal?: AbortSignal): Promise<KbExtracted> {
   const ext = path.extname(file).toLowerCase();
-  if (isKbImage(file)) return finished(await ocrText(file, 'image', signal), 'full');
+  if (isKbImage(file)) {
+    await (await fs.open(file, 'r')).close();
+    return finished(await ocrText(file, 'image', signal), 'full');
+  }
   const bytes = await fs.readFile(file);
   let text: string;
   if (ext === '.pdf') {
     try {
-      text = await readPdfText(bytes, path.basename(file), KB_PDF_LIMITS);
+      text = await readPdfText(bytes, path.basename(file), KB_PDF_LIMITS, signal);
     } catch (err) {
       if (!isTextlessPdf(err) || !ocrAvailable()) throw err;
       return finished(await ocrText(file, 'pdf', signal), 'full');

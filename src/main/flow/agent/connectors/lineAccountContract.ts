@@ -1,13 +1,13 @@
-import { failedResult } from '../toolContracts';
+import { failedResult, failureWords } from '../toolContracts';
 import type { ActionBoundary, Args, DescribedRow, InterpretedResult, ToolContract } from '../toolContracts';
-import { errorMessage, escapeText, str } from './lineContractParts';
+import { escapeText, str } from './lineContractParts';
 
 function reversible(tool: string, what: string, titleKey: string, target: (args: Args) => string, boundary: ActionBoundary | null): ToolContract {
   return {
     risk: () => 'reversible',
     boundary: () => boundary,
     confirm: () => 'never',
-    interpret: (text, isError): InterpretedResult => (isError ? failedResult(errorMessage(text), tool) : { outcome: 'succeeded', summary: '' }),
+    interpret: (text, isError): InterpretedResult => (isError ? failedResult(failureWords(text), tool) : { outcome: 'succeeded', summary: '' }),
     targetKey: (args) => `${tool}:${target(args)}`,
     describe: (args): DescribedRow[] => [{ key: 'action', value: what }, { key: 'target', value: escapeText(target(args)) }],
     label: (args) => `${what}: ${target(args)}`,

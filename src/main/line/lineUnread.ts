@@ -38,6 +38,7 @@ export interface UnreadOptions {
   includeOfficial?: boolean;
   includeHidden?: boolean;
   perChatLimit?: number;
+  only?: ReadonlySet<string>;
   lineStopped?: boolean;
 }
 
@@ -52,6 +53,7 @@ export async function readUnread(acc: ReaderAccess, opt: UnreadOptions, server: 
   for (const row of rows) {
     if (out.length >= limitChats) break;
     const id = String(row._id ?? '');
+    if (opt.only && !opt.only.has(id)) continue;
     const info = resolveChat(id, maps);
     if (info.type === 'official' && !opt.includeOfficial) continue;
     const o = options.get(id) ?? { hidden: false, muted: false };

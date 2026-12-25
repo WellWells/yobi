@@ -41,7 +41,7 @@ export function truncateToBytes(text: string, maxBytes: number): string {
     if (utf8Len(text.slice(0, mid)) <= maxBytes) lo = mid;
     else hi = mid - 1;
   }
-  return text.slice(0, lo);
+  return text.slice(0, lo).replace(/[\uD800-\uDBFF]$/, '');
 }
 
 export function charsPlusBreaks(text: string): number {

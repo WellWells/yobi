@@ -11,7 +11,7 @@ interface FlowBandButtonProps {
 }
 
 export const FlowBandButton: React.FC<FlowBandButtonProps> = ({ compact, label, icon, tone = 'default', onClick, disabled }) => {
-  const shared = { onClick, disabled };
+  const shared = { onClick, disabled, style: { flexShrink: 0 } };
   if (compact) {
     const iconOnly = { ...shared, size: 30, 'aria-label': label };
     return (

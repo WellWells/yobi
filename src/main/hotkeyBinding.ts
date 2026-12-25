@@ -15,9 +15,11 @@ import { pinsProvider, resolveUrlPrompt } from './urlParser';
 import { providerAttachmentCapacity } from './botChat/attachmentPlan';
 import { runQuickExport } from './quickExport';
 import { runRegionCapture } from './regionCapture';
+import { asAskedNow } from './tempChatScope';
 import type { QueueManager } from './queueManager';
 import type { FlowDefinition } from '../shared/types';
 import { compactPreview } from '../shared/textBudget';
+import { comboLabel } from '../shared/shortcuts';
 
 export interface HotkeyDeps {
   queue: QueueManager;
@@ -28,7 +30,7 @@ let _accessibilityPrompted = false;
 export function bindHotkey(deps: HotkeyDeps): boolean {
   const { queue } = deps;
   const accelerator = config.hotkey.trim();
-  const ok = registerHotkey('main', accelerator, async () => {
+  const ok = registerHotkey('main', accelerator, () => asAskedNow(async () => {
     if (process.platform === 'darwin' && !checkMacosAccessibility()) {
       const langData = getLangCache();
       const title = t(langData, 'hotkey.notify.accessibility.title');
@@ -93,7 +95,7 @@ export function bindHotkey(deps: HotkeyDeps): boolean {
       ...(pinsProvider(resolved) ? { providerPinned: true as const } : {}),
     });
     sendLog(`[${id}] 🔥 Queued for ${getProviderLabel(targetUrl)} (queue size: ${queue.size + 1})`);
-  });
+  }));
 
   if (!accelerator) {
     sendLog('⌨️  Ask hotkey disabled');
@@ -116,7 +118,7 @@ function reportBindFailure(what: string, accelerator: string): void {
   const langData = getLangCache();
   sendWebNotification(
     t(langData, 'hotkey.notify.title'),
-    t(langData, 'hotkey.notify.failed', { hotkey: accelerator }),
+    t(langData, 'hotkey.notify.failed', { hotkey: comboLabel(accelerator, process.platform === 'darwin') }),
     'warning',
   );
 }

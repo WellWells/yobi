@@ -9,6 +9,7 @@ import type { YtdlDownloadResult } from '../../youtubeDownload';
 import { LOW_AAC_MAX_KBPS, MP3_BITRATE_KBPS } from '../../../shared/ytdl';
 import type { YtdlPick } from '../../../shared/ytdl';
 import { siteLabel } from '../../../shared/linkSites/rows';
+import { BILIBILI_PIECE_BYTES } from './bilibiliDownload';
 import { avcStreams, playurlTimelength, streamBytes } from './bilibiliParse';
 import type { AvcStream } from './bilibiliParse';
 import { arr, num, obj, str } from './jsonPick';
@@ -78,7 +79,7 @@ export async function downloadBilibiliStreams(
   const plan = (entry: Json, what: string): SegmentPlan => {
     const url = links.add(streamUrls(entry));
     if (!url) throw new StreamRefusedError(`bilibili gave no address Yobi may fetch for the ${what}`);
-    return progressivePlan(url, info.durationS);
+    return progressivePlan(url, info.durationS, BILIBILI_PIECE_BYTES);
   };
   const common = {
     label,

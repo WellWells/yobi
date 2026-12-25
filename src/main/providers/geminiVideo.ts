@@ -2,6 +2,7 @@ import { isGeminiApiBaseUrl } from '../../shared/types';
 import { estimateTokens } from '../../shared/tokenEstimate';
 import { meterReported } from '../tokenMeter';
 import {
+  assertEndpoint,
   BYOK_CONFIG_INCOMPLETE_PREFIX,
   BYOK_REQUEST_FAILED_PREFIX,
   ByokFailure,
@@ -85,15 +86,13 @@ interface VideoRequest {
 }
 
 async function readVideoOnKey(endpoint: ByokEndpoint, video: VideoRequest, signal?: AbortSignal): Promise<VideoReading> {
-  if (!endpoint.apiKey || !endpoint.model) {
-    throw new Error(`${BYOK_CONFIG_INCOMPLETE_PREFIX}API key and model are required`);
-  }
+  assertEndpoint(endpoint, true);
   const bodyText = await fetchWithByokTimeout(
     interactionsUrl(endpoint.baseUrl),
     {
       method: 'POST',
       headers: { 'x-goog-api-key': endpoint.apiKey, 'Content-Type': 'application/json' },
-      body: JSON.stringify(buildVideoInteraction(endpoint.model, video.url, video.prompt, video.mimeType)),
+      body: JSON.stringify(buildVideoInteraction(endpoint.model ?? '', video.url, video.prompt, video.mimeType)),
     },
     VIDEO_READ_TIMEOUT_MS,
     signal,
@@ -112,12 +111,17 @@ export function describeVideoFile(targetUrl: string, mp4Url: string, signal?: Ab
   return readVideo(targetUrl, { url: mp4Url, prompt: DESCRIBE_PROMPT, mimeType: 'video/mp4' }, signal);
 }
 
+export function onAnotherKey(err: unknown): boolean {
+  return err instanceof ByokFailure
+    || (err instanceof Error && err.message.startsWith(BYOK_CONFIG_INCOMPLETE_PREFIX));
+}
+
 function readVideo(targetUrl: string, video: VideoRequest, signal?: AbortSignal): Promise<VideoReading> {
   return runOnByokKeys(targetUrl, (endpoint) => readVideoOnKey(endpoint, video, signal), {
     signal,
     accept: (endpoint) => isGeminiApiBaseUrl(endpoint.baseUrl),
     noneAccepted: NO_GEMINI_KEY_ERROR,
-    failOver: (err) => err instanceof ByokFailure,
+    failOver: onAnotherKey,
     estimate: (result) => ({ input: 0, output: estimateTokens(result.text) }),
   });
 }

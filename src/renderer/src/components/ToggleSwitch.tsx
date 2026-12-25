@@ -3,6 +3,7 @@ import { Switch } from '@mantine/core';
 import type { AccessibleNameProps } from './a11y';
 
 export type ToggleSwitchProps = {
+  id?: string;
   checked: boolean;
   onChange: React.ChangeEventHandler<HTMLInputElement>;
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
@@ -12,6 +13,7 @@ export type ToggleSwitchProps = {
 } & AccessibleNameProps;
 
 export const ToggleSwitch: React.FC<ToggleSwitchProps> = ({
+  id,
   checked,
   onChange,
   size = 'md',
@@ -23,6 +25,7 @@ export const ToggleSwitch: React.FC<ToggleSwitchProps> = ({
   tabIndex,
 }) => (
   <Switch
+    id={id}
     checked={checked}
     onChange={onChange}
     tabIndex={tabIndex}

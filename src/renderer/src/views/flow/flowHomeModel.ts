@@ -21,7 +21,7 @@ export interface FlowHomeGroup {
 }
 
 export const FEATURED_TEMPLATE_KEYS = [
-  'sel_translate', 'file_summary', 'morning_brief', 'page_change', 'telegram_digest', 'cmd_ask',
+  'sel_translate', 'file_summary', 'morning_brief', 'rain_alert', 'stock_price', 'page_change', 'telegram_digest', 'cmd_ask',
 ] as const;
 
 export function featuredTemplates(templates: readonly FlowTemplate[] = FLOW_TEMPLATES): FlowTemplate[] {

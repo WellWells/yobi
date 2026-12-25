@@ -63,7 +63,25 @@ export async function moveToTrash(raw: unknown): Promise<TrashResult> {
   return result;
 }
 
-export function registerConversationTrashHandlers(): void {
+export async function restoreTrashed(trashIds: unknown): Promise<string[]> {
+  if (!Array.isArray(trashIds)) return [];
+  const restored = await restoreFromTrash(trashIds, await getOutputDir()).catch((err: unknown) => {
+    sendLog(`⚠️ Could not restore from Recently Deleted: ${failureText(err)}`);
+    return [];
+  });
+  if (restored.length > 0) {
+    await broadcastFileList();
+    await broadcastTrashChanged();
+  }
+  return restored;
+}
+
+interface ConversationTrashDeps {
+  whileNotRestoring: <T>(work: () => Promise<T>) => Promise<T>;
+  afterClearingAll: () => Promise<void>;
+}
+
+export function registerConversationTrashHandlers(deps: ConversationTrashDeps): void {
   ipcMain.handle(IPC.DELETE_FILE, (_event, filePath: unknown): Promise<TrashResult> => moveToTrash([filePath]));
 
   ipcMain.handle(IPC.DELETE_FILES, (_event, filePaths: unknown): Promise<TrashResult> => moveToTrash(filePaths));
@@ -81,9 +99,18 @@ export function registerConversationTrashHandlers(): void {
 
   ipcMain.handle(IPC.DELETE_ALL_FILES, async (): Promise<number> => {
     const outputDir = await getOutputDir();
-    const paths = (await listOutputFiles()).map((file) => file.path);
-    const deleted = paths.length === 0 ? 0 : await deleteConversationsPermanently(paths, outputDir).catch(() => 0);
-    const purged = await purgeTrash('all', outputDir).catch(() => 0);
+    const { paths, deleted, purged } = await deps.whileNotRestoring(async () => {
+      const all = (await listOutputFiles()).map((file) => file.path);
+      const gone = {
+        paths: all,
+        deleted: all.length === 0 ? 0 : await deleteConversationsPermanently(all, outputDir).catch(() => 0),
+        purged: await purgeTrash('all', outputDir).catch(() => 0),
+      };
+      await deps.afterClearingAll().catch((err: unknown) => {
+        sendLog(`⚠️ Could not delete every copy of the conversations: ${failureText(err)}`);
+      });
+      return gone;
+    });
     await stopTranslatingDeleted(paths);
     await broadcastFileList();
     if (purged > 0) await broadcastTrashChanged();
@@ -92,18 +119,7 @@ export function registerConversationTrashHandlers(): void {
 
   ipcMain.handle(IPC.TRASH_LIST, (): Promise<TrashedConversation[]> => listTrash());
 
-  ipcMain.handle(IPC.TRASH_RESTORE, async (_event, trashIds: unknown): Promise<string[]> => {
-    if (!Array.isArray(trashIds)) return [];
-    const restored = await restoreFromTrash(trashIds, await getOutputDir()).catch((err: unknown) => {
-      sendLog(`⚠️ Could not restore from Recently Deleted: ${failureText(err)}`);
-      return [];
-    });
-    if (restored.length > 0) {
-      await broadcastFileList();
-      await broadcastTrashChanged();
-    }
-    return restored;
-  });
+  ipcMain.handle(IPC.TRASH_RESTORE, (_event, trashIds: unknown): Promise<string[]> => restoreTrashed(trashIds));
 
   ipcMain.handle(IPC.TRASH_PURGE, async (_event, trashIds: unknown): Promise<number> => {
     let which: readonly unknown[] | 'all';

@@ -67,11 +67,6 @@ export function mergeBotChats(
   return rows;
 }
 
-export function joinSentences(first: string, second: string): string {
-  if (!second) return first;
-  return /[。！？」）]$/.test(first) ? `${first}${second}` : `${first} ${second}`;
-}
-
 export function chatName(row: BotChatRow, t: Translate): string {
   if (row.title) return row.title;
   if (row.username) return `@${row.username}`;

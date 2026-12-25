@@ -1,0 +1,39 @@
+.field {
+  min-height: 2.75rem;
+  border-radius: 0.875rem;
+  background: var(--mantine-color-bg-tertiary);
+  color: var(--mantine-color-text);
+  font-size: var(--reading-size) !important;
+  text-overflow: ellipsis;
+}
+
+.field:disabled {
+  color: var(--text-disabled);
+  opacity: 1;
+}
+
+:global([data-setting='row'] [data-row-value]) {
+  width: auto !important;
+  max-width: 100%;
+}
+
+:global([data-setting='row']) .field {
+  width: auto;
+  max-width: 100%;
+  min-height: 2rem;
+  height: 2rem;
+  margin-block: -0.125rem;
+  padding-inline: 0.25rem 1.5rem;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  field-sizing: content;
+  text-align: end;
+  text-align-last: end;
+}
+
+:global([data-setting='row']) .mark {
+  right: 0;
+  width: 1.25rem;
+  color: var(--text-muted);
+}

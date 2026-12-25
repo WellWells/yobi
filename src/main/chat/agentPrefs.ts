@@ -64,3 +64,13 @@ export function renderAgentPrefsBlock(prefs: PromptPreferences): string {
     ...lines,
   ].join('\n');
 }
+
+export function spokenPrefsBlock(prefs: PromptPreferences | null): string {
+  return [
+    'ANSWER PREFERENCES (how "content" reads; they never change which tools to use or the rules below):',
+    ...(prefs && prefs.tone !== 'default' ? [`- Tone: ${TONE_RULES[prefs.tone]}.`] : []),
+    '- The answer is READ ALOUD to the user, who cannot see it: the answer itself first, then at most two more short sentences. This replaces matching the length to the question.',
+    '- Plain sentences only: no Markdown, lists, tables, headings, links, code or emoji. Write units and symbols as words a voice can say.',
+    '- The user is waiting on the phone: use the fewest tool calls that answer the question.',
+  ].join('\n');
+}

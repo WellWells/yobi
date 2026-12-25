@@ -5,7 +5,7 @@ import type { PageRead } from '../pageReader';
 import type { PageSiteReader } from './index';
 import { htmlText, jsonLdNodes, readerPage } from './readerPage';
 
-type JsonNode = Record<string, unknown>;
+export type JsonNode = Record<string, unknown>;
 
 const MAYBE_PRODUCT = /"@type"\s*:\s*(?:\[[^\]]*)?"product|product:price:amount/i;
 const ARTICLE_TYPE = /Article|BlogPosting|Report|Review/i;
@@ -44,11 +44,11 @@ interface Product {
 
 const NO_VARIANTS: Variants = { colors: [], sizes: [], items: [] };
 
-function stringOf(value: unknown): string {
+export function stringOf(value: unknown): string {
   return typeof value === 'string' ? value.trim() : typeof value === 'number' ? String(value) : '';
 }
 
-function isNode(value: unknown): value is JsonNode {
+export function isNode(value: unknown): value is JsonNode {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
@@ -57,19 +57,19 @@ function isType(node: JsonNode, wanted: string): boolean {
   return (Array.isArray(type) ? type : [type]).some((entry) => typeof entry === 'string' && entry.toLowerCase() === wanted);
 }
 
-function nameOf(value: unknown): string {
+export function nameOf(value: unknown): string {
   if (typeof value === 'string') return value.trim();
   return isNode(value) ? stringOf(value.name) : '';
 }
 
-function offersOf(node: JsonNode): JsonNode[] {
+export function offersOf(node: JsonNode): JsonNode[] {
   const own = (Array.isArray(node.offers) ? node.offers : [node.offers]).filter(isNode);
   if (own.length) return own;
   const variants = Array.isArray(node.hasVariant) ? node.hasVariant.filter(isNode) : [];
   return variants.flatMap(offersOf);
 }
 
-function amountOf(value: unknown): number {
+export function amountOf(value: unknown): number {
   const text = stringOf(value).replace(/,/g, '');
   return text ? Number(text) : Number.NaN;
 }
@@ -102,8 +102,9 @@ function picturesOf(product: JsonNode, extra: readonly string[] = []): string[] 
   return [...new Set(all)].slice(0, MAX_PICTURES);
 }
 
-function schemaWord(value: unknown): string {
-  return stringOf(value).split('/').pop()?.toLowerCase() ?? '';
+export function stockState(value: unknown): StockItem['state'] {
+  const word = stringOf(value).split('/').pop() ?? '';
+  return AVAILABILITY[word.toLowerCase().replace(/\s+/g, '')] ?? '';
 }
 
 function variantsOf(product: JsonNode): Variants {
@@ -115,7 +116,7 @@ function variantsOf(product: JsonNode): Variants {
     const size = nameOf(variant.size);
     if (color && !colors.has(color)) colors.set(color, { key: color, name: color });
     if (size && !sizes.has(size)) sizes.set(size, { key: size, name: size });
-    const state = AVAILABILITY[schemaWord(offersOf(variant)[0]?.availability)] ?? '';
+    const state = stockState(offersOf(variant)[0]?.availability);
     return size && state ? [{ color, size, state }] : [];
   });
   const colored = items.every((item) => item.color);
@@ -134,7 +135,7 @@ function ratingLine(rating: unknown): string {
   return count === undefined ? `★ ${shown(value)}` : `★ ${shown(value)} (${shown(count)})`;
 }
 
-function productName(name: string, shopNames: readonly string[]): string {
+export function productName(name: string, shopNames: readonly string[]): string {
   const parts = name.split(/\s+[|｜]\s+/);
   const last = parts[parts.length - 1];
   const isShop = shopNames.some((shop) => shop && shop.startsWith(last));
@@ -155,7 +156,7 @@ function metaValues($: CheerioAPI, property: string): string[] {
     .filter(Boolean);
 }
 
-function metaOf($: CheerioAPI, property: string): string {
+export function metaOf($: CheerioAPI, property: string): string {
   return metaValues($, property)[0] ?? '';
 }
 
@@ -164,6 +165,16 @@ function productNode(nodes: readonly JsonNode[]): JsonNode | null {
   if (groups.length) return groups.length === 1 ? groups[0] : null;
   const products = nodes.filter((node) => isType(node, 'product'));
   return products.length === 1 ? products[0] : null;
+}
+
+function isArticle(nodes: readonly JsonNode[]): boolean {
+  return nodes.some((node) => [node['@type']].flat().some((type) => typeof type === 'string' && ARTICLE_TYPE.test(type)));
+}
+
+export function soleProduct(html: string): JsonNode | null {
+  if (!MAYBE_PRODUCT.test(html)) return null;
+  const nodes = jsonLdNodes(html);
+  return isArticle(nodes) ? null : productNode(nodes);
 }
 
 function fromJsonLd(nodes: readonly JsonNode[], ownName: string): Product | null {
@@ -211,7 +222,7 @@ function cardText(product: Product, labels: ProductLabels): string {
 export function readProduct(html: string, url: string, labels: ProductLabels = productLabels()): PageRead | null {
   if (!MAYBE_PRODUCT.test(html)) return null;
   const nodes = jsonLdNodes(html);
-  if (nodes.some((node) => [node['@type']].flat().some((type) => typeof type === 'string' && ARTICLE_TYPE.test(type)))) return null;
+  if (isArticle(nodes)) return null;
   const $ = load(html);
   const ownName = metaOf($, 'og:site_name');
   const product = fromJsonLd(nodes, ownName) ?? fromOpenGraph($, ownName);

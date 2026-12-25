@@ -15,7 +15,7 @@ export interface SkillConfigProps {
 
 export const INSERT_DATA_IN_FORM: ReadonlySet<SkillType> = new Set<SkillType>(['llm']);
 
-export const NO_INSERT_DATA: ReadonlySet<SkillType> = new Set<SkillType>(['power', 'delay', 'sysinfo', 'comment', 'telegram_read']);
+export const NO_INSERT_DATA: ReadonlySet<SkillType> = new Set<SkillType>(['power', 'delay', 'sysinfo', 'comment', 'telegram_read', 'calendar', 'x_trends']);
 
 export type SkillConfigEditor = React.FC<SkillConfigProps>;
 export type SkillConfigEditorMap = Record<SkillType, SkillConfigEditor>;

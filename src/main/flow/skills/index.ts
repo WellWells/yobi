@@ -2,7 +2,7 @@ import type { SkillType } from '../../../shared/types';
 import type { FlowExecutorDeps } from '../types';
 import { execBreak, execContinue, execIf, execStop, resolveStepTimeoutMs } from '../runtime';
 import { DEFAULT_SKILL_CONFIG } from '../../../shared/flowSkillSpecs';
-import type { SkipJudge } from './feedSkip';
+import { judgeProvider, type SkipJudge } from './feedSkip';
 import { config as appConfig } from '../../config';
 import { execRss, execScraper, execYoutube, execYoutubeSubs } from './feeds';
 import { execJs, execRandom, execRun, execText } from './compute';
@@ -58,7 +58,7 @@ function rssSkipJudge(
 ): SkipJudge {
   const judgeTimeoutMs = resolveStepTimeoutMs('llm', deps);
   const quiet: FlowExecutorDeps = { ...deps, onStepOutput: undefined, onStepProgress: undefined };
-  const provider = (config.skipProvider ?? '').trim();
+  const provider = judgeProvider(config.skipProvider, appConfig);
   return {
     ask: (prompt) => execLlm({ ...DEFAULT_SKILL_CONFIG.llm, prompt, provider }, quiet, judgeTimeoutMs, signal),
     locale: appConfig.locale,
@@ -87,7 +87,7 @@ export async function executeSkill(
     case 'random':
       return execRandom(config);
     case 'browser':
-      return execBrowser(config, deps.onStepOutput);
+      return withStopSignal(signal, () => execBrowser(config, deps.onStepOutput));
     case 'browser_open':
       return execBrowserOpen(config);
     case 'browser_js':
@@ -97,15 +97,15 @@ export async function executeSkill(
     case 'llm':
       return execLlm(config, deps, timeoutMs, signal);
     case 'clipboard':
-      return execClipboard(config);
+      return withStopSignal(signal, () => execClipboard(config));
     case 'delay':
       return execDelay(config);
     case 'notify':
       return execNotify(config);
     case 'capture':
-      return execCapture(config, deps);
+      return execCapture(config, deps, signal);
     case 'share':
-      return execShare(config, deps);
+      return execShare(config, deps, signal);
     case 'bot':
       return execBot(config, deps, signal);
     case 'rss':
@@ -113,11 +113,11 @@ export async function executeSkill(
     case 'scraper':
       return execScraper(config, stepId);
     case 'search':
-      return execSearch(config, deps);
+      return withStopSignal(signal, () => execSearch(config, deps));
     case 'research':
       return withStopSignal(signal, () => execResearch(config, deps));
     case 'gmap_reviews':
-      return execGmapReviews(config);
+      return execGmapReviews(config, signal);
     case 'line_read':
       return execLineRead(config, stepId, deps);
     case 'line_send':
@@ -129,7 +129,7 @@ export async function executeSkill(
     case 'youtube':
       return execYoutube(config, signal);
     case 'youtube_subs':
-      return execYoutubeSubs(config, stepId);
+      return execYoutubeSubs(config, stepId, signal);
     case 'youtube_info':
       return execYoutubeInfo(config, signal, deps.onStepProgress);
     case 'youtube_download':
@@ -137,11 +137,11 @@ export async function executeSkill(
     case 'sticker_store':
       return execStickerStore(config, deps, signal, deps.onStepProgress);
     case 'x_posts':
-      return execXPosts(config, stepId);
+      return withStopSignal(signal, () => execXPosts(config, stepId));
     case 'x_thread':
       return execXThread(config, signal);
     case 'x_trends':
-      return execXTrends(config);
+      return withStopSignal(signal, () => execXTrends(config));
     case 'x_media':
       return execXMedia(config, signal);
     case 'ptt_board':
@@ -157,7 +157,7 @@ export async function executeSkill(
     case 'file_write':
       return execFileWrite(config);
     case 'file_read':
-      return execFileRead(config);
+      return execFileRead(config, signal);
     case 'file_list':
       return execFileList(config);
     case 'file_delete':
@@ -165,17 +165,17 @@ export async function executeSkill(
     case 'file_download':
       return execFileDownload(config, timeoutMs);
     case 'stock':
-      return execStock(config, timeoutMs);
+      return execStock(config, timeoutMs, deps.onStockChart);
     case 'forex':
-      return execForex(config, timeoutMs);
+      return execForex(config, timeoutMs, deps.onStockChart, deps.onWidget);
     case 'weather':
-      return execWeather(config, timeoutMs);
+      return execWeather(config, timeoutMs, deps.onWeatherChart);
     case 'air_quality':
       return execAirQuality(config, timeoutMs);
     case 'almanac':
-      return execAlmanac(config);
+      return execAlmanac(config, deps.onWidget);
     case 'tw_invoice':
-      return execTwInvoice(config, timeoutMs);
+      return execTwInvoice(config, timeoutMs, deps.onWidget);
     case 'app_store':
       return execAppStore(config, signal);
     case 'price_search':

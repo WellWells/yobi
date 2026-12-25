@@ -6,6 +6,7 @@ import { CAPTURE_WIDTHS, captureWidthLabelKey } from '../../../../shared/types';
 import { AppSegmentedControl } from '../AppSegmentedControl';
 import { ToggleSwitch } from '../ToggleSwitch';
 import { AppTextInput } from '../AppTextInput';
+import { ImageCompressionField } from '../../views/flow/skills/ImageCompressionField';
 import { RenameInput } from '../RenameInput';
 import type { AiNameSource } from '../../../../shared/aiName';
 import { BackgroundStylePicker, DirectionGrid, PaletteSwatchGrid } from '../capture/PalettePicker';
@@ -16,6 +17,7 @@ import type {
 } from '../../../../shared/capturePalettes';
 import { mustShowPrompt } from '../../hooks/captureRequest';
 import { SectionLabel } from './SectionLabel';
+import { useHandheld } from '../../hooks/useHandheld';
 import { MarginSlider } from '../capture/MarginSlider';
 import { CardOpacitySlider } from '../capture/CardOpacitySlider';
 
@@ -41,6 +43,8 @@ export interface ExportSettingsPanelProps {
   setFileName: (value: string) => void;
   fileNameAi: AiNameSource | null;
   format: CaptureFormat;
+  imageCompression: string;
+  setImageCompression: (value: string) => void;
   setFormat: (value: CaptureFormat) => void;
   cardLayout: CardLayout;
   setCardLayout: (value: CardLayout) => void;
@@ -76,6 +80,8 @@ const ToggleChip: React.FC<{
   />
 );
 
+const UNDER_MARKS = 22;
+
 const FORMAT_OPTIONS: Array<{ value: CaptureFormat; label: string }> = [
   { value: 'png', label: 'PNG' },
   { value: 'webp', label: 'WEBP' },
@@ -105,6 +111,8 @@ export const ExportSettingsPanel: React.FC<ExportSettingsPanelProps> = ({
   fileNameAi,
   format,
   setFormat,
+  imageCompression,
+  setImageCompression,
   cardLayout,
   setCardLayout,
   range,
@@ -123,14 +131,15 @@ export const ExportSettingsPanel: React.FC<ExportSettingsPanelProps> = ({
   onHoverPalette,
   t,
 }) => {
+  const handheld = useHandheld();
   const [advancedOpen, setAdvancedOpen] = React.useState(false);
 
   return (
     <Stack
       gap={16}
       p={16}
-      w={300}
-      style={{ borderRight: '1px solid var(--border)', overflowY: 'auto', flexShrink: 0 }}
+      {...(handheld ? { flex: 1 } : { w: 300 })}
+      style={handheld ? { minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' } : { borderRight: '1px solid var(--border)', overflowY: 'auto', flexShrink: 0 }}
     >
       <Box>
         <SectionLabel>{t('capture.layout')}</SectionLabel>
@@ -179,7 +188,7 @@ export const ExportSettingsPanel: React.FC<ExportSettingsPanelProps> = ({
       <Box>
         <SectionLabel>{t('capture.margin')}</SectionLabel>
         <MarginSlider value={margin} onChange={setMargin} label={t('capture.margin')} />
-        <Text fz="var(--font-size-sm)" c="var(--text-muted)" mt={6}>
+        <Text fz="var(--font-size-sm)" c="var(--text-muted)" mt={UNDER_MARKS}>
           {t('capture.margin.desc')}
         </Text>
       </Box>
@@ -187,7 +196,7 @@ export const ExportSettingsPanel: React.FC<ExportSettingsPanelProps> = ({
       <Box>
         <SectionLabel>{t('capture.cardOpacity')}</SectionLabel>
         <CardOpacitySlider value={cardOpacity} onChange={setCardOpacity} label={t('capture.cardOpacity')} />
-        <Text fz="var(--font-size-sm)" c="var(--text-muted)" mt={6}>
+        <Text fz="var(--font-size-sm)" c="var(--text-muted)" mt={UNDER_MARKS}>
           {t('capture.cardOpacity.desc')}
         </Text>
       </Box>
@@ -203,6 +212,10 @@ export const ExportSettingsPanel: React.FC<ExportSettingsPanelProps> = ({
           {t(`capture.format.${format}.desc`)}
         </Text>
       </Box>
+
+      {format !== 'pdf' && (
+        <ImageCompressionField value={imageCompression} onChange={setImageCompression} t={t} />
+      )}
 
       <Box>
         <SectionLabel>{t('capture.cardTitle')}</SectionLabel>

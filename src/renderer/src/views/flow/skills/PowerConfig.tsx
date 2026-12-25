@@ -2,7 +2,7 @@ import React from 'react';
 import { Group, Stack, Text } from '@mantine/core';
 import { TriangleExclamationPoint } from 'lucide-react';
 import { SelectDropdown } from '../../../components/SelectDropdown';
-import { hostPlatform } from '../../../utils/hostPlatform';
+import { computerPlatform } from '../../../utils/computerPlatform';
 import type { SkillConfigProps } from './types';
 
 const NONE = 'none';
@@ -11,7 +11,7 @@ const ACTIONS = ['shutdown', 'restart', 'logout', 'sleep', 'lock', 'hibernate'] 
 
 const UNSUPPORTED: Partial<Record<string, ReadonlySet<string>>> = { darwin: new Set(['hibernate']) };
 
-export function powerActionChoices(saved: string, platform: string = hostPlatform): string[] {
+export function powerActionChoices(saved: string, platform: string = computerPlatform): string[] {
   const unsupported = UNSUPPORTED[platform];
   return ACTIONS.filter((action) => !unsupported?.has(action) || action === saved);
 }
@@ -28,7 +28,7 @@ function Warning({ text }: { text: string }): React.ReactElement {
 export const PowerConfig: React.FC<SkillConfigProps> = ({ step, onChange, t }) => {
   const action = (step.config.action ?? '').trim().toLowerCase();
   const known = action === '' || (ACTIONS as readonly string[]).includes(action);
-  const unsupported = UNSUPPORTED[hostPlatform]?.has(action) ?? false;
+  const unsupported = UNSUPPORTED[computerPlatform]?.has(action) ?? false;
   return (
     <Stack gap="xs">
       <SelectDropdown

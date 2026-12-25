@@ -26,6 +26,14 @@ export function splitMailId(id: string): { accountId: string | null; messageId: 
   return tilde > 0 ? { accountId: raw.slice(0, tilde), messageId: raw.slice(tilde + 1) } : { accountId: null, messageId: raw };
 }
 
+export function lostAnswerText(messageId: string | undefined, reason: string): string {
+  return `The mail was handed to the mail server and the connection was lost before it answered, so it may have been sent.${messageId ? ` Message-ID: ${messageId}` : ''} (${reason})`;
+}
+
+export function lostMessageId(text: string): string {
+  return /may have been sent\. Message-ID: (<[^<>\s]+>)/.exec(text)?.[1] ?? '';
+}
+
 export function decodeMailId(id: string): MailRef {
   const raw = splitMailId(id).messageId;
   const gmail = /^g(\d+)$/.exec(raw);

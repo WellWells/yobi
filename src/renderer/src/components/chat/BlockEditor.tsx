@@ -3,9 +3,11 @@ import { Box, Button, Popover, Text } from '@mantine/core';
 import { Sparkles } from 'lucide-react';
 import type { WritingAction } from '../../../../shared/writingTools';
 import { AppTextarea } from '../AppTextarea';
+import { useHandheld } from '../../hooks/useHandheld';
 import { MessageMarkdown } from './MessageMarkdown';
 import { RewriteResultCard } from './RewriteResultCard';
 import { WritingToolsPanel } from './WritingToolsPanel';
+import { WritingToolsSheet } from './WritingToolsSheet';
 import { contextAround, startRewrite } from './writingToolsActions';
 import { useAppStore } from '../../store/appStore';
 import { usePressOutside } from '../../hooks/usePressOutside';
@@ -76,6 +78,7 @@ function caretFromClick(content: HTMLElement, source: string, locate: SelectionL
 export const BlockEditor: React.FC<BlockEditorProps> = ({ path, turnIndex, text, onChange, focus, onFocusConsumed, t, notion = false }) => {
   const [active, setActive] = useState<ActiveBlock | null>(null);
   const [toolsFor, setToolsFor] = useState<number | null>(null);
+  const handheld = useHandheld();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const job = useWritingToolsStore((s) => s.job);
@@ -161,6 +164,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({ path, turnIndex, text,
         autosize
         minRows={4}
         value={text}
+        styles={{ input: READING_TEXT_STYLE }}
         aria-label={t('chat.edit.title')}
         placeholder={t('chat.edit.emptyHint')}
         onChange={(event) => {
@@ -174,6 +178,17 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({ path, turnIndex, text,
       />
     );
   }
+
+  const toolsButton = (index: number): React.ReactElement => (
+    <Button
+      size="compact-xs"
+      variant="default"
+      leftSection={<Sparkles size={12} />}
+      onClick={() => setToolsFor((current) => (current === index ? null : index))}
+    >
+      {t('chat.selection.rewrite')}
+    </Button>
+  );
 
   return (
     <Box ref={rootRef}>
@@ -201,7 +216,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({ path, turnIndex, text,
                     setActive(null);
                     focusEditor();
                   }}
-                  styles={{ input: { fontSize: 'var(--font-size-md)', lineHeight: 1.7 } }}
+                  styles={{ input: READING_TEXT_STYLE }}
                 />
               </Box>
               {card}
@@ -212,7 +227,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({ path, turnIndex, text,
         if (block.kind === 'locked') {
           return (
             <Box key={`b${index}`} className={styles.locked}>
-              <Box className="md-content" style={{ ...READING_TEXT_STYLE, lineHeight: 1.75, color: 'var(--text-primary)' }}>
+              <Box className="md-content" style={{ ...READING_TEXT_STYLE, color: 'var(--text-primary)' }}>
                 <MessageMarkdown notion={notion}>{source}</MessageMarkdown>
               </Box>
               <Text fz="var(--font-size-xs)" c="var(--text-muted)">{t('notion.block.lockedHint')}</Text>
@@ -238,42 +253,35 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({ path, turnIndex, text,
               }}
             >
               <Box className={styles.tools} data-block-tools data-open={toolsFor === index || undefined}>
-                <Popover
-                  opened={toolsFor === index}
-                  onChange={(opened) => { if (!opened) setToolsFor(null); }}
-                  position="bottom-end"
-                  shadow="md"
-                  middlewares={{ flip: true, shift: true, size: { padding: 12 } }}
-                  closeOnClickOutside={false}
-                  closeOnEscape={false}
-                >
-                  <Popover.Target>
-                    <Button
-                      size="compact-xs"
-                      variant="default"
-                      leftSection={<Sparkles size={12} />}
-                      onClick={() => setToolsFor((current) => (current === index ? null : index))}
-                    >
-                      {t('chat.selection.rewrite')}
-                    </Button>
-                  </Popover.Target>
-                  <Popover.Dropdown
-                    p={0}
-                    style={{
-                      display: 'flex',
-                      flexDirection: 'column',
-                      overflow: 'hidden',
-                    }}
+                {handheld ? toolsButton(index) : (
+                  <Popover
+                    opened={toolsFor === index}
+                    onChange={(opened) => { if (!opened) setToolsFor(null); }}
+                    position="bottom-end"
+                    shadow="md"
+                    middlewares={{ flip: true, shift: true, size: { padding: 12 } }}
+                    closeOnClickOutside={false}
+                    closeOnEscape={false}
                   >
-                    <Box ref={panelRef} style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-                      <WritingToolsPanel
-                        onRun={(action, instruction) => run(index, action, instruction)}
-                        onClose={closeTools}
-                        t={t}
-                      />
-                    </Box>
-                  </Popover.Dropdown>
-                </Popover>
+                    <Popover.Target>{toolsButton(index)}</Popover.Target>
+                    <Popover.Dropdown
+                      p={0}
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        overflow: 'hidden',
+                      }}
+                    >
+                      <Box ref={panelRef} style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+                        <WritingToolsPanel
+                          onRun={(action, instruction) => run(index, action, instruction)}
+                          onClose={closeTools}
+                          t={t}
+                        />
+                      </Box>
+                    </Popover.Dropdown>
+                  </Popover>
+                )}
               </Box>
               {block.kind === 'definition' ? (
                 <Text component="div" className={styles.definition} data-block-content>{source}</Text>
@@ -281,7 +289,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({ path, turnIndex, text,
                 <Box
                   className="md-content"
                   data-block-content
-                  style={{ ...READING_TEXT_STYLE, lineHeight: 1.75, color: 'var(--text-primary)' }}
+                  style={{ ...READING_TEXT_STYLE, color: 'var(--text-primary)' }}
                 >
                   <MessageMarkdown notion={notion}>{definitions ? `${source}\n\n${definitions}` : source}</MessageMarkdown>
                 </Box>
@@ -291,6 +299,14 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({ path, turnIndex, text,
           </React.Fragment>
         );
       })}
+      {handheld && (
+        <WritingToolsSheet
+          opened={toolsFor !== null}
+          onRun={(action, instruction) => { if (toolsFor !== null) run(toolsFor, action, instruction); }}
+          onClose={closeTools}
+          t={t}
+        />
+      )}
     </Box>
   );
 };

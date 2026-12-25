@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { ActionIcon, Box, Group, Stack, Text, Tooltip, Button as MButton } from '@mantine/core';
 import { Trash, UserPlus } from 'lucide-react';
 import { CopyIconButton } from '../../../components/CopyIconButton';
+import { pairingLine } from '../../../../../shared/botPlatforms';
 import type { PendingPairingCode } from '../../../../../shared/types';
 import { formatRemaining } from './LinePairingPanel';
 
@@ -38,7 +39,7 @@ export const SocketBotPairingPanel: React.FC<Props> = ({ pendingCodes, connected
       ) : (
         <Stack gap={8}>
           {pendingCodes.map((pending) => {
-            const line = `/pair ${pending.code}`;
+            const line = pairingLine(pending.code);
             return (
               <Box
                 key={pending.code}

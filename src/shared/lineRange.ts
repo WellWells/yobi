@@ -1,4 +1,4 @@
-export const LINE_RANGE_PRESETS = ['all', 'today', 'yesterday', 'last7d', 'last30d', 'custom'] as const;
+export const LINE_RANGE_PRESETS = ['all', 'unread', 'today', 'yesterday', 'last7d', 'weekly', 'last30d', 'custom'] as const;
 
 export type LineRangePreset = (typeof LINE_RANGE_PRESETS)[number];
 

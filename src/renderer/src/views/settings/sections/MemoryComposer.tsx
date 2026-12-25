@@ -4,7 +4,9 @@ import { Plus, Sparkles } from 'lucide-react';
 import { AppButton } from '../../../components/AppButton';
 import { AppTextarea } from '../../../components/AppTextarea';
 import { StatusLine } from '../../../components/StatusLine';
+import { useUserMemoryStore } from '../../../store/userMemoryStore';
 import { isComposingKey } from '../../../utils/imeKeys';
+import { isSendKey } from '../../../utils/touch';
 import { memoryRoomLeft, worthSplitting } from '../../../../../shared/userMemory';
 import type { MemoryEditFailure } from '../../../../../shared/userMemory';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
@@ -18,7 +20,8 @@ interface Props {
 }
 
 export const MemoryComposer: React.FC<Props> = ({ usedChars, onAdd, onSplit, t, locale }) => {
-  const [text, setText] = useState('');
+  const text = useUserMemoryStore((s) => s.draft);
+  const setText = useUserMemoryStore((s) => s.setDraft);
   const [error, setError] = useState<MemoryEditFailure | null>(null);
   const [saving, setSaving] = useState(false);
   const room = memoryRoomLeft(usedChars);
@@ -32,7 +35,7 @@ export const MemoryComposer: React.FC<Props> = ({ usedChars, onAdd, onSplit, t, 
     try {
       const failure = await onAdd(text);
       setError(failure);
-      if (!failure) setText('');
+      if (!failure && useUserMemoryStore.getState().draft === text) setText('');
     } finally {
       setSaving(false);
     }
@@ -59,7 +62,7 @@ export const MemoryComposer: React.FC<Props> = ({ usedChars, onAdd, onSplit, t, 
             setText('');
             setError(null);
           }
-          if (event.key === 'Enter' && !event.shiftKey) {
+          if (isSendKey(event)) {
             event.preventDefault();
             void submit();
           }

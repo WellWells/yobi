@@ -1,12 +1,14 @@
 import { isAppleMapsUrl, placeLineOf, type TurnPlace } from '../../shared/placeLine';
-import { DEFAULT_LINK_ANALYSIS, type PlaceCard } from '../../shared/types';
+import { DEFAULT_LINK_ANALYSIS } from '../../shared/types';
+import type { PlaceWidget } from '../../shared/widgets/place';
 import { config } from '../config';
 import { sendLog } from '../helpers';
 import { t } from '../i18n';
 import { mapsLinksRecognized } from '../linkRecognition';
 import { downloadPlacePhotos } from '../mapPhotoDownload';
 import { mapsService } from './mapsConnection';
-import { chatPhotoUrl, placeHeading, readPlaceCard } from './placeCard';
+import { chatPhotoUrl, placeHeading, readPlaceCard, type PlaceRead } from './placeCard';
+import { completedWidget } from './placeWidget';
 
 export interface PlacePhotos {
   kind: 'photos';
@@ -16,7 +18,7 @@ export interface PlacePhotos {
   urls: string[];
 }
 
-export type PlaceReply = { kind: 'card'; card: PlaceCard } | PlacePhotos;
+export type PlaceReply = ({ kind: 'card' } & PlaceRead) | PlacePhotos;
 
 const READ_TIMEOUT_MS = 15_000;
 
@@ -35,7 +37,7 @@ async function readPhotos(link: string, strings: Record<string, string>, signal?
   const prefs = { ...DEFAULT_LINK_ANALYSIS, ...config.linkAnalysis };
   const shown = await tryRead((within) => mapsService().shown(link, within), signal);
   const bases = shown?.photos.slice(0, prefs.mapsPhotoCount) ?? [];
-  const files = bases.length > 0 ? await downloadPlacePhotos(bases, { hd: prefs.mapsPhotosHd }) : [];
+  const files = bases.length > 0 ? await downloadPlacePhotos(bases, { hd: prefs.mapsPhotosHd, signal }) : [];
   signal?.throwIfAborted();
   const unavailable = t(strings, 'placeCard.photosUnavailable');
   if (!shown || files.length === 0) return { kind: 'photos', title: shown?.place.name ?? '', text: unavailable, files: [], urls: [] };
@@ -60,15 +62,20 @@ export function placeTurnOf(reply: PlaceReply, strings: Record<string, string>):
   };
 }
 
-export async function placeTurnMedia(reply: PlaceReply): Promise<string[]> {
+export async function placeTurnMedia(reply: PlaceReply, signal?: AbortSignal): Promise<string[]> {
   if (reply.kind === 'photos') return reply.files;
-  return reply.card.cover ? downloadPlacePhotos([reply.card.cover]) : [];
+  return reply.card.cover ? downloadPlacePhotos([reply.card.cover], { signal }) : [];
+}
+
+export async function placeTurnShown(reply: PlaceReply, signal?: AbortSignal): Promise<{ media: string[]; widgets: PlaceWidget[] }> {
+  const widget = reply.kind === 'card' ? await completedWidget(reply.widget, reply.photos, signal) : null;
+  return widget ? { media: widget.photos, widgets: [widget] } : { media: await placeTurnMedia(reply, signal), widgets: [] };
 }
 
 export async function placeReplyTo(text: string, strings: Record<string, string>, signal?: AbortSignal): Promise<PlaceReply | null> {
   const place = mapsLinksRecognized() ? placeLineOf(text) : null;
   if (!place || place.action === 'analyze') return null;
   if (place.action === 'photos') return readPhotos(place.link, strings, signal);
-  const card = await tryRead((within) => readPlaceCard(place.link, strings, within), signal);
-  return card && { kind: 'card', card };
+  const read = await tryRead((within) => readPlaceCard(place.link, strings, within), signal);
+  return read && { kind: 'card', ...read };
 }

@@ -2,13 +2,14 @@ import React, { useState } from 'react';
 import { Box, Group, Stack, Button as MButton } from '@mantine/core';
 import { SearchSection } from '../FreezeWhileHidden';
 import { Download, FolderOpen, RotateCcw, ShieldExclamationPoint, Trash, Upload } from 'lucide-react';
-import { SectionCard, GroupHeader, SectionTitle, SettingRow, SettingDivider } from '../components';
+import { AtComputer, SectionCard, GroupHeader, SectionTitle, SettingAction, SettingRow, SettingDivider } from '../components';
 import { WebDialog } from '../../../components/WebDialog';
 import { BackupExportModal } from '../backup/BackupExportModal';
 import { BackupImportModal } from '../backup/BackupImportModal';
+import { RestorePointRows } from '../backup/RestorePointRows';
 import type { BackupImportResult } from '../../../../../shared/types';
 import { TAG_SETS } from '../hooks/useSettingsNav';
-import { isMac } from '../../../utils/keyLabels';
+import { computerPlatform } from '../../../utils/computerPlatform';
 
 export type DangerAction = 'reset' | 'clear-history' | null;
 
@@ -29,6 +30,7 @@ export const SystemSection: React.FC<Props> = ({
   onOpenConfigDir, onBackupRestored,
   t, showSection, isSearching, sectionGap,
 }) => {
+  const isMac = computerPlatform === 'darwin';
   const revealLabel = isMac ? t('settings.config.reveal.mac') : t('settings.config.reveal.win');
 
   const [exportOpen, setExportOpen] = useState(false);
@@ -43,37 +45,42 @@ export const SystemSection: React.FC<Props> = ({
             <SettingRow
               label={t('settings.config.openDir')}
               hint={t('settings.config.openDirHint')} control={
-                <MButton
-                  variant="default"
-                  leftSection={<FolderOpen size={13} />}
-                  onClick={() => { void onOpenConfigDir(); }}
-                >
-                  {revealLabel}
-                </MButton>
+                <AtComputer as="word">
+                  <MButton
+                    variant="default"
+                    leftSection={<FolderOpen size={13} />}
+                    onClick={() => { void onOpenConfigDir(); }}
+                  >
+                    {revealLabel}
+                  </MButton>
+                </AtComputer>
               }
             />
             <SettingRow
               label={t('settings.config.backupRestore')}
               hint={t('settings.backup.row.hint')}
               control={
-                <Group gap={8} wrap="nowrap">
-                  <MButton
-                    variant="default"
-                    leftSection={<Upload size={13} />}
-                    onClick={() => setExportOpen(true)}
-                  >
-                    {t('settings.backup.export')}
-                  </MButton>
-                  <MButton
-                    variant="default"
-                    leftSection={<Download size={13} />}
-                    onClick={() => setImportOpen(true)}
-                  >
-                    {t('settings.backup.restore')}
-                  </MButton>
-                </Group>
+                <AtComputer as="word">
+                  <Group gap={8} wrap="nowrap">
+                    <MButton
+                      variant="default"
+                      leftSection={<Upload size={13} />}
+                      onClick={() => setExportOpen(true)}
+                    >
+                      {t('settings.backup.export')}
+                    </MButton>
+                    <MButton
+                      variant="default"
+                      leftSection={<Download size={13} />}
+                      onClick={() => setImportOpen(true)}
+                    >
+                      {t('settings.backup.restore')}
+                    </MButton>
+                  </Group>
+                </AtComputer>
               }
             />
+            <RestorePointRows t={t} onRestored={onBackupRestored} />
           </Stack>
         </SectionCard>
       </SearchSection>
@@ -84,35 +91,30 @@ export const SystemSection: React.FC<Props> = ({
         <SectionCard danger style={{ marginBottom: 24 }}>
           <SectionTitle icon={<ShieldExclamationPoint size={15} />} label={t('settings.danger.title')} c="var(--error-text)" />
           <Stack gap={12}>
-            <SettingRow
+            <SettingAction
               label={t('settings.danger.clearHistory')}
-              hint={t('settings.danger.clearHistoryHint')} control={
-                <MButton
-                  variant="filled"
-                  color="red"
-                  leftSection={<Trash size={13} />}
-                  style={{ flexShrink: 0 }}
-                  miw={96}
-                  onClick={() => setDangerAction('clear-history')}
-                >
-                  {t('common.delete')}
-                </MButton>
-              }
+              hint={t('settings.danger.clearHistoryHint')}
+              button={t('common.delete')}
+              icon={<Trash size={13} />}
+              onClick={() => setDangerAction('clear-history')}
             />
             <SettingDivider danger />
             <SettingRow
               label={t('settings.reset')}
               hint={t('settings.reset.hint')} control={
-                <MButton
-                  variant="filled"
-                  color="red"
-                  leftSection={<RotateCcw size={13} />}
-                  style={{ flexShrink: 0 }}
-                  miw={96}
-                  onClick={() => setDangerAction('reset')}
-                >
-                  {t('settings.reset.button')}
-                </MButton>
+                <AtComputer as="word">
+                  <MButton
+                    data-danger
+                    variant="filled"
+                    color="red"
+                    leftSection={<RotateCcw size={13} />}
+                    style={{ flexShrink: 0 }}
+                    miw={96}
+                    onClick={() => setDangerAction('reset')}
+                  >
+                    {t('settings.reset.button')}
+                  </MButton>
+                </AtComputer>
               }
             />
           </Stack>

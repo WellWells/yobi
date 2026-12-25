@@ -1,8 +1,10 @@
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import * as path from 'node:path';
+import { approvedFacts } from '../mcp/approvedFacts';
 import { RelayedToolResult, createToolServer, type ToolServer } from '../mcp/inProcessServer';
 import { agentReadPathFor } from '../flow/agent/agentSandbox';
-import { SEARCH_LIMIT_DEFAULT, SEARCH_LIMIT_MAX, type ComposeArgs, type MailService } from './mailService';
+import type { ApprovedMail } from './approvedMail';
+import { SEARCH_LIMIT_DEFAULT, SEARCH_LIMIT_MAX, type ComposeArgs, type MailService, type SendArgs } from './mailService';
 
 export const MAIL_SERVER_NAME = 'mail';
 
@@ -170,7 +172,11 @@ function composeArgs(args: Record<string, unknown>): ComposeArgs {
   };
 }
 
-async function dispatch(service: MailService, name: string, args: Record<string, unknown>): Promise<unknown> {
+export function sendArgs(args: Record<string, unknown>): SendArgs {
+  return { ...composeArgs(args), draft_id: optionalString(args, 'draft_id') };
+}
+
+async function dispatch(service: MailService, name: string, args: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
   switch (name) {
     case 'mail_search':
       return service.search({
@@ -186,8 +192,8 @@ async function dispatch(service: MailService, name: string, args: Record<string,
       const which = args.attachment;
       return savedAttachment(await service.saveAttachment(requiredString(args, 'id'), typeof which === 'number' ? which : optionalString(args, 'attachment')));
     }
-    case 'mail_draft': return service.draft(composeArgs(args));
-    case 'mail_send': return service.send({ ...composeArgs(args), draft_id: optionalString(args, 'draft_id') });
+    case 'mail_draft': return service.draft(composeArgs(args), { approved: approvedFacts<ApprovedMail>() });
+    case 'mail_send': return service.send(sendArgs(args), { signal, approved: approvedFacts<ApprovedMail>() });
     case 'mail_update':
       return service.update({
         ids: stringList(args, 'ids') ?? [],
@@ -213,6 +219,6 @@ export function createMailMcpServer(service: MailService): ToolServer {
   return createToolServer({
     name: MAIL_SERVER_NAME,
     tools: MAIL_TOOLS,
-    dispatch: (name, args) => dispatch(service, name, args),
+    dispatch: (name, args, signal) => dispatch(service, name, args, signal),
   });
 }

@@ -105,6 +105,7 @@ export async function loadNativeCore(explicitPath?: string): Promise<NativeCore>
       follow: lib.func('void* line_follow(const char*)') as unknown as AsyncFn,
       history: lib.func('void* line_history(const char*)') as unknown as AsyncFn,
       poll: lib.func('void* line_poll(const char*)') as unknown as AsyncFn,
+      command: lib.func('void* line_command(const char*)') as unknown as AsyncFn,
     };
 
     const sendFailed = (why: string): LineError => new LineError('SEND_FAILED', `Native send call failed: ${why}`);

@@ -1,33 +1,14 @@
 import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { Bell, Bot, Brain, ChartLine, Cpu, DatabaseBackup, ImageDown, Keyboard, Link, Palette, Plug, Puzzle, ShieldCheck, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useI18nStore } from '../../../store/i18nStore';
 import { useAppStore } from '../../../store/appStore';
-import type { LucideIcon } from 'lucide-react';
+import { CATEGORY_ICON } from '../categoryIcons';
 import { buildHaystacks, CATEGORY_IDS, CATEGORY_TAG_MAP, DEFAULT_SETTINGS_CATEGORY, TAG_SETS } from './settingsSearch';
 import type { Category } from './settingsSearch';
 import { useShortcutAction } from '../../../shortcuts/useShortcutAction';
 
 export { TAG_SETS } from './settingsSearch';
 export type { Category } from './settingsSearch';
-
-const CATEGORY_ICON: Record<Category, LucideIcon> = {
-  accounts: Cpu,
-  ai: Sparkles,
-  memory: Brain,
-  connectors: Plug,
-  skills: Puzzle,
-  permissions: ShieldCheck,
-  bots: Bot,
-  links: Link,
-  general: SlidersHorizontal,
-  appearance: Palette,
-  notifications: Bell,
-  export: ImageDown,
-  shortcuts: Keyboard,
-  stats: ChartLine,
-  system: DatabaseBackup,
-};
 
 export function useSettingsNav() {
   const { t, locale, translations, enTranslations } = useI18nStore(
@@ -60,15 +41,14 @@ export function useSettingsNav() {
   }, 'settings');
 
   useShortcutAction('nav.openShortcuts', () => {
-    useAppStore.getState().setView('settings');
-    setSearchQuery('');
-    setActiveCategory('shortcuts');
+    useAppStore.getState().openSettingsCategory('shortcuts');
   });
 
   const haystacks = useMemo(
     () => buildHaystacks(
       translations === enTranslations ? [translations] : [translations, enTranslations],
       (category) => t(`settings.group.${category}`),
+      window.electronAPI.showsUntried,
     ),
     [translations, enTranslations, t],
   );

@@ -2,17 +2,19 @@ import React from 'react';
 import { Anchor, Box, Stack } from '@mantine/core';
 import { AppWindow } from 'lucide-react';
 import {
-  SectionCard, SettingRow, FitSelectDropdown, ToggleSwitch,
+  AtComputer, SectionCard, SettingRow, FitSelectDropdown, ToggleSwitch,
   SectionTitle,
 } from '../components';
 import { TAG_SETS } from '../hooks/useSettingsNav';
 import type { useSystemSettings } from '../hooks/useSystemSettings';
 import { LANGUAGE_PACK_GUIDE_URL } from '../../../config/projectLinks';
-import { isMac } from '../../../utils/keyLabels';
+import { computerPlatform } from '../../../utils/computerPlatform';
 import { ExternalLink } from './lineLinks';
 import { ExternalEditorSetting } from './ExternalEditorSetting';
 
 type SystemSettings = ReturnType<typeof useSystemSettings>;
+
+const isMac = computerPlatform === 'darwin';
 
 interface Props {
   system: SystemSettings;
@@ -46,7 +48,7 @@ export const GeneralSection: React.FC<Props> = ({
         <SettingRow
           label={t('settings.tray.launchAtStartup')}
           hint={t('settings.tray.launchAtStartup.hint')}
-          control={<ToggleSwitch aria-label={t('settings.tray.launchAtStartup')} checked={system.launchAtStartup} onChange={() => { void system.handleToggleLaunchAtStartup(); }} />}
+          control={<AtComputer><ToggleSwitch aria-label={t('settings.tray.launchAtStartup')} checked={system.launchAtStartup} onChange={() => { void system.handleToggleLaunchAtStartup(); }} /></AtComputer>}
         />
       </Stack>
     </SectionCard>
@@ -59,15 +61,17 @@ export const GeneralSection: React.FC<Props> = ({
             {t('settings.language.customHint')}{' '}
             <ExternalLink url={LANGUAGE_PACK_GUIDE_URL} label={t('settings.language.guide')} />
             {}
-            <Anchor
-              component="button"
-              type="button"
-              fz="var(--font-size-sm)"
-              ml="sm"
-              onClick={() => { void onOpenLanguagesFolder(); }}
-            >
-              {t('settings.language.openFolder')}
-            </Anchor>
+            <AtComputer as="nothing">
+              <Anchor
+                component="button"
+                type="button"
+                fz="var(--font-size-sm)"
+                ml="sm"
+                onClick={() => { void onOpenLanguagesFolder(); }}
+              >
+                {t('settings.language.openFolder')}
+              </Anchor>
+            </AtComputer>
           </>
         )}
         control={(

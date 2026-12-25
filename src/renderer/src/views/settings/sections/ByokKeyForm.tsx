@@ -93,8 +93,10 @@ export const ByokKeyForm: React.FC<Props> = ({ byok, t, mt }) => {
       />
       {form.id && (
         <Text fz="var(--font-size-sm)" c="dimmed">
-          {t('settings.byok.keyCurrent')}:{' '}
-          {editingInstance?.hasKey ? editingInstance.keyPreview : t('settings.byok.keyNotSet')}
+          {fillTemplate(t('common.labelValue'), {
+            label: t('settings.byok.keyCurrent'),
+            value: (editingInstance?.hasKey && editingInstance.keyPreview) || t('settings.byok.keyNotSet'),
+          })}
         </Text>
       )}
       <Box>

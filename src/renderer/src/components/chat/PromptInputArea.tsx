@@ -1,12 +1,18 @@
 import React, { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { ActionIcon, Box, Flex, Paper, Stack, Tooltip } from '@mantine/core';
-import { ArrowUp, Globe, Square, SquarePen, Terminal } from 'lucide-react';
+import { ActionIcon, Box } from '@mantine/core';
+import { Globe, Lightbulb, Plus, SquarePen, Terminal } from 'lucide-react';
 import { AppTextarea } from '../AppTextarea';
+import { ROUND_FILL } from '../PanelToolbar';
+import { LinkedTextNotice } from './LinkedTextNotice';
 import { ModelDropdown } from './ModelDropdown';
-import { ModeDropdown } from './ModeDropdown';
-import { COMPOSER_FOOTER } from './ComposerPill';
-import { ThinkingPill } from './ThinkingPill';
-import { AttachmentChips } from './AttachmentChips';
+import { ModeDropdown, modeSummary, type ModeChoices } from './ModeDropdown';
+import { ComposerLayout, composerFieldRows } from './ComposerLayout';
+import { HANDHELD_ADD_BUTTON_SIZE } from './composerOneRow';
+import { ComposerPill } from './ComposerPill';
+import { ThinkingPill, useThinkingControl } from './ThinkingPill';
+import { thinkingPillLabel } from '../../config/thinkingControl';
+import { ComposerSheet, type ComposerSheetPage } from './ComposerSheet';
+import { AttachmentChips, type AttachmentChipItem } from './AttachmentChips';
 import { ComposerAddButton } from './ComposerAddButton';
 import { composerMenuDirection } from './composerMenuDirection';
 import { ComposerNotice } from './ComposerNotice';
@@ -15,6 +21,7 @@ import { SlashCommandMenu } from './SlashCommandMenu';
 import { ModelCommandMenu } from './ModelCommandMenu';
 import {
   builtinChatCommand,
+  imageChatCommand,
   filterChatCommands,
   modelMenuQuery,
   parseSlashCommand,
@@ -35,6 +42,7 @@ import { composerNoticeText, pickComposerNotice } from '../../utils/composerNoti
 import { looksLikeFlowRequest } from '../../../../shared/flowIntent';
 import { autoEnablesWeb } from '../../../../shared/webIntent';
 import { looksLikeToolRequest } from '../../../../shared/toolIntent';
+import { parseImageCommand } from '../../../../shared/imageTools';
 import { IMAGE_CHAT_FLOW_ID, imageRouteFor, pictureIsWholeJob } from '../../../../shared/imageRequest';
 import { useAppStore } from '../../store/appStore';
 import { useAgentRunStore } from '../../store/useAgentRunStore';
@@ -42,6 +50,13 @@ import { endTarget, homeTarget } from '../../utils/composerKeys';
 import { isComposingKey } from '../../utils/imeKeys';
 import { withQuotedContext } from '../../utils/composerQuotes';
 import { draftWithReturned } from '../../utils/stoppedSends';
+import { keepDraft, keptDraft } from '../../utils/keptDraft';
+import type { ArrivingAttachment } from '../../hooks/usePromptAttachments';
+import { useHandheld } from '../../hooks/useHandheld';
+import { useLinkedText } from '../../hooks/useLinkedText';
+import { isOriginOpen, sendOrigin, type SendOrigin } from '../../utils/sendOrigin';
+import { isSendKey, worksByFinger } from '../../utils/touch';
+import { isWebClient } from '../../utils/webClient';
 import { collectPastedFiles, pasteMayHoldSystemFile } from '../../utils/pastedFiles';
 import { comboLabel } from '../../../../shared/shortcuts';
 import { isMac } from '../../utils/keyLabels';
@@ -55,15 +70,16 @@ import {
 } from '../../../../shared/types';
 import { shellBangCommand } from '../../../../shared/shellBang';
 import { attachmentApi, shellApi } from '../../api/electronApi';
-import { composerFrameStyle, frameClickFocusesPrompt, SHELL_COLOR } from './composerFrame';
+import { SHELL_COLOR } from './composerFrame';
 import { mcpCommandFlowId, parseMcpCommandFlowId } from '../../../../shared/mcpCommand';
 import { lyricsTranslationIntent } from '../../../../shared/lyricsTranslation';
-import { BUILTIN_LYRICS_SERVER_ID } from '../../../../shared/builtinConnectors';
+import { BUILTIN_LYRICS_SERVER_ID, connectorTitle } from '../../../../shared/builtinConnectors';
 import { useI18nStore } from '../../store/i18nStore';
 import { composerConnectors, type KeywordCandidate } from '../../../../shared/connectorKeywords';
 import { desktopLinkFlowFor } from '../../../../shared/builtinFlows';
 import { currentLinkSiteFilter } from '../../store/linkRecognitionStore';
 import { useResolvedCombo } from '../../store/shortcutStore';
+import { useComposerRewrite } from './composerRewrite';
 import { deleteAllText, wantsComposerClear } from './composerClear';
 import { replaceAllText, useExternalEditor, wantsExternalEditor } from './composerExternalEditor';
 import { insertPathsAtCaret, wantsPathPaste } from './composerPastePath';
@@ -79,6 +95,7 @@ interface PromptInputAreaProps {
   onSend: (text: string) => boolean;
   onRunShell?: (command: string) => boolean;
   attachments: PromptAttachment[];
+  arriving?: readonly ArrivingAttachment[];
   notice: string | null;
   onAddFiles: (files: File[]) => void;
   onAddFromClipboard: () => void;
@@ -93,6 +110,8 @@ interface PromptInputAreaProps {
     web?: boolean,
   ) => boolean;
   onUnknownCommand: (command: string) => void;
+  choicesReady?: boolean;
+  onNeedLists?: () => Promise<boolean>;
   chatMode: ChatMode;
   onChangeMode: (mode: ChatMode) => void;
   onPickMode?: (mode: ChatMode) => void;
@@ -111,16 +130,13 @@ interface PromptInputAreaProps {
   onDiscloseConnectors: (ids: readonly string[]) => readonly string[];
   onRemoveConnectors: (ids: readonly string[]) => void;
   centered?: boolean;
-  bare?: boolean;
   onStop?: () => void;
 }
-
-export const CENTERED_MAX_WIDTH = 760;
 
 export interface PromptInputAreaHandle {
   focusPrompt: () => void;
   insertQuote: (text: string) => void;
-  sendText: (text: string, hasAttachments: boolean) => void;
+  sendText: (text: string, hasAttachments: boolean) => (from?: SendOrigin) => boolean;
   restoreDraft: (text: string) => void;
 }
 
@@ -132,9 +148,11 @@ interface SendSource {
   clearText: () => void;
   clearAll: () => void;
   asMessage?: boolean;
+  from?: SendOrigin;
 }
 
 const NOOP = (): void => {};
+const NOTHING_ARRIVING: readonly ArrivingAttachment[] = [];
 
 export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle, PromptInputAreaProps>(({
   t,
@@ -145,6 +163,7 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
   onSend,
   onRunShell,
   attachments,
+  arriving = NOTHING_ARRIVING,
   notice,
   onAddFiles,
   onAddFromClipboard,
@@ -154,6 +173,8 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
   chatCommands,
   onRunCommand,
   onUnknownCommand,
+  choicesReady = true,
+  onNeedLists,
   chatMode,
   onChangeMode,
   onPickMode,
@@ -172,12 +193,15 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
   onDiscloseConnectors,
   onRemoveConnectors,
   centered = false,
-  bare = false,
   onStop,
 }, ref) => {
-  const [promptInput, setPromptInput] = useState('');
+  const [promptInput, setPromptInput] = useState(keptDraft);
+  useEffect(() => { keepDraft(promptInput); }, [promptInput]);
+  const linked = useLinkedText(promptInput);
   const [quotes, setQuotes] = useState<string[]>([]);
-  const [inputFocused, setInputFocused] = useState(false);
+  const handheld = useHandheld();
+  const [sheet, setSheet] = useState<ComposerSheetPage | null>(null);
+  useEffect(() => { if (!handheld) setSheet(null); }, [handheld]);
   const tempChatMode = useAppStore((s) => s.tempChatMode);
   const [highlightedIndex, setHighlightedIndex] = useState(0);
   const [autoAttached, setAutoAttached] = useState<{ ids: readonly string[]; from: ChatMode }>(
@@ -196,6 +220,9 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
     ? fillTemplate(t('chat.model.tooltip'), { shortcut: cycleModelKeys })
     : fillTemplate(t('chat.model.tooltip').replace(' · {{shortcut}}', ''), { shortcut: '' });
   const promptInputRef = useRef<HTMLTextAreaElement>(null);
+  const readyToType = useCallback((): void => {
+    if (!worksByFinger()) promptInputRef.current?.focus();
+  }, []);
 
   const externalEditor = useExternalEditor({
     onText: (text, closed) => {
@@ -214,24 +241,31 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
   const { finish: finishEditor, open: openEditor } = externalEditor;
 
   useImperativeHandle(ref, () => ({
-    focusPrompt: () => promptInputRef.current?.focus(),
+    focusPrompt: () => readyToType(),
     insertQuote: (text: string) => {
       const quote = text.trim();
       if (quote) setQuotes((current) => [...current, quote]);
       promptInputRef.current?.focus();
     },
     sendText: (text: string, hasAttachments: boolean) => {
-      const trimmed = text.trim();
-      if (!trimmed) return;
-      routeSendRef.current(trimmed, {
-        withQuotes: (value) => value,
-        quoteCount: 0,
-        hasAttachments,
-        fromDraft: false,
-        clearText: NOOP,
-        clearAll: NOOP,
-        asMessage: true,
-      });
+      const route = routeSendRef.current;
+      return (from) => {
+        const trimmed = text.trim();
+        let sent = false;
+        if (trimmed) {
+          route(trimmed, {
+            withQuotes: (value) => value,
+            quoteCount: 0,
+            hasAttachments,
+            fromDraft: false,
+            clearText: NOOP,
+            clearAll: () => { sent = true; },
+            asMessage: true,
+            ...(from ? { from } : {}),
+          });
+        }
+        return sent;
+      };
     },
     restoreDraft: (text: string) => {
       setPromptInput((current) => draftWithReturned(current, text));
@@ -269,19 +303,19 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
 
   const handleChangeMode = useCallback((mode: ChatMode) => {
     onChangeMode(mode);
-    promptInputRef.current?.focus();
+    readyToType();
   }, [onChangeMode]);
   const pickMode = useCallback((mode: ChatMode) => {
     (onPickMode ?? onChangeMode)(mode);
-    promptInputRef.current?.focus();
+    readyToType();
   }, [onPickMode, onChangeMode]);
 
-  const selectCommand = useCallback((command: ChatCommand) => {
-    if (command.action) {
+  const selectCommand = useCallback((command: ChatCommand, mayRun = true) => {
+    if (command.action && mayRun) {
       setPromptInput('');
       setMenuDismissed(false);
       onRunCommand(command, '');
-      promptInputRef.current?.focus();
+      readyToType();
       return;
     }
     const mode = chatModeForCommandId(command.flowId);
@@ -295,19 +329,19 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
       setPromptInput('');
       setMenuDismissed(false);
       onDiscloseConnectors([parseMcpCommandFlowId(command.flowId) as string]);
-      promptInputRef.current?.focus();
+      readyToType();
       return;
     }
     setPromptInput(`/${command.command} `);
     setMenuDismissed(false);
-    promptInputRef.current?.focus();
+    readyToType();
   }, [onRunCommand, pickMode, onDiscloseConnectors]);
 
   const pickModel = useCallback((stop: ModelStop) => {
     setPromptInput('');
     setMenuDismissed(false);
     onPickModel(stop);
-    promptInputRef.current?.focus();
+    readyToType();
   }, [onPickModel]);
 
   const activeConnectorFlowIds = useMemo(
@@ -380,7 +414,7 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
     shell: shellDraft && shellInfo
       ? fillTemplate(t('chat.shell.notice'), { shell: shellInfo.shell, folder: shellInfo.folder })
       : null,
-    autoAttachedNames: autoAttachedConnectors.map((c) => c.name),
+    autoAttachedNames: autoAttachedConnectors.map((c) => connectorTitle(c, t)),
     autoFlowActive: autoFlow.active,
     autoWebActive: autoWeb && web,
     webLabel: t('chat.capability.web.label'),
@@ -415,12 +449,22 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
   }, [finishEditor]);
 
   const routeSend = useCallback((text: string, source: SendSource): void => {
-    const { withQuotes, clearText } = source;
+    const { withQuotes, clearText, from = sendOrigin() } = source;
     const clearComposer = source.clearAll;
-    const keepFocus = (): void => { promptInputRef.current?.focus(); };
+    const here = isOriginOpen(from);
+    const keepFocus = (): void => {
+      if (!here) return;
+      if (worksByFinger()) promptInputRef.current?.blur();
+      else promptInputRef.current?.focus();
+    };
     const shellCommand = onRunShell && !source.asMessage ? shellBangCommand(text) : null;
     if (onRunShell && shellCommand !== null) {
       if (shellCommand && onRunShell(shellCommand)) clearText();
+      keepFocus();
+      return;
+    }
+    if (parseImageCommand(text)) {
+      if (onRunCommand(imageChatCommand(), text)) clearComposer();
       keepFocus();
       return;
     }
@@ -453,10 +497,13 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
       keepFocus();
       return;
     }
-    setAutoAttached({ ids: [], from: chatMode });
-    setAutoFlow({ active: false, from: chatMode });
-    setAutoWeb(false);
+    if (here) {
+      setAutoAttached({ ids: [], from: chatMode });
+      setAutoFlow({ active: false, from: chatMode });
+      setAutoWeb(false);
+    }
     const enableWeb = (): void => {
+      if (!here) return;
       onSetWeb(true);
       setAutoWeb(true);
     };
@@ -506,8 +553,7 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
       keepFocus();
       return;
     }
-    const answering = useAgentRunStore.getState().pendingQuestion?.conversationPath
-      === (useAppStore.getState().selectedFile?.path ?? '');
+    const answering = useAgentRunStore.getState().pendingQuestion?.conversationPath === from.path;
     const plainMessage = source.quoteCount === 0 && !source.hasAttachments && !answering;
     const linkFlow = plainMessage
       ? desktopLinkFlowFor(text, currentLinkSiteFilter())
@@ -523,7 +569,7 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
     const lookup = lyricsTranslationIntent(text, useI18nStore.getState().locale);
     if (lookup && agentCommand && !source.hasAttachments && !answering && !knowledgeOnly) {
       const app = useAppStore.getState();
-      const doc = app.tempChatMode ? app.tempChatConversation : app.conversation;
+      const doc = !here ? null : app.tempChatMode ? app.tempChatConversation : app.conversation;
       if (lookup.lookup || lookup.refersToLyrics || doc?.turns.at(-1)?.meta.lyrics || (source.quoteCount && doc?.turns.some((turn) => turn.meta.lyrics))) {
         if (onRunCommand(agentCommand, withQuotes(text), [BUILTIN_LYRICS_SERVER_ID])) clearComposer();
         keepFocus();
@@ -541,16 +587,18 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
       return;
     }
     if (attached.length > 0 && agentCommand) {
-      const disclosed = onDiscloseConnectors(attached);
-      setAutoAttached({ ids: attached, from: chatMode });
+      const disclosed = here ? onDiscloseConnectors(attached) : [...activeConnectorIds, ...attached];
+      if (here) setAutoAttached({ ids: attached, from: chatMode });
       if (wantsWeb) enableWeb();
       if (onRunCommand(agentCommand, withQuotes(text), [...disclosed, ...forThisMessage], wantsWeb ? true : undefined)) clearComposer();
       keepFocus();
       return;
     }
     if (!modeCommand && agentCommand && looksLikeFlowRequest(text)) {
-      handleChangeMode('agent');
-      setAutoFlow({ active: true, from: chatMode });
+      if (here) {
+        handleChangeMode('agent');
+        setAutoFlow({ active: true, from: chatMode });
+      }
       if (onRunCommand(agentCommand, withQuotes(text))) clearComposer();
       keepFocus();
       return;
@@ -580,9 +628,24 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
     onSetWeb, onSend, modelStops, pickModel, onUnknownModel, onRunShell,
   ]);
 
+  const conversationUnreadable = useAppStore((s) => s.contentFailed);
+  const canSend = promptInput.trim() !== '' && arriving.length === 0 && (choicesReady || !conversationUnreadable);
+  const chips = useMemo((): AttachmentChipItem[] => [
+    ...attachments,
+    ...(isWebClient() ? arriving.map((file) => ({ ...file, arriving: true })) : []),
+  ], [attachments, arriving]);
+
+  const pageId = useAppStore((s) => s.pageId);
+  const [sendWaitsIn, setSendWaitsIn] = useState<number | null>(null);
+  useEffect(() => { setSendWaitsIn(null); }, [promptInput, pageId, conversationUnreadable]);
+
   const handleSendPrompt = useCallback(() => {
     const text = promptInput.trim();
-    if (!text) return;
+    if (!text || arriving.length > 0) return;
+    if (!choicesReady) {
+      if (!conversationUnreadable) setSendWaitsIn(pageId);
+      return;
+    }
     routeSend(text, {
       withQuotes,
       quoteCount: quotes.length,
@@ -594,7 +657,18 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
       },
       clearAll: clearComposer,
     });
-  }, [promptInput, quotes.length, attachments.length, withQuotes, clearComposer, finishEditor, routeSend]);
+  }, [promptInput, arriving.length, quotes.length, attachments.length, withQuotes, clearComposer, finishEditor, routeSend, choicesReady, conversationUnreadable, pageId]);
+  useEffect(() => {
+    if (sendWaitsIn === null || !choicesReady) return;
+    setSendWaitsIn(null);
+    if (sendWaitsIn === pageId) handleSendPrompt();
+  }, [sendWaitsIn, pageId, choicesReady, handleSendPrompt]);
+  useEffect(() => {
+    if (sendWaitsIn === null || !onNeedLists) return;
+    let over = false;
+    void onNeedLists().then((here) => { if (!here && !over) setSendWaitsIn(null); });
+    return () => { over = true; };
+  }, [sendWaitsIn, onNeedLists]);
 
   const routeSendRef = useRef(routeSend);
   routeSendRef.current = routeSend;
@@ -638,13 +712,13 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
       }
     }
 
-    if (wantsPathPaste(event)) {
+    if (!isWebClient() && wantsPathPaste(event)) {
       event.preventDefault();
       void pasteCopiedPaths();
       return;
     }
 
-    if (wantsExternalEditor(event)) {
+    if (!isWebClient() && wantsExternalEditor(event)) {
       event.preventDefault();
       void openEditor(promptInput);
       return;
@@ -676,12 +750,13 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
       }
       if ((event.key === 'Enter' && !event.shiftKey) || event.key === 'Tab') {
         event.preventDefault();
-        if (modelMenuOpen) pickModel(filteredStops[highlightedIndex] ?? filteredStops[0]);
-        else selectCommand(filteredCommands[highlightedIndex] ?? filteredCommands[0]);
+        if (isSendKey(event) && parseImageCommand(promptInput)) handleSendPrompt();
+        else if (modelMenuOpen) pickModel(filteredStops[highlightedIndex] ?? filteredStops[0]);
+        else selectCommand(filteredCommands[highlightedIndex] ?? filteredCommands[0], event.key === 'Tab' || isSendKey(event));
         return;
       }
     }
-    if (event.key === 'Enter' && !event.shiftKey) {
+    if (isSendKey(event)) {
       event.preventDefault();
       handleSendPrompt();
     }
@@ -690,17 +765,40 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
     highlightedIndex, selectCommand, pickModel, handleSendPrompt, openEditor, pasteCopiedPaths,
   ]);
 
-  return (
-    <Stack
-      gap={8}
-      bg="var(--page-bg)"
-      p="12px"
-      w="100%"
-      maw={centered ? CENTERED_MAX_WIDTH : undefined}
-      mx={centered ? 'auto' : undefined}
-      style={{ borderTop: centered || bare ? undefined : '1px solid var(--mantine-color-default-border)', flexShrink: 0 }}
-    >
-      <Box pos="relative">
+  const modeChoices: ModeChoices = {
+    value: chatMode,
+    onChangeMode: onPickMode ?? onChangeMode,
+    web,
+    onToggleWeb,
+    connectors,
+    activeConnectorIds,
+    onToggleConnector,
+    knowledgeOnly,
+    ...(onSetKnowledgeOnly ? { onSetKnowledgeOnly } : {}),
+    knowledgeFileCount,
+    ...(onWholeKnowledge ? { onWholeKnowledge } : {}),
+  };
+  const { icon: ModeIcon, label: modeLabel } = modeSummary(modeChoices, t);
+  const modeOn = chatMode === 'agent' || knowledgeOnly;
+  const thinking = useThinkingControl(activeModelUrl);
+  const thinkingOn = thinking.kind === 'toggle' ? thinking.on : thinking.kind === 'menu' && thinking.active;
+  const rewrite = useComposerRewrite({ draft: promptInput, field: promptInputRef, shell: shellDraft, t });
+
+  const field = (
+    <AppTextarea
+      ref={promptInputRef}
+      tone="prompt"
+      aria-label={t('a11y.f.prompt')}
+      value={promptInput}
+      onChange={(event) => { setPromptInput(event.target.value); setMenuDismissed(false); }}
+      onKeyDown={handleKeyDown}
+      placeholder={placeholder}
+      {...composerFieldRows(handheld)}
+      data-shortcut-area="composer"
+    />
+  );
+  const suggestions = (
+    <>
       {menuOpen && (
         <SlashCommandMenu
           commands={filteredCommands}
@@ -723,127 +821,118 @@ export const PromptInputArea = React.memo(React.forwardRef<PromptInputAreaHandle
           direction={menuDirection}
         />
       )}
-      <Paper
-        shadow="none"
-        radius="var(--radius-lg)"
-        bg="var(--mantine-color-default)"
-        withBorder
-        onFocusCapture={() => setInputFocused(true)}
-        onBlurCapture={() => setInputFocused(false)}
-        onClick={(event) => { if (frameClickFocusesPrompt(event)) promptInputRef.current?.focus(); }}
-        onPaste={handlePaste}
-        style={composerFrameStyle({ temporary: tempChatMode, shell: shellDraft, focused: inputFocused })}
-      >
-        {composerNotice && (
-          <ComposerNotice
-            icon={noticeIcon}
-            message={composerNoticeText(composerNotice, t)}
-            actionLabel={composerNotice.actionKey ? t(composerNotice.actionKey) : null}
-            onAction={noticeAction}
-          />
-        )}
+    </>
+  );
+  const above = (
+    <>
+      {linked && <LinkedTextNotice />}
 
-        {attachments.length > 0 && (
-          <Box p="10px 12px 0">
-            <AttachmentChips
-              attachments={attachments}
-              onRemove={onRemoveAttachment}
-              removeLabel={t('attach.remove')}
-            />
-          </Box>
-        )}
+      {composerNotice && (
+        <ComposerNotice
+          icon={noticeIcon}
+          message={composerNoticeText(composerNotice, t)}
+          actionLabel={composerNotice.actionKey ? t(composerNotice.actionKey) : null}
+          onAction={noticeAction}
+        />
+      )}
 
-        {quotes.length > 0 && (
-          <Box p="10px 12px 0">
-            <QuoteChips
-              quotes={quotes}
-              onRemove={(index) => setQuotes((current) => current.filter((_, i) => i !== index))}
-              removeLabel={t('chat.selection.quoteRemove')}
-            />
-          </Box>
-        )}
-
-        <Box p="8px 12px 2px">
-          <AppTextarea
-            ref={promptInputRef}
-            tone="prompt"
-            aria-label={t('a11y.f.prompt')}
-            value={promptInput}
-            onChange={(event) => { setPromptInput(event.target.value); setMenuDismissed(false); }}
-            onKeyDown={handleKeyDown}
-            placeholder={placeholder}
-            minRows={2}
-            data-shortcut-area="composer"
+      {chips.length > 0 && (
+        <Box p="10px 12px 0" mah="min(12rem, calc(var(--app-height, 100dvh) * 0.25))" style={{ overflowY: 'auto', flexShrink: 0 }}>
+          <AttachmentChips
+            attachments={chips}
+            onRemove={onRemoveAttachment}
+            removeLabel={t('attach.remove')}
           />
         </Box>
+      )}
 
-        <Flex className={COMPOSER_FOOTER} align="center" justify="space-between" gap={8} p="8px 12px">
-          <Flex align="center" gap={6} style={{ flexShrink: 0 }}>
-          <ComposerAddButton
-            t={t}
-            onAddFiles={onAddFiles}
-            disabledReason={attachUnsupportedReason}
-            accept={attachAccept}
+      {quotes.length > 0 && (
+        <Box p="10px 12px 0">
+          <QuoteChips
+            quotes={quotes}
+            onRemove={(index) => setQuotes((current) => current.filter((_, i) => i !== index))}
+            removeLabel={t('chat.selection.quoteRemove')}
           />
-          <ModeDropdown
-            value={chatMode}
-            onChangeMode={onPickMode ?? onChangeMode}
-            web={web}
-            onToggleWeb={onToggleWeb}
-            connectors={connectors}
-            activeConnectorIds={activeConnectorIds}
-            onToggleConnector={onToggleConnector}
-            knowledgeOnly={knowledgeOnly}
-            {...(onSetKnowledgeOnly ? { onSetKnowledgeOnly } : {})}
-            knowledgeFileCount={knowledgeFileCount}
-            {...(onWholeKnowledge ? { onWholeKnowledge } : {})}
-            t={t}
-            menuDirection={menuDirection}
-          />
-          </Flex>
-          <Flex align="center" gap={8} miw={0}>
-          <ThinkingPill url={activeModelUrl} menuDirection={menuDirection} />
+        </Box>
+      )}
+
+    </>
+  );
+
+  return (
+    <ComposerLayout
+      temporary={tempChatMode}
+      shell={shellDraft}
+      field={field}
+      onFocusField={() => promptInputRef.current?.focus()}
+      onPaste={handlePaste}
+      suggestions={suggestions}
+      above={above}
+      start={handheld ? (
+        <ActionIcon variant="default" size={HANDHELD_ADD_BUTTON_SIZE} radius="xl" {...ROUND_FILL} c="var(--mantine-color-text)" aria-label={t('composer.sheet.open')} aria-haspopup="dialog" onClick={() => setSheet('all')}>
+          <Plus size={20} />
+        </ActionIcon>
+      ) : (
+        <ComposerAddButton
+          t={t}
+          onAddFiles={onAddFiles}
+          disabledReason={attachUnsupportedReason}
+          accept={attachAccept}
+        />
+      )}
+      options={<ModeDropdown {...modeChoices} t={t} menuDirection={menuDirection} />}
+      model={handheld ? (
+        <>
+          <ModelDropdown chip menuDirection={menuDirection} value={activeModelUrl} onChange={onChangeModel} />
+          {}
+          {thinkingOn && (
+            <ComposerPill
+              label={<Lightbulb size={16} />}
+              ariaLabel={thinkingPillLabel(thinking, t)}
+              chevron={false}
+              tone="chip"
+              open={false}
+              onClick={() => setSheet(thinking.kind === 'menu' ? 'thinking' : 'all')}
+            />
+          )}
+          {modeOn && (
+            <ComposerPill label={<ModeIcon size={16} />} ariaLabel={modeLabel} chevron={false} tone="chip" open={false} onClick={() => setSheet('all')} />
+          )}
+        </>
+      ) : (
+        <>
           <ModelDropdown
             value={activeModelUrl}
             onChange={onChangeModel}
             tooltipLabel={modelTooltip}
             menuDirection={menuDirection}
           />
-          {onStop ? (
-            <Tooltip label={t('input.stop')} position="top">
-              <ActionIcon
-                onClick={onStop}
-                aria-label={t('input.stop')}
-                variant="filled"
-                radius="xl"
-                size={34}
-              >
-                <Square size={12} fill="currentColor" strokeWidth={0} />
-              </ActionIcon>
-            </Tooltip>
-          ) : (
-          <Tooltip label={t('input.send')} position="top">
-            <ActionIcon
-              onClick={handleSendPrompt}
-              disabled={!promptInput.trim()}
-              aria-label={t('input.send')}
-              variant="filled"
-              radius="xl"
-              size={34}
-              style={{
-                ...(promptInput.trim() ? {} : { background: 'var(--mantine-color-default)', color: 'var(--mantine-color-dimmed)' }),
-                transition: 'background 0.15s ease, box-shadow 0.15s ease',
-              }}
-            >
-              <ArrowUp size={16} strokeWidth={2.5} />
-            </ActionIcon>
-          </Tooltip>
+          <ThinkingPill url={activeModelUrl} menuDirection={menuDirection} />
+        </>
+      )}
+      beside={(
+        <>
+          {handheld && (
+            <ComposerSheet
+              page={sheet}
+              onPage={setSheet}
+              mode={modeChoices}
+              onRemoveConnectors={onRemoveConnectors}
+              activeModelUrl={activeModelUrl}
+              onAddFiles={onAddFiles}
+              attachBlocked={attachUnsupportedReason}
+              attachAccept={attachAccept}
+              onRewrite={rewrite.openWhole}
+              t={t}
+            />
           )}
-          </Flex>
-        </Flex>
-      </Paper>
-      </Box>
-    </Stack>
+          {rewrite.dialog}
+        </>
+      )}
+      canSend={canSend}
+      onSend={handleSendPrompt}
+      onStop={onStop}
+    />
   );
 }));
 

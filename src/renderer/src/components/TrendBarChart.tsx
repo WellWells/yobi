@@ -1,7 +1,10 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { Box, Group, Stack, Text } from '@mantine/core';
+import { useElementSize } from '@mantine/hooks';
 import { useI18nStore } from '../store/i18nStore';
 import { fillTemplate } from '../../../shared/fillTemplate';
+import { useHandheld } from '../hooks/useHandheld';
+import { useSystemTextScale } from '../styles/systemTextScale';
 
 export interface TrendBarSeries {
   id: string;
@@ -19,11 +22,12 @@ interface Props {
   formatValue?: (value: number) => string;
 }
 
-const PAD_LEFT = 30;
 const PAD_RIGHT = 10;
 const PAD_TOP = 12;
 const PAD_BOTTOM = 22;
 const VIEW_W = 520;
+const AXIS = { size: 9, room: 30 } as const;
+const HANDHELD_AXIS_REM = 0.625;
 
 const MIN_SEGMENT_H = 2.5;
 const SEGMENT_GAP = 1;
@@ -72,7 +76,14 @@ export const TrendBarChart: React.FC<Props> = ({
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   const count = labels.length;
 
-  const innerW = VIEW_W - PAD_LEFT - PAD_RIGHT;
+  const handheld = useHandheld();
+  const scale = useSystemTextScale();
+  const { ref, width } = useElementSize();
+  const axisSize = handheld ? HANDHELD_AXIS_REM * 16 * scale : AXIS.size;
+  const padLeft = handheld ? axisSize * 3 : AXIS.room;
+  const viewW = handheld && width > 0 ? width : VIEW_W;
+
+  const innerW = viewW - padLeft - PAD_RIGHT;
   const innerH = height - PAD_TOP - PAD_BOTTOM;
 
   const totals = useMemo(
@@ -83,16 +94,19 @@ export const TrendBarChart: React.FC<Props> = ({
 
   const slotW = count > 0 ? innerW / count : innerW;
   const baseY = PAD_TOP + innerH;
-  const slotCenter = (index: number): number => PAD_LEFT + slotW * (index + 0.5);
+  const slotCenter = (index: number): number => padLeft + slotW * (index + 0.5);
+  const labelX = (index: number): number => (handheld
+    ? Math.min(slotCenter(index), viewW - ((labels[index]?.length ?? 0) * axisSize * 0.6) / 2)
+    : slotCenter(index));
   const y = (value: number): number => baseY - (innerH * value) / maxValue;
   const barW = Math.min(slotW * 0.62, 34);
 
   const handleMouseMove = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
     if (rect.width === 0 || count === 0) return;
-    const viewX = ((event.clientX - rect.left) / rect.width) * VIEW_W;
-    setHoverIndex(Math.max(0, Math.min(count - 1, Math.floor((viewX - PAD_LEFT) / slotW))));
-  }, [count, slotW]);
+    const viewX = ((event.clientX - rect.left) / rect.width) * viewW;
+    setHoverIndex(Math.max(0, Math.min(count - 1, Math.floor((viewX - padLeft) / slotW))));
+  }, [count, slotW, padLeft, viewW]);
 
   if (count === 0) return null;
 
@@ -100,9 +114,9 @@ export const TrendBarChart: React.FC<Props> = ({
   const tooltipOnLeft = hoverIndex !== null && hoverIndex > (count - 1) / 2;
 
   return (
-    <Box w="100%" pos="relative" onMouseMove={handleMouseMove} onMouseLeave={() => setHoverIndex(null)}>
+    <Box ref={ref} w="100%" pos="relative" onMouseMove={handleMouseMove} onMouseLeave={() => setHoverIndex(null)}>
       <svg
-        viewBox={`0 0 ${VIEW_W} ${height}`}
+        viewBox={`0 0 ${viewW} ${height}`}
         width="100%"
         role="img"
         aria-label={trendChartSummary(title, labels, series, t, locale)}
@@ -111,8 +125,8 @@ export const TrendBarChart: React.FC<Props> = ({
         {[1, 0.5, 0].map((fraction) => (
           <line
             key={fraction}
-            x1={PAD_LEFT}
-            x2={VIEW_W - PAD_RIGHT}
+            x1={padLeft}
+            x2={viewW - PAD_RIGHT}
             y1={y(maxValue * fraction)}
             y2={y(maxValue * fraction)}
             stroke="var(--mantine-color-default-border)"
@@ -122,7 +136,7 @@ export const TrendBarChart: React.FC<Props> = ({
         ))}
         {hoverIndex !== null && (
           <rect
-            x={PAD_LEFT + slotW * hoverIndex}
+            x={padLeft + slotW * hoverIndex}
             y={PAD_TOP}
             width={slotW}
             height={innerH}
@@ -143,7 +157,7 @@ export const TrendBarChart: React.FC<Props> = ({
                 return (
                   <rect
                     key={s.id}
-                    x={PAD_LEFT + slotW * index + (slotW - barW) / 2}
+                    x={padLeft + slotW * index + (slotW - barW) / 2}
                     y={bottom - segH}
                     width={barW}
                     height={segH}
@@ -158,9 +172,9 @@ export const TrendBarChart: React.FC<Props> = ({
         {[maxValue, maxValue / 2, 0].map((tickValue, tickIndex) => (
           <text
             key={tickIndex}
-            x={PAD_LEFT - 5}
+            x={padLeft - 5}
             y={y(tickValue) + 3}
-            fontSize={9}
+            fontSize={axisSize}
             fill="var(--mantine-color-dimmed)"
             textAnchor="end"
           >
@@ -170,9 +184,9 @@ export const TrendBarChart: React.FC<Props> = ({
         {labelIndexes.map((index) => (
           <text
             key={index}
-            x={slotCenter(index)}
+            x={labelX(index)}
             y={height - 6}
-            fontSize={9}
+            fontSize={axisSize}
             fill="var(--mantine-color-dimmed)"
             textAnchor="middle"
           >
@@ -184,7 +198,7 @@ export const TrendBarChart: React.FC<Props> = ({
         <Box
           pos="absolute"
           top={2}
-          left={`${(slotCenter(hoverIndex) / VIEW_W) * 100}%`}
+          left={`${(slotCenter(hoverIndex) / viewW) * 100}%`}
           miw={128}
           p="8px 10px"
           style={{

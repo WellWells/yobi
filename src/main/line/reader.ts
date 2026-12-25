@@ -1,7 +1,6 @@
 import {
   buildContactsMap,
   buildNameMaps,
-  contentTypeName,
   fileNameOf,
   MAX_LIMIT,
   ownMidsOf,
@@ -10,23 +9,35 @@ import {
   saneLimit,
   setRowMs,
   tsToIso,
+  unixMs,
   type ChatType,
   type MessageRow,
   type NameMaps,
   type ParsedMessage,
 } from './schema';
 import {
-  eventSql, foldString, MATCH_FN, plainKindSql, registerLineMatch, SEARCH_TYPE_NAMES, searchTerms, typeFilter, unsentSql, visibleSql, type HasColumn,
+  foldString, MATCH_FN, mentionFilter, plainKindSql, registerLineMatch, SEARCH_TYPE_NAMES, searchTerms, typeFilter, unsentSql, visibleSql, type HasColumn,
 } from './lineSearchSql';
 import { listContacts as listContactRows, type ContactList, type ContactSummary } from './lineContacts';
 import { isChatIdPrefix, isPersonIn, pickChat, senderMids as resolveSenderMids, type Person, type SenderLookup } from './lineIdentity';
 import { downloadedPath, localSearchDirs, probableLocalPath } from './lineLocalFile';
-import { goField, goTrimSpace, metaNumber, metaString, parseEventInfo, parseMeta, storedName } from './lineMessageParts';
+import { goTrimSpace, metaNumber, metaString, parseMeta } from './lineMessageParts';
 import { LineError } from './errors';
 import type { MentionTarget } from './lineMention';
 import type { NativeChannelToken } from './nativeContract';
+import { FOLDERS_SQL, parseFolders, pickFolder, type ChatFolder } from './lineFolders';
 import { ownReaction } from './lineReactions';
+import { hasReceipts, markReceipts, parseMemberHistory, type MemberHistory } from './lineReceipts';
 import { markThreadRoot, THREAD_ROOTS_SQL, threadRootsOf, type ThreadRoot } from './lineThreadMark';
+import { colInt, colText, displaySender, type ChatSummary, type ReaderAccess } from './readerAccess';
+import { chatMembers, joinedMembers, type MemberList } from './lineMembers';
+import { chatStats, type StatsOptions, type StatsResult } from './lineStats';
+
+export type { ChatSummary, ReaderAccess } from './readerAccess';
+export { DEFAULT_MEMBERS_LIMIT } from './lineMembers';
+export type { Member, MemberList } from './lineMembers';
+export { DEFAULT_STATS_LIMIT, STATS_GROUPINGS } from './lineStats';
+export type { StatsGroup, StatsResult } from './lineStats';
 
 const MISSING_SCHEMA = /no such (table|column)/i;
 const LOCKED = /database is (locked|busy)|\bSQLITE_BUSY\b/i;
@@ -35,18 +46,6 @@ export interface Queryable {
   all(sql: string, params?: unknown[]): Record<string, unknown>[];
   get(sql: string, params?: unknown[]): Record<string, unknown> | undefined;
   register(name: string, fn: (...args: unknown[]) => unknown): void;
-}
-
-export interface ChatSummary {
-  chat_id: string;
-  name: string;
-  type: ChatType;
-  last_message_at?: string;
-  parent_chat_id?: string;
-  member_count?: number;
-  hidden?: boolean;
-  muted?: boolean;
-  pinned?: boolean;
 }
 
 export interface UnreadChat {
@@ -61,51 +60,6 @@ export interface UnreadChat {
 }
 
 export type { ContactList, ContactSummary } from './lineContacts';
-
-export interface Member {
-  id: string;
-  name: string;
-  is_me?: boolean;
-  role?: string;
-  state?: string;
-  invited?: boolean;
-  joined_at?: string;
-  chat_id?: string;
-  message_count: number;
-  last_sent_at?: string;
-}
-
-export interface MemberList {
-  chat: ChatSummary;
-  members: Member[];
-  total: number;
-  note?: string;
-}
-
-export interface StatsGroup {
-  sender_id?: string;
-  sender?: string;
-  from_me?: boolean;
-  day?: string;
-  hour?: number;
-  type?: string;
-  count: number;
-  first_sent_at: string;
-  last_sent_at: string;
-}
-
-export interface StatsResult {
-  chat_id: string;
-  chat_name: string;
-  chat_type: ChatType;
-  by: string;
-  include_events: boolean;
-  total: number;
-  first_sent_at?: string;
-  last_sent_at?: string;
-  group_count: number;
-  groups: StatsGroup[];
-}
 
 export interface FileHit {
   chat_id: string;
@@ -143,6 +97,7 @@ export interface FindFileOptions {
 export interface LineStatus {
   newest_message_at?: string;
   oldest_message_at?: string;
+  messages?: number;
   stale_chats: { count: number; chat_ids: string[] };
 }
 
@@ -164,6 +119,7 @@ export interface SearchOptions {
   chatId?: string;
   chatType?: string;
   contentType?: string;
+  mention?: string;
   sinceTs?: number;
   untilTs?: number;
   limit?: number;
@@ -193,152 +149,13 @@ export function namedChats(chats: ChatSummary[]): ChatSummary[] {
   return chats.filter((chat) => chat.name !== chat.chat_id);
 }
 
-const SQUARE_ROLES: Record<number, string> = { 1: 'admin', 2: 'co_admin', 10: 'member' };
-const SQUARE_STATES: Record<number, string> = { 1: 'join_requested', 2: 'joined', 3: 'rejected', 4: 'left', 5: 'kicked', 6: 'banned', 7: 'deleted' };
-
-function codeName(names: Record<number, string>, prefix: string, code: number): string {
-  return names[code] ?? `${prefix}${code}`;
-}
-
-function colText(value: unknown): string {
-  return value === null || value === undefined ? '' : String(value);
-}
-
-function colInt(value: unknown): number {
-  return Math.trunc(Number(value)) || 0;
-}
-
-function goCompare(a: string, b: string): number {
-  if (a === b) return 0;
-  return Buffer.compare(Buffer.from(a), Buffer.from(b));
-}
-
-function isJsonObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function displaySender(contacts: Map<string, string>, mid: string, contentInfo: string, eventJson: string): string {
-  const known = contacts.get(mid) || mid;
-  if (known !== mid) return known;
-  return storedName(mid, parseMeta(contentInfo), parseEventInfo(eventJson)) || mid;
-}
-
 function e2eeMarked(mark: unknown): boolean {
   if (typeof mark === 'number') return mark !== 0;
   if (typeof mark === 'string') return mark !== '' && mark !== '0';
   return false;
 }
 
-interface MemberDraft {
-  id: string;
-  name: string;
-  isMe: boolean;
-  role: string;
-  state: string;
-  invited: boolean;
-  joinedAt: string;
-  chatId: string;
-  messageCount: number;
-  lastSentAt: string;
-  lastMs: number;
-}
-
-function memberJson(d: MemberDraft): Member {
-  return {
-    id: d.id,
-    name: d.name,
-    ...(d.isMe ? { is_me: true } : {}),
-    ...(d.role ? { role: d.role } : {}),
-    ...(d.state ? { state: d.state } : {}),
-    ...(d.invited ? { invited: true } : {}),
-    ...(d.joinedAt ? { joined_at: d.joinedAt } : {}),
-    ...(d.chatId ? { chat_id: d.chatId } : {}),
-    message_count: d.messageCount,
-    ...(d.lastSentAt ? { last_sent_at: d.lastSentAt } : {}),
-  };
-}
-
-function sortMembers(members: MemberDraft[]): void {
-  const stateRank = (state: string): number => (state === '' || state === 'joined' ? 0 : state === 'invited' ? 1 : 2);
-  const roleRank = (role: string): number => (role === 'admin' || role === 'creator' ? 0 : role === 'co_admin' ? 1 : 2);
-  members.sort((a, b) => stateRank(a.state) - stateRank(b.state)
-    || roleRank(a.role) - roleRank(b.role)
-    || b.messageCount - a.messageCount
-    || b.lastMs - a.lastMs
-    || goCompare(a.name, b.name)
-    || goCompare(a.id, b.id));
-}
-
-interface GroupExtra {
-  members: [string, number][];
-  invitees: string[];
-  creator: string;
-}
-
-function floatMap(value: unknown): [string, number][] | null {
-  if (value === undefined || value === null) return [];
-  if (!isJsonObject(value)) return null;
-  const out: [string, number][] = [];
-  for (const [key, v] of Object.entries(value)) {
-    if (v === null) out.push([key, 0]);
-    else if (typeof v === 'number' && Number.isFinite(v)) out.push([key, v]);
-    else return null;
-  }
-  return out;
-}
-
-function groupExtraOf(raw: string): GroupExtra | null {
-  let top: unknown;
-  try {
-    top = JSON.parse(raw) as unknown;
-  } catch {
-    return null;
-  }
-  const none: GroupExtra = { members: [], invitees: [], creator: '' };
-  if (top === null) return none;
-  if (!isJsonObject(top)) return null;
-  const group = goField(top, 'groupExtra');
-  if (group === undefined || group === null) return none;
-  if (!isJsonObject(group)) return null;
-  const members = floatMap(goField(group, 'memberMids'));
-  const invitees = floatMap(goField(group, 'inviteeMids'));
-  const creator = goField(group, 'creator');
-  if (!members || !invitees || (creator !== undefined && creator !== null && typeof creator !== 'string')) return null;
-  return { members, invitees: invitees.map(([id]) => id), creator: typeof creator === 'string' ? creator : '' };
-}
-
-interface SenderStat {
-  count: number;
-  lastMs: number;
-  fromName: string;
-}
-
-function addSenders(stats: Map<string, SenderStat>, add: (id: string, name: string) => MemberDraft): void {
-  for (const id of stats.keys()) {
-    if (id) add(id, '');
-  }
-}
-
-function statsTypeName(code: number): string {
-  if (code === -1) return 'event';
-  if (code === -2) return 'unsent';
-  return contentTypeName(code);
-}
-
-function sortStatsGroups(groups: StatsGroup[], by: string): void {
-  if (by === 'sender' || by === 'type') {
-    groups.sort((a, b) => b.count - a.count || goCompare(`${a.sender_id ?? ''}${a.type ?? ''}`, `${b.sender_id ?? ''}${b.type ?? ''}`));
-  } else if (by === 'day') {
-    groups.sort((a, b) => goCompare(a.day ?? '', b.day ?? ''));
-  } else if (by === 'hour') {
-    groups.sort((a, b) => (a.hour ?? 0) - (b.hour ?? 0));
-  }
-}
-
-export const DEFAULT_MEMBERS_LIMIT = 200;
-export const DEFAULT_STATS_LIMIT = 100;
 export const DEFAULT_FIND_FILE_LIMIT = 200;
-export const STATS_GROUPINGS = ['sender', 'day', 'hour', 'type'] as const;
 
 const NAME_CACHE_TTL_MS = 60_000;
 
@@ -353,22 +170,12 @@ interface ChatRow {
   activityMs: number;
 }
 
-export interface ReaderAccess {
-  all(sql: string, params?: unknown[]): Record<string, unknown>[];
-  get(sql: string, params?: unknown[]): Record<string, unknown> | undefined;
-  columns(table: string): Set<string>;
-  nameMaps(): NameMaps;
-  contacts(): Map<string, string>;
-  ownMids(): Set<string>;
-  threadRoots(): Map<string, ThreadRoot>;
-  parser(): (row: Record<string, unknown>) => ParsedMessage;
-}
-
 export class LineReader {
   private cachedMaps: Cached<NameMaps> | null = null;
   private cachedContacts: Cached<Map<string, string>> | null = null;
   private cachedOwnMids: Cached<Set<string>> | null = null;
   private cachedRoots: Cached<Map<string, ThreadRoot>> | null = null;
+  private cachedPackages: Cached<Map<string, string>> | null = null;
   private tableCols = new Map<string, Set<string>>();
   private matchRegistered = false;
 
@@ -475,22 +282,64 @@ export class LineReader {
     return value;
   }
 
-  private rowParser(): (row: Record<string, unknown>) => ParsedMessage {
-    const contactMap = this.contactsMap();
-    const own = this.ownMids();
-    const roots = this.threadRoots();
-    return (row) => markThreadRoot(parseMessageRow(row as MessageRow, contactMap, own), roots);
+  private stickerPackages(): Map<string, string> {
+    const hit = this.fresh(this.cachedPackages);
+    if (hit) return hit;
+    const value = new Map(this.safeAll('SELECT _id, _name FROM _stickerProductNew').map((row) => [colText(row._id), colText(row._name)]));
+    this.cachedPackages = { at: Date.now(), value };
+    return value;
   }
 
-  access(): ReaderAccess {
+  private messageParser(): (row: MessageRow) => ParsedMessage {
+    const contactMap = this.contactsMap();
+    const own = this.ownMids();
+    return (row) => {
+      const msg = parseMessageRow(row, contactMap, own);
+      const pack = msg.sticker?.package_id ? this.stickerPackages().get(msg.sticker.package_id) : undefined;
+      if (msg.sticker && pack) msg.sticker.package = pack;
+      return msg;
+    };
+  }
+
+  private rowParser(): (row: Record<string, unknown>) => ParsedMessage {
+    const parse = this.messageParser();
+    const own = this.ownMids();
+    const roots = this.threadRoots();
+    const history = new Map<string, MemberHistory>();
+    const historyOf = (chatId: string): MemberHistory => {
+      let found = history.get(chatId);
+      if (!found) {
+        found = parseMemberHistory(colText(this.safeGet(`SELECT _memberHistory FROM ${T.chat} WHERE _id=?`, [chatId])?._memberHistory));
+        history.set(chatId, found);
+      }
+      return found;
+    };
+    return (row) => {
+      const msg = parse(row as MessageRow);
+      const chatId = colText(row._chatId);
+      if (chatId.startsWith('t')) msg.thread_id = chatId;
+      else markThreadRoot(msg, roots);
+      if (hasReceipts(msg, chatId)) markReceipts(msg, chatId, unixMs(colInt(row._createdTime)), historyOf(chatId), own);
+      return msg;
+    };
+  }
+
+  private source(): Pick<ReaderAccess, 'all' | 'columns' | 'nameMaps' | 'contacts' | 'ownMids'> {
     return {
       all: (sql, params) => this.safeAll(sql, params),
-      get: (sql, params) => this.safeGet(sql, params),
       columns: (table) => this.tableColumns(table),
       nameMaps: () => this.nameMaps(),
       contacts: () => this.contactsMap(),
       ownMids: () => this.ownMids(),
+    };
+  }
+
+  access(): ReaderAccess {
+    return {
+      ...this.source(),
+      get: (sql, params) => this.safeGet(sql, params),
       threadRoots: () => this.threadRoots(),
+      message: this.messageParser(),
       parser: () => this.rowParser(),
     };
   }
@@ -538,7 +387,14 @@ export class LineReader {
     return out;
   }
 
-  listChats(opts?: { query?: string; chatType?: string; limit?: number }): ChatSummary[] {
+  private folders(): ChatFolder[] {
+    return parseFolders(colText(this.safeGet(FOLDERS_SQL)?._value));
+  }
+
+  listChats(opts?: { query?: string; chatType?: string; folder?: string; limit?: number }): ChatSummary[] {
+    const all = this.folders();
+    const folders = opts?.folder ? [pickFolder(all, opts.folder)] : all;
+    const folderOf = new Map(folders.flatMap((f) => f.chats.map((id) => [id, f.name] as const)));
     const limit = saneLimit(opts?.limit, 50);
     const raw = opts?.query ?? '';
     const low = raw.trim().toLowerCase();
@@ -547,10 +403,13 @@ export class LineReader {
     for (const { summary, alt } of this.loadChatRows()) {
       if (out.length >= limit) break;
       if (opts?.chatType && summary.type !== opts.chatType) continue;
+      const folder = folderOf.get(summary.chat_id);
+      if (opts?.folder && folder === undefined) continue;
       if (
         low && summary.chat_id !== raw && !(idPrefix && summary.chat_id.startsWith(low))
         && !summary.name.toLowerCase().includes(low) && !alt.toLowerCase().includes(low)
       ) continue;
+      if (folder !== undefined) summary.folder = folder;
       out.push(summary);
     }
     return out;
@@ -575,7 +434,14 @@ export class LineReader {
   }
 
   resolveChatInfo(arg: string, exactOnly = false): ChatSummary {
-    return pickChat(arg, this.loadChatRows(), exactOnly, (needle) => isPersonIn(this.loadPeople(), needle)).summary;
+    const rows = this.loadChatRows();
+    const id = arg.trim();
+    const maps = this.nameMaps();
+    const parent = maps.thread.get(id);
+    if (parent && !rows.some((row) => row.summary.chat_id === id)) {
+      return { chat_id: id, name: resolveChat(id, maps).name, type: 'thread', parent_chat_id: parent };
+    }
+    return pickChat(arg, rows, exactOnly, (needle) => isPersonIn(this.loadPeople(), needle)).summary;
   }
 
   resolveChatId(arg: string, exactOnly = false): string {
@@ -638,210 +504,13 @@ export class LineReader {
     return { chatId: String(row._chatId), at: Number(row._createdTime) || 0 };
   }
 
-  private chatSenders(chatId: string, has: HasColumn): Map<string, SenderStat> {
-    const ci = has('_contentInfo') ? '_contentInfo' : "'' AS _contentInfo";
-    const out = new Map<string, SenderStat>();
-    for (const row of this.safeAll(
-      `SELECT _from, count(*) AS c, max(_createdTime) AS t, ${ci} FROM ${T.message} WHERE _chatId=? AND ${plainKindSql(has)} GROUP BY _from`,
-      [chatId],
-    )) {
-      out.set(colText(row._from), { count: colInt(row.c), lastMs: colInt(row.t), fromName: metaString(parseMeta(colText(row._contentInfo)), 'fromName') });
-    }
-    return out;
-  }
-
   members(chatArg: string, limit?: number): MemberList {
-    const chat = this.resolveChatInfo(chatArg);
-    const contactMap = this.contactsMap();
-    const own = this.ownMids();
-    const maps = this.nameMaps();
-    const has: HasColumn = (c) => this.messageColumns().has(c);
-    const stats = this.chatSenders(chat.chat_id, has);
-    const hasChat = new Set(this.loadChatRows().map((row) => row.summary.chat_id));
-    const out: MemberDraft[] = [];
-    const add = (id: string, name: string): MemberDraft => {
-      const stat = stats.get(id);
-      const lastMs = stat?.lastMs ?? 0;
-      const member: MemberDraft = {
-        id, name, isMe: own.has(id), role: '', state: '', invited: false, joinedAt: '', chatId: '',
-        messageCount: stat?.count ?? 0, lastSentAt: tsToIso(lastMs), lastMs,
-      };
-      if (!member.name) member.name = contactMap.get(id) || id;
-      if (member.name === id && stat?.fromName) member.name = stat.fromName;
-      if (hasChat.has(id)) member.chatId = id;
-      out.push(member);
-      return member;
-    };
-    let note: string | undefined;
-    switch (chat.type) {
-      case 'group':
-        if (!this.groupMembers(chat.chat_id, add)) {
-          note = 'no member list is stored for this group; listing the people who sent messages in it';
-          addSenders(stats, add);
-        }
-        break;
-      case 'open':
-      case 'thread':
-        if (this.squareMembers(chat.chat_id, chat.type, add)) {
-          note = 'open-chat members are the users LINE has seen in this community, including people who left (see state); not a complete member list';
-        } else {
-          note = 'no member list is stored for this open chat; listing the people who sent messages in it';
-          addSenders(stats, add);
-        }
-        break;
-      case 'personal':
-      case 'official':
-      case 'self':
-        if (maps.self) add(maps.self, maps.selfName);
-        if (chat.type !== 'self') add(chat.chat_id, '');
-        break;
-      default:
-        note = 'no member list is stored for this chat; listing the people who sent messages in it';
-        addSenders(stats, add);
-    }
-    sortMembers(out);
-    const total = out.length;
-    return { chat, members: out.slice(0, saneLimit(limit, DEFAULT_MEMBERS_LIMIT)).map(memberJson), total, ...(note ? { note } : {}) };
+    const chatIds = (): Set<string> => new Set(this.loadChatRows().map((row) => row.summary.chat_id));
+    return chatMembers(this.source(), this.resolveChatInfo(chatArg), chatIds, limit);
   }
 
-  private groupMembers(chatId: string, add: (id: string, name: string) => MemberDraft): boolean {
-    const rows = this.safeAll(`SELECT _extra FROM ${T.group} WHERE _chatMid=?`, [chatId]);
-    if (rows.length === 0) return false;
-    const group = groupExtraOf(colText(rows[rows.length - 1]._extra));
-    if (!group || group.members.length === 0) return false;
-    const memberIds = new Set<string>();
-    for (const [id, ts] of group.members) {
-      memberIds.add(id);
-      const member = add(id, '');
-      member.state = 'joined';
-      member.joinedAt = tsToIso(Math.trunc(ts));
-      if (id === group.creator) member.role = 'creator';
-    }
-    for (const id of group.invitees) {
-      if (memberIds.has(id)) continue;
-      const member = add(id, '');
-      member.state = 'invited';
-      member.invited = true;
-    }
-    return true;
-  }
-
-  private squareMembers(chatId: string, type: ChatType, add: (id: string, name: string) => MemberDraft): boolean {
-    const sqRows = this.safeAll(
-      type === 'thread' ? `SELECT _squareMid FROM ${T.squareThread} WHERE _threadMid=?` : `SELECT _squareMid FROM ${T.square} WHERE _squareChatMid=?`,
-      [chatId],
-    );
-    const square = sqRows.length > 0 ? colText(sqRows[sqRows.length - 1]._squareMid) : '';
-    if (!square) return false;
-    let found = false;
-    for (const row of this.safeAll(`SELECT _squareMemberMid, _displayName, _role, _membershipState FROM ${T.squareMember} WHERE _squareMid=?`, [square])) {
-      found = true;
-      const member = add(colText(row._squareMemberMid), colText(row._displayName));
-      member.role = codeName(SQUARE_ROLES, 'role_', colInt(row._role));
-      member.state = codeName(SQUARE_STATES, 'state_', colInt(row._membershipState));
-    }
-    return found;
-  }
-
-  stats(chatArg: string, opts: { by?: string; sinceTs?: number; untilTs?: number; limit?: number; includeEvents?: boolean } = {}): StatsResult {
-    const by = opts.by ?? 'sender';
-    if (!(STATS_GROUPINGS as readonly string[]).includes(by)) {
-      throw new LineError('INVALID_ARGUMENT', `invalid by: ${by} (valid: ${STATS_GROUPINGS.join(', ')})`);
-    }
-    const has: HasColumn = (c) => this.messageColumns().has(c);
-    const keyExpr: Record<(typeof STATS_GROUPINGS)[number], string> = {
-      sender: '_from',
-      day: `strftime('%Y-%m-%d', _createdTime/1000, 'unixepoch', 'localtime')`,
-      hour: `CAST(strftime('%H', _createdTime/1000, 'unixepoch', 'localtime') AS INTEGER)`,
-      type: `CASE WHEN ${unsentSql(has)} THEN -2 WHEN ${eventSql(has)} THEN -1 ELSE _contentType END`,
-    };
-    const key = keyExpr[by as (typeof STATS_GROUPINGS)[number]];
-    const chat = this.resolveChatInfo(chatArg);
-    const where = ['_chatId=?'];
-    const params: unknown[] = [chat.chat_id];
-    if (opts.sinceTs) {
-      where.push('_createdTime>=?');
-      params.push(opts.sinceTs * 1000);
-    }
-    if (opts.untilTs) {
-      where.push('_createdTime<=?');
-      params.push(opts.untilTs * 1000 + 999);
-    }
-    if (!opts.includeEvents) where.push(plainKindSql(has));
-    const clause = where.join(' AND ');
-    const rows = this.safeAll(`SELECT ${key} AS k, count(*) AS c, min(_createdTime) AS mn, max(_createdTime) AS mx FROM ${T.message} WHERE ${clause} GROUP BY k`, params);
-    const contactMap = this.contactsMap();
-    const own = this.ownMids();
-    const groups: StatsGroup[] = [];
-    let total = 0;
-    let first = 0;
-    let last = 0;
-    for (const row of rows) {
-      const count = colInt(row.c);
-      const mn = colInt(row.mn);
-      const mx = colInt(row.mx);
-      groups.push({ ...this.statsKey(by, row.k, contactMap, own), count, first_sent_at: tsToIso(mn), last_sent_at: tsToIso(mx) });
-      total += count;
-      if (first === 0 || mn < first) first = mn;
-      last = Math.max(last, mx);
-    }
-    const groupCount = groups.length;
-    if (by === 'sender') this.statsSenderNames(groups, clause, params, has, contactMap);
-    sortStatsGroups(groups, by);
-    const limit = saneLimit(opts.limit, DEFAULT_STATS_LIMIT);
-    let shown = groups;
-    if (by !== 'hour' && groups.length > limit) shown = by === 'day' ? groups.slice(groups.length - limit) : groups.slice(0, limit);
-    const firstAt = tsToIso(first);
-    const lastAt = tsToIso(last);
-    return {
-      chat_id: chat.chat_id,
-      chat_name: chat.name,
-      chat_type: chat.type,
-      by,
-      include_events: opts.includeEvents ?? false,
-      total,
-      ...(firstAt ? { first_sent_at: firstAt } : {}),
-      ...(lastAt ? { last_sent_at: lastAt } : {}),
-      group_count: groupCount,
-      groups: shown,
-    };
-  }
-
-  private statsKey(by: string, key: unknown, contacts: Map<string, string>, own: Set<string>): Partial<StatsGroup> {
-    if (by === 'sender') {
-      const id = colText(key);
-      return {
-        ...(id ? { sender_id: id } : {}),
-        sender: contacts.get(id) || id || '(system)',
-        ...(id && own.has(id) ? { from_me: true } : {}),
-      };
-    }
-    if (by === 'day') {
-      const day = colText(key);
-      return day ? { day } : {};
-    }
-    if (by === 'hour') return { hour: colInt(key) };
-    const type = statsTypeName(colInt(key));
-    return type ? { type } : {};
-  }
-
-  private statsSenderNames(groups: StatsGroup[], clause: string, params: unknown[], has: HasColumn, contacts: Map<string, string>): void {
-    const unknown = new Map<string, StatsGroup>();
-    for (const group of groups) {
-      if (group.sender_id && group.sender === group.sender_id) unknown.set(group.sender_id, group);
-    }
-    if (unknown.size === 0 || (!has('_contentInfo') && !has('_eventInfo'))) return;
-    const ci = has('_contentInfo') ? '_contentInfo' : "'' AS _contentInfo";
-    const ev = has('_eventInfo') ? '_eventInfo' : "'' AS _eventInfo";
-    const ids = [...unknown.keys()];
-    for (const row of this.safeAll(
-      `SELECT _from, max(_createdTime), ${ci}, ${ev} FROM ${T.message} WHERE ${clause} AND _from IN (${ids.map(() => '?').join(',')}) GROUP BY _from`,
-      [...params, ...ids],
-    )) {
-      const id = colText(row._from);
-      const group = unknown.get(id);
-      if (group) group.sender = displaySender(contacts, id, colText(row._contentInfo), colText(row._eventInfo));
-    }
+  stats(chatArg: string, opts: StatsOptions = {}): StatsResult {
+    return chatStats(this.source(), (arg) => this.resolveChatInfo(arg), chatArg, opts);
   }
 
   findFile(opts: FindFileOptions = {}): FileHit[] {
@@ -962,7 +631,9 @@ export class LineReader {
     }
     const newestAt = tsToIso(newest);
     const oldestAt = tsToIso(oldest);
+    const messages = colInt(this.safeGet(`SELECT count(*) AS n FROM ${T.message}`)?.n);
     return {
+      ...(messages ? { messages } : {}),
       ...(newestAt ? { newest_message_at: newestAt } : {}),
       ...(oldestAt ? { oldest_message_at: oldestAt } : {}),
       stale_chats: { count: staleCount, chat_ids: staleIds },
@@ -1012,23 +683,7 @@ export class LineReader {
   }
 
   joinedMembers(chatId: string): Map<string, MentionTarget> | null {
-    const contacts = this.contactsMap();
-    const { ownName } = this.nameMaps();
-    const drafts: MemberDraft[] = [];
-    const found = this.groupMembers(chatId, (id, name) => {
-      const draft: MemberDraft = { id, name, isMe: false, role: '', state: '', invited: false, joinedAt: '', chatId: '', messageCount: 0, lastSentAt: '', lastMs: 0 };
-      drafts.push(draft);
-      return draft;
-    });
-    if (!found) return null;
-    const out = new Map<string, MentionTarget>();
-    for (const { id, state } of drafts) {
-      if (state !== 'joined') continue;
-      const name = contacts.get(id);
-      const own = ownName.get(id);
-      out.set(id, { id, name: name || id, labels: [...(name ? [name] : []), ...(own ? [own] : [])] });
-    }
-    return out;
+    return joinedMembers(this.source(), chatId);
   }
 
   ownReactionCode(messageId: string, own: ReadonlySet<string>): number | undefined {
@@ -1044,7 +699,7 @@ export class LineReader {
 
   storedMessage(messageId: string): ParsedMessage | undefined {
     const row = this.safeGet(`SELECT * FROM ${T.message} WHERE _id=?`, [messageId]);
-    return row ? parseMessageRow(row as MessageRow, this.contactsMap(), this.ownMids()) : undefined;
+    return row ? this.messageParser()(row as MessageRow) : undefined;
   }
 
   findSentMessageIds(chatId: string, sinceMs: number, ownIds: ReadonlySet<string>, serverID: string, text: string, relatedId = '', oid = ''): Set<string> {
@@ -1134,14 +789,25 @@ export class LineReader {
       where.push(senders.length > 0 ? `_from IN (${senders.map(() => '?').join(',')})` : '0');
       params.push(...senders);
     }
+    if (opts.mention) {
+      const everyone = opts.mention.trim() === 'all';
+      const mids = everyone ? null : this.resolveSenders(opts.mention);
+      if (mids?.length === 0) throw new LineError('SENDER_NOT_FOUND', "this account's own id is not stored here, so it cannot tell who you are; open LINE once, or call line_sync");
+      const filter = mentionFilter(mids, mids !== null && this.ownMids().has(mids[0]), has);
+      where.push(filter.clause);
+      params.push(...filter.params);
+    }
+    const threads = maps.thread.size > 0;
     const chatId = opts.chat ? this.resolveChatId(opts.chat) : opts.chatId;
     if (chatId) {
-      where.push('_chatId=?');
-      params.push(chatId);
+      const withThreads = threads && chatId.startsWith('m');
+      where.push(withThreads ? `(_chatId=? OR _chatId IN (SELECT _threadMid FROM ${T.squareThread} WHERE _chatMid=?))` : '_chatId=?');
+      params.push(chatId, ...(withThreads ? [chatId] : []));
     } else if (opts.chatType) {
       const ids = this.chatIdsOfType(opts.chatType, maps);
       if (ids.length === 0) return [];
-      where.push(`_chatId IN (${ids.map(() => '?').join(',')})`);
+      const inTypes = `_chatId IN (${ids.map(() => '?').join(',')})`;
+      where.push(threads && opts.chatType === 'open' ? `(${inTypes} OR _chatId IN (SELECT _threadMid FROM ${T.squareThread}))` : inTypes);
       params.push(...ids);
     }
     if (opts.sinceTs) {
@@ -1165,15 +831,16 @@ export class LineReader {
     );
     const parse = this.rowParser();
     return rows.map((row) => {
-      const chatId = String(row._chatId ?? '');
+      const chatId = maps.thread.get(String(row._chatId ?? '')) || String(row._chatId ?? '');
       const { name, type } = resolveChat(chatId, maps);
       return setRowMs({ chat_id: chatId, chat_name: name, chat_type: type, ...parse(row) }, Number(row._createdTime) || 0);
     });
   }
 
   private chatIdsOfType(chatType: string, maps: NameMaps): string[] {
-    const rows = this.safeAll(`SELECT _id FROM ${T.chat}`);
-    return rows.map((row) => String(row._id)).filter((id) => resolveChat(id, maps).type === chatType);
+    const ids = this.safeAll(`SELECT _id FROM ${T.chat}`).map((row) => String(row._id)).filter((id) => resolveChat(id, maps).type === chatType);
+    if (chatType !== 'thread') return ids;
+    return [...new Set([...ids, ...[...maps.thread.keys()].sort()])];
   }
 
   getUnread(opts?: { limitChats?: number; includeOfficial?: boolean; perChatLimit?: number }): UnreadChat[] {

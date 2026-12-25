@@ -1,6 +1,6 @@
 import { ToolResultWithNotes } from '../mcp/inProcessServer';
 import { isLineError, isLoginStopped, LineError, lineLoginEndedError, lineUnavailableError } from './errors';
-import { accountNotes, ACROSS_ACCOUNTS, mergeAcross } from './lineAccountMerge';
+import { accountNotes, ACROSS_ACCOUNTS, mergeAcross, withoutRepeats } from './lineAccountMerge';
 import { resolveLineAccount, type LineAccountInfo } from './lineAccountResolve';
 import { argOf, invalid, stringArg } from './lineArgs';
 import { lineUnavailableHere } from './linePlatform';
@@ -28,6 +28,7 @@ export const LINE_WRITE_TOOLS: ReadonlySet<string> = new Set([
   'line_send', 'line_react', 'line_unsend',
   'line_add_note', 'line_comment_note', 'line_edit_note', 'line_delete_note', 'line_add_album_photos', 'line_delete_album',
   'line_add_poll', 'line_vote_poll', 'line_change_poll', 'line_delete_poll',
+  'line_forward', 'line_send_sticker', 'line_mark_read', 'line_change_announcement', 'line_create_group', 'line_change_group', 'line_change_friend', 'line_share_note',
 ]);
 
 const STORAGE_TOOLS: ReadonlySet<string> = new Set(['line_locate_paths', 'line_inspect_storage']);
@@ -58,6 +59,7 @@ class Call {
     readonly args: Record<string, unknown>,
     private readonly signal: AbortSignal | undefined,
     private readonly run: RunTool,
+    readonly same: ReadonlyMap<string, string> = new Map(),
   ) {}
 
   service(info: LineAccountInfo): LineServiceLike {
@@ -109,19 +111,25 @@ export async function routeTool(registry: LineAccountsLike, name: string, raw: R
   const named = stringArg(account).trim();
   const scope = await registry.inScope(named || undefined);
   const standIn = scope.accounts.length === 1 && !(named && args.offline === true) ? scope.standIns?.get(scope.accounts[0].id) : undefined;
-  const accounts = standIn ? [standIn] : scope.accounts.length > 1 ? scope.accounts.filter((a) => !scope.standIns?.has(a.id)) : scope.accounts;
-  const call = new Call(registry, accounts, args, signal, run);
+  const left = (a: LineAccountInfo): boolean => scope.standIns?.has(a.id) === true && (a.kind !== 'pc' || name === 'line_get_unread');
+  const accounts = standIn ? [standIn] : scope.accounts.length > 1 ? scope.accounts.filter((a) => !left(a)) : scope.accounts;
+  const same = new Map(accounts.flatMap((a) => {
+    const current = scope.standIns?.get(a.id);
+    return current && !standIn ? [[a.handle, current.handle] as const] : [];
+  }));
+  const call = new Call(registry, accounts, args, signal, run, same);
   try {
     if (accounts.length === 0) return await none(name, args, signal, run, call);
     if (STORAGE_TOOLS.has(name)) return await run(call.service(PC_ACCOUNT), name, args, signal);
     if (accounts.length > 1) return leading(await several(call, name), scope.notes);
     const info = accounts[0];
     if (standIn) {
-      const login = scope.accounts[0].handle;
+      const gone = scope.accounts[0];
       if (LINE_WRITE_TOOLS.has(name) && args.dry_run !== true) {
-        throw invalid(`${login} is signed out, and LINE for PC is signed in as the same LINE user: give account "${info.handle}"`);
+        throw invalid(`${gone.handle} is signed out, and the same LINE user is signed in as ${info.handle}: give account "${info.handle}"`);
       }
-      return leading(await call.on(info, name), [...scope.notes, `note: account: ${info.handle} (the same LINE user as ${login}, which is signed out; nothing is missing)`]);
+      const rest = gone.kind === 'pc' ? `older messages it kept: account "${gone.handle}" with offline: true` : 'nothing is missing';
+      return leading(await call.on(info, name), [...scope.notes, `note: account: ${info.handle} (the same LINE user as ${gone.handle}, which is signed out; ${rest})`]);
     }
     if (!LINE_WRITE_TOOLS.has(name) || (scope.total ?? 1) < 2) return leading(await call.on(info, name), scope.notes);
     if (args.dry_run === true) return leading(await call.on(info, name), [...scope.notes, `note: account: ${info.handle}`]);
@@ -185,7 +193,7 @@ async function across(call: Call, name: string): Promise<unknown> {
     }
   }
   if (parts.length === 0) throw first;
-  const merged = mergeAcross(name, parts, call.args);
+  const merged = mergeAcross(name, withoutRepeats(name, parts, call.same), call.args);
   return leading(merged.value, [...whose(call.accounts, parts), ...notes, ...merged.notes]);
 }
 

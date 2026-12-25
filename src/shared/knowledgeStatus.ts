@@ -57,6 +57,7 @@ export interface KnowledgeFile {
 export type KnowledgeFilePreview =
   | { kind: 'image'; dataUrl: string }
   | { kind: 'pdf'; data: Uint8Array }
+  | { kind: 'pdf'; base64: string }
   | { kind: 'text' }
   | { kind: 'tooLarge' };
 

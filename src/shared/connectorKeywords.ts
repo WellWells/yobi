@@ -1,5 +1,6 @@
 import { findBuiltinConnector, readsAnyPage } from './builtinConnectors';
 import { instructionLines, intentView, negatorBefore, stripMaterial } from './intentText';
+import { basesByName } from './knowledgeBase';
 import { findCatalogEntry } from './mcpCatalog';
 import { escapeRegExp } from './regex';
 
@@ -63,7 +64,6 @@ function keywordsFor(candidate: KeywordCandidate): string[] {
   const entry = findCatalogEntry(candidate.url);
   const words = [
     candidate.name,
-    ...(candidate.aliases ?? []),
     ...(entry ? [entry.name, ...(entry.keywords ?? [])] : []),
     ...(findBuiltinConnector(candidate.id)?.keywords ?? []),
   ];
@@ -92,7 +92,12 @@ export function matchConnectorKeywords(
 ): string[] {
   const haystack = instructionLines(intentView(text).stripped);
   if (!haystack) return [];
-  return candidates.filter((candidate) => candidate.connected && names(haystack, candidate)).map(({ id }) => id);
+  const bases = new Set(basesByName(haystack, candidates.filter(({ knowledge }) => knowledge),
+    (message, name) => name.length >= MIN_KEYWORD_LENGTH && mentions(message, name),
+    instructionLines(stripMaterial(text))).map(({ id }) => id));
+  return candidates
+    .filter((candidate) => candidate.connected && (candidate.knowledge ? bases.has(candidate.id) : names(haystack, candidate)))
+    .map(({ id }) => id);
 }
 
 export interface ComposerConnectors {

@@ -7,7 +7,7 @@ import { botMemoryContext } from '../memory/memoryContext';
 import { memoryAccess } from '../memory/memoryRules';
 import { undoMemoryNote } from '../memory/memoryState';
 import { updateUserMemory } from '../memory/memoryStore';
-import { telegramCallbackData } from './callbackRouter';
+import { answerPress, telegramCallbackData } from './callbackRouter';
 import type { TelegramContext } from './commandHandlers';
 
 export const MEMORY_UNDO_CB_PREFIX = 'mu';
@@ -125,7 +125,7 @@ function dropGroup(group: UndoGroup): void {
 export async function handleMemoryUndoButton(ctx: TelegramContext, payload: string, deps: MemoryUndoDeps): Promise<void> {
   const s = deps.getStrings();
   if (payload === UNDONE_PAYLOAD) {
-    await ctx.answerCallbackQuery({ text: t(s, 'telegram.memory.alreadyUndone') });
+    await answerPress(ctx, deps.onLog, { text: t(s, 'telegram.memory.alreadyUndone') });
     return;
   }
   const group = /^[\w-]{16}$/.test(payload) ? live.get(payload) : undefined;
@@ -133,17 +133,17 @@ export async function handleMemoryUndoButton(ctx: TelegramContext, payload: stri
   const chatId = ctx.chat?.id;
   const userId = ctx.from?.id;
   if (!group || !item || item.state !== 'live' || chatId === undefined || userId === undefined) {
-    await ctx.answerCallbackQuery({ text: t(s, 'telegram.memory.undoExpired'), show_alert: true });
+    await answerPress(ctx, deps.onLog, { text: t(s, 'telegram.memory.undoExpired'), show_alert: true });
     await redraw(ctx, group ? keyboardOf(group, s) : { inline_keyboard: [] });
     return;
   }
   if (group.chatId !== chatId || group.userId !== userId) {
-    await ctx.answerCallbackQuery({ text: t(s, 'telegram.memory.undoOtherUser'), show_alert: true });
+    await answerPress(ctx, deps.onLog, { text: t(s, 'telegram.memory.undoOtherUser'), show_alert: true });
     return;
   }
   if (Date.now() - group.createdAt > MEMORY_UNDO_TTL_MS) {
     dropGroup(group);
-    await ctx.answerCallbackQuery({ text: t(s, 'telegram.memory.undoExpired'), show_alert: true });
+    await answerPress(ctx, deps.onLog, { text: t(s, 'telegram.memory.undoExpired'), show_alert: true });
     await redraw(ctx, { inline_keyboard: [] });
     return;
   }
@@ -156,23 +156,23 @@ export async function handleMemoryUndoButton(ctx: TelegramContext, payload: stri
     deps.onLog(`[telegram] memory undo failed: ${err instanceof Error ? err.message : String(err)}`);
     item.state = 'live';
     live.set(item.token, group);
-    await ctx.answerCallbackQuery({ text: t(s, 'telegram.memory.undoFailed'), show_alert: true });
+    await answerPress(ctx, deps.onLog, { text: t(s, 'telegram.memory.undoFailed'), show_alert: true });
     return;
   }
   if (outcome === 'denied') {
     deps.onLog(`[telegram] memory undo refused for ${userId} — this account may not change the memory now`);
     dropGroup(group);
-    await ctx.answerCallbackQuery({ text: t(s, 'telegram.memory.undoDenied'), show_alert: true });
+    await answerPress(ctx, deps.onLog, { text: t(s, 'telegram.memory.undoDenied'), show_alert: true });
     await redraw(ctx, { inline_keyboard: [] });
     return;
   }
   if (outcome === 'stale') {
-    await ctx.answerCallbackQuery({ text: t(s, 'telegram.memory.undoStale'), show_alert: true });
+    await answerPress(ctx, deps.onLog, { text: t(s, 'telegram.memory.undoStale'), show_alert: true });
     await redraw(ctx, keyboardOf(group, s));
     return;
   }
   item.state = 'undone';
   deps.onLog(`[telegram] memory ${item.note.op} ${item.note.id ?? ''} undone by ${userId}`);
-  await ctx.answerCallbackQuery({ text: t(s, 'telegram.memory.undoneToast') });
+  await answerPress(ctx, deps.onLog, { text: t(s, 'telegram.memory.undoneToast') });
   await redraw(ctx, keyboardOf(group, s));
 }

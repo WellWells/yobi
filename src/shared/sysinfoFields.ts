@@ -23,6 +23,7 @@ export const SYSINFO_FIELDS: readonly SysInfoFieldDef[] = [
   { key: 'batteryCharging', category: 'live' },
   { key: 'deviceBatteries', category: 'live' },
   { key: 'lowBatteryDevices', category: 'live' },
+  { key: 'deviceBatteryList', category: 'live' },
   { key: 'cpu', category: 'hardware' },
   { key: 'cpuSpeed', category: 'hardware' },
   { key: 'cpuCores', category: 'hardware' },

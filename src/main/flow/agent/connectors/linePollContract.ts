@@ -1,8 +1,9 @@
-import { asRecord, boundaryForRisk, confirmForRisk, embeddedError, failedResult, parseJsonValue } from '../toolContracts';
-import type { Args, DescribedRow, Fact, InterpretedResult, LedgerView, ToolContract, ToolRisk } from '../toolContracts';
+import { asRecord, boundaryForRisk, confirmForRisk, parseJsonValue } from '../toolContracts';
+import type { Args, DescribedRow, Fact, LedgerView, ToolContract, ToolRisk } from '../toolContracts';
 import {
-  accountKey, accountRows, digest16, errorMessage, escapeText, extractSendFacts, isDryRun, recipientRow, shownLine, shownList, str,
+  accountKey, accountRows, digest16, escapeText, extractSendFacts, interpretChange, isDryRun, recipientRow, shownLine, shownList, str, textRow,
 } from './lineContractParts';
+import { chatAndSender } from './lineSendCheck';
 
 type PollTool = 'line_add_poll' | 'line_vote_poll' | 'line_change_poll' | 'line_delete_poll';
 
@@ -104,7 +105,7 @@ function settingRows(args: Args): DescribedRow[] {
 function contentRows(tool: PollTool, args: Args, ledger: LedgerView): DescribedRow[] {
   const choices = choicesOf(args);
   if (tool === 'line_add_poll') {
-    return [{ key: 'content', value: shownLine(str(args.title)) }, ...(choices.length > 0 ? [{ key: 'items' as const, value: shownList(choices) }] : []), ...photoRows(args, choices)];
+    return [textRow('content', str(args.title)), ...(choices.length > 0 ? [{ key: 'items' as const, value: shownList(choices) }] : []), ...photoRows(args, choices)];
   }
   const known = ledger.fact(POLL_FACT, targetKey(tool, args))?.fields;
   const id = escapeText(idOf(args));
@@ -112,8 +113,8 @@ function contentRows(tool: PollTool, args: Args, ledger: LedgerView): DescribedR
   const edit = tool === 'line_change_poll' && str(args.action) === 'edit';
   const retitled = edit && str(args.title) !== '';
   const poll: DescribedRow[] = retitled
-    ? [{ ...byId, key: 'previous' }, { key: 'content', value: shownLine(str(args.title)) }]
-    : [known?.title ? { key: 'content', value: shownLine(known.title) } : byId];
+    ? [{ ...byId, key: 'previous' }, textRow('content', str(args.title))]
+    : [known?.title ? textRow('content', known.title) : byId];
   const items = tool === 'line_vote_poll' && known?.choices ? known.choices : shownList(choices);
   return [
     ...poll,
@@ -121,16 +122,6 @@ function contentRows(tool: PollTool, args: Args, ledger: LedgerView): DescribedR
     ...(tool === 'line_change_poll' ? photoRows(args, choices) : []),
     ...(edit ? settingRows(args) : []),
   ];
-}
-
-function interpretWrite(tool: PollTool, text: string, isError: boolean): InterpretedResult {
-  if (isError) return failedResult(errorMessage(text), tool);
-  const plan = asRecord(parseJsonValue(text));
-  if (plan?.dry_run === true) return { outcome: 'succeeded', summary: 'previewed; nothing was changed' };
-  const embedded = embeddedError(text);
-  if (embedded) return failedResult(embedded, tool);
-  if (plan?.sent === true) return { outcome: 'succeeded', summary: 'LINE did it; do not repeat it' };
-  return { outcome: 'succeeded', summary: '' };
 }
 
 const TITLE_KEYS: Readonly<Record<PollTool, string>> = {
@@ -147,7 +138,8 @@ function pollContract(tool: PollTool): ToolContract {
     risk,
     boundary: (args) => boundaryForRisk(risk(args)),
     confirm: (args) => confirmForRisk(risk(args)),
-    interpret: (text, isError) => interpretWrite(tool, text, isError),
+    standsFor: (args, context) => chatAndSender(tool, withTo(args), context),
+    interpret: (text, isError) => interpretChange(tool, text, isError),
     targetKey: (raw) => accountKey(raw, targetKey(tool, withTo(raw))),
     extractFacts: (args, text) => (isDryRun(args) ? extractFacts(tool, withTo(args), text) : []),
     describe: (raw, ledger): DescribedRow[] => {

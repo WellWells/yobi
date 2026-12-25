@@ -5,6 +5,7 @@ import { connectInProcess, type InProcessConnection } from '../mcp/inProcessServ
 import { createLyricsMcpServer } from './lyricsMcpServer';
 import { createLyricsService, foldScript, makeFold, type LyricsFetch, type LyricsService } from './lyricsService';
 import { fetchYoutubeLinkCard, fetchYoutubeVideoInfo } from '../youtubeVideoInfo';
+import { sendLog } from '../helpers';
 import { pickCaptionTrack, readYoutubeCaptions } from '../youtubeCaptions';
 import { cuesFromJson3, normalizeCues } from '../flow/skills/srt';
 import { findMusicRecording, findRenamedSong, readMusicLyrics } from './youtubeLyrics';
@@ -51,7 +52,11 @@ export async function findLyrics(input: LyricsRequest, signal: AbortSignal) {
       const info = await fetchYoutubeVideoInfo(id, stop);
       const track = pickCaptionTrack(info.captionTracks, info.defaultCaptionTrack, info.spokenLanguage);
       if (!track) return null;
-      const cues = normalizeCues(cuesFromJson3(await readYoutubeCaptions(id, track, stop)));
+      const file = await readYoutubeCaptions(id, track, stop).catch((err: unknown) => {
+        if (!stop.aborted) sendLog(`[Lyrics] ${err instanceof Error ? err.message : String(err)}`);
+        throw err;
+      });
+      const cues = normalizeCues(cuesFromJson3(file));
       return { text: cues.map((cue) => cue.text).join('\n'), language: track.languageCode, auto: track.asr };
     },
     music: (query, id, stop) => readMusicLyrics(query, id, stop, fold),

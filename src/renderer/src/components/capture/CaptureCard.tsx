@@ -1,7 +1,15 @@
 import React, { useContext } from 'react';
 import type { ExtraProps } from 'react-markdown';
-import type { MarkdownCaptureRequest } from '../../../../shared/types';
+import type { CaptureTurn, MarkdownCaptureOptions, MarkdownCaptureRequest } from '../../../../shared/types';
+import { ComparePrint } from './ComparePrint';
+import { CapturePicturesContext, saidAbove } from './PlacePrint';
+import { StockPrint } from './StockPrint';
+import { WeatherPrint } from './WeatherPrint';
+import { WidgetPrint } from './WidgetPrint';
+import { DEFAULT_CAPTURE_MARGIN } from '../../../../shared/types';
 import { cardTurns } from '../../../../shared/captureCard';
+import { carriesCharts } from '../../../../shared/turnCharts';
+import { widgetKey } from '../../../../shared/widgets/turnWidgets';
 import {
   BaseMarkdown,
   MarkdownImage,
@@ -34,6 +42,23 @@ const MetaRow: React.FC<{ provider?: string; time?: string; tokens?: string }> =
   ) : null
 );
 
+function chartWidth({ width, margin, cardLayout }: MarkdownCaptureOptions): number {
+  const inside = width - 2 * (margin ?? DEFAULT_CAPTURE_MARGIN) - 2;
+  return Math.floor(cardLayout === 'bubble' ? (inside - 52) * 0.92 - 38 : inside - 60) - 38;
+}
+
+const TurnCharts: React.FC<{ turn: CaptureTurn; options: MarkdownCaptureOptions }> = ({ turn, options }) => {
+  const labels = useContext(MarkdownLabelsContext);
+  if (!labels) return null;
+  const card = { width: chartWidth(options), tone: options.cardTheme };
+  return turn.charts?.map((item) => {
+    if ('widget' in item) return <WidgetPrint key={widgetKey(item.widget)} item={item} labels={labels} tone={options.cardTheme} />;
+    if ('weather' in item) return <WeatherPrint key={item.weather.n} item={item} labels={labels.weatherChart} {...card} />;
+    if ('compare' in item) return <ComparePrint key="compare" item={item} labels={labels.stockChart} {...card} />;
+    return <StockPrint key={item.chart.s} item={item} labels={labels.stockChart} {...card} />;
+  });
+};
+
 const DocumentTurns: React.FC<{ request: MarkdownCaptureRequest }> = ({ request: { payload, options } }) => (
   <div className="capture-doc">
     {cardTurns(payload).map((turn, index) => (
@@ -43,7 +68,8 @@ const DocumentTurns: React.FC<{ request: MarkdownCaptureRequest }> = ({ request:
             <MarkdownBlock>{turn.prompt}</MarkdownBlock>
           </div>
         )}
-        {turn.response && <MarkdownBlock>{turn.response}</MarkdownBlock>}
+        <TurnCharts turn={turn} options={options} />
+        {turn.response && !saidAbove(turn) && <MarkdownBlock>{turn.response}</MarkdownBlock>}
       </section>
     ))}
   </div>
@@ -77,7 +103,8 @@ const BubbleBody: React.FC<{ request: MarkdownCaptureRequest }> = ({ request: { 
               time={options.showTimestamp ? turn.timestamp : ''}
               tokens={options.showTokens ? turn.tokens : ''}
             />
-            <MarkdownBlock>{turn.response}</MarkdownBlock>
+            <TurnCharts turn={turn} options={options} />
+            {!saidAbove(turn) && <MarkdownBlock>{turn.response}</MarkdownBlock>}
           </div>
         )}
       </div>
@@ -92,7 +119,9 @@ function sameContent(prev: { request: MarkdownCaptureRequest }, next: { request:
     && a.options.showPrompt === b.options.showPrompt
     && a.options.showProvider === b.options.showProvider
     && a.options.showTimestamp === b.options.showTimestamp
-    && a.options.showTokens === b.options.showTokens;
+    && a.options.showTokens === b.options.showTokens
+    && (!carriesCharts(a.payload.turns)
+      || (a.options.width === b.options.width && a.options.margin === b.options.margin && a.options.cardTheme === b.options.cardTheme));
 }
 
 const CardContent = React.memo<{ request: MarkdownCaptureRequest }>(({ request }) => (
@@ -111,6 +140,7 @@ export const CaptureCard: React.FC<CaptureCardProps> = ({ request, rootId }) => 
 
   return (
     <MarkdownLabelsContext.Provider value={request.markdownLabels ?? inheritedLabels}>
+    <CapturePicturesContext.Provider value={request.pictures}>
     <CaptureContentThemeContext.Provider value={captureContentTheme(options.cardTheme)}>
         <div
           {...(rootId ? { id: rootId } : {})}
@@ -136,6 +166,7 @@ export const CaptureCard: React.FC<CaptureCardProps> = ({ request, rootId }) => 
           </div>
         </div>
     </CaptureContentThemeContext.Provider>
+    </CapturePicturesContext.Provider>
     </MarkdownLabelsContext.Provider>
   );
 };

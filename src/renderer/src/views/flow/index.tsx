@@ -1,9 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Flex, Stack } from '@mantine/core';
+import { Menu } from '../../components/AppMenu';
 import {
-  Flex, Menu, Stack,
-} from '@mantine/core';
-import {
-  ArrowDown, ArrowUp, ChevronDown, Copy, Download, ListChecks, PanelLeftClose, Pencil, Play, Plus, Power, PowerOff, Sparkles, Trash,
+  ArrowDown, ArrowUp, Copy, ListChecks, PanelLeftClose, Pencil, Play, Plus, Power, PowerOff, Trash,
   Upload,
 } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
@@ -14,12 +13,12 @@ import { flowApi, flowFolderApi, ipcEvents } from '../../api/electronApi';
 import { CaptionStrip, ToolbarIconButton, ToolbarSearchButton } from '../../components/PanelToolbar';
 import { SidebarActionRow } from '../../components/SidebarActionRow';
 import { SidebarTop } from '../../components/SidebarTop';
-import { SettingsFooter } from '../../components/ViewNav';
+import { SidebarFoot } from '../../components/SidebarDock';
 import { SidebarRail } from '../../components/SidebarRail';
 import { SidebarResizeHandle } from '../../components/SidebarResizeHandle';
 import { sidebarWidthCss } from '../../components/sidebarWidth';
 import { useSidebarLayoutStore } from '../../store/sidebarLayoutStore';
-import { useSidebarDrawerStore } from '../../store/sidebarDrawerStore';
+import { closeSidebarDrawer, useSidebarDrawerStore } from '../../store/sidebarDrawerStore';
 import { comboLabel } from '../../../../shared/shortcuts';
 import { isMac } from '../../utils/keyLabels';
 import { SidebarDrawer, SidebarDrawerButton } from '../../components/SidebarDrawer';
@@ -36,16 +35,14 @@ import { FlowSidebarList } from './FlowSidebarList';
 import { FlowSearchOverlay } from './FlowSearchOverlay';
 import { FlowEditor } from './FlowEditor';
 import { FlowDropzone } from './FlowDropzone';
-import { FlowTemplatesModal } from './FlowTemplatesModal';
+import { NewFlowPage } from './NewFlowPage';
 import { FlowSetupWizard } from './FlowSetupWizard';
 import { FlowImportModal } from './FlowImportModal';
 import { FlowPreviewConfirm } from './FlowPreviewConfirm';
 import type { FlowTemplate } from './examples';
-import { FlowGenerateModal } from './FlowGenerateModal';
 import { FlowRenameModal } from './FlowRenameModal';
 import { FlowHome } from './FlowHome';
 import { YtdlToolsDialog } from '../../components/ytdl/YtdlToolsDialog';
-import { Z_POPOVER } from '../../config/zLayers';
 import { useShortcutAction } from '../../shortcuts/useShortcutAction';
 import { useResolvedCombo } from '../../store/shortcutStore';
 import type { MenuAnchor } from '../../components/RowMoreButton';
@@ -70,16 +67,18 @@ export const FlowView: React.FC = () => {
   const { t, locale } = useI18nStore(useShallow((s) => ({ t: s.t, locale: s.locale })));
   const narrowWindow = useNarrowWindow();
   const {
-    flows, selectedFlowId, runningFlowIds,
-    selectFlow, createFlow, deleteFlow, deleteFlows, setFlowsEnabled, duplicateFlow,
-    saveFlow, updateFlow, reorderFlows, executeFlow, abortFlow, importFlows, buildFlow,
+    flows, selectedFlowId, newFlowOpen, runningFlowIds,
+    selectFlow, openNewFlow, createFlow, deleteFlow, deleteFlows, setFlowsEnabled, duplicateFlow,
+    saveFlow, updateFlow, reorderFlows, executeFlow, abortFlow, importFlows,
     adoptFlow, replaceSavedFlow, dropRemovedFlow, appendExecutionLog, markFlowRunning, markFlowDone,
   } = useFlowStore(
     useShallow((s) => ({
       flows: s.flows,
       selectedFlowId: s.selectedFlowId,
+      newFlowOpen: s.newFlowOpen,
       runningFlowIds: s.runningFlowIds,
       selectFlow: s.selectFlow,
+      openNewFlow: s.openNewFlow,
       createFlow: s.createFlow,
       deleteFlow: s.deleteFlow,
       deleteFlows: s.deleteFlows,
@@ -91,7 +90,6 @@ export const FlowView: React.FC = () => {
       executeFlow: s.executeFlow,
       abortFlow: s.abortFlow,
       importFlows: s.importFlows,
-      buildFlow: s.buildFlow,
       adoptFlow: s.adoptFlow,
       replaceSavedFlow: s.replaceSavedFlow,
       dropRemovedFlow: s.dropRemovedFlow,
@@ -104,11 +102,8 @@ export const FlowView: React.FC = () => {
   const [contextMenu, setContextMenu] = useState<(MenuAnchor & { flowId: string }) | null>(null);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [renameId, setRenameId] = useState<string | null>(null);
-  const [templatesOpen, setTemplatesOpen] = useState(false);
   const [wizardTemplate, setWizardTemplate] = useState<FlowTemplate | null>(null);
   const [importOpen, setImportOpen] = useState(false);
-  const [generateOpen, setGenerateOpen] = useState(false);
-  const [generateSeed, setGenerateSeed] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const selection = useMultiSelect();
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
@@ -133,8 +128,8 @@ export const FlowView: React.FC = () => {
   }, [appendExecutionLog]);
 
   useEffect(() => {
-    const unsubStart = ipcEvents.onFlowExecutionStarted((evt) => markFlowRunning(evt.flowId));
-    const unsubEnd = ipcEvents.onFlowExecutionEnded((evt) => markFlowDone(evt.flowId));
+    const unsubStart = ipcEvents.onFlowExecutionStarted((evt) => markFlowRunning(evt.flowId, evt.runId, evt));
+    const unsubEnd = ipcEvents.onFlowExecutionEnded((evt) => markFlowDone(evt.flowId, evt.runId, evt.outcome));
     return () => { unsubStart(); unsubEnd(); };
   }, [markFlowRunning, markFlowDone]);
 
@@ -151,10 +146,15 @@ export const FlowView: React.FC = () => {
     setSearchOpen(true);
   }, 'flow');
 
+  const templateSearch = useRef<HTMLInputElement>(null);
   useShortcutAction('nav.find', () => {
     if (selection.selectMode) return;
     if (selectedFlowId) {
       useFlowOutlineStore.getState().requestSearchFocus();
+      return;
+    }
+    if (newFlowOpen) {
+      templateSearch.current?.focus();
       return;
     }
     setSearchOpen(true);
@@ -205,6 +205,14 @@ export const FlowView: React.FC = () => {
   const [sortOpen, setSortOpen] = useState(false);
 
   const openSearch = useCallback((): void => setSearchOpen(true), []);
+
+  const { selectMode, exit: exitSelection } = selection;
+  const handleNewFlow = useCallback((): void => {
+    if (selectMode) exitSelection();
+    openNewFlow();
+    closeSidebarDrawer();
+  }, [openNewFlow, selectMode, exitSelection]);
+  const newFlowSeen = useFlowStore((s) => s.newFlowAsked > 0);
 
   const { storedRail, toggleStoredRail, setStoredRail, sidebarWidth } = useSidebarLayoutStore(useShallow((s) => ({
     storedRail: s.collapsed, toggleStoredRail: s.toggleCollapsed, setStoredRail: s.setCollapsed, sidebarWidth: s.width,
@@ -370,26 +378,7 @@ export const FlowView: React.FC = () => {
         >
           <SidebarTop
             action={(
-              <SidebarActionRow
-                icon={Plus}
-                label={t('flow.newFlow')}
-                onClick={() => setTemplatesOpen(true)}
-                trailing={(
-                  <Menu position="bottom-end" offset={4} withinPortal zIndex={Z_POPOVER}>
-                    <Menu.Target>
-                      <ToolbarIconButton icon={ChevronDown} label={t('flow.newFlow.more')} onClick={() => undefined} />
-                    </Menu.Target>
-                    <Menu.Dropdown>
-                      <Menu.Item leftSection={<Sparkles size={13} />} onClick={() => { setGenerateSeed(''); setGenerateOpen(true); }}>
-                        {t('flow.generate')}
-                      </Menu.Item>
-                      <Menu.Item leftSection={<Download size={13} />} onClick={() => setImportOpen(true)}>
-                        {t('flow.import')}
-                      </Menu.Item>
-                    </Menu.Dropdown>
-                  </Menu>
-                )}
-              />
+              <SidebarActionRow icon={Plus} label={t('flow.newFlow')} onClick={handleNewFlow} current={newFlowOpen} />
             )}
           >
             <ToolbarSearchButton label={t('flow.search.tooltip')} onClick={openSearch} />
@@ -459,7 +448,11 @@ export const FlowView: React.FC = () => {
               )}
             />
           )}
-          <SettingsFooter />
+          <SidebarFoot
+            action={{ icon: Plus, label: t('flow.newFlow'), onClick: handleNewFlow }}
+            search={{ label: t('flow.search.tooltip'), onClick: openSearch }}
+            selecting={selection.selectMode}
+          />
         </Stack>
         </SidebarDrawer>
         {railed && (
@@ -467,7 +460,7 @@ export const FlowView: React.FC = () => {
             expandLabel={withCombo(t('sidebar.expand'))}
             navLabel={t('a11y.c.flowSidebar')}
             onExpand={toggleSidebar}
-            action={<ToolbarIconButton icon={Plus} label={t('flow.newFlow')} onClick={() => setTemplatesOpen(true)} />}
+            action={<ToolbarIconButton icon={Plus} label={t('flow.newFlow')} onClick={handleNewFlow} current={newFlowOpen} />}
           >
             <ToolbarSearchButton label={t('flow.search.tooltip')} onClick={openSearch} />
           </SidebarRail>
@@ -480,6 +473,7 @@ export const FlowView: React.FC = () => {
         <ContextMenuPortal
           position={contextMenu}
           onClose={() => setContextMenu(null)}
+          title={contextFlow?.name}
         >
           <Menu.Item leftSection={<Play size={13} />} onClick={() => { void handleRunFlow(contextMenu!.flowId); }}>{t('flow.runFlow')}</Menu.Item>
           <Menu.Item leftSection={<Pencil size={13} />} rightSection={<ShortcutHint combo={renameCombo} />} onClick={() => { setRenameId(contextMenu!.flowId); setContextMenu(null); }}>{t('flow.renameFlow')}</Menu.Item>
@@ -549,33 +543,13 @@ export const FlowView: React.FC = () => {
           onCancel={() => setBulkDeleteOpen(false)}
         />
 
-        {}
-        <FlowTemplatesModal
-          open={templatesOpen}
-          t={t}
-          onClose={() => setTemplatesOpen(false)}
-          onPick={(tpl) => setWizardTemplate(tpl)}
-          onBlank={() => {
-            setTemplatesOpen(false);
-            void createFlow();
-          }}
-          onGenerate={(seed) => {
-            setTemplatesOpen(false);
-            setGenerateSeed(seed);
-            setGenerateOpen(true);
-          }}
-          escapeDisabled={wizardTemplate !== null}
-        />
-
         <FlowSetupWizard
           template={wizardTemplate}
           t={t}
           onClose={() => setWizardTemplate(null)}
-          onNavigateAway={() => { setWizardTemplate(null); setTemplatesOpen(false); }}
           onCreate={(flow) => {
             void importFlows([{ ...flow, enabled: true }]);
             setWizardTemplate(null);
-            setTemplatesOpen(false);
           }}
         />
 
@@ -593,14 +567,6 @@ export const FlowView: React.FC = () => {
           t={t}
           onCancel={() => setPendingImport(null)}
           onConfirm={confirmImport}
-        />
-
-        <FlowGenerateModal
-          open={generateOpen}
-          t={t}
-          onClose={() => setGenerateOpen(false)}
-          onBuild={buildFlow}
-          initialDescription={generateSeed}
         />
 
         <FlowRenameModal
@@ -631,7 +597,7 @@ export const FlowView: React.FC = () => {
             <>
               {}
               {narrowWindow ? <CaptionStrip><SidebarDrawerButton /></CaptionStrip> : <CaptionStrip />}
-              <FlowHome
+              {!newFlowOpen && <FlowHome
                 flows={flows}
                 folders={folders}
                 t={t}
@@ -642,12 +608,21 @@ export const FlowView: React.FC = () => {
                 onStopFlow={(flowId) => { void abortFlow(flowId); }}
                 onRunFolder={handleAskRunFolder}
                 onStopFolder={(name) => { void flowFolderApi.stopRun(name); }}
-                onBlank={() => { void createFlow(); }}
-                onGenerate={(seed) => { setGenerateSeed(seed); setGenerateOpen(true); }}
-                onImport={() => setImportOpen(true)}
+                onNewFlow={handleNewFlow}
                 onPickTemplate={setWizardTemplate}
-              />
+              />}
             </>
+          )}
+          {newFlowSeen && (
+            <NewFlowPage
+              shown={newFlowOpen}
+              searchRef={templateSearch}
+              t={t}
+              onBlank={() => { void createFlow(); }}
+              onImport={() => setImportOpen(true)}
+              onPickTemplate={setWizardTemplate}
+              onOpenFlow={selectFlow}
+            />
           )}
         </Flex>
       </Flex>

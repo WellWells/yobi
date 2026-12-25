@@ -56,7 +56,7 @@ export function joinKbFiles(onDisk: readonly KbFolderFile[], indexed: readonly K
       chars: row?.chars ?? 0,
       error: current ? row.error : '',
       ai: row && row.aiChars > 0
-        ? { chars: row.aiChars, model: row.aiModel, at: row.aiAt, stale: row.aiMtime !== file.mtime }
+        ? { chars: row.aiChars, model: row.aiModel, at: row.aiAt, stale: row.aiMtime !== file.mtime || row.aiSize !== file.size }
         : null,
     };
   });
@@ -72,7 +72,7 @@ export function freeName(folder: string, name: string, exists: (file: string) =>
   }
 }
 
-export async function importIntoKb(kb: KnowledgeBase, sources: readonly unknown[]): Promise<KnowledgeImportResult> {
+export async function importIntoKb(kb: KnowledgeBase, sources: readonly unknown[], nameOf: (file: string) => string = path.basename): Promise<KnowledgeImportResult> {
   const result: KnowledgeImportResult = { added: 0, skipped: 0, failed: 0 };
   const root = path.resolve(kb.folder);
   for (const source of sources) {
@@ -87,7 +87,7 @@ export async function importIntoKb(kb: KnowledgeBase, sources: readonly unknown[
         result.skipped += 1;
         continue;
       }
-      const target = path.join(root, freeName(root, path.basename(source)));
+      const target = path.join(root, freeName(root, nameOf(source)));
       await fs.promises.copyFile(source, target, fs.constants.COPYFILE_EXCL);
       result.added += 1;
     } catch {

@@ -1,6 +1,6 @@
 import { load, type Cheerio, type CheerioAPI } from 'cheerio';
 import type { Element } from 'domhandler';
-import { mattersArticleUrl } from '../../../shared/linkSites/mattersLinks';
+import { MATTERS_ORIGIN, mattersArticleUrl } from '../../../shared/linkSites/mattersLinks';
 import { arr, num, obj, str, type Json } from './jsonPick';
 import type { XMedia, XPost } from './xPosts';
 import { tidyPostText } from './postText';
@@ -39,7 +39,7 @@ function linkText(words: string, href: string, mention: boolean): string {
   if (mention) return text;
   let target = '';
   try {
-    const url = new URL(href, 'https://matters.town/');
+    const url = new URL(href, `${MATTERS_ORIGIN}/`);
     if (url.protocol === 'https:' || url.protocol === 'http:') target = url.toString();
   } catch {
   }

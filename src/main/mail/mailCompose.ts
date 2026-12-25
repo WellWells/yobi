@@ -18,7 +18,7 @@ export interface OutgoingMail {
   bcc?: string;
   subject: string;
   body: string;
-  attachments?: readonly { path: string }[];
+  attachments?: readonly ({ path: string } | { filename: string; content: Buffer })[];
   replyTo?: ReplyContext;
   messageId?: string;
 }
@@ -59,7 +59,7 @@ export function mailOptions(mail: OutgoingMail): MailComposerOptions {
     ...(mail.messageId ? { messageId: mail.messageId } : {}),
     ...(mail.cc ? { cc: mail.cc } : {}),
     ...(mail.bcc ? { bcc: mail.bcc } : {}),
-    ...(mail.attachments && mail.attachments.length > 0 ? { attachments: mail.attachments.map(({ path }) => ({ path })) } : {}),
+    ...(mail.attachments && mail.attachments.length > 0 ? { attachments: mail.attachments.map((file) => ({ ...file })) } : {}),
   };
   if (mail.replyTo?.messageId) {
     options.inReplyTo = mail.replyTo.messageId;

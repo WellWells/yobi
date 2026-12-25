@@ -5,16 +5,15 @@ import { AppButton } from './AppButton';
 import { nameProps } from './a11y';
 import { LineSelfRecipientPicker } from './LineSelfRecipientPicker';
 import { RecipientNotes } from './RecipientNotes';
-import { MultiSelectDropdown } from './MultiSelectDropdown';
+import { RecipientSelect } from './RecipientSelect';
 import { lineApi, socketBotApi, telegramApi } from '../api/electronApi';
 import { SOCKET_BOT_PLATFORMS } from '../../../shared/types';
+import { namesEveryone } from '../../../shared/botRecipients';
 import { fillTemplate } from '../../../shared/fillTemplate';
 import { useI18nStore } from '../store/i18nStore';
 import { useAppStore } from '../store/appStore';
 import { lineAccountLabel, namedTelegramRecipients, telegramAccountChoiceLabel } from '../utils/botAccountLabel';
-import {
-  recipientTokens, unlistedRecipientCount, withOtherRecipients, withTypedRecipient,
-} from '../utils/recipientChoices';
+import { recipientTokens, unlistedRecipientCount, withOtherRecipients } from '../utils/recipientChoices';
 import type { RecipientOptions } from '../utils/recipientChoices';
 import type { BotContact, BotPlatform, FlowVariable, LinePairedUser, TelegramChannel, TelegramPairedUser } from '../../../shared/types';
 
@@ -124,22 +123,18 @@ const PairedRecipientPicker: React.FC<ChatRecipientPickerProps> = ({
   }, [pairedUsers, channels, tokens, platform, t, offerStepChoices, variables, names, loaded]);
   const options = useMemo(() => withOtherRecipients(source.base, tokens, source.ctx), [source, tokens]);
   const unlisted = useMemo(() => unlistedRecipientCount(source.base, tokens, source.ctx), [source, tokens]);
-  const [search, setSearch] = useState('');
 
   return (
     <Stack gap={4}>
-      <MultiSelectDropdown
+      <RecipientSelect
         {...nameProps(label, t('flow.recipient.pick'))}
-        options={withTypedRecipient(options, search, t)}
+        options={options}
         value={tokens}
         onChange={(next) => onChange(next.join(','))}
-        searchable
-        searchValue={search}
-        onSearchChange={setSearch}
+        takesTyped
         nothingFoundMessage={t('flow.recipient.noMatch')}
         placeholder={t('flow.recipient.pick')}
-        error={error || undefined}
-        size="sm"
+        error={error}
       />
       {!hasChoices && loaded && (
         <Group gap="xs" align="center" wrap="nowrap">
@@ -156,7 +151,7 @@ const PairedRecipientPicker: React.FC<ChatRecipientPickerProps> = ({
         </Group>
       )}
       {lostChannelPicked && <Text fz="xs" c="var(--warning-text)">{t('flow.recipient.channelLost')}</Text>}
-      <RecipientNotes tokens={tokens} unlisted={unlisted} blankHint={blankHint} hint={hint} />
+      <RecipientNotes tokens={tokens} unlisted={unlisted} everyone={tokens.some(namesEveryone)} blankHint={blankHint} hint={hint} />
     </Stack>
   );
 };

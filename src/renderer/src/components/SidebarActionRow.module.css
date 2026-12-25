@@ -5,12 +5,16 @@
   display: flex;
   align-items: center;
   gap: 2px;
-  border-radius: var(--mantine-radius-sm);
+  border-radius: 8px;
   transition: background 0.15s ease;
 }
 
 .row:hover {
   background: var(--mantine-color-default-hover);
+}
+
+.row[data-selected='true'] {
+  background: var(--mantine-color-accent-dim);
 }
 
 .button {
@@ -21,7 +25,7 @@
   align-items: center;
   gap: 8px;
   padding: 0 6px 0 9px;
-  border-radius: var(--mantine-radius-sm);
+  border-radius: 8px;
   color: var(--mantine-color-text);
 }
 

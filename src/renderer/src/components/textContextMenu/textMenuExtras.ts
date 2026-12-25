@@ -3,7 +3,7 @@ import { useEffect, useRef } from 'react';
 
 export type InsertIntoField = (text: string) => void;
 
-export type TextMenuExtra = (insert: InsertIntoField) => React.ReactNode;
+export type TextMenuExtra = (insert: InsertIntoField, close: () => void) => React.ReactNode;
 
 interface ExtraEntry {
   root: React.RefObject<HTMLElement | null>;

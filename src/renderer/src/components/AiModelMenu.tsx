@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Menu } from '@mantine/core';
+import { Menu } from './AppMenu';
 import type { FloatingPosition } from '@mantine/core';
 import { writingToolsApi } from '../api/electronApi';
 import { MODEL_MENU_MIDDLEWARES } from '../config/modelMenuSizing';
@@ -73,6 +73,7 @@ export const AiModelMenu: React.FC<AiModelMenuProps> = ({
     >
       <Menu.Target>{target}</Menu.Target>
       <Menu.Dropdown
+        title={menuLabel}
         {...{ [AI_MODEL_MENU_ATTR]: '' }}
         onKeyDown={stopEvent}
         onClick={stopEvent}

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { ActionIcon, Badge, Box, Group, Stack, Text } from '@mantine/core';
 import { Layers, Pencil, Plus, Trash } from 'lucide-react';
-import { SectionCard, SectionTitle, VisibilityToggle } from '../components';
+import { AtComputer, SectionCard, SectionNote, SectionTitle, StatusLine, VisibilityToggle } from '../components';
 import { useHiddenSources } from '../hooks/useHiddenSources';
 import { AppButton } from '../../../components/AppButton';
 import { WebDialog } from '../../../components/WebDialog';
@@ -30,15 +30,13 @@ export const ByokGroupsCard: React.FC<Props> = ({ byokGroups, t, sectionGap }) =
   const hiddenNow = (id: string): boolean => sources.hidden.byokGroupIds.includes(id);
   const noKeys = availableKeys.length === 0;
 
-  if (noKeys && groups.length === 0) return null;
+  if (noKeys && groups.length === 0 && !byokGroups.formGone) return null;
 
   return (
     <Box>
       <SectionCard style={{ marginBottom: sectionGap }}>
         <SectionTitle icon={<Layers size={15} />} label={t('settings.byok.group.title')} />
-        <Text fz="var(--font-size-sm)" c="dimmed" lh={1.6} mb={14}>
-          {t('settings.byok.group.hint')}
-        </Text>
+        <SectionNote>{t('settings.byok.group.hint')}</SectionNote>
 
         <>
           {groups.length === 0 && !form && (
@@ -53,6 +51,8 @@ export const ByokGroupsCard: React.FC<Props> = ({ byokGroups, t, sectionGap }) =
               return (
               <Box
                 key={group.id}
+                data-setting="item"
+                data-mark="small"
                 py={12}
                 style={index > 0 ? { borderTop: '1px solid var(--mantine-color-default-border)' } : undefined}
               >
@@ -85,23 +85,25 @@ export const ByokGroupsCard: React.FC<Props> = ({ byokGroups, t, sectionGap }) =
                   </Group>
 
                   <Group gap={6} align="center" wrap="nowrap" style={{ flexShrink: 0 }}>
-                    <ActionIcon
-                      variant={editingThis ? 'light' : 'default'}
-                      size={30}
-                      aria-label={t('settings.byok.group.edit')}
-                      onClick={() => (editingThis ? byokGroups.closeForm() : byokGroups.openEdit(group))}
-                    >
-                      <Pencil size={14} />
-                    </ActionIcon>
-                    <ActionIcon
-                      variant="default"
-                      size={30}
-                      c="var(--danger-text)"
-                      aria-label={t('settings.byok.group.delete')}
-                      onClick={() => setConfirmDelete(group)}
-                    >
-                      <Trash size={14} />
-                    </ActionIcon>
+                    <AtComputer as="nothing">
+                      <ActionIcon
+                        variant={editingThis ? 'light' : 'default'}
+                        size={30}
+                        aria-label={t('settings.byok.group.edit')}
+                        onClick={() => (editingThis ? byokGroups.closeForm() : byokGroups.openEdit(group))}
+                      >
+                        <Pencil size={14} />
+                      </ActionIcon>
+                      <ActionIcon
+                        variant="default"
+                        size={30}
+                        c="var(--danger-text)"
+                        aria-label={t('settings.byok.group.delete')}
+                        onClick={() => setConfirmDelete(group)}
+                      >
+                        <Trash size={14} />
+                      </ActionIcon>
+                    </AtComputer>
                     <VisibilityToggle
                       label={group.name}
                       checked={!hiddenNow(group.id)}
@@ -122,6 +124,8 @@ export const ByokGroupsCard: React.FC<Props> = ({ byokGroups, t, sectionGap }) =
             })}
           </Stack>
 
+          {byokGroups.formGone && <Box mt={12}><StatusLine tone="error">{t('settings.byok.group.gone')}</StatusLine></Box>}
+
           {noKeys ? (
             <Text fz="var(--font-size-sm)" c="dimmed" mt={12}>
               {t('settings.byok.group.needKeys')}
@@ -129,16 +133,18 @@ export const ByokGroupsCard: React.FC<Props> = ({ byokGroups, t, sectionGap }) =
           ) : addingNew ? (
             <ByokGroupForm byokGroups={byokGroups} t={t} mt={groups.length > 0 ? 12 : 0} />
           ) : (
-            <Group mt={groups.length > 0 ? 12 : 0}>
-              <AppButton
-                variant="default"
-                size="xs"
-                leftSection={<Plus size={13} />}
-                onClick={byokGroups.openAdd}
-              >
-                {t('settings.byok.group.add')}
-              </AppButton>
-            </Group>
+            <AtComputer as="nothing">
+              <Group mt={groups.length > 0 ? 12 : 0}>
+                <AppButton
+                  variant="default"
+                  size="xs"
+                  leftSection={<Plus size={13} />}
+                  onClick={byokGroups.openAdd}
+                >
+                  {t('settings.byok.group.add')}
+                </AppButton>
+              </Group>
+            </AtComputer>
           )}
         </>
       </SectionCard>

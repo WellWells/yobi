@@ -1,4 +1,4 @@
-import { parseConversationDoc, removeThreadMeta, writeThreadMeta } from './conversationDoc';
+import { isThreadMarkerBare, parseConversationDoc, removeThreadMeta, writeThreadMeta } from './conversationDoc';
 import type { ConversationHeadingAliases, ThreadMeta } from './conversationDoc';
 
 const NO_ALIASES: ConversationHeadingAliases = {
@@ -22,13 +22,8 @@ export function setConversationPinned(raw: string, pinned: boolean): string | nu
   if ((thread.pinned === true) === pinned) return null;
   if (pinned) return withLineEndingsOf(raw, writeThreadMeta(raw, { ...thread, pinned: true }));
   const { pinned: _previous, ...rest } = thread;
-  const onlyVersion = Object.keys(rest).every((key) => key === 'v');
-  return withLineEndingsOf(raw, onlyVersion ? removeThreadMeta(raw) : writeThreadMeta(raw, rest));
-}
-
-export function keepPinState(current: string, thread: ThreadMeta): ThreadMeta {
-  const { pinned: _stale, ...rest } = thread;
-  return isConversationPinned(current) ? { ...rest, pinned: true } : rest;
+  const unpinned = writeThreadMeta(raw, rest);
+  return withLineEndingsOf(raw, isThreadMarkerBare(unpinned) ? removeThreadMeta(raw) : unpinned);
 }
 
 export function withoutPin(raw: string): string {

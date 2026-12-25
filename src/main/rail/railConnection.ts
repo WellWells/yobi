@@ -17,7 +17,7 @@ export function railCacheDir(): string {
   return path.join(app.getPath('userData'), RAIL_CACHE_DIR_NAME);
 }
 
-function railService(): RailService {
+export function railService(): RailService {
   if (shared) return shared;
   shared = createRailService({
     fetchFn: (input, init) => fetch(input, init),
@@ -34,7 +34,7 @@ function railService(): RailService {
 
 let sharedMetro: MetroService | null = null;
 
-function metroService(): MetroService {
+export function metroService(): MetroService {
   if (sharedMetro) return sharedMetro;
   sharedMetro = createMetroService({
     fetchFn: (input, init) => fetch(input, init),

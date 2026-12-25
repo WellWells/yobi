@@ -35,7 +35,7 @@ Flows run on your computer; AI answers usually come from an external service. **
 - **Flows**: 65 kinds of step, chained with `{{variables}}`. Add steps from a menu, or describe the task and let AI build a flow you can edit.
 - **Connectors**: LINE (Windows, several accounts), Thunderbird, mail, calendars, Notion, GitHub and other MCP services.
 - **Links and media**: read articles and posts, analyze comments or Google Maps reviews, download supported videos, MP3s and subtitles, or ask Gemini or ChatGPT to make pictures.
-- **Taiwan services**: PTT, TRA, THSR, seven metro systems and uniform invoice prize checking.
+- **Taiwan services**: PTT, TRA, THSR, seven metro systems, stocks, daily life information, company checks and uniform invoice prize checking.
 - **Interface languages**: English, 繁體中文 and 简体中文, plus [language packs](language/README.md).
 
 ---
@@ -108,11 +108,11 @@ Or describe it and AI builds the flow for you; every step stays editable:
 
 > *"Every weekday at 8am, summarize my RSS feed and send it to Telegram."*
 
-There are 38 templates to start from, run on a schedule, by a hotkey on selected text, when a file lands in a folder, when a LINE or Telegram chat gets a message, or as a command in chat or to your bot.
+There are 51 templates to start from, run on a schedule, by a hotkey on selected text, when a file lands in a folder, when a LINE or Telegram chat gets a message, or as a command in chat or to your bot.
 
 **Steps:**
 
-- **Pull data** — web pages, RSS, HTTP APIs, YouTube transcripts and new videos, web search and deep research, Google Maps reviews, LINE chats, Telegram groups, X posts, replies and trends, new mail, your calendar, stocks, forex, weather, air quality
+- **Pull data** — web pages, RSS, HTTP APIs, YouTube transcripts and new videos, web search and deep research, Google Maps reviews, LINE chats, Telegram groups, X posts, replies and trends, new mail, your calendar, stocks, forex, weather, air quality, and text files, PDFs or recordings on your computer
 - **Use a connector** — any tool of a connector you've added, such as Notion or Jira
 - **Scrape a list** — click one headline on the page and Yobi finds the rest
 - **Drive a browser** — open tabs, click, fill forms, take screenshots
@@ -134,23 +134,23 @@ Edits take effect when you save. Enabled flows run on their triggers, and versio
 **On this PC:**
 
 - **LINE** (Windows) — use the running LINE desktop app, or sign in to one or more accounts in **Settings → Connectors → LINE**; the desktop app can be turned off there. The agent picks the account you mean, lists chats, searches and reads conversations, works with group notes, albums and polls, and sends as you, asking first every time. It marks nothing as read. Flows use **Read LINE messages** and **Send LINE message**, each set to an account.
-- **Thunderbird** — search, read, write, reply, forward and file mail, plus calendar, tasks and contacts. Needs the Thunderbird MCP add-on (linked in **Settings → Connectors**). Flows send mail with the **Send Email** step.
+- **Thunderbird** — search, read, write, reply, forward and file mail, plus calendar, tasks and contacts. Needs the Thunderbird MCP add-on (linked in **Settings → Connectors**). Flows send mail with the **Send email** step.
 
-**Mail.** Add mailboxes in **Settings → Connectors → Mail**: Gmail, Yahoo or iCloud with an app password, Outlook, Hotmail or Microsoft 365 with **Sign in with Microsoft**, or any IMAP/SMTP server. The agent searches all of them and can read, save attachments, draft, reply, send, file and trash mail; sending and trashing ask every time. Flows use **Read new mail** and **Send Email**.
+**Mail.** Add mailboxes in **Settings → Connectors → Mail**: Gmail, Yahoo or iCloud with an app password, Outlook, Hotmail or Microsoft 365 with **Sign in with Microsoft**, or any IMAP/SMTP server. The agent searches all of them and can read, save attachments, draft, reply, send, file and trash mail; sending and trashing ask every time. Flows use **Read new mail** and **Send email**.
 
-**Calendars.** Add .ics subscriptions or CalDAV accounts in **Settings → Connectors**. Subscriptions are read-only; CalDAV also supports creating, editing and deleting events.
+**Calendars.** Add .ics subscriptions or CalDAV accounts in **Settings → Connectors**. Subscriptions are read-only; CalDAV also supports creating, editing and deleting events. For Google Calendar, ask the agent to add an event and you get a link with the title, time and place filled in; press **Save** there.
 
-**Free Translate.** On by default. The agent can use Microsoft to translate text and subtitle files without a translation API key. Supported formats are SRT, VTT, SBV, ASS, SSA and LRC; subtitles keep their timing and are saved as a new file. Provide a file path on this computer: attaching a file does not pass it directly to this tool. Content goes to Microsoft, and translation does not consider surrounding lines, so treat it as a draft. The agent itself still uses your selected model's quota.
+**Free translation.** On by default. The agent can use Microsoft to translate text and subtitle files without a translation API key. Supported formats are SRT, VTT, SBV, ASS, SSA and LRC; subtitles keep their timing and are saved as a new file. Provide a file path on this computer: attaching a file does not pass it directly to this tool. Content goes to Microsoft, and translation does not consider surrounding lines, so treat it as a draft. The agent itself still uses your selected model's quota.
 
-**Page Reader.** On by default. Give the agent a link and it reads the text itself, without the menus and related stories: news, blogs, documentation, forums and posts on sites like Reddit, X and LinkedIn. WordPress and Blogger posts come with their pictures and comments. Paste a link in chat or send it to a bot; a Google News link is followed to the article. Send a bot a link alone and a complete page comes straight back as its main text, with no model involved and an Analyze button under it; a link with words around it, or a page that reads incomplete, goes to the agent. Public pages only: what needs a sign-in stays shut, and subscriber articles give only their public opening.
+**Page reader.** On by default. Give the agent a link and it reads the text itself, without the menus and related stories: news, blogs, documentation, forums and posts on sites like Reddit, X and LinkedIn. WordPress and Blogger posts come with their pictures and comments. Paste a link in chat or send it to a bot; a Google News link is followed to the article. Send a bot a link alone and a complete page comes straight back as its main text, with no model involved and an Analyze button under it; a link with words around it, or a page that reads incomplete, goes to the agent. Public pages only: what needs a sign-in stays shut, and subscriber articles give only their public opening.
 
 **YouTube.** On by default, with no sign-in or API key. The agent can search videos, list a channel's latest or most watched, and read a video's details and comments. Type "YouTube" and a few words in chat or to a bot to get a list of videos, with buttons to sort it (relevance, most viewed, newest) or turn the page; pick a number to analyze or download that video. Sorting covers only the videos found, and comments are a sample.
 
-**X (Twitter).** Search posts, see trends, read an account's latest posts and the replies to a post. Turn it on and sign in under **Settings → Connectors**; search and trends need the sign-in. Mention X or Twitter in a message and the agent looks there. Flows use **X Accounts**, **X Post & Replies** and **X Trends**. Signed out, you get each account's newest few posts and top replies, and no trends.
+**X (Twitter).** Search posts, see trends, read an account's latest posts and the replies to a post. Turn it on and sign in under **Settings → Connectors**; search and trends need the sign-in. Mention X or Twitter in a message and the agent looks there. Flows use **X accounts**, **Post & replies** and **X trends**. Signed out, you get each account's newest few posts and top replies, and no trends.
 
 **Instagram, Facebook, Threads, bilibili and Zhihu.** Each has a connector and sign-in entry for reading posts or video information. Access depends on the website and your account; Instagram and Facebook stories require sign-in, as do bilibili subtitles and the comments on Zhihu answers.
 
-**Taiwan.** PTT and Taiwan railways are enabled by default for Taiwan users. PTT finds boards, filters posts and reads text and replies. Taiwan railways provides TRA and THSR timetables and fares, plus routes, fares, next arrivals and operating status for seven metro systems, using the operators' websites.
+**Taiwan.** PTT and Taiwan railways are enabled by default for Taiwan users. PTT finds boards, filters posts and reads text and replies. Taiwan railways provides TRA and THSR timetables and fares, plus routes, fares, next arrivals and operating status for seven metro systems, using the operators' websites. Three more read official sources: **Taiwan stocks** (margin balances, monthly revenue, announcements, ex-dividend dates), **Taiwan daily life** (water and power outages, work and school closures, YouBike, home prices) and **Taiwan company check** (off by default).
 
 **Cloud services.** Connect once (most ask you to sign in, GitHub takes a token, Reference needs nothing):
 
@@ -160,7 +160,7 @@ Edits take effect when you save. Enabled flows run on their triggers, and versio
 - **Business** — Stripe · Square · PayPal · Intercom
 - **Reference** — Context7 · DeepWiki · Microsoft Learn · Cloudflare Docs · Hugging Face
 
-Add other MCP services by their supported HTTPS endpoints in **Settings → Connectors**. Cloud catalog services need to be added and connected; Page Reader and Free Translate are on by default, while PTT and Taiwan railways depend on your region. Agent changes require approval according to their risk; **Always allow this server** never skips approval for sending or deleting.
+Add other MCP services by their supported HTTPS endpoints in **Settings → Connectors**. Cloud catalog services need to be added and connected; **Page reader** and **Free translation** are on by default, while PTT and Taiwan railways depend on your region. Agent changes require approval according to their risk; **Always allow edits on this connector** never skips approval for sending or deleting.
 
 ---
 
@@ -182,6 +182,8 @@ Add other MCP services by their supported HTTPS endpoints in **Settings → Conn
 Give `/agent` a task. It can plan, search, call available tools and check results, or create and edit flows for later use. New agent-created flows are saved switched off. See [Security & Privacy](#security--privacy) for what needs approval.
 
 In chat, pick **Agent** in the mode menu under the input, or turn on **Web** or a connector there. With all of them off, chat is a normal conversation saved as a Markdown file you can reopen. A question that needs a lookup (weather, a stock price, an exchange rate) still goes to the agent, for that one message.
+
+Ask the agent about something you talked about before, such as "of the three dehumidifiers we compared, which one did I pick?" It finds the answer in your saved conversations and says which one it came from. It can also tell you what is said in a recording on your computer, once you've signed in to Gemini.
 
 `Shift+Tab` cycles providers and models; `Ctrl+G` opens your draft in an external editor. Answers render Mermaid and math and export to PNG, WebP or PDF; a conversation can become an end-to-end encrypted share link.
 
@@ -257,7 +259,7 @@ The Windows installer and macOS DMG are on [GitHub Releases](https://github.com/
 
 **2. Try it:**
 
-1. Gemini (the default) and Perplexity work without an account. For Claude, ChatGPT or DeepSeek, click **Sign in** next to it in **Settings → AI Models**.
+1. Gemini (the default) and Perplexity work without an account. For Claude, ChatGPT or DeepSeek, click **Sign in** next to it in **Settings → AI models**.
 2. Select some text in any app.
 3. Press **`Alt+G`** (`⌘⌃G` on macOS). The answer is copied to your clipboard and the conversation is saved in **Chat**.
 
@@ -299,19 +301,25 @@ npm run dev
 
 ## Run It From Your Phone
 
-Connect a Telegram, LINE, Discord or Slack bot to use your AI and flows from your phone. Yobi on this computer handles the work; it cannot respond while the computer is off or asleep, or Yobi is closed. To set up Telegram:
+Yobi on this computer handles the work; it cannot respond while the computer is off or asleep, or Yobi is closed.
+
+**In a browser:** open the same Yobi on your phone, tablet or another computer. In **Settings → Devices & apps**, click **Connect a device** and scan the QR code. On the same network it works right away, but the connection is not encrypted, so use it only on a network you trust; turn on Tailscale on both devices before you connect and it is encrypted and works away from home. Your own devices can open everything in Yobi. You can also let someone else in to chat only, with their own conversations.
+
+**Through a bot:** connect a Telegram, LINE, Discord or Slack bot to use your AI and flows from your phone. To set up Telegram:
 
 1. Message [@BotFather](https://t.me/BotFather) to create a bot and copy its token.
-2. In **Settings → Bot Integrations**, turn on **Enable Telegram Bot**, paste the token into **Bot Token** and click **Save token**.
-3. Click **Generate Code** and send `/start <code>` to your bot, or click **Open Telegram**.
+2. In **Settings → Bot integrations**, turn on **Enable the Telegram bot**, paste the token into **Bot token** and click **Save token**.
+3. Click **Generate pairing code** and send `/start <code>` to your bot, or click **Open Telegram**.
 
-**LINE PC (Windows):** use your own LINE account, without an official account or webhook. Enable LINE in **Settings → Connectors**, then enable LINE PC in **Bot Integrations** for each account that should answer: LINE desktop (running and signed in) or an account signed in to Yobi. Start a group message, or a message you send in a direct chat, with "Yobi", such as "Yobi will it rain tomorrow?" Replies come from the account that got the message, prefixed `[Yobi]`. Other group members need your permission to start using it; the other person's direct messages do not trigger it. Pictures, videos and files can be sent back.
+**LINE PC (Windows):** use your own LINE account, without an official account or webhook. Enable LINE in **Settings → Connectors**, then enable LINE PC in **Bot integrations** for each account that should answer: LINE desktop (running and signed in) or an account signed in to Yobi. Start a group message, or a message you send in a direct chat, with "Yobi", such as "Yobi will it rain tomorrow?" Replies come from the account that got the message, prefixed `[Yobi]`. Other group members need your permission to start using it; the other person's direct messages do not trigger it. Pictures, videos and files can be sent back.
 
 **LINE official account:** create a Messaging API channel in the LINE Developers Console, paste its **Channel access token** and **Channel secret** into the LINE card, and open a tunnel to Yobi's local webhook (the card shows the `cloudflared` command). To pair, click **Generate pairing code** and send the person the link. This mode cannot upload local files directly, so a download may stay on the computer.
 
 **Discord and Slack** connect out from this PC, so no tunnel is needed. Discord: create an application in the Developer Portal and paste its bot token. Slack: create the app from the manifest on the Slack card and paste its two tokens. Pairing works like LINE.
 
-An unpaired person who messages the bot privately is asking to join. Allow or block them in **Settings → Bot Integrations**; Telegram and LINE also send you a card with **Allow** and **Block**.
+**Voice messages and recordings (Telegram, LINE PC):** a voice message to your Telegram bot works like typing. Forward a recording or reply to one with a question (in LINE, quote it and write "Yobi what is this about?"), and Yobi writes down what is said, then answers. Gemini does the listening, so sign in to Gemini in Yobi first; a free Google account takes up to 10 minutes at a time. If Gemini's page can't do it, a Gemini API key you've saved takes over.
+
+An unpaired person who messages the bot privately is asking to join. Approve or block them in **Settings → Bot integrations**; Telegram and LINE also send you a card with **Approve** and **Block**.
 
 | Command | Does |
 | ------- | ---- |
@@ -323,7 +331,7 @@ An unpaired person who messages the bot privately is asking to join. Allow or bl
 | `/restart` | Restart Yobi (Telegram, admin) |
 | `/users` · `/invite` · `/groups` | Handle join requests and permissions, send an invite link that expires, choose which groups may use the bot (Telegram admins; on LINE, only you) |
 
-Ordinary messages use the bot's **Default model**, which decides whether to search or use tools; a supported bare link may be read or downloaded without a model. Ask for a file, like "make it a PDF", and platforms that support file replies can return PDF, PNG or WebP. Normal pairing allows chat and model commands; grant more per account: **Agent**, **Web search**, **Read this computer**, **Run commands** (approval every time), connectors and **Admin** (Telegram only). LINE PC automatically pairs the signed-in account as you on first connection; Run commands still needs a separate grant.
+Ordinary messages use the bot's **Default model**, which decides whether to search or use tools; a supported bare link may be read or downloaded without a model. Ask for a file, like "make it a PDF", and platforms that support file replies can return PDF, PNG or WebP. Normal pairing allows chat and model commands; grant more per account: **Agent**, **Web search**, **Read this computer**, **Run commands** (with approval), connectors and **Admin** (Telegram only). LINE PC automatically pairs the signed-in account as you on first connection; Run commands still needs a separate grant.
 
 You and your admins can ask the bot in a private chat to build or change a flow, such as "every morning at 8, send me the weather". The bot asks you before saving. Flows that run things on your PC, and admin-built flows that read your data or act as you (save files, send mail, open pages in your signed-in browser), are saved switched off for you to check on the desktop.
 
@@ -333,11 +341,13 @@ A **Bot** trigger adds your own command, like `/my_cmd`, on every platform. Text
 
 ## Settings
 
-AI Models · AI Responses · Personal memory · Connectors · Skills · Agent permissions · Bot Integrations · Links & downloads · General · Appearance · Notifications · Export · Keyboard shortcuts · Statistics · Backup & Restore.
+AI models · AI responses · Personal memory · Connectors · Skills · Agent permissions · Devices & apps · Bot integrations · Links & downloads · General · Appearance · Notifications · Export · Keyboard shortcuts · Statistics · Backup & restore.
 
-**BYOK:** in **AI Models → Your Own API Keys (BYOK)**, click **Add key** and pick a provider (OpenAI, Anthropic, Google Gemini, OpenRouter, DeepSeek and more), or **OpenAI-compatible** for any other endpoint, including a local server. The key shows up in the chat model menu, in flow AI steps and as a bot command. **Key groups (rotation)** take turns across several keys and move on when one fails. Attachment support depends on the provider type; support for images does not imply support for PDFs or other documents.
+**BYOK:** in **AI models → Your own API keys (BYOK)**, click **Add key** and pick a provider (OpenAI, Anthropic, Google Gemini, OpenRouter, DeepSeek and more), or **OpenAI-compatible** for any other endpoint, including a local server. The key shows up in the chat model menu, in flow AI steps and as a bot command. **Key groups (rotation)** take turns across several keys and move on when one fails. Attachment support depends on the provider type; support for images does not imply support for PDFs or other documents.
 
-**Backup & Restore** can save settings (including encrypted keys and passwords), flows, Markdown conversations, memory, skills and version history to one .zip. Choose categories when backing up or restoring. Keys and passwords restore only on the device that made the backup. Downloads, cached chat pictures and website sign-ins are not included; save pictures and attachments separately if you want to keep them.
+**Claude Code and Codex:** in **Devices & apps → Other programs**, create a key and follow the short setup shown for each. They can then ask Yobi, look up public data such as web pages, videos and train times, and run the flows you select for that key.
+
+**Backup & restore** can save settings (including encrypted keys and passwords), flows, Markdown conversations, memory, skills and version history to one .zip. Choose categories when backing up or restoring. Keys and passwords restore only on the device that made the backup. Downloads, cached chat pictures and website sign-ins are not included; save pictures and attachments separately if you want to keep them.
 
 ---
 
@@ -353,12 +363,12 @@ Providers have different rules for automated access. [OpenAI's Terms of Use](htt
 
 ## Security & Privacy
 
-- **What the AI receives.** Prompts, conversation context, attachments in use and tool results go to the selected AI website or BYOK endpoint. Enabled personal memory and answer preferences may be included. The provider's privacy policy applies; running locally does not mean data stays on this computer.
+- **What the AI receives.** Prompts, conversation context, attachments in use and tool results go to the selected AI website or BYOK endpoint. Enabled personal memory and answer preferences may be included. A recording you ask about goes to Gemini's web page to be written down first, whichever model you chose; your model then gets the text. When the AI you chose can't answer a chat or hotkey message, it goes to the next AI you're signed in to, and the answer says which; turn this off with **Switch to the next AI** in **Settings → AI models**. The provider's privacy policy applies; running locally does not mean data stays on this computer.
 - **No server, no telemetry.** Yobi has no account and no analytics. Conversations, flows, memory and exports are plain files on your disk.
 - **Other network traffic.** Search terms go to Brave Search and Bing, falling back to DuckDuckGo when both are unavailable. Microsoft receives text sent for translation. Connectors communicate with services you enable or add; GitHub skills check for updates. Shared content is encrypted in the app before upload to PrivateBin (privatebin.net unless you set your own), with the key in the link's `#fragment`; anyone with the complete link can decrypt it. Non-Store builds check GitHub for Yobi updates at startup.
 - **Agent file access.** Built-in file readers can read files on this computer's own drives, except system folders, credential stores, dot folders and app data; network paths are refused. Bot chats read only Documents, Downloads, Desktop, the workspace folder and chat media, unless it is your own private chat with the local-files permission. File writes are limited to the workspace folder (`Downloads/Yobi`) and do not ask for approval on each call; a translated subtitle is saved next to its source file and never replaces an existing file. Recognizable keys and tokens in tool content are masked before reaching the model; this cannot identify every secret.
-- **Agent approvals.** Saving or editing flows, connector changes requiring approval, and shell commands ask first. Connector operations that send or delete ask every time; some reversible operations can run directly. On the desktop, **Always allow** in the command confirmation dialog can authorize a program, action and options. New options, other commands and bot commands still ask; revoke approvals in **Settings → Agent permissions**. Approved shell commands run with your operating-system account's permissions and are not confined to the file folders above.
-- **Bot permissions.** Grant access per account and group in **Settings → Bot Integrations**. Personal data, system commands and changes have stricter limits; some public-data connectors work in groups, and LINE PC has exceptions for the owner. Agent changes to connector data from a bot require your own private chat and confirmation. Flows follow their saved configuration instead of the agent's per-call approval process.
+- **Agent approvals.** Saving or editing flows, connector changes requiring approval, and shell commands ask first. Connector operations that send or delete ask every time; some reversible operations can run directly. **Always allow**, on the desktop or in your own private chat with the bot, can authorize a program, action and options, and applies in both. New options, other commands and commands from anyone else's bot account still ask; revoke approvals in **Settings → Agent permissions**. Approved shell commands run with your operating-system account's permissions and are not confined to the file folders above.
+- **Bot permissions.** Grant access per account and group in **Settings → Bot integrations**. Personal data, system commands and changes have stricter limits; some public-data connectors work in groups, and LINE PC has exceptions for the owner. Agent changes to connector data from a bot require your own private chat and confirmation. Flows follow their saved configuration instead of the agent's per-call approval process.
 - **Encrypted credentials.** Bot tokens, mailbox passwords and Microsoft sign-ins, API keys, connector sign-ins and the LINE database key are encrypted with the OS key store (Electron `safeStorage`).
 
 ---

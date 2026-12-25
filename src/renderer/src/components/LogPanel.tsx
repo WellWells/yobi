@@ -12,7 +12,10 @@ import { PanelToolbar, ToolbarIconButton, ToolbarSearchInput } from './PanelTool
 import { EmptyState } from './EmptyState';
 import { CopyIconButton } from './CopyIconButton';
 import { MIN_TARGET_PX } from './a11y';
-import { Check, Copy, FolderOpen, ScrollText, Trash, Upload } from 'lucide-react';
+import { Menu } from './AppMenu';
+import { Check, Copy, Ellipsis, FolderOpen, ScrollText, Trash, Upload } from 'lucide-react';
+import { useHandheld } from '../hooks/useHandheld';
+import { AtComputer } from './AtComputer';
 import {
   LOG_LEVELS,
   filterLogs,
@@ -90,7 +93,7 @@ export const LogEntry = React.memo<LogEntryProps>(({
       <UnstyledButton
         className={`${styles.level} ${levelTagClass[level]}`}
         onClick={() => onLevelClick(level)}
-        aria-label={`${levelHint}: ${levelLabels[level]}`}
+        aria-label={fillTemplate(t('common.labelValue'), { label: levelHint, value: levelLabels[level] })}
       >
         {`[${levelLabels[level]}]`}
       </UnstyledButton>
@@ -105,7 +108,7 @@ export const LogEntry = React.memo<LogEntryProps>(({
             <UnstyledButton
               className={styles.scope}
               onClick={() => onScopeClick(scope)}
-              aria-label={`${scopeHint}: ${scope}`}
+              aria-label={fillTemplate(t('common.labelValue'), { label: scopeHint, value: scope })}
             >
               {scope}
             </UnstyledButton>
@@ -196,6 +199,7 @@ export const LogPanel = React.memo(() => {
     clearLogs();
     setCleared(true);
   }, [clearLogs]);
+  const handleCopy = (): void => { void copyLogs(visibleLogs.join('\n')); };
   const handleOpenFolder = useCallback(() => { void systemApi.openLogDir(); }, []);
 
   const handleScopeClick = useCallback((clicked: string) => {
@@ -257,6 +261,13 @@ export const LogPanel = React.memo(() => {
     rowVirtualizer.scrollToIndex(visibleLogs.length - 1, { align: 'end' });
   }, [visibleLogs.length, rowVirtualizer]);
 
+  const handheld = useHandheld();
+  const entryCount = (
+    <Text className={styles.count} fz="var(--font-size-sm)" c="dimmed" mr={4}>
+      {`${visibleLogs.length.toLocaleString()}${history.truncated && !cleared ? '+' : ''} ${t('log.entries')}`}
+    </Text>
+  );
+
   const scopeHint = t('log.scope.filter');
   const levelHint = t('log.level.filter');
 
@@ -272,7 +283,7 @@ export const LogPanel = React.memo(() => {
       <PanelToolbar className={styles.toolbar} justify="flex-start">
         <ToolbarSearchInput
           ref={filterInputRef}
-          flex="0 1 220px"
+          flex={handheld ? '1 1 0' : '0 1 220px'}
           miw={110}
           value={query}
           onChange={setQuery}
@@ -304,6 +315,7 @@ export const LogPanel = React.memo(() => {
               {levelLabels[level]}
             </Chip>
           ))}
+          {handheld && entryCount}
         </Group>
 
         {scope && (
@@ -319,28 +331,44 @@ export const LogPanel = React.memo(() => {
         )}
 
         <Group gap={4} wrap="nowrap" ml="auto" style={{ flexShrink: 0 }}>
-          <Text fz="var(--font-size-sm)" c="dimmed" mr={4} style={{ whiteSpace: 'nowrap' }}>
-            {`${visibleLogs.length.toLocaleString()}${history.truncated && !cleared ? '+' : ''} ${t('log.entries')}`}
-          </Text>
-          <ToolbarIconButton icon={FolderOpen} label={t('log.openFolder')} onClick={handleOpenFolder} />
-          <ToolbarIconButton
-            icon={logsCopied ? Check : Copy}
-            label={logsCopied ? t('common.copied') : t('log.copy.filtered')}
-            onClick={() => { void copyLogs(visibleLogs.join('\n')); }}
-            disabled={visibleLogs.length === 0}
-          />
-          <ToolbarIconButton
-            icon={Upload}
-            label={t('log.export')}
-            onClick={handleExport}
-            disabled={visibleLogs.length === 0}
-          />
-          <ToolbarIconButton
-            icon={Trash}
-            label={t('log.clear')}
-            onClick={handleClear}
-            disabled={visibleLogs.length === 0}
-          />
+          {handheld ? (
+            <Menu>
+              <Menu.Target>
+                <ToolbarIconButton icon={logsCopied ? Check : Ellipsis} label={t('common.moreActions')} onClick={() => undefined} disabled={visibleLogs.length === 0} />
+              </Menu.Target>
+              <Menu.Dropdown title={t('nav.logs')}>
+                <Menu.Item leftSection={<Copy size={14} />} onClick={handleCopy}>{t('log.copy.filtered')}</Menu.Item>
+                <Menu.Item leftSection={<Upload size={14} />} onClick={handleExport}>{t('log.export')}</Menu.Item>
+                <Menu.Divider />
+                <Menu.Item leftSection={<Trash size={14} />} onClick={handleClear}>{t('log.clear')}</Menu.Item>
+              </Menu.Dropdown>
+            </Menu>
+          ) : (
+            <>
+              {entryCount}
+              <AtComputer as="nothing">
+                <ToolbarIconButton icon={FolderOpen} label={t('log.openFolder')} onClick={handleOpenFolder} />
+              </AtComputer>
+              <ToolbarIconButton
+                icon={logsCopied ? Check : Copy}
+                label={logsCopied ? t('common.copied') : t('log.copy.filtered')}
+                onClick={handleCopy}
+                disabled={visibleLogs.length === 0}
+              />
+              <ToolbarIconButton
+                icon={Upload}
+                label={t('log.export')}
+                onClick={handleExport}
+                disabled={visibleLogs.length === 0}
+              />
+              <ToolbarIconButton
+                icon={Trash}
+                label={t('log.clear')}
+                onClick={handleClear}
+                disabled={visibleLogs.length === 0}
+              />
+            </>
+          )}
         </Group>
       </PanelToolbar>
 

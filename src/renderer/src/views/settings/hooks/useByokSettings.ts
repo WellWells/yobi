@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { byokApi } from '../../../api/electronApi';
 import { useAppStore } from '../../../store/appStore';
-import { DEFAULT_MODEL_URL, makeByokGroupModels, makeByokModelOption } from '../../../config/models';
+import { makeByokGroupModels, makeByokModelOption } from '../../../config/models';
 import {
   BYOK_DEFAULT_BASE_URLS, buildByokUrl, clampByokConcurrency, defaultByokConcurrency, resolveByokConcurrency,
 } from '../../../../../shared/types';
@@ -60,13 +60,18 @@ export function useByokSettings() {
     syncPickerModels(next);
   }, [syncPickerModels]);
 
-  const reload = useCallback(async () => {
-    applySnapshot(await byokApi.getSettings());
-  }, [applySnapshot]);
+  const reads = useRef(0);
+  const read = useCallback(async (apply: (next: ByokSettingsSnapshot) => void) => {
+    const turn = ++reads.current;
+    const next = await byokApi.getSettings();
+    if (turn === reads.current) apply(next);
+  }, []);
+  const reload = useCallback(() => read(applySnapshot), [read, applySnapshot]);
 
   useEffect(() => {
     void reload();
-  }, [reload]);
+    return byokApi.onChanged(() => { void read(setSnapshot).catch(() => undefined); });
+  }, [read, reload]);
 
   const resetProbeState = useCallback(() => {
     setModels([]);
@@ -97,6 +102,16 @@ export function useByokSettings() {
     resetProbeState();
     setForm(null);
   }, [resetProbeState]);
+
+  const testRound = useRef(0);
+
+  const startOver = useCallback((): Promise<void> => {
+    closeForm();
+    testRound.current += 1;
+    setTestingAll(false);
+    setKeyTests({});
+    return reload();
+  }, [closeForm, reload]);
 
   const updateForm = useCallback((patch: Partial<ByokFormState>) => {
     if (patch.baseUrl !== undefined || patch.providerType !== undefined) {
@@ -177,10 +192,12 @@ export function useByokSettings() {
   const testAllKeys = useCallback(async () => {
     const ids = (snapshot?.instances ?? []).map((instance) => instance.id);
     if (ids.length === 0) return;
+    const round = ++testRound.current;
     setTestingAll(true);
     setKeyTests(Object.fromEntries(ids.map((id) => [id, { status: 'testing', message: '' }])));
     try {
       const results = await byokApi.testKeys(ids);
+      if (round !== testRound.current) return;
       setKeyTests(Object.fromEntries(results.map((result) => [
         result.id,
         result.ok
@@ -188,9 +205,9 @@ export function useByokSettings() {
           : { status: 'error', message: result.message ?? '' },
       ])));
     } catch {
-      setKeyTests({});
+      if (round === testRound.current) setKeyTests({});
     } finally {
-      setTestingAll(false);
+      if (round === testRound.current) setTestingAll(false);
     }
   }, [snapshot]);
 
@@ -231,18 +248,21 @@ export function useByokSettings() {
     try {
       const result = await byokApi.deleteInstance(id);
       applySnapshot(result.snapshot);
-      const { aiUrl, setAiUrl } = useAppStore.getState();
-      if (aiUrl === buildByokUrl(id)) setAiUrl(DEFAULT_MODEL_URL);
+      useAppStore.getState().dropAiUrl(buildByokUrl(id));
       setForm((prev) => (prev?.id === id ? null : prev));
     } finally {
       setBusy(false);
     }
   }, [applySnapshot]);
 
+  const formGone = form !== null && form.id !== null && snapshot !== null
+    && !snapshot.instances.some((instance) => instance.id === form.id);
+
   return {
     snapshot,
     applySnapshot,
-    form,
+    form: formGone ? null : form,
+    formGone,
     busy,
     formValid,
     canProbe,
@@ -255,7 +275,7 @@ export function useByokSettings() {
     keyTests,
     testingAll,
     testAllKeys,
-    reload,
+    startOver,
     openAdd,
     openEdit,
     closeForm,

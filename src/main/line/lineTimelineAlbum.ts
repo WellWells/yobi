@@ -113,7 +113,9 @@ export async function addAlbumPhotos(run: TimelineRun, a: AlbumAdd): Promise<Tim
       continue;
     }
     if (i > 0 && run.spent()) {
-      stop = new LineError('SEND_FAILED', `stopped after ${i} of ${a.files.length} photos: one call of ${tool} spends at most ${TIMELINE_BUDGET_MS / 1000} seconds on LINE's server; the photos with status not_sent were not added: add them with another call with ${TOOL_WORDS.id} ${albumId}`);
+      stop = new LineError('SEND_FAILED', run.stopped()
+        ? `stopped after ${i} of ${a.files.length} photos: the request was stopped; the photos with status not_sent were not added`
+        : `stopped after ${i} of ${a.files.length} photos: one call of ${tool} spends at most ${TIMELINE_BUDGET_MS / 1000} seconds on LINE's server; the photos with status not_sent were not added: add them with another call with ${TOOL_WORDS.id} ${albumId}`);
       files[i] = { ...files[i], status: 'not_sent' };
       continue;
     }

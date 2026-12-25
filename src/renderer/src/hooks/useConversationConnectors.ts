@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useAppStore } from '../store/appStore';
+import { useConversationMoves } from '../store/conversationMoves';
 import { useMcpStore } from '../store/useMcpStore';
 import { useKnowledgeStore } from '../store/useKnowledgeStore';
 import { KB_CONNECTOR_PREFIX, kbConnectorId, readKnowledgeFileScope } from '../../../shared/knowledgeBase';
 import type { KnowledgeFileScope } from '../../../shared/knowledgeBase';
+import { movedPathFor } from '../../../shared/conversationMove';
 import { agentApi } from '../api/electronApi';
+import { needComposerLists } from './composerLists';
 import type { KeywordCandidate } from '../../../shared/connectorKeywords';
 import { reachableOnSend } from '../../../shared/mcpConnectOnUse';
 
@@ -22,7 +25,20 @@ export function webForRun(web: boolean, webOff: boolean): boolean | undefined {
   return webOff ? false : undefined;
 }
 
+type Choices = [ids: string[], web: boolean | undefined, agent: boolean, knowledgeOnly: boolean, files: KnowledgeFileScope | undefined];
+
+const newChatChoices = new Map<number, Choices>();
+const NEW_CHATS_KEPT = 20;
+
+export function writeNewChatChoices(page: number, path: string): void {
+  const choices = newChatChoices.get(page);
+  if (choices) void agentApi.setConversationConnectors(path, ...choices);
+}
+
 export interface ConversationConnectors {
+  ready: boolean;
+  listsMissing: boolean;
+  knowledgeGone: boolean;
   connectors: KeywordCandidate[];
   activeIds: readonly string[];
   web: boolean;
@@ -43,9 +59,7 @@ export interface ConversationConnectors {
   replace: (ids: readonly string[]) => void;
 }
 
-export function useConversationConnectors(
-  onRestored: (ids: readonly string[]) => void,
-): ConversationConnectors {
+export function useConversationConnectors(): ConversationConnectors {
   const servers = useMcpStore(useShallow((s) => s.servers));
   const selectedPath = useAppStore((s) => (
     s.selectedFile?.notion || (s.conversation?.thread.notion && s.conversation.provider === 'Notion')
@@ -59,7 +73,10 @@ export function useConversationConnectors(
   const threadKnowledgeOnly = useAppStore((s) => s.conversation?.thread.kbOnly);
   const threadKnowledgeFiles = useAppStore((s) => s.conversation?.thread.kbFiles);
   const conversationLoaded = useAppStore((s) => s.conversation !== null);
-  const [activeIds, setActiveIds] = useState<readonly string[]>([]);
+  const justMade = useAppStore((s) => s.selectedJustMade);
+  const page = useAppStore((s) => s.pageId);
+  const [owner, setOwner] = useState<{ path: string; written: string }>({ path: '', written: '' });
+  const [heldIds, setHeldIds] = useState<readonly string[]>([]);
   const [web, setWebState] = useState(false);
   const [webOff, setWebOff] = useState(false);
   const [agent, setAgent] = useState(false);
@@ -82,84 +99,89 @@ export function useConversationConnectors(
     [servers, bases],
   );
   const knownIds = useMemo(() => new Set(connectors.map((c) => c.id)), [connectors]);
+  const activeIds = useMemo<readonly string[]>(
+    () => (heldIds.every((id) => knownIds.has(id)) ? heldIds : heldIds.filter((id) => knownIds.has(id))),
+    [heldIds, knownIds],
+  );
+  const serversLoaded = useMcpStore((s) => s.loaded);
+  const basesLoaded = useKnowledgeStore((s) => s.loaded);
+  const shown = owner.path === selectedPath;
+  const listed = heldIds.every((id) => knownIds.has(id) || (isKnowledgeId(id) ? basesLoaded : serversLoaded));
+  const ready = shown && listed;
+  const listsMissing = shown && !listed;
+  useEffect(() => { if (listsMissing) void needComposerLists(); }, [listsMissing, selectedPath]);
 
-  const previousPath = useRef<string | null>(null);
-  const restoredFor = useRef<string | null>(null);
-  const persisted = useRef<{ path: string; key: string }>({ path: '', key: '' });
+  useConversationMoves((moves) => { owner.path = movedPathFor(moves, owner.path) ?? owner.path; });
 
   useEffect(() => {
-    setActiveIds((current) => (current.every((id) => knownIds.has(id))
-      ? current
-      : current.filter((id) => knownIds.has(id))));
-  }, [knownIds]);
-
-  useEffect(() => {
-    const previous = previousPath.current;
-    previousPath.current = selectedPath;
-    if (previous !== selectedPath && (previous === '' || selectedPath === '')) {
-      restoredFor.current = selectedPath;
+    if (owner.path === selectedPath) return;
+    if (!selectedPath || (justMade && !owner.path)) {
+      setOwner({ path: selectedPath, written: '' });
       return;
     }
-    if (!selectedPath || restoredFor.current === selectedPath || !conversationLoaded) return;
-    restoredFor.current = selectedPath;
+    if (!conversationLoaded) return;
     const stored = [...(threadConnectors ?? []), ...(threadKnowledge ?? []).map(kbConnectorId)];
     const storedWeb = threadWeb === true;
     const storedWebOff = threadWeb === false;
     const storedAgent = threadAgent === true;
     const storedOnly = threadKnowledgeOnly === true;
     const storedFiles = storedOnly ? readKnowledgeFileScope(threadKnowledgeFiles, threadKnowledge ?? []) : undefined;
-    persisted.current = { path: selectedPath, key: scopeKey(stored, storedWeb, storedWebOff, storedAgent, storedOnly, storedFiles) };
-    const restored = stored.filter((id) => knownIds.has(id));
-    setActiveIds(restored);
+    setOwner({ path: selectedPath, written: scopeKey(stored, storedWeb, storedWebOff, storedAgent, storedOnly, storedFiles) });
+    setHeldIds(stored);
     setWebState(storedWeb);
     setWebOff(storedWebOff);
     setAgent(storedAgent);
     setOnlyChosen(storedOnly);
     setChosenFiles(storedFiles);
-    if (restored.length > 0) onRestored(restored);
-  }, [selectedPath, conversationLoaded, threadConnectors, threadKnowledge, threadKnowledgeFiles, threadWeb, threadAgent, threadKnowledgeOnly, knownIds, onRestored]);
+  }, [owner, selectedPath, justMade, conversationLoaded, threadConnectors, threadKnowledge, threadKnowledgeFiles, threadWeb, threadAgent, threadKnowledgeOnly]);
 
   const knowledgeOnly = onlyChosen && activeIds.some(isKnowledgeId);
+  const knowledgeGone = ready && onlyChosen && !knowledgeOnly && heldIds.some(isKnowledgeId);
   const knowledgeFiles = useMemo(
     () => (knowledgeOnly ? readKnowledgeFileScope(chosenFiles, activeIds.filter(isKnowledgeId).map((id) => id.slice(KB_CONNECTOR_PREFIX.length))) : undefined),
     [knowledgeOnly, chosenFiles, activeIds],
   );
 
   useEffect(() => {
-    if (!selectedPath) return;
-    const key = scopeKey(activeIds, web, webOff, agent, knowledgeOnly, knowledgeFiles);
-    if (persisted.current.path === selectedPath && persisted.current.key === key) return;
-    persisted.current = { path: selectedPath, key };
-    void agentApi.setConversationConnectors(selectedPath, [...activeIds], webForRun(web, webOff), agent, knowledgeOnly, knowledgeFiles);
-  }, [selectedPath, activeIds, web, webOff, agent, knowledgeOnly, knowledgeFiles]);
+    if (owner.path !== selectedPath) return;
+    const choices: Choices = [[...heldIds], webForRun(web, webOff), agent, onlyChosen, chosenFiles];
+    if (!selectedPath) {
+      newChatChoices.set(page, choices);
+      if (newChatChoices.size > NEW_CHATS_KEPT) newChatChoices.delete(newChatChoices.keys().next().value!);
+      return;
+    }
+    const key = scopeKey(heldIds, web, webOff, agent, onlyChosen, chosenFiles);
+    if (owner.written === key) return;
+    owner.written = key;
+    void agentApi.setConversationConnectors(selectedPath, ...choices);
+  }, [owner, page, selectedPath, heldIds, web, webOff, agent, onlyChosen, chosenFiles]);
 
   const discloseAll = useCallback((ids: readonly string[]): readonly string[] => {
     const additions = [...new Set(ids)].filter((id) => knownIds.has(id) && !activeIds.includes(id));
     if (additions.length === 0) return activeIds;
     if (additions.some((id) => !isKnowledgeId(id))) { setOnlyChosen(false); setChosenFiles(undefined); }
-    const next = [...activeIds, ...additions];
-    setActiveIds(next);
-    return next;
-  }, [activeIds, knownIds]);
+    setHeldIds([...heldIds, ...additions]);
+    return [...activeIds, ...additions];
+  }, [heldIds, activeIds, knownIds]);
 
   const remove = useCallback((ids: readonly string[]): readonly string[] => {
     const dropped = new Set(ids);
     const next = activeIds.filter((id) => !dropped.has(id));
     if (next.length === activeIds.length) return activeIds;
-    setActiveIds(next);
+    setHeldIds(heldIds.filter((id) => !dropped.has(id)));
     return next;
-  }, [activeIds]);
+  }, [heldIds, activeIds]);
 
   const toggle = useCallback((id: string): readonly string[] => (activeIds.includes(id)
     ? remove([id])
     : discloseAll([id])), [activeIds, remove, discloseAll]);
 
   const clear = useCallback((): void => {
-    setActiveIds([]);
+    setHeldIds([]);
     setOnlyChosen(false);
     setChosenFiles(undefined);
   }, []);
-  const replace = useCallback((ids: readonly string[]): void => setActiveIds(ids.filter((id) => knownIds.has(id))), [knownIds]);
+  const replace = useCallback((ids: readonly string[]): void => setHeldIds(ids.filter((id) => knownIds.has(id))), [knownIds]);
 
   const toggleWeb = useCallback((): void => {
     if (!web) { setOnlyChosen(false); setChosenFiles(undefined); }
@@ -187,7 +209,7 @@ export function useConversationConnectors(
   }, []);
 
   return {
-    connectors, activeIds, web, webOff, toggleWeb, setWeb, optOutWeb, agent, setAgent, knowledgeOnly, setKnowledgeOnly,
+    ready, listsMissing, knowledgeGone, connectors, activeIds, web, webOff, toggleWeb, setWeb, optOutWeb, agent, setAgent, knowledgeOnly, setKnowledgeOnly,
     knowledgeFiles, setKnowledgeFiles,
     discloseAll, toggle, remove, clear, replace,
   };

@@ -6,6 +6,7 @@ import * as path from 'node:path';
 import type { ComposerEditorEvent } from '../shared/types';
 
 export const EDITOR_FILE_NAME = 'yobi-prompt.md';
+export const EDITOR_CODE_FILE_NAME = 'yobi-code.js';
 export const EDITOR_HANDOFF_MS = 1_500;
 export const EDITOR_SAVE_DEBOUNCE_MS = 150;
 
@@ -94,12 +95,14 @@ export interface EditorSession {
 
 export interface EditorSessionDeps {
   choice?: EditorChoice;
+  fileName?: string;
   spawn?: (command: string, args: string[], options: SpawnOptions) => ChildProcess;
   env?: NodeJS.ProcessEnv;
   platform?: NodeJS.Platform;
   tmpRoot?: string;
   now?: () => number;
   debounceMs?: number;
+  read?: (file: string) => Promise<string>;
 }
 
 export async function openEditorSession(
@@ -109,7 +112,7 @@ export async function openEditorSession(
 ): Promise<EditorSession> {
   const now = deps.now ?? Date.now;
   const dir = await fs.mkdtemp(path.join(deps.tmpRoot ?? os.tmpdir(), 'yobi-prompt-'));
-  const file = path.join(dir, EDITOR_FILE_NAME);
+  const file = path.join(dir, deps.fileName ?? EDITOR_FILE_NAME);
   await fs.writeFile(file, text, 'utf8');
 
   let last = normalizeEditedText(text);
@@ -123,11 +126,10 @@ export async function openEditorSession(
     return run;
   };
 
+  const read = deps.read ?? ((from: string) => fs.readFile(from, 'utf8'));
   const readChange = async (): Promise<string | null> => {
-    const current = await fs.readFile(file, 'utf8').then(normalizeEditedText, () => null);
-    if (current === null || current === last) return null;
-    last = current;
-    return current;
+    const current = await read(file).then(normalizeEditedText, () => null);
+    return current === last ? null : current;
   };
 
   const stop = (): void => {
@@ -139,12 +141,12 @@ export async function openEditorSession(
   };
   const removeDir = (): Promise<void> => fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
 
-  const end = async (): Promise<string | null> => {
-    if (ended) return null;
+  let ending: Promise<string | null> | null = null;
+  const end = (): Promise<string | null> => {
+    if (ended) return ending ?? Promise.resolve(null);
     stop();
-    const changed = await serial(readChange);
-    await removeDir();
-    return changed;
+    ending = serial(readChange).finally(removeDir);
+    return ending;
   };
   const fail = async (detail: string): Promise<void> => {
     if (ended) return;
@@ -162,7 +164,9 @@ export async function openEditorSession(
         void serial(async () => {
           if (ended) return;
           const changed = await readChange();
-          if (changed !== null) onEvent({ kind: 'saved', text: changed });
+          if (changed === null || ended) return;
+          last = changed;
+          onEvent({ kind: 'saved', text: changed });
         });
       }, deps.debounceMs ?? EDITOR_SAVE_DEBOUNCE_MS);
     });

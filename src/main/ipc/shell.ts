@@ -1,8 +1,9 @@
+import { sendChatTurn } from '../chat/chatRuns';
 import { app, ipcMain } from 'electron';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import { IPC } from '../../shared/types';
-import type { ChatTurnEvent, ShellInfo, ShellOutputEvent, ShellRunReply, ShellRunRequest, Task } from '../../shared/types';
+import type { ShellInfo, ShellOutputEvent, ShellRunReply, ShellRunRequest, Task } from '../../shared/types';
 import type { TurnShell } from '../../shared/conversationDoc';
 import { lastShellFolder, shellTurnPrompt } from '../../shared/shellBang';
 import { fillTemplate } from '../../shared/fillTemplate';
@@ -16,6 +17,7 @@ import { getProviderLabel } from '../providers';
 import { conversationPathKey } from '../conversationPaths';
 import { whileConversationBusy } from '../conversationBusy';
 import { getTempChatConversation, isTempChatMode } from '../tempChat';
+import { asAskedNow } from '../tempChatScope';
 import { loadConversation } from '../chat/conversationStore';
 import { promptCapFor } from '../chat/conversationContext';
 import { buildShellResultPrompt, shellOutputBudget, shellRecordOutput } from '../chat/shellPrompt';
@@ -92,6 +94,10 @@ export function registerShellHandlers(ctx: IpcContext): void {
 
   ipcMain.handle(IPC.CHAT_SHELL_RUN, async (event, request: ShellRunRequest): Promise<ShellRunReply> => {
     if (event.sender !== getMainWindow()?.webContents) return { ok: false, error: '' };
+    return asAskedNow(() => runInChat(request), request?.conversationPath);
+  });
+
+  async function runInChat(request: ShellRunRequest): Promise<ShellRunReply> {
     const strings = (await loadLanguageData(config.locale)) ?? {};
     const command = String(request?.command ?? '').trim();
     const sendId = String(request?.sendId ?? '').trim();
@@ -152,13 +158,13 @@ export function registerShellHandlers(ctx: IpcContext): void {
         if (result.stopped) {
           const kept = await keepUnansweredShellTurn({ prompt: record, sent: prompt, shell: meta, conversationPath, temporary });
           if (kept) sendToRenderer(IPC.FILE_LIST, await listOutputFiles());
-          sendToRenderer(IPC.CHAT_TURN, {
+          sendChatTurn({
             sendId,
             conversationPath: kept ?? '',
             phase: 'done',
             prompt: record,
             response: '',
-          } satisfies ChatTurnEvent);
+          });
           return { ok: true };
         }
 
@@ -169,6 +175,7 @@ export function registerShellHandlers(ctx: IpcContext): void {
           targetUrl,
           source: 'ui',
           conversationPath,
+          temporaryChat: temporary,
           placeholderTitle: titleFromPrompt(`! ${command}`),
           sendId,
           external: true,
@@ -188,5 +195,5 @@ export function registerShellHandlers(ctx: IpcContext): void {
         running.delete(sendId);
       }
     }, sendId);
-  });
+  }
 }

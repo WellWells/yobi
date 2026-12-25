@@ -4,9 +4,11 @@ import { Search, X } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { AppTextInput } from './AppTextInput';
 import { MIN_TARGET_PX } from './a11y';
+import { useHandheld } from '../hooks/useHandheld';
 import { useResolvedCombo } from '../store/shortcutStore';
 import { comboLabel } from '../../../shared/shortcuts';
 import { isMac } from '../utils/keyLabels';
+import { worksByFinger } from '../utils/touch';
 import { CAPTION_ROW, captionPad, type CaptionEdge } from './titlebar/constants';
 
 export const PANEL_TOOLBAR_PY = 8;
@@ -53,26 +55,30 @@ export const PanelToolbar: React.FC<PanelToolbarProps> = ({
   </Group>
 );
 
-export const CaptionStrip: React.FC<{ children?: React.ReactNode }> = ({ children }) => (children
-  ? (
-    <Group {...CAPTION_ROW} h={TOP_ROW_HEIGHT} wrap="nowrap" gap={6} pl={captionPad('left', 'left', 8)} style={{ flexShrink: 0 }}>
-      {children}
-    </Group>
-  )
-  : <Box {...CAPTION_ROW} h={TOP_ROW_HEIGHT} style={{ flexShrink: 0 }} />);
+export const CaptionStrip: React.FC<{ children?: React.ReactNode }> = ({ children }) => {
+  const handheld = useHandheld();
+  if (!children) return <Box {...CAPTION_ROW} h={TOP_ROW_HEIGHT} style={{ flexShrink: 0 }} />;
+  const row = handheld ? HANDHELD_ROW : { h: TOP_ROW_HEIGHT, gap: 6, pl: captionPad('left', 'left', 8) };
+  return <Group {...CAPTION_ROW} {...row} wrap="nowrap" style={{ flexShrink: 0 }}>{children}</Group>;
+};
+
+export const HANDHELD_ROW = { mih: 56, px: 14, py: 4, gap: 8 } as const;
 
 export interface ToolbarButtonLook {
   box: number;
   icon: number;
   color?: string;
+  round?: boolean;
 }
 
-const TOOLBAR_BUTTON: ToolbarButtonLook = { box: 30, icon: 15 };
+export const TOOLBAR_BUTTON: ToolbarButtonLook = { box: 30, icon: 15 };
 
 export const SIDEBAR_ICON = 18;
 const SIDEBAR_COLOR = 'var(--mantine-color-text)';
 export const SIDEBAR_BUTTON: ToolbarButtonLook = { box: 30, icon: SIDEBAR_ICON, color: SIDEBAR_COLOR };
 export const RAIL_BUTTON: ToolbarButtonLook = { box: 36, icon: SIDEBAR_ICON, color: SIDEBAR_COLOR };
+export const ROUND_BUTTON: ToolbarButtonLook = { box: 40, icon: SIDEBAR_ICON, color: SIDEBAR_COLOR, round: true };
+export const ROUND_FILL = { bg: 'var(--mantine-color-bg-tertiary)', bd: 0 } as const;
 export const SIDEBAR_CHEVRON: ToolbarButtonLook = { box: 30, icon: 15, color: 'var(--text-muted)' };
 
 const ToolbarButtonContext = React.createContext<ToolbarButtonLook>(TOOLBAR_BUTTON);
@@ -81,32 +87,39 @@ export const ToolbarButtonLookProvider: React.FC<{ look: ToolbarButtonLook; chil
   <ToolbarButtonContext.Provider value={look}>{children}</ToolbarButtonContext.Provider>
 );
 
+export function useToolbarButtonLook(): ToolbarButtonLook {
+  return React.useContext(ToolbarButtonContext);
+}
+
 export interface ToolbarIconButtonProps {
   icon: LucideIcon;
   label: string;
   onClick: () => void;
   disabled?: boolean;
   active?: boolean;
+  current?: boolean;
 }
 
 export const ToolbarIconButton = React.forwardRef<
   HTMLButtonElement,
   ToolbarIconButtonProps & Omit<React.ComponentPropsWithoutRef<'button'>, keyof ToolbarIconButtonProps | 'color' | 'style'>
->(({ icon: Icon, label, onClick, disabled, active, ...rest }, ref) => {
-  const look = React.useContext(ToolbarButtonContext);
+>(({ icon: Icon, label, onClick, disabled, active, current, ...rest }, ref) => {
+  const look = useToolbarButtonLook();
   return (
     <Tooltip label={label} position="bottom">
       <ActionIcon
         ref={ref}
         {...rest}
-        variant={active ? 'light' : 'subtle'}
+        variant={active || current ? 'light' : look.round ? 'default' : 'subtle'}
+        {...(look.round && !active && !current ? ROUND_FILL : {})}
         size={look.box}
-        radius="sm"
-        c={active || disabled ? undefined : look.color}
+        radius={look.round ? 'xl' : 'sm'}
+        c={active || current || disabled ? undefined : look.color}
         onClick={onClick}
         disabled={disabled}
         aria-label={label}
         aria-pressed={active}
+        aria-current={current ? 'page' : undefined}
       >
         <Icon size={look.icon} />
       </ActionIcon>
@@ -125,14 +138,15 @@ export interface ToolbarSearchInputProps {
   miw?: number;
   onKeyDown?: React.KeyboardEventHandler<HTMLInputElement>;
   dialogFocus?: boolean;
+  large?: boolean;
 }
 
 export const ToolbarSearchInput = React.forwardRef<HTMLInputElement, ToolbarSearchInputProps>(({
-  value, onChange, placeholder, clearLabel, flex = 1, miw, onKeyDown, dialogFocus,
+  value, onChange, placeholder, clearLabel, flex = 1, miw, onKeyDown, dialogFocus, large = false,
 }, ref) => (
   <AppTextInput
     ref={ref}
-    data-autofocus={dialogFocus || undefined}
+    data-autofocus={(dialogFocus && !worksByFinger()) || undefined}
     flex={flex}
     miw={miw}
     value={value}
@@ -141,9 +155,9 @@ export const ToolbarSearchInput = React.forwardRef<HTMLInputElement, ToolbarSear
     aria-label={placeholder}
     placeholder={placeholder}
     tone="tertiary"
-    size="xs"
-    radius="sm"
-    leftSection={<Search size={13} />}
+    size={large ? 'md' : 'xs'}
+    radius={large ? 'xl' : 'sm'}
+    leftSection={<Search size={large ? 18 : 13} />}
     rightSection={value ? (
       <ActionIcon variant="subtle" size={MIN_TARGET_PX} onClick={() => onChange('')} aria-label={clearLabel}>
         <X size={12} />

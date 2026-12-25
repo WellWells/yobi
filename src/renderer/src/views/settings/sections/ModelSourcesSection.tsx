@@ -1,13 +1,15 @@
 import React, { useState } from 'react';
-import { ActionIcon, Box, Group, Menu, Stack, Text } from '@mantine/core';
+import { ActionIcon, Box, Group, Stack, Text } from '@mantine/core';
+import { Menu } from '../../../components/AppMenu';
 import { SearchSection } from '../FreezeWhileHidden';
 import { CircleUserRound, LogIn, LogOut, EllipsisVertical, RotateCcw } from 'lucide-react';
 import {
-  GroupHeader, SectionCard, SectionTitle, SettingRow, ToggleSwitch, VisibilityToggle,
+  GroupHeader, SectionCard, SectionNote, SectionTitle, SettingRow, ToggleSwitch, VisibilityToggle,
 } from '../components';
 import { AccountStatusPill, pillStateOf } from './AccountStatusPill';
 import { HiddenSourceBadge, sourceNameColor } from './HiddenSourceBadge';
 import { AppButton } from '../../../components/AppButton';
+import { AtComputer } from '../../../components/AtComputer';
 import { DangerMenuItem } from '../../../components/DangerMenuItem';
 import { TooltipTarget } from '../../../components/TooltipTarget';
 import { WebDialog } from '../../../components/WebDialog';
@@ -77,12 +79,8 @@ export const ModelSourcesSection: React.FC<Props> = ({ account, t, showSection, 
       <SearchSection shown={showSection(TAG_SETS.accounts, 'accounts')}>
         <SectionCard style={{ marginBottom: sectionGap }}>
           <SectionTitle icon={<CircleUserRound size={15} />} label={t('settings.accounts.title')} />
-          <Text fz="var(--font-size-sm)" c="dimmed" lh={1.6}>
-            {t('settings.accounts.hint')}
-          </Text>
-          <Text fz="var(--font-size-sm)" c="dimmed" lh={1.6} mb={14}>
-            {t('settings.modelSources.hint')}
-          </Text>
+          <SectionNote mb={0}>{t('settings.accounts.hint')}</SectionNote>
+          <SectionNote>{t('settings.modelSources.hint')}</SectionNote>
 
           <Stack gap={0}>
             {PROVIDERS.map((provider, index) => {
@@ -99,6 +97,8 @@ export const ModelSourcesSection: React.FC<Props> = ({ account, t, showSection, 
               return (
                 <Box
                   key={provider}
+                  data-setting="item"
+                  data-mark="small"
                   py={14}
                   style={index > 0 ? { borderTop: '1px solid var(--mantine-color-default-border)' } : undefined}
                 >
@@ -128,24 +128,26 @@ export const ModelSourcesSection: React.FC<Props> = ({ account, t, showSection, 
                     </Group>
 
                     <Group gap={8} align="center" wrap="nowrap" style={{ flexShrink: 0 }}>
-                      {loggedIn === false && (
-                        <AppButton
-                          variant="default"
-                          size="xs"
-                          leftSection={<LogIn size={13} />}
-                          loading={busy}
-                          onClick={() => { void account.login(provider); }}
-                        >
-                          {t('settings.accounts.login')}
-                        </AppButton>
-                      )}
+                      <AtComputer as="nothing">
+                        {loggedIn === false && (
+                          <AppButton
+                            variant="default"
+                            size="xs"
+                            leftSection={<LogIn size={13} />}
+                            loading={busy}
+                            onClick={() => { void account.login(provider); }}
+                          >
+                            {t('settings.accounts.login')}
+                          </AppButton>
+                        )}
 
-                      <RowMenu
-                        busy={busy}
-                        onLogout={loggedIn === true ? () => setConfirmLogout(provider) : undefined}
-                        onReset={() => setConfirmReset(provider)}
-                        t={t}
-                      />
+                        <RowMenu
+                          busy={busy}
+                          onLogout={loggedIn === true ? () => setConfirmLogout(provider) : undefined}
+                          onReset={() => setConfirmReset(provider)}
+                          t={t}
+                        />
+                      </AtComputer>
 
                       <VisibilityToggle
                         label={PROVIDER_LABELS[provider]}

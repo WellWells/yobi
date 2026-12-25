@@ -1,5 +1,9 @@
+import type { ActionForm, FormEdits, FormText } from '../../../shared/actionForm';
 import { clipLine } from '../../../shared/textBudget';
-import type { McpTool } from '../../mcp/mcpTypes';
+import type { BotPlatform } from '../../../shared/types';
+import type { ApprovedFacts } from '../../mcp/approvedFacts';
+import type { McpCallAccess, McpTool } from '../../mcp/mcpTypes';
+import { maskSecrets } from './secretMask';
 
 export type ToolRisk = 'read' | 'reversible' | 'mutating' | 'external' | 'destructive';
 
@@ -18,6 +22,7 @@ export type Args = Record<string, unknown>;
 export interface OutcomeNotice {
   key: string;
   vars: Record<string, string>;
+  modelVars?: Record<string, string>;
 }
 
 export interface InterpretedResult {
@@ -42,7 +47,8 @@ export interface GateReason {
 }
 
 export interface DescribedRow {
-  key: 'action' | 'account' | 'target' | 'recipients' | 'encryption' | 'replyTo' | 'mentions' | 'previous' | 'content' | 'items' | 'photos' | 'settings';
+  key: 'action' | 'account' | 'target' | 'recipients' | 'subject' | 'encryption' | 'sensitive' | 'replyTo' | 'mentions' | 'previous' | 'content' | 'people' | 'source' | 'items' | 'photos' | 'settings'
+    | 'event' | 'title' | 'when' | 'location' | 'notes' | 'calendar';
   value: string;
   valueKey?: string;
   vars?: Record<string, string>;
@@ -69,6 +75,18 @@ export interface LedgerView {
   userWords: string;
 }
 
+export interface FormContext {
+  ledger: LedgerView;
+  read: ReadCaller;
+  caller: ToolCaller;
+}
+
+export type EditedCall =
+  | { args: Args; typed?: string[]; facts?: ApprovedFacts }
+  | { errors: Record<string, FormText> };
+
+export interface StandsFor { id: string; facts?: ApprovedFacts }
+
 export interface ToolContract {
   risk: (args: Args) => ToolRisk;
   boundary: (args: Args) => ActionBoundary | null;
@@ -77,11 +95,23 @@ export interface ToolContract {
   targetKey?: (args: Args) => string | null;
   check?: (args: Args, ledger: LedgerView) => ContractCheck;
   describe?: (args: Args, ledger: LedgerView) => DescribedRow[];
+  effects?: (args: Args, caller: ToolCaller) => Promise<DescribedRow[]>;
   extractFacts?: (args: Args, text: string) => Fact[];
-  verify?: (args: Args, at: string, ledger: LedgerView, read: ReadCaller) => Promise<VerificationResult>;
+  compose?: (args: Args, context: FormContext) => Promise<ActionForm | null>;
+  applyEdits?: (args: Args, edits: FormEdits, form: ActionForm, context: FormContext) => Promise<EditedCall>;
+  standsFor?: (args: Args, context: FormContext) => Promise<StandsFor | null>;
+  verify?: (args: Args, at: string, ledger: LedgerView, read: ReadCaller, result?: string) => Promise<VerificationResult>;
   label?: (args: Args, ledger: LedgerView) => string;
   titleKey?: string;
-  precheck?: (args: Args) => Promise<string | null>;
+  precheck?: (args: Args, caller: ToolCaller) => Promise<string | null>;
+  readArgs?: (args: Args, ledger: LedgerView) => { args: Args; note: string } | null;
+  userFinishes?: string;
+}
+
+export interface ToolCaller {
+  bot?: BotPlatform;
+  phone?: true;
+  access?: McpCallAccess;
 }
 
 const DESTRUCTIVE_VERBS = new Set(['delete', 'del', 'remove', 'clear', 'drop', 'purge', 'empty', 'destroy', 'revoke']);
@@ -177,26 +207,44 @@ export function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 }
 
+function sentenceIn(obj: Record<string, unknown>): string {
+  const said = [obj.message, asRecord(obj.error)?.message, obj.error].find((value) => typeof value === 'string' && value.trim() !== '');
+  return typeof said === 'string' ? said.trim() : '';
+}
+
+export function failureWords(text: string): string {
+  const obj = asRecord(parseJsonValue(text));
+  return (obj && sentenceIn(obj)) || text;
+}
+
 const UNSTATED_FAILURE = 'the tool reported a failure';
 
 export function embeddedError(text: string): string | null {
   const obj = asRecord(parseJsonValue(text));
   if (!obj) return null;
-  if (typeof obj.error === 'string' && obj.error.trim()) return obj.error.trim();
-  if (obj.success === false) {
-    return typeof obj.message === 'string' && obj.message.trim() ? obj.message.trim() : UNSTATED_FAILURE;
-  }
-  return null;
+  const failed = obj.success === false || (typeof obj.error === 'string' && obj.error.trim() !== '');
+  return failed ? sentenceIn(obj) || UNSTATED_FAILURE : null;
+}
+
+export function quotedForModel(detail: string, limit: number): string {
+  return clipLine(maskSecrets(detail, false), limit);
+}
+
+export function detailNotice(key: string, tool: string, detail: string, limit: number): OutcomeNotice {
+  const said = clipLine(detail, limit);
+  const quoted = quotedForModel(detail, limit);
+  return { key, vars: { tool, detail: said }, ...(quoted === said ? {} : { modelVars: { detail: quoted } }) };
 }
 
 export function failedResult(detail: string, tool: string): InterpretedResult {
-  const said = detail === UNSTATED_FAILURE ? '' : clipLine(detail, 120);
+  const words = failureWords(detail);
+  const said = words !== UNSTATED_FAILURE && words.trim() !== '';
   return {
     outcome: 'failed',
     failure: classifyFailure(detail),
-    summary: said ? `the tool reported an error ("${clipLine(detail, 200)}")` : 'the tool reported an error and gave no reason',
+    summary: said ? `the tool reported an error ("${quotedForModel(words, 200)}")` : 'the tool reported an error and gave no reason',
     notice: said
-      ? { key: 'agent.outcome.failed', vars: { tool, detail: said } }
+      ? detailNotice('agent.outcome.failed', tool, words, 200)
       : { key: 'agent.outcome.failedNoReason', vars: { tool } },
   };
 }
@@ -204,7 +252,7 @@ export function failedResult(detail: string, tool: string): InterpretedResult {
 export function uncertainResult(detail: string, tool: string): InterpretedResult {
   return {
     outcome: 'uncertain',
-    summary: `the request was sent but no answer came back ("${clipLine(detail, 200)}"), so it may or may not have happened; check before sending it again`,
+    summary: `the request was sent but no answer came back ("${quotedForModel(failureWords(detail), 200)}"), so it may or may not have happened; check before sending it again`,
     notice: { key: 'agent.outcome.noAnswer', vars: { tool } },
   };
 }

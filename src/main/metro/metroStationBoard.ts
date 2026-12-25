@@ -1,3 +1,5 @@
+import type { MetroWidget } from '../../shared/widgets/metro';
+import { formatClock } from '../rail/railTime';
 import { clockText, stationText } from './metroFormat';
 import { stationDirections } from './metroDirections';
 import type { Direction } from './metroDirections';
@@ -38,45 +40,55 @@ function transfersAt(station: MetroStation, deps: BoardDeps): string[] {
   });
 }
 
-async function directionEntry(station: MetroStation, direction: Direction, when: QuoteWhen, deps: BoardDeps) {
-  const head = { line: direction.line, toward: label(direction, deps, station.network) };
+export interface ReadWay {
+  station: MetroStation;
+  direction: Direction;
+  target?: MetroStation;
+  quote?: LegQuote;
+  error?: string;
+}
+
+async function readWay(station: MetroStation, direction: Direction, when: QuoteWhen, deps: BoardDeps): Promise<ReadWay> {
   const target = deps.stationByCode(station.network, direction.via);
-  if (!target) return { entry: { ...head, error: `no station ${direction.via}` }, notes: [], sources: [] };
+  if (!target) return { station, direction, error: `no station ${direction.via}` };
   try {
-    const quote = await deps.sources[station.network].quote(station, target, when, deps);
-    const next = departureLine(quote);
-    return {
-      entry: {
-        ...head,
-        ...(next.length > 0 ? { next } : {}),
-        ...(quote.firstTrain ? { first_train: clockText(quote.firstTrain) } : {}),
-        ...(quote.lastTrain ? { last_train: clockText(quote.lastTrain) } : {}),
-      },
-      notes: quote.notes ?? [],
-      sources: quote.sources,
-    };
+    return { station, direction, target, quote: await deps.sources[station.network].quote(station, target, when, deps) };
   } catch (err) {
-    return { entry: { ...head, error: err instanceof Error ? err.message : String(err) }, notes: [], sources: [] };
+    return { station, direction, error: err instanceof Error ? err.message : String(err) };
   }
 }
 
-export async function stationBoard(stations: readonly MetroStation[], when: QuoteWhen, deps: BoardDeps): Promise<{
+export async function readStations(stations: readonly MetroStation[], when: QuoteWhen, deps: BoardDeps): Promise<ReadWay[]> {
+  const read = await Promise.all(stations.map((station) => Promise.all(stationDirections(station).map((direction) => readWay(station, direction, when, deps)))));
+  return read.flat();
+}
+
+export function stationBoards(stations: readonly MetroStation[], read: readonly ReadWay[], night: MetroWidget | null, deps: BoardDeps): {
   boards: Record<string, unknown>[];
   sources: string[];
-}> {
-  const sources = new Set<string>();
-  const boards = await Promise.all(stations.map(async (station) => {
-    const results = await Promise.all(stationDirections(station).map((d) => directionEntry(station, d, when, deps)));
-    const notes = [...new Set(results.flatMap((r) => r.notes))];
-    for (const r of results) for (const s of r.sources) sources.add(s);
+} {
+  const entryOf = (way: ReadWay): Record<string, unknown> => {
+    const { station, direction, quote, error } = way;
+    const head = { line: direction.line, toward: label(direction, deps, station.network) };
+    if (!quote) return { ...head, error };
+    const next = departureLine(quote);
+    const drawn = night?.w[read.indexOf(way)];
+    const [first, last] = drawn
+      ? [drawn.f, drawn.e].map((minute) => minute !== undefined && formatClock(minute))
+      : [quote.firstTrain, quote.lastTrain].map((time) => time && clockText(time));
+    return { ...head, ...(next.length > 0 ? { next } : {}), ...(first ? { first_train: first } : {}), ...(last ? { last_train: last } : {}) };
+  };
+  const boards = stations.map((station) => {
+    const ways = read.filter((way) => way.station === station);
+    const notes = [...new Set(ways.flatMap(({ quote }) => quote?.notes ?? []))];
     const transfers = transfersAt(station, deps);
     return {
       station: `${stationText(station)}（${NETWORK_INFO[station.network].zh}）`,
       lines: station.lines,
       ...(transfers.length > 0 ? { transfer_to: transfers } : {}),
-      directions: results.map((r) => r.entry),
+      directions: ways.map(entryOf),
       ...(notes.length > 0 ? { notes } : {}),
     };
-  }));
-  return { boards, sources: [...sources].slice(0, 8) };
+  });
+  return { boards, sources: [...new Set(read.flatMap(({ quote }) => quote?.sources ?? []))].slice(0, 8) };
 }

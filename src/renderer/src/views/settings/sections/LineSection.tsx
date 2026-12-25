@@ -5,7 +5,8 @@ import { KeyRound, MessageSquare, Plug, RefreshCw, Server, Users, UsersRound } f
 import { AppPasswordInput } from '../../../components/AppPasswordInput';
 import { AppButton } from '../../../components/AppButton';
 import { AppNumberInput } from '../../../components/AppNumberInput';
-import { SectionCard, SettingRow, SettingField, SettingDivider, ToggleSwitch, SectionTitle } from '../components';
+import { isWebClient } from '../../../utils/webClient';
+import { AtComputer, SectionCard, SettingRow, SettingField, SettingDivider, ToggleSwitch, SectionTitle } from '../components';
 import { BotConnectionNotice, BotStatusLight } from './BotConnection';
 import { BotDefaultModelSetting } from './BotDefaultModelSetting';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
@@ -13,6 +14,7 @@ import { TAG_SETS } from '../hooks/useSettingsNav';
 import { SecretHealthAlert } from '../../../components/SecretHealthAlert';
 import { LineAccountAlerts } from './LineAccountAlerts';
 import { LinePairingPanel } from './LinePairingPanel';
+import { LineImageRelays } from './LineImageRelays';
 import { LinePairedUsers } from './LinePairedUsers';
 import { BotDefaultGrants } from './BotUserPermissions';
 import { BotGroupList, BotUserList, useBotAudience } from './BotAudienceSection';
@@ -37,7 +39,7 @@ export const LineSection: React.FC<Props> = ({ line, access, t, showSection, isS
   const runtimeStatus = settings?.runtime.status;
   const account = settings?.runtime.account;
   const [portDraft, setPortDraft] = useState<number | string>(settings?.port ?? 3007);
-  const expanded = (settings?.enabled ?? false) || isSearching;
+  const expanded = !isWebClient() && ((settings?.enabled ?? false) || isSearching);
 
   useEffect(() => {
     if (settings?.port !== undefined) setPortDraft(settings.port);
@@ -46,13 +48,13 @@ export const LineSection: React.FC<Props> = ({ line, access, t, showSection, isS
   return (
     <SearchSection shown={showSection(TAG_SETS.line, 'bots')}>
       <SectionCard style={{ marginBottom: sectionGap }}>
-        <Group justify="space-between" align="center">
-          <Group gap={8} align="center">
-            <MessageSquare size={18} color="var(--mantine-color-accent)" style={{ flexShrink: 0 }} />
-            <Text fz="var(--font-size-xl)" fw={700} c="var(--mantine-color-default-color)">LINE</Text>
-          </Group>
-          <BotStatusLight status={runtimeStatus} enabled={settings?.enabled ?? false} t={t} />
-        </Group>
+        <SectionTitle
+          lead
+          mb={0}
+          icon={<MessageSquare size={18} color="var(--mantine-color-accent)" style={{ flexShrink: 0 }} />}
+          label="LINE"
+          rightSection={<BotStatusLight status={runtimeStatus} enabled={settings?.enabled ?? false} t={t} />}
+        />
 
         <SettingDivider my={16} />
 
@@ -69,13 +71,15 @@ export const LineSection: React.FC<Props> = ({ line, access, t, showSection, isS
 
         <SettingRow
           label={t('settings.line.enabled')}
-          hint={expanded ? undefined : t('settings.line.enabled.offHint')}
+          hint={expanded || isWebClient() ? undefined : t('settings.line.enabled.offHint')}
           control={
-            <ToggleSwitch
-              aria-label={t('settings.line.enabled')}
-              checked={settings?.enabled ?? false}
-              onChange={() => { void line.handleToggleLineEnabled(); }}
-            />
+            <AtComputer>
+              <ToggleSwitch
+                aria-label={t('settings.line.enabled')}
+                checked={settings?.enabled ?? false}
+                onChange={() => { void line.handleToggleLineEnabled(); }}
+              />
+            </AtComputer>
           }
         />
 
@@ -216,6 +220,18 @@ export const LineSection: React.FC<Props> = ({ line, access, t, showSection, isS
             <SectionTitle icon={<UsersRound size={15} />} label={t('settings.bot.group.title')} />
             <BotGroupList audience={audience} connectors={access.connectors} t={t} />
 
+            <SettingDivider my={16} />
+
+            {settings && (
+              <LineImageRelays
+                key={account?.basicId}
+                officialName={account?.displayName ?? ''}
+                running={settings.enabled && runtimeStatus === 'running'}
+                paired={settings.pairing.pairedUsers}
+                groups={audience.audience?.groups ?? []}
+                t={t}
+              />
+            )}
             <SettingDivider my={16} />
 
             <SectionTitle icon={<MessageSquare size={15} />} label={t('settings.bot.section.answer')} />

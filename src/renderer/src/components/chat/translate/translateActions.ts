@@ -4,13 +4,14 @@ import { fnv1a } from '../../../../../shared/fnv1a';
 import type { TranslateResult } from '../../../../../shared/translate';
 import { pushRecentLanguage, type TranslateLanguage } from '../../../../../shared/translateLanguages';
 import { translateApi } from '../../../api/electronApi';
+import { showSavedContent } from '../../../hooks/openConversationFile';
 import { reloadOpenConversation } from '../../../hooks/useReloadOpenConversation';
 import { showAppNotice } from '../../../hooks/useUiNotifications';
 import { NEW_CONVERSATION_KEY } from '../../../store/appStore';
 import { useI18nStore } from '../../../store/i18nStore';
 import { translateBusy, turnKey, useTranslateStore, type TurnTranslateJob } from '../../../store/translateStore';
 import { convertToTraditional } from '../../../utils/openccRuntime';
-import { showSavedContent, writeAnswer } from '../answerEditActions';
+import { writeAnswer } from '../answerEditActions';
 import { ensureWritingModel } from '../writingToolsActions';
 
 let sequence = 0;

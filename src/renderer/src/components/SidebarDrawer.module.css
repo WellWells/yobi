@@ -1,16 +1,136 @@
-.drawer {
-  box-shadow: 0 0 24px rgba(0, 0, 0, 0.35);
-  animation: drawerIn 160ms ease-out;
+@property --drawer-shown {
+  syntax: '*';
+  inherits: false;
 }
 
-@keyframes drawerIn {
-  from {
+.drawer,
+.drawer ~ * {
+  --drawer-shown: inherit;
+}
+
+.drawer {
+  transform: translateX(calc((var(--drawer-shown, var(--out)) - 1) * 100%));
+  transition: transform 200ms ease-out, display 200ms allow-discrete;
+}
+
+.drawer[data-sidebar-drawer='open'] {
+  --out: 1;
+  box-shadow: 0 0 24px rgba(0, 0, 0, 0.35);
+}
+
+.drawer[data-sidebar-drawer='closed'] {
+  --out: 0;
+}
+
+@starting-style {
+  .drawer[data-sidebar-drawer='open']:not([data-settled]) {
     transform: translateX(-100%);
   }
 }
 
+[data-drawer-dragging] > .drawer {
+  display: flex !important;
+  transition: none;
+}
+
+.backdrop {
+  opacity: var(--drawer-shown, 1);
+}
+
+.drawer[data-pushes],
+.drawer[data-pushes] ~ * {
+  --drawer-width: min(86vw, 24rem);
+}
+
+.drawer[data-pushes] [data-region='sidebar'] {
+  width: var(--drawer-width) !important;
+  border-right: 0 !important;
+  --font-size-base: var(--reading-size);
+}
+
+.drawer[data-pushes][data-sidebar-drawer] {
+  box-shadow: none;
+}
+
+.drawer[data-pushes]::after {
+  --drawer-shown: inherit;
+
+  content: '';
+  position: absolute;
+  z-index: -1;
+  top: 0;
+  bottom: 0;
+  left: 100%;
+  width: 4rem;
+  box-shadow: -2rem 0 0 var(--bg-secondary);
+  pointer-events: none;
+  transition: border-radius 400ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.drawer[data-pushes][data-sidebar-drawer='open']::after,
+[data-drawer-dragging] > .drawer[data-pushes]::after {
+  border-radius: calc(var(--drawer-shown, 1) * 2rem) 0 0 calc(var(--drawer-shown, 1) * 2rem);
+}
+
+@starting-style {
+  .drawer[data-pushes][data-sidebar-drawer='open']:not([data-settled])::after {
+    border-radius: 0;
+  }
+}
+
+.drawer[data-pushes] {
+  transition: transform 400ms cubic-bezier(0.32, 0.72, 0, 1), display 400ms allow-discrete;
+}
+
+.drawer[data-pushes] ~ * {
+  transition: translate 400ms cubic-bezier(0.32, 0.72, 0, 1), border-radius 400ms cubic-bezier(0.32, 0.72, 0, 1), box-shadow 400ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.drawer[data-pushes][data-sidebar-drawer='open'] ~ *,
+[data-drawer-dragging] > .drawer[data-pushes] ~ * {
+  translate: calc(var(--drawer-shown, 1) * var(--drawer-width)) 0;
+  overflow: hidden;
+  border-radius: calc(var(--drawer-shown, 1) * 2rem);
+}
+
+.drawer[data-pushes][data-sidebar-drawer='open'] ~ :not(.backdrop),
+[data-drawer-dragging] > .drawer[data-pushes] ~ :not(.backdrop) {
+  box-shadow: 0 0 0 1px var(--border);
+}
+
+.drawer[data-pushes] ~ .backdrop {
+  --dark: 0;
+
+  background-color: rgba(0, 0, 0, 0.6);
+  opacity: calc(var(--drawer-shown, var(--dark)) * 0.5);
+  visibility: hidden;
+  pointer-events: none;
+  transition: translate 400ms cubic-bezier(0.32, 0.72, 0, 1), border-radius 400ms cubic-bezier(0.32, 0.72, 0, 1), opacity 400ms cubic-bezier(0.32, 0.72, 0, 1), visibility 400ms;
+}
+
+.drawer[data-pushes][data-sidebar-drawer='open'] ~ .backdrop {
+  --dark: 1;
+
+  visibility: visible;
+  pointer-events: auto;
+}
+
+[data-drawer-dragging] > .drawer[data-pushes] ~ .backdrop {
+  visibility: visible;
+}
+
+[data-drawer-dragging] > .drawer[data-pushes],
+[data-drawer-dragging] > .drawer[data-pushes]::after,
+[data-drawer-dragging] > .drawer[data-pushes] ~ * {
+  transition: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .drawer {
-    animation: none;
+  .drawer,
+  .drawer[data-pushes],
+  .drawer[data-pushes]::after,
+  .drawer[data-pushes] ~ *,
+  .drawer[data-pushes] ~ .backdrop {
+    transition: none;
   }
 }

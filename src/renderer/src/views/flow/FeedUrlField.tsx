@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Group, Stack, Text } from '@mantine/core';
 import { Search } from 'lucide-react';
 import { AppTextInput } from '../../components/AppTextInput';
@@ -6,6 +6,7 @@ import { AppButton } from '../../components/AppButton';
 import { SelectDropdown } from '../../components/SelectDropdown';
 import { rssApi } from '../../api/electronApi';
 import { isValidUrlOrVar } from './skills/validation';
+import { isPreviewableFeedUrl } from '../../../../shared/feedPreview';
 import type { FeedCandidate } from '../../../../shared/types';
 import { fillTemplate } from '../../../../shared/fillTemplate';
 
@@ -30,41 +31,50 @@ export const FeedUrlField: React.FC<FeedUrlFieldProps> = ({
   const [status, setStatus] = useState<DiscoverStatus>('idle');
   const [candidates, setCandidates] = useState<FeedCandidate[]>([]);
   const [discoverError, setDiscoverError] = useState('');
-  const canDiscover = value.trim().length > 0 && !urlError;
+  const field = useRef({ value, onChange });
+  field.current = { value, onChange };
+  const search = useRef<symbol | null>(null);
+  useEffect(() => () => { search.current = null; }, []);
 
-  const setUrl = useCallback((next: string) => {
+  const setUrl = (next: string): void => {
+    search.current = null;
+    setDiscovering(false);
     onChange(next);
     setStatus('idle');
     setCandidates([]);
-  }, [onChange]);
+  };
 
-  const fillUrl = useCallback((next: string) => {
-    onChange(next);
+  const fillUrl = (next: string): void => {
+    field.current.onChange(next);
     setCandidates([]);
     setStatus('found');
-  }, [onChange]);
+  };
 
-  const handleDiscover = useCallback(async () => {
+  const showError = (message: string): void => {
+    setDiscoverError(message);
+    setStatus('error');
+  };
+
+  const handleDiscover = async (): Promise<void> => {
+    const mine = Symbol('search');
+    search.current = mine;
+    const current = (): boolean => search.current === mine && field.current.value === value;
     setDiscovering(true);
     setCandidates([]);
     setStatus('idle');
-    setDiscoverError('');
     try {
-      const found = await rssApi.discoverFeed(value);
-      if (found.length === 0) {
-        setStatus('notfound');
-      } else if (found.length === 1) {
-        fillUrl(found[0].url);
-      } else {
-        setCandidates(found);
-      }
+      const result = await rssApi.discoverFeed(value);
+      if (!current()) return;
+      if (result.status === 'none') setStatus('notfound');
+      else if (result.status === 'error') showError(result.message);
+      else if (result.feeds.length === 1) fillUrl(result.feeds[0].url);
+      else setCandidates(result.feeds);
     } catch (err) {
-      setDiscoverError(err instanceof Error ? err.message : String(err));
-      setStatus('error');
+      if (current()) showError(fillTemplate(t('flow.skill.rss.discover.error'), { error: err instanceof Error ? err.message : String(err) }));
     } finally {
-      setDiscovering(false);
+      if (search.current === mine) setDiscovering(false);
     }
-  }, [value, fillUrl]);
+  };
 
   return (
     <Stack gap={6}>
@@ -84,7 +94,7 @@ export const FeedUrlField: React.FC<FeedUrlFieldProps> = ({
           size="xs"
           leftSection={<Search size={14} />}
           loading={discovering}
-          disabled={!canDiscover}
+          disabled={!isPreviewableFeedUrl(value)}
           onClick={() => void handleDiscover()}
         >
           {t('flow.skill.rss.discover')}
@@ -112,9 +122,7 @@ export const FeedUrlField: React.FC<FeedUrlFieldProps> = ({
         <Text fz="xs" c="var(--warning-text)">{t('flow.skill.rss.discover.notFound')}</Text>
       )}
       {status === 'error' && (
-        <Text fz="xs" c="var(--error-text)">
-          {fillTemplate(t('flow.skill.rss.discover.error'), { error: discoverError })}
-        </Text>
+        <Text fz="xs" c="var(--error-text)">{discoverError}</Text>
       )}
 
       <Text fz="xs" c="dimmed">{t('flow.skill.rss.discover.hint')}</Text>

@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
-import { ActionIcon, Box, Button, Group, Menu as MMenu, Stack, Text, Tooltip } from '@mantine/core';
+import { ActionIcon, Box, Button, Group, Stack, Text, Tooltip } from '@mantine/core';
+import { Menu as MMenu } from '../../AppMenu';
 import { useShallow } from 'zustand/react/shallow';
 import { Minus, MoveHorizontal, Plus, Type, ZoomIn } from 'lucide-react';
 import { READING_FONTS, isReadingFont } from '../../../../../shared/readingPrefs';

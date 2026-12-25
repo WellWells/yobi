@@ -94,7 +94,7 @@ export const BrowserJsConfig: React.FC<SkillConfigProps> = ({ step, onChange, t 
           </AppButton>
         </FieldLabelRow>
 
-        <Box mt={6}>
+        <Box mt={6} data-editor-field="code">
           <CodeEditor
             id={codeId}
             value={code}

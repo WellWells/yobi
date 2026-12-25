@@ -35,6 +35,13 @@ export function messageTriggerChats(trigger: Pick<TriggerConfig, 'messageChats'>
   return out;
 }
 
+export function messageTriggerAccount(trigger: Pick<TriggerConfig, 'messagePlatform' | 'messageAccount'>): string {
+  if (trigger.messagePlatform !== 'lineSelf') return '';
+  const written: unknown = trigger.messageAccount ?? '';
+  const account = typeof written === 'string' ? written.trim() : JSON.stringify(written);
+  return account.toLowerCase() === 'pc' ? '' : account;
+}
+
 function fold(text: string): string {
   return text.normalize('NFKC').toLowerCase().trim();
 }

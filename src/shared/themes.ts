@@ -257,13 +257,69 @@ export const THEME_DEFS = {
     },
     shiki: 'github-dark-high-contrast',
   },
+  iosDark: {
+    colors: {
+      bgPrimary: '#000000', bgSurface: '#1c1c1e', bgElevated: '#2c2c2e',
+      border: '#38383a',
+      textPrimary: '#ffffff', textSecondary: '#ebebf0', textMuted: '#98989f', textDisabled: '#636366',
+      accent: '#0a84ff',
+      success: '#30d158', warning: '#ff9f0a', error: '#ff453a',
+    },
+    shiki: 'github-dark',
+  },
+  iosLight: {
+    colors: {
+      bgPrimary: '#ffffff', bgSurface: '#f2f2f7', bgElevated: '#e5e5ea',
+      border: '#c6c6c8',
+      textPrimary: '#000000', textSecondary: '#3c3c43', textMuted: '#6c6c70', textDisabled: '#8e8e93',
+      accent: '#007aff',
+      success: '#34c759', warning: '#ff9500', error: '#ff3b30',
+    },
+    light: true,
+    shiki: 'github-light',
+  },
+  androidDark: {
+    colors: {
+      bgPrimary: '#131314', bgSurface: '#1e1f20', bgElevated: '#282a2c',
+      border: '#444746',
+      textPrimary: '#e3e3e3', textSecondary: '#c4c7c5', textMuted: '#a8abb0', textDisabled: '#757775',
+      accent: '#a8c7fa',
+      success: '#6dd58c', warning: '#fdd663', error: '#f2b8b5',
+    },
+    shiki: 'github-dark',
+    buttonAccent: '#0b57d0',
+  },
+  androidLight: {
+    colors: {
+      bgPrimary: '#ffffff', bgSurface: '#f0f4f9', bgElevated: '#e1e7f0',
+      border: '#c4c7c5',
+      textPrimary: '#1f1f1f', textSecondary: '#444746', textMuted: '#5f6368', textDisabled: '#8e918f',
+      accent: '#0b57d0',
+      success: '#146c2e', warning: '#8a5a00', error: '#b3261e',
+    },
+    light: true,
+    shiki: 'github-light',
+  },
 } as const satisfies Record<string, ThemeDef>;
 
 export type Theme = keyof typeof THEME_DEFS;
 
-export type ThemePreference = Theme | 'auto';
+export const NATIVE_THEMES = {
+  ios: { light: 'iosLight', dark: 'iosDark' },
+  android: { light: 'androidLight', dark: 'androidDark' },
+} as const satisfies Record<string, Record<'light' | 'dark', Theme>>;
+
+export type NativeTheme = (typeof NATIVE_THEMES)[keyof typeof NATIVE_THEMES]['light' | 'dark'];
+
+export type PickableTheme = Exclude<Theme, NativeTheme>;
+
+export type ThemePreference = PickableTheme | 'auto';
 
 export const VALID_THEMES = Object.keys(THEME_DEFS) as readonly Theme[];
+
+const NATIVE: ReadonlySet<string> = new Set(Object.values(NATIVE_THEMES).flatMap((pair) => Object.values(pair)));
+
+export const PICKABLE_THEMES = VALID_THEMES.filter((theme): theme is PickableTheme => !NATIVE.has(theme));
 
 export function themeDef(theme: Theme): ThemeDef {
   return THEME_DEFS[theme];
@@ -274,7 +330,7 @@ export function isTheme(value: unknown): value is Theme {
 }
 
 export function isThemePreference(value: unknown): value is ThemePreference {
-  return value === 'auto' || isTheme(value);
+  return value === 'auto' || (PICKABLE_THEMES as readonly unknown[]).includes(value);
 }
 
 export function effectiveTheme(preference: string, prefersDark: boolean): Theme {

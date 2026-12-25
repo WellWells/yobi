@@ -1,17 +1,19 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActionIcon, Badge, Button, Group, Menu, Pill, Stack, Text, Tooltip } from '@mantine/core';
+import { ActionIcon, Badge, Button, Group, Pill, Stack, Text, Tooltip } from '@mantine/core';
+import { Menu } from '../../../components/AppMenu';
 import { Check, Plus, ShieldOff, Trash } from 'lucide-react';
 import { botApi } from '../../../api/electronApi';
 import { WebDialog } from '../../../components/WebDialog';
 import { useFormatTime } from '../../../hooks/useFormatTime';
 import { showAppNotice } from '../../../hooks/useUiNotifications';
+import { joinSentences } from '../../../utils/joinSentences';
 import { botGroupsNeedApproval } from '../../../../../shared/botPermissions';
 import type { BotGroupGrant } from '../../../../../shared/botPermissions';
 import type { BotAudienceSnapshot, BotAudienceUser, BotContact, BotPlatform, TelegramChannel } from '../../../../../shared/types';
 import type { BotConnectorOption } from './botPermissionsView';
 import { GrantSearch, matchesGrant, GRANT_MENU_DROPDOWN_STYLE, GRANT_MENU_PROPS } from './BotUserPermissions';
 import {
-  addGroupGrant, allowGroupGrants, chatDetail, chatName, groupGrantChips, groupGrantMenu, joinSentences, mergeBotChats,
+  addGroupGrant, allowGroupGrants, chatDetail, chatName, groupGrantChips, groupGrantMenu, mergeBotChats,
   removeGroupGrant, requestId, userWhere,
 } from './botAudienceView';
 import type { BotChatRow, GroupGrantItem, GroupGrantMenuItem } from './botAudienceView';

@@ -26,6 +26,7 @@ export interface DeepPlan {
 export interface Finding {
   question: string;
   text: string;
+  error?: unknown;
 }
 
 function clamp(text: string, max: number): string {
@@ -127,8 +128,11 @@ export function buildFindingsPrompt(subquestion: string, docs: readonly SourceDo
 }
 
 function findingBlock(findings: readonly Finding[]): string {
+  const nothing = (finding: Finding): string => (finding.error === undefined
+    ? '(no readable source was found)'
+    : '(not looked into: an error stopped this part, which says nothing about what is known)');
   return findings
-    .map((finding, index) => `## ${index + 1}. ${finding.question}\n${finding.text || '(no readable source was found)'}`)
+    .map((finding, index) => `## ${index + 1}. ${finding.question}\n${finding.text || nothing(finding)}`)
     .join('\n\n');
 }
 

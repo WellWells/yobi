@@ -1,7 +1,8 @@
 import { create } from 'zustand';
-import { applyRootThemeVars } from '../theme';
-import { isTheme, themeDef } from '../../../shared/themes';
+import { applyRootThemeVars, crossFade } from '../theme';
+import { NATIVE_THEMES, isThemePreference, themeDef } from '../../../shared/themes';
 import type { Theme, ThemePreference } from '../../../shared/themes';
+import { nativePlatform } from '../utils/webClient';
 
 export type { Theme, ThemePreference };
 
@@ -18,11 +19,14 @@ interface ThemeState {
 }
 
 export function resolveThemePreference(raw: string | null | undefined): ThemePreference {
-  return isTheme(raw) ? raw : 'auto';
+  return isThemePreference(raw) ? raw : 'auto';
 }
 
-function systemTheme(): Theme {
-  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+function resolveTheme(preference: ThemePreference): Theme {
+  const mode = preference !== 'auto' ? preference
+    : window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  const platform = nativePlatform();
+  return platform && (mode === 'light' || mode === 'dark') ? NATIVE_THEMES[platform][mode] : mode;
 }
 
 export type WindowPresence = 'focused' | 'visible' | 'hidden';
@@ -58,26 +62,50 @@ function writeStored(key: string, value: string): void {
 
 let currentMotion = readStored(MOTION_STORAGE_KEY) !== 'off';
 
-function applyTheme(preference: ThemePreference): Pick<ThemeState, 'preference' | 'theme'> {
-  const theme = preference === 'auto' ? systemTheme() : preference;
+function paintTheme(theme: Theme): void {
   applyRootThemeVars(theme);
   applyBackdropMotion(theme, currentMotion);
+}
+
+let wanted: Theme;
+let fading = false;
+
+async function showTheme(preference: ThemePreference): Promise<void> {
+  wanted = resolveTheme(preference);
+  if (fading) return;
+  fading = true;
+  try {
+    while (useThemeStore.getState().theme !== wanted) {
+      await crossFade(() => {
+        paintTheme(wanted);
+        useThemeStore.setState({ theme: wanted });
+      });
+    }
+  } finally {
+    fading = false;
+  }
+}
+
+function initialTheme(): Pick<ThemeState, 'preference' | 'theme'> {
+  const preference = resolveThemePreference(readStored(THEME_STORAGE_KEY));
+  const theme = resolveTheme(preference);
+  paintTheme(theme);
   return { preference, theme };
 }
 
 export const useThemeStore = create<ThemeState>((set, get) => ({
-  ...applyTheme(resolveThemePreference(readStored(THEME_STORAGE_KEY))),
+  ...initialTheme(),
   motion: currentMotion,
 
   setTheme: (preference: ThemePreference) => {
     writeStored(THEME_STORAGE_KEY, preference);
-    set(applyTheme(preference));
+    set({ preference });
+    void showTheme(preference);
     window.electronAPI.updateTheme(preference).catch(() => {});
   },
 
   previewTheme: (preference: ThemePreference | null) => {
-    const committed = get().preference;
-    set({ ...applyTheme(preference ?? committed), preference: committed });
+    void showTheme(preference ?? get().preference);
   },
 
   setMotion: (motion: boolean) => {
@@ -98,19 +126,27 @@ function refreshBackdropMotion(): void {
 }
 
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
-  if (useThemeStore.getState().preference !== 'auto') return;
-  useThemeStore.setState(applyTheme('auto'));
+  if (useThemeStore.getState().preference === 'auto') void showTheme('auto');
 });
 window.addEventListener('focus', refreshBackdropMotion);
 window.addEventListener('blur', refreshBackdropMotion);
 document.addEventListener('visibilitychange', refreshBackdropMotion);
 
+export function adoptTheme(raw: string | null | undefined, atOnce = false): void {
+  const preference = resolveThemePreference(raw);
+  writeStored(THEME_STORAGE_KEY, preference);
+  if (preference === useThemeStore.getState().preference) return;
+  useThemeStore.setState({ preference });
+  if (!atOnce) {
+    void showTheme(preference);
+    return;
+  }
+  const theme = resolveTheme(preference);
+  paintTheme(theme);
+  useThemeStore.setState({ theme });
+}
+
 export function initThemeFromConfig(): void {
-  window.electronAPI.getTheme().then((raw) => {
-    const preference = resolveThemePreference(raw);
-    writeStored(THEME_STORAGE_KEY, preference);
-    if (preference === useThemeStore.getState().preference) return;
-    useThemeStore.setState(applyTheme(preference));
-  }).catch(() => { });
+  window.electronAPI.getTheme().then(adoptTheme).catch(() => { });
   window.electronAPI.getBackdropMotion().then((moves) => adoptMotion(moves !== false)).catch(() => { });
 }

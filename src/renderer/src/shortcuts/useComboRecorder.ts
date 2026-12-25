@@ -15,7 +15,6 @@ const BARE_KEYS = new Set([
 
 export interface ComboRecorderOptions {
   onCommit: (combo: string) => void;
-  onAbort?: () => void;
   allowBareKeys?: boolean;
   clearable?: boolean;
 }
@@ -46,9 +45,7 @@ export function isCommittable(combo: string, allowBareKeys = false): boolean {
   return allowBareKeys && BARE_KEYS.has(key);
 }
 
-export function useComboRecorder({
-  onCommit, onAbort, allowBareKeys = false, clearable = false,
-}: ComboRecorderOptions): ComboRecorder {
+export function useComboRecorder({ onCommit, allowBareKeys = false, clearable = false }: ComboRecorderOptions): ComboRecorder {
   const [recording, setRecording] = useState(false);
   const [draft, setDraft] = useState('');
   const [rejected, setRejected] = useState(false);
@@ -78,7 +75,6 @@ export function useComboRecorder({
     if (event.key === 'Escape') {
       stop();
       (event.currentTarget as HTMLElement).blur();
-      onAbort?.();
       return;
     }
 
@@ -106,7 +102,7 @@ export function useComboRecorder({
     stop();
     (event.currentTarget as HTMLElement).blur();
     onCommit(combo);
-  }, [recording, stop, onCommit, onAbort, allowBareKeys, clearable]);
+  }, [recording, stop, onCommit, allowBareKeys, clearable]);
 
   return { recording, draft, rejected, start, stop, handleKeyDown };
 }

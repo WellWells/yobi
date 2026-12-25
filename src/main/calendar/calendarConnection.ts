@@ -7,14 +7,15 @@ import { createCalendarMcpServer } from './calendarMcpServer';
 import { createCalendarService } from './calendarService';
 import { findCalendar } from './calendarStore';
 
+export const calendarService = createCalendarService({
+  find: findCalendar,
+  read: (calendar, window, signal) => readCalendarEvents(calendar, window, signal),
+  dav: (accountId) => davClientFor(accountId),
+  freshen: () => calendarFreshness().freshen(),
+  now: () => new Date(),
+  newUid: () => randomUUID().toUpperCase(),
+});
+
 export async function connectCalendarMcp(clientName: string, clientVersion: string): Promise<InProcessConnection> {
-  const service = createCalendarService({
-    find: findCalendar,
-    read: (calendar, window, signal) => readCalendarEvents(calendar, window, signal),
-    dav: (accountId) => davClientFor(accountId),
-    freshen: () => calendarFreshness().freshen(),
-    now: () => new Date(),
-    newUid: () => randomUUID().toUpperCase(),
-  });
-  return connectInProcess(createCalendarMcpServer(service), clientName, clientVersion);
+  return connectInProcess(createCalendarMcpServer(calendarService), clientName, clientVersion);
 }

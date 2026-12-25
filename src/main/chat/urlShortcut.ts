@@ -25,6 +25,7 @@ export interface UrlShortcutOptions {
   hotelReviews?: boolean;
   instruction?: string;
   preserveTarget?: boolean;
+  onlyTarget?: boolean;
 }
 
 function withInstruction(prompt: string, instruction: string | undefined): string {
@@ -59,9 +60,10 @@ export async function runUrlShortcut(
   if ([text, place?.link].includes(resolved.prompt.trim())) return null;
 
   const providerUrl = resolved.forceProviderUrl ?? targetUrl;
+  if (options.onlyTarget && providerUrl !== targetUrl) return null;
   const timeoutMs = resolveStepTimeoutMs('llm', deps);
   const { picture } = resolved;
-  const photos = startPlacePhotos(resolved);
+  const photos = startPlacePhotos(resolved, signal);
   try {
     const answer = await executeSkill(
       'llm',

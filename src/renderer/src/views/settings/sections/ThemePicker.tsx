@@ -1,6 +1,9 @@
 import React from 'react';
 import { Box, NavLink, SimpleGrid, Stack } from '@mantine/core';
+import { Check } from 'lucide-react';
+import { useHandheld } from '../../../hooks/useHandheld';
 import { THEME_SWATCHES } from '../../../theme';
+import { previewOn } from '../../../utils/hoverPreview';
 import type { ThemePreference } from '../../../../../shared/themes';
 import { GroupHeader, SegmentedControl, SettingRow } from '../components';
 
@@ -19,20 +22,23 @@ interface ThemeOptionProps {
   accent: string;
   border: string;
   selected: boolean;
+  handheld: boolean;
   onClick: () => void;
   onPreview: () => void;
 }
 
-const ThemeOption: React.FC<ThemeOptionProps> = ({ label, background, accent, border, selected, onClick, onPreview }) => (
+const ThemeOption: React.FC<ThemeOptionProps> = ({ label, background, accent, border, selected, handheld, onClick, onPreview }) => (
   <NavLink
     component="button"
     type="button"
+    data-setting="row"
+    data-mark="icon"
     label={label}
+    rightSection={handheld && selected ? <Check size={18} aria-hidden /> : undefined}
     active={selected}
     aria-pressed={selected}
     onClick={onClick}
-    onMouseEnter={onPreview}
-    onFocus={onPreview}
+    {...previewOn(onPreview)}
     leftSection={(
       <Box
         w={SWATCH_SIZE}
@@ -59,7 +65,7 @@ const ThemeOption: React.FC<ThemeOptionProps> = ({ label, background, accent, bo
       },
       section: { marginInlineEnd: 8 },
       body: { overflow: 'visible' },
-      label: { fontSize: 'var(--font-size-sm)', whiteSpace: 'normal', overflowWrap: 'anywhere' },
+      label: { fontSize: handheld ? 'var(--font-size-base)' : 'var(--font-size-sm)', whiteSpace: 'normal', overflowWrap: 'anywhere' },
     }}
   />
 );
@@ -71,7 +77,9 @@ interface Props {
   t: (key: string) => string;
 }
 
-export const ThemePicker: React.FC<Props> = ({ preference, onPick, onPreview, t }) => (
+export const ThemePicker: React.FC<Props> = ({ preference, onPick, onPreview, t }) => {
+  const handheld = useHandheld();
+  return (
   <Stack gap={14}>
     <SettingRow
       label={t('settings.theme.mode')}
@@ -86,7 +94,7 @@ export const ThemePicker: React.FC<Props> = ({ preference, onPick, onPreview, t 
     />
     <Box>
       <GroupHeader label={t('settings.theme.more')} />
-      <SimpleGrid type="container" cols={{ base: 1, '24rem': 2, '36rem': THEME_COLUMNS }}
+      <SimpleGrid data-setting="list" type="container" cols={{ base: 1, '24rem': 2, '36rem': THEME_COLUMNS }}
         spacing={4}
         verticalSpacing={2}
         onMouseLeave={() => onPreview(null)}
@@ -100,6 +108,7 @@ export const ThemePicker: React.FC<Props> = ({ preference, onPick, onPreview, t 
             accent={swatch.accent}
             border={swatch.border}
             selected={swatch.theme === preference}
+            handheld={handheld}
             onClick={() => onPick(swatch.theme)}
             onPreview={() => onPreview(swatch.theme)}
           />
@@ -107,4 +116,5 @@ export const ThemePicker: React.FC<Props> = ({ preference, onPick, onPreview, t 
       </SimpleGrid>
     </Box>
   </Stack>
-);
+  );
+};

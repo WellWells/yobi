@@ -4,6 +4,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { BookOpen, Minus, Palette, Plus, RotateCcw } from 'lucide-react';
 import { SectionCard, SettingRow, SectionTitle, SettingDivider, SegmentedControl, ToggleSwitch } from '../components';
 import { TAG_SETS } from '../hooks/useSettingsNav';
+import { useHandheld } from '../../../hooks/useHandheld';
 import { useAppStore } from '../../../store/appStore';
 import { useThemeStore } from '../../../store/themeStore';
 import { useReadingStore } from '../../../store/readingStore';
@@ -16,9 +17,10 @@ interface Props {
   t: (key: string) => string;
   showSection: (tags: readonly string[], category: 'appearance') => boolean;
   sectionGap: number;
+  guest?: boolean;
 }
 
-export const AppearanceSection: React.FC<Props> = ({ t, showSection, sectionGap }) => {
+export const AppearanceSection: React.FC<Props> = ({ t, showSection, sectionGap, guest = false }) => {
   const { preference, setTheme, previewTheme, motion, setMotion } = useThemeStore(useShallow((s) => ({
     preference: s.preference,
     setTheme: s.setTheme,
@@ -50,6 +52,15 @@ export const AppearanceSection: React.FC<Props> = ({ t, showSection, sectionGap 
     })),
   );
 
+  const handheld = useHandheld();
+  const resetZoom = (
+    <Tooltip label={t('zoom.reset')} position="top">
+      <ActionIcon variant="default" size={28} onClick={resetMarkdownZoom} aria-label={t('zoom.reset')}>
+        <RotateCcw size={13} />
+      </ActionIcon>
+    </Tooltip>
+  );
+
   return (
     <SearchSection shown={showSection(TAG_SETS.theme, 'appearance') || showSection(TAG_SETS.reading, 'appearance')}>
       <SectionCard style={{ marginBottom: sectionGap, display: showSection(TAG_SETS.theme, 'appearance') ? 'block' : 'none' }}>
@@ -66,22 +77,27 @@ export const AppearanceSection: React.FC<Props> = ({ t, showSection, sectionGap 
 
       <SectionCard style={{ marginBottom: sectionGap, display: showSection(TAG_SETS.reading, 'appearance') ? 'block' : 'none' }}>
         <SectionTitle icon={<BookOpen size={15} />} label={t('settings.appearance.reading')} />
-        <SettingRow
-          label={t('settings.appearance.layout')}
-          hint={t('settings.appearance.layout.hint')}
-          control={
-            <SegmentedControl
-              value={layoutMode}
-              onChange={(value) => setLayoutMode(value as LayoutMode)}
-              fullWidth={false}
-              options={[
-                { label: t('layout.stacked'), value: 'stacked' },
-                { label: t('layout.sideBySide'), value: 'side-by-side' },
-              ]}
+        {}
+        {!handheld && (
+          <>
+            <SettingRow
+              label={t('settings.appearance.layout')}
+              hint={t('settings.appearance.layout.hint')}
+              control={
+                <SegmentedControl
+                  value={layoutMode}
+                  onChange={(value) => setLayoutMode(value as LayoutMode)}
+                  fullWidth={false}
+                  options={[
+                    { label: t('layout.stacked'), value: 'stacked' },
+                    { label: t('layout.sideBySide'), value: 'side-by-side' },
+                  ]}
+                />
+              }
             />
-          }
-        />
-        <SettingDivider my={14} />
+            <SettingDivider my={14} />
+          </>
+        )}
         <SettingRow
           label={t('settings.appearance.font')}
           hint={t('settings.appearance.font.hint')}
@@ -106,39 +122,42 @@ export const AppearanceSection: React.FC<Props> = ({ t, showSection, sectionGap 
           hint={t('settings.appearance.zoom.hint')}
           control={
             <Group gap={6} wrap="nowrap">
-              <Tooltip label={t('zoom.out')} position="top">
-                <ActionIcon variant="default" size={28} onClick={zoomOutMarkdown} aria-label={t('zoom.out')}>
-                  <Minus size={14} />
-                </ActionIcon>
-              </Tooltip>
-              <Text fz="var(--font-size-sm)" fw={600} w={44} ta="center" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                {`${markdownZoom}%`}
-              </Text>
-              <Tooltip label={t('zoom.in')} position="top">
-                <ActionIcon variant="default" size={28} onClick={zoomInMarkdown} aria-label={t('zoom.in')}>
-                  <Plus size={14} />
-                </ActionIcon>
-              </Tooltip>
-              <Tooltip label={t('zoom.reset')} position="top">
-                <ActionIcon variant="default" size={28} onClick={resetMarkdownZoom} aria-label={t('zoom.reset')}>
-                  <RotateCcw size={13} />
-                </ActionIcon>
-              </Tooltip>
+              {handheld && markdownZoom !== 100 && resetZoom}
+              <Group gap={6} wrap="nowrap" data-stepper="">
+                <Tooltip label={t('zoom.out')} position="top">
+                  <ActionIcon variant="default" size={28} onClick={zoomOutMarkdown} aria-label={t('zoom.out')}>
+                    <Minus size={14} />
+                  </ActionIcon>
+                </Tooltip>
+                <Text fz="var(--font-size-sm)" fw={600} w={44} ta="center" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                  {`${markdownZoom}%`}
+                </Text>
+                <Tooltip label={t('zoom.in')} position="top">
+                  <ActionIcon variant="default" size={28} onClick={zoomInMarkdown} aria-label={t('zoom.in')}>
+                    <Plus size={14} />
+                  </ActionIcon>
+                </Tooltip>
+              </Group>
+              {!handheld && resetZoom}
             </Group>
           }
         />
-        <SettingDivider my={14} />
-        <SettingRow
-          label={t('settings.appearance.tokenUsage')}
-          hint={t('settings.appearance.tokenUsage.hint')}
-          control={<ToggleSwitch aria-label={t('settings.appearance.tokenUsage')} checked={showTokenUsage} onChange={() => setShowTokenUsage(!showTokenUsage)} />}
-        />
-        <SettingDivider my={14} />
-        <SettingRow
-          label={t('settings.appearance.recap')}
-          hint={t('settings.appearance.recap.hint')}
-          control={<ToggleSwitch aria-label={t('settings.appearance.recap')} checked={showRecap} onChange={() => setShowRecap(!showRecap)} />}
-        />
+        {!guest && (
+          <>
+            <SettingDivider my={14} />
+            <SettingRow
+              label={t('settings.appearance.tokenUsage')}
+              hint={t('settings.appearance.tokenUsage.hint')}
+              control={<ToggleSwitch aria-label={t('settings.appearance.tokenUsage')} checked={showTokenUsage} onChange={() => setShowTokenUsage(!showTokenUsage)} />}
+            />
+            <SettingDivider my={14} />
+            <SettingRow
+              label={t('settings.appearance.recap')}
+              hint={t('settings.appearance.recap.hint')}
+              control={<ToggleSwitch aria-label={t('settings.appearance.recap')} checked={showRecap} onChange={() => setShowRecap(!showRecap)} />}
+            />
+          </>
+        )}
       </SectionCard>
     </SearchSection>
   );

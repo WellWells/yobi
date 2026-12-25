@@ -1,5 +1,6 @@
 import { isLineError } from './errors';
-import { matchLineAccounts, resolveLineAccount, type LineAccountInfo } from './lineAccountResolve';
+import { matchLineAccounts } from '../../shared/lineAccountMatch';
+import { resolveLineAccount, type LineAccountInfo } from './lineAccountResolve';
 import { currentOfUser, pcIsCurrent, sameUserAs } from './lineSameUser';
 import { LineService } from './lineService';
 import { NativeBacking } from './nativeBacking';
@@ -17,6 +18,12 @@ export interface LineAccountsDeps {
   follows?(): Promise<NativeFollowState[]>;
   sync?(req: NativeSyncRequest): Promise<NativeSyncReply>;
   ensureFresh?(id: string): Promise<string[]>;
+  pcSignedOut?(): Promise<boolean>;
+}
+
+export interface PcNow {
+  signedOut: boolean;
+  login?: LineAccountInfo;
 }
 
 const PC_NAME = 'LINE for PC';
@@ -32,13 +39,22 @@ export interface LineScope {
 
 export class LineAccountRegistry {
   private readonly services = new Map<string, LineService>();
-  private listProblem = '';
 
   constructor(private readonly deps: LineAccountsDeps) {}
 
   async list(): Promise<LineAccountInfo[]> {
+    return (await this.listed()).accounts;
+  }
+
+  async listWhole(): Promise<LineAccountInfo[]> {
+    const { accounts, problem } = await this.listed();
+    if (problem) throw new Error(problem);
+    return accounts;
+  }
+
+  private async listed(): Promise<{ accounts: LineAccountInfo[]; problem: string }> {
     const pcFound = pcInUse(await this.deps.config()) && await this.deps.pcFound();
-    const reply = await this.nativeList(pcFound);
+    const { reply, problem } = await this.nativeList(pcFound);
     const natives: LineAccountInfo[] = (reply.accounts ?? []).map((a) => ({
       id: a.id,
       kind: 'native',
@@ -53,7 +69,7 @@ export class LineAccountRegistry {
       ...(a.ended ? { ended: true } : {}),
       ...(a.ended && a.reloginAt ? { reloginAt: a.reloginAt } : {}),
     }));
-    if (!pcFound) return natives;
+    if (!pcFound) return { accounts: natives, problem };
     const identity = await this.deps.pcIdentity();
     const label = reply.pcLabel ?? '';
     const me = identity?.me ?? '';
@@ -61,7 +77,7 @@ export class LineAccountRegistry {
     const pc: LineAccountInfo = {
       id: 'pc', kind: 'pc', me, email: '', name: identity?.name || PC_NAME, label, handle: label || 'pc', signedOut: false, conflict,
     };
-    return [pc, ...natives.map((a) => (conflict && a.me === me ? { ...a, conflict: true } : a))];
+    return { accounts: [pc, ...natives.map((a) => (conflict && a.me === me ? { ...a, conflict: true } : a))], problem };
   }
 
   async pcOff(): Promise<boolean> {
@@ -73,9 +89,9 @@ export class LineAccountRegistry {
   }
 
   async inScope(arg?: string): Promise<LineScope> {
-    const all = await this.list();
+    const { accounts: all, problem } = await this.listed();
     const total = all.filter((a) => !a.signedOut).length;
-    const notes = this.listProblem ? [`note: line-cli's own logins could not be listed (${this.listProblem}); reading LINE for PC only`] : [];
+    const notes = problem ? [`note: line-cli's own logins could not be listed (${problem}); reading LINE for PC only`] : [];
     const covering = async (accounts: LineAccountInfo[], more: string[] = []): Promise<LineScope> =>
       ({ accounts, notes: [...notes, ...more], total, standIns: await this.standIns(accounts, all) });
     if (arg?.trim()) {
@@ -94,16 +110,48 @@ export class LineAccountRegistry {
 
   private async standIns(accounts: readonly LineAccountInfo[], all: readonly LineAccountInfo[]): Promise<Map<string, LineAccountInfo>> {
     const out = new Map<string, LineAccountInfo>();
-    for (const login of accounts) {
-      const pc = login.kind === 'native' && login.signedOut ? sameUserAs(login, all) : undefined;
-      if (pc?.kind !== 'pc') continue;
-      try {
-        const [now, kept] = await Promise.all([this.service(pc.id).status(), this.service(login.id).status()]);
-        if (pcIsCurrent(now, kept)) out.set(login.id, pc);
-      } catch {
-      }
+    for (const info of accounts) {
+      const other = info.kind === 'pc' ? (await this.pcNow(all)).login : await this.pcFor(info, all);
+      if (other) out.set(info.id, other);
     }
     return out;
+  }
+
+  private async pcFor(login: LineAccountInfo, all: readonly LineAccountInfo[]): Promise<LineAccountInfo | undefined> {
+    const pc = login.signedOut ? sameUserAs(login, all) : undefined;
+    if (pc?.kind !== 'pc') return undefined;
+    try {
+      const [now, kept] = await Promise.all([this.service(pc.id).status(), this.service(login.id).status()]);
+      return pcIsCurrent(now, kept) && !(await this.pcSignedOut()) ? pc : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  async pcNow(listed?: readonly LineAccountInfo[]): Promise<PcNow> {
+    const all = listed ?? await this.list();
+    const pc = all.find((a) => a.kind === 'pc');
+    if (!pc) return { signedOut: false };
+    const signedOut = await this.pcSignedOut();
+    const login = sameUserAs(pc, all);
+    if (!login || login.signedOut) return { signedOut };
+    if (!signedOut) return !login.ended && await this.followed(login.id) ? { signedOut, login } : { signedOut };
+    if (login.ended && !login.autoRelogin) return { signedOut };
+    try {
+      await this.ensureFresh(login.id);
+      return { signedOut, login };
+    } catch {
+      return { signedOut };
+    }
+  }
+
+  async pcSignedOut(): Promise<boolean> {
+    return this.deps.pcSignedOut ? this.deps.pcSignedOut().catch(() => false) : false;
+  }
+
+  private async followed(id: string): Promise<boolean> {
+    const follows = await this.follows().catch(() => []);
+    return follows.some((f) => f.account === id && f.running && !f.ended);
   }
 
   service(id: string): LineService {
@@ -144,16 +192,13 @@ export class LineAccountRegistry {
     this.services.clear();
   }
 
-  private async nativeList(pcFound: boolean): Promise<NativeAccountsReply> {
+  private async nativeList(pcFound: boolean): Promise<{ reply: NativeAccountsReply; problem: string }> {
     try {
-      const reply = await this.deps.nativeAccounts();
-      this.listProblem = '';
-      return reply;
+      return { reply: await this.deps.nativeAccounts(), problem: '' };
     } catch (err) {
-      if (isLineError(err) && NO_CORE.has(err.code)) return {};
+      if (isLineError(err) && NO_CORE.has(err.code)) return { reply: {}, problem: '' };
       if (!pcFound) throw err;
-      this.listProblem = err instanceof Error ? err.message : String(err);
-      return {};
+      return { reply: {}, problem: (err instanceof Error ? err.message : String(err)) || 'unknown error' };
     }
   }
 }

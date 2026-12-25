@@ -1,8 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Image, Loader, Stack, Text } from '@mantine/core';
 import { knowledgeApi } from '../../api/electronApi';
 import type { KnowledgeFile, KnowledgeFilePreview as Preview } from '../../../../shared/knowledgeStatus';
 import { fillTemplate } from '../../../../shared/fillTemplate';
+import { useHandheld } from '../../hooks/useHandheld';
+import { isWebClient } from '../../utils/webClient';
 
 export const PDF_PREVIEW_PAGES = 30;
 export const PREVIEW_SETTLE_MS = 150;
@@ -44,6 +46,11 @@ function usePdfDocument(data: Uint8Array | null): PdfState {
     };
   }, [data]);
   return state;
+}
+
+function pdfBytes(preview: Preview | null | undefined): Uint8Array | null {
+  if (preview?.kind !== 'pdf') return null;
+  return 'data' in preview ? preview.data : Uint8Array.from(atob(preview.base64), (char) => char.charCodeAt(0));
 }
 
 interface PdfPageProps {
@@ -123,7 +130,9 @@ export const KnowledgeFilePreview: React.FC<KnowledgeFilePreviewProps> = ({ kbId
       clearTimeout(timer);
     };
   }, [kbId, file.path, file.mtime]);
-  const doc = usePdfDocument(preview?.kind === 'pdf' ? preview.data : null);
+  const words = useHandheld() ? 'var(--reading-size)' : 'var(--font-size-sm)';
+  const bytes = useMemo(() => pdfBytes(preview), [preview]);
+  const doc = usePdfDocument(bytes);
 
   if (preview === undefined) return <Loader size="sm" />;
   if (preview?.kind === 'image') {
@@ -146,17 +155,17 @@ export const KnowledgeFilePreview: React.FC<KnowledgeFilePreviewProps> = ({ kbId
         ))}
         {total > PDF_PREVIEW_PAGES && (
           <Text fz="var(--font-size-sm)" c="var(--text-muted)">
-            {fillTemplate(t('kb.preview.morePages'), { shown: String(PDF_PREVIEW_PAGES), total: String(total) })}
+            {fillTemplate(t(isWebClient() ? 'kb.preview.morePages.web' : 'kb.preview.morePages'), { shown: String(PDF_PREVIEW_PAGES), total: String(total) })}
           </Text>
         )}
       </Stack>
     );
   }
   if (preview?.kind === 'tooLarge') {
-    return <Text fz="var(--font-size-sm)" c="var(--text-muted)">{t('kb.preview.tooLarge')}</Text>;
+    return <Text fz="var(--font-size-sm)" c="var(--text-muted)">{t(isWebClient() ? 'kb.preview.tooLarge.web' : 'kb.preview.tooLarge')}</Text>;
   }
   return text ? (
-    <Text fz="var(--font-size-sm)" c="var(--text-secondary)" style={TEXT_STYLE}>{text}</Text>
+    <Text fz={words} c="var(--text-secondary)" style={TEXT_STYLE}>{text}</Text>
   ) : (
     <Text fz="var(--font-size-sm)" c="var(--text-muted)">{file.read === 'pending' ? t('kb.page.reading') : t('kb.preview.none')}</Text>
   );

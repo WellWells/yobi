@@ -1,5 +1,5 @@
 import { sendLog } from '../../helpers';
-import { getLangCache, t } from '../../i18n';
+import { t } from '../../i18n';
 import { FlowUserError } from '../userError';
 import { envelope } from './dataSources';
 import { matchTicket, parseTicketNumbers, PRIZES } from '../../invoice/invoice';
@@ -9,6 +9,9 @@ import {
 } from '../../invoice/invoicePeriods';
 import type { PeriodRef, PeriodSelection } from '../../invoice/invoicePeriods';
 import { loadInvoiceDraws } from '../../invoice/invoiceFeed';
+import { invoiceWidget } from '../../invoice/invoiceWidget';
+import { claimState, type InvoiceWidget } from '../../../shared/widgets/invoice';
+import { askerStrings } from '../../askerLanguage';
 
 type Strings = Record<string, string>;
 
@@ -17,6 +20,7 @@ export interface InvoiceStepDeps {
   strings: Strings;
   log: (line: string) => void;
   loadDraws: () => Promise<InvoiceDraw[]>;
+  onWidget?: (widget: InvoiceWidget) => void;
 }
 
 const CLOUD_PRIZE_NOTE = 'Cloud-invoice exclusive prizes (雲端發票專屬獎) are drawn separately and not in this list; the e-invoice platform matches and notifies those itself.';
@@ -54,6 +58,8 @@ export function formatInvoiceDraw(draw: InvoiceDraw, strings: Strings): string {
   ].join('\n');
 }
 
+const claimOf = (draw: InvoiceDraw, today: string): ReturnType<typeof claimState> => claimState({ c: [draw.claimFrom, draw.claimUntil] }, today);
+
 function drawJson(draw: InvoiceDraw, today: string): Record<string, unknown> {
   return {
     period: draw.period,
@@ -62,7 +68,7 @@ function drawJson(draw: InvoiceDraw, today: string): Record<string, unknown> {
     drawnAt: draw.drawnAt,
     claimFrom: draw.claimFrom,
     claimUntil: draw.claimUntil,
-    claimable: draw.claimUntil >= today,
+    claimable: claimOf(draw, today) === 'open',
     special: draw.special,
     grand: draw.grand,
     first: draw.first,
@@ -81,7 +87,7 @@ function selectDraws(sel: PeriodSelection, draws: InvoiceDraw[], checking: boole
   if (sel.kind === 'latest') return [draws[0]];
   if (sel.kind === 'default') {
     if (!checking) return [draws[0]];
-    const open = draws.filter((d) => d.claimUntil >= today);
+    const open = draws.filter((d) => claimOf(d, today) !== 'over');
     return open.length ? open : [draws[0]];
   }
   const code = periodCode(sel.ref);
@@ -103,17 +109,19 @@ interface Hit { draw: InvoiceDraw; match: TicketMatch }
 
 function hitLine(ticket: TicketNumber, { draw, match }: Hit, today: string, strings: Strings): string {
   const period = periodLabel(draw, strings);
+  const expired = claimOf(draw, today) === 'over';
+  const ended = expired ? t(strings, 'invoice.result.claimEnded', { until: draw.claimUntil }) : '';
+  const prizes = (match.checkFull ?? []).map((p) => prizeName(p, strings)).join('、');
   if (match.status === 'maybe') {
-    const prizes = (match.checkFull ?? []).map((p) => prizeName(p, strings)).join('、');
-    return t(strings, 'invoice.result.maybe', { number: ticket.display, period, prizes });
+    return `${t(strings, 'invoice.result.maybe', { number: ticket.display, period, prizes })}${ended}`;
   }
   const prize = match.prize ?? 'sixth';
   const vars = {
     number: ticket.display, period, prize: prizeName(prize, strings), amount: money(PRIZES[prize].amount),
     from: draw.claimFrom, until: draw.claimUntil, n: String(ticket.digits.length),
   };
-  if (match.atLeast) return t(strings, 'invoice.result.atLeast', vars);
-  return t(strings, draw.claimUntil < today ? 'invoice.result.wonExpired' : 'invoice.result.won', vars);
+  if (match.atLeast) return `${t(strings, 'invoice.result.atLeast', vars)}${ended}${prizes ? t(strings, 'invoice.result.also', { prizes }) : ''}`;
+  return t(strings, expired ? 'invoice.result.wonExpired' : 'invoice.result.won', vars);
 }
 
 function hitJson({ draw, match }: Hit, today: string): Record<string, unknown> {
@@ -127,7 +135,7 @@ function hitJson({ draw, match }: Hit, today: string): Record<string, unknown> {
     ...(match.checkFull ? { checkFullNumberFor: match.checkFull.map((p) => PRIZES[p].name) } : {}),
     claimFrom: draw.claimFrom,
     claimUntil: draw.claimUntil,
-    claimable: draw.claimUntil >= today,
+    claimable: claimOf(draw, today) === 'open',
   };
 }
 
@@ -168,8 +176,10 @@ export async function runInvoiceStep(config: Record<string, string>, deps: Invoi
   const today = taipeiDate(deps.now());
   const targets = selectDraws(sel, draws, numbers.length > 0, today, deps.strings);
   const fresh = newThisMonth(draws[0], today);
+  const draw = (about: InvoiceDraw): void => deps.onWidget?.(invoiceWidget(draws, deps.now().getTime(), about.period));
 
   if (numbers.length === 0) {
+    draw(targets[0]);
     deps.log(`🧾 [Flow] Invoice: ${targets.map((d) => d.period).join(', ')}`);
     return envelope(JSON.stringify(targets.length === 1 ? drawJson(targets[0], today) : targets.map((d) => drawJson(d, today))), {
       text: targets.map((d) => formatInvoiceDraw(d, deps.strings)).join('\n\n'),
@@ -196,11 +206,13 @@ export async function runInvoiceStep(config: Record<string, string>, deps: Invoi
       : [t(deps.strings, 'invoice.result.none', { number: ticket.display, periods: targets.map((d) => periodLabel(d, deps.strings)).join('、') })]));
     results.push({ number: ticket.display, partial: ticket.digits.length < 8, matches: hits.map((h) => hitJson(h, today)) });
   }
+  draw(firstWin ?? targets[0]);
   const unchecked = targets.filter((d) => d.otherPrizes.length);
   for (const d of unchecked) {
     lines.push(t(deps.strings, 'invoice.notChecked', { prizes: d.otherPrizes.join('、'), link: d.link }));
   }
   const notes = [
+    ...(results.some((one) => one.partial) ? ['partial: the user gave only the last digits. "matched" is the WINNING number, not theirs: tell them to compare all 8 digits of their receipt with it.'] : []),
     CLOUD_PRIZE_NOTE,
     ...unchecked.map((d) => `${d.label} also lists ${d.otherPrizes.join(', ')}, which this check does not cover; see ${d.link}`),
   ];
@@ -218,11 +230,12 @@ export async function runInvoiceStep(config: Record<string, string>, deps: Invoi
   });
 }
 
-export function execTwInvoice(config: Record<string, string>, timeoutMs: number): Promise<string> {
+export function execTwInvoice(config: Record<string, string>, timeoutMs: number, onWidget?: InvoiceStepDeps['onWidget']): Promise<string> {
   return runInvoiceStep(config, {
     now: () => new Date(),
-    strings: getLangCache(),
+    strings: askerStrings(),
     log: sendLog,
     loadDraws: () => loadInvoiceDraws(timeoutMs),
+    onWidget,
   });
 }

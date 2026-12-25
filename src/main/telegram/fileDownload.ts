@@ -1,4 +1,5 @@
 import * as fs from 'node:fs/promises';
+import { writeFileAtomic } from '../atomicWrite';
 import * as path from 'node:path';
 import { BOT_MEDIA_MAX_BYTES } from '../botChat/attachmentPlan';
 import { botMediaTempDir, safeLocalFileName } from '../botChat/mediaTemp';
@@ -30,7 +31,7 @@ export function buildTelegramFileUrl(token: string, filePath: string): string {
   return url.toString();
 }
 
-async function readCappedBody(res: Response, cap: number): Promise<Buffer | null> {
+export async function readCappedBody(res: Response, cap: number): Promise<Buffer | null> {
   const declared = Number(res.headers.get('content-length'));
   if (Number.isFinite(declared) && declared > cap) {
     await res.body?.cancel().catch(() => {});
@@ -84,7 +85,7 @@ export async function downloadTelegramFile(request: TelegramDownloadRequest): Pr
     const dir = botMediaTempDir();
     await fs.mkdir(dir, { recursive: true });
     const dest = path.join(dir, safeLocalFileName(request.originalName, request.fallbackExt));
-    await fs.writeFile(dest, bytes);
+    await writeFileAtomic(dest, bytes);
     return dest;
   } finally {
     clearTimeout(timer);

@@ -1,8 +1,7 @@
 import type { messagingApi } from '@line/bot-sdk';
 import { t } from '../i18n';
-import { BUILTIN_CONNECTOR_TITLES } from '../../shared/builtinConnectors';
 import { CONNECTOR_GRANT_PREFIX, isBotChatId } from '../../shared/botPermissions';
-import type { BotGroupGrant } from '../../shared/botPermissions';
+import { groupGrantLabel } from '../botPermissions/accountAdminLabels';
 import { groupCardToggles } from '../botPermissions/groupAdminPlan';
 import type { GroupCardAction, ManagedGroup } from '../botPermissions/groupAdminPlan';
 import { linePostbackData } from './postbackRouter';
@@ -37,13 +36,6 @@ export function parseLineGroupAction(payload: string): GroupCardAction | null {
 
 function groupName(group: Pick<ManagedGroup, 'id' | 'title'>): string {
   return clip(group.title?.trim() || group.id, MAX_NAME_CHARS);
-}
-
-function grantLabel(grant: BotGroupGrant, strings: Record<string, string>): string {
-  if (!grant.startsWith(CONNECTOR_GRANT_PREFIX)) return t(strings, `telegram.groups.grant.${grant}`);
-  const id = grant.slice(CONNECTOR_GRANT_PREFIX.length);
-  const key = BUILTIN_CONNECTOR_TITLES[id];
-  return key ? t(strings, key) : id;
 }
 
 export function lineGroupListMessage(
@@ -98,7 +90,7 @@ export function lineGroupCardMessage(
       const connector = grant.startsWith(CONNECTOR_GRANT_PREFIX) ? grant.slice(CONNECTOR_GRANT_PREFIX.length) : '';
       if (connector && !has.has(grant) && !env.isConnectorOn(connector)) return;
       buttons.push(button(
-        `${has.has(grant) ? CHECKED : UNCHECKED} ${grantLabel(grant, strings)}`,
+        `${has.has(grant) ? CHECKED : UNCHECKED} ${groupGrantLabel(grant, strings)}`,
         lineGroupActionData({ op: 'toggle', chatId: group.id, index }),
         'secondary',
       ));

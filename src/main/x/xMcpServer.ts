@@ -1,3 +1,4 @@
+import { withStopSignal } from '../flow/stopSignal';
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { localIsoString } from '../../shared/localTime';
 import { parseXHandle, parseXPostUrl } from '../../shared/xHandles';
@@ -150,5 +151,5 @@ async function dispatch(service: XServiceLike, name: string, args: Record<string
 }
 
 export function createXMcpServer(service: XServiceLike): ToolServer {
-  return createToolServer({ name: X_SERVER_NAME, tools: X_TOOLS, dispatch: (name, args) => dispatch(service, name, args) });
+  return createToolServer({ name: X_SERVER_NAME, tools: X_TOOLS, dispatch: (name, args, signal) => withStopSignal(signal, () => dispatch(service, name, args)) });
 }

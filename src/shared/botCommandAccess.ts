@@ -142,7 +142,12 @@ export function botTriggerAccess(
   return readsOwnerData(steps) ? { ...access, ownerData: true } : access;
 }
 
-export function isFlowAdminOnly(commands: readonly { flowId: string; access?: BotCommandAccessMode }[], flowId: string): boolean {
-  const own = commands.filter((command) => command.flowId === flowId);
-  return own.length > 0 && own.every((command) => command.access === 'admins');
+export function isFlowRunAllowed(
+  commands: readonly (BotCommandAccess & { flowId: string; inputVariable: string })[],
+  run: { flowId: string; inputVariable: string },
+  userId: string,
+  caller?: BotCommandCaller,
+): boolean {
+  return commands.some((command) => command.flowId === run.flowId && command.inputVariable === run.inputVariable
+    && isBotCommandAllowed(command, userId, caller));
 }

@@ -14,6 +14,7 @@ import { BrowserCloseConfig } from './BrowserCloseConfig';
 import { LlmConfig } from './LlmConfig';
 import { ClipboardConfig } from './ClipboardConfig';
 import { DelayConfig } from './DelayConfig';
+import { declaredForm } from './DeclaredForm';
 import { NotifyConfig } from './NotifyConfig';
 import { ScreenCaptureConfig } from './ScreenCaptureConfig';
 import { ShareConfig } from './ShareConfig';
@@ -35,7 +36,6 @@ import { SysInfoConfig } from './SysInfoConfig';
 import { HttpConfig } from './HttpConfig';
 import { YoutubeConfig } from './YoutubeConfig';
 import { YoutubeSubsConfig } from './YoutubeSubsConfig';
-import { YoutubeInfoConfig } from './YoutubeInfoConfig';
 import { YoutubeDownloadConfig } from './YoutubeDownloadConfig';
 import { XPostsConfig } from './XPostsConfig';
 import { XThreadConfig } from './XThreadConfig';
@@ -107,7 +107,7 @@ export const STEP_CONFIG_EDITOR: SkillConfigEditorMap = {
   http: HttpConfig,
   youtube: YoutubeConfig,
   youtube_subs: YoutubeSubsConfig,
-  youtube_info: YoutubeInfoConfig,
+  youtube_info: declaredForm('youtube_info'),
   youtube_download: YoutubeDownloadConfig,
   sticker_store: StickerStoreConfig,
   x_posts: XPostsConfig,

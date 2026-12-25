@@ -1,3 +1,4 @@
+import type { ComboboxItem, OptionsFilter } from '@mantine/core';
 import { fillTemplate } from '../../../shared/fillTemplate';
 import { isRecipientId, namesEveryone, namesSelf, splitTargets } from '../../../shared/botRecipients';
 import type { BotPlatform, FlowVariable } from '../../../shared/types';
@@ -98,6 +99,23 @@ function otherRecipients(
   }
   return { items, unlisted: missing };
 }
+
+export function wholeTemplate(search: string): string | null {
+  return /^\{\{[^{}]+\}\}$/.exec(search.trim())?.[0] ?? null;
+}
+
+export const matchingRecipients: OptionsFilter = ({ options, search }) => {
+  const typed = search.trim();
+  const key = typed.toLowerCase();
+  const matches = (item: ComboboxItem): boolean => item.label.toLowerCase().includes(key)
+    || item.value === typed
+    || (typed.startsWith('{{') && item.value.startsWith(typed));
+  return options.flatMap((option): typeof options => {
+    if (!('group' in option)) return matches(option) ? [option] : [];
+    const items = option.items.filter(matches);
+    return items.length > 0 ? [{ ...option, items }] : [];
+  });
+};
 
 export function withTypedRecipient(options: RecipientOptions, search: string, t: Translate): RecipientOptions {
   const typed = search.trim();

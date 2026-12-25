@@ -7,6 +7,7 @@ import {
   buildFeedKindsPrompt,
   FEED_ANALYSIS_MAX_ITEMS,
   judgeFeedItems,
+  judgeProvider,
   parseFeedKinds,
   parseSkipRules,
   type SkipAsk,
@@ -22,7 +23,7 @@ export type SetupAsk = (providerUrl: string, prompt: string, signal: AbortSignal
 const EXAMPLES_PER_KIND = 2;
 
 function judgeModel(providerUrl: string): string {
-  return providerUrl.trim() || config.targetUrl;
+  return judgeProvider(providerUrl, config) || config.targetUrl;
 }
 
 type FeedRead = { items: RssFeedItem[] } | { status: 'empty' } | { status: 'error'; message: string };

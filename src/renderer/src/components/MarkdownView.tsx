@@ -2,6 +2,7 @@ import React, { useDeferredValue, useMemo } from 'react';
 import { Box } from '@mantine/core';
 import { markdownBodyWithoutTitle } from '../utils/parseMarkdownBlocks';
 import type { MarkdownBlocks } from '../utils/parseMarkdownBlocks';
+import { useLayoutMode } from '../hooks/useLayoutMode';
 import { useAppStore } from '../store/appStore';
 import { useI18nStore } from '../store/i18nStore';
 import { ExtraBlock, PromptBlock, ResponseBlock, TimeBlock } from './MarkdownBlocks';
@@ -18,7 +19,7 @@ interface MarkdownViewProps {
 
 function MarkdownViewInner({ content, blocks }: MarkdownViewProps) {
   const t = useI18nStore((s) => s.t);
-  const layoutMode = useAppStore((state) => state.layoutMode);
+  const layoutMode = useLayoutMode();
   const markdownZoom = useAppStore((state) => state.markdownZoom);
   const deferredBlocks = useDeferredValue(blocks);
   const deferredContent = useDeferredValue(content);
@@ -101,7 +102,7 @@ function MarkdownViewInner({ content, blocks }: MarkdownViewProps) {
       {deferredBlocks.response ? (
         <ResponseBlock response={deferredBlocks.response} MarkdownRenderer={MD} />
       ) : (
-        <Box className="md-content" style={{ ...READING_TEXT_STYLE, lineHeight: 1.75 }}>
+        <Box className="md-content" style={READING_TEXT_STYLE}>
           <MD>{plainContent}</MD>
         </Box>
       )}

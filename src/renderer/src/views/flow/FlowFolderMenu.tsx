@@ -1,7 +1,7 @@
 import React from 'react';
-import { Menu } from '@mantine/core';
+import { Menu } from '../../components/AppMenu';
 import { Pencil, Play, Power, PowerOff, Square, Trash } from 'lucide-react';
-import { ContextMenuPortal } from '../../components/ContextMenuPortal';
+import { ContextMenuPortal, useLastOpened } from '../../components/ContextMenuPortal';
 import type { MenuAnchor } from '../../components/ContextMenuPortal';
 import { DangerMenuItem } from '../../components/DangerMenuItem';
 import { fillTemplate } from '../../../../shared/fillTemplate';
@@ -27,11 +27,12 @@ interface FlowFolderMenuProps {
 }
 
 export const FlowFolderMenu: React.FC<FlowFolderMenuProps> = ({
-  menu, anyOff, anyOn, run, onClose, onRunFolder, onStopFolderRun, onRename, onSetEnabled, onDelete, t,
+  menu: opened, anyOff, anyOn, run, onClose, onRunFolder, onStopFolderRun, onRename, onSetEnabled, onDelete, t,
 }) => {
+  const menu = useLastOpened(opened);
   if (!menu) return null;
   return (
-    <ContextMenuPortal position={menu} onClose={onClose}>
+    <ContextMenuPortal position={opened} onClose={onClose} title={menu.name}>
       {run ? (
         <Menu.Item leftSection={<Square size={13} />} onClick={() => { onClose(); onStopFolderRun(menu.name); }}>
           {fillTemplate(t('flow.folder.run.stop'), { done: String(run.done), total: String(run.flowIds.length) })}

@@ -28,13 +28,20 @@ function isDirectory(folder: string): boolean {
   }
 }
 
+function folderOf(id: string): string | undefined {
+  return config.knowledgeBases.find((kb) => kb.id === id)?.folder;
+}
+
 function syncLogged(kb: KnowledgeBase): Promise<void> {
   return syncKnowledgeBase(kb, { uiLanguage: config.locale }).then(
     (result) => {
       if (result.added + result.updated + result.removed === 0) return;
       sendLog(`📚 Knowledge base "${kb.name}": +${result.added} ~${result.updated} -${result.removed}${result.failed ? `, ${result.failed} unreadable` : ''}`);
     },
-    (err: unknown) => sendLog(`⚠️ Knowledge base "${kb.name}" could not be indexed: ${err instanceof Error ? err.message : String(err)}`),
+    (err: unknown) => {
+      if (folderOf(kb.id) !== kb.folder) return;
+      sendLog(`⚠️ Knowledge base "${kb.name}" could not be indexed: ${err instanceof Error ? err.message : String(err)}`);
+    },
   );
 }
 
@@ -47,6 +54,11 @@ const watcher = createKbWatcher({ bases: () => config.knowledgeBases, sync: sync
 function announce(): void {
   watcher.refresh();
   sendToRenderer(IPC.KB_CHANGED, config.knowledgeBases);
+}
+
+export function followRestoredKnowledgeBases(): void {
+  announce();
+  watcher.syncAll();
 }
 
 export function saveKnowledgeBase(raw: unknown): { bases: KnowledgeBase[] } | { error: KnowledgeSaveError } {
@@ -91,7 +103,7 @@ export function resolveKbCitation(url: unknown): string | null {
 }
 
 export function registerKnowledgeHandlers(): void {
-  setKnowledgeDirectory(path.join(app.getPath('userData'), KB_DIR_NAME));
+  setKnowledgeDirectory(path.join(app.getPath('userData'), KB_DIR_NAME), folderOf);
   onKbStatus((status) => sendToRenderer(IPC.KB_STATUS, status));
   watcher.refresh();
   setTimeout(() => watcher.syncAll(), KB_STARTUP_SYNC_DELAY_MS).unref();

@@ -16,7 +16,7 @@ export interface StepProviderOptions {
 export function useStepProviderOptions(provider: string, t: (key: string) => string): StepProviderOptions {
   const { sections, hiddenSuffix } = useProviderModels(provider);
   const namedModels = useNamedModels();
-  const chatModelUrl = useAppStore((s) => s.aiUrl);
+  const chatModelUrl = useAppStore((s) => s.savedAiUrl);
   const pickerModels = sections.flatMap((section) => section.models);
   const missing = provider !== '' && !pickerModels.some((model) => model.url === provider);
   const options = [

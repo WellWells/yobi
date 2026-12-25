@@ -8,6 +8,7 @@ import { isBuiltinConnectorOn } from '../botPermissions/managedAccounts';
 import { afterLineCodePairing, lineAccountAdmin, lineInvites, lineManagerIds, registerLinePairer } from './lineAccountAdmin';
 import { config } from '../config';
 import { sendLog, sendToRenderer } from '../helpers';
+import { setImageRelayAccount } from '../line/imageRelay';
 import { LineRuntime } from '../line';
 import type { LineTextEvent } from '../line/events';
 import {
@@ -62,7 +63,10 @@ export function createLineRuntime(deps: {
       isConnectorOn: isBuiltinConnectorOn,
       getManagerIds: lineManagerIds,
     },
-    onBotUserId: setLineBotUserId,
+    onBotUserId: (id) => {
+      setLineBotUserId(id);
+      setImageRelayAccount(id);
+    },
     onRuntime: (snapshot) => {
       setLineRuntimeSnapshot(snapshot);
       sendToRenderer(IPC.LINE_RUNTIME, snapshot);

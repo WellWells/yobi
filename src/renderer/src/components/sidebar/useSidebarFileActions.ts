@@ -1,7 +1,8 @@
-import { startTransition, useState } from 'react';
+import { useState } from 'react';
 import type React from 'react';
 import type { OutputFile } from '../../../../shared/types';
 import { fileApi } from '../../api/electronApi';
+import { rereadConversation } from '../../hooks/openConversationFile';
 import { conversationHeaderTitle } from '../chat/headerMenu/headerMenuModel';
 import type { FileContextMenuState } from './FileContextMenu';
 import { baseNameOf, movedPathFor } from '../../../../shared/conversationMove';
@@ -18,14 +19,12 @@ export function titleToWrite(draft: string, seed: string): string | null {
 }
 
 interface SidebarFileActionsDeps {
-  selectedFile: OutputFile | null;
-  setFileContent: (content: string | null) => void;
   loadFiles: () => Promise<OutputFile[]>;
   deleteConversations: (paths: readonly string[], openNeighbour: boolean) => Promise<void>;
 }
 
 export function useSidebarFileActions({
-  selectedFile, setFileContent, loadFiles, deleteConversations,
+  loadFiles, deleteConversations,
 }: SidebarFileActionsDeps) {
   const [editingPath, setEditingPath] = useState<string | null>(null);
   const [editingText, setEditingText] = useState('');
@@ -70,12 +69,7 @@ export function useSidebarFileActions({
     const ok = await fileApi.updateH1(activePath, nextText);
     if (!ok) return;
     await loadFiles();
-    if (selectedFile?.path === activePath) {
-      const updated = await fileApi.getContent(activePath);
-      startTransition(() => {
-        setFileContent(updated);
-      });
-    }
+    await rereadConversation(activePath);
   };
 
   const handleCancelEdit = () => {

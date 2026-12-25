@@ -44,6 +44,12 @@ const TIMELINE_FLAGS: Record<string, string> = {
   anonymous: TOOL_WORDS.anonymous,
   'allow-add': TOOL_WORDS.allowAdd,
   deadline: TOOL_WORDS.deadline,
+  sticker: 'sticker',
+  member: 'members',
+  name: 'name',
+  query: 'query',
+  search: 'search',
+  message: TOOL_WORDS.message,
 };
 
 export function adaptTimelineMessage(s: string): string {
@@ -66,6 +72,24 @@ export function adaptTimelineMessage(s: string): string {
     .replace(/^(notes|albums|polls) (add-choice|add|comment|delete|download|vote|edit|share|close)\b/, (m) => TIMELINE_COMMANDS[m] ?? m)
     .replace(/--([a-z][a-z-]*[a-z])\b/g, (m, flag: string) => TIMELINE_FLAGS[flag] ?? m);
   return adaptMessage(out);
+}
+
+const COMMAND_TOOLS: Record<string, string> = {
+  contacts: 'line_get_contacts',
+  chats: 'line_list_chats',
+  members: 'line_get_members',
+  stickers: TOOL_WORDS.stickers,
+  announcements: TOOL_WORDS.announcements,
+  accounts: 'line_accounts',
+  read: TOOL_WORDS.read,
+};
+
+export function adaptCommandMessage(s: string): string {
+  return adaptTimelineMessage(s
+    .replace(/'?\bline members ([^\s']+)(?: --query ([^\s']+))?'?/g, (_m, chat: string, query: string | undefined) => `line_get_members with chat ${chat}${query ? ` and query ${query}` : ''}`)
+    .replace(/'?\bline send --sticker\b'?/g, TOOL_WORDS.sticker)
+    .replace(/'?\bline (contacts|chats|stickers|announcements|accounts)\b'?/g, (_m, noun: string) => COMMAND_TOOLS[noun])
+    .replace(/\bline read\b(?! \S*[cumt][0-9a-f])/g, TOOL_WORDS.read));
 }
 
 export function adaptMessage(s: string): string {

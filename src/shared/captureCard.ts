@@ -105,9 +105,9 @@ function cardTimeFormat(locale: string): Intl.DateTimeFormat {
   }
 }
 
-export function formatCardTime(ts: string, locale: string): string {
+export function formatCardTime(ts: string | number, locale: string): string {
   if (!ts) return '';
   const date = new Date(ts);
-  if (Number.isNaN(date.getTime())) return ts;
+  if (Number.isNaN(date.getTime())) return String(ts);
   return cardTimeFormat(locale).format(date);
 }

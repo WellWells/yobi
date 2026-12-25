@@ -1,13 +1,10 @@
 import { CIRCULAR_BOARD_PAGE, circularDepartures } from './ntmetroLive';
 import { trtcSource } from './trtcSource';
-import type { MetroStation, NetworkSource } from './metroTypes';
-
-function onCircular(station: MetroStation): boolean {
-  return station.codes.some((code) => code.startsWith('Y'));
-}
+import { onCircular } from './trtcStations';
+import type { NetworkSource } from './metroTypes';
 
 export const trtcWithCircular: NetworkSource = {
-  network: 'trtc',
+  ...trtcSource,
   async quote(from, to, when, deps) {
     const quote = await trtcSource.quote(from, to, when, deps);
     if (!when.isNow || !onCircular(from) || !onCircular(to)) return quote;

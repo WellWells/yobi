@@ -7,7 +7,7 @@ import {
   providerFromUrl,
 } from '../../shared/types';
 import type { HiddenSources } from '../../shared/types';
-import { isByokImageFile, isTextLike, isUploadable, normalizeMime } from '../../shared/attachmentFormats';
+import { RECORDING_EXTENSIONS, isByokImageFile, isTextLike, isUploadable, normalizeMime } from '../../shared/attachmentFormats';
 import { byokTargetTakesImages } from '../providers/byokClient';
 import { PROGRAM_EXTENSIONS, VIDEO_EXTENSIONS, declaredExtension } from '../executableFiles';
 
@@ -28,6 +28,47 @@ export function asksForAFile(text: string): boolean {
   return MAKES_A_FILE.test(text);
 }
 
+const SOUND_TYPE = '\\b(?:mp3|m4a|wav|ogg|opus|flac|aac|amr|wma)s?\\b';
+
+const NAMES_THE_RECORDING = new RegExp(`(?:[這这那][個个段則则份首支條条檔档]?|\\b(?:this|that))\\s*${SOUND_TYPE}`, 'gi');
+
+const ANOTHER_SOUND_FILE = new RegExp([
+  SOUND_TYPE, '\\bzip\\b',
+  '轉檔', '转档', '打包', '壓縮', '压缩', '縮小', '缩小', '[變变]小', '裁切', '裁剪', '剪裁', '剪輯', '剪辑', '剪[掉短成]', '[截擷撷]取',
+  '(?:只要|只留|保留)\\s*最?[前後后][一二兩两三四五十\\d\\s]+[秒分]', '(?:[聲声]音|音量)\\S{0,2}[大小]', '[雜杂]音', '成音[檔訊频]', '鈴聲', '铃声',
+  '\\bcompress', '\\bsmaller\\b', '\\btrim', '\\bcrop', '\\b(?:cut|keep|only|remove) .{0,9}\\b(?:first|last) (?:\\d+ )?(?:minute|second)',
+  '\\blouder\\b', '\\bnoise\\b', '\\bringtone', '\\b(?:to|into|as) an? audio file\\b',
+].join('|'), 'i');
+
+const WANTS_THE_WORDS = new RegExp([
+  '文字', '文本', '逐字', '字稿', '字幕', '(?<![小演])[說说講讲][了的些過过啥到]', '(?:^|[幫帮]我|[請请])\\s*[聽听]', '[聽听][寫写打]',
+  '[轉转][寫写]', '會議[記紀]錄', '会议[记纪][录要]', '摘要', '總結', '总结', '重點', '重点', '大綱', '大纲', '翻[譯译成]', '成[中英日韓韩]文',
+  '什[麼么]', '[誰谁]', '告[訴诉]我', '待[辦办]', `(?:${SOUND_TYPE}|[錄录]音|音[檔訊频])\\s*[裡里中]`, '\\bpdf\\b', '\\bdocx?\\b', '\\btxt\\b', '\\bsrt\\b', '\\bword\\b', '\\btext\\b', 'transcri', 'summar', 'translat',
+  '\\bsubtitles?\\b', '\\bkey points\\b', '\\baction items\\b', '\\bmeeting minutes\\b', '(?<!voice )\\bnotes\\b', '\\bwhat\\b', '\\bsa(?:y|ys|id|ying)\\b',
+  '^\\s*(?:please )?listen', '\\b(?:to|into|in) (?:english|chinese|japanese|korean)\\b',
+].join('|'), 'i');
+
+const NEXT_WISH = /[，,。；;：:！!？?\n]|\.(?!\w)|[但而並并也還还]|只(?!留)|\b(?:and|but|also|just|only)\b/i;
+const TURNED_DOWN = /(?:不(?:用|要|必|需|想)(?!的)|(?<!是)不是|[無无][需須须]|(?<![避以難难])免(?![費费得])|(?<![特分個个識识差區区])[別别]|勿|[跳略][過过]|\b(?:no|not|without|skip|dont|\w+n['’]t)\b)(.*)$/i;
+const TURNED_DOWN_BEHIND = /^(?:[要了吧啦喔哦\s]|needed|necessary|required|wanted)*$/i;
+
+function withoutTurnedDown(text: string): string {
+  return text.split(NEXT_WISH).map((wish) => {
+    const no = TURNED_DOWN.exec(wish);
+    if (!no) return wish;
+    return TURNED_DOWN_BEHIND.test(no[1]) ? '' : wish.slice(0, no.index);
+  }).join('\n');
+}
+
+export function wantsConversion(text: string, candidate: AttachmentCandidate): boolean | 'too' {
+  if (!isRecording(candidate)) return asksForAFile(text);
+  const namesAnother = (part: string): boolean => ANOTHER_SOUND_FILE.test(part.replace(NAMES_THE_RECORDING, ' '));
+  if (!namesAnother(text)) return false;
+  const wanted = withoutTurnedDown(text);
+  if (!WANTS_THE_WORDS.test(wanted)) return true;
+  return namesAnother(wanted) && 'too';
+}
+
 export type AttachmentRejectReason =
   | 'too-large'
   | 'audio-unsupported'
@@ -40,21 +81,30 @@ export type AttachmentPlan =
   | { route: 'upload' }
   | { route: 'inline' }
   | { route: 'tools' }
+  | { route: 'transcribe'; keep?: true }
   | { route: 'reject'; reason: AttachmentRejectReason };
 
 export interface AttachmentPlanOptions {
-  forTools?: boolean;
+  forTools?: boolean | 'too';
+  hears?: boolean;
 }
-
-const AUDIO_EXTENSIONS: ReadonlySet<string> = new Set([
-  'mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'oga', 'opus', 'wma', 'amr',
-]);
 
 export interface AttachmentCandidate {
   kind: BotMediaKind;
   mimeType?: string;
   fileName?: string;
   sizeBytes?: number;
+}
+
+function isVideo({ kind, fileName }: AttachmentCandidate): boolean {
+  return kind === 'video' || VIDEO_EXTENSIONS.has(declaredExtension(fileName));
+}
+
+export function isRecording(candidate: AttachmentCandidate): boolean {
+  if (isVideo(candidate)) return false;
+  const { kind, mimeType, fileName } = candidate;
+  return kind === 'voice' || kind === 'audio'
+    || normalizeMime(mimeType).startsWith('audio/') || RECORDING_EXTENSIONS.has(declaredExtension(fileName));
 }
 
 export function providerAttachmentCapacity(targetUrl: string): number {
@@ -77,11 +127,14 @@ export function resolveAttachmentPlan(
   const ext = declaredExtension(fileName);
   if (PROGRAM_EXTENSIONS.has(ext)) return { route: 'reject', reason: 'format-unsupported' };
 
-  const audio = kind === 'voice' || kind === 'audio' || mime.startsWith('audio/') || AUDIO_EXTENSIONS.has(ext);
-  const video = kind === 'video' || VIDEO_EXTENSIONS.has(ext);
-  if ((audio || video) && options.forTools) return { route: 'tools' };
-  if (audio) return { route: 'reject', reason: 'audio-unsupported' };
-  if (video) return { route: 'reject', reason: 'video-unsupported' };
+  const video = isVideo(candidate);
+  if (video || isRecording(candidate)) {
+    const { forTools, hears } = options;
+    if (forTools === true || (forTools && !hears)) return { route: 'tools' };
+    if (video) return { route: 'reject', reason: 'video-unsupported' };
+    if (!hears) return { route: 'reject', reason: 'audio-unsupported' };
+    return { route: 'transcribe', ...(forTools ? { keep: true } : {}) };
+  }
 
   const capacity = providerAttachmentCapacity(targetUrl);
   const picturesOnly = isByokTargetUrl(targetUrl);

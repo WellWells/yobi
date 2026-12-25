@@ -14,6 +14,7 @@ import type { XVideoVariant } from './xPosts';
 const DIRECTORY = 'plc.directory';
 const stayOnDirectory = stayOnHosts('Bluesky', (host) => host === DIRECTORY);
 const SERVER = /^(?:[a-z0-9-]+\.)+host\.bsky\.network$/;
+const FILE_STORAGE = ['r2.cloudflarestorage.com'];
 const STREAM_HOSTS = ['video.bsky.app', 'video.cdn.bsky.app'];
 
 async function serverOf(did: string, signal: AbortSignal | undefined): Promise<string> {
@@ -41,6 +42,7 @@ async function originalFile(video: BlueskyVideo, signal: AbortSignal | undefined
     bitrate: 0,
     width: video.media.width,
     height: video.media.height,
+    redirectHosts: FILE_STORAGE,
     ...(video.sizeBytes > 0 ? { sizeBytes: video.sizeBytes } : {}),
   }];
 }

@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { ActionIcon, Badge, Box, Group, Loader, Stack, Text } from '@mantine/core';
 import { KeyRound, Pencil, Plus, PlugZap, Trash } from 'lucide-react';
-import { SectionCard, SectionTitle, StatusLine, VisibilityToggle } from '../components';
+import { SectionCard, SectionNote, SectionTitle, StatusLine, VisibilityToggle } from '../components';
 import { useHiddenSources } from '../hooks/useHiddenSources';
 import { AppButton } from '../../../components/AppButton';
+import { AtComputer } from '../../../components/AtComputer';
 import { WebDialog } from '../../../components/WebDialog';
 import { SecretHealthAlert } from '../../../components/SecretHealthAlert';
 import { getByokTypeIcon } from '../../../config/models';
@@ -35,9 +36,7 @@ export const ByokKeysCard: React.FC<Props> = ({ byok, t, sectionGap }) => {
     <Box>
       <SectionCard style={{ marginBottom: sectionGap }}>
         <SectionTitle icon={<KeyRound size={15} />} label={t('settings.byok.title')} />
-        <Text fz="var(--font-size-sm)" c="dimmed" lh={1.6} mb={14}>
-          {t('settings.byok.hint')}
-        </Text>
+        <SectionNote>{t('settings.byok.hint')}</SectionNote>
 
         <SecretHealthAlert scopes={['byok']} />
 
@@ -55,6 +54,8 @@ export const ByokKeysCard: React.FC<Props> = ({ byok, t, sectionGap }) => {
             return (
             <Box
               key={instance.id}
+              data-setting="item"
+              data-mark="small"
               py={12}
               style={index > 0 ? { borderTop: '1px solid var(--mantine-color-default-border)' } : undefined}
             >
@@ -88,23 +89,25 @@ export const ByokKeysCard: React.FC<Props> = ({ byok, t, sectionGap }) => {
                 </Group>
 
                 <Group gap={6} align="center" wrap="nowrap" style={{ flexShrink: 0 }}>
-                  <ActionIcon
-                    variant={editingThis ? 'light' : 'default'}
-                    size={30}
-                    aria-label={t('settings.byok.edit')}
-                    onClick={() => (editingThis ? byok.closeForm() : byok.openEdit(instance))}
-                  >
-                    <Pencil size={14} />
-                  </ActionIcon>
-                  <ActionIcon
-                    variant="default"
-                    size={30}
-                    c="var(--danger-text)"
-                    aria-label={t('settings.byok.delete')}
-                    onClick={() => setConfirmDelete(instance)}
-                  >
-                    <Trash size={14} />
-                  </ActionIcon>
+                  <AtComputer as="nothing">
+                    <ActionIcon
+                      variant={editingThis ? 'light' : 'default'}
+                      size={30}
+                      aria-label={t('settings.byok.edit')}
+                      onClick={() => (editingThis ? byok.closeForm() : byok.openEdit(instance))}
+                    >
+                      <Pencil size={14} />
+                    </ActionIcon>
+                    <ActionIcon
+                      variant="default"
+                      size={30}
+                      c="var(--danger-text)"
+                      aria-label={t('settings.byok.delete')}
+                      onClick={() => setConfirmDelete(instance)}
+                    >
+                      <Trash size={14} />
+                    </ActionIcon>
+                  </AtComputer>
                   <VisibilityToggle
                     label={instance.name}
                     checked={!hiddenNow(instance.id)}
@@ -138,31 +141,35 @@ export const ByokKeysCard: React.FC<Props> = ({ byok, t, sectionGap }) => {
           })}
         </Stack>
 
-        {addingNew ? (
-          <ByokKeyForm byok={byok} t={t} mt={instances.length > 0 ? 12 : 0} />
-        ) : (
-          <Group mt={instances.length > 0 ? 12 : 0} gap={8}>
-            <AppButton
-              variant="default"
-              size="xs"
-              leftSection={<Plus size={13} />}
-              onClick={byok.openAdd}
-            >
-              {t('settings.byok.add')}
-            </AppButton>
-            {instances.length > 0 && (
+        {byok.formGone && <Box mt={12}><StatusLine tone="error">{t('settings.byok.gone')}</StatusLine></Box>}
+
+        <AtComputer as="nothing">
+          {addingNew ? (
+            <ByokKeyForm byok={byok} t={t} mt={instances.length > 0 ? 12 : 0} />
+          ) : (
+            <Group mt={instances.length > 0 ? 12 : 0} gap={8}>
               <AppButton
                 variant="default"
                 size="xs"
-                leftSection={<PlugZap size={13} />}
-                loading={byok.testingAll}
-                onClick={() => { void byok.testAllKeys(); }}
+                leftSection={<Plus size={13} />}
+                onClick={byok.openAdd}
               >
-                {t('settings.byok.testAll')}
+                {t('settings.byok.add')}
               </AppButton>
-            )}
-          </Group>
-        )}
+              {instances.length > 0 && (
+                <AppButton
+                  variant="default"
+                  size="xs"
+                  leftSection={<PlugZap size={13} />}
+                  loading={byok.testingAll}
+                  onClick={() => { void byok.testAllKeys(); }}
+                >
+                  {t('settings.byok.testAll')}
+                </AppButton>
+              )}
+            </Group>
+          )}
+        </AtComputer>
       </SectionCard>
 
       <WebDialog

@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { AGENT_NOTE_TOOL } from '../../../shared/types';
-import type { AgentCommandResult, AgentSubagentStep, AgentRunSummary, AgentStageLabel, AgentTracePayload } from '../../../shared/types';
+import type { AgentCommandResult, AgentRunState, AgentSubagentStep, AgentRunSummary, AgentStageLabel, AgentTracePayload } from '../../../shared/types';
 import type { ResearchProgress } from '../../../shared/researchProgress';
 import { conversationMoveKey } from '../../../shared/conversationMove';
 import { readsAnyPage } from '../../../shared/builtinConnectors';
@@ -101,6 +101,11 @@ export function pendingQuestionFrom(
   };
 }
 
+export function waitingQuestionOf(run: AgentRunState | null, conversationPath: string, question: string): AgentPendingQuestion | null {
+  if (run?.status !== 'awaiting' || run.botScope !== undefined || run.botGrants !== undefined || run.connectors === 'none') return null;
+  return { runId: run.runId, conversationPath, question, ...(run.mcpServerIds?.length ? { mcpServerIds: run.mcpServerIds } : {}) };
+}
+
 export function pendingQuestionAfterListChange(
   pending: AgentPendingQuestion | null,
   listedPaths: readonly string[],
@@ -113,6 +118,11 @@ export function pendingQuestionAfterListChange(
 export function dropQuestionOfRemovedConversation(listedPaths: readonly string[]): void {
   const { pendingQuestion, setPendingQuestion } = useAgentRunStore.getState();
   if (pendingQuestionAfterListChange(pendingQuestion, listedPaths) === null && pendingQuestion) setPendingQuestion(null);
+}
+
+export function dropQuestionOfTempChat(): void {
+  const { pendingQuestion, setPendingQuestion } = useAgentRunStore.getState();
+  if (pendingQuestion && !pendingQuestion.conversationPath) setPendingQuestion(null);
 }
 
 export interface AgentChoicePick {

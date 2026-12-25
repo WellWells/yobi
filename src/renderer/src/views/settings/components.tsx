@@ -7,10 +7,14 @@ export { GroupHeader } from '../../components/GroupHeader';
 export { SelectDropdown } from '../../components/SelectDropdown';
 export { FitSelectDropdown } from './FitSelectDropdown';
 export { SettingRow } from '../../components/SettingRow';
+export { SettingAction } from '../../components/SettingAction';
 export { AppTextInput } from '../../components/AppTextInput';
 export { SettingField } from '../../components/SettingField';
 export { SettingDivider } from '../../components/SettingDivider';
 export { SectionTitle } from '../../components/SectionTitle';
+export { SectionNote } from '../../components/SectionNote';
+export { SectionTools } from '../../components/SectionTools';
+export { AtComputer } from '../../components/AtComputer';
 export { VisibilityToggle } from '../../components/VisibilityToggle';
 export { StatusLine } from '../../components/StatusLine';
 

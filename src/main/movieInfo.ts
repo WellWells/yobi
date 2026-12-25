@@ -1,4 +1,4 @@
-import { MOVIE_PLATFORMS, readFigures, type MovieFigure, type MoviePlatform } from './movieFigures';
+import { MOVIE_PLATFORMS, PLATFORM_FIGURES, readFigures, type MovieFigure, type MoviePlatform } from './movieFigures';
 
 export interface FilmCandidate {
   qid: string;
@@ -24,6 +24,7 @@ export interface PlatformRead {
 export interface MovieInfoDeps {
   fetchJson: (url: string) => Promise<unknown>;
   readPage: (url: string) => Promise<{ title: string; text: string }>;
+  readPlain: (url: string) => Promise<{ title: string; text: string }>;
 }
 
 const API = 'https://www.wikidata.org/w/api.php';
@@ -175,10 +176,26 @@ function namesFilm(platform: MoviePlatform, film: FilmCandidate, body: string): 
   return [film.englishTitle, film.originalTitle, film.label].some((title) => title && page.includes(normalized(title)));
 }
 
+const PLAIN_PLATFORMS: ReadonlySet<MoviePlatform> = new Set(['rottenTomatoes', 'metacritic']);
+
+async function readPlainFigures(platform: MoviePlatform, film: FilmCandidate, url: string, deps: MovieInfoDeps): Promise<MovieFigure[] | null> {
+  if (!PLAIN_PLATFORMS.has(platform)) return null;
+  try {
+    const page = await deps.readPlain(url);
+    const body = `${page.title}\n${page.text}`;
+    const figures = namesFilm(platform, film, body) ? readFigures(platform, body) : [];
+    return figures.length === PLATFORM_FIGURES[platform].length ? figures : null;
+  } catch {
+    return null;
+  }
+}
+
 async function readPlatform(platform: MoviePlatform, film: FilmCandidate, urls: readonly string[], deps: MovieInfoDeps): Promise<PlatformRead> {
   if (urls.length === 0) return { platform, figures: [], missing: 'no page for this film is known on this platform' };
   let last: PlatformRead = { platform, figures: [] };
   for (const url of urls) {
+    const plain = await readPlainFigures(platform, film, url, deps);
+    if (plain) return { platform, url, figures: plain };
     try {
       const page = await deps.readPage(url);
       const body = `${page.title}\n${page.text}`;

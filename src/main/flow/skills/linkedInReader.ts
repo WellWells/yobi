@@ -34,14 +34,27 @@ async function withDocument(page: LinkedInPage, comments: boolean, signal: Abort
   return text ? `DOCUMENT TEXT (by page):\n${text}` : '';
 }
 
-export async function readLinkedInThread({ url }: PostLink, { comments, signal }: SiteReadOptions): Promise<XRead<XThread>> {
-  const link = parseLinkedInUrl(url);
-  if (!link) return { status: 400, value: null };
-  const { status, text, finalUrl } = await fetchRawResponse(link.url, {
-    headers: { ...NAVIGATION_HEADERS, 'User-Agent': userAgentForUrl(link.url) },
+const OTHER_FORM_RETRIES = 2;
+
+async function postPage(url: string, signal: AbortSignal | undefined): ReturnType<typeof fetchRawResponse> {
+  const ask = (): ReturnType<typeof fetchRawResponse> => fetchRawResponse(url, {
+    headers: { ...NAVIGATION_HEADERS, 'User-Agent': userAgentForUrl(url) },
     validateRedirectHost: stayOnLinkedIn,
     signal,
   });
+  let answer = await ask();
+  for (let again = 0; again < OTHER_FORM_RETRIES; again += 1) {
+    if (answer.status !== 200 || wallPath(answer.finalUrl) || /<article[\s>]/.test(answer.text)) break;
+    sendLog('💼 [LinkedIn] Got the new page form — asking again');
+    answer = await ask();
+  }
+  return answer;
+}
+
+export async function readLinkedInThread({ url }: PostLink, { comments, signal }: SiteReadOptions): Promise<XRead<XThread>> {
+  const link = parseLinkedInUrl(url);
+  if (!link) return { status: 400, value: null };
+  const { status, text, finalUrl } = await postPage(link.url, signal);
   if (status !== 200) {
     sendLog(`💼 [LinkedIn] Post ${link.id} not shown (HTTP ${status})`);
     return { status, value: null };

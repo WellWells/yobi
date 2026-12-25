@@ -1,7 +1,8 @@
 import React from 'react';
-import { SimpleGrid, Text } from '@mantine/core';
+import { Box, SimpleGrid } from '@mantine/core';
 import { Link } from 'lucide-react';
-import { SectionCard, SectionTitle, SettingRow, ToggleSwitch } from '../components';
+import { SectionCard, SectionNote, SectionTitle, SettingRow, ToggleSwitch } from '../components';
+import { useHandheld } from '../../../hooks/useHandheld';
 import { useLinkRecognitionStore } from '../../../store/linkRecognitionStore';
 import { siteLabel } from '../../../../../shared/linkSites/rows';
 import type { LinkSiteId } from '../../../../../shared/linkSites/types';
@@ -21,24 +22,46 @@ export const LinkRecognitionSetting: React.FC<Props> = ({ t, visible, sectionGap
   const loaded = useLinkRecognitionStore((s) => s.loaded);
   const toggle = useLinkRecognitionStore((s) => s.toggle);
 
+  const handheld = useHandheld();
+
   if (!loaded) return null;
 
   return (
     <SectionCard style={{ marginBottom: sectionGap, display: visible ? 'block' : 'none' }}>
-      <SectionTitle icon={<Link size={15} />} label={t('settings.linkRecognition.title')} mb={4} />
-      <Text fz="var(--font-size-sm)" c="dimmed" lh={1.6} mb={14}>{t('settings.linkRecognition.hint')}</Text>
-      <SimpleGrid cols={2} spacing={24} verticalSpacing={10}>
-        {state.sites.map(({ site, on }) => {
-          const name = siteName(site, t);
-          return (
-            <SettingRow
-              key={site}
-              label={name}
-              control={<ToggleSwitch checked={on} aria-label={name} onChange={() => { void toggle(site, !on); }} />}
-            />
-          );
-        })}
-      </SimpleGrid>
+      <SectionTitle
+        icon={<Link size={15} />}
+        label={t('settings.linkRecognition.title')}
+        mb={4}
+        rightSection={(
+          <ToggleSwitch
+            checked={state.sitesOn}
+            aria-label={t('settings.linkRecognition.title')}
+            onChange={() => { void toggle('sites', !state.sitesOn); }}
+          />
+        )}
+      />
+      <SectionNote above>{t('settings.linkRecognition.hint')}</SectionNote>
+      <Box style={{ opacity: state.sitesOn ? 1 : 0.45 }}>
+        <SimpleGrid data-setting="list" cols={handheld ? 1 : 2} spacing={24} verticalSpacing={handheld ? 0 : 10}>
+          {state.sites.map(({ site, on }) => {
+            const name = siteName(site, t);
+            return (
+              <SettingRow
+                key={site}
+                label={name}
+                control={(
+                  <ToggleSwitch
+                    checked={state.sitesOn && on}
+                    disabled={!state.sitesOn}
+                    aria-label={name}
+                    onChange={() => { void toggle(site, !on); }}
+                  />
+                )}
+              />
+            );
+          })}
+        </SimpleGrid>
+      </Box>
     </SectionCard>
   );
 };

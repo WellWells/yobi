@@ -1,13 +1,10 @@
 import { FileOutput, Languages, Scale, ScrollText, Sunrise, WandSparkles, type LucideIcon } from 'lucide-react';
 import { BUILTIN_LYRICS_SERVER_ID } from '../../../../shared/builtinConnectors';
-import { buildFlowCronExpression } from '../../../../shared/flowSchedule';
 import { siteConnectorServerId } from '../../../../shared/siteConnectors';
-import { COMMON_CURRENCIES } from '../../../../shared/currencies';
 import { BOT_PLATFORMS, PROVIDER_URLS } from '../../../../shared/types';
-import type {
-  FlowDefinition, FlowVariable, FlowVariableOption, MessageSourcePlatform, SkillInstance, SkillType, TriggerConfig,
-} from '../../../../shared/types';
+import type { FlowDefinition, FlowVariable, MessageSourcePlatform, SkillInstance } from '../../../../shared/types';
 import { DEFAULT_SKILL_CONFIG } from '../../../../shared/flowSkillSchema';
+import type { IfOperator } from '../../../../shared/ifCondition';
 import { APP_WATCH_KIND_CODE, currencyPartCode, NETFLIX_EPISODE_CODE, NETFLIX_LATEST_CODE, TESTFLIGHT_STATUS_CODE } from '../../../../shared/flowTemplateCode';
 import {
   languageDisplayName,
@@ -16,439 +13,30 @@ import {
   uiTargetLanguage,
 } from '../../../../shared/translateLanguages';
 import {
-  COUNCIL_MEMBERS,
-  FILE_SUMMARY_DOC_REF,
-  articleBriefingPrompt,
-  askPrompt,
-  councilMemberPrompt,
-  councilSynthesisPrompt,
-  fileSummaryPrompt,
-  lineAlertPrompt,
-  lineDigestPrompt,
-  telegramDigestPrompt,
-  lineTodayPrompt,
-  lineTopicsPrompt,
-  lineWeeklyPrompt,
-  mailDigestPrompt,
-  mailWatchPrompt,
-  morningBriefPrompt,
-  NO_CHANGE_MARK,
-  pageChangePrompt,
-  pushesAnalyzePrompt,
-  selectionPolishPrompt,
-  selectionSummaryPrompt,
-  selectionTranslatePrompt,
-  stockQuotePrompt,
-  stockWatchPrompt,
-  summarizeUrlPrompt,
-  xPostExplainPrompt,
-  youtubeSummaryPrompt,
-  ytCommandPrompt,
+  COUNCIL_MEMBERS, FILE_SUMMARY_DOC_REF, articleBriefingPrompt, askPrompt, councilMemberPrompt,
+  councilSynthesisPrompt, fileSummaryPrompt, lineAlertPrompt, lineDigestPrompt, lineUnreadPrompt,
+  telegramDigestPrompt, lineTodayPrompt, lineTopicsPrompt, lineWeeklyPrompt, mailDigestPrompt,
+  mailWatchPrompt, morningBriefPrompt, pageChangePrompt, pushesAnalyzePrompt, selectionPolishPrompt,
+  selectionSummaryPrompt, selectionTranslatePrompt, stockQuotePrompt, stockWatchPrompt, summarizeUrlPrompt,
+  xPostExplainPrompt, youtubeSummaryPrompt, ytCommandPrompt,
 } from './templatePrompts';
+import {
+  makeId, step, llmConfig, weekdayCron, intervalCron, hourlyWeekdayCron, monthlyCron, singleWeekdayCron,
+  commandTriggers, replyStep, chatVar, recipientGuard, textVar, feedVar, listSelectorVar, derivedSelectorVar,
+  numberVar, selectVar, homeCurrencyFor, currencyOptions, skipEmpty, whenSet, botPlatformVar, xPostMessage,
+  pttVariables, pttBoardStep, pttMessage, lineChatVar, dailyCron, timestamps, stopWhen, desktopChatVar, eachOf,
+} from './templateParts';
+import type { Translate } from './templateParts';
+import type { FlowTemplate, TemplateHue } from './templateTypes';
+import { DAILY_TEMPLATES } from './dailyTemplates';
+import { MONEY_TEMPLATES } from './moneyTemplates';
+import { TAIWAN_TEMPLATES } from './taiwanTemplates';
+import { FX_LOOKUP_CODE, MD_FORMAT_CODE, MD_BODY_CODE, FOREX_GATE_CODE, pageChangeGateCode } from './templateStepCode';
 
-function makeId(): string {
-  return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-}
+export { MD_FORMAT_CODE, MD_BODY_CODE, FOREX_GATE_CODE } from './templateStepCode';
 
-type Translate = (key: string) => string;
-
-export type TemplateCategory = 'hotkey' | 'file' | 'brief' | 'follow' | 'chats' | 'command';
-
-export type TemplateHue =
-  | 'green' | 'red' | 'orange' | 'yellow' | 'blue' | 'cyan' | 'teal' | 'violet' | 'pink' | 'indigo';
-
-export interface FlowTemplate {
-  key: string;
-  category: TemplateCategory;
-  titleKey: string;
-  descKey: string;
-  primarySkill: SkillType;
-  hue: TemplateHue;
-  icon?: LucideIcon;
-  command?: string;
-  hotkey?: string;
-  setupCount: number;
-  build: (t: Translate, locale: string) => FlowDefinition;
-}
-
-function step(type: SkillType, config: Record<string, string>, label: string, outputKey = ''): SkillInstance {
-  return { id: makeId(), type, label, config, outputKey };
-}
-
-function llmConfig(prompt: string, extra: Record<string, string> = {}): Record<string, string> {
-  return { ...DEFAULT_SKILL_CONFIG.llm, prompt, provider: PROVIDER_URLS.gemini, ...extra };
-}
-
-function weekdayCron(hour: number, minute = 0): TriggerConfig {
-  const trigger: TriggerConfig = {
-    type: 'cron',
-    scheduleMode: 'weekly',
-    weekdays: [1, 2, 3, 4, 5],
-    scheduleHour: hour,
-    scheduleMinute: minute,
-    repeatWithinDay: false,
-    repeatEveryUnit: 'hours',
-    repeatEveryValue: 1,
-    endHour: 23,
-    endMinute: 59,
-  };
-  return { ...trigger, cronExpression: buildFlowCronExpression(trigger) };
-}
-
-function intervalCron(value: number, unit: 'minutes' | 'hours' = 'minutes'): TriggerConfig {
-  const trigger: TriggerConfig = {
-    type: 'cron',
-    scheduleMode: 'interval',
-    intervalUnit: unit,
-    intervalValue: value,
-  };
-  return { ...trigger, cronExpression: buildFlowCronExpression(trigger) };
-}
-
-function hourlyWeekdayCron(startHour: number, endHour: number): TriggerConfig {
-  const trigger: TriggerConfig = {
-    type: 'cron',
-    scheduleMode: 'weekly',
-    weekdays: [1, 2, 3, 4, 5],
-    scheduleHour: startHour,
-    scheduleMinute: 0,
-    repeatWithinDay: true,
-    repeatEveryUnit: 'hours',
-    repeatEveryValue: 1,
-    endHour,
-    endMinute: 0,
-  };
-  return { ...trigger, cronExpression: buildFlowCronExpression(trigger) };
-}
-
-function monthlyCron(days: number[], hour: number, minute = 0): TriggerConfig {
-  const trigger: TriggerConfig = {
-    type: 'cron',
-    scheduleMode: 'monthly',
-    monthDays: days,
-    scheduleHour: hour,
-    scheduleMinute: minute,
-    catchUpMissed: true,
-  };
-  return { ...trigger, cronExpression: buildFlowCronExpression(trigger) };
-}
-
-function singleWeekdayCron(weekday: number, hour: number, minute = 0): TriggerConfig {
-  const trigger: TriggerConfig = {
-    type: 'cron',
-    scheduleMode: 'weekly',
-    weekdays: [weekday],
-    scheduleHour: hour,
-    scheduleMinute: minute,
-    repeatWithinDay: false,
-    repeatEveryUnit: 'hours',
-    repeatEveryValue: 1,
-    endHour: 23,
-    endMinute: 59,
-  };
-  return { ...trigger, cronExpression: buildFlowCronExpression(trigger) };
-}
-
-function commandTriggers(
-  command: string,
-  descKey: string,
-  t: Translate,
-  botAccess?: TriggerConfig['botAccess'],
-): { trigger: TriggerConfig; extraTriggers: TriggerConfig[] } {
-  return {
-    trigger: {
-      type: 'bot',
-      botCommand: command,
-      botCommandDescription: t(descKey),
-      botInputVariable: 'input',
-      ...(botAccess ? { botAccess } : {}),
-    },
-    extraTriggers: [{ type: 'chat', chatCommand: command, chatCommandDescription: t(descKey), chatInputVariable: 'input' }],
-  };
-}
-
-function replyStep(t: Translate): SkillInstance {
-  return step('bot', {
-    chatId: '{{bot.triggerChatId}}',
-    message: '{{llm_1}}',
-    attachment: '',
-    attachmentType: 'auto',
-    emitFailFlag: 'true',
-  }, t('flow.templates.step.reply'), 'bot_1');
-}
-
-function chatVar(t: Translate): FlowVariable {
-  return {
-    key: 'chatId',
-    type: 'chat',
-    label: t('flow.templates.var.chatId.label'),
-    question: t('flow.templates.var.chatId.question'),
-    hint: t('flow.templates.var.chatId.hint'),
-    value: '',
-  };
-}
-
-function recipientGuard(t: Translate): SkillInstance {
-  return step('stop', { value: '{{var.chatId}}' }, t('flow.templates.step.needRecipient'), '');
-}
-
-const FX_LOOKUP_CODE = [
-  "const raw = (vars['var.fxPairs'] || '');",
-  'const NL = String.fromCharCode(10);',
-  'const cache = {};',
-  'const ratesFor = async (b) => {',
-  '  if (!(b in cache)) {',
-  "    try { const r = await fetch('https://open.er-api.com/v6/latest/' + b); const j = await r.json(); cache[b] = (j && j.rates) || {}; }",
-  '    catch (e) { cache[b] = {}; }',
-  '  }',
-  '  return cache[b];',
-  '};',
-  'const out = [];',
-  'for (const line of raw.split(NL).map((s) => s.trim()).filter(Boolean)) {',
-  '  const parts = line.split(/[^A-Za-z]+/).filter(Boolean);',
-  '  if (parts.length < 2) continue;',
-  '  const base = parts[0].toUpperCase();',
-  '  const target = parts[1].toUpperCase();',
-  '  const rate = (await ratesFor(base))[target];',
-  "  out.push(typeof rate === 'number' ? ('1 ' + base + ' = ' + Number(rate.toFixed(4)) + ' ' + target) : (base + ' -> ' + target + ': N/A'));",
-  '}',
-  'return out.join(NL);',
-].join('\n');
-
-const MD_TOKEN_SCAN = [
-  "const mdRaw = String(vars['input'] || '');",
-  'const mdWs = [String.fromCharCode(32), String.fromCharCode(10), String.fromCharCode(9), String.fromCharCode(13)];',
-  'let mdStart = 0;',
-  'while (mdStart < mdRaw.length && mdWs.indexOf(mdRaw[mdStart]) >= 0) mdStart++;',
-  'let mdEnd = mdStart;',
-  'while (mdEnd < mdRaw.length && mdWs.indexOf(mdRaw[mdEnd]) < 0) mdEnd++;',
-  'const mdFirst = mdRaw.slice(mdStart, mdEnd).toLowerCase();',
-  "const mdFlat = mdFirst.split('').filter(function (c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'); }).join('');",
-  "const mdZip = mdFlat.indexOf('zip') === 0;",
-  'const mdBase = mdZip ? mdFlat.slice(3) : mdFlat;',
-  "const mdIsLink = mdBase === 'text' || mdBase === 'link' || mdBase === 'url';",
-  "const mdIsFormat = mdIsLink || mdBase === 'pdf' || mdBase === 'png' || mdBase === 'webp' || (mdZip && mdBase === '');",
-].join('\n');
-
-export const MD_FORMAT_CODE = [
-  MD_TOKEN_SCAN,
-  "if (!mdIsFormat) return 'pdf';",
-  "if (mdIsLink) return 'text';",
-  "if (mdBase === '') return 'zippdf';",
-  "return mdZip ? ('zip' + mdBase) : mdBase;",
-].join('\n');
-
-export const MD_BODY_CODE = [
-  MD_TOKEN_SCAN,
-  'if (!mdIsFormat) return mdRaw;',
-  'let mdRest = mdEnd;',
-  'while (mdRest < mdRaw.length && mdWs.indexOf(mdRaw[mdRest]) >= 0) mdRest++;',
-  'return mdRaw.slice(mdRest);',
-].join('\n');
-
-function textVar(key: string, t: Translate, required = true, multiline = false): FlowVariable {
-  return {
-    key,
-    type: 'text',
-    label: t(`flow.templates.var.${key}.label`),
-    question: t(`flow.templates.var.${key}.question`),
-    hint: t(`flow.templates.var.${key}.hint`),
-    value: '',
-    required,
-    ...(multiline ? { multiline: true } : {}),
-  };
-}
-
-function feedVar(key: string, t: Translate): FlowVariable {
-  return {
-    key,
-    type: 'feed',
-    label: t(`flow.templates.var.${key}.label`),
-    question: t(`flow.templates.var.${key}.question`),
-    hint: t(`flow.templates.var.${key}.hint`),
-    value: '',
-    required: true,
-  };
-}
-
-function listSelectorVar(urlKey: string, t: Translate): FlowVariable {
-  return {
-    key: 'itemSelector',
-    type: 'text',
-    label: t('flow.templates.var.itemSelector.label'),
-    question: t('flow.templates.var.itemSelector.question'),
-    hint: t('flow.templates.var.itemSelector.hint'),
-    value: '',
-    required: false,
-    pickTarget: 'list',
-    pickUrlKey: urlKey,
-    pickWriteKeys: { title: 'titleSelector', link: 'linkSelector' },
-  };
-}
-
-function derivedSelectorVar(key: string, t: Translate): FlowVariable {
-  return {
-    key,
-    type: 'text',
-    label: t(`flow.templates.var.${key}.label`),
-    question: t(`flow.templates.var.${key}.question`),
-    hint: t(`flow.templates.var.${key}.hint`),
-    value: '',
-    required: false,
-    hiddenInSetup: true,
-  };
-}
-
-function numberVar(key: string, t: Translate, value: string): FlowVariable {
-  return {
-    key,
-    type: 'number',
-    label: t(`flow.templates.var.${key}.label`),
-    question: t(`flow.templates.var.${key}.question`),
-    hint: t(`flow.templates.var.${key}.hint`),
-    value,
-    required: true,
-    min: '0',
-  };
-}
-
-function selectVar(key: string, t: Translate, options: FlowVariableOption[], value: string): FlowVariable {
-  return {
-    key,
-    type: 'select',
-    label: t(`flow.templates.var.${key}.label`),
-    question: t(`flow.templates.var.${key}.question`),
-    hint: t(`flow.templates.var.${key}.hint`),
-    value,
-    required: true,
-    options,
-  };
-}
-
-function homeCurrencyFor(locale: string): string {
-  if (locale === 'zh-TW') return 'TWD';
-  if (locale === 'zh-CN') return 'CNY';
-  return 'USD';
-}
-
-function currencyOptions(t: Translate): FlowVariableOption[] {
-  return COMMON_CURRENCIES.map((code) => ({ value: code, label: `${code} — ${t(`flow.currency.${code}`)}` }));
-}
-
-export const FOREX_GATE_CODE = [
-  'const rate = parseFloat("{{forex_1.rate}}");',
-  'const target = parseFloat("{{var.targetPrice}}");',
-  'const risingAlert = "{{var.direction}}" === "above";',
-  'if (!isFinite(rate) || !isFinite(target)) return "";',
-  'return (risingAlert ? rate >= target : rate <= target) ? "hit" : "";',
-].join('\n');
-
+export type { FlowTemplate, TemplateCategory, TemplateHue } from './templateTypes';
 export { APP_WATCH_KIND_CODE, currencyPartCode, TESTFLIGHT_STATUS_CODE };
-
-function pageChangeGateCode(failedText: string): string {
-  return [
-    "if (String(vars['llm_1.isFailed'] || '') === '1') {",
-    `  return String(vars['changed_1.isFirstRun'] || '') === '1' ? '' : ${JSON.stringify(failedText)};`,
-    '}',
-    "const reply = String(vars['llm_1'] || '').trim();",
-    `return reply.replace(/[^A-Za-z]/g, '').toUpperCase() === ${JSON.stringify(NO_CHANGE_MARK.replace(/[^A-Za-z]/g, ''))} ? '' : reply;`,
-  ].join('\n');
-}
-
-function skipEmpty(condKey: string, t: Translate, left: string, operator: string, right = ''): SkillInstance[] {
-  return [
-    step('if', { left, operator, right }, t(condKey)),
-    step('continue', {}, t('flow.skill.continue')),
-    step('end_if', {}, t('flow.skill.end_if')),
-  ];
-}
-
-function whenSet(varKey: string, labelKey: string, t: Translate, ...inner: SkillInstance[]): SkillInstance[] {
-  return [
-    step('if', { left: `{{var.${varKey}}}`, operator: 'is_true', right: '' }, t(labelKey)),
-    ...inner,
-    step('end_if', {}, t('flow.skill.end_if')),
-  ];
-}
-
-function botPlatformVar(t: Translate): FlowVariable {
-  return selectVar('botPlatform', t, [
-    { value: 'telegram', label: t('flow.skill.bot.platform.telegram') },
-    { value: 'line', label: t('flow.skill.bot.platform.line') },
-  ], 'telegram');
-}
-
-const X_POST_HEADER = '**[{{post.name}} ({{post.author}})]({{post.link}})** · {{post.date}}';
-
-function xPostMessage(t: Translate, body: string, labelKey: string, outputKey: string): SkillInstance {
-  return step('bot', {
-    platform: '{{var.botPlatform}}',
-    chatIds: '{{var.chatId}}',
-    message: `${X_POST_HEADER}\n\n${body}`,
-    attachment: '{{post.image}}',
-    attachmentType: 'auto',
-    emitFailFlag: 'true',
-  }, t(labelKey), outputKey);
-}
-
-function pttVariables(t: Translate, board: string, score: string): FlowVariable[] {
-  return [
-    { ...textVar('pttBoard', t, false), value: board, placeholder: board },
-    { ...numberVar('pttScore', t, score), required: false, min: '1', max: '100' },
-    { ...botPlatformVar(t), required: false },
-    { ...chatVar(t), platformKey: 'botPlatform' },
-  ];
-}
-
-function pttBoardStep(t: Translate): SkillInstance {
-  return step('ptt_board', {
-    ...DEFAULT_SKILL_CONFIG.ptt_board, board: '{{var.pttBoard}}', scoreMode: 'push', score: '{{var.pttScore}}',
-  }, t('flow.templates.ptt.step.board'), 'ptt_1');
-}
-
-function pttMessage(t: Translate, message: string, attachment: string, labelKey: string, outputKey: string, preview = ''): SkillInstance {
-  return step('bot', {
-    platform: '{{var.botPlatform}}',
-    chatIds: '{{var.chatId}}',
-    message,
-    attachment,
-    attachmentType: 'auto',
-    ...(preview ? { preview } : {}),
-    emitFailFlag: 'true',
-  }, t(labelKey), outputKey);
-}
-
-function lineChatVar(t: Translate): FlowVariable {
-  return {
-    key: 'lineChat',
-    type: 'lineChat',
-    label: t('flow.templates.var.lineChat.label'),
-    question: t('flow.templates.var.lineChat.question'),
-    hint: t('flow.templates.var.lineChat.hint'),
-    value: '',
-    required: true,
-  };
-}
-
-function dailyCron(hour: number, minute = 0): TriggerConfig {
-  const trigger: TriggerConfig = {
-    type: 'cron',
-    scheduleMode: 'daily',
-    scheduleHour: hour,
-    scheduleMinute: minute,
-    repeatWithinDay: false,
-    repeatEveryUnit: 'hours',
-    repeatEveryValue: 1,
-    endHour: 23,
-    endMinute: 59,
-  };
-  return { ...trigger, cronExpression: buildFlowCronExpression(trigger) };
-}
-
-function timestamps(): { createdAt: string; updatedAt: string } {
-  const now = new Date().toISOString();
-  return { createdAt: now, updatedAt: now };
-}
 
 function forwardTemplate(key: string, source: MessageSourcePlatform, hue: TemplateHue): FlowTemplate {
   const stem = source === 'lineSelf' ? 'lineForward' : 'telegramForward';
@@ -475,7 +63,6 @@ function forwardTemplate(key: string, source: MessageSourcePlatform, hue: Templa
           ...chatVar(t),
           question: t('flow.templates.forward.var.chatId.question'),
           hint: t('flow.templates.forward.var.chatId.hint'),
-          required: true,
           platformKey: 'botPlatform',
         },
       ],
@@ -564,6 +151,25 @@ export function fileSummarySuffix(t: Translate): string {
   return `.${t('flow.templates.fileSummary.suffix')}.md`;
 }
 
+function withLineNote(t: Translate): SkillInstance[] {
+  return [
+    step('text', { text: '{{llm_1}}\n\n{{line_1.note}}' }, t('flow.templates.step.withLineNote'), 'answer_1'),
+    replyStep(t, '{{answer_1}}'),
+  ];
+}
+
+function answerWithoutAi(t: Translate, when: { left: string; operator: IfOperator; right: string }, stem: string, name: string): SkillInstance[] {
+  return [
+    step('if', when, t(`flow.templates.${stem}.step.${name}.if`)),
+    step('text', { text: t(`flow.templates.${stem}.${name}`) }, t('flow.templates.step.writeReply'), `${name}_1`),
+    step('bot', {
+      chatId: '{{bot.triggerChatId}}', message: `{{${name}_1}}`, attachment: '', attachmentType: 'auto', emitFailFlag: 'true',
+    }, t('flow.templates.step.reply'), `bot_${name}`),
+    step('stop', { value: '' }, t(`flow.templates.${stem}.step.${name}.stop`)),
+    step('end_if', {}, t('flow.skill.end_if')),
+  ];
+}
+
 export const FLOW_TEMPLATES: FlowTemplate[] = [
   selectionTemplate({
     key: 'sel_translate',
@@ -605,13 +211,13 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
         enabled: false,
         trigger: { type: 'file', watchFolder: '', watchPattern: FILE_SUMMARY_PATTERN, watchSubfolders: false },
         steps: [
-          step('if', { left: '{{file.name}}', operator: 'contains', right: suffix }, t('flow.templates.fileSummary.step.ifOwn')),
-          step('stop', { value: '' }, t('flow.templates.fileSummary.step.skipOwn')),
-          step('end_if', {}, t('flow.skill.end_if')),
+          ...[suffix, suffix.replace(/\.md$/, '-')].flatMap((mark) => (
+            stopWhen(t, '{{file.name}}', 'contains', mark, 'flow.templates.fileSummary.step.ifOwn', 'flow.templates.fileSummary.step.skipOwn')
+          )),
           step('file_read', { path: '{{file}}' }, t('flow.templates.fileSummary.step.read'), 'doc_1'),
           step('stop', { value: FILE_SUMMARY_DOC_REF }, t('flow.templates.fileSummary.step.stopEmpty')),
           step('llm', llmConfig(fileSummaryPrompt(locale)), t('flow.templates.fileSummary.step.llm'), 'llm_1'),
-          step('file_write', { folder: '', filename: `{{file}}${suffix}`, content: '{{llm_1}}' }, t('flow.templates.fileSummary.step.write')),
+          step('file_write', { folder: '', filename: `{{file}}${suffix}`, content: '{{llm_1}}', noClobber: 'true' }, t('flow.templates.fileSummary.step.write')),
           step('notify', { title: `${t('flow.templates.fileSummary.notify.title')} · {{file.name}}`, body: '{{llm_1}}' }, t('flow.templates.fileSummary.step.notify')),
         ],
         ...timestamps(),
@@ -636,9 +242,34 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
       steps: [
         recipientGuard(t),
         step('line_read', { chat: '{{var.lineChat}}', limit: '200', query: '', range: 'all', since: '', until: '', sinceLastRun: 'true' }, t('flow.templates.lineDigest.step.read'), 'line_1'),
-        step('stop', { value: '{{line_1}}' }, t('flow.templates.step.stop_noNew')),
+        step('stop', { value: '{{line_1}}{{line_1.note}}' }, t('flow.templates.step.stop_noNew')),
         step('llm', llmConfig(lineDigestPrompt(locale), { useMemory: 'true' }), t('flow.templates.lineDigest.step.llm'), 'llm_1'),
-        step('bot', { chatId: '{{var.chatId}}', message: '{{llm_1}}', attachment: '', attachmentType: 'auto', emitFailFlag: 'true' }, t('flow.templates.step.bot'), 'bot_1'),
+        step('bot', { chatId: '{{var.chatId}}', message: '{{llm_1}}\n\n{{line_1.note}}', attachment: '', attachmentType: 'auto', emitFailFlag: 'true' }, t('flow.templates.step.bot'), 'bot_1'),
+      ],
+      ...timestamps(),
+    }),
+  },
+  {
+    key: 'line_unread',
+    category: 'chats',
+    titleKey: 'flow.templates.lineUnread',
+    descKey: 'flow.templates.lineUnread.desc',
+    primarySkill: 'line_read',
+    hue: 'green',
+    setupCount: 1,
+    build: (t, locale): FlowDefinition => ({
+      id: makeId(),
+      name: t('flow.templates.lineUnread'),
+      description: t('flow.templates.lineUnread.desc'),
+      enabled: false,
+      trigger: dailyCron(18),
+      variables: [chatVar(t)],
+      steps: [
+        recipientGuard(t),
+        step('line_read', { chat: '', limit: '100', query: '', range: 'unread', since: '', until: '', sinceLastRun: 'true' }, t('flow.templates.lineUnread.step.read'), 'line_1'),
+        step('stop', { value: '{{line_1}}{{line_1.note}}' }, t('flow.templates.step.stop_noNew')),
+        step('llm', llmConfig(lineUnreadPrompt(locale)), t('flow.templates.lineUnread.step.llm'), 'llm_1'),
+        step('bot', { chatId: '{{var.chatId}}', message: '{{llm_1}}\n\n{{line_1.note}}', attachment: '', attachmentType: 'auto', emitFailFlag: 'true' }, t('flow.templates.step.bot'), 'bot_1'),
       ],
       ...timestamps(),
     }),
@@ -662,8 +293,8 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
         recipientGuard(t),
         step('telegram_read', { chat: '', range: 'last24h' }, t('flow.templates.telegramDigest.step.read'), 'tg_1'),
         step('stop', { value: '{{tg_1}}' }, t('flow.templates.step.stop_noNew')),
-        step('llm', llmConfig(telegramDigestPrompt(locale), { emitFailFlag: 'true' }), t('flow.templates.telegramDigest.step.llm'), 'llm_1'),
-        step('bot', { chatId: '{{var.chatId}}', message: '{{llm_1}}', attachment: '', attachmentType: 'auto', emitFailFlag: 'true' }, t('flow.templates.step.bot'), 'bot_1'),
+        step('llm', llmConfig(telegramDigestPrompt(locale)), t('flow.templates.telegramDigest.step.llm'), 'llm_1'),
+        step('bot', { chatId: '{{var.chatId}}', message: '{{llm_1}}\n\n{{tg_1.note}}', attachment: '', attachmentType: 'auto', emitFailFlag: 'true' }, t('flow.templates.step.bot'), 'bot_1'),
       ],
       ...timestamps(),
     }),
@@ -687,10 +318,15 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
       variables: [textVar('keyword', t), chatVar(t)],
       steps: [
         recipientGuard(t),
-        step('line_read', { chat: '', limit: '50', query: '{{var.keyword}}', range: 'all', since: '', until: '', sinceLastRun: 'true' }, t('flow.templates.lineAlert.step.read'), 'line_1'),
-        step('stop', { value: '{{line_1}}' }, t('flow.templates.step.stop_noNew')),
-        step('llm', llmConfig(lineAlertPrompt(locale), { emitFailFlag: 'true' }), t('flow.templates.lineAlert.step.llm'), 'llm_1'),
-        step('bot', { chatId: '{{var.chatId}}', message: '{{llm_1}}', attachment: '', attachmentType: 'auto', emitFailFlag: 'true' }, t('flow.templates.step.bot'), 'bot_1'),
+        step('line_read', { chat: '', limit: '50', query: '{{var.keyword}}', range: 'last7d', since: '', until: '', sinceLastRun: 'true' }, t('flow.templates.lineAlert.step.read'), 'line_1'),
+        step('on_change', { value: '{{line_1.note}}' }, t('flow.templates.lineAlert.step.newNote'), 'changed_1'),
+        step('if', { left: '{{line_1}}', operator: 'is_empty', right: '' }, t('flow.templates.lineAlert.step.ifNone')),
+        step('stop', { value: '{{changed_1}}' }, t('flow.templates.step.stop_noNew')),
+        step('bot', { chatId: '{{var.chatId}}', message: '{{changed_1}}', attachment: '', attachmentType: 'auto', emitFailFlag: 'true' }, t('flow.templates.lineAlert.step.sendNote'), 'bot_note'),
+        step('stop', { value: '' }, t('flow.templates.lineAlert.step.stopNote')),
+        step('end_if', {}, t('flow.skill.end_if')),
+        step('llm', llmConfig(lineAlertPrompt(locale)), t('flow.templates.lineAlert.step.llm'), 'llm_1'),
+        step('bot', { chatId: '{{var.chatId}}', message: '{{llm_1}}\n\n{{line_1.note}}', attachment: '', attachmentType: 'auto', emitFailFlag: 'true' }, t('flow.templates.step.bot'), 'bot_1'),
       ],
       ...timestamps(),
     }),
@@ -712,10 +348,10 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
       variables: [lineChatVar(t), chatVar(t)],
       steps: [
         recipientGuard(t),
-        step('line_read', { chat: '{{var.lineChat}}', limit: '400', query: '', range: 'last7d', since: '', until: '', sinceLastRun: 'false' }, t('flow.templates.lineWeekly.step.read'), 'line_1'),
-        step('stop', { value: '{{line_1}}' }, t('flow.templates.lineWeekly.step.stop')),
+        step('line_read', { chat: '{{var.lineChat}}', limit: '400', query: '', range: 'weekly', since: '', until: '', sinceLastRun: 'false' }, t('flow.templates.lineWeekly.step.read'), 'line_1'),
+        step('stop', { value: '{{line_1}}{{line_1.note}}' }, t('flow.templates.lineWeekly.step.stop')),
         step('llm', llmConfig(lineWeeklyPrompt(locale)), t('flow.templates.lineWeekly.step.llm'), 'llm_1'),
-        step('bot', { chatId: '{{var.chatId}}', message: '{{llm_1}}', attachment: '', attachmentType: 'auto', emitFailFlag: 'true' }, t('flow.templates.step.bot'), 'bot_1'),
+        step('bot', { chatId: '{{var.chatId}}', message: '{{llm_1}}\n\n{{line_1.note}}', attachment: '', attachmentType: 'auto', emitFailFlag: 'true' }, t('flow.templates.step.bot'), 'bot_1'),
       ],
       ...timestamps(),
     }),
@@ -741,9 +377,9 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
         steps: [
           step('stop', { value: '{{input}}' }, t('flow.templates.lineTopics.step.needChat')),
           step('line_read', { chat: '{{input}}', limit: '100', query: '', range: 'all', since: '', until: '', sinceLastRun: 'false' }, t('flow.templates.lineTopics.step.read'), 'line_1'),
-          step('stop', { value: '{{line_1}}' }, t('flow.templates.lineTopics.step.stop')),
+          step('stop', { value: '{{line_1}}{{line_1.note}}' }, t('flow.templates.lineTopics.step.stop')),
           step('llm', llmConfig(lineTopicsPrompt(locale)), t('flow.templates.lineTopics.step.llm'), 'llm_1'),
-          replyStep(t),
+          ...withLineNote(t),
         ],
         ...timestamps(),
       };
@@ -771,7 +407,7 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
           step('stop', { value: '{{input}}' }, t('flow.templates.lineToday.step.needChat')),
           step('line_read', { chat: '{{input}}', limit: '200', query: '', range: 'today', since: '', until: '', sinceLastRun: 'false' }, t('flow.templates.lineToday.step.read'), 'line_1'),
           step('llm', llmConfig(lineTodayPrompt(locale)), t('flow.templates.lineToday.step.llm'), 'llm_1'),
-          replyStep(t),
+          ...withLineNote(t),
         ],
         ...timestamps(),
       };
@@ -797,7 +433,7 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
         step('rss', { url: '{{var.feedUrl}}', skip: '{{var.skipRules}}' }, t('flow.templates.rss.step.feed'), 'rss_1'),
         step('stop', { value: '{{rss_1}}' }, t('flow.templates.step.stop_noNew')),
         step('loop', { input: '{{rss_1}}', loopVar: 'item', limitIterations: 'true', maxIterations: '5' }, t('flow.templates.rss.step.loop'), 'loop_1'),
-        step('browser', { url: '{{item.link}}', includeImage: 'true', emitFailFlag: 'true' }, t('flow.templates.rss.step.article'), 'browser_1'),
+        step('browser', { url: '{{item.link}}', includeImage: 'true', requireAll: 'true', emitFailFlag: 'true' }, t('flow.templates.rss.step.article'), 'browser_1'),
         ...skipEmpty('flow.templates.rss.step.skipEmpty', t, '{{browser_1}}', 'is_empty'),
         step('llm', llmConfig(articleBriefingPrompt(locale), { emitFailFlag: 'true' }), t('flow.templates.rss.step.llm'), 'llm_1'),
         ...skipEmpty('flow.templates.rss.step.skipFailed', t, '{{llm_1.isFailed}}', 'equals', '1'),
@@ -824,7 +460,7 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
       variables: [textVar('channels', t, true, true), chatVar(t)],
       steps: [
         recipientGuard(t),
-        step('youtube_subs', { channels: '{{var.channels}}', perChannel: '3', skipShorts: 'true' }, t('flow.templates.ytSubs.step.subs'), 'ytsubs_1'),
+        step('youtube_subs', { channels: '{{var.channels}}', perChannel: '3', skipShorts: 'true', waitCaptions: 'true' }, t('flow.templates.ytSubs.step.subs'), 'ytsubs_1'),
         step('stop', { value: '{{ytsubs_1}}' }, t('flow.templates.step.stop_noNew')),
         step('loop', { input: '{{ytsubs_1}}', loopVar: 'video', limitIterations: 'true', maxIterations: '5' }, t('flow.templates.ytSubs.step.loop'), 'loop_1'),
         step('youtube', { url: '{{video.link}}' }, t('flow.templates.ytSubs.step.transcript'), 'yt_1'),
@@ -934,6 +570,9 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
         ...skipEmpty('flow.templates.ptt.step.skipUnread', t, '{{xm.isFailed}}', 'equals', '1'),
         step('if', { left: '{{xm.overflow}}', operator: 'is_true', right: '' }, t('flow.templates.pttHot.step.ifLong')),
         pttMessage(t, '{{xm.overflow}}', '', 'flow.templates.pttHot.step.sendText', 'bot_text'),
+        step('if', { left: '{{bot_text.isFailed}}', operator: 'equals', right: '1' }, t('flow.templates.pttHot.step.ifTextFailed')),
+        ...skipEmpty('flow.templates.pttHot.step.skipUnsent', t, '{{bot_text.isPartial}}', 'not_equals', '1'),
+        step('end_if', {}, t('flow.skill.end_if')),
         step('end_if', {}, t('flow.skill.end_if')),
         pttMessage(t, '{{xm.caption}}', '{{xm}}', 'flow.templates.pttHot.step.send', 'bot_1', '{{xm.previews}}'),
         step('end_loop', {}, t('flow.skill.end_loop')),
@@ -1001,6 +640,9 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
         ...whenSet('fxPairs', 'flow.templates.morningBrief.ifForex', t,
           step('js', { code: FX_LOOKUP_CODE }, t('flow.templates.step.forexLookup'), 'fx_1')),
         step('calendar', { ...DEFAULT_SKILL_CONFIG.calendar, range: 'today', emitFailFlag: 'true' }, t('flow.templates.step.agenda'), 'agenda'),
+        step('if', { left: '{{agenda.isFailed}}', operator: 'equals', right: '1' }, t('flow.templates.morningBrief.step.ifNoAgenda')),
+        step('stop', { value: '{{weather_1}}{{stock_1}}{{fx_1}}' }, t('flow.templates.morningBrief.step.stopNothing')),
+        step('end_if', {}, t('flow.skill.end_if')),
         step('llm', llmConfig(morningBriefPrompt(locale)), t('flow.templates.step.brief'), 'llm_1'),
         step('bot', { chatId: '{{var.chatId}}', message: '{{llm_1}}', attachment: '', attachmentType: 'auto', emitFailFlag: 'false' }, t('flow.templates.step.bot'), 'bot_1'),
       ],
@@ -1024,17 +666,17 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
       variables: [chatVar(t)],
       steps: [
         recipientGuard(t),
-        step('mail_fetch', { ...DEFAULT_SKILL_CONFIG.mail_fetch, limit: '20' }, t('flow.templates.step.mailNew'), 'mail_1'),
+        step('mail_fetch', { ...DEFAULT_SKILL_CONFIG.mail_fetch, limit: '20', days: '3' }, t('flow.templates.step.mailNew'), 'mail_1'),
         step('stop', { value: '{{mail_1}}' }, t('flow.templates.step.stop_noNew')),
         step('llm', llmConfig(mailDigestPrompt(locale)), t('flow.templates.step.brief'), 'llm_1'),
-        step('bot', { chatId: '{{var.chatId}}', message: '{{llm_1}}', attachment: '', attachmentType: 'auto', emitFailFlag: 'false' }, t('flow.templates.step.bot'), 'bot_1'),
+        step('bot', { chatId: '{{var.chatId}}', message: '{{llm_1}}\n\n{{mail_1.note}}', attachment: '', attachmentType: 'auto', emitFailFlag: 'false' }, t('flow.templates.step.bot'), 'bot_1'),
       ],
       ...timestamps(),
     }),
   },
   {
     key: 'mail_watch',
-    category: 'brief',
+    category: 'alert',
     titleKey: 'flow.templates.mailWatch',
     descKey: 'flow.templates.mailWatch.desc',
     primarySkill: 'mail_fetch',
@@ -1049,6 +691,7 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
       variables: [textVar('mailFrom', t, false), textVar('mailKeywords', t, false), chatVar(t)],
       steps: [
         recipientGuard(t),
+        step('stop', { value: '{{var.mailFrom}}{{var.mailKeywords}}' }, t('flow.templates.mailWatch.step.needFilter')),
         step('mail_fetch', {
           ...DEFAULT_SKILL_CONFIG.mail_fetch, from: '{{var.mailFrom}}', keywords: '{{var.mailKeywords}}', limit: '5',
         }, t('flow.templates.step.mailMatching'), 'mail_1'),
@@ -1061,7 +704,7 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
   },
   {
     key: 'stock_watch',
-    category: 'brief',
+    category: 'money',
     titleKey: 'flow.templates.stockWatch',
     descKey: 'flow.templates.stockWatch.desc',
     primarySkill: 'stock',
@@ -1072,11 +715,15 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
       name: t('flow.templates.stockWatch'),
       description: t('flow.templates.stockWatch.desc'),
       enabled: false,
-      trigger: hourlyWeekdayCron(9, 16),
+      trigger: intervalCron(1, 'hours'),
       variables: [textVar('symbols', t), chatVar(t)],
       steps: [
         recipientGuard(t),
         step('stock', { symbol: '{{var.symbols}}' }, t('flow.templates.step.stock'), 'stock_1'),
+        step('if', { left: '{{stock_1}}', operator: 'contains', right: '"session":"open"' }, t('flow.templates.stockWatch.step.ifOpen')),
+        step('text', { text: 'open' }, t('flow.templates.stockWatch.step.markOpen'), 'open'),
+        step('end_if', {}, t('flow.skill.end_if')),
+        step('stop', { value: '{{open}}' }, t('flow.templates.stockWatch.step.stopClosed')),
         step('llm', llmConfig(stockWatchPrompt(locale)), t('flow.templates.step.brief'), 'llm_1'),
         step('bot', { chatId: '{{var.chatId}}', message: '{{llm_1}}', attachment: '', attachmentType: 'auto', emitFailFlag: 'false' }, t('flow.templates.step.bot'), 'bot_1'),
       ],
@@ -1085,7 +732,7 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
   },
   {
     key: 'forex_alert',
-    category: 'brief',
+    category: 'money',
     titleKey: 'flow.templates.forexAlert',
     descKey: 'flow.templates.forexAlert.desc',
     primarySkill: 'forex',
@@ -1115,6 +762,9 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
           amount: '',
           precision: '4',
         }, t('flow.templates.step.forex'), 'forex_1'),
+        step('if', { left: '{{forex_1.isFailed}}', operator: 'is_true', right: '' }, t('flow.templates.forexAlert.step.ifUnread')),
+        step('stop', { value: '' }, t('flow.templates.forexAlert.step.stopUnread')),
+        step('end_if', {}, t('flow.skill.end_if')),
         step('js', { code: FOREX_GATE_CODE }, t('flow.templates.step.alertGate'), 'gate_1'),
         step('on_change', { value: '{{gate_1}}' }, t('flow.templates.step.onlyOnce'), 'changed_1'),
         step('stop', { value: '{{changed_1}}' }, t('flow.templates.step.stopUnderThreshold')),
@@ -1125,7 +775,7 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
   },
   {
     key: 'invoice_draw',
-    category: 'brief',
+    category: 'alert',
     titleKey: 'flow.templates.invoiceDraw',
     descKey: 'flow.templates.invoiceDraw.desc',
     primarySkill: 'tw_invoice',
@@ -1137,7 +787,7 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
       description: t('flow.templates.invoiceDraw.instructions'),
       enabled: false,
       trigger: monthlyCron([25, 26, 27], 15),
-      variables: [{ ...chatVar(t), hint: t('flow.templates.invoiceDraw.recipientHint') }],
+      variables: [desktopChatVar(t, 'flow.templates.invoiceDraw.recipientHint')],
       steps: [
         step('tw_invoice', { ...DEFAULT_SKILL_CONFIG.tw_invoice }, t('flow.templates.invoiceDraw.step.fetch'), 'invoice_1'),
         step('text', { text: '{{invoice_1.text}}' }, t('flow.templates.invoiceDraw.step.result'), 'result_1'),
@@ -1149,6 +799,9 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
       ...timestamps(),
     }),
   },
+  ...DAILY_TEMPLATES,
+  ...TAIWAN_TEMPLATES,
+  ...MONEY_TEMPLATES,
   {
     key: 'page_change',
     category: 'follow',
@@ -1165,7 +818,7 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
       trigger: intervalCron(3, 'hours'),
       variables: [
         textVar('pageUrl', t),
-        { ...chatVar(t), hint: t('flow.templates.pageChange.var.chatId.hint') },
+        desktopChatVar(t, 'flow.templates.pageChange.var.chatId.hint'),
       ],
       steps: [
         step('browser', { url: '{{var.pageUrl}}', includeImage: 'false', emitFailFlag: 'false' }, t('flow.templates.step.fetchPage'), 'page_1'),
@@ -1212,7 +865,7 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
         recipientGuard(t),
         step('app_store', { query: '{{var.appQuery}}', store: '', country: '' }, t('flow.templates.appWatch.step.read'), 'app_1'),
         step('text', { text: t('flow.templates.appWatch.watched') }, t('flow.templates.appWatch.step.watched'), 'watch_1'),
-        step('on_change', { value: '{{watch_1}}', withDiff: 'true' }, t('flow.templates.appWatch.step.compare'), 'changed_1'),
+        step('on_change', { value: '{{watch_1}}', key: '{{var.appQuery}}', withDiff: 'true' }, t('flow.templates.appWatch.step.compare'), 'changed_1'),
         step('stop', { value: '{{changed_1}}' }, t('flow.templates.appWatch.step.stopSame')),
         step('js', { code: APP_WATCH_KIND_CODE }, t('flow.templates.appWatch.step.kind'), 'kind_1'),
         step('if', { left: '{{kind_1}}', operator: 'equals', right: 'first' }, t('flow.templates.appWatch.step.ifFirst')),
@@ -1235,7 +888,7 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
     descKey: 'flow.templates.priceWatch.desc',
     primarySkill: 'price_search',
     hue: 'orange',
-    setupCount: 4,
+    setupCount: 5,
     build: (t): FlowDefinition => ({
       id: makeId(),
       name: t('flow.templates.priceWatch'),
@@ -1244,28 +897,35 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
       trigger: intervalCron(6, 'hours'),
       variables: [
         textVar('priceQuery', t),
+        textVar('priceOption', t, false),
         textVar('priceExclude', t, false),
         textVar('priceMin', t, false),
-        { ...chatVar(t), hint: t('flow.templates.priceWatch.var.chatId.hint') },
+        desktopChatVar(t, 'flow.templates.priceWatch.var.chatId.hint'),
       ],
       steps: [
         step('price_search', {
           ...DEFAULT_SKILL_CONFIG.price_search,
           query: '{{var.priceQuery}}',
+          variant: '{{var.priceOption}}',
           exclude: '{{var.priceExclude}}',
           minPrice: '{{var.priceMin}}',
           track: 'true',
         }, t('flow.templates.priceWatch.step.search'), 'price_1'),
-        step('stop', { value: '{{price_1.news}}' }, t('flow.templates.priceWatch.step.stopSame')),
+        step('stop', { value: '{{price_1.news}}{{price_1.stockNews}}' }, t('flow.templates.priceWatch.step.stopSame')),
+        step('if', { left: '{{price_1.inStock}}', operator: 'not_equals', right: '0' }, t('flow.templates.priceWatch.step.ifPriced')),
         step('text', { text: t('flow.templates.priceWatch.message') }, t('flow.templates.priceWatch.step.message'), 'msg'),
+        step('end_if', {}, t('flow.skill.end_if')),
+        step('if', { left: '{{price_1.inStock}}', operator: 'equals', right: '0' }, t('flow.templates.priceWatch.step.ifSoldOut')),
+        step('text', { text: t('flow.templates.priceWatch.message.soldOut') }, t('flow.templates.priceWatch.step.soldOut'), 'msg_soldout'),
+        step('end_if', {}, t('flow.skill.end_if')),
         step('if', { left: '{{var.chatId}}', operator: 'is_empty', right: '' }, t('flow.templates.priceWatch.step.ifDesktop')),
         step('notify', {
-          title: `${t('flow.templates.priceWatch.notify.title')} · {{var.priceQuery}}`,
-          body: '{{msg}}',
+          title: `${t('flow.templates.priceWatch.notify.title')} · {{price_1.query}}`,
+          body: '{{msg}}{{msg_soldout}}',
         }, t('flow.templates.priceWatch.step.notify')),
         step('stop', { value: '{{var.chatId}}' }, t('flow.templates.priceWatch.step.stopDesktop')),
         step('end_if', {}, t('flow.skill.end_if')),
-        step('bot', { chatId: '{{var.chatId}}', message: '{{msg}}', attachment: '', attachmentType: 'auto', emitFailFlag: 'false' }, t('flow.templates.step.bot'), 'bot_1'),
+        step('bot', { chatId: '{{var.chatId}}', message: '{{msg}}{{msg_soldout}}', attachment: '', attachmentType: 'auto', emitFailFlag: 'false' }, t('flow.templates.step.bot'), 'bot_1'),
       ],
       ...timestamps(),
     }),
@@ -1286,7 +946,7 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
       trigger: intervalCron(6, 'hours'),
       variables: [
         { ...textVar('netflixUrl', t), placeholder: 'https://www.netflix.com/title/81712068' },
-        { ...chatVar(t), hint: t('flow.templates.netflixWatch.var.chatId.hint') },
+        desktopChatVar(t, 'flow.templates.netflixWatch.var.chatId.hint'),
       ],
       steps: [
         step('mcp', {
@@ -1331,11 +991,13 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
         recipientGuard(t),
         step('js', { code: TESTFLIGHT_STATUS_CODE }, t('flow.templates.testflightWatch.step.read'), 'tf_1'),
         step('stop', { value: '{{tf_1}}' }, t('flow.templates.testflightWatch.step.stopUnread')),
-        step('on_change', { value: '{{tf_1}}' }, t('flow.templates.testflightWatch.step.compare'), 'changed_1'),
+        eachOf('{{tf_1}}', 'item', t('flow.templates.testflightWatch.step.loop')),
+        step('on_change', { value: '{{item.state}}', key: '{{item.link}}' }, t('flow.templates.testflightWatch.step.compare'), 'changed_1'),
         step('stop', { value: '{{changed_1}}' }, t('flow.templates.testflightWatch.step.stopSame')),
-        step('if', { left: '{{tf_1}}', operator: 'not_equals', right: 'none' }, t('flow.templates.testflightWatch.step.ifOpen')),
-        step('bot', { chatId: '{{var.chatId}}', message: t('flow.templates.testflightWatch.message.open'), attachment: '', attachmentType: 'auto', emitFailFlag: 'false' }, t('flow.templates.step.bot'), 'bot_1'),
+        step('if', { left: '{{item.state}}', operator: 'equals', right: 'open' }, t('flow.templates.testflightWatch.step.ifOpen')),
+        step('bot', { chatId: '{{var.chatId}}', message: t('flow.templates.testflightWatch.message.open'), attachment: '', attachmentType: 'auto', emitFailFlag: 'true' }, t('flow.templates.step.bot'), 'bot_1'),
         step('end_if', {}, t('flow.skill.end_if')),
+        step('end_loop', {}, t('flow.skill.end_loop')),
       ],
       ...timestamps(),
     }),
@@ -1372,7 +1034,7 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
         }, t('flow.templates.webMonitor.step.scraper'), 'scraper_1'),
         step('stop', { value: '{{scraper_1}}' }, t('flow.templates.step.stop_noNew')),
         step('loop', { input: '{{scraper_1}}', loopVar: 'item', limitIterations: 'true', maxIterations: '5' }, t('flow.templates.webMonitor.step.loop'), 'loop_1'),
-        step('browser', { url: '{{item.link}}', includeImage: 'true', emitFailFlag: 'true' }, t('flow.templates.webMonitor.step.browser'), 'browser_1'),
+        step('browser', { url: '{{item.link}}', includeImage: 'true', requireAll: 'true', emitFailFlag: 'true' }, t('flow.templates.webMonitor.step.browser'), 'browser_1'),
         ...skipEmpty('flow.templates.webMonitor.step.skipEmpty', t, '{{browser_1}}', 'is_empty'),
         step('llm', llmConfig(articleBriefingPrompt(locale), { emitFailFlag: 'true' }), t('flow.templates.webMonitor.step.llm'), 'llm_1'),
         ...skipEmpty('flow.templates.webMonitor.step.skipFailed', t, '{{llm_1.isFailed}}', 'equals', '1'),
@@ -1437,8 +1099,13 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
         steps: [
           step('stop', { value: '{{input}}' }, t('flow.templates.cmdCouncil.step.needQuestion')),
           ...members,
-          step('llm', llmConfig(councilSynthesisPrompt(locale)), t('flow.templates.cmdCouncil.step.compare'), 'llm_1'),
-          replyStep(t),
+          step('llm', llmConfig(councilSynthesisPrompt(locale), { emitFailFlag: 'true' }), t('flow.templates.cmdCouncil.step.compare'), 'llm_1'),
+          step('if', { left: '{{llm_1.isFailed}}', operator: 'is_true', right: '' }, t('flow.templates.cmdCouncil.step.ifNoCompare')),
+          step('text', {
+            text: [t('flow.templates.cmdCouncil.noCompare'), ...COUNCIL_MEMBERS.map(({ name, key }) => `**${name}**\n{{${key}}}`)].join('\n\n'),
+          }, t('flow.templates.cmdCouncil.step.answers'), 'answers'),
+          step('end_if', {}, t('flow.skill.end_if')),
+          replyStep(t, '{{llm_1}}{{answers}}'),
         ],
         ...timestamps(),
       };
@@ -1464,6 +1131,7 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
         extraTriggers,
         steps: [
           step('browser', { url: '{{input}}', includeImage: 'false', emitFailFlag: 'false' }, t('flow.templates.step.fetchPage'), 'browser_1'),
+          ...answerWithoutAi(t, { left: '{{browser_1}}', operator: 'is_empty', right: '' }, 'cmdSum', 'blank'),
           step('llm', llmConfig(summarizeUrlPrompt(locale)), t('flow.templates.step.summarize'), 'llm_1'),
           replyStep(t),
         ],
@@ -1509,6 +1177,7 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
         extraTriggers,
         steps: [
           step('youtube', { url: '{{input}}' }, t('flow.templates.ytSubs.step.transcript'), 'yt_1'),
+          ...answerWithoutAi(t, { left: '{{yt_1.isFailed}}', operator: 'is_true', right: '' }, 'cmdYt', 'noCaptions'),
           step('llm', llmConfig(ytCommandPrompt(locale)), t('flow.templates.step.summarize'), 'llm_1'),
           replyStep(t),
         ],
@@ -1536,6 +1205,7 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
         extraTriggers,
         steps: [
           step('stock', { symbol: '{{input}}' }, t('flow.templates.step.stock'), 'stock_1'),
+          ...answerWithoutAi(t, { left: '{{stock_1.isFailed}}', operator: 'is_true', right: '' }, 'cmdStock', 'unknown'),
           step('llm', llmConfig(stockQuotePrompt(locale)), t('flow.templates.step.explain'), 'llm_1'),
           replyStep(t),
         ],
@@ -1554,13 +1224,7 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
     setupCount: 1,
     build: (t, locale): FlowDefinition => {
       const { trigger, extraTriggers } = commandTriggers('cur', 'flow.templates.cmdCurrency.desc', t);
-      const reply = (message: string, outputKey: string): SkillInstance => step('bot', {
-        chatId: '{{bot.triggerChatId}}',
-        message,
-        attachment: '',
-        attachmentType: 'auto',
-        emitFailFlag: 'true',
-      }, t('flow.templates.step.reply'), outputKey);
+
       return {
         id: makeId(),
         name: t('flow.templates.cmdCurrency'),
@@ -1573,10 +1237,7 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
           step('js', { code: currencyPartCode('amount') }, t('flow.templates.cmdCurrency.step.amount'), 'cur_amount'),
           step('js', { code: currencyPartCode('base') }, t('flow.templates.cmdCurrency.step.base'), 'cur_base'),
           step('js', { code: currencyPartCode('target') }, t('flow.templates.cmdCurrency.step.target'), 'cur_target'),
-          step('if', { left: '{{cur_base}}', operator: 'is_empty', right: '' }, t('flow.templates.cmdCurrency.step.ifUnreadable')),
-          reply(t('flow.templates.cmdCurrency.usage'), 'bot_usage'),
-          step('end_if', {}, t('flow.skill.end_if')),
-          step('stop', { value: '{{cur_base}}' }, t('flow.templates.cmdCurrency.step.stopUnreadable')),
+          ...answerWithoutAi(t, { left: '{{cur_base}}', operator: 'is_empty', right: '' }, 'cmdCurrency', 'usage'),
           step('forex', {
             base: '{{cur_base}}',
             target: '{{cur_target}}',
@@ -1585,12 +1246,9 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
             period: '',
             date: '',
           }, t('flow.templates.step.forex'), 'fx_1'),
-          step('if', { left: '{{fx_1.isFailed}}', operator: 'equals', right: '1' }, t('flow.templates.cmdCurrency.step.ifUnknown')),
-          reply(t('flow.templates.cmdCurrency.unknown'), 'bot_unknown'),
-          step('end_if', {}, t('flow.skill.end_if')),
-          step('if', { left: '{{fx_1.isFailed}}', operator: 'not_equals', right: '1' }, t('flow.templates.cmdCurrency.step.ifKnown')),
-          reply(t('flow.templates.cmdCurrency.message'), 'bot_1'),
-          step('end_if', {}, t('flow.skill.end_if')),
+          ...answerWithoutAi(t, { left: '{{fx_1.isFailed}}', operator: 'is_true', right: '' }, 'cmdCurrency', 'unknown'),
+          step('text', { text: t('flow.templates.cmdCurrency.message') }, t('flow.templates.cmdCurrency.step.message'), 'answer_1'),
+          replyStep(t, '{{answer_1}}'),
         ],
         ...timestamps(),
       };
@@ -1631,10 +1289,13 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
             burnAfterReading: 'false',
             emitFailFlag: 'false',
           }, t('flow.templates.md.step.render'), 'doc'),
+          step('if', { left: '{{doc.kind}}', operator: 'equals', right: 'link' }, t('flow.templates.md.step.ifLink')),
+          step('text', { text: '{{doc}}' }, t('flow.templates.md.step.link'), 'link'),
+          step('end_if', {}, t('flow.skill.end_if')),
           step('text', { text: '{{doc.summary}}\n{{doc}}' }, t('flow.templates.md.step.reply'), 'reply'),
           step('bot', {
             chatId: '{{bot.triggerChatId}}',
-            message: '{{reply}}',
+            message: '{{doc.summary}}\n{{link}}',
             attachment: '{{file}}',
             attachmentType: 'auto',
             emitFailFlag: 'true',

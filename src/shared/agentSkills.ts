@@ -131,6 +131,10 @@ export function skillTriggerText(skill: Pick<ParsedSkill, 'description' | 'whenT
   return text.length > SKILL_TRIGGER_TEXT_MAX ? `${text.slice(0, SKILL_TRIGGER_TEXT_MAX - 1).trimEnd()}…` : text;
 }
 
+export function skillCatalogLine(name: string, trigger: string): string {
+  return `- ${name}: ${trigger}`;
+}
+
 export function skillBodyForAgent(body: string): string {
   return body
     .replace(/\$\{(?:CLAUDE_SKILL_DIR|SKILL_DIR)\}|\$CLAUDE_SKILL_DIR\b/g, 'SKILL_DIR')
@@ -164,8 +168,14 @@ export interface SkillSummaryView {
   issues: SkillIssue[];
 }
 
+export interface SkillTokenCost {
+  listed: number;
+  loaded: number;
+}
+
 export interface AgentSkillView extends SkillSummaryView {
   enabled: boolean;
+  tokens?: SkillTokenCost;
   source: string;
   installedAt: string;
   update?: string;

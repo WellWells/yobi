@@ -79,7 +79,7 @@ export function infoCardRows(info: ConversationInfo, filePath: string, t: Transl
     [
       ...attachments.shown,
       attachments.more > 0 ? fillTemplate(t('header.menu.info.moreAttachments'), { count: attachments.more }) : '',
-    ].filter(Boolean).join(', '),
+    ].filter(Boolean).join(t('common.listSeparator')),
   ]);
 
   rows.push({

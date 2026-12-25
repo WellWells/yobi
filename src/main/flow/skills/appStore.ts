@@ -1,6 +1,5 @@
-import { config as appConfig } from '../../config';
 import { sendLog } from '../../helpers';
-import { getLangCache, t } from '../../i18n';
+import { t } from '../../i18n';
 import { fetchRawResponse } from '../../pageLoader';
 import { userAgentForUrl } from '../../userAgent';
 import { parseAppStoreUrl } from '../../../shared/linkSites/appStoreLinks';
@@ -17,6 +16,7 @@ import { envelope } from './skillFetch';
 import { NAVIGATION_HEADERS, stayOnHosts } from './siteFetch';
 import { currentStorefront, notSoldError, playLabels, playLanguageFor, storefrontOf } from './storeRegion';
 import type { XRead } from './xReader';
+import { askerLocale, askerStrings } from '../../askerLanguage';
 
 export { defaultStorefrontFor, storefrontOf } from './storeRegion';
 
@@ -212,7 +212,7 @@ async function searchAppStore(term: string, storefront: string, signal?: AbortSi
 }
 
 async function searchGooglePlay(term: string, region: string, signal?: AbortSignal): Promise<AppSearchHit[]> {
-  const params = new URLSearchParams({ q: term, c: 'apps', hl: playLanguageFor(appConfig.locale || 'en-US'), gl: region.toUpperCase() });
+  const params = new URLSearchParams({ q: term, c: 'apps', hl: playLanguageFor(askerLocale() || 'en-US'), gl: region.toUpperCase() });
   const url = `https://${PLAY_HOST}/store/search?${params}`;
   const { status, text } = await fetchRawResponse(url, {
     headers: { 'User-Agent': userAgentForUrl(url), ...NAVIGATION_HEADERS },
@@ -224,7 +224,7 @@ async function searchGooglePlay(term: string, region: string, signal?: AbortSign
 }
 
 export function execAppStore(config: Record<string, string>, signal?: AbortSignal): Promise<string> {
-  const strings = getLangCache();
+  const strings = askerStrings();
   return runAppStoreStep(config, {
     search: searchAppStore,
     read: readAppStoreApp,

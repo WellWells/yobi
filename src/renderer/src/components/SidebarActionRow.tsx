@@ -10,15 +10,16 @@ export interface SidebarActionRowProps extends Omit<React.ComponentPropsWithoutR
   icon: LucideIcon;
   label: string;
   onClick?: () => void;
+  current?: boolean;
   trailing?: React.ReactNode;
   end?: React.ReactNode;
 }
 
 export const SidebarActionRow = React.forwardRef<HTMLButtonElement, SidebarActionRowProps>(({
-  icon: Icon, label, onClick, trailing, end, ...rest
+  icon: Icon, label, onClick, current = false, trailing, end, ...rest
 }, ref) => (
-  <Box className={styles.row}>
-    <UnstyledButton ref={ref} {...rest} className={styles.button} onClick={onClick}>
+  <Box className={styles.row} data-selected={current || undefined}>
+    <UnstyledButton ref={ref} {...rest} aria-current={current ? 'page' : undefined} className={styles.button} onClick={onClick}>
       <Icon size={SIDEBAR_ICON} />
       <Text component="span" fz="var(--font-size-base)" fw={500} truncate>{label}</Text>
       {end && <Box component="span" className={styles.end}>{end}</Box>}

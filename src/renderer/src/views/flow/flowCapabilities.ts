@@ -1,7 +1,6 @@
-import { PROVIDER_LABELS, PROVIDER_URLS, isByokTargetUrl } from '../../../../shared/types';
 import { isShareLinkFormat } from '../../../../shared/shareFormat';
 import { storedMcpAccess } from '../../../../shared/mcpFlowStep';
-import type { FlowDefinition, Provider, SkillInstance, SkillType } from '../../../../shared/types';
+import type { FlowDefinition, SkillInstance, SkillType } from '../../../../shared/types';
 
 export type FlowRisk =
   | 'execute'
@@ -76,28 +75,8 @@ export const FLOW_ACCESS: readonly FlowAccess[] = [
   'readFiles', 'writeFiles', 'screen', 'clipboard', 'sendData', 'thirdPartyAi', 'lineMessages', 'telegramMessages', 'calendar', 'mail',
 ] as const;
 
-export interface NamedModel {
-  url: string;
-  label: string;
-}
-
-export function llmProviderLabel(
-  providerUrl: string | undefined,
-  models: readonly NamedModel[] = [],
-  byokFallback = '',
-): string {
-  const url = (providerUrl ?? '').trim();
-  if (!url) return '';
-  for (const key of Object.keys(PROVIDER_URLS) as Provider[]) {
-    if (PROVIDER_URLS[key] === url) return PROVIDER_LABELS[key];
-  }
-  if (isByokTargetUrl(url)) return models.find((model) => model.url === url)?.label ?? byokFallback;
-  try {
-    return new URL(url).hostname.replace(/^www\./, '');
-  } catch {
-    return '';
-  }
-}
+export { llmProviderLabel } from '../../utils/modelName';
+export type { NamedModel } from '../../utils/modelName';
 
 export interface RiskGroup {
   kind: FlowRisk;
@@ -203,10 +182,10 @@ const SUMMARY_KEYS: Partial<Record<SkillType, string[]>> = {
   almanac: ['date', 'activity'],
   tw_invoice: ['numbers', 'period'],
   app_store: ['query', 'store', 'country'],
-  price_search: ['query', 'exclude', 'minPrice', 'maxPrice'],
+  price_search: ['query', 'variant', 'exclude', 'minPrice', 'maxPrice'],
   loop: ['input'],
   if: ['left', 'operator', 'right'],
-  on_change: ['value'],
+  on_change: ['value', 'key'],
   delay: ['delayMs'],
   comment: ['note'],
 };

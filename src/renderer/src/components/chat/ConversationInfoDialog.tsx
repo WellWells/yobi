@@ -5,6 +5,7 @@ import { useShallow } from 'zustand/react/shallow';
 import type { ConversationDoc } from '../../../../shared/conversationDoc';
 import { formatCardTime } from '../../../../shared/captureCard';
 import { clipboardApi } from '../../api/electronApi';
+import { Z_MODAL } from '../../config/zLayers';
 import { useCopyFeedback } from '../../hooks/useCopyFeedback';
 import { useI18nStore } from '../../store/i18nStore';
 import { formatByteSize } from '../../utils/byteSize';
@@ -28,7 +29,7 @@ interface ConversationInfoDialogProps {
 const NUMERIC = { fontVariantNumeric: 'tabular-nums' } as const;
 
 const Value: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <Text fz="var(--font-size-base)" c="var(--text-primary)" ta="right" style={NUMERIC}>{children}</Text>
+  <Text data-row-value="" fz="var(--font-size-base)" c="var(--text-primary)" ta="right" style={NUMERIC}>{children}</Text>
 );
 
 export const ConversationInfoDialog: React.FC<ConversationInfoDialogProps> = ({
@@ -69,7 +70,7 @@ export const ConversationInfoDialog: React.FC<ConversationInfoDialogProps> = ({
       icon={<Info size={16} />}
       title={t('chat.info.title')}
       size="md"
-      zIndex={90}
+      zIndex={Z_MODAL}
     >
       {info && (
         <Stack gap={14}>
@@ -90,7 +91,7 @@ export const ConversationInfoDialog: React.FC<ConversationInfoDialogProps> = ({
               label={t('chat.info.models')}
               alignStart
               control={(
-                <Group gap={8} justify="flex-end" maw={260}>
+                <Group data-row-value="" gap={8} justify="flex-end" maw={260}>
                   {info.models.map((model) => (
                     <Group key={model.name} gap={4} wrap="nowrap">
                       <ProviderTag provider={model.name} />
@@ -125,7 +126,7 @@ export const ConversationInfoDialog: React.FC<ConversationInfoDialogProps> = ({
               hint={t('chat.info.contextHint')}
               alignStart
               control={(
-                <Stack gap={2} align="flex-end">
+                <Stack data-row-value="" gap={2} align="flex-end">
                   {contextValueText(info, t).map((line) => <Value key={line}>{line}</Value>)}
                 </Stack>
               )}

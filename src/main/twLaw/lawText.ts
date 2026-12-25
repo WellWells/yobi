@@ -1,3 +1,7 @@
+import { articleOrder, foldLawText, parseArticleRef, type ArticleRef } from '../../shared/lawArticle';
+
+export { articleKey, articleOrder, chineseNumber, foldLawText, lawUrl, parseArticleRef, type ArticleRef } from '../../shared/lawArticle';
+
 export interface LawNameEntry {
   id: number;
   name: string;
@@ -56,58 +60,6 @@ export const LAW_ALIASES: Readonly<Record<string, string>> = {
   動保法: '動物保護法',
   資安法: '資通安全管理法',
 };
-
-const CN_DIGITS: Readonly<Record<string, number>> = {
-  零: 0, 〇: 0, 一: 1, 二: 2, 兩: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9,
-};
-const CN_UNITS: Readonly<Record<string, number>> = { 十: 10, 百: 100, 千: 1_000 };
-
-export function chineseNumber(text: string): number | null {
-  if (!text || ![...text].every((ch) => ch in CN_DIGITS || ch in CN_UNITS)) return null;
-  let total = 0;
-  let digit = -1;
-  for (const ch of text) {
-    if (ch in CN_DIGITS) {
-      digit = CN_DIGITS[ch];
-      continue;
-    }
-    total += (digit < 0 ? 1 : digit) * CN_UNITS[ch];
-    digit = -1;
-  }
-  return total + (digit < 0 ? 0 : digit);
-}
-
-export function foldLawText(text: string): string {
-  return text.normalize('NFKC').replace(/台/g, '臺').replace(/\s+/g, '');
-}
-
-export interface ArticleRef {
-  main: number;
-  sub: number;
-}
-
-export function articleKey(ref: ArticleRef): string {
-  return ref.sub > 0 ? `${ref.main}-${ref.sub}` : String(ref.main);
-}
-
-export function articleOrder(ref: ArticleRef): number {
-  return ref.main * 1_000 + ref.sub;
-}
-
-function numberPart(text: string): number | null {
-  if (/^\d+$/.test(text)) return Number(text);
-  return chineseNumber(text);
-}
-
-export function parseArticleRef(text: string): ArticleRef | null {
-  const cleaned = text.normalize('NFKC').replace(/\s+/g, '').replace(/^第/, '').replace(/[條条]/g, '').replace(/之/g, '-');
-  const match = /^([\d零〇一二三四五六七八九兩十百千]+)(?:-([\d零〇一二三四五六七八九兩十百千]+))?$/.exec(cleaned);
-  if (!match) return null;
-  const main = numberPart(match[1]);
-  const sub = match[2] === undefined ? 0 : numberPart(match[2]);
-  if (main === null || sub === null || main <= 0) return null;
-  return { main, sub };
-}
 
 export type ArticleSpecItem = { from: ArticleRef; to: ArticleRef };
 
@@ -185,11 +137,4 @@ export function datasetDate(updateDate: string): string {
 
 export function ymd(compact: string): string {
   return /^\d{8}$/.test(compact) ? `${compact.slice(0, 4)}-${compact.slice(4, 6)}-${compact.slice(6)}` : compact;
-}
-
-export function lawUrl(pcode: string, article?: string): string {
-  const base = 'https://law.moj.gov.tw/LawClass/';
-  return article
-    ? `${base}LawSingle.aspx?pcode=${encodeURIComponent(pcode)}&flno=${encodeURIComponent(article)}`
-    : `${base}LawAll.aspx?pcode=${encodeURIComponent(pcode)}`;
 }

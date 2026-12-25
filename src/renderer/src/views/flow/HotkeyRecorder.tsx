@@ -1,8 +1,10 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { Box, Button, Group } from '@mantine/core';
 import { X } from 'lucide-react';
 import { AppTextInput } from '../../components/AppTextInput';
 import { useComboRecorder } from '../../shortcuts/useComboRecorder';
+import { computerIsMac } from '../../utils/computerPlatform';
+import { comboLabel } from '../../../../shared/shortcuts';
 
 export interface HotkeyRecorderProps {
   value: string;
@@ -11,14 +13,7 @@ export interface HotkeyRecorderProps {
 }
 
 export const HotkeyRecorder: React.FC<HotkeyRecorderProps> = ({ value, onChange, t }) => {
-  const [, setLiveDisplay] = useState('');
-
-  const recorder = useComboRecorder({
-    onCommit: onChange,
-    onAbort: () => setLiveDisplay(''),
-  });
-  const { recording, draft, start, stop, handleKeyDown } = recorder;
-  const liveDisplay = draft;
+  const { recording, draft, start, stop, handleKeyDown } = useComboRecorder({ onCommit: onChange });
 
   return (
     <Group gap={8} align="flex-end" wrap="nowrap">
@@ -28,7 +23,7 @@ export const HotkeyRecorder: React.FC<HotkeyRecorderProps> = ({ value, onChange,
           label={t('flow.trigger.keys')}
           tone={recording ? 'recording' : 'tertiary'}
           mono
-          value={recording ? liveDisplay : value}
+          value={recording ? draft : comboLabel(value, computerIsMac)}
           onKeyDown={handleKeyDown}
           onFocus={start}
           onBlur={stop}

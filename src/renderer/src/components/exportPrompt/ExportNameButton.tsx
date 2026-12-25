@@ -1,5 +1,6 @@
 import React, { Fragment, useState } from 'react';
-import { ActionIcon, Menu } from '@mantine/core';
+import { ActionIcon } from '@mantine/core';
+import { Menu } from '../AppMenu';
 import { Check, Sparkles } from 'lucide-react';
 import { TooltipTarget } from '../TooltipTarget';
 import { getByokTypeIcon, getModelIconByUrl } from '../../config/models';

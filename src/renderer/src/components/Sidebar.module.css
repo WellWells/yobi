@@ -10,8 +10,10 @@
   user-select: none;
 }
 
-.fileItem:hover {
-  background: var(--mantine-color-default-hover);
+@media (hover: hover) {
+  .fileItem:hover {
+    background: var(--mantine-color-default-hover);
+  }
 }
 
 .fileItem:focus-visible {
@@ -38,14 +40,23 @@
   transition: opacity 0.1s ease;
 }
 
-.fileItem:hover .rowMore,
 .fileItem[data-menu-open='true'] .rowMore,
 .rowMore:focus-visible {
   opacity: 1;
   pointer-events: auto;
 }
 
-.fileItem:hover .preview,
+@media (hover: hover) {
+  .fileItem:hover .rowMore {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .fileItem:hover .preview {
+    padding-right: 22px;
+  }
+}
+
 .fileItem[data-menu-open='true'] .preview,
 .fileItem:has(.rowMore:focus-visible) .preview {
   padding-right: 22px;
@@ -68,10 +79,15 @@
   flex-shrink: 0;
 }
 
-.fileItem:hover .unreadDot,
 .fileItem[data-menu-open='true'] .unreadDot,
 .fileItem:has(.rowMore:focus-visible) .unreadDot {
   visibility: hidden;
+}
+
+@media (hover: hover) {
+  .fileItem:hover .unreadDot {
+    visibility: hidden;
+  }
 }
 
 .folderItem {
@@ -84,8 +100,10 @@
   transition: background 0.15s ease;
 }
 
-.folderItem:hover {
-  background: var(--mantine-color-default-hover);
+@media (hover: hover) {
+  .folderItem:hover {
+    background: var(--mantine-color-default-hover);
+  }
 }
 
 .folderItem:focus-visible {
@@ -113,11 +131,17 @@
   transition: opacity 0.1s ease;
 }
 
-.folderItem:hover .folderMore,
 .folderItem[data-menu-open='true'] .folderMore,
 .folderMore:focus-visible {
   opacity: 1;
   pointer-events: auto;
+}
+
+@media (hover: hover) {
+  .folderItem:hover .folderMore {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 
 .folderCount {
@@ -126,10 +150,15 @@
   text-align: right;
 }
 
-.folderItem:hover .folderCount,
 .folderItem[data-menu-open='true'] .folderCount,
 .folderItem:has(.folderMore:focus-visible) .folderCount {
   visibility: hidden;
+}
+
+@media (hover: hover) {
+  .folderItem:hover .folderCount {
+    visibility: hidden;
+  }
 }
 
 .timestamp {
@@ -156,8 +185,10 @@
   transition: background 0.15s ease;
 }
 
-.sectionRow:hover {
-  background: var(--mantine-color-default-hover);
+@media (hover: hover) {
+  .sectionRow:hover {
+    background: var(--mantine-color-default-hover);
+  }
 }
 
 .sectionItem {
@@ -191,6 +222,12 @@
   flex-shrink: 0;
 }
 
+@media (pointer: coarse) {
+  .sectionActions {
+    gap: 20px;
+  }
+}
+
 .sectionRow:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
@@ -203,4 +240,18 @@
 
 .sectionChevron[data-collapsed='true'] {
   transform: rotate(-90deg);
+}
+
+:global([data-pushes]) .fileItem,
+:global([data-pushes]) .folderItem {
+  padding: 0.625rem 0.75rem;
+  border-radius: 0.875rem;
+}
+
+:global([data-pushes]) .sectionItem {
+  padding: 0.5rem 0.75rem;
+}
+
+:global([data-pushes]) .fileItem .providerMark {
+  display: none;
 }

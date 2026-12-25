@@ -12,6 +12,7 @@ import { IPC, PROVIDER_URLS, isByokTargetUrl, providerFromUrl } from '../shared/
 import { themeBackground } from '../shared/themes';
 import { config } from './config';
 import { activeCombos, fromElectronInput, matchesCombo, shortcutById } from '../shared/shortcuts';
+import { SHOWS_UNTRIED } from '../shared/untried';
 import { isHotkeyPaused } from './hotkey';
 import { restoredWindowOptions, shouldStartMaximized, trackWindowBounds } from './windowBounds';
 import { llmLane } from './flow/lanes';
@@ -19,8 +20,8 @@ import { forwardTrackpadGestures } from './trackpadGesture';
 import { pinPageZoom } from './pageZoom';
 import { watchSystemTextScale } from './systemTextScale';
 import { deferSignInPrompt } from './deferredSignIn';
+import { WORKER_PARTITION } from './workerPartition';
 
-const WORKER_PARTITION = 'persist:gemini';
 type WorkerWindowMode = 'automation' | 'interactive';
 
 type AppLinkOpener = (url: string) => boolean;
@@ -102,6 +103,7 @@ export function createMainWindow(options?: MainWindowOptions): void {
     icon: getWindowIcon(),
     webPreferences: {
       preload: preloadPath,
+      additionalArguments: isDev ? [SHOWS_UNTRIED] : [],
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,

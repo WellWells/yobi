@@ -7,6 +7,7 @@ import type { MemoryExportFileResult } from '../../shared/memoryTransfer';
 import { normalizeMemoryNotes } from '../../shared/userMemory';
 import type { BotSelfChange, MemoryEditFailure, MemoryEditResult, UserMemorySnapshot } from '../../shared/userMemory';
 import { writeFileAtomic } from '../atomicWrite';
+import { endWithdrawnBotWork } from '../botPermissions';
 import { buildSafeFileNameFromTitle } from '../files';
 import { getMainWindow, sendLog, sendToRenderer } from '../helpers';
 import { getLangCache, localizeUserFacingError, t } from '../i18n';
@@ -38,6 +39,14 @@ async function edit(apply: (state: UserMemoryState) => MemoryStateOutcome): Prom
   return refused.reason ? { ok: false, reason: refused.reason, snapshot } : { ok: true, snapshot };
 }
 
+function editShown(rawId: unknown, shown: unknown, apply: (state: UserMemoryState, id: string) => MemoryStateOutcome): Promise<MemoryEditResult> {
+  const id = String(rawId ?? '');
+  return edit((state) => {
+    const current = state.entries.find((entry) => entry.id === id);
+    return current && current.text !== shown ? { ok: false, reason: 'changed' } : apply(state, id);
+  });
+}
+
 async function exportToFile(): Promise<MemoryExportFileResult> {
   const { entries } = await loadUserMemory();
   if (entries.length === 0) return { status: 'empty' };
@@ -58,16 +67,18 @@ async function exportToFile(): Promise<MemoryExportFileResult> {
   }
 }
 
+export async function applyMemoryEnabled(enabled: unknown): Promise<UserMemorySnapshot> {
+  const { state } = await updateUserMemory((current) => ({ state: { ...current, enabled: enabled === true }, result: true }));
+  sendLog(`🧠 [Memory] ${state.enabled ? 'enabled' : 'disabled'}`);
+  return memorySnapshot(state);
+}
+
 export function registerMemoryHandlers(onBotSelfChanged?: () => void): void {
   onUserMemoryChanged((state) => sendToRenderer(IPC.MEMORY_CHANGED, memorySnapshot(state)));
 
   ipcMain.handle(IPC.MEMORY_GET, async (): Promise<UserMemorySnapshot> => memorySnapshot(await loadUserMemory()));
 
-  ipcMain.handle(IPC.MEMORY_SET_ENABLED, async (_event, enabled: boolean): Promise<UserMemorySnapshot> => {
-    const { state } = await updateUserMemory((current) => ({ state: { ...current, enabled: enabled === true }, result: true }));
-    sendLog(`🧠 [Memory] ${state.enabled ? 'enabled' : 'disabled'}`);
-    return memorySnapshot(state);
-  });
+  ipcMain.handle(IPC.MEMORY_SET_ENABLED, (_event, enabled: boolean): Promise<UserMemorySnapshot> => applyMemoryEnabled(enabled));
 
   ipcMain.handle(IPC.MEMORY_ADD, (_event, text: string) => edit((state) => addMemoryEntry(
     state,
@@ -75,14 +86,14 @@ export function registerMemoryHandlers(onBotSelfChanged?: () => void): void {
     { source: 'manual', now: new Date().toISOString() },
   )));
 
-  ipcMain.handle(IPC.MEMORY_UPDATE, (_event, id: string, text: string) => edit((state) => editMemoryEntry(
+  ipcMain.handle(IPC.MEMORY_UPDATE, (_event, rawId: string, text: string, shown: string) => editShown(rawId, shown, (state, id) => editMemoryEntry(
     state,
-    String(id ?? ''),
+    id,
     String(text ?? ''),
     { now: new Date().toISOString(), byUser: true },
   )));
 
-  ipcMain.handle(IPC.MEMORY_DELETE, (_event, id: string) => edit((state) => removeMemoryEntry(state, String(id ?? ''))));
+  ipcMain.handle(IPC.MEMORY_DELETE, (_event, rawId: string, shown: string) => editShown(rawId, shown, removeMemoryEntry));
 
   ipcMain.handle(IPC.MEMORY_CLEAR, async (): Promise<UserMemorySnapshot> => {
     const { state } = await updateUserMemory((current) => (
@@ -107,7 +118,10 @@ export function registerMemoryHandlers(onBotSelfChanged?: () => void): void {
     const userId = String(raw?.userId ?? '').trim();
     if (!platform || !userId || typeof raw?.self !== 'boolean') return memorySnapshot(await loadUserMemory());
     const { state, changed } = await setBotSelfMark(platform, userId, raw.self);
-    if (changed) onBotSelfChanged?.();
+    if (changed) {
+      onBotSelfChanged?.();
+      void endWithdrawnBotWork(platform);
+    }
     return memorySnapshot(state);
   });
 }

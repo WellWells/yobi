@@ -126,6 +126,14 @@ export function accountForFolder(ledger: LedgerView, folderPath: string): MailId
   return byLocal.length === 1 ? byLocal[0] : undefined;
 }
 
+export function actingIdentity(tool: string, args: Args, ledger: LedgerView): MailIdentity | undefined {
+  const from = str(args.from);
+  if (from) return findIdentity(ledger, from);
+  if (tool === 'replyToMessage' || tool === 'forwardMessage') return accountForFolder(ledger, str(args.folderPath));
+  const all = identities(ledger);
+  return all.length === 1 ? all[0] : undefined;
+}
+
 export function emailsIn(text: string): string[] {
   return (text.match(/[^\s<>,;:"'()]+@[^\s<>,;:"'()]+\.[a-z]{2,}/gi) ?? []).map((email) => email.toLowerCase());
 }

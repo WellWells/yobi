@@ -1,4 +1,4 @@
-export type NativeCall = 'login' | 'accounts' | 'sync' | 'follow' | 'history' | 'poll';
+export type NativeCall = 'login' | 'accounts' | 'sync' | 'follow' | 'history' | 'poll' | 'command';
 
 export interface NativeAccount {
   id: string;
@@ -123,7 +123,8 @@ export interface NativeHistoryStatus {
   ended?: boolean;
   line_running: boolean;
   db_path: string;
-  db_size: number;
+  db_size_bytes: number;
+  messages?: number;
   db_modified_at?: string;
   wal_modified_at?: string;
   key_cached: boolean;

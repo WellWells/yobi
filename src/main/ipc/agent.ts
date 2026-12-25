@@ -1,18 +1,18 @@
+import { registerAgentAccess } from './agentAccess';
 import { ipcMain } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { IPC } from '../../shared/types';
-import type { AgentCommandResult, AgentRunState, AgentRunSummary } from '../../shared/types';
+import type { AgentCommandResult, AgentRunState, AgentRunSummary, AgentTurnRecord } from '../../shared/types';
 import { config } from '../config';
 import { resolveMcpCommandName } from '../../shared/mcpCommand';
 import { BUILTIN_AGENT_COMMAND } from '../../shared/types';
 import { findBuiltinConnector } from '../../shared/builtinConnectors';
 import { readKnowledgeFileScope, splitKnowledgeIds } from '../../shared/knowledgeBase';
-
-function configuredKnowledgeIds(ids: readonly string[]): string[] {
-  return ids.filter((id) => config.knowledgeBases.some((kb) => kb.id === id));
-}
+import { configuredKnowledgeIds, knowledgeStillThere } from '../chat/conversationScope';
 import { loadLanguageData, t } from '../i18n';
-import { cancelAllAgentConfirms, redirectAgentConfirms } from '../chat/agentConfirmBridge';
+import { cancelAgentConfirmsOf, redirectAgentConfirms } from '../chat/agentConfirmBridge';
+import { beginChatRun, chatRuns, mayWriteToRun } from '../chat/chatRuns';
+import { readsWholeDisk } from '../webClient/webCaller';
 import { postNote, takeBackNotes } from '../flow/agent/runNotes';
 import { executeAgentRun } from '../chat/agentCommand';
 import { mergeConversationThread } from '../chat/conversationStore';
@@ -22,14 +22,17 @@ import { listOutputFiles } from '../files';
 import { normalizeAiUrl, sendLog, sendToRenderer } from '../helpers';
 import { discardEmptyConversation } from '../output';
 import { isTempChatMode } from '../tempChat';
+import { asAskedNow, asRunWasAsked } from '../tempChatScope';
 import { clearTrustedShellCommands, removeTrustedShellCommand, trustedShellCommands } from '../chat/trustedCommands';
 import type { TrustedCommand } from '../../shared/trustedCommands';
 import {
   abortRun,
   applyAnswer,
+  askedOfRun,
   deleteRunState,
   dropUnansweredAsk,
   isBotRun,
+  keepWithTempChat,
   listInterruptedRuns,
   listResumableRuns,
   loadRunState,
@@ -52,22 +55,21 @@ interface AskedRun {
   again?: boolean;
 }
 
-function askedOf(state: AgentRunState, prompt: string, again = false): AskedRun {
+function askedOf(state: AgentRunState, again = false): AskedRun {
   return {
     conversationPath: state.conversationPath,
     conversationId: state.conversationId,
-    prompt,
+    ...askedOfRun(state),
     runId: state.runId,
     command: state.mcpCommandName?.trim() || BUILTIN_AGENT_COMMAND,
-    attachments: state.attachments,
     again,
   };
 }
 
-async function settleUnanswered(result: AgentCommandResult, asked: AskedRun): Promise<AgentCommandResult> {
+async function settleUnanswered({ madeChanges, ...result }: AgentCommandResult & { madeChanges?: true }, asked: AskedRun): Promise<AgentCommandResult> {
   const takenBack = asked.runId ? takenBackRuns.delete(asked.runId) : false;
   if (result.success || !asked.conversationPath || isTempChatMode()) return result;
-  if (takenBack) {
+  if (takenBack && !madeChanges) {
     if (await discardEmptyConversation(asked.conversationPath, asked.runId)) sendToRenderer(IPC.FILE_LIST, await listOutputFiles());
     return result;
   }
@@ -107,14 +109,15 @@ async function keepInterruptedRuns(): Promise<void> {
       state.error = error;
       state.updatedAt = new Date().toISOString();
       await saveRunState(state);
+      const { prompt, attachments } = askedOfRun(state);
       await keepFailedTurn({
         conversationPath: state.conversationPath,
         ...(state.conversationId ? { conversationId: state.conversationId } : {}),
-        prompt: state.goal,
+        prompt,
         error,
         runId: state.runId,
         command: state.mcpCommandName?.trim() || BUILTIN_AGENT_COMMAND,
-        ...(state.attachments?.length ? { attachments: state.attachments } : {}),
+        ...(attachments.length > 0 ? { attachments } : {}),
         again: true,
       });
     }
@@ -148,6 +151,7 @@ export function resolveDisclosedServers(serverIds: readonly string[] | undefined
 }
 
 export function registerAgentHandlers(ctx: IpcContext): void {
+  registerAgentAccess(ctx);
   void pruneOldRuns(Date.now()).then(keepInterruptedRuns);
 
   ipcMain.handle(IPC.AGENT_TRUSTED_COMMANDS_LIST, (): readonly TrustedCommand[] => trustedShellCommands());
@@ -158,7 +162,7 @@ export function registerAgentHandlers(ctx: IpcContext): void {
 
   ipcMain.handle(
     IPC.AGENT_RUN,
-    async (
+    (
       _event,
       rawGoal: string,
       targetUrl?: string,
@@ -169,7 +173,7 @@ export function registerAgentHandlers(ctx: IpcContext): void {
       web?: boolean,
       knowledgeOnly?: boolean,
       knowledgeFiles?: unknown,
-    ): Promise<AgentCommandResult> => {
+    ): Promise<AgentCommandResult> => asAskedNow(async () => {
       const goal = (rawGoal ?? '').trim();
       const strings = (await loadLanguageData(config.locale)) ?? {};
       if (!goal) return { success: false, error: t(strings, 'agent.error.empty') };
@@ -185,7 +189,8 @@ export function registerAgentHandlers(ctx: IpcContext): void {
         return refused(t(strings, 'mcp.command.unknownServer'));
       }
       const knowledgeIds = configuredKnowledgeIds(split.knowledge);
-      const onlyKnowledge = knowledgeOnly === true && knowledgeIds.length > 0;
+      const onlyKnowledge = knowledgeOnly === true;
+      if (onlyKnowledge && knowledgeIds.length === 0) return refused(t(strings, 'agent.error.knowledgeGone'));
       const knowledgeScope = onlyKnowledge ? readKnowledgeFileScope(knowledgeFiles, knowledgeIds) : undefined;
 
       const now = new Date().toISOString();
@@ -205,38 +210,79 @@ export function registerAgentHandlers(ctx: IpcContext): void {
         createdAt: now,
         updatedAt: now,
       };
-      let settling: Promise<unknown> | null = null;
-      const releaseQuit = keepQuestionAtQuit(() => {
-        if (!state.conversationPath || isTempChatMode()) return null;
-        if (state.status !== 'running' || takenBackRuns.has(state.runId)) return settling;
-        return saveRunState(state);
-      });
-      try {
-        const running = (async (): Promise<AgentCommandResult> => {
-          const result = await executeAgentRun(deps, { state, strings, readAnywhere: true });
-          await closeUnanswered(state, result);
-          return settleUnanswered(result, askedOf(state, goal));
-        })();
-        settling = running;
-        return await running;
-      } finally {
-        releaseQuit();
-      }
-    },
+      keepWithTempChat(state);
+      return seeThrough(state, strings);
+    }, conversationPath),
   );
 
-  ipcMain.handle(IPC.AGENT_RESUME, async (_event, runId: string, rawAnswer?: string, providerUrl?: unknown): Promise<AgentCommandResult> => {
-    const strings = (await loadLanguageData(config.locale)) ?? {};
+  async function seeThrough(
+    state: AgentRunState, strings: Record<string, string>, resuming?: { resumeFrom: AgentTurnRecord[]; again: boolean },
+  ): Promise<AgentCommandResult> {
+    const { prompt, attachments } = askedOfRun(state);
+    const endRun = beginChatRun({
+      id: state.runId,
+      kind: 'agent',
+      conversationPath: state.conversationPath ?? '',
+      prompt,
+      ...(attachments.length > 0 ? { attachments } : {}),
+    });
+    let settling: Promise<unknown> | null = null;
+    const releaseQuit = keepQuestionAtQuit(() => {
+      if (!state.conversationPath || isTempChatMode()) return null;
+      if (state.status !== 'running' || takenBackRuns.has(state.runId)) return settling;
+      return saveRunState(state);
+    });
+    try {
+      const running = (async (): Promise<AgentCommandResult> => {
+        const result = await executeAgentRun(deps, {
+          state,
+          ...(resuming ? { resumeFrom: resuming.resumeFrom } : {}),
+          strings,
+          readAnywhere: readsWholeDisk(),
+          ownConversations: true,
+        });
+        await closeUnanswered(state, result);
+        return settleUnanswered(result, askedOf(state, resuming?.again));
+      })();
+      settling = running;
+      return await running;
+    } finally {
+      releaseQuit();
+      endRun();
+    }
+  }
+
+  ipcMain.handle(IPC.AGENT_RESUME, (_event, runId: string, rawAnswer?: string, providerUrl?: unknown, rawFiles?: unknown): Promise<AgentCommandResult> => {
     const id = (runId ?? '').trim();
+    const files = Array.isArray(rawFiles) ? rawFiles.filter((file): file is string => typeof file === 'string' && file !== '') : [];
+    return asRunWasAsked(id, () => resumeRun(id, files, rawAnswer, providerUrl));
+  });
+
+  async function resumeRun(id: string, files: readonly string[], rawAnswer?: string, providerUrl?: unknown): Promise<AgentCommandResult> {
+    const strings = (await loadLanguageData(config.locale)) ?? {};
     const state = id ? await loadRunState(id) : null;
-    if (!state || runHasEnded(state)) return { success: false, error: t(strings, 'agent.error.notResumable') };
+    if (!state || runHasEnded(state) || chatRuns().some((run) => run.id === id)) return { success: false, error: t(strings, 'agent.error.notResumable') };
     if (isBotRun(state)) {
       sendLog(`[agent] run ${id} not resumed on the desktop: it came from a bot chat`);
       return { success: false, error: t(strings, 'agent.error.notResumable') };
     }
     const answer = (rawAnswer ?? '').trim();
-    const asked = askedOf(state, answer || state.goal, !answer);
-    const refused = (error: string): Promise<AgentCommandResult> => settleUnanswered({ success: false, error }, asked);
+    if (answer) {
+      state.reply = { text: answer, files: files.length };
+      if (files.length > 0) state.attachments = [...(state.attachments ?? []), ...files];
+    }
+    state.turns = answer ? applyAnswer(state.turns, answer, { numbered: true }) : dropUnansweredAsk(state.turns);
+    state.status = 'running';
+    state.error = undefined;
+    state.errorDetail = undefined;
+    state.failure = undefined;
+    state.usage = undefined;
+    state.updatedAt = new Date().toISOString();
+    const refused = async (error: string): Promise<AgentCommandResult> => {
+      const result = { success: false, error };
+      await closeUnanswered(state, result);
+      return settleUnanswered(result, askedOf(state, !answer));
+    };
     const persisted = readRunConnectors(state);
     if (persisted.length > 0) {
       const still = resolveDisclosedServers(persisted);
@@ -244,32 +290,12 @@ export function registerAgentHandlers(ctx: IpcContext): void {
       state.mcpServerIds = still.ids;
       state.mcpCommandName = still.command;
     }
-    if (state.knowledgeIds?.length) state.knowledgeIds = configuredKnowledgeIds(state.knowledgeIds);
-    if (state.knowledgeOnly && !state.knowledgeIds?.length) return refused(t(strings, 'agent.error.notResumable'));
-    if (state.knowledgeFiles) {
-      const kept = readKnowledgeFileScope(state.knowledgeFiles, state.knowledgeIds ?? []);
-      if (!kept) return refused(t(strings, 'agent.error.notResumable'));
-      state.knowledgeFiles = kept;
-    }
+    const knowledge = knowledgeStillThere(state);
+    if (!knowledge) return refused(t(strings, 'agent.error.notResumable'));
+    Object.assign(state, knowledge);
     if (typeof providerUrl === 'string' && providerUrl.trim()) state.providerUrl = normalizeAiUrl(providerUrl);
-    const resumeFrom = answer ? applyAnswer(state.turns, answer, { numbered: true }) : dropUnansweredAsk(state.turns);
-    state.turns = resumeFrom;
-    state.status = 'running';
-    state.error = undefined;
-    state.errorDetail = undefined;
-    state.failure = undefined;
-    state.usage = undefined;
-    state.updatedAt = new Date().toISOString();
-    const result = await executeAgentRun(deps, {
-      state,
-      resumeFrom,
-      strings,
-      deliveredPrompt: answer || state.goal,
-      readAnywhere: true,
-    });
-    await closeUnanswered(state, result);
-    return settleUnanswered(result, askedOf(state, asked.prompt, asked.again));
-  });
+    return seeThrough(state, strings, { resumeFrom: state.turns, again: !answer });
+  }
 
   ipcMain.handle(IPC.AGENT_CANCEL, async (_event, runId: string, takeBack?: unknown): Promise<boolean> => {
     const id = (runId ?? '').trim();
@@ -278,12 +304,12 @@ export function registerAgentHandlers(ctx: IpcContext): void {
       takenBackRuns.add(id);
       takeBackNotes(id);
     }
-    if (aborted) cancelAllAgentConfirms('the run was cancelled');
+    if (aborted) cancelAgentConfirmsOf(id);
     return aborted;
   });
 
   ipcMain.handle(IPC.AGENT_NOTE, async (_event, runId: unknown, text: unknown): Promise<boolean> => {
-    if (typeof runId !== 'string' || typeof text !== 'string') return false;
+    if (typeof runId !== 'string' || typeof text !== 'string' || !mayWriteToRun(runId.trim())) return false;
     if (!postNote(runId.trim(), text)) return false;
     const closed = redirectAgentConfirms(runId.trim());
     sendLog(`✍️ [Agent] the user wrote to the run while it worked${closed > 0 ? ' — its confirmation set aside' : ''}`);
@@ -321,11 +347,9 @@ export function registerAgentHandlers(ctx: IpcContext): void {
       const target = (filePath ?? '').trim();
       if (!target) return false;
       try {
-        const split = splitKnowledgeIds(serverIds);
-        const { ids } = resolveDisclosedServers(split.servers);
-        const kb = configuredKnowledgeIds(split.knowledge);
+        const { servers, knowledge: kb } = splitKnowledgeIds(serverIds);
         await mergeConversationThread(target, {
-          ...(ids.length > 0 ? { mcp: ids } : { mcp: undefined }),
+          mcp: servers.length > 0 ? [...new Set(servers)] : undefined,
           kb: kb.length > 0 ? kb : undefined,
           kbOnly: knowledgeOnly === true && kb.length > 0 ? true : undefined,
           kbFiles: knowledgeOnly === true ? readKnowledgeFileScope(knowledgeFiles, kb) : undefined,

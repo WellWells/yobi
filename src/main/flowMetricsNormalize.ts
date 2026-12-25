@@ -7,9 +7,11 @@ import type {
   FlowMetricsSnapshot,
   FlowRunMetrics,
   FlowStepMetrics,
+  FlowTokens,
 } from '../shared/flowMetrics';
 import { FLOW_ERROR_REASONS, MAX_ERROR_SAMPLES, MAX_SAMPLE_CHARS, zeroFlowRun } from '../shared/flowMetrics';
 import { toCount } from './metricsNormalize';
+import { MAX_MANUAL_PER_DAY, isManualClock } from '../shared/flowHabits';
 
 const DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
 const REASON_SET = new Set<string>(FLOW_ERROR_REASONS);
@@ -94,13 +96,25 @@ function normalizeLastRun(raw: unknown): FlowLastRun | undefined {
   return last;
 }
 
-function normalizeFlow(raw: unknown): FlowRunMetrics {
+function normalizeTokens(raw: unknown): FlowTokens | undefined {
+  const obj = asObject(raw);
+  const tokens: FlowTokens = { input: toCount(obj.input), output: toCount(obj.output), runs: toCount(obj.runs) };
+  return tokens.runs > 0 && tokens.input + tokens.output > 0 ? tokens : undefined;
+}
+
+function normalizeFlow(raw: unknown, daily: boolean): FlowRunMetrics {
   const obj = asObject(raw);
   const flow = zeroFlowRun();
   flow.runs = normalizeCounts(obj.runs);
   flow.degraded = toCount(obj.degraded);
   const last = normalizeLastRun(obj.last);
   if (last) flow.last = last;
+  const tokens = normalizeTokens(obj.tokens);
+  if (tokens) flow.tokens = tokens;
+  if (daily && Array.isArray(obj.manual)) {
+    const manual = obj.manual.filter(isManualClock).slice(0, MAX_MANUAL_PER_DAY);
+    if (manual.length > 0) flow.manual = manual;
+  }
   for (const [stepId, entry] of Object.entries(asObject(obj.steps))) {
     if (!stepId) continue;
     const step = normalizeStep(entry);
@@ -109,10 +123,10 @@ function normalizeFlow(raw: unknown): FlowRunMetrics {
   return flow;
 }
 
-function normalizeFlowMap(raw: unknown): Record<string, FlowRunMetrics> {
+function normalizeFlowMap(raw: unknown, daily: boolean): Record<string, FlowRunMetrics> {
   const flows: Record<string, FlowRunMetrics> = {};
   for (const [flowId, entry] of Object.entries(asObject(raw))) {
-    if (flowId) flows[flowId] = normalizeFlow(entry);
+    if (flowId) flows[flowId] = normalizeFlow(entry, daily);
   }
   return flows;
 }
@@ -127,11 +141,15 @@ export function normalizeFlowSnapshot(raw: unknown): FlowMetricsSnapshot {
   const daily: Record<string, Record<string, FlowRunMetrics>> = {};
   for (const [date, entry] of Object.entries(asObject(obj.daily))) {
     if (!DATE_KEY.test(date)) continue;
-    daily[date] = normalizeFlowMap(entry);
+    daily[date] = normalizeFlowMap(entry, true);
   }
   return {
-    flows: normalizeFlowMap(obj.flows),
+    flows: normalizeFlowMap(obj.flows, false),
     daily,
     since: normalizeSince(obj.since, daily),
+    tokensSince: typeof obj.tokensSince === 'string' && DATE_KEY.test(obj.tokensSince) ? obj.tokensSince : '',
+    ...(Array.isArray(obj.habitDismissed)
+      ? { habitDismissed: obj.habitDismissed.filter((id): id is string => typeof id === 'string' && id !== '') }
+      : {}),
   };
 }

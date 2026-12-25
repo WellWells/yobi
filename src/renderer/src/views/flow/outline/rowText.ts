@@ -1,5 +1,6 @@
-import type { FlowDefinition, SkillInstance } from '../../../../../shared/types';
+import type { FlowDefinition, McpServerView, SkillInstance } from '../../../../../shared/types';
 import type { AgentSkillView } from '../../../../../shared/agentSkills';
+import { connectorStepNames } from '../connectorStep';
 import { llmProviderLabel, type NamedModel } from '../flowCapabilities';
 import { flowSkillName } from '../flowSkillChoices';
 import { isNamed, stepSummary, type StepSummaryContext } from '../stepSummary';
@@ -16,6 +17,7 @@ export function summaryContext(
   models: readonly NamedModel[],
   locale: string,
   skills: readonly AgentSkillView[] | null = null,
+  servers: readonly McpServerView[] = [],
 ): Omit<StepSummaryContext, 'index'> {
   return {
     t,
@@ -23,8 +25,11 @@ export function summaryContext(
     variables: flow.variables ?? [],
     triggers: [flow.trigger, ...(flow.extraTriggers ?? [])],
     locale,
-    ...(skills ? { lookup: { skillName: (name: string) => flowSkillName(skills, name, t) } } : {}),
-    modelLabel: (step) => (step.config.provider ? llmProviderLabel(step.config.provider, models, t('flow.step.byokProvider')) : undefined),
+    lookup: {
+      ...connectorStepNames(servers, t),
+      ...(skills ? { skillName: (name: string) => flowSkillName(skills, name, t) } : {}),
+    },
+    modelLabel: (step) => (step.config.provider ? llmProviderLabel(step.config.provider, models) : undefined),
   };
 }
 

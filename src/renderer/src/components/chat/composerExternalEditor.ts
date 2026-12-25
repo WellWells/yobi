@@ -46,6 +46,8 @@ export function routeEditorEvent(
 export function useExternalEditor(handlers: ExternalEditorHandlers): ExternalEditor {
   const [editing, setEditing] = useState(false);
   const idRef = useRef<string | null>(null);
+  const openingRef = useRef<symbol | null>(null);
+  const savedRef = useRef<string | null>(null);
   const handlersRef = useRef(handlers);
   handlersRef.current = handlers;
 
@@ -54,31 +56,53 @@ export function useExternalEditor(handlers: ExternalEditorHandlers): ExternalEdi
     setEditing(id !== null);
   }, []);
 
+  const receive = useCallback((text: string | null, closed: boolean): void => {
+    if (text !== null) savedRef.current = text;
+    handlersRef.current.onText(text, closed);
+  }, []);
+
   useEffect(() => composerEditorApi.onEvent((event) => {
-    if (routeEditorEvent(event, idRef.current, handlersRef.current) === 'ended') settle(null);
-  }), [settle]);
+    const route = routeEditorEvent(event, idRef.current, { onText: receive, onFailed: () => handlersRef.current.onFailed() });
+    if (route === 'ended') settle(null);
+  }), [receive, settle]);
 
   useEffect(() => () => {
+    openingRef.current = null;
     if (idRef.current) void composerEditorApi.finish(idRef.current);
   }, []);
 
-  const open = useCallback(async (text: string): Promise<void> => {
-    const id = await composerEditorApi.open(text);
-    if (!id) {
-      settle(null);
-      handlersRef.current.onFailed();
-      return;
-    }
-    settle(id);
-  }, [settle]);
-
   const finish = useCallback(async (apply: boolean): Promise<void> => {
     const id = idRef.current;
+    if (!apply) {
+      openingRef.current = null;
+      settle(null);
+    }
     if (!id) return;
-    settle(null);
     const text = await composerEditorApi.finish(id);
-    if (apply) handlersRef.current.onText(text, true);
-  }, [settle]);
+    if (idRef.current !== id) return;
+    settle(null);
+    receive(text, true);
+  }, [receive, settle]);
+
+  const open = useCallback(async (text: string): Promise<void> => {
+    if (openingRef.current) return;
+    const press = Symbol('press');
+    openingRef.current = press;
+    try {
+      savedRef.current = null;
+      await finish(true);
+      if (openingRef.current !== press) return;
+      const id = await composerEditorApi.open(savedRef.current ?? text);
+      if (openingRef.current !== press) {
+        if (id) void composerEditorApi.finish(id);
+        return;
+      }
+      settle(id);
+      if (!id) handlersRef.current.onFailed();
+    } finally {
+      if (openingRef.current === press) openingRef.current = null;
+    }
+  }, [finish, settle]);
 
   return { editing, open, finish };
 }

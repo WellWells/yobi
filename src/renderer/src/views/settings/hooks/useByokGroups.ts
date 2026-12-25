@@ -1,7 +1,6 @@
 import { useCallback, useState } from 'react';
 import { byokApi } from '../../../api/electronApi';
 import { useAppStore } from '../../../store/appStore';
-import { DEFAULT_MODEL_URL } from '../../../config/models';
 import { buildByokGroupUrl } from '../../../../../shared/types';
 import type { ByokGroupSnapshot, ByokInstanceSnapshot, ByokSettingsSnapshot } from '../../../../../shared/types';
 
@@ -52,7 +51,7 @@ export function useByokGroups(
 
   const formValid = form !== null
     && form.name.trim().length > 0
-    && form.memberIds.length > 0;
+    && form.memberIds.some((id) => availableKeys.some((key) => key.id === id));
 
   const saveForm = useCallback(async () => {
     if (!form) return;
@@ -75,18 +74,21 @@ export function useByokGroups(
     try {
       const result = await byokApi.deleteGroup(id);
       applySnapshot(result.snapshot);
-      const { aiUrl, setAiUrl } = useAppStore.getState();
-      if (aiUrl === buildByokGroupUrl(id)) setAiUrl(DEFAULT_MODEL_URL);
+      useAppStore.getState().dropAiUrl(buildByokGroupUrl(id));
       setForm((prev) => (prev?.id === id ? null : prev));
     } finally {
       setBusy(false);
     }
   }, [applySnapshot]);
 
+  const formGone = form !== null && form.id !== null && snapshot !== null
+    && !groups.some((group) => group.id === form.id);
+
   return {
     groups,
     availableKeys,
-    form,
+    form: formGone ? null : form,
+    formGone,
     busy,
     formValid,
     openAdd,

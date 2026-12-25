@@ -7,14 +7,20 @@ import { nativeAccounts } from './nativeAccountCalls';
 import { lineFollowManager } from './lineFollows';
 
 let shared: LineService | null = null;
+let pcBacking: PcBacking | null = null;
 
 async function pcSwitchedOn(): Promise<boolean> {
   return pcInUse((await import('../config')).config.lineAccounts);
 }
 
 export function getSharedLineService(): LineService {
-  shared ??= new LineService(new PcBacking(pcSwitchedOn));
+  shared ??= new LineService(linePc());
   return shared;
+}
+
+function linePc(): PcBacking {
+  pcBacking ??= new PcBacking(pcSwitchedOn);
+  return pcBacking;
 }
 
 let accounts: LineAccountRegistry | null = null;
@@ -39,8 +45,13 @@ export function getSharedLineAccounts(): LineAccountRegistry {
     follows: () => lineFollowManager().status(),
     sync: (req) => lineFollowManager().sync(req),
     ensureFresh: (id) => lineFollowManager().ensureFresh(id),
+    pcSignedOut: () => linePc().signedOut(),
   });
   return accounts;
+}
+
+export function linePcStaleSince(): Promise<number | null> {
+  return linePc().staleSince();
 }
 
 export function resetSharedLineService(): void {

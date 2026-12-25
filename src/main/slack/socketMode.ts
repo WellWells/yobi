@@ -1,3 +1,4 @@
+import { createDeliveredOnce } from '../botChat/deliveredOnce';
 import { openBotWebSocket, type BotWebSocket, type BotWebSocketFactory } from '../botChat/webSocket';
 
 const MAX_BACKOFF_MS = 60_000;
@@ -24,6 +25,7 @@ export class SlackSocketMode {
   private stopped = true;
   private backoffMs = 1_000;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly delivered = createDeliveredOnce();
 
   constructor(private readonly options: SlackSocketOptions) {}
 
@@ -119,6 +121,10 @@ export class SlackSocketMode {
       socket.send(JSON.stringify({ envelope_id: message.envelope_id }));
     } catch (err: unknown) {
       this.options.onLog(`[slack] acknowledge failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    if (this.delivered((message.payload as { event_id?: string } | undefined)?.event_id)) {
+      this.options.onLog('[slack] an event was delivered again — already done');
+      return;
     }
     try {
       this.options.onEnvelope({

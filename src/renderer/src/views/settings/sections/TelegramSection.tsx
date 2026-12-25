@@ -4,7 +4,8 @@ import { SearchSection } from '../FreezeWhileHidden';
 import { KeyRound, Link, MessageSquare, Plug, Send, Users, UsersRound } from 'lucide-react';
 import dayjs from 'dayjs';
 import { AppPasswordInput } from '../../../components/AppPasswordInput';
-import { SectionCard, SettingRow, SettingField, SettingDivider, ToggleSwitch, SectionTitle, StatusLine } from '../components';
+import { isWebClient } from '../../../utils/webClient';
+import { AtComputer, SectionCard, SettingRow, SettingField, SettingDivider, ToggleSwitch, SectionTitle, StatusLine } from '../components';
 import { SecretHealthAlert } from '../../../components/SecretHealthAlert';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
 import { BotConnectionNotice, BotStatusLight } from './BotConnection';
@@ -36,18 +37,18 @@ export const TelegramSection: React.FC<Props> = ({
   const audience = useBotAudience('telegram', settings, t);
   const pendingCodes = settings?.pairing.pendingCodes ?? [];
   const pairedUsers = settings?.pairing.pairedUsers ?? [];
-  const expanded = (settings?.enabled ?? false) || isSearching;
+  const expanded = !isWebClient() && ((settings?.enabled ?? false) || isSearching);
 
   return (
     <SearchSection shown={showSection(TAG_SETS.telegram, 'bots')}>
       <SectionCard style={{ marginBottom: sectionGap }}>
-        <Group justify="space-between" align="center">
-          <Group gap={8} align="center">
-            <Send size={18} color="var(--mantine-color-accent)" style={{ flexShrink: 0 }} />
-            <Text fz="var(--font-size-xl)" fw={700} c="var(--mantine-color-default-color)">Telegram</Text>
-          </Group>
-          <BotStatusLight status={settings?.runtime.status} enabled={settings?.enabled ?? false} t={t} />
-        </Group>
+        <SectionTitle
+          lead
+          mb={0}
+          icon={<Send size={18} color="var(--mantine-color-accent)" style={{ flexShrink: 0 }} />}
+          label="Telegram"
+          rightSection={<BotStatusLight status={settings?.runtime.status} enabled={settings?.enabled ?? false} t={t} />}
+        />
 
         <SettingDivider my={16} />
 
@@ -64,13 +65,15 @@ export const TelegramSection: React.FC<Props> = ({
 
         <SettingRow
           label={t('settings.telegram.enabled')}
-          hint={expanded ? undefined : t('settings.telegram.enabled.offHint')}
+          hint={expanded || isWebClient() ? undefined : t('settings.telegram.enabled.offHint')}
           control={
-            <ToggleSwitch
-              aria-label={t('settings.telegram.enabled')}
-              checked={settings?.enabled ?? false}
-              onChange={() => { void telegram.handleToggleTelegramEnabled(); }}
-            />
+            <AtComputer>
+              <ToggleSwitch
+                aria-label={t('settings.telegram.enabled')}
+                checked={settings?.enabled ?? false}
+                onChange={() => { void telegram.handleToggleTelegramEnabled(); }}
+              />
+            </AtComputer>
           }
         />
 

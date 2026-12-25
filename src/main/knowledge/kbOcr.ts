@@ -120,6 +120,7 @@ export function ocrOutputText(stdout: string, kind: 'pdf' | 'image'): string {
 
 function runWinRtScript(script: string, env: Record<string, string>, label: string, signal?: AbortSignal): Promise<string> {
   return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
     const encoded = Buffer.from(script, 'utf16le').toString('base64');
     const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded], {
       env: { ...process.env, ...env },

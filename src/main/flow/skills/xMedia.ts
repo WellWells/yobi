@@ -330,7 +330,9 @@ async function postMedia(
       summary,
       notice: media.length === 0 ? t(strings, 'xMedia.notice.none') : '',
       analyze: isStoryLink(input) || account ? '' : xAnalyzeInput(post.link),
-      mp3: forwarding && !account && postHasSound(media) ? postAudioInput(isStoryLink(input) ? input.url : post.link) : '',
+      mp3: forwarding && postHasSound(media) && (!account || destination === 'preview')
+        ? postAudioInput(account || isStoryLink(input) ? input.url : post.link)
+        : '',
       buttons: account && destination !== 'preview'
         ? formatFlowButtons([{ label: t(strings, 'x.analyze.account'), input: xAnalyzeInput(post.link) }])
         : '',

@@ -1,3 +1,4 @@
+import { sendChatTurn } from './chat/chatRuns';
 import { config } from './config';
 import { listOutputFiles } from './files';
 import { discardEmptyConversation } from './output';
@@ -13,7 +14,7 @@ import { taskPromptForOutput } from './chat/taskPrompt';
 import { isTempChatMode } from './tempChat';
 import { wasStopped } from './chat/taskStop';
 import { IPC } from '../shared/types';
-import type { ChatTurnEvent, Task } from '../shared/types';
+import type { Task } from '../shared/types';
 import type { TelegramRuntime } from './telegram';
 import type { LineRuntime } from './line';
 
@@ -46,6 +47,10 @@ export function claimLocalNotification(task: Task): boolean {
   return true;
 }
 
+function askedInTempChat(task: Task): boolean {
+  return resolveTaskChatContext(task, task.temporaryChat ?? isTempChatMode()).temporary;
+}
+
 async function reportUnansweredShellTurn(task: Task, message: string, stopped: boolean): Promise<void> {
   const kept = task.shell
     ? await keepUnansweredShellTurn({
@@ -53,17 +58,17 @@ async function reportUnansweredShellTurn(task: Task, message: string, stopped: b
       sent: task.prompt,
       shell: task.shell,
       conversationPath: task.conversationPath,
-      temporary: resolveTaskChatContext(task, isTempChatMode()).temporary,
+      temporary: askedInTempChat(task),
     })
     : null;
-  sendToRenderer(IPC.CHAT_TURN, {
+  sendChatTurn({
     sendId: task.sendId ?? '',
     conversationPath: kept ?? task.conversationPath ?? '',
     phase: 'error',
     error: stopped ? '' : message,
     ...(kept !== null ? { kept: true as const } : {}),
     ...(stopped ? { stopped: true as const } : {}),
-  } satisfies ChatTurnEvent);
+  });
   if (kept) sendToRenderer(IPC.FILE_LIST, await listOutputFiles());
   else if (kept === null && task.conversationPath && await discardEmptyConversation(task.conversationPath, task.sendId)) {
     sendToRenderer(IPC.FILE_LIST, await listOutputFiles());
@@ -83,7 +88,7 @@ function reportChatTurn(task: Task, message: string): Promise<unknown> {
     conversationPath: task.conversationPath ?? '',
     prompt: taskPromptForOutput(task),
     ...(task.attachments?.length && !task.ephemeralAttachments ? { attachments: task.attachments } : {}),
-    temporary: resolveTaskChatContext(task, isTempChatMode()).temporary,
+    temporary: askedInTempChat(task),
   };
   const kept = reportUnanswered(send, stopped ? '' : message, stopped);
   noteKeptFailure(task, kept);
@@ -118,14 +123,14 @@ async function reportUnanswered(send: UnansweredSend, message: string, stopped: 
       error: message,
       ...(send.attachments?.length ? { attachments: send.attachments } : {}),
     });
-  sendToRenderer(IPC.CHAT_TURN, {
+  sendChatTurn({
     sendId,
     conversationPath: kept?.file ?? conversationPath,
     phase: 'error',
     error: message,
     ...(kept ? { kept: true as const } : {}),
     ...(stopped ? { stopped: true as const } : {}),
-  } satisfies ChatTurnEvent);
+  });
 
   if (kept) {
     sendToRenderer(IPC.FILE_LIST, await listOutputFiles());

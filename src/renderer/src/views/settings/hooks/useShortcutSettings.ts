@@ -25,8 +25,8 @@ export interface ShortcutRowMessage {
 }
 
 export function useShortcutSettings(legacyCombos: Record<string, string> = {}) {
-  const { overrides, setOverrides } = useShortcutStore(
-    useShallow((s) => ({ overrides: s.overrides, setOverrides: s.setOverrides })),
+  const { overrides, setOverrides, setOverride } = useShortcutStore(
+    useShallow((s) => ({ overrides: s.overrides, setOverrides: s.setOverrides, setOverride: s.setOverride })),
   );
   const flows = useSavedFlows();
   const t = useI18nStore((s) => s.t);
@@ -44,10 +44,10 @@ export function useShortcutSettings(legacyCombos: Record<string, string> = {}) {
     return refs;
   }, [flows]);
 
-  const persist = useCallback((next: Record<string, ShortcutOverride>) => {
-    setOverrides(next);
-    void settingsApi.updateShortcuts(next).then(setOverrides);
-  }, [setOverrides]);
+  const persist = useCallback((changes: Partial<Record<ShortcutId, ShortcutOverride | null>>) => {
+    for (const [id, override] of Object.entries(changes)) setOverride(id as ShortcutId, override ?? undefined);
+    void settingsApi.updateShortcuts(changes).then(setOverrides);
+  }, [setOverride, setOverrides]);
 
   const describe = useCallback((id: ShortcutId, combo: string): ShortcutRowMessage | null => {
     const result = detectCollision({
@@ -79,14 +79,12 @@ export function useShortcutSettings(legacyCombos: Record<string, string> = {}) {
     setMessages((prev) => ({ ...prev, [id]: message }));
     if (message?.level === 'refuse') return;
 
-    const next = { ...overrides };
-    if (comboOverlaps(rawCombo, resolveDefaultCombo(def, isMac), isMac)) delete next[id];
-    else next[id] = { combo: rawCombo };
-    persist(next);
-  }, [describe, overrides, persist]);
+    const isDefault = comboOverlaps(rawCombo, resolveDefaultCombo(def, isMac), isMac);
+    persist({ [id]: isDefault ? null : { combo: rawCombo } });
+  }, [describe, persist]);
 
   const resetAll = useCallback(() => {
-    persist({});
+    persist(Object.fromEntries(SHORTCUTS.filter((def) => def.rebindable).map((def) => [def.id, null])));
     setMessages({});
   }, [persist]);
 
@@ -102,11 +100,9 @@ export function useShortcutSettings(legacyCombos: Record<string, string> = {}) {
   const isModified = useCallback((id: ShortcutId) => Boolean(overrides[id]), [overrides]);
 
   const resetOne = useCallback((id: ShortcutId) => {
-    const next = { ...overrides };
-    delete next[id];
-    persist(next);
+    persist({ [id]: null });
     setMessages((prev) => ({ ...prev, [id]: null }));
-  }, [overrides, persist]);
+  }, [persist]);
 
   const hasChanges = Object.keys(overrides).length > 0;
 

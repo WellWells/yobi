@@ -1,5 +1,5 @@
-import { Menu } from '@mantine/core';
 import type { MenuItemProps } from '@mantine/core';
+import { Menu } from './AppMenu';
 import type { ComponentPropsWithoutRef } from 'react';
 
 type DangerMenuItemProps = Omit<MenuItemProps, 'color' | 'c'>

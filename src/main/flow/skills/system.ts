@@ -137,6 +137,7 @@ const SYSINFO_JSON_GROUPS: Record<string, JsonFieldGroup> = {
   batteryCharging: { group: 'live', key: 'batteryCharging' },
   deviceBatteries: { group: 'live', key: 'deviceBatteries' },
   lowBatteryDevices: { group: 'live', key: 'lowBatteryDevices' },
+  deviceBatteryList: { group: 'live', key: 'deviceBatteryList' },
   cpu: { group: 'cpu', key: 'model' },
   cpuSpeed: { group: 'cpu', key: 'speed' },
   cpuCores: { group: 'cpu', key: 'cores' },

@@ -24,7 +24,10 @@ export function registerBotHandlers(ctx: IpcContext): void {
 
   ipcMain.handle(IPC.GET_BOT_BUILTIN_COMMANDS, () => config.builtinCommands);
 
-  ipcMain.handle(IPC.UPDATE_BOT_BUILTIN_COMMANDS, (_event, value: unknown) => applyBuiltinCommands(value));
+  ipcMain.handle(IPC.UPDATE_BOT_BUILTIN_COMMANDS, (_event, value: unknown) => applyBuiltinCommands({
+    ...(value && typeof value === 'object' ? value : {}),
+    imageToolsEnabled: config.builtinCommands.imageToolsEnabled,
+  }));
 
   ipcMain.handle(IPC.GET_BOT_BYOK_COMMANDS, () =>
     listBotByokCommands(() => ctx.flowManager ?? null));

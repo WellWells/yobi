@@ -2,10 +2,12 @@ import type { SocketBotAccountInfo } from '../../shared/types';
 import { t } from '../i18n';
 import { botChatKey, withAnswerFiles } from '../botBuiltinCommands';
 import type { BotBuiltinRunResult } from '../botBuiltinCommands';
-import { SocketBotRuntime, withPictureLinks, type SocketBotOutgoing, type SocketBotRuntimeDeps } from '../botChat/socketRuntime';
+import { SocketBotRuntime, type SocketBotOutgoing, type SocketBotRuntimeDeps } from '../botChat/socketRuntime';
 import type { BotChatOutput } from '../botChat/types';
+import { beforeSending, sendPieces } from '../botChat/partlySent';
 import { BotConnectError, connectWithin } from '../botChat/botRetry';
-import { readUploadFiles } from '../botChat/files';
+import { remoteSource } from '../botChat/imageAttachments';
+import { readUploadFiles, refusedFilesText, textWithLinks, type ChatUploadFile } from '../botChat/files';
 import type { BotWebSocketFactory } from '../botChat/webSocket';
 import {
   CHOICE_BUTTON_PREFIX,
@@ -17,11 +19,13 @@ import {
 import { pageAnalyzeChoice, pageForwardForChat } from '../botChat/pageForward';
 import { placeCardChoices } from '../botChat/placeCard';
 import { answerBeforeList, videoListChoices } from '../botChat/videoList';
+import { slackVerbatimBlock } from '../../shared/botVerbatim';
 import { unfoldExpandableQuotes } from '../../shared/expandableQuote';
 import { SLACK_AUTH_ERRORS, SlackApiError, createSlackApi, type SlackApi, type SlackBlock, type SlackButton } from './api';
 import { SlackSocketMode } from './socketMode';
 import {
   isSlackDm,
+  slackImageCommand,
   parseSlackButtonPress,
   parseSlackEvent,
   slackPressEvent,
@@ -34,6 +38,7 @@ import {
   SLACK_FILE_MAX_BYTES,
   SLACK_LABEL_MAX,
   SLACK_MESSAGE_MAX,
+  escapeSlack,
   slackMessages,
 } from './format';
 
@@ -41,10 +46,14 @@ const READY_TIMEOUT_MS = 20_000;
 
 export interface SlackRuntimeDeps extends SocketBotRuntimeDeps<SlackTextEvent> {
   socketFactory?: BotWebSocketFactory;
-  createApi?: (botToken: string, appToken: string) => SlackApi;
+  createApi?: (botToken: string, appToken: string, stopped: AbortSignal) => SlackApi;
 }
 
 type ButtonSpec = NonNullable<SocketBotOutgoing['buttons']>[number];
+
+function within(signal: AbortSignal | undefined): Pick<SocketBotOutgoing, 'signal'> {
+  return signal ? { signal } : {};
+}
 
 function truncateLabel(label: string): string {
   const chars = [...label.trim()];
@@ -56,8 +65,11 @@ function slackButton(label: string, actionId: string): SlackButton {
 }
 
 function withButtons(text: string, buttons: readonly SlackButton[]): SlackBlock[] {
-  const blocks: SlackBlock[] = [];
-  if (text) blocks.push({ type: 'section', text: { type: 'mrkdwn', text } });
+  return withActions(text ? [{ type: 'section', text: { type: 'mrkdwn', text } }] : [], buttons);
+}
+
+function withActions(shown: readonly SlackBlock[], buttons: readonly SlackButton[]): SlackBlock[] {
+  const blocks: SlackBlock[] = [...shown];
   if (buttons.length > 0) blocks.push({ type: 'actions', elements: buttons.slice(0, SLACK_BUTTONS_MAX) });
   return blocks;
 }
@@ -75,18 +87,22 @@ export class SlackRuntime extends SocketBotRuntime<SlackTextEvent> {
 
   protected output(): BotChatOutput<SlackTextEvent> {
     return {
-      reply: (event, text) => this.post(event.channel, { text }, { threadTs: event.threadTs }),
-      push: (event, text) => this.post(event.channel, { text }, { threadTs: event.threadTs }),
-      pushResult: (event, result) => this.pushResult(event, result),
+      reply: (event, text, signal) => this.post(event.channel, { text, ...within(signal) }, { threadTs: event.threadTs }),
+      push: (event, text, signal) => this.post(event.channel, { text, ...within(signal) }, { threadTs: event.threadTs }),
+      pushResult: (event, result, signal) => this.pushResult(event, result, signal),
+      commandNote: () => t(this.deps.getStrings(), 'bot.slack.spaceBeforeSlash'),
       displayName: async (event) => this.api?.userName(event.userId).catch(() => undefined),
       groupName: (chatId) => this.channelName(chatId),
       replyRef: (event) => event.threadTs,
+      sendImage: (event, message) => this.post(event.channel, { ...message, imageCompression: 'original', required: true }, { threadTs: event.threadTs }),
     };
   }
 
   protected async connect(secrets: Record<string, string>): Promise<SocketBotAccountInfo> {
     const s = this.deps.getStrings();
-    const api = (this.slackDeps.createApi ?? createSlackApi)(secrets.botToken ?? '', secrets.appToken ?? '');
+    const { botToken = '', appToken = '' } = secrets;
+    const stopped = this.connectionSignal;
+    const api = this.slackDeps.createApi?.(botToken, appToken, stopped) ?? createSlackApi(botToken, appToken, undefined, stopped);
     let me;
     try {
       me = await connectWithin(api.authTest());
@@ -113,7 +129,10 @@ export class SlackRuntime extends SocketBotRuntime<SlackTextEvent> {
         },
         onEnvelope: (envelope) => {
           if (envelope.type === 'events_api') this.onEvent(envelope.payload, envelope.retried);
-          else if (envelope.type === 'interactive') void this.onInteraction(envelope.payload);
+          else if (envelope.type === 'slash_commands' && !envelope.retried) {
+            const event = slackImageCommand(envelope.payload);
+            if (event) this.dispatch(event);
+          } else if (envelope.type === 'interactive') void this.onInteraction(envelope.payload);
         },
         onLog: this.deps.onLog,
         ...(this.slackDeps.socketFactory ? { socketFactory: this.slackDeps.socketFactory } : {}),
@@ -136,7 +155,11 @@ export class SlackRuntime extends SocketBotRuntime<SlackTextEvent> {
   private onEvent(payload: unknown, retried: boolean): void {
     const event = parseSlackEvent((payload as { event?: unknown } | undefined)?.event, this.botUserId, retried);
     if (!event) return;
-    if (!event.text) {
+    if (event.imageFiles?.length) {
+      event.imageSources = event.imageFiles.map((file) => remoteSource(file, 'slack', () => this.deps.getSecrets().botToken));
+      event.imageOnly = !event.text && this.router.expectsImage(event);
+    }
+    if (!event.text && !event.imageOnly) {
       if (event.hasFiles && event.chatKind === 'user' && this.deps.isPairedUser(event.userId)) {
         void this.post(event.channel, { text: t(this.deps.getStrings(), 'bot.socket.attachmentsUnsupported') });
       }
@@ -164,52 +187,54 @@ export class SlackRuntime extends SocketBotRuntime<SlackTextEvent> {
 
   private async pressChoice(press: SlackButtonPress, token: string, index: number): Promise<void> {
     const event = slackPressEvent(press, '');
-    const pending = this.deps.pendingAgentAskRunId?.(event.chatId, event.userId) ?? null;
-    const outcome = this.buttons.pressChoice(token, index, botChatKey('slack', event.chatId, event.userId), pending);
+    const outcome = this.buttons.pressChoice(token, index, botChatKey('slack', event.chatId, event.userId), this.pendingRunId(event));
     const s = this.deps.getStrings();
     if (outcome.kind !== 'answer') {
       await this.post(press.channel, { text: t(s, 'bot.socket.questionGone') }, { threadTs: event.threadTs });
       return;
     }
     if (press.messageTs) {
-      const chosen = t(s, 'bot.socket.chosen', { choice: outcome.text });
+      const chosen = escapeSlack(t(s, 'bot.socket.chosen', { choice: outcome.text }));
       await this.api?.updateMessage(press.channel, press.messageTs, chosen, [{ type: 'context', elements: [{ type: 'mrkdwn', text: chosen }] }])
         .catch(() => undefined);
     }
-    this.dispatch({ ...event, text: outcome.text });
+    await this.dispatchAnswer(event, outcome);
   }
 
-  private async pushResult(event: SlackTextEvent, result: BotBuiltinRunResult): Promise<boolean> {
+  private async pushResult(event: SlackTextEvent, result: BotBuiltinRunResult, signal?: AbortSignal): Promise<boolean> {
+    if (result.awaitingAnswer && !this.api) return false;
+    if (result.awaitingAnswer) this.buttons.retireChoices(botChatKey('slack', event.chatId, event.userId));
     const s = this.deps.getStrings();
     const question = result.ok ? result.question : undefined;
     if (result.ok && result.verbatim) {
       const text = unfoldExpandableQuotes(question?.text ?? result.text);
       if (text.length > SLACK_MESSAGE_MAX) return false;
-      await this.sendQuestion(event, text, question?.runId, question?.choices ?? []);
+      await this.sendQuestion(event, text, question?.runId, question?.choices ?? [], { verbatim: true, signal });
       return true;
     }
     if (question && question.choices.length > 0) {
       const [text = ''] = slackMessages(question.text);
-      await this.sendQuestion(event, text, question.runId, question.choices);
+      await this.sendQuestion(event, text, question.runId, question.choices, { signal });
       return true;
     }
     if (!result.ok) {
-      await this.post(event.channel, { text: `${t(s, 'bot.chat.runFailed', { provider: result.providerLabel })}\n${result.text}` }, { threadTs: event.threadTs });
+      await this.post(event.channel, { text: `${t(s, 'bot.chat.runFailed', { provider: result.providerLabel })}\n${result.text}`, ...within(signal) }, { threadTs: event.threadTs });
       return true;
     }
     if (result.pageForward) {
-      await this.post(event.channel, withPictureLinks({
+      await this.post(event.channel, {
         text: pageForwardForChat(result.pageForward, s),
         pictures: result.pageForward.images,
         buttons: [pageAnalyzeChoice(result.pageForward, s)],
-      }), { markdown: true, threadTs: event.threadTs });
+        ...within(signal),
+      }, { markdown: true, threadTs: event.threadTs });
       return true;
     }
     if (result.videoList) {
       const before = answerBeforeList(result);
-      if (before) await this.pushResult(event, before);
+      if (before) await this.pushResult(event, before, signal);
       await this.post(event.channel, {
-        text: result.videoList.text, buttons: videoListChoices(result.videoList),
+        text: result.videoList.text, buttons: videoListChoices(result.videoList), ...within(signal),
       }, { markdown: true, threadTs: event.threadTs });
       return true;
     }
@@ -217,11 +242,15 @@ export class SlackRuntime extends SocketBotRuntime<SlackTextEvent> {
       text: result.text.trim() ? result.text : t(s, 'bot.chat.emptyResponse'),
       ...withAnswerFiles(result),
       ...(result.placeCard ? { buttons: placeCardChoices(result.placeCard, s) } : {}),
+      ...within(signal),
     }, { markdown: true, threadTs: event.threadTs });
     return true;
   }
 
-  private async sendQuestion(event: SlackTextEvent, text: string, runId: string | undefined, choices: readonly string[]): Promise<void> {
+  private async sendQuestion(
+    event: SlackTextEvent, text: string, runId: string | undefined, choices: readonly string[],
+    { verbatim = false, signal }: { verbatim?: boolean; signal: AbortSignal | undefined },
+  ): Promise<void> {
     const api = this.api;
     if (!api) return;
     const usable = runId ? choices.slice(0, SLACK_BUTTONS_MAX) : [];
@@ -229,10 +258,11 @@ export class SlackRuntime extends SocketBotRuntime<SlackTextEvent> {
     const buttons = token ? usable.map((choice, index) => slackButton(choice, buttonData(CHOICE_BUTTON_PREFIX, token, index))) : [];
     await api.postMessage({
       channel: event.channel,
-      text,
-      ...(buttons.length > 0 ? { blocks: withButtons(text, buttons) } : {}),
+      ...(verbatim
+        ? { text: escapeSlack(text), mrkdwn: false, blocks: withActions([slackVerbatimBlock(text)], buttons) }
+        : { text, ...(buttons.length > 0 ? { blocks: withButtons(text, buttons) } : {}) }),
       ...(event.threadTs ? { thread_ts: event.threadTs } : {}),
-    });
+    }, signal);
     if (token) this.deps.onAgentAskShown?.(event.chatId, event.userId, { numbered: false });
   }
 
@@ -249,8 +279,9 @@ export class SlackRuntime extends SocketBotRuntime<SlackTextEvent> {
   async sendToChat(chatId: string, message: SocketBotOutgoing): Promise<void> {
     const api = this.api;
     if (!api) throw new Error('Slack bot is not running');
-    const channel = this.deps.isPairedUser(chatId) ? await api.openDm(chatId) : chatId;
-    await this.post(channel, withPictureLinks(message), { markdown: true, ...(message.replyTo && !isSlackDm(channel) ? { threadTs: message.replyTo } : {}) });
+    const channel = this.deps.isPairedUser(chatId) ? await beforeSending(api.openDm(chatId, message.signal)) : chatId;
+    if (!this.api) throw new Error('Slack bot is not running');
+    await this.post(channel, message, { markdown: true, ...(message.replyTo && !isSlackDm(channel) ? { threadTs: message.replyTo } : {}) });
   }
 
   private async post(channel: string, message: SocketBotOutgoing, options: { markdown?: boolean; threadTs?: string | undefined } = {}): Promise<void> {
@@ -259,25 +290,37 @@ export class SlackRuntime extends SocketBotRuntime<SlackTextEvent> {
       this.deps.onLog('[slack] send skipped — not connected');
       return;
     }
-    const pieces = options.markdown ? slackMessages(message.text) : [message.text.slice(0, SLACK_MESSAGE_MAX)];
+    const { files, links } = await readUploadFiles(message, { max: SLACK_FILES_MAX, maxBytes: SLACK_FILE_MAX_BYTES }, this.deps.onLog, '[slack]');
+    const body = textWithLinks(message.text, links);
+    const pieces = options.markdown ? slackMessages(body) : [escapeSlack(body.slice(0, SLACK_MESSAGE_MAX))];
     const buttons = this.lineButtons(message.buttons ?? []);
     const thread = options.threadTs ? { thread_ts: options.threadTs } : {};
-    for (const [index, text] of pieces.entries()) {
+    await sendPieces(pieces, async (text, index) => {
+      message.signal?.throwIfAborted();
       const last = index === pieces.length - 1;
       await api.postMessage({
         channel,
         text,
         ...(last && buttons.length > 0 ? { blocks: withButtons(text, buttons) } : {}),
         ...thread,
-      });
+      }, message.signal);
+    });
+    if (pieces.length === 0 && buttons.length > 0) {
+      await api.postMessage({ channel, text: ' ', blocks: withButtons('', buttons), ...thread }, message.signal);
     }
-    if (pieces.length === 0 && buttons.length > 0) await api.postMessage({ channel, text: ' ', blocks: withButtons('', buttons), ...thread });
-    const files = await readUploadFiles(message.files ?? [], { max: SLACK_FILES_MAX, maxBytes: SLACK_FILE_MAX_BYTES }, this.deps.onLog, '[slack]');
+    const refused: ChatUploadFile[] = [];
     for (const file of files) {
-      await api.uploadFile(channel, file, undefined, options.threadTs).catch((err: unknown) => {
+      message.signal?.throwIfAborted();
+      try {
+        await api.uploadFile(channel, file, undefined, options.threadTs, message.signal);
+        this.deps.onLog(`[slack] sent ${file.name} to ${channel}`);
+      } catch (err: unknown) {
         this.deps.onLog(`[slack] could not upload ${file.name}: ${err instanceof Error ? err.message : String(err)}`);
-      });
+        if (message.required || !body.trim()) throw err;
+        refused.push(file);
+      }
     }
+    if (refused.length > 0) await api.postMessage({ channel, text: escapeSlack(refusedFilesText(refused, this.deps.getStrings())), ...thread }, message.signal);
   }
 
   private lineButtons(buttons: readonly ButtonSpec[]): SlackButton[] {

@@ -1,5 +1,7 @@
+import { isOffered } from '../../../../../shared/untried';
+
 export type Category =
-  | 'accounts' | 'ai' | 'memory' | 'connectors' | 'skills' | 'permissions' | 'bots' | 'general' | 'appearance'
+  | 'accounts' | 'ai' | 'memory' | 'connectors' | 'skills' | 'permissions' | 'phone' | 'bots' | 'general' | 'appearance'
   | 'notifications' | 'links' | 'export' | 'shortcuts' | 'stats' | 'system';
 
 const BOT_ACCOUNT_KEYS = [
@@ -39,6 +41,8 @@ export const TAG_SETS = {
   byok: ['settings.byok', 'settings.search.alias.byok'],
   mcp: ['settings.mcp', 'settings.calendars', 'settings.search.alias.mcp', 'settings.search.alias.calendars'],
   skills: ['settings.skills', 'settings.search.alias.skills'],
+  agentFiles: ['settings.agentFiles', 'settings.search.alias.agentFiles'],
+  agentTools: ['settings.agentTools', 'settings.search.alias.agentTools'],
   trustedCommands: ['settings.trustedCommands', 'settings.search.alias.trustedCommands'],
   trustedConnectors: ['settings.trustedConnectors', 'settings.search.alias.trustedConnectors'],
   agentRules: ['settings.agentRules', 'settings.search.alias.agentRules'],
@@ -49,6 +53,14 @@ export const TAG_SETS = {
   discord: ['settings.discord', ...BOT_ACCOUNT_KEYS, 'settings.search.alias.discord'],
   slack: ['settings.slack', ...BOT_ACCOUNT_KEYS, 'settings.search.alias.slack'],
   lineSelf: ['settings.lineSelf', ...BOT_ACCOUNT_KEYS, 'settings.bot.perm.grant.admin', 'settings.search.alias.lineSelf'],
+  phone: ['settings.phone', 'settings.api.enabled', 'settings.search.alias.phone'],
+  people: ['settings.people', 'settings.search.alias.people'],
+  phoneKeys: ['settings.phoneKeys', 'settings.search.alias.phoneKeys'],
+  yobiApi: ['settings.api.program', 'settings.api.key', 'settings.search.alias.yobiApi'],
+  phoneAdvanced: [
+    'settings.api.advanced', 'settings.api.address', 'settings.api.port', 'settings.api.model', 'settings.api.scope',
+    'settings.search.alias.phoneAdvanced',
+  ],
   stats: ['settings.stats', 'settings.search.alias.stats'],
   config: ['settings.config', 'settings.backup', 'settings.search.alias.config'],
   danger: ['settings.danger', 'settings.reset', 'settings.group.danger', 'settings.search.alias.danger'],
@@ -60,7 +72,8 @@ export const CATEGORY_TAG_MAP: Record<Category, (keyof typeof TAG_SETS)[]> = {
   memory: ['memory'],
   connectors: ['knowledge', 'mcp'],
   skills: ['skills'],
-  permissions: ['trustedCommands', 'trustedConnectors', 'agentRules'],
+  permissions: ['agentFiles', 'agentTools', 'trustedCommands', 'trustedConnectors', 'agentRules'],
+  phone: ['phone', 'people', 'phoneKeys', 'yobiApi', 'phoneAdvanced'],
   bots: ['telegram', 'line', 'lineSelf', 'discord', 'slack', 'bots'],
   links: ['ytdl', 'maps', 'links'],
   general: ['language', 'tray', 'editor'],
@@ -86,13 +99,16 @@ type Dict = Record<string, string>;
 
 const UNSEARCHED_KEYS: ReadonlySet<string> = new Set(['settings.bot.perm.grant.download.desc']);
 
-export function buildHaystacks(dicts: Dict[], groupLabel: (category: Category) => string): Map<readonly string[], string> {
+const CONNECTOR_CARD = /^settings\.mcp\.catalog\.(.+)\.desc$/;
+
+export function buildHaystacks(dicts: Dict[], groupLabel: (category: Category) => string, showsUntried = false): Map<readonly string[], string> {
   const parts = new Map<readonly string[], string[]>();
   for (const tags of Object.values(TAG_SETS)) parts.set(tags, []);
 
   for (const dict of dicts) {
     for (const [key, value] of Object.entries(dict)) {
       if (typeof value !== 'string' || UNSEARCHED_KEYS.has(key)) continue;
+      if (!isOffered(CONNECTOR_CARD.exec(key)?.[1] ?? '', showsUntried)) continue;
       for (const [tags, values] of parts) {
         if (ownsKey(tags, key)) values.push(value);
       }

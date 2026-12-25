@@ -1,7 +1,9 @@
 import React from 'react';
-import { Group, Menu, Text, VisuallyHidden } from '@mantine/core';
+import { Group, Text, VisuallyHidden } from '@mantine/core';
+import { Menu } from '../AppMenu';
 import { Check, ChevronRight } from 'lucide-react';
 import type { PickerModel } from '../../config/models';
+import { useHandheld } from '../../hooks/useHandheld';
 import { useI18nStore } from '../../store/i18nStore';
 
 export interface SubmenuModelEntry {
@@ -30,6 +32,7 @@ export const ProviderModelSubmenu: React.FC<ProviderModelSubmenuProps> = ({
 }) => {
   const Icon = model.icon;
   const t = useI18nStore((s) => s.t);
+  const handheld = useHandheld();
 
   return (
     <Menu.Sub floatingStrategy="fixed" position="left-start">
@@ -45,7 +48,7 @@ export const ProviderModelSubmenu: React.FC<ProviderModelSubmenuProps> = ({
               {summary}
               {badges}
               {isSelected && <Check size={13} color="var(--mantine-color-accent-text)" />}
-              <ChevronRight size={14} color="var(--mantine-color-dimmed)" />
+              {!handheld && <ChevronRight size={14} color="var(--mantine-color-dimmed)" />}
             </Group>
           }
           style={itemStyle}

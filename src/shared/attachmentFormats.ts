@@ -61,6 +61,14 @@ export function extensionOf(fileName: string | undefined): string {
   return base.slice(dot + 1);
 }
 
+export const RECORDING_EXTENSIONS: ReadonlySet<string> = new Set([
+  'aac', 'amr', 'flac', 'm4a', 'mp3', 'oga', 'ogg', 'opus', 'wav', 'wma',
+]);
+
+export function isRecordingFile(fileName: string | undefined): boolean {
+  return /\.[^./\\]+$/.test(fileName?.trim() ?? '') && RECORDING_EXTENSIONS.has(extensionOf(fileName));
+}
+
 export function normalizeMime(mimeType: string | undefined): string {
   return (mimeType ?? '').trim().toLowerCase().split(';', 1)[0]?.trim() ?? '';
 }
@@ -106,8 +114,18 @@ const SOURCE_FILE_ATTACHMENT_ACCEPT = [
 
 const SOURCE_FILE_PROVIDERS: ReadonlySet<Provider> = new Set(['chatgpt', 'claude', 'deepseek']);
 
+const GEMINI_ATTACHMENT_ACCEPT = [
+  ATTACHMENT_ACCEPT,
+  ...[...RECORDING_EXTENSIONS].map((ext) => `.${ext}`),
+].join(',');
+
+function composerAccept(provider: Provider): string {
+  if (provider === 'gemini') return GEMINI_ATTACHMENT_ACCEPT;
+  return SOURCE_FILE_PROVIDERS.has(provider) ? SOURCE_FILE_ATTACHMENT_ACCEPT : ATTACHMENT_ACCEPT;
+}
+
 export function attachmentAcceptFor(provider: Provider): string {
-  const accept = SOURCE_FILE_PROVIDERS.has(provider) ? SOURCE_FILE_ATTACHMENT_ACCEPT : ATTACHMENT_ACCEPT;
+  const accept = composerAccept(provider);
   const refused = PROVIDER_ATTACHMENT_POLICIES[provider].refusedExtensions;
   if (!refused?.length) return accept;
   return accept.split(',').filter((entry) => !refused.includes(entry.replace(/^\./, ''))).join(',');

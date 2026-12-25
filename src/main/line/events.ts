@@ -1,9 +1,14 @@
+import { isImageFile } from '../../shared/imageTools';
 import type { webhook } from '@line/bot-sdk';
 import type { BotChatEvent, BotChatKind } from '../botChat/types';
 
 export type LineChatKind = BotChatKind;
 
 export interface LineTextEvent extends BotChatEvent {
+  lineImageId?: string;
+  lineImageSize?: number;
+  lineImageSet?: { id: string; index: number; total: number };
+  quotedImageId?: string;
   replyToken?: string;
 }
 
@@ -12,6 +17,20 @@ export function parseTextEvents(body: webhook.CallbackRequest): LineTextEvent[] 
   for (const event of body.events ?? []) {
     if (event.type !== 'message') continue;
     const message = event.message;
+    if (message.type === 'image' || (message.type === 'file' && isImageFile(message.fileName))) {
+      const where = senderOf(event.source);
+      if (message.type === 'image' && message.contentProvider?.type !== 'line') continue;
+      const set = message.type === 'image' ? message.imageSet : undefined;
+      if (where && message.id && event.replyToken) out.push({
+        ...where, replyToken: event.replyToken, text: '', mentionsBot: false, imageOnly: true,
+        lineImageId: message.id,
+        ...(message.type === 'file' ? { lineImageSize: message.fileSize } : {}),
+        ...(set?.id && set.index && set.total ? { lineImageSet: { id: set.id, index: set.index, total: set.total } } : {}),
+        ...(event.timestamp ? { sentAt: event.timestamp } : {}),
+        ...(event.deliveryContext?.isRedelivery ? { redelivered: true as const } : {}),
+      });
+      continue;
+    }
     if (message.type !== 'text') continue;
     const where = senderOf(event.source);
     if (!where) continue;
@@ -22,6 +41,7 @@ export function parseTextEvents(body: webhook.CallbackRequest): LineTextEvent[] 
       replyToken: event.replyToken,
       text,
       mentionsBot,
+      ...(message.quotedMessageId ? { quotedImageId: message.quotedMessageId } : {}),
       ...(Number.isFinite(event.timestamp) && event.timestamp > 0 ? { sentAt: event.timestamp } : {}),
       ...(event.deliveryContext?.isRedelivery === true ? { redelivered: true as const } : {}),
     });

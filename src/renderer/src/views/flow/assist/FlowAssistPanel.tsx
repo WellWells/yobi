@@ -7,13 +7,15 @@ import { AppButton } from '../../../components/AppButton';
 import { AppTextarea } from '../../../components/AppTextarea';
 import { ASSISTANT_TEXT, AssistantComposer, AssistantSuggestions } from '../../../components/AssistantPanel';
 import { MessageMarkdown } from '../../../components/chat/MessageMarkdown';
-import { PROVIDER_URLS } from '../../../../../shared/types';
+import { DEFAULT_FLOW_PROVIDER, PROVIDER_URLS } from '../../../../../shared/types';
 import type { FlowBuildIssue, FlowDefinition } from '../../../../../shared/types';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
 import type { AssistChange } from '../../../../../shared/flowAssist';
+import { isModelGone, useAppStore } from '../../../store/appStore';
 import { useFlowAssistStore, threadOf } from '../../../store/useFlowAssistStore';
 import type { AssistResult, AssistRetry } from '../../../store/useFlowAssistStore';
 import { useI18nStore } from '../../../store/i18nStore';
+import { useMcpStore } from '../../../store/useMcpStore';
 import { locateStep } from '../outline/locateStep';
 import { summaryContext } from '../outline/rowText';
 import { useNamedModels } from '../useNamedModels';
@@ -21,7 +23,7 @@ import { applyNames, applyProposal, cancelAssist, startEdit, startExplain, start
 import { namingTargets, outputKeyTargets } from './assistMaterial';
 import { AssistKeysView } from './AssistKeysView';
 
-const DEFAULT_MODEL: string = PROVIDER_URLS.gemini;
+const DEFAULT_MODEL: string = PROVIDER_URLS[DEFAULT_FLOW_PROVIDER];
 
 const CHANGE_KEY: Record<AssistChange['kind'], string> = {
   added: 'flow.assist.change.added',
@@ -77,14 +79,15 @@ export const FlowAssistPanel: React.FC<PanelProps> = ({ flow, t }) => {
   const [draft, setDraft] = useState('');
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
+  const unset = useAppStore((s) => !modelUrl || isModelGone(s, modelUrl));
   useEffect(() => {
-    if (modelUrl) return undefined;
+    if (!unset) return undefined;
     let cancelled = false;
-    void flowApi.getAiUrl().then((url) => {
-      if (!cancelled && !useFlowAssistStore.getState().modelUrl) setModelUrl(url.trim() || DEFAULT_MODEL);
-    }).catch(() => setModelUrl(DEFAULT_MODEL));
+    void flowApi.getAiUrl().catch(() => '').then((url) => {
+      if (!cancelled) setModelUrl(url.trim() || DEFAULT_MODEL);
+    });
     return () => { cancelled = true; };
-  }, [modelUrl, setModelUrl]);
+  }, [unset, setModelUrl]);
 
   useEffect(() => {
     if (focusInput > 0) inputRef.current?.focus();
@@ -95,11 +98,12 @@ export const FlowAssistPanel: React.FC<PanelProps> = ({ flow, t }) => {
     setDraft('');
     void startEdit(flow.id, text);
   };
+  const context = (): ReturnType<typeof summaryContext> => summaryContext(flow, t, models, locale, null, useMcpStore.getState().servers);
   const retry = (what: AssistRetry): void => {
     if (what.kind === 'edit') void startEdit(flow.id, what.change);
     else if (what.kind === 'explain') void startExplain(flow.id);
-    else if (what.kind === 'keys') void startKeys(flow.id, summaryContext(flow, t, models, locale));
-    else void startNames(flow.id, summaryContext(flow, t, models, locale));
+    else if (what.kind === 'keys') void startKeys(flow.id, context());
+    else void startNames(flow.id, context());
   };
   const hasSteps = flow.steps.length > 0;
   const canName = useMemo(() => namingTargets(flow, t).length > 0, [flow, t]);
@@ -116,7 +120,7 @@ export const FlowAssistPanel: React.FC<PanelProps> = ({ flow, t }) => {
           variant="default"
           leftSection={<Tag size={13} />}
           disabled={Boolean(job) || !canName || !modelUrl}
-          onClick={() => { void startNames(flow.id, summaryContext(flow, t, models, locale)); }}
+          onClick={() => { void startNames(flow.id, context()); }}
         >
           {t('flow.assist.names')}
         </AppButton>
@@ -125,7 +129,7 @@ export const FlowAssistPanel: React.FC<PanelProps> = ({ flow, t }) => {
           variant="default"
           leftSection={<Braces size={13} />}
           disabled={Boolean(job) || !canNameKeys || !modelUrl}
-          onClick={() => { void startKeys(flow.id, summaryContext(flow, t, models, locale)); }}
+          onClick={() => { void startKeys(flow.id, context()); }}
         >
           {t('flow.assist.keys')}
         </AppButton>

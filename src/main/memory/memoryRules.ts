@@ -2,6 +2,8 @@ import { intentView, maskQuoted, negatedBefore, normalizeIntentText, splitInstru
 import { MEMORY_CURATE_NOTE_MAX_CHARS } from '../../shared/memoryCurate';
 import { cleanMemoryText } from '../../shared/userMemory';
 import type { MemoryOp } from './memoryProtocol';
+import { requestEcho } from './memoryRequestEcho';
+import { COLON_END, POINTS_BACK, POINTS_ON, worksOnText } from './textWork';
 
 export type MemoryAccess = 'none' | 'read' | 'readWrite';
 
@@ -30,16 +32,7 @@ function ownWords(text: string): string {
   return stripMaterial(text);
 }
 
-const POINTS_BACK = /上面|上述|以上|上方|前面|(?<![a-z])above(?![a-z])/i;
-const POINTS_ON = /下面|下方|以下|如下|(?<![a-z])(?:below|following)(?![a-z])/i;
-const TRANSFORM = /翻譯|翻译|翻成|譯成|译成|改寫|改写|潤飾|润饰|潤稿|润稿|校對|校对|摘要|總結|总结|(?<![a-z])(?:translate|rewrite|proofread|paraphrase|summari[sz]e|summary)(?![a-z])/i;
-const RESPOND = /回覆|回复|回信|回這|回这|回那|回一封|(?<![a-z])(?:reply|respond)(?![a-z])/i;
 const QUESTION_LINE = /[?？]\s*$|[嗎吗呢]\s*$|是什麼意思|是什么意思|(?<![a-z])what\s+does\s+[^.?!\n]{0,40}mean(?![a-z])/i;
-const COLON_END = /[：:]\s*$/;
-
-function worksOnText(line: string): boolean {
-  return TRANSFORM.test(line) || RESPOND.test(line);
-}
 
 function intentWords(text: string): string {
   const words = maskQuoted(intentView(text).stripped);
@@ -194,15 +187,22 @@ export interface MemoryAdmission {
 
 export function admitMemoryOps(
   ops: readonly MemoryOp[],
-  ctx: { tainted: boolean; userText: string; onDrop?: (reason: string) => void },
+  ctx: {
+    tainted: boolean;
+    userText: string;
+    answers?: readonly string[];
+    onDrop?: (reason: string) => void;
+  },
 ): MemoryAdmission {
   if (ops.length === 0) return { ops: [], blocked: 0 };
-  if (!ctx.tainted) return { ops: [...ops], blocked: 0 };
   const asked = memoryIntentKinds(ctx.userText);
   let ownAdds = 0;
   const admitted = ops.filter((op) => {
     if (asked.has(op.kind)) return true;
-    const reason = op.kind !== 'add' ? 'not asked for'
+    const echo = (op.kind === 'add' || op.kind === 'update') && requestEcho(op.text, ctx.userText, ctx.answers);
+    if (!echo && !ctx.tainted) return true;
+    const reason = echo ? 'only the request itself'
+      : op.kind !== 'add' ? 'not asked for'
       : ownAdds >= TAINTED_OWN_ADDS_MAX ? 'over the per-turn cap'
       : uncitedReason(op, ctx.userText);
     if (reason) {

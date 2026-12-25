@@ -1,6 +1,8 @@
 import { AGENT_ASK_TOOL } from '../../../shared/types';
+import type { BotPlatform } from '../../../shared/types';
 import { UNSEEN_CHARACTER } from '../../../shared/agentStepLabel';
-import { LINE_TEXT_MAX, TELEGRAM_MESSAGE_MAX } from '../../../shared/botMessageLimits';
+import { DISCORD_MESSAGE_MAX, LINE_TEXT_MAX, SLACK_MESSAGE_MAX, TELEGRAM_MESSAGE_MAX } from '../../../shared/botMessageLimits';
+import { discordVerbatim } from '../../../shared/botVerbatim';
 import { hiddenShellCharacter } from '../../../shared/shellHiddenCharacter';
 
 export { withoutUnseen } from '../../../shared/agentStepLabel';
@@ -13,6 +15,14 @@ export function shellLengthDenyReason(command: string): string | null {
 }
 
 export const BOT_QUESTION_TEXT_MAX = Math.min(TELEGRAM_MESSAGE_MAX, LINE_TEXT_MAX);
+
+export const BOT_QUESTION_MAX: Readonly<Record<BotPlatform, number>> = {
+  telegram: BOT_QUESTION_TEXT_MAX,
+  line: BOT_QUESTION_TEXT_MAX,
+  lineSelf: BOT_QUESTION_TEXT_MAX,
+  discord: DISCORD_MESSAGE_MAX,
+  slack: SLACK_MESSAGE_MAX,
+};
 
 export const BOT_QUESTION_HINT_RESERVE = 200;
 
@@ -71,10 +81,15 @@ export function numberedQuestion(question: string, choices: readonly string[]): 
   return `${question}\n\n${choices.map((choice, index) => `${index + 1}. ${choice}`).join('\n')}`;
 }
 
-export function chatQuestionRefusal(command: string, text: ShellApprovalText): string | null {
-  const shown = numberedQuestion(text.question, text.choices).length + BOT_QUESTION_HINT_RESERVE;
-  if (shown <= BOT_QUESTION_TEXT_MAX) return null;
-  const room = Math.max(0, command.length - (shown - BOT_QUESTION_TEXT_MAX));
+export function questionOverflow(text: ShellApprovalText, bot: BotPlatform = 'telegram'): number {
+  const shown = numberedQuestion(text.question, text.choices);
+  return (bot === 'discord' ? discordVerbatim(shown) : shown).length + BOT_QUESTION_HINT_RESERVE - BOT_QUESTION_MAX[bot];
+}
+
+export function chatQuestionRefusal(command: string, text: ShellApprovalText, bot?: BotPlatform): string | null {
+  const over = questionOverflow(text, bot);
+  if (over <= 0) return null;
+  const room = Math.max(0, command.length - over);
   return `refused: the command is too long to show in full in the chat message that asks the user to approve it. Keep it under ${room} characters, or split the work into shorter commands.`;
 }
 
@@ -160,11 +175,13 @@ export const SHELL_NO_LONGER_ALLOWED = 'The command did not run: running command
 export const CONNECTOR_APPROVAL_SERVER_KEY = 'mcpServerId';
 export const CONNECTOR_APPROVAL_TOOL_KEY = 'mcpTool';
 export const CONNECTOR_APPROVAL_ARGS_KEY = 'mcpArguments';
+export const CONNECTOR_APPROVAL_STANDS_KEY = 'mcpStandsFor';
 
 export interface PendingConnectorChange {
   serverId: string;
   name: string;
   arguments: Record<string, unknown>;
+  standsFor?: string;
 }
 
 export function connectorApprovalOf(entry: AskRecord): PendingConnectorChange | null {
@@ -175,7 +192,8 @@ export function connectorApprovalOf(entry: AskRecord): PendingConnectorChange | 
   try {
     const parsed: unknown = JSON.parse(entry.config[CONNECTOR_APPROVAL_ARGS_KEY] ?? '{}');
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-    return { serverId, name, arguments: parsed as Record<string, unknown> };
+    const standsFor = entry.config[CONNECTOR_APPROVAL_STANDS_KEY];
+    return { serverId, name, arguments: parsed as Record<string, unknown>, ...(standsFor ? { standsFor } : {}) };
   } catch {
     return null;
   }
@@ -188,6 +206,7 @@ export function connectorApprovalConfig(text: ShellApprovalText, pending: Pendin
     [CONNECTOR_APPROVAL_SERVER_KEY]: pending.serverId,
     [CONNECTOR_APPROVAL_TOOL_KEY]: pending.name,
     [CONNECTOR_APPROVAL_ARGS_KEY]: JSON.stringify(pending.arguments),
+    ...(pending.standsFor ? { [CONNECTOR_APPROVAL_STANDS_KEY]: pending.standsFor } : {}),
   };
 }
 
@@ -211,6 +230,10 @@ export function flowApprovalConfig(text: ShellApprovalText): Record<string, stri
 export function declinedFlowObservation(answer: string): string {
   const said = answer.trim() ? ` Their reply: "${answer.trim()}".` : '';
   return `The user did not approve saving this flow, so nothing was saved.${said} Do not build it again unasked — follow their reply (change it with what they said, or finish).`;
+}
+
+export function isRefusedByUser({ observation }: Pick<AskRecord, 'observation'>): boolean {
+  return /^(?:ERROR: The user declined |The user did not approve )/.test(observation);
 }
 
 export const FLOW_SAVE_NO_LONGER_ALLOWED = 'Nothing was saved: this account may no longer save flows from the chat. Do not try again — tell the user to save it from the desktop.';

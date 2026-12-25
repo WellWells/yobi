@@ -45,6 +45,7 @@ export interface FallbackCandidateArgs {
   hidden: readonly Provider[];
   signedIn: ReadonlySet<Provider>;
   attachmentCount: number;
+  recording?: boolean;
   imageRequest: boolean;
   temporary: boolean;
 }
@@ -55,6 +56,7 @@ export function fallbackCandidates(args: FallbackCandidateArgs): Provider[] {
     && !args.hidden.includes(provider)
     && args.signedIn.has(provider)
     && PROVIDER_ATTACHMENT_POLICIES[provider].maxFiles >= args.attachmentCount
+    && (!args.recording || provider === 'gemini')
     && (!args.imageRequest || chatSendDraws(PROVIDER_URLS[provider], { agent: false, temporary: args.temporary }))
   ));
 }

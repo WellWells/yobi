@@ -1,15 +1,23 @@
 import { ALL_CONNECTORS_GRANT, CONNECTOR_GRANT_PREFIX } from '../../shared/botPermissions';
-import type { BotGrant } from '../../shared/botPermissions';
-import { BUILTIN_CONNECTOR_TITLES } from '../../shared/builtinConnectors';
+import type { BotGrant, BotGroupGrant } from '../../shared/botPermissions';
+import { connectorTitle } from '../../shared/builtinConnectors';
 import { t } from '../i18n';
 import type { ManagedAccount } from './accountAdminPlan';
+
+function connectorGrantLabel(grant: string, strings: Record<string, string>): string {
+  const id = grant.slice(CONNECTOR_GRANT_PREFIX.length);
+  return connectorTitle({ id, name: id }, (key) => t(strings, key));
+}
 
 export function accountGrantLabel(grant: BotGrant, strings: Record<string, string>): string {
   if (grant === ALL_CONNECTORS_GRANT) return t(strings, 'telegram.users.grant.allConnectors');
   if (!grant.startsWith(CONNECTOR_GRANT_PREFIX)) return t(strings, `telegram.users.grant.${grant}`);
-  const id = grant.slice(CONNECTOR_GRANT_PREFIX.length);
-  const key = BUILTIN_CONNECTOR_TITLES[id];
-  return key ? t(strings, key) : id;
+  return connectorGrantLabel(grant, strings);
+}
+
+export function groupGrantLabel(grant: BotGroupGrant, strings: Record<string, string>): string {
+  if (!grant.startsWith(CONNECTOR_GRANT_PREFIX)) return t(strings, `telegram.groups.grant.${grant}`);
+  return connectorGrantLabel(grant, strings);
 }
 
 export function accountListItemKey(account: ManagedAccount): string {

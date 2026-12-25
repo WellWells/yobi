@@ -1,9 +1,11 @@
+import { checkFlowSave } from './agentAccessLog';
 import type {
   AgentFlowRecipient, AgentStageLabel, FlowAssessment, FlowBuildEvent, FlowBuildIssue, FlowBuildPhase,
   FlowDefinition,FlowExecutionResult, TriggerType,
 } from '../../../shared/types';
 import { describeRecipientSetup, withRecipientQuestion } from '../../../shared/botRecipientQuestion';
 import type { RecipientDirectory } from '../../../shared/botRecipients';
+import type { TurnWidget } from '../../../shared/widgets/turnWidgets';
 import { lazyRecipients, recipientWording } from '../botRecipientDirectory';
 import { assessFlowSupport } from '../flowGenerator';
 import { BUILD_DECLINED, runFlowBuild } from '../flowBuild';
@@ -14,6 +16,7 @@ import type { FlowExecutorDeps } from '../types';
 import { buildHoldReason, describeSavedFlow, fileStepsOutsideSandbox, holdingSave, oneTimeMomentPassed, sensitiveTypesOf } from './agentFlowShared';
 import type { SavedFlowState } from './agentFlowShared';
 import { localIsoMinute, oneTimeRunAt } from '../../../shared/flowRunAt';
+import type { McpConfirmRequest } from './mcpAction';
 import type { FlowHold, FlowSaveRequest, FlowWriteConfirmRequest } from './agentFlowShared';
 import { runEditFlowTool } from './agentFlowEdit';
 import { REDIRECTED_CHANGE, wentRedirected } from './confirmUnanswered';
@@ -59,9 +62,9 @@ export interface BuiltinDeps extends AiUsageContext {
   recentFlows?: FlowRef[];
   userWords?: () => string;
   recipients?: RecipientDirectory;
-  confirm?: (request: FlowWriteConfirmRequest) => Promise<boolean>;
+  confirm?: (request: FlowWriteConfirmRequest | McpConfirmRequest) => Promise<boolean>;
   holdFlows?: FlowHold;
-  runFlow?: (flowId: string) => Promise<FlowExecutionResult>;
+  runFlow?: (flowId: string, inputs: Record<string, string>) => Promise<FlowExecutionResult>;
   enableFlow?: (flowId: string) => Promise<FlowDefinition | null>;
   assessed: FlowAssessment | null;
   remainingMs?: () => number;
@@ -70,6 +73,7 @@ export interface BuiltinDeps extends AiUsageContext {
   onBuild?: (event: FlowBuildEvent) => void;
   runSubagent?: (task: string, step: number) => Promise<BuiltinOutcome>;
   legal?: LegalEvidence;
+  onWidget?: (widget: TurnWidget) => void;
   drawImage?: DrawImage;
   drawCalls?: number;
   searchImages?: SearchImages;
@@ -158,7 +162,7 @@ export function builtinConfigKeys(tool: AgentBuiltinTool): string[] {
   if (tool === 'agoda_reviews') return ['url', 'question'];
   if (tool === 'export_file') return ['format', 'content', 'title', 'file', 'crop', 'width', 'track', 'burn'];
   if (tool === 'use_skill') return ['skill', 'file', 'page', 'run', 'args', 'stdin'];
-  if (tool === 'run_flow') return ['flow'];
+  if (tool === 'run_flow') return ['flow', 'inputs'];
   if (tool === 'movie_info') return ['title', 'year', 'id'];
   if (tool === 'price_search') return ['query', 'exclude', 'minPrice', 'maxPrice', 'sort', 'limit', 'stores'];
   if (tool === 'kb_search') return ['query', 'base', 'files'];
@@ -291,7 +295,7 @@ async function runBuild(goal: string, ctx: BuiltinDeps): Promise<BuiltinOutcome>
         heldRecipients = recipients;
         return true;
       }
-      if (!ctx.confirm) return false;
+      if (!ctx.confirm) return checkFlowSave('build_flow');
       const stepTypes = flow.steps.map((step) => String(step.type));
       const runAt = oneTimeRunAt(flow);
       ctx.onStage?.('confirming');
@@ -300,7 +304,7 @@ async function runBuild(goal: string, ctx: BuiltinDeps): Promise<BuiltinOutcome>
         ...(recipients.length > 0 ? { recipients } : {}),
         ...(runAt ? { runAt: localIsoMinute(runAt) } : {}),
       };
-      return ctx.confirm(asked);
+      return checkFlowSave('build_flow', asked, await ctx.confirm(asked));
     },
   });
 
@@ -374,10 +378,10 @@ export async function runBuiltinTool(
   if (tool === 'use_skill') {
     return ctx.skills ? runUseSkill(config, ctx.skills, ctx.signal) : { observation: 'ERROR: no skills are installed.', status: 'error' };
   }
-  if (tool === 'movie_info') return runMovieInfo(config, movieInfoDeps(), ctx.signal);
+  if (tool === 'movie_info') return runMovieInfo(config, movieInfoDeps(ctx.signal), ctx.signal);
   if (tool === 'price_search') return runPriceSearchTool(config, ctx.signal);
   if (tool === 'ai_usage') return runAiUsage(config, ctx);
-  if (isLegalTool(tool)) return runLegalTool(tool, config, ctx.legal, ctx.signal);
+  if (isLegalTool(tool)) return runLegalTool(tool, config, ctx.legal, ctx.signal, ctx.onWidget);
   if (tool === 'kb_search') {
     if (!ctx.knowledge?.length) return { observation: 'ERROR: no knowledge base is available to this run.', status: 'error' };
     return runKnowledgeSearch(config, {
@@ -396,6 +400,7 @@ export async function runBuiltinTool(
       recentFlows: ctx.recentFlows ?? [],
       ...(ctx.listFlows ? { listFlows: ctx.listFlows } : {}),
       ...(ctx.runFlow ? { runFlow: ctx.runFlow } : {}),
+      ...(ctx.confirm ? { confirm: ctx.confirm } : {}),
       ...(ctx.holdFlows ? { hold: ctx.holdFlows } : {}),
     });
   }

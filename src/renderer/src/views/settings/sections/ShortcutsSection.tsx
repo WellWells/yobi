@@ -7,6 +7,7 @@ import { AppButton } from '../../../components/AppButton';
 import { ShortcutHint } from '../../../components/ShortcutHint';
 import { ShortcutRow } from '../../../components/settings/ShortcutRow';
 import type { ShortcutRowProps } from '../../../components/settings/ShortcutRow';
+import { isWebClient } from '../../../utils/webClient';
 import { TAG_SETS } from '../hooks/useSettingsNav';
 import { useShortcutSettings } from '../hooks/useShortcutSettings';
 import { comboOverlaps } from '../../../../../shared/shortcuts';
@@ -56,9 +57,10 @@ export const ShortcutsSection: React.FC<Props> = ({
     'global.quickExport': quickExport,
     'global.regionAsk': region,
   };
+  const osSlots = isWebClient() ? [] : [hotkey, quickExport, region];
   const resetEverything = async (): Promise<void> => {
     shortcuts.resetAll();
-    await restoreOsHotkeyDefaults([hotkey, quickExport, region]);
+    await restoreOsHotkeyDefaults(osSlots);
   };
 
   const rowProps = (id: ShortcutId, rebindable: boolean): RowWiring => {
@@ -100,7 +102,7 @@ export const ShortcutsSection: React.FC<Props> = ({
               <React.Fragment key={def.id}>
                 {defs[index - 1]?.rebindable && !def.rebindable && <SettingDivider my={8} />}
                 <ShortcutRow
-                  def={def}
+                  def={isWebClient() && legacySlots[def.id] ? { ...def, rebindable: false, lockReasonKey: 'web.settings.here' } : def}
                   label={t(`settings.shortcut.${def.id}`)}
                   hint={def.hintKey ? t(def.hintKey) : undefined}
                   t={t}
@@ -149,7 +151,7 @@ export const ShortcutsSection: React.FC<Props> = ({
           variant="subtle"
           size="xs"
           leftSection={<RotateCcw size={12} />}
-          disabled={!shortcuts.hasChanges && !hotkey.modified && !quickExport.modified && !region.modified}
+          disabled={!shortcuts.hasChanges && !osSlots.some((slot) => slot.modified)}
           onClick={() => { void resetEverything(); }}
         >
           {t('settings.shortcut.resetAll')}

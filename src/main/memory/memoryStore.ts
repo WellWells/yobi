@@ -84,6 +84,18 @@ export async function updateUserMemory<T>(
   });
 }
 
+export function whileMemoryUnchanged<T>(work: () => Promise<T>): Promise<T> {
+  return writes.runExclusive(work);
+}
+
+export async function announceUserMemory(): Promise<void> {
+  await writes.runExclusive(async () => {
+    const { state, unreadable } = await readState();
+    if (unreadable) return;
+    for (const listener of listeners) listener(state);
+  });
+}
+
 export async function deleteUserMemoryFiles(): Promise<void> {
   await fs.rm(userMemoryDir(), { recursive: true, force: true }).catch(() => {});
 }

@@ -47,7 +47,7 @@ export function PlanRows({ steps, done }: { steps: readonly string[]; done: read
 
 function PendingTurnBubbleInner({ turn, t }: PendingTurnBubbleProps) {
   const runId = turn.runId;
-  const progress = useAppStore((state) => queueProgressForRun(state.queue.items, runId));
+  const progress = useAppStore((state) => queueProgressForRun(state.queue.items, runId)) ?? turn.doing;
   const waitAhead = useAppStore((state) => queueWaitAhead(state.queue.items, runId));
   const trace = useAgentRunStore(useShallow((state) => (runId ? state.traces[runId] : undefined)));
   const plan = useAgentRunStore(useShallow((state) => (runId ? state.plans[runId] : undefined)));
@@ -153,7 +153,7 @@ function PendingTurnBubbleInner({ turn, t }: PendingTurnBubbleProps) {
             </TraceScroll>
           </Box>
         )}
-        {!(showDetail && steps.length > 0) && progress && !liveView ? (
+        {!(showDetail && steps.length > 0) && progress && progress !== header && !liveView ? (
           <Text pl={inset} fz="var(--font-size-sm)" c="dimmed">{progress}</Text>
         ) : null}
       </Stack>

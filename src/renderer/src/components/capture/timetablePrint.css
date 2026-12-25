@@ -1,0 +1,45 @@
+.timetable-print {
+  width: 100%;
+  margin: 8px 0;
+  border-collapse: collapse;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  color: var(--cap-text-secondary, #334155);
+}
+
+.timetable-print th,
+.timetable-print td {
+  padding: 7px 16px 7px 0;
+  text-align: left;
+  vertical-align: baseline;
+  border-top: 1px solid var(--cap-table-border, rgba(15, 23, 42, 0.15));
+}
+
+.timetable-print th,
+.timetable-print td:nth-child(2),
+.timetable-print td:last-child {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.timetable-print th {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--cap-text, #1e293b);
+}
+
+.timetable-print small {
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.timetable-print td:nth-child(2) {
+  text-align: right;
+}
+
+.timetable-print td:last-child {
+  padding-right: 0;
+  text-align: right;
+  font-weight: 600;
+  color: var(--cap-text, #1e293b);
+}

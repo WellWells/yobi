@@ -16,7 +16,6 @@ export function stopTargetFor(turn: PendingTurn | undefined): StopTarget | null 
 }
 
 const stopped = new Set<string>();
-let onPromptBack: ((prompt: string) => void) | null = null;
 
 export function markSendStopped(sendId: string): void {
   stopped.add(sendId);
@@ -28,15 +27,4 @@ export function consumeSendStopped(sendId: string): boolean {
 
 export function draftWithReturned(draft: string, text: string): string {
   return draft.trim() ? `${text}\n\n${draft}` : text;
-}
-
-export function onStoppedPrompt(listener: (prompt: string) => void): () => void {
-  onPromptBack = listener;
-  return () => {
-    if (onPromptBack === listener) onPromptBack = null;
-  };
-}
-
-export function giveBackStoppedPrompt(prompt: string): void {
-  if (prompt.trim()) onPromptBack?.(prompt);
 }

@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { Menu } from '@mantine/core';
+import { Menu } from '../../components/AppMenu';
 import { ExternalLink, Eye, FolderOpen, MessageSquareText, Sparkles, Trash, X } from 'lucide-react';
 import { writingToolsApi } from '../../api/electronApi';
-import { ContextMenuPortal } from '../../components/ContextMenuPortal';
+import { ContextMenuPortal, useLastOpened } from '../../components/ContextMenuPortal';
 import type { MenuAnchor } from '../../components/ContextMenuPortal';
 import { DangerMenuItem } from '../../components/DangerMenuItem';
 import { ModelMenuItems } from '../../components/chat/ModelMenuItems';
 import { isMac } from '../../utils/keyLabels';
+import { isWebClient } from '../../utils/webClient';
 import { fillTemplate } from '../../../../shared/fillTemplate';
 
 export interface KnowledgeFileMenuState extends MenuAnchor {
@@ -41,8 +42,10 @@ export const KnowledgeFileMenu: React.FC<KnowledgeFileMenuProps> = ({
     return () => { live = false; };
   }, [menu]);
 
-  if (!menu) return null;
-  const { rels } = menu;
+  const last = useLastOpened(menu);
+  if (!last) return null;
+  const { rels } = last;
+  const here = !isWebClient();
   const one = rels.length === 1 ? rels[0] : undefined;
   const count = { count: String(rels.length) };
   const run = (action: () => void) => () => {
@@ -51,12 +54,16 @@ export const KnowledgeFileMenu: React.FC<KnowledgeFileMenuProps> = ({
   };
 
   return (
-    <ContextMenuPortal position={menu} onClose={onClose} onEscape={onEscape}>
+    <ContextMenuPortal position={menu} onClose={onClose} onEscape={onEscape} title={one ?? fillTemplate(t('selection.count'), count)}>
       {one !== undefined && (
         <>
           <Menu.Item leftSection={<Eye size={13} />} onClick={run(() => onPreview(one))}>{t('kb.menu.preview')}</Menu.Item>
-          <Menu.Item leftSection={<ExternalLink size={13} />} onClick={run(() => onOpenFile(one))}>{t('kb.page.openFile')}</Menu.Item>
-          <Menu.Item leftSection={<FolderOpen size={13} />} onClick={run(() => onReveal(one))}>{t(isMac ? 'context.showInFolder.mac' : 'context.showInFolder')}</Menu.Item>
+          {here && (
+            <>
+              <Menu.Item leftSection={<ExternalLink size={13} />} onClick={run(() => onOpenFile(one))}>{t('kb.page.openFile')}</Menu.Item>
+              <Menu.Item leftSection={<FolderOpen size={13} />} onClick={run(() => onReveal(one))}>{t(isMac ? 'context.showInFolder.mac' : 'context.showInFolder')}</Menu.Item>
+            </>
+          )}
           <Menu.Divider />
         </>
       )}
@@ -80,8 +87,12 @@ export const KnowledgeFileMenu: React.FC<KnowledgeFileMenuProps> = ({
       {withAi.length > 0 && (
         <Menu.Item onClick={run(() => onClear([...withAi]))}>{t('kb.analyze.clear')}</Menu.Item>
       )}
-      <Menu.Divider />
-      <DangerMenuItem leftSection={<Trash size={13} />} onClick={run(() => onDelete(rels))}>{t('kb.page.delete')}</DangerMenuItem>
+      {here && (
+        <>
+          <Menu.Divider />
+          <DangerMenuItem leftSection={<Trash size={13} />} onClick={run(() => onDelete(rels))}>{t('kb.page.delete')}</DangerMenuItem>
+        </>
+      )}
     </ContextMenuPortal>
   );
 };

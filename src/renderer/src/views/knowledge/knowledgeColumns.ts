@@ -16,6 +16,13 @@ export const KB_DEFAULT_SORT: KbSort = { column: 'name', direction: 'asc' };
 export const KB_PANEL_DEFAULT = 420;
 export const KB_PANEL_MIN = 300;
 export const KB_PANEL_MAX = 900;
+export const KB_BESIDE_MIN = 360;
+
+export function panelInRoom(room: number, wanted: number): { width: number; covers: boolean } {
+  if (room <= 0) return { width: wanted, covers: false };
+  if (room < KB_BESIDE_MIN + KB_PANEL_MIN) return { width: room, covers: true };
+  return { width: Math.min(wanted, KB_PANEL_MAX, room - KB_BESIDE_MIN), covers: false };
+}
 
 const STORAGE_KEY = 'yobi-kb-file-list';
 
@@ -74,6 +81,19 @@ export function nextSort(current: KbSort, column: KbColumn): KbSort {
   return current.column === column
     ? { column, direction: current.direction === 'asc' ? 'desc' : 'asc' }
     : { column, direction: 'asc' };
+}
+
+export const KB_PHONE_SORTS = {
+  name: { column: 'name', direction: 'asc' },
+  modified: { column: 'modified', direction: 'desc' },
+  created: { column: 'created', direction: 'desc' },
+  size: { column: 'size', direction: 'desc' },
+} as const satisfies Record<string, KbSort>;
+export type KbPhoneSort = keyof typeof KB_PHONE_SORTS;
+
+export function phoneSortOf(sort: KbSort): KbPhoneSort | '' {
+  const found = Object.entries(KB_PHONE_SORTS).find(([, each]) => each.column === sort.column && each.direction === sort.direction);
+  return (found?.[0] as KbPhoneSort | undefined) ?? '';
 }
 
 export function fileTypeOf(rel: string): string {

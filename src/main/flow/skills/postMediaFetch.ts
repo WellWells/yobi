@@ -1,6 +1,4 @@
-import { createWriteStream } from 'node:fs';
 import * as path from 'node:path';
-import { once } from 'node:events';
 import { getLangCache, t } from '../../i18n';
 import { destinationLimitBytes, isAccountLink, isStoryLink, pickVariant, variantBytes } from '../../../shared/xMedia';
 import type { PostSource, SizedVariant, XMediaDestination, XMediaInput } from '../../../shared/xMedia';
@@ -8,7 +6,9 @@ import { ReadCache } from '../../downloader/readCache';
 import { formatLimit, formatMegabytes, safeFolderName, safeVideoFileName } from '../../../shared/ytdl';
 import { toIsoDate } from '../../../shared/flowScheduleCore';
 import { ensureFaststart } from '../../downloader/faststart';
+import { saveStream } from '../../saveStream';
 import { fetchLimitFor } from '../../downloader/fetchLimits';
+import { hostAllowlist, streamRequest } from '../../downloader/streamFetch';
 import { FlowUserError } from '../userError';
 import { downloadsFolder } from './fileOps';
 import { mediaHeaders } from './mediaReferer';
@@ -49,7 +49,7 @@ async function headSize(variant: XVideoVariant, signal?: AbortSignal): Promise<n
   }
 }
 
-export type SizedMediaVariant = SizedVariant & Pick<XVideoVariant, 'headers' | 'stream'>;
+export type SizedMediaVariant = SizedVariant & Pick<XVideoVariant, 'headers' | 'redirectHosts' | 'stream'>;
 
 export async function sizedVariants(media: XMedia, signal?: AbortSignal): Promise<SizedMediaVariant[]> {
   return Promise.all(media.variants.map(async (v) => ({
@@ -58,8 +58,16 @@ export async function sizedVariants(media: XMedia, signal?: AbortSignal): Promis
     height: Math.min(v.width, v.height) || v.height,
     sizeBytes: await sizeOf(v, signal),
     ...(v.headers ? { headers: v.headers } : {}),
+    ...(v.redirectHosts ? { redirectHosts: v.redirectHosts } : {}),
     ...(v.stream ? { stream: v.stream } : {}),
   })));
+}
+
+async function requestFile(url: string, how: Pick<XVideoVariant, 'headers' | 'redirectHosts'>, signal: AbortSignal): Promise<Response> {
+  const sent = mediaHeaders(url, how.headers);
+  if (!how.redirectHosts) return fetch(url, { redirect: 'error', ...sent, signal });
+  const isAllowedHost = hostAllowlist([new URL(url).hostname, ...how.redirectHosts]);
+  return (await streamRequest(url, { isAllowedHost, ...sent, signal })).response;
 }
 
 export async function downloadTo(
@@ -67,34 +75,29 @@ export async function downloadTo(
   file: string,
   limitBytes: number | null,
   signal: AbortSignal | undefined,
-  headers?: Record<string, string>,
+  how: Pick<XVideoVariant, 'headers' | 'redirectHosts'> = {},
 ): Promise<number> {
   const limit = await fetchLimitFor(path.dirname(file), limitBytes);
   const stall = new AbortController();
   let timer = setTimeout(() => stall.abort(), STALL_TIMEOUT_MS);
-  const out = createWriteStream(file);
   let done = 0;
   try {
-    const res = await fetch(url, {
-      redirect: 'error',
-      ...mediaHeaders(url, headers),
-      signal: AbortSignal.any([stall.signal, ...(signal ? [signal] : [])]),
-    });
+    const res = await requestFile(url, how, AbortSignal.any([stall.signal, ...(signal ? [signal] : [])]));
     if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
-    for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
-      clearTimeout(timer);
-      timer = setTimeout(() => stall.abort(), STALL_TIMEOUT_MS);
-      done += chunk.length;
-      if (limit && done > limit.bytes) {
-        if (limit.disk || limitBytes === null) throw diskFullError(new URL(url).hostname, `${done} bytes, over the ${limit.bytes} the disk can take`);
-        throw new PostOverLimitError(limitBytes);
+    const body = res.body as unknown as AsyncIterable<Uint8Array>;
+    const counted = async function* (): AsyncGenerator<Uint8Array> {
+      for await (const chunk of body) {
+        clearTimeout(timer);
+        timer = setTimeout(() => stall.abort(), STALL_TIMEOUT_MS);
+        done += chunk.length;
+        if (limit && done > limit.bytes) {
+          if (limit.disk || limitBytes === null) throw diskFullError(new URL(url).hostname, `${done} bytes, over the ${limit.bytes} the disk can take`);
+          throw new PostOverLimitError(limitBytes);
+        }
+        yield chunk;
       }
-      if (!out.write(chunk)) await once(out, 'drain');
-    }
-    await new Promise<void>((resolve, reject) => out.end((err?: Error | null) => (err ? reject(err) : resolve())));
-  } catch (err) {
-    out.destroy();
-    throw err;
+    };
+    await saveStream(counted(), file);
   } finally {
     clearTimeout(timer);
   }
@@ -102,13 +105,13 @@ export async function downloadTo(
 }
 
 export async function fetchVariantTo(
-  variant: Pick<SizedMediaVariant, 'url' | 'headers' | 'stream'>,
+  variant: Pick<SizedMediaVariant, 'url' | 'headers' | 'redirectHosts' | 'stream'>,
   file: string,
   limitBytes: number | null,
   signal: AbortSignal | undefined,
 ): Promise<number> {
   if (variant.stream) return fetchPostStream(variant.stream, file, limitBytes, signal);
-  const bytes = await downloadTo(variant.url, file, limitBytes, signal, variant.headers);
+  const bytes = await downloadTo(variant.url, file, limitBytes, signal, variant);
   await ensureFaststart(file, signal);
   return bytes;
 }

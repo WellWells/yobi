@@ -17,7 +17,8 @@ import { extractRelevant } from './extract';
 import { fuseRankings, hitKey } from './fuse';
 import { harvest, HARVEST_SPARE_TARGETS, selectTargets } from './harvest';
 import { mapConcurrency } from './mapReduce';
-import { enginesBlockedError, SearchPipelineError } from './pipelineError';
+import { SearchPipelineError, whyNothingFound } from './pipelineError';
+import type { QueryCount } from './pipelineError';
 import { distinctQueries } from './queryNormalize';
 import { rankByQuality } from './hitQuality';
 import { planQuery } from './router';
@@ -51,10 +52,8 @@ async function planDeep(query: string, targetUrl: string, locale: string, histor
   return { temporal: heuristic.temporal, subquestions: [{ question: query, queries: heuristic.queries }] };
 }
 
-interface SearchTally {
+interface SearchTally extends QueryCount {
   slot: number;
-  asked: number;
-  refused: number;
   queries: string[];
 }
 
@@ -73,6 +72,7 @@ async function searchQuestion(
       tally.asked += 1;
       tally.queries.push(query);
       return searchWeb(query, filter, locale, slot).then((hits) => {
+        tally.answered += 1;
         onProgress?.({ stage: 'results', query, hits, refused: false });
         return hits;
       }, (err: unknown) => {
@@ -139,7 +139,7 @@ async function findingFor(question: SubQuestion, docs: readonly SourceDoc[], tar
     return { question: question.question, text };
   } catch (err) {
     sendLog(`🔬 [Deep] findings for "${question.question}" failed — ${err instanceof Error ? err.message : String(err)}`);
-    return { question: question.question, text: '' };
+    return { question: question.question, text: '', error: err };
   }
 }
 
@@ -202,13 +202,13 @@ export async function runDeepResearch(
   sendLog(`🔬 [Deep] ${questions.length} sub-question(s), temporal=${plan.temporal}: ${JSON.stringify(questions.map((q) => q.question))}`);
   onProgress?.({ stage: 'planning', queries: questions.map((q) => q.question) });
 
-  const tally: SearchTally = { slot: 0, asked: 0, refused: 0, queries: [] };
+  const tally: SearchTally = { slot: 0, asked: 0, answered: 0, refused: 0, queries: [] };
   const hits: SerpHit[][] = [];
   for (const sub of questions) hits.push(await searchQuestion(sub, plan.temporal, locale, tally, onProgress));
   const found = hits.reduce((sum, list) => sum + list.length, 0);
   if (found === 0) {
-    if (tally.asked > 0 && tally.refused === tally.asked) throw enginesBlockedError();
-    throw new SearchPipelineError('search.error.noResults', 'No search results found');
+    throwIfStopped();
+    throw whyNothingFound(tally) ?? new SearchPipelineError('search.error.noResults', 'No search results found');
   }
   onProgress?.({ stage: 'searched', hits: found });
 
@@ -236,6 +236,9 @@ export async function runDeepResearch(
 
   const all = [...findings, ...extra];
   if (all.every((finding) => !finding.text)) {
+    throwIfStopped();
+    const failed = all.find((finding) => finding.error !== undefined);
+    if (failed) throw failed.error;
     throw new SearchPipelineError('search.error.noRelevant', 'No sources were relevant to the query');
   }
   onProgress?.({ stage: 'synthesizing' });

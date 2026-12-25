@@ -6,7 +6,7 @@ import type { FlowDefinition, TriggerType } from '../../../../shared/types';
 import { fillTemplate } from '../../../../shared/fillTemplate';
 import { comboLabel } from '../../../../shared/shortcuts';
 import { describeSchedule } from '../../../../shared/flowScheduleSummary';
-import { isMac } from '../../utils/keyLabels';
+import { computerIsMac } from '../../utils/computerPlatform';
 import { TemplateIcon } from './TemplateIcon';
 import type { FlowTemplate } from './examples';
 import type { FlowRowStatus } from './flowRowStatus';
@@ -48,7 +48,7 @@ export const FlowCard: React.FC<FlowCardProps> = ({ flow, status, running, t, hi
   const name = flow.name || t('flow.flowName');
   const description = flow.description?.trim()
     || fillTemplate(t('flow.home.steps'), { count: String(flow.steps.length) });
-  const line = running ? t('flow.home.running') : status?.text ?? triggerFact(flow.trigger, t, isMac);
+  const line = running ? t('flow.home.running') : status?.text ?? triggerFact(flow.trigger, t, computerIsMac);
   const tone = running ? 'dimmed' : status?.tone ?? 'dimmed';
   const runLabel = `${t(running ? 'flow.stopFlow' : 'flow.runFlow')} ${name}`;
   return (
@@ -107,7 +107,7 @@ export const TemplateCard: React.FC<TemplateCardProps> = ({ template, t, locale,
         <Box mt={2}>
           {invoked ? (
             <Code fz={11} fw={600}>
-              {template.command ? `/${template.command}` : comboLabel(template.hotkey ?? '', isMac)}
+              {template.command ? `/${template.command}` : comboLabel(template.hotkey ?? '', computerIsMac)}
             </Code>
           ) : schedule ? (
             <Group gap={4} wrap="nowrap" c="var(--text-muted)">

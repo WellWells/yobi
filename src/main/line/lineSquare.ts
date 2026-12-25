@@ -20,6 +20,8 @@ export interface SquareMessage {
   threadMid: string;
   threadRoot: boolean;
   state: number;
+  sender?: string;
+  sync?: string;
 }
 
 export interface FetchReply {
@@ -28,6 +30,7 @@ export interface FetchReply {
   lastEventAt: number;
   syncToken: string;
   continuation: string;
+  unsent?: string[];
 }
 
 function clip(s: string, n: number): string {

@@ -15,6 +15,7 @@ import { matchesShortcut, useResolvedCombo } from '../../store/shortcutStore';
 import { comboLabel } from '../../../../shared/shortcuts';
 import { isMac } from '../../utils/keyLabels';
 import { isComposingKey } from '../../utils/imeKeys';
+import { READING_TEXT_STYLE } from '../../styles/readingText';
 import { fillTemplate } from '../../../../shared/fillTemplate';
 
 interface AnswerEditorProps {
@@ -193,7 +194,7 @@ export const AnswerEditor: React.FC<AnswerEditorProps> = ({
             value={draft.text}
             aria-label={t(notion ? 'notion.edit.title' : 'chat.edit.title')}
             onChange={(event) => update(path, turnIndex, { text: event.currentTarget.value })}
-            styles={{ input: { fontSize: 'var(--font-size-md)', lineHeight: 1.7 } }}
+            styles={{ input: READING_TEXT_STYLE }}
           />
         )}
       </Box>

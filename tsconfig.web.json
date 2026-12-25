@@ -19,6 +19,7 @@
   "include": [
     "src/renderer/src/**/*",
     "src/renderer/src/**/*.d.ts",
-    "src/shared/**/*"
+    "src/shared/**/*",
+    "src/preload/api.ts"
   ]
 }

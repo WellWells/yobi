@@ -10,7 +10,9 @@ import { withRecipientQuestion } from '../../shared/botRecipientQuestion';
 import type { RecipientWording } from '../../shared/botRecipientQuestion';
 import { lazyRecipients, recipientWording } from './botRecipientDirectory';
 import { assessFlowSupport, generateFlowDefinition } from './flowGenerator';
-import { lintGeneratedFlow, recipientBuildIssues } from './flowLint';
+import { calendarBuildIssues, lintGeneratedFlow, recipientBuildIssues } from './flowLint';
+import { settleFlowCalendars } from './flowCalendars';
+import type { CalendarLookup } from '../calendar/calendarStore';
 import { lineIntegrations, probeReadiness, snapshotIntegrations } from './flowReadiness';
 import type { IntegrationSnapshot } from './flowReadiness';
 import { sendLog } from '../helpers';
@@ -37,6 +39,7 @@ export interface FlowBuildRequest {
   confirm?: (flow: FlowDefinition, recipients: AgentFlowRecipient[]) => Promise<boolean>;
   snapshot?: IntegrationSnapshot;
   recipients?: RecipientDirectory;
+  calendars?: (ref: string) => CalendarLookup;
   words?: string;
   wording?: RecipientWording;
 }
@@ -122,6 +125,9 @@ export async function runFlowBuild(request: FlowBuildRequest): Promise<FlowBuild
     issues.push(...recipientBuildIssues(resolved.issues));
     sendsTo = flowRecipients(flow, directory);
   }
+  const calendars = await settleFlowCalendars(flow, request.calendars);
+  flow = calendars.flow;
+  issues.push(...calendarBuildIssues(calendars.issues));
   const report: FlowBuildReport = {
     skills,
     steps: flow.steps.length,

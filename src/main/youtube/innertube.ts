@@ -1,7 +1,7 @@
 import type { Json } from '../flow/skills/jsonPick';
 import { arr, obj, str } from '../flow/skills/jsonPick';
 
-export type InnertubeEndpoint = 'search' | 'next' | 'navigation/resolve_url';
+export type InnertubeEndpoint = 'search' | 'next' | 'browse' | 'navigation/resolve_url';
 
 export interface YoutubeRequest {
   url: string;

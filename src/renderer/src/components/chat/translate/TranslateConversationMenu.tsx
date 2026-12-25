@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
-import { Menu, Stack, Text } from '@mantine/core';
+import { Stack, Text } from '@mantine/core';
+import { Menu } from '../../AppMenu';
 import { Languages } from 'lucide-react';
 import type { ConversationDoc } from '../../../../../shared/conversationDoc';
 import { defaultTargetLanguage } from '../../../../../shared/translateLanguages';

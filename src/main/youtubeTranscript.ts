@@ -21,6 +21,7 @@ export interface YoutubeVideoResult {
   title: string;
   transcript: string;
   ok: boolean;
+  hasNone?: boolean;
 }
 
 const FAILED_VIDEO_RESULT: YoutubeVideoResult = { title: '', transcript: '', ok: false };
@@ -141,7 +142,7 @@ function fetchYoutubeVideoExclusive(
       if (settled) return { result: FAILED_VIDEO_RESULT, raw: null };
       const result = parseVideoResult(raw);
       if (!result.ok) logFailure(raw, result);
-      return { result, raw };
+      return { result: !result.ok && !worthRetrying(raw) ? { ...result, hasNone: true } : result, raw };
     };
 
     const run = async (): Promise<void> => {

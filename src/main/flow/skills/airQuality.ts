@@ -1,10 +1,11 @@
 import { sendLog } from '../../helpers';
-import { getLangCache, t } from '../../i18n';
+import { t } from '../../i18n';
 import { DATA_KEY_MOENV, getDataKey } from '../../dataKeyStore';
 import { aqiI18nKey, aqiLevel, aqiStatusEn, haversineKm, normalizeMoenvStatus } from '../../../shared/aqiScale';
 import { envelope, fetchJson, geocodePlace } from './dataSources';
 import type { GeocodedPlace } from './dataSources';
 import { parseNumberField } from './numberField';
+import { askerStrings } from '../../askerLanguage';
 
 const OPEN_METEO_AQ = 'https://air-quality-api.open-meteo.com/v1/air-quality';
 const MOENV_AQI = 'https://data.moenv.gov.tw/api/v2/aqx_p_432';
@@ -38,7 +39,7 @@ function str(value: number | null): string {
 function buildEnvelope(r: Reading): string {
   const statusLocal = r.level === 0
     ? ''
-    : t(getLangCache(), aqiI18nKey(r.level));
+    : t(askerStrings(), aqiI18nKey(r.level));
   const json = JSON.stringify({
     location: r.location,
     station: r.station,

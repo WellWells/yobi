@@ -78,7 +78,7 @@ export const SKILL_CATALOG: SkillCategory[] = [
     { type: 'capture', keywords: ['capture', 'screenshot', 'screen', 'printscreen', 'snapshot', '擷取', '螢幕', '截圖', '快照'] },
     { type: 'share', keywords: ['share', 'link', 'url', 'paste', 'pdf', 'png', 'webp', 'image', 'markdown', 'md', 'document', 'export', 'convert', 'render', 'zip', 'report', '分享', '連結', '網址', '轉檔', '轉換', '文件', '圖片', '匯出', '報告', '壓縮'] },
     { type: 'file_write', keywords: ['write', 'save', 'file', 'txt', 'output', '寫入', '儲存', '檔案', '輸出'] },
-    { type: 'file_read',  keywords: ['read', 'load', 'open', 'file', 'pdf', '讀取', '開啟', '檔案', '載入'] },
+    { type: 'file_read',  keywords: ['read', 'load', 'open', 'file', 'pdf', 'recording', 'audio', 'voice', 'transcribe', '讀取', '開啟', '檔案', '載入', '錄音', '語音', '逐字稿'] },
     { type: 'file_list',  keywords: ['list', 'dir', 'directory', 'folder', 'files', '列出', '目錄', '清單', '資料夾'] },
     { type: 'file_delete', keywords: ['delete', 'remove', 'rm', 'file', 'cleanup', 'temp', '刪除', '移除', '檔案', '清理', '暫存'] },
     { type: 'file_download', keywords: ['download', 'fetch', 'save', 'url', 'binary', 'file', '下載', '抓檔', '存檔', '檔案'] },

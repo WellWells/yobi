@@ -13,11 +13,14 @@ export interface SeenCheckpoint {
   seen: SeenEntry[];
   pending?: PendingEntry[];
   updatedAt: string;
+  readAt?: string;
 }
 
 export const DEFAULT_CACHE_DAYS = 5;
 const DAY_MS = 86_400_000;
 const MAX_ENTRIES = 2_000;
+const MAX_WAITING = 200;
+const MAX_CATCH_UP_MS = 14 * DAY_MS;
 
 export function cacheWindowMs(cacheDays: string | undefined): number {
   const days = Number.parseFloat((cacheDays ?? '').trim());
@@ -78,11 +81,18 @@ export interface PendingEntry {
   attempts: number;
   boot: string;
   released?: boolean;
+  source?: string;
+  item?: unknown;
+}
+
+export interface KeptItem {
+  source: string;
+  item: unknown;
 }
 
 export const MAX_SEEN_ATTEMPTS = 3;
 const PENDING_LEASE_MS = 12 * 3_600_000;
-const BOOT_ID = randomUUID();
+export const BOOT_ID = randomUUID();
 
 const fileLocks = new WeakMap<CheckpointStore<SeenCheckpoint>, Map<string, Mutex>>();
 
@@ -110,28 +120,36 @@ interface SeenState {
   pending: Map<string, PendingEntry>;
 }
 
+function lastReadAt(raw: unknown): number {
+  const saved = raw as Partial<SeenCheckpoint> | null;
+  return Date.parse(saved?.readAt ?? saved?.updatedAt ?? '');
+}
+
 function liveState(raw: unknown, nowIso: string, windowMs: number): SeenState {
-  const now = Date.parse(nowIso);
-  const live = (at: string): boolean => now - Date.parse(at) <= windowMs;
+  const lastRead = lastReadAt(raw);
+  const until = Number.isFinite(lastRead) ? lastRead : Date.parse(nowIso);
+  const live = (at: string): boolean => until - Date.parse(at) <= windowMs;
   return {
     seen: new Map(readSeenEntries(raw, nowIso).filter((e) => live(e.seenAt)).map((e) => [e.link, e])),
     pending: new Map(readPending(raw).filter((e) => live(e.handedAt)).map((e) => [e.link, e])),
   };
 }
 
-function toCheckpoint(state: SeenState, nowIso: string): SeenCheckpoint {
+function toCheckpoint(state: SeenState, nowIso: string, readAt: string): SeenCheckpoint {
   const seen = [...state.seen.values()];
   const kept = seen.length > MAX_ENTRIES
     ? seen.sort((a, b) => Date.parse(b.seenAt) - Date.parse(a.seenAt)).slice(0, MAX_ENTRIES)
     : seen;
   const pending = [...state.pending.values()];
-  return { seen: kept, ...(pending.length > 0 ? { pending } : {}), updatedAt: nowIso };
+  return { seen: kept, ...(pending.length > 0 ? { pending } : {}), updatedAt: nowIso, readAt };
 }
 
 export interface SeenCommit {
   observed: string[];
   handed: string[];
   deferred?: string[];
+  unread?: string[];
+  keep?: ReadonlyMap<string, KeptItem>;
   linkOf?: ReadonlyMap<string, string>;
 }
 
@@ -140,6 +158,9 @@ export interface SeenSession {
   lapsed: boolean;
   isKnown: (key: string) => boolean;
   freshOf: (keys: string[]) => string[];
+  isWaiting: (key: string) => boolean;
+  waiting: <T>(source: string) => Map<string, T>;
+  newSince: number;
   commit: (change: SeenCommit) => Promise<void>;
 }
 
@@ -155,7 +176,13 @@ export async function openSeenCache(store: CheckpointStore<SeenCheckpoint>, step
     const pending = state.pending.get(k);
     return !!pending && inFlight(pending, now);
   };
+  const lastRead = lastReadAt(checkpoint);
   return {
+    isWaiting: (key) => state.pending.has(key.trim()) && !isKnown(key),
+    waiting: <T>(source: string) => new Map([...state.pending.values()]
+      .filter((entry) => entry.source === source && entry.item !== undefined && !isKnown(entry.link))
+      .map((entry) => [entry.link, entry.item as T])),
+    newSince: Math.min(now - windowMs, Number.isFinite(lastRead) ? Math.max(lastRead, now - MAX_CATCH_UP_MS) : now),
     isFirstRun: checkpoint === null,
     lapsed: checkpoint !== null && state.seen.size === 0 && state.pending.size === 0,
     isKnown,
@@ -171,14 +198,29 @@ async function commitSeen(store: CheckpointStore<SeenCheckpoint>, stepId: string
     const nowIso = new Date().toISOString();
     const now = Date.parse(nowIso);
     const state = liveState(await store.load(stepId), nowIso, cacheWindowMs(undefined));
-    const held = new Set([...handed, ...(change.deferred ?? []).map((k) => k.trim())]);
-    for (const raw of change.observed) {
+    const deferred = [...new Set((change.deferred ?? []).map((k) => k.trim()).filter((k) => k && !handed.includes(k)))];
+    const waits = deferred.slice(0, MAX_WAITING);
+    if (waits.length < deferred.length) sendLog(`⚠️ [Flow] Seen cache: ${deferred.length} items are waiting — the oldest ${deferred.length - waits.length} given up on`);
+    const held = new Set([...handed, ...waits]);
+    for (const source of change.unread ?? []) {
+      const known = state.seen.get(source);
+      if (known) known.seenAt = nowIso;
+      for (const entry of state.pending.values()) {
+        if (entry.source === source && !inFlight(entry, now)) entry.handedAt = nowIso;
+      }
+    }
+    for (const raw of [...change.observed, ...deferred]) {
       const key = raw.trim();
       if (!key || held.has(key)) continue;
       const pending = state.pending.get(key);
       if (pending && inFlight(pending, now)) continue;
       state.pending.delete(key);
       state.seen.set(key, { link: key, seenAt: nowIso });
+    }
+    for (const key of waits) {
+      const before = state.pending.get(key);
+      if (before && inFlight(before, now)) continue;
+      state.pending.set(key, { link: key, handedAt: nowIso, attempts: before?.attempts ?? 0, boot: BOOT_ID, released: true, ...change.keep?.get(key) });
     }
     for (const key of handed) {
       if (!ledger) {
@@ -188,9 +230,9 @@ async function commitSeen(store: CheckpointStore<SeenCheckpoint>, stepId: string
       }
       state.seen.delete(key);
       const attempts = state.pending.get(key)?.attempts ?? 0;
-      state.pending.set(key, { link: key, handedAt: nowIso, attempts, boot: BOOT_ID });
+      state.pending.set(key, { link: key, handedAt: nowIso, attempts, boot: BOOT_ID, ...change.keep?.get(key) });
     }
-    await store.save(stepId, toCheckpoint(state, nowIso));
+    await store.save(stepId, toCheckpoint(state, nowIso, nowIso));
   });
   if (!ledger) return;
   const keysOf = new Map<string, string[]>();
@@ -200,7 +242,7 @@ async function commitSeen(store: CheckpointStore<SeenCheckpoint>, stepId: string
   }
   ledger.register([...keysOf.keys()], (outcomes) => settleSeen(store, stepId, new Map(
     [...outcomes].flatMap(([link, outcome]) => (keysOf.get(link) ?? [link]).map((key) => [key, outcome] as const)),
-  )));
+  )), { stepId });
 }
 
 export async function settleSeen(
@@ -210,7 +252,8 @@ export async function settleSeen(
 ): Promise<void> {
   await lockFor(store, stepId).runExclusive(async () => {
     const nowIso = new Date().toISOString();
-    const state = liveState(await store.load(stepId), nowIso, cacheWindowMs(undefined));
+    const saved = await store.load(stepId);
+    const state = liveState(saved, nowIso, cacheWindowMs(undefined));
     for (const [link, outcome] of outcomes) {
       const pending = state.pending.get(link);
       if (!pending) continue;
@@ -224,6 +267,6 @@ export async function settleSeen(
       if (outcome === 'failed') sendLog(`↩️ [Flow] Seen cache: ${link} failed (attempt ${attempts}/${MAX_SEEN_ATTEMPTS}) — retried next run`);
       state.pending.set(link, { ...pending, attempts, released: true });
     }
-    await store.save(stepId, toCheckpoint(state, nowIso));
+    await store.save(stepId, toCheckpoint(state, nowIso, saved?.readAt ?? saved?.updatedAt ?? nowIso));
   });
 }

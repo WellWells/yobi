@@ -1,6 +1,7 @@
 import React, { useCallback, useState } from 'react';
-import { Menu, Portal } from '@mantine/core';
-import { AppWindow, ExternalLink, Files, FolderOpen, Link2 } from 'lucide-react';
+import { Portal } from '@mantine/core';
+import { Menu } from '../AppMenu';
+import { AppWindow, Download, ExternalLink, Files, FolderOpen, Link2 } from 'lucide-react';
 import { turnFileOpens } from '../../../../shared/turnMedia';
 import type { TurnFileAction } from '../../../../shared/types';
 import { fileApi } from '../../api/electronApi';
@@ -8,7 +9,8 @@ import { showAppNotice } from '../../hooks/useUiNotifications';
 import { useI18nStore } from '../../store/i18nStore';
 import { hostPlatform } from '../../utils/hostPlatform';
 import { isMac } from '../../utils/keyLabels';
-import { ContextMenuPortal } from '../ContextMenuPortal';
+import { isWebClient } from '../../utils/webClient';
+import { ContextMenuPortal, useLastOpened } from '../ContextMenuPortal';
 import { copyPathWithNotice } from '../sidebar/fileMenuActions';
 
 type Translate = (key: string) => string;
@@ -26,14 +28,17 @@ async function runTurnFileAction(action: TurnFileAction, file: string, t: Transl
 }
 
 export function openTurnFile(file: string, t: Translate): void {
-  if (turnFileOpens(file)) void runTurnFileAction('open', file, t);
+  if (turnFileOpens(file) || isWebClient()) void runTurnFileAction('open', file, t);
   else void fileApi.showInFolder(file);
 }
 
-const TurnFileMenu: React.FC<{ menu: TurnFileMenuState; onClose: () => void }> = ({ menu, onClose }) => {
+const TurnFileMenu: React.FC<{ menu: TurnFileMenuState | null; onClose: () => void }> = ({ menu, onClose }) => {
   const t = useI18nStore((s) => s.t);
-  const { file } = menu;
+  const last = useLastOpened(menu);
+  if (!last) return null;
+  const { file } = last;
   const opens = turnFileOpens(file);
+  const web = isWebClient();
   const run = (action: () => Promise<unknown>): void => {
     onClose();
     void action();
@@ -45,29 +50,37 @@ const TurnFileMenu: React.FC<{ menu: TurnFileMenuState; onClose: () => void }> =
 
   return (
     <Portal>
-      <ContextMenuPortal position={menu} onClose={onClose}>
-        <Menu.Item leftSection={<FolderOpen size={13} />} onClick={() => run(() => fileApi.showInFolder(file))}>
-          {t(isMac ? 'context.showInFolder.mac' : 'context.showInFolder')}
-        </Menu.Item>
-        {opens && (
+      <ContextMenuPortal position={menu} onClose={onClose} title={file.split(/[\\/]/).at(-1)}>
+        {web ? (
+          <Menu.Item leftSection={<Download size={13} />} onClick={() => run(() => runTurnFileAction('copy', file, t))}>
+            {t('web.saveFile')}
+          </Menu.Item>
+        ) : (
+          <Menu.Item leftSection={<FolderOpen size={13} />} onClick={() => run(() => fileApi.showInFolder(file))}>
+            {t(isMac ? 'context.showInFolder.mac' : 'context.showInFolder')}
+          </Menu.Item>
+        )}
+        {opens && !web && (
           <Menu.Item leftSection={<ExternalLink size={13} />} onClick={() => run(() => runTurnFileAction('open', file, t))}>
             {t('context.openDefault')}
           </Menu.Item>
         )}
-        {opens && hostPlatform === 'win32' && (
+        {opens && !web && hostPlatform === 'win32' && (
           <Menu.Item leftSection={<AppWindow size={13} />} onClick={() => run(() => runTurnFileAction('openWith', file, t))}>
             {t('context.openWith')}
           </Menu.Item>
         )}
-        <Menu.Divider />
-        {opens && (
+        {!web && <Menu.Divider />}
+        {opens && !web && (
           <Menu.Item leftSection={<Files size={13} />} onClick={() => run(copyFile)}>
             {t('context.copyFile')}
           </Menu.Item>
         )}
-        <Menu.Item leftSection={<Link2 size={13} />} onClick={() => run(() => copyPathWithNotice(file, t))}>
-          {t('context.copyPath')}
-        </Menu.Item>
+        {!web && (
+          <Menu.Item leftSection={<Link2 size={13} />} onClick={() => run(() => copyPathWithNotice(file, t))}>
+            {t('context.copyPath')}
+          </Menu.Item>
+        )}
       </ContextMenuPortal>
     </Portal>
   );
@@ -83,5 +96,5 @@ export function useTurnFileMenu(): {
     event.preventDefault();
     setState({ x: event.clientX, y: event.clientY, file });
   }, []);
-  return { openMenu, menu: state && <TurnFileMenu menu={state} onClose={close} /> };
+  return { openMenu, menu: <TurnFileMenu menu={state} onClose={close} /> };
 }

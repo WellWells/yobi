@@ -10,15 +10,17 @@ interface ChoiceEntry {
   chatKey: string;
   runId: string;
   choices: string[];
+  pressed?: true;
 }
 
 export type ChoicePress =
-  | { kind: 'answer'; text: string; choices: string[] }
+  | { kind: 'answer'; text: string; choices: string[]; waits: (pendingRunId: string | null) => boolean }
   | { kind: 'notYours' }
   | { kind: 'stale' };
 
 export interface BotButtonRegistry {
   registerChoices: (chatKey: string, runId: string, choices: readonly string[]) => string;
+  retireChoices: (chatKey: string) => void;
   pressChoice: (token: string, index: number, chatKey: string, pendingRunId: string | null) => ChoicePress;
   registerLine: (line: string) => string;
   lineOf: (token: string) => string | null;
@@ -39,13 +41,20 @@ export function createBotButtonRegistry(): BotButtonRegistry {
       remember(choices, token, { chatKey, runId, choices: [...list] });
       return token;
     },
+    retireChoices: (chatKey) => {
+      for (const [token, entry] of choices) if (entry.chatKey === chatKey) choices.delete(token);
+    },
     pressChoice: (token, index, chatKey, pendingRunId) => {
       const entry = choices.get(token);
       const text = entry?.choices[index];
-      if (!entry) return { kind: 'stale' };
+      if (!entry || entry.pressed) return { kind: 'stale' };
       if (entry.chatKey !== chatKey) return { kind: 'notYours' };
       if (text === undefined || entry.runId !== pendingRunId) return { kind: 'stale' };
-      return { kind: 'answer', text, choices: entry.choices };
+      entry.pressed = true;
+      return {
+        kind: 'answer', text, choices: entry.choices,
+        waits: (pending) => pending === entry.runId && choices.get(token) === entry,
+      };
     },
     registerLine: (line) => {
       const token = newToken();

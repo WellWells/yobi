@@ -13,6 +13,7 @@ export interface JourneyQuery {
   timeIs: TimeIs;
   sort: TripSort;
   limit: number;
+  window?: number;
 }
 
 interface Departure {
@@ -21,7 +22,7 @@ interface Departure {
   dep: number;
 }
 
-function changeOptions(node: RailNode): { node: RailNode; minutes: number }[] {
+export function changeOptions(node: RailNode): { node: RailNode; minutes: number }[] {
   const options = [{ node, minutes: SAME_STATION_TRANSFER_MIN }];
   for (const link of TRANSFER_LINKS) {
     if (link.thsr === node) options.push({ node: link.tra, minutes: link.minutes });
@@ -76,8 +77,18 @@ function compare(sort: TripSort, timeIs: TimeIs): (a: Journey, b: Journey) => nu
 }
 
 function inWindow(j: Journey, q: JourneyQuery): boolean {
-  if (q.timeIs === 'arrive') return j.arr <= q.time && j.arr >= q.time - SEARCH_WINDOW_MIN;
-  return j.dep >= q.time && j.dep <= q.time + SEARCH_WINDOW_MIN;
+  const window = q.window ?? SEARCH_WINDOW_MIN;
+  if (q.timeIs === 'arrive') return j.arr <= q.time && j.arr >= q.time - window;
+  return j.dep >= q.time && j.dep <= q.time + window;
+}
+
+function bestPerTrain(plans: readonly Journey[]): Journey[] {
+  const byFirst = new Map<RailTrain, Journey>();
+  for (const j of plans) {
+    const held = byFirst.get(j.legs[0].train);
+    if (!held || (j.arr - held.arr || j.transfers - held.transfers || held.dep - j.dep) < 0) byFirst.set(j.legs[0].train, j);
+  }
+  return [...byFirst.values()];
 }
 
 export function planJourneys(trains: readonly RailTrain[], q: JourneyQuery): Journey[] {
@@ -110,19 +121,15 @@ export function planJourneys(trains: readonly RailTrain[], q: JourneyQuery): Jou
   }
 
   const windowed = candidates.filter((j) => inWindow(j, q));
-  const byFirst = new Map<string, Journey>();
-  for (const j of windowed) {
-    const key = `${j.legs[0].train.mode}:${j.legs[0].train.no}@${j.legs[0].from}`;
-    const held = byFirst.get(key);
-    if (!held || j.arr < held.arr || (j.arr === held.arr && j.transfers < held.transfers)) byFirst.set(key, j);
-  }
-  let plans = [...byFirst.values()];
-  if (q.sort !== 'earliest_departure') {
-    plans = plans.filter((j) => !plans.some((other) => other !== j && journeyModes(other) === journeyModes(j) && dominates(other, j)));
-  }
-  const sorted = plans.sort(compare(q.sort, q.timeIs));
-  const picked = sorted.slice(0, Math.max(1, q.limit));
-  for (const j of sorted) {
+  const mixes = [...new Set(windowed.map(journeyModes))];
+  let plans = mixes.flatMap((mix) => [0, 1].flatMap((transfers) => bestPerTrain(windowed.filter((j) => j.transfers === transfers && journeyModes(j) === mix))));
+  const nextTrain = q.sort === 'earliest_departure';
+  plans = plans.filter((j) => !plans.some((other) => (
+    journeyModes(other) === journeyModes(j) && dominates(other, j) && (!nextTrain || other.transfers < j.transfers)
+  )));
+  const order = compare(q.sort, q.timeIs);
+  const picked = bestPerTrain(plans).sort(order).slice(0, Math.max(1, q.limit));
+  for (const j of plans.sort(order)) {
     if (!picked.some((p) => journeyModes(p) === journeyModes(j))) picked.push(j);
   }
   return picked;

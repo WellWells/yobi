@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
-import { Menu } from '@mantine/core';
+import { Menu } from '../AppMenu';
 import type { ModelOption } from '../../config/models';
 import { findModelOption } from '../../config/models';
 import { MODEL_MENU_MIDDLEWARES } from '../../config/modelMenuSizing';
 import { useProviderModels } from '../../hooks/useProviderModels';
 import { useAppStore } from '../../store/appStore';
+import { useI18nStore } from '../../store/i18nStore';
 import { PROVIDER_URLS } from '../../../../shared/types';
 import { selectedGeminiModel } from '../../../../shared/geminiModels';
 import { selectedClaudeModel } from '../../../../shared/claudeModels';
@@ -26,7 +27,10 @@ interface ModelDropdownProps {
   disabled?: boolean;
   menuDirection?: MenuDirection;
   zIndex?: number;
+  menuAlign?: 'start' | 'end';
   tooltipLabel?: string;
+  chip?: boolean;
+  groupNames?: boolean;
   renderTrigger?: (ctx: {
     open: boolean;
     current: ModelOption;
@@ -40,10 +44,14 @@ export const ModelDropdown: React.FC<ModelDropdownProps> = ({
   onChange,
   disabled = false,
   menuDirection = 'up',
+  menuAlign = 'end',
   zIndex = DEFAULT_MENU_Z,
   tooltipLabel,
+  chip = false,
+  groupNames,
   renderTrigger,
 }) => {
+  const t = useI18nStore((s) => s.t);
   const [open, setOpen] = useState(false);
   const { extraModels } = useProviderModels(value);
   const geminiModels = useAppStore((s) => s.geminiModels);
@@ -71,8 +79,9 @@ export const ModelDropdown: React.FC<ModelDropdownProps> = ({
   const subLabel = geminiModel?.label ?? claudeModel?.label ?? chatgptText ?? perplexityModel?.label;
   const defaultTrigger = (
     <ComposerPill
-      variant="subtle"
-      icon={<CurrentIcon size={14} />}
+      tone={chip ? 'chip' : 'strong'}
+      chevron={!chip}
+      icon={chip ? null : <CurrentIcon size={14} />}
       label={summary ? <>{current.label}{summary}</> : current.label}
       ariaLabel={subLabel ? `${current.label} ${subLabel}` : current.label}
       open={open}
@@ -85,7 +94,7 @@ export const ModelDropdown: React.FC<ModelDropdownProps> = ({
     <Menu
       opened={open}
       onChange={setOpen}
-      position={composerMenuPosition(menuDirection, 'end')}
+      position={composerMenuPosition(menuDirection, menuAlign)}
       offset={6}
       withinPortal
       zIndex={zIndex}
@@ -114,8 +123,8 @@ export const ModelDropdown: React.FC<ModelDropdownProps> = ({
             : defaultTrigger}
       </Menu.Target>
 
-      <Menu.Dropdown>
-        <ModelMenuItems value={value} onChange={onChange} />
+      <Menu.Dropdown title={t('chat.command.model.description')}>
+        <ModelMenuItems value={value} onChange={onChange} groupNames={groupNames} />
       </Menu.Dropdown>
     </Menu>
   );

@@ -1,26 +1,28 @@
-import React, { useCallback, useState } from 'react';
-import { ActionIcon, Badge, Box, Group, Text, Tooltip } from '@mantine/core';
-import { Check, Copy, FileText, FolderOpen, Image, Pencil, X } from 'lucide-react';
+import React, { useCallback, useMemo, useState } from 'react';
+import { ActionIcon, Box, Group, Text, Tooltip } from '@mantine/core';
+import { Check, Copy, FileText, Image, Pencil, X } from 'lucide-react';
 import type { TurnMeta } from '../../../../shared/conversationDoc';
 import { readStepTitle, readTurnButtons, readTurnFiles, readTurnMedia, readTurnPlace, readTurnXPost, revealTargets } from '../../../../shared/conversationDoc';
 import { placeButtonLine } from '../../../../shared/placeLine';
-import { isUntypedBuiltinCommand } from '../../../../shared/imageRequest';
 import { isAccountLink, parseXMediaInput } from '../../../../shared/xMedia';
+import { TurnImageTools } from './TurnImageTools';
 import { TurnMedia } from './TurnMedia';
 import { TurnPickTiles } from './TurnPickTiles';
 import { PostCardView } from './postCard/PostCardView';
 import { readPostCard } from '../../../../shared/postCard';
+import { TurnCharts } from '../stockChart/TurnCharts';
+import { TurnWidgets } from '../widgets/TurnWidgets';
+import { standsForAnswer } from '../../../../shared/widgets/place';
+import { widgetsOf } from '../../../../shared/widgets/turnWidgets';
+import { chartsToCapture } from '../../store/chartStore';
 import type { CaptureFormat, CaptureTurn } from '../../../../shared/types';
-import { usageFromMeta } from '../../../../shared/tokenEstimate';
-import { useAppStore } from '../../store/appStore';
 import { useAgentRunStore, type AgentChoicePick } from '../../store/useAgentRunStore';
-import { fileApi } from '../../api/electronApi';
 import { useCopyFeedback } from '../../hooks/useCopyFeedback';
 import { positiveCount } from '../../utils/conversationInfo';
-import { isMac } from '../../utils/keyLabels';
+import { fileButton } from '../../utils/deviceFiles';
+import { isWebClient } from '../../utils/webClient';
 import { AppButton } from '../AppButton';
-import { TokenUsageLabel } from './TokenUsageLabel';
-import { chatModeLabelKeyForCommand } from '../../config/chatModes';
+import { TurnHeader } from './TurnHeader';
 import { MessageMarkdown } from './MessageMarkdown';
 import { DownloadToolsLink } from '../ytdl/DownloadToolsLink';
 import { TurnTrace } from './TurnTrace';
@@ -34,7 +36,6 @@ import { READING_TEXT_STYLE } from '../../styles/readingText';
 import { TranslationBlock } from './translate/TranslationBlock';
 import { TurnTranslateControls } from './translate/TurnTranslateControls';
 import { useTurnTranslation } from './translate/useTurnTranslation';
-import { fillTemplate } from '../../../../shared/fillTemplate';
 
 const CAPTURE_ACTIONS = [
   { format: 'png' as CaptureFormat, labelKey: 'chat.copyAsPng', Icon: Image },
@@ -55,15 +56,29 @@ interface AssistantTurnProps {
   editedLabel?: string | null;
   editUnsent?: boolean;
   translatePath?: string;
-  onTurnButton?: (commandLine: string) => void;
+  onTurnButton?: (commandLine: string, originals?: string[]) => void;
   onAnalyzeXPost?: (link: string) => void;
   onPlaceButton?: (line: string) => void;
+  onAskStock?: (question: string) => void;
 }
+
+const TurnButton: React.FC<{ onClick: () => void; children: React.ReactNode }> = ({ onClick, children }) => (
+  <AppButton
+    variant="light"
+    size="compact-sm"
+    h="auto"
+    py={4}
+    styles={{ label: { whiteSpace: 'normal', textAlign: 'left', lineHeight: 1.5 } }}
+    onClick={onClick}
+  >
+    {children}
+  </AppButton>
+);
 
 export const AssistantTurn = React.memo<AssistantTurnProps>(({
   response, meta, formattedTime, t, turnIndex, onCaptureAs, onChoose,
   editPath, editLocked = false, turnCount = 0, editedLabel = null, editUnsent = false, translatePath,
-  onTurnButton, onAnalyzeXPost, onPlaceButton,
+  onTurnButton, onAnalyzeXPost, onPlaceButton, onAskStock,
 }) => {
   const lyrics = typeof meta.lyrics === 'string' ? meta.lyrics : '';
   const visibleResponse = lyrics || response;
@@ -73,10 +88,19 @@ export const AssistantTurn = React.memo<AssistantTurnProps>(({
   const xPost = onAnalyzeXPost ? readTurnXPost(meta) : null;
   const xPostInput = xPost ? parseXMediaInput(xPost) : null;
   const xPostIsAccount = xPostInput ? isAccountLink(xPostInput) : false;
-  const place = onPlaceButton ? readTurnPlace(meta) : null;
+  const widgets = useMemo(() => widgetsOf(meta), [meta]);
+  const placeShown = widgets.find((widget) => widget.k === 'place');
+  const place = useMemo(() => (onPlaceButton ? readTurnPlace(meta) : null), [meta, onPlaceButton]);
+  const analyzePlace = useMemo(() => (
+    place?.actions.includes('analyze') ? () => onPlaceButton?.(placeButtonLine(place.link, 'analyze')) : undefined
+  ), [place, onPlaceButton]);
+  const placeActions = place?.actions.filter((action) => !placeShown || (action === 'photos' && placeShown.photos.length === 0)) ?? [];
+  const saidAbove = placeShown !== undefined && standsForAnswer(widgets, response);
   const postCard = readPostCard(meta.pc, response)?.card ?? null;
   const savedFiles = readTurnFiles(meta);
-  const shownMedia = [...readTurnMedia(meta), ...savedFiles];
+  const saved = fileButton();
+  const SavedIcon = saved.icon;
+  const shownMedia = [...readTurnMedia(meta).filter((file) => !placeShown?.photos.includes(file)), ...savedFiles];
   const translationPath = translatePath ?? editPath ?? '';
   const translation = useTurnTranslation(translationPath, turnIndex ?? -1, meta, visibleResponse);
   const [translateMenuOpen, setTranslateMenuOpen] = useState(false);
@@ -93,7 +117,6 @@ export const AssistantTurn = React.memo<AssistantTurnProps>(({
   const { copied, copy } = useCopyFeedback();
   const [capturing, setCapturing] = useState<CaptureFormat | null>(null);
   const [captured, setCaptured] = useState<CaptureFormat | null>(null);
-  const showTokenUsage = useAppStore((state) => state.showTokenUsage);
   const awaiting = useAgentRunStore((state) => Boolean(meta.r) && state.pendingQuestion?.runId === meta.r);
   const runId = meta.r;
   const choices = awaiting && onChoose && runId ? meta.ch ?? [] : [];
@@ -102,15 +125,6 @@ export const AssistantTurn = React.memo<AssistantTurnProps>(({
     ? t('chat.edit.lockedSending')
     : awaiting ? t('chat.edit.lockedQuestion')
       : translation.busy ? t('chat.edit.lockedTranslating') : null;
-
-  const commandLabel = meta.c && !isUntypedBuiltinCommand(meta.c)
-    ? (() => {
-      const labelKey = chatModeLabelKeyForCommand(meta.c);
-      return labelKey ? t(labelKey) : `/${meta.c}`;
-    })()
-    : null;
-
-  const usage = usageFromMeta(meta);
 
   const handleCopy = useCallback((): void => {
     void copy(visibleResponse);
@@ -124,75 +138,28 @@ export const AssistantTurn = React.memo<AssistantTurnProps>(({
       response: visibleResponse,
       provider: meta.p ?? '',
       timestamp: formattedTime ?? '',
+      ...chartsToCapture(meta),
     }).then((ok) => {
       setCapturing(null);
       if (!ok) return;
       setCaptured(format);
       window.setTimeout(() => setCaptured(null), 1_600);
     });
-  }, [onCaptureAs, capturing, visibleResponse, meta.p, formattedTime]);
+  }, [onCaptureAs, capturing, visibleResponse, meta, formattedTime]);
 
   return (
     <Box className={styles.turn} data-turn-index={turnIndex} data-lyrics={lyrics ? true : undefined}>
-      <Group gap={8} mb={6} align="center">
-        {meta.p && (
-          <Text fz="var(--font-size-sm)" fw={600} c="var(--text-secondary)">
-            {meta.p}
-          </Text>
-        )}
-        {formattedTime && (
-          <Text fz="var(--font-size-sm)" c="dimmed">
-            {formattedTime}
-          </Text>
-        )}
-        {commandLabel && (
-          <Badge variant="light" size="sm">
-            {commandLabel}
-          </Badge>
-        )}
-        {awaiting && (
-          <Badge variant="light" size="sm">
-            {t('agent.question.waiting')}
-          </Badge>
-        )}
-        {meta.fb === 1 && (
-          <Badge variant="light" size="sm">
-            {t('chat.context.degraded')}
-          </Badge>
-        )}
-        {typeof meta.summarized === 'number' && meta.summarized > 0 && (
-          <Badge variant="light" size="sm">
-            {fillTemplate(t('chat.context.summarized'), { count: String(meta.summarized) })}
-          </Badge>
-        )}
-        {typeof meta.dropped === 'number' && meta.dropped > 0 && (
-          <Badge variant="light" size="sm">
-            {fillTemplate(t('chat.context.dropped'), { count: String(meta.dropped) })}
-          </Badge>
-        )}
-        {editedLabel && (
-          <Tooltip
-            multiline
-            maw={300}
-            position="bottom"
-            label={(
-              <>
-                <Text fz="inherit">{fillTemplate(t('chat.edit.badgeTooltip'), { time: editedLabel })}</Text>
-                <Text fz="inherit">{editUnsent ? t('chat.edit.badgeUnsent') : t('chat.edit.badgeSent')}</Text>
-              </>
-            )}
-          >
-            <Badge variant="light" size="sm" leftSection={<Pencil size={10} />}>
-              {t('chat.edit.badge')}
-            </Badge>
-          </Tooltip>
-        )}
-        {usage && showTokenUsage && (
-          <TokenUsageLabel usage={usage} labelKey="chat.tokens.label" t={t} />
-        )}
-      </Group>
+      <TurnHeader
+        meta={meta}
+        formattedTime={formattedTime}
+        awaiting={awaiting}
+        editedLabel={editedLabel}
+        editUnsent={editUnsent}
+        t={t}
+      />
       <ProviderSwitchNote meta={meta} t={t} />
-      {meta.r && (
+      {}
+      {meta.r && translatePath !== '' && (
         <TurnTrace
           key={meta.r}
           runId={meta.r}
@@ -215,11 +182,14 @@ export const AssistantTurn = React.memo<AssistantTurnProps>(({
       ) : (
         <>
         {postCard && <PostCardView card={postCard} t={t} />}
+        <TurnCharts meta={meta} onAsk={onAskStock} t={t} />
+        <TurnWidgets meta={meta} t={t} onAnalyzePlace={analyzePlace} onAsk={onAskStock} />
         <Box
           className="md-content md-response"
           data-find-scope
           data-post-card={postCard ? '' : undefined}
-          style={{ ...READING_TEXT_STYLE, lineHeight: 1.75, color: 'var(--text-primary)' }}
+          data-said-above={saidAbove ? '' : undefined}
+          style={{ ...READING_TEXT_STYLE, color: 'var(--text-primary)' }}
         >
           {lyrics ? <Box style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{lyrics}</Box> : <MessageMarkdown citationChips>{response}</MessageMarkdown>}
         </Box>
@@ -271,66 +241,45 @@ export const AssistantTurn = React.memo<AssistantTurnProps>(({
       {choices.length > 0 && (
         <Group gap={6} mt={10} wrap="wrap">
           {choices.map((choice) => (
-            <AppButton
-              key={choice}
-              variant="light"
-              size="compact-sm"
-              h="auto"
-              py={4}
-              styles={{ label: { whiteSpace: 'normal', textAlign: 'left', lineHeight: 1.5 } }}
-              onClick={() => { if (runId) onChoose?.({ runId, text: choice }); }}
-            >
-              {choice}
-            </AppButton>
+            <TurnButton key={choice} onClick={() => { if (runId) onChoose?.({ runId, text: choice }); }}>{choice}</TurnButton>
           ))}
         </Group>
       )}
 
       {shownMedia.length > 0 && <TurnMedia files={shownMedia} />}
+      {onTurnButton && <TurnImageTools meta={meta} onReply={onTurnButton} t={t} />}
 
       {pictureButtons.length > 0 && onTurnButton && <TurnPickTiles buttons={pictureButtons} onPress={onTurnButton} />}
 
-      {(flowButtons.length > 0 || xPost || place) && (
+      {(flowButtons.length > 0 || xPost || placeActions.length > 0) && (
         <Group gap={6} mt={10} wrap="wrap">
           {flowButtons.map((button) => (
-            <AppButton
-              key={button.i}
-              variant="light"
-              size="compact-sm"
-              h="auto"
-              py={4}
-              styles={{ label: { whiteSpace: 'normal', textAlign: 'left', lineHeight: 1.5 } }}
-              onClick={() => onTurnButton?.(button.i)}
-            >
-              {button.l}
-            </AppButton>
+            <TurnButton key={button.i} onClick={() => onTurnButton?.(button.i)}>{button.l}</TurnButton>
           ))}
           {xPost && (
-            <AppButton variant="light" size="compact-sm" onClick={() => onAnalyzeXPost?.(xPost)}>
-              {t(xPostIsAccount ? 'x.analyze.account' : 'x.analyze.button')}
-            </AppButton>
+            <TurnButton onClick={() => onAnalyzeXPost?.(xPost)}>{t(xPostIsAccount ? 'x.analyze.account' : 'x.analyze.button')}</TurnButton>
           )}
-          {place?.actions.map((action) => (
-            <AppButton key={action} variant="light" size="compact-sm" onClick={() => onPlaceButton?.(placeButtonLine(place.link, action))}>
+          {place && placeActions.map((action) => (
+            <TurnButton key={action} onClick={() => onPlaceButton?.(placeButtonLine(place.link, action))}>
               {t(action === 'analyze' ? 'placeCard.analyze' : 'placeCard.photos')}
-            </AppButton>
+            </TurnButton>
           ))}
         </Group>
       )}
 
       {meta.dt === 1 && <DownloadToolsLink t={t} mt={10} />}
 
-      {savedFiles.length > 0 && (
+      {savedFiles.length > 0 && (meta.c !== 'image' || !onTurnButton) && (
         <Group gap={6} mt={10} wrap="wrap">
-          {revealTargets(savedFiles).map((file) => (
+          {(isWebClient() ? savedFiles : revealTargets(savedFiles)).map((file) => (
             <AppButton
               key={file}
               variant="light"
               size="compact-sm"
-              leftSection={<FolderOpen size={14} />}
-              onClick={() => { void fileApi.showInFolder(file); }}
+              leftSection={<SavedIcon size={14} />}
+              onClick={() => saved.run(file)}
             >
-              {t(isMac ? 'context.showInFolder.mac' : 'context.showInFolder')}
+              {isWebClient() ? file.split(/[\\/]/).pop() : t(saved.labelKey)}
             </AppButton>
           ))}
         </Group>
@@ -341,6 +290,7 @@ export const AssistantTurn = React.memo<AssistantTurnProps>(({
         gap={4}
         mt={6}
         className={styles.actions}
+        data-turn-actions=""
         data-copied={copied || capturing !== null || captured !== null || translateMenuOpen || undefined}
       >
         <Tooltip label={copied ? t('chat.copied') : t('chat.copy')} position="bottom">

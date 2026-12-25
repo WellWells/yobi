@@ -1,9 +1,9 @@
 import * as fs from 'node:fs/promises';
 import {
-  appendTurn,
   attachmentMetaNames,
   isFailedTurn,
   parseConversationDoc,
+  readThreadSummary,
   removeTurnAt,
   writeThreadMeta,
 } from '../../shared/conversationDoc';
@@ -13,7 +13,7 @@ import { writeFileAtomic } from '../atomicWrite';
 import { resolveConversationPath } from '../conversationIndex';
 import { sendLog } from '../helpers';
 import { isInsideOutputDir } from '../outputPaths';
-import { conversationAliases, currentTurnLabels, withConversationFile } from './conversationStore';
+import { conversationAliases, withConversationFile, withTurnAdded } from './conversationStore';
 import { keptAttachmentPaths } from './turnAttachments';
 
 export interface FailedSend {
@@ -34,8 +34,8 @@ function withoutFailedTurns(
   matches: (turn: ConversationTurn, index: number) => boolean,
 ): string {
   const doc = parseConversationDoc(raw, aliases);
-  const summarized = doc.thread.summarizedTurns;
-  let covered = summarized ?? 0;
+  const { covered: summarized } = readThreadSummary(doc);
+  let covered = summarized;
   let next = raw;
   for (let index = doc.turns.length - 1; index >= 0; index--) {
     const turn = doc.turns[index];
@@ -45,7 +45,7 @@ function withoutFailedTurns(
     next = cut;
     if (index < covered) covered -= 1;
   }
-  if (summarized === undefined || covered === summarized) return next;
+  if (covered === summarized) return next;
   return writeThreadMeta(next, { ...doc.thread, summarizedTurns: covered });
 }
 
@@ -97,7 +97,7 @@ export async function keepFailedQuestion(send: FailedSend): Promise<KeptQuestion
         ? { prompt: earlier.prompt, response: '', meta: { ...earlier.meta, t: at, err: error } }
         : { prompt, response: '', meta };
       const base = runId ? withoutFailedTurns(raw, aliases, ofRun) : raw;
-      const next = appendTurn(base, turn, currentTurnLabels());
+      const next = withTurnAdded(base, turn, aliases);
       asked = parseConversationDoc(next, aliases).turns.at(-1)?.prompt ?? turn.prompt;
       await writeFileAtomic(target, next);
     });

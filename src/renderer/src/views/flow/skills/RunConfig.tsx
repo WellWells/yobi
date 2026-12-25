@@ -2,12 +2,12 @@ import React from 'react';
 import { Stack, Text } from '@mantine/core';
 import { AppTextInput } from '../../../components/AppTextInput';
 import { PathInput } from '../../../components/PathInput';
-import { hostPlatform } from '../../../utils/hostPlatform';
+import { computerPlatform } from '../../../utils/computerPlatform';
 import type { SkillConfigProps } from './types';
 
-const IS_WINDOWS = hostPlatform === 'win32';
+const IS_WINDOWS = computerPlatform === 'win32';
 
-export function isAbsoluteProgramPath(path: string, platform: string = hostPlatform): boolean {
+export function isAbsoluteProgramPath(path: string, platform: string = computerPlatform): boolean {
   return platform === 'win32' ? /^(?:[a-z]:[\\/]|\\\\)/i.test(path) : path.startsWith('/');
 }
 

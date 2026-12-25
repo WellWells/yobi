@@ -1,6 +1,6 @@
 import { NO_BOT_RIGHTS, intersectBotRights } from '../../shared/botPermissions';
 import { BUILTIN_YOBI_SERVER_ID } from '../../shared/builtinConnectors';
-import type { BotRights } from '../../shared/botPermissions';
+import type { BotConnectorRights, BotRights } from '../../shared/botPermissions';
 import type { AgentRunState } from '../../shared/types';
 import { isBotSelfAccount, parseBotChatKey } from '../memory/memoryContext';
 import { loadUserMemory } from '../memory/memoryStore';
@@ -76,7 +76,9 @@ function legacyGrants(state: AgentRunState): BotRunGrants {
   };
 }
 
-export function botRunConnectorScope(grants: BotRunGrants | undefined): { allowed?: string[]; denied?: string[] } {
+export function botRunConnectorScope(
+  grants: { connectors: BotConnectorRights; manage?: boolean } | undefined,
+): { allowed?: string[]; denied?: string[] } {
   const connectors = grants?.connectors ?? 'none';
   const manage = grants?.manage === true;
   if (connectors === 'all') return manage ? {} : { denied: [BUILTIN_YOBI_SERVER_ID] };

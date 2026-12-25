@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import * as net from 'node:net';
+import { standingNow } from '../botChat/botWork';
 import { BlockedAddressError, assertPublicHttpUrl, isBlockedAddress } from './ssrfGuard';
 
 const scope = new AsyncLocalStorage<boolean>();
@@ -13,7 +14,7 @@ export function publicWebOnlyIf<T>(on: boolean, fn: () => Promise<T>): Promise<T
 }
 
 export function isPublicWebOnly(): boolean {
-  return scope.getStore() === true;
+  return scope.getStore() === true || standingNow()?.owner === false;
 }
 
 export const PRIVATE_ADDRESS_REFUSAL =

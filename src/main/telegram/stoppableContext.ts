@@ -1,7 +1,7 @@
 import { Api } from 'grammy';
 import type { TelegramMessagingContext } from './messaging';
 
-export function stoppableContext(mctx: TelegramMessagingContext, signal: AbortSignal): TelegramMessagingContext {
+export function stoppableContext(mctx: TelegramMessagingContext, signal: AbortSignal, onCut?: () => void): TelegramMessagingContext {
   return {
     ...mctx,
     signal,
@@ -10,9 +10,16 @@ export function stoppableContext(mctx: TelegramMessagingContext, signal: AbortSi
       if (!bot) return null;
       const api = new Api(bot.token, bot.api.options);
       api.config.use(...bot.api.config.installedTransformers());
-      api.config.use((prev, method, payload, own) => (
-        prev(method, payload, /^(?:send|edit)/.test(method) ? signal as typeof own : own)
-      ));
+      api.config.use(async (prev, method, payload, own) => {
+        if (!/^(?:send|edit)/.test(method)) return prev(method, payload, own);
+        try {
+          signal.throwIfAborted();
+          return await prev(method, payload, signal as typeof own);
+        } catch (err: unknown) {
+          if (signal.aborted) onCut?.();
+          throw err;
+        }
+      });
       return { token: bot.token, api };
     },
   };

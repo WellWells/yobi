@@ -4,7 +4,7 @@ import type { ConversationMove } from '../../../shared/conversationMove';
 import { baseNameOf, movedPathFor } from '../../../shared/conversationMove';
 import { ipcEvents } from '../api/electronApi';
 import { useAppStore } from './appStore';
-import type { PendingTurn } from './appStore';
+import type { PendingTurn, ReturnedSend } from './appStore';
 import { useAnswerEditStore } from './answerEditStore';
 import type { AnswerDraft, SavedAnswerEdit } from './answerEditStore';
 import { useTranslateStore } from './translateStore';
@@ -79,11 +79,13 @@ function applyToAppStore(moves: readonly ConversationMove[]): void {
       ? state.files.map((file) => movedFile(moves, file))
       : state.files;
     const pendingTurns = remapKeyed<PendingTurn[]>(state.pendingTurns, moves, wholeKey);
+    const returnedSends = remapKeyed<ReturnedSend[]>(state.returnedSends, moves, wholeKey);
     const unreadFilePaths = remapKeyed<true>(state.unreadFilePaths, moves, wholeKey);
     return {
       files,
       selectedFile: selected,
       pendingTurns,
+      returnedSends,
       unreadFilePaths,
     };
   });

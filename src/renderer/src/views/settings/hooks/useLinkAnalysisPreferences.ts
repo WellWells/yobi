@@ -4,6 +4,7 @@ import type { LinkAnalysisPreferences } from '../../../../../shared/types';
 import { defaultMapReviewsPrompt, MAP_REVIEW_FOCUS_PROMPTS } from '../../../../../shared/mapReviewsPrompt';
 import { withLanguagePlaceholder } from '../../../../../shared/promptLanguage';
 import { settingsApi } from '../../../api/electronApi';
+import { selectSavedKeys, useAppStore } from '../../../store/appStore';
 
 const MAPS_DEFAULT = defaultMapReviewsPrompt();
 
@@ -38,17 +39,19 @@ export function useLinkAnalysisPreferences() {
   const pending = useRef(Promise.resolve(true));
   const mapsPromptText = mapsDraft ?? (preferences.mapsPrompt || MAPS_DEFAULT);
 
+  const savedKeys = useAppStore(selectSavedKeys);
   useEffect(() => {
     let active = true;
-    void settingsApi.getLinkAnalysisPreferences().then((value) => {
-      if (!active || revision.current > 0) return;
+    const asked = revision.current;
+    void pending.current.then(() => settingsApi.getLinkAnalysisPreferences()).then((value) => {
+      if (!active || revision.current !== asked) return;
       latest.current = value;
       confirmed.current = value;
       setPreferences(value);
       setReady(true);
     }, () => { if (active) setSaveFailed(true); });
     return () => { active = false; };
-  }, []);
+  }, [savedKeys]);
 
   const update = useCallback((patch: Partial<LinkAnalysisPreferences>): Promise<boolean> => {
     const next = { ...latest.current, ...patch };
@@ -59,7 +62,7 @@ export function useLinkAnalysisPreferences() {
     setSaveFailed(false);
     pending.current = pending.current.then(async () => {
       try {
-        const saved = await settingsApi.updateLinkAnalysisPreferences(next);
+        const saved = await settingsApi.updateLinkAnalysisPreferences(patch);
         confirmed.current = saved;
         if (revision.current === version) {
           latest.current = saved;
@@ -70,8 +73,8 @@ export function useLinkAnalysisPreferences() {
         if (revision.current === version) {
           latest.current = confirmed.current;
           setPreferences(confirmed.current);
-          setSaveFailed(true);
         }
+        setSaveFailed(true);
         return false;
       } finally {
         if (revision.current === version) setBusy(false);

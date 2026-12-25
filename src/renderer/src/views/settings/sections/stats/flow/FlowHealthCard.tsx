@@ -30,10 +30,10 @@ const StepLine: React.FC<{ row: StepRow; t: (key: string) => string; onInspect: 
     w="100%"
     px={6}
     py={7}
-    className={classes.legendAction}
+    className={`${classes.legendAction} ${classes.edge}`}
     style={{ borderRadius: 'var(--radius)', display: 'block' }}
   >
-    <Group justify="space-between" gap={12} wrap="nowrap">
+    <Group justify="space-between" gap={12} wrap="nowrap" className={classes.split}>
       <Group gap={7} wrap="nowrap" style={{ minWidth: 0 }}>
         <Text
           fz="var(--font-size-sm)"
@@ -47,7 +47,7 @@ const StepLine: React.FC<{ row: StepRow; t: (key: string) => string; onInspect: 
           <Text fz="var(--font-size-sm)" c="dimmed" truncate>{skill}</Text>
         )}
       </Group>
-      <Group gap={12} wrap="nowrap" style={{ flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
+      <Group gap={12} wrap="nowrap" className={classes.figures}>
         {row.reason && (
           <Text fz="var(--font-size-sm)" c="dimmed">
             {t(`settings.stats.flow.reason.${row.reason}`)}
@@ -89,10 +89,10 @@ export const FlowLine: React.FC<{
       w="100%"
       px={6}
       py={4}
-      className={classes.legendAction}
+      className={`${classes.legendAction} ${classes.edge}`}
       style={{ borderRadius: 'var(--radius)', display: 'block' }}
     >
-      <Group justify="space-between" gap={12} wrap="nowrap">
+      <Group justify="space-between" gap={12} wrap="nowrap" className={classes.split}>
         <Group gap={CHEVRON_GAP} wrap="nowrap" style={{ minWidth: 0 }}>
           <Box
             c="dimmed"
@@ -114,7 +114,7 @@ export const FlowLine: React.FC<{
             </Text>
           )}
         </Group>
-        <Group gap={12} wrap="nowrap" style={{ flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
+        <Group gap={12} wrap="nowrap" className={classes.figures} data-under-mark="">
           <Text fz="var(--font-size-sm)" c="dimmed">
             {`${row.runTotal.toLocaleString()} ${t('settings.stats.runs.caption')}`}
           </Text>
@@ -169,6 +169,7 @@ const HealthBar: React.FC<{ row: FlowRow }> = ({ row }) => {
       mt={6}
       mx={6}
       gap={0}
+      className={classes.edge}
       wrap="nowrap"
       bg="var(--mantine-color-bg-tertiary)"
       style={{ borderRadius: 2, overflow: 'hidden' }}

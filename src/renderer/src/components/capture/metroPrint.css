@@ -1,0 +1,52 @@
+.metro-print {
+  width: 100%;
+  margin-top: 10px;
+  border-collapse: collapse;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  color: var(--cap-text-secondary, #334155);
+}
+
+.metro-print caption {
+  padding-bottom: 4px;
+  font-weight: 600;
+  text-align: left;
+  color: var(--cap-muted, #64748b);
+}
+
+.metro-print th,
+.metro-print td {
+  padding: 7px 0;
+  text-align: left;
+  vertical-align: baseline;
+  border-top: 1px solid var(--cap-table-border, rgba(15, 23, 42, 0.15));
+}
+
+.metro-print th {
+  width: 40%;
+  padding-right: 16px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--cap-text, #1e293b);
+}
+
+.metro-print span {
+  display: inline-block;
+  margin-right: 14px;
+}
+
+.metro-print-trains {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
+  gap: 6px 12px;
+  margin: 8px 0;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  color: var(--cap-text-secondary, #334155);
+}
+
+.metro-print-trains b {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--cap-text, #1e293b);
+}

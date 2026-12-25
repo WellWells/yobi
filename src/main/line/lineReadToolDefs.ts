@@ -32,7 +32,8 @@ const IDS = { type: 'boolean', description: 'Give sender_id on every row (by def
 const CHAT_RESOLVES =
   'A chat name resolves by exact chat_id, then exact name, case-insensitive name, then substring (threads and your own chat only when nothing else matches) and must pick one chat: otherwise CHAT_AMBIGUOUS lists candidates to pick from (never guess), and a note says which chat a name resolved to.';
 const MESSAGE_FIELDS =
-  'Messages: id, type, sender, sender_id, content, filename, file_size, url, title, description, sent_at, from_me, original_type, event, targets, undecryptable, reply_to, thread_id, thread_replies, forwarded, mentions, mentions_all, reactions, edited, location, call, link_previews, album, duration_sec (empty fields left out, booleans only when true). type: text|image|video|audio|call|sticker|contact|file|location|post|template|flex|event|unsent or type_N. sender is the display name; sender_id only on rows whose name two senders share (ids: true gives it everywhere). unsent = taken back (original_type says what it was). event rows are system rows (joined, left, renamed…); a raw notice code is a LINE system notice, do not guess its meaning.';
+  'Messages: id, type, sender, sender_id, content, filename, file_size, url, title, description, sent_at, from_me, read_count, read_at, original_type, event, targets, undecryptable, reply_to, thread_id, thread_replies, forwarded, mentions, mentions_all, reactions, edited, location, sticker, contact_id, card, call, link_previews, album, duration_sec (empty fields left out, booleans only when true). type: text|image|video|audio|call|sticker|contact|file|location|post|template|flex|event|unsent or type_N. sender is the display name; sender_id only on rows whose name two senders share (ids: true gives it everywhere). unsent = taken back (original_type says what it was). read_count = how many people are known to have read your message, read_at when (1:1 only); without them no read receipt is known, never say "unread" or "ignored". reactions.by names who reacted (an open chat: counts, by only from line_read_around). sticker {id, package_id, package}. card = the text and links of a card message beyond its content. undecryptable = LINE has not opened it here. event rows are system rows (joined, left, renamed…); a raw notice code is a LINE system notice, do not guess its meaning.';
+const OFFLINE = { type: 'boolean', description: "Use only what is stored on this PC, never LINE's server (default false)" };
 const LOCAL = "Windows only; reads this PC's LINE database, never LINE's server.";
 
 export const LINE_READ_TOOL_DEFS: Tool[] = [
@@ -40,7 +41,7 @@ export const LINE_READ_TOOL_DEFS: Tool[] = [
     name: 'line_status',
     description:
       "Check whether LINE is running and how fresh this PC's LINE data is; call it first when results look old or empty. "
-      + "Never scans LINE's memory or contacts LINE; uses only the cached key. source: pc (LINE for PC's data) or native (signed in from Yobi, with me, name, email, login qr|password, signed_out, ended). line_running: the database only updates while LINE runs. db_modified_at/wal_modified_at: last database writes. newest_message_at/oldest_message_at: the stored message span. stale_chats: visible non-thread chats where LINE knows of newer activity than this PC stores (open them in LINE to sync). Database fields are left out when key_cached is false; note says why. Windows only.",
+      + "Never scans LINE's memory or contacts LINE; uses only the cached key. source: pc (LINE for PC's data) or native (signed in from Yobi, with me, name, email, login qr|password, signed_out, ended). line_running: the database only updates while LINE runs. db_modified_at/wal_modified_at: last database writes. messages: how many messages are stored. newest_message_at/oldest_message_at: the stored message span. stale_chats: visible non-thread chats where LINE knows of newer activity than this PC stores (open them in LINE to sync). Database fields are left out when key_cached is false; note says why. Windows only.",
     annotations: { readOnlyHint: true },
     inputSchema: { type: 'object', properties: {} },
   },
@@ -49,13 +50,14 @@ export const LINE_READ_TOOL_DEFS: Tool[] = [
     description:
       'List LINE chats, most recently active first; query matches a chat name or chat_id, never message text. '
       + "query matches a chat_id exactly or by a prefix of at least 4 characters, or a name by substring (a contact's own name too when you gave them a nickname). Types: personal (1:1 with a person), official (official account), group, open (open chat), thread (open-chat thread, named after its open chat), self (your own chat), multi, unknown. "
-      + 'Output: chat_id, name, type, last_message_at, parent_chat_id (thread: its open chat), member_count (group), hidden, muted (notifications off), pinned (the last three only when true). '
+      + 'Output: chat_id, name, type, last_message_at, parent_chat_id (thread: its open chat), member_count (group), hidden, muted (notifications off), pinned (the last three only when true), folder (the folder you put it in on LINE for PC). '
       + `To find words or a person inside messages use line_search_messages. ${LOCAL}`,
     inputSchema: {
       type: 'object',
       properties: {
         query: { type: 'string', description: 'Part of a chat name, or a chat_id (or its first 4+ characters)' },
         chat_type: { ...CHAT_TYPE, description: `Only chats of this type: ${CHAT_TYPE_FILTERS.join(' | ')}`, [ALSO_NAMED]: ['type'] },
+        folder: { type: 'string', description: "Only the chats of this folder made in LINE for PC (a wrong name lists the folders)" },
         limit: { type: 'number', description: 'Max chats (default 50, max 5000)' },
         fields: fieldsParam('line_list_chats'),
       },
@@ -82,11 +84,17 @@ export const LINE_READ_TOOL_DEFS: Tool[] = [
     name: 'line_get_members',
     description:
       'List who is in a LINE chat: group members and invitees, the open-chat members LINE has seen, or both people of a 1:1. '
-      + `${CHAT_RESOLVES} Open-chat lists include people who left (see state) and are not complete; a group with no stored member list falls back to the people who sent messages; a note says either. Order: current members, admins, then most messages. `
-      + `Output: id, name (the id when no profile of them is stored, which says nothing about whether they are a friend), is_me, role (group: creator; open chat: admin|co_admin|member), state (group: joined|invited; open chat: joined|left|kicked|banned|deleted|join_requested|rejected), invited, joined_at (group), chat_id (your 1:1 chat with them), message_count (their messages here, events and unsent excluded), last_sent_at. ${LOCAL}`,
+      + `${CHAT_RESOLVES} An open chat's members are asked of LINE, with query by name; offline, or when LINE cannot be asked, the stored ones, which include people who left (see state) and are not complete; a group with no stored member list falls back to the people who sent messages; a note says either. Order: current members, admins, then most messages. `
+      + `Output: id, name (the id when no profile of them is stored, which says nothing about whether they are a friend), is_me, role (group: creator; open chat: admin|co_admin|member), state (group: joined|invited; open chat: joined|left|kicked|banned|deleted|join_requested|rejected), invited, joined_at (group), chat_id (your 1:1 chat with them), message_count (their messages here, events and unsent excluded), last_sent_at. Windows only.`,
     inputSchema: {
       type: 'object',
-      properties: { chat: CHAT, limit: { type: 'number', description: 'Max members (default 200, max 5000)' }, fields: fieldsParam('line_get_members') },
+      properties: {
+        chat: CHAT,
+        query: { type: 'string', description: 'Open chats only: part of a member name' },
+        limit: { type: 'number', description: 'Max members (default 200, max 5000)' },
+        offline: OFFLINE,
+        fields: fieldsParam('line_get_members'),
+      },
       required: ['chat'],
     },
   },
@@ -113,8 +121,8 @@ export const LINE_READ_TOOL_DEFS: Tool[] = [
     name: 'line_search_messages',
     description:
       'Search or list messages across LINE chats: since without text = all said lately; text = only those exact words, no synonyms. '
-      + 'Also by sender or type. Output: one entry per chat with hits (account when several are read, chat_id, chat_name, chat_type) and its hits in messages[], each with its id; the chat of the first hit comes first, so compare sent_at across chats. With fields, or in a flow step: one flat row per hit. text matches what messages show: text (call rows included), file names, link preview titles and descriptions, post titles, contact card names, bot alt text, location addresses and a renamed chat\'s new name. Events and unsent messages never match text. Several words must all appear, in any order; words in "double quotes" must appear together as written. Case and full-/half-width are ignored. '
-      + 'Needs text or at least one filter; since alone lists every chat\'s messages from then on. type: text excludes events and unsent; url = messages with a URL or link preview; post = album and note posts (link is its older name); notice = group notices; type_N = a raw content code. '
+      + 'Also by sender or type. Output: one entry per chat with hits (account when several are read, chat_id, chat_name, chat_type) and its hits in messages[], each with its id; the chat of the first hit comes first, so compare sent_at across chats. With fields, or in a flow step: one flat row per hit. text matches what messages show: text (call rows included), file names, link preview titles and descriptions, post titles, contact card names, the text and buttons of cards, message sticker words, location addresses and a renamed chat\'s new name. Events and unsent messages never match text. Several words must all appear, in any order; words in "double quotes" must appear together as written. Case and full-/half-width are ignored. '
+      + 'Needs text or at least one filter; since alone lists every chat\'s messages from then on. type: text excludes events and unsent; url = messages with a URL or link preview; post = album and note posts (link is its older name); notice = group notices; type_N = a raw content code. mention: me = what others wrote that tags you or everyone. An open chat is searched with its threads (hits carry thread_id). '
       + `Next steps: line_read_around with a hit's id for its context, line_get_history for the chat. A note says how to page. ${MESSAGE_FIELDS} ${LOCAL}`,
     inputSchema: {
       type: 'object',
@@ -127,6 +135,7 @@ export const LINE_READ_TOOL_DEFS: Tool[] = [
           description: `Only one kind: ${SEARCH_TYPE_NAMES.join(' | ')} or type_N`,
           [ALSO_NAMED]: ['content_type'],
         },
+        mention: { type: 'string', description: 'Only messages that tag someone: me (you or everyone, by others), all (@All), or a person as from takes one' },
         chat_type: CHAT_TYPE,
         since: { type: 'string', description: SINCE },
         until: { type: 'string', description: UNTIL },
@@ -141,7 +150,7 @@ export const LINE_READ_TOOL_DEFS: Tool[] = [
     name: 'line_read_around',
     description:
       'Read the context of one LINE message id: about limit/2 messages before it, the message itself and the rest after, oldest first. '
-      + 'Takes an id from line_search_messages, line_find_file, line_get_history or line_get_unread with ids: true, or a reply_to. chat may be left out; if given it must be the message\'s chat. Every message keeps its id here. '
+      + 'Takes an id from line_search_messages, line_find_file, line_get_history or line_get_unread with ids: true, or a reply_to. chat may be left out; if given it must be the message\'s chat. Every message keeps its id here. In an open chat LINE is asked who reacted to that message. '
       + `${MESSAGE_FIELDS} ${LOCAL}`,
     inputSchema: {
       type: 'object',
@@ -149,6 +158,7 @@ export const LINE_READ_TOOL_DEFS: Tool[] = [
         message_id: { type: 'string', description: 'The message id to centre on', [ALSO_NAMED]: ['id', 'around'] },
         chat: { ...CHAT, description: "Optional: the message's chat (id or name)" },
         limit: { type: 'number', description: 'Total messages (default 20, max 5000)' },
+        offline: OFFLINE,
         ids: IDS,
         fields: fieldsParam('line_read_around'),
       },

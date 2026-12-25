@@ -2,10 +2,10 @@ import { unwrapMarkdownLink } from '../../../shared/markdownLinkUnwrap';
 import { agodaCanonicalUrl, isAgodaHotelUrl } from '../../agodaReviews';
 import { isAgodaPromptFailure, readAgodaPrompt } from '../../agodaUrlPrompt';
 import { sendLog } from '../../helpers';
-import { getLangCache } from '../../i18n';
 import { FlowAbortError, llmIdleTimeoutMs } from '../runtime';
 import { execLlm } from '../skills/actions';
 import type { FlowExecutorDeps } from '../types';
+import { askerStrings } from '../../askerLanguage';
 
 export const AGODA_REVIEWS_BRIEF = '- "agoda_reviews": A hotel\'s Agoda + Booking.com guest reviews, analysed for "question" (user\'s words; blank = overview). For lodging reviews use it or Google Maps reviews before research; no link: search "<hotel> agoda". config: "url" (REQUIRED).';
 
@@ -34,7 +34,7 @@ export async function runAgodaReviews(config: Record<string, string>, ctx: Agoda
   const page = agodaCanonicalUrl(url);
   const question = (config.question ?? '').trim();
   const read = await readAgodaPrompt(page, question, {
-    langData: getLangCache(),
+    langData: askerStrings(),
     targetUrl: ctx.providerUrl,
     onLog: sendLog,
     ...(ctx.signal ? { signal: ctx.signal } : {}),

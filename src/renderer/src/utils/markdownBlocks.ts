@@ -2,6 +2,7 @@ import { unified } from 'unified';
 import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
+import remarkCjkFriendly from 'remark-cjk-friendly/parseOnly';
 import type { Nodes, Root, RootContent } from 'mdast';
 import { isMermaidLanguage } from '../../../shared/mermaidFences';
 
@@ -25,7 +26,7 @@ export interface SelectionHint {
   before?: number;
 }
 
-const parser = unified().use(remarkParse).use(remarkGfm).use(remarkMath, { singleDollarTextMath: false });
+const parser = unified().use(remarkParse).use(remarkGfm).use(remarkCjkFriendly).use(remarkMath, { singleDollarTextMath: false });
 
 function parse(source: string): Root {
   return parser.parse(source) as Root;

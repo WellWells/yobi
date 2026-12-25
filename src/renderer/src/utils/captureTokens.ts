@@ -1,12 +1,11 @@
-import { formatTokenCount, sumTurnUsage, usageFromMeta, type TokenUsage } from '../../../shared/tokenEstimate';
+import { shownTokens, sumTurnUsage, usageFromMeta, type TokenUsage } from '../../../shared/tokenEstimate';
 import type { TurnMeta } from '../../../shared/conversationDoc';
 import { fillTemplate } from '../../../shared/fillTemplate';
 
 type Translate = (key: string) => string;
 
 function label(usage: TokenUsage, key: string, t: Translate): string {
-  const prefix = usage.exact ? '' : '~';
-  return `${prefix}${fillTemplate(t(key), { total: formatTokenCount(usage.input + usage.output) })}`;
+  return fillTemplate(t(key), { total: shownTokens(usage) });
 }
 
 export function turnTokenLabel(meta: TurnMeta, t: Translate): string | undefined {

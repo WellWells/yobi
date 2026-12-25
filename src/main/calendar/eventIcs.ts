@@ -43,7 +43,7 @@ function setTimes(event: ICAL.Component, times: EventTimes): void {
   event.removeAllProperties('dtend');
   event.removeAllProperties('duration');
   event.addPropertyWithValue('dtstart', timeValue(times.start, times.allDay));
-  event.addPropertyWithValue('dtend', timeValue(times.end, times.allDay));
+  if (times.end > times.start) event.addPropertyWithValue('dtend', timeValue(times.end, times.allDay));
 }
 
 function stamp(event: ICAL.Component, now: Date): void {

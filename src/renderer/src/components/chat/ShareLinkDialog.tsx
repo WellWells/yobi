@@ -4,6 +4,7 @@ import { Check, Copy, ExternalLink, Link2, Trash, TriangleExclamationPoint } fro
 import { SHARE_CONSENT_KEYS, clampShareExpire, resolveShareExpires } from '../../../../shared/types';
 import type { ShareErrorCode, ShareExpire, ShareSettings } from '../../../../shared/types';
 import { clipboardApi, shareApi } from '../../api/electronApi';
+import { Z_MODAL } from '../../config/zLayers';
 import { useCopyFeedback } from '../../hooks/useCopyFeedback';
 import { AppButton } from '../AppButton';
 import { AppModal } from '../AppModal';
@@ -110,7 +111,7 @@ export const ShareLinkDialog: React.FC<ShareLinkDialogProps> = ({ open, onClose,
       icon={<Link2 size={16} />}
       title={t('share.dialog.title')}
       size="lg"
-      zIndex={90}
+      zIndex={Z_MODAL}
     >
       <Stack gap={16}>
         {stage === 'consent' && (

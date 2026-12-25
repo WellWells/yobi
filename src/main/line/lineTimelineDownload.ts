@@ -31,8 +31,7 @@ async function readHead(path: string): Promise<Buffer> {
 }
 
 export function timelineFileName(sentAt: string, id: string, head: Buffer): string {
-  const name = downloadFileName(sentAt, safeFileName(id), '', head);
-  return name.endsWith('.bin') && head.length >= 12 && head.subarray(4, 8).toString('latin1') === 'ftyp' ? `${name.slice(0, -4)}.mp4` : name;
+  return downloadFileName(sentAt, safeFileName(id), '', head);
 }
 
 async function fetchJob(run: TimelineRun, chat: TimelineChat, tool: string, job: Job, dir: string, state: { blocked: string; saved: string[] }): Promise<DownloadResult> {

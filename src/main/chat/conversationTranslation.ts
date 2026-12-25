@@ -1,5 +1,8 @@
 import { appendTurn, stringifyMarker, withoutMarkerLines } from '../../shared/conversationDoc';
 import type { ConversationTurn, TurnLabels, TurnMeta } from '../../shared/conversationDoc';
+import { stockChartsOf } from '../../shared/stockChart';
+import { weatherChartsOf } from '../../shared/weatherChart';
+import { widgetsOf } from '../../shared/widgets/turnWidgets';
 import type { TranslateLanguage } from '../../shared/translateLanguages';
 import type { OneShotIo } from './oneShot';
 import { translateTurnPair } from './translateRun';
@@ -22,6 +25,12 @@ export function copiedTurnMeta(meta: TurnMeta): TurnMeta {
     const names = meta.a.filter((name): name is string => typeof name === 'string');
     if (names.length > 0) kept.a = names;
   }
+  const charts = stockChartsOf(meta);
+  if (charts.length > 0) kept.sc = charts;
+  const weather = weatherChartsOf(meta);
+  if (weather.length > 0) kept.wc = weather;
+  const widgets = widgetsOf(meta);
+  if (widgets.length > 0) kept.wg = widgets;
   return kept;
 }
 

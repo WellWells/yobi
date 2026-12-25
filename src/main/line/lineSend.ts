@@ -1,4 +1,6 @@
+import type { OutgoingMessage, SendGate } from './approvedSend';
 import { LineError } from './errors';
+import { taggedIds } from './lineMention';
 import { checkReplyId } from './lineSendReply';
 import { nativeTextDryRun, nativeTextSend, type NativeFileSender, type NativeSender } from './lineSendNative';
 import type { NativeSourceFields } from './nativeAccountsContract';
@@ -39,6 +41,8 @@ export interface SendOptions {
   replyTo?: string;
   mention?: readonly string[];
   mentionAll?: boolean;
+  authorize?: SendGate;
+  signal?: AbortSignal;
   notify?: (note: string) => void;
 }
 
@@ -63,18 +67,25 @@ export function firewallHint(program = process.execPath): string {
   return `Windows blocked the connection before it was made: a firewall or security program (such as Bitdefender or Windows Defender Firewall) does not allow ${program} (the program Yobi runs as) to connect. Allow that program in the firewall (rules follow the program's path), then retry; this is not a LINE sign-in problem`;
 }
 
-export async function claimSend(deps: SendDeps, entry: SendLogEntry, allowDuplicate: boolean): Promise<void> {
+export async function claimSend(deps: SendDeps, entry: SendLogEntry, allowDuplicate: boolean, mayGo: () => Promise<void>): Promise<void> {
   await underClaimLock(async () => {
     if (!allowDuplicate) {
       const dup = await recentDuplicate(deps.storeDir, entry, deps.now());
       if (dup) throw new LineError('DUPLICATE_SEND', duplicateMessage(dup));
     }
+    await mayGo();
     try {
       await appendSendLog(deps.storeDir, { ...entry, result: RESULT_PENDING, time: '' }, deps.now());
     } catch (err) {
       throw new LineError('SEND_FAILED', `not sent: could not write the send log: ${errorMessage(err)}`);
     }
   });
+  try {
+    await mayGo();
+  } catch (err) {
+    await appendSendLog(deps.storeDir, { ...entry, result: 'SEND_FAILED', time: '' }, deps.now()).catch(() => undefined);
+    throw err;
+  }
 }
 
 export interface SentMatch {
@@ -96,7 +107,7 @@ export function findSent(reader: LineReader | null | undefined, m: SentMatch): S
   }
 }
 
-export function freshReader(deps: SendDeps): LineReader | null {
+export function freshReader(deps: Pick<SendDeps, 'verifyReader'>): LineReader | null {
   try {
     return deps.verifyReader?.() ?? null;
   } catch {
@@ -104,10 +115,19 @@ export function freshReader(deps: SendDeps): LineReader | null {
   }
 }
 
+export function ownerNow(deps: Pick<SendDeps, 'coreSource' | 'verifyReader'>, account: string): string {
+  return isNativeSource(sourceOf(deps)) ? account : freshReader(deps)?.myMid() ?? account;
+}
+
+export async function assertMayGo(opts: Pick<SendOptions, 'authorize' | 'signal'>, deps: SendDeps, who: { from: string; chatId: string }, message: OutgoingMessage): Promise<void> {
+  if (opts.authorize) await opts.authorize(ownerNow(deps, who.from), who.chatId, message);
+  if (opts.signal?.aborted) throw new LineError('SEND_FAILED', 'not sent: the request was stopped');
+}
+
 export const VERIFY_WAIT_MS = 12_000;
 export const VERIFY_STEP_MS = 500;
 
-export async function verifySent(deps: SendDeps, m: SentMatch, before: Set<string>): Promise<boolean> {
+export async function verifySent(deps: SendDeps, m: SentMatch, before: Set<string>, signal?: AbortSignal): Promise<boolean> {
   if (!deps.verifyReader) return false;
   const deadline = Date.now() + VERIFY_WAIT_MS;
   for (;;) {
@@ -116,7 +136,7 @@ export async function verifySent(deps: SendDeps, m: SentMatch, before: Set<strin
       rememberSentId(id);
       return true;
     }
-    if (Date.now() + VERIFY_STEP_MS > deadline) return false;
+    if (signal?.aborted || Date.now() + VERIFY_STEP_MS > deadline) return false;
     await new Promise((resolve) => setTimeout(resolve, VERIFY_STEP_MS));
   }
 }
@@ -165,7 +185,6 @@ export function nativeOutcomeError(deps: SendDeps, res: NativeSendResult): LineE
 }
 
 function sentClientId(prepared: PreparedSend, res: NativeSendResult | undefined): string {
-  if (prepared.openChat) return '';
   return res?.clientId || prepared.clientId;
 }
 
@@ -179,10 +198,9 @@ async function sendViaNative(
     res = await nativeTextSend(input, deps.nativeSend as NativeSender);
     error = nativeOutcomeError(deps, res);
   } catch (err) {
-    const client = prepared.openChat ? '' : ` (client message id ${prepared.clientId})`;
     error = err instanceof LineError && (err.code === 'NATIVE_CORE_UNAVAILABLE' || err.code === 'UNSUPPORTED_PLATFORM')
       ? err
-      : new LineError('SEND_UNCERTAIN', adaptMessage(`the send outcome is unknown (${errorMessage(err)}); check with line_get_history with chat_id ${prepared.chatId} before resending${client}`));
+      : new LineError('SEND_UNCERTAIN', adaptMessage(`the send outcome is unknown (${errorMessage(err)}); check with line_get_history with chat_id ${prepared.chatId} before resending (client message id ${prepared.clientId})`));
   }
   for (const note of res?.notes ?? []) notify(adaptMessage(note));
   const clientId = sentClientId(prepared, res);
@@ -216,11 +234,11 @@ export async function sendText(reader: LineReader, to: string, rawText: string, 
   const replyReader = opts.replyTo ? freshReader(deps) ?? reader : reader;
   const source = sourceOf(deps);
   const native = isNativeSource(source);
-  const prepared = await prepareSend(reader, deps.nativeKeys, to, text, normalized, deps.now(), { replyTo: opts.replyTo, replyReader, mention: opts.mention, mentionAll: opts.mentionAll, native });
+  const prepared = await prepareSend(reader, deps.nativeKeys, to, text, normalized, deps.now(), { replyTo: opts.replyTo, replyReader, mention: opts.mention, mentionAll: opts.mentionAll });
   if (prepared.contactWarning) notify(`note: ${prepared.contactWarning}`);
   const plan = prepared.plan;
 
-  const dup = await dryRunDuplicate(deps.storeDir, { account: prepared.account, to: prepared.chatId, sha256: prepared.dedupeKey }, deps.now());
+  const dup = await dryRunDuplicate(deps.storeDir, { account: prepared.from, to: prepared.chatId, sha256: prepared.dedupeKey }, deps.now());
   if (opts.dryRun) {
     await applyNativeVectors(deps, prepared, source, notify);
     if (dup && !opts.allowDuplicate) notify(duplicateNote(dup));
@@ -231,7 +249,6 @@ export async function sendText(reader: LineReader, to: string, rawText: string, 
   if (!deps.nativeSend) throw new LineError('NATIVE_CORE_UNAVAILABLE', 'LINE native send core is not wired in');
   const tokens = native ? [] : await deps.tokens();
   if (!native && tokens.length === 0) throw new LineError('TOKEN_NOT_FOUND', 'no access token candidates');
-  const coreConfirms = native || prepared.openChat === true;
   const match: SentMatch = {
     chatId: prepared.chatId,
     own: new Set([prepared.from, ...reader.ownIds()]),
@@ -240,17 +257,18 @@ export async function sendText(reader: LineReader, to: string, rawText: string, 
     text: prepared.text,
     relatedId: prepared.replyTo,
   };
-  const before = coreConfirms ? new Set<string>() : findSent(freshReader(deps) ?? reader, match);
+  const before = native ? new Set<string>() : findSent(freshReader(deps) ?? reader, match);
   const entry: SendLogEntry = {
-    account: prepared.account, to: prepared.chatId, sha256: prepared.dedupeKey, length: plan.text_length, result: '',
-    ...(prepared.openChat ? {} : { client_message_id: prepared.clientId }),
+    account: prepared.from, to: prepared.chatId, sha256: prepared.dedupeKey, length: plan.text_length, result: '',
+    client_message_id: prepared.clientId,
   };
   const nativeInput = {
     chatId: prepared.chatId, from: prepared.from, text: prepared.text, ready: prepared.keys, mentionMeta: prepared.mentionMeta,
     clientId: prepared.clientId, createdTime: prepared.createdTime, relatedId: prepared.replyTo,
     tokens, clientEnv: deps.clientEnv(), source,
   };
-  await claimSend(deps, entry, opts.allowDuplicate === true);
+  const message: OutgoingMessage = { tags: taggedIds(plan.mentions ?? []) };
+  await claimSend(deps, entry, opts.allowDuplicate === true, () => assertMayGo(opts, deps, prepared, message));
   const res = await sendViaNative(deps, prepared, nativeInput, entry, notify);
   const clientId = sentClientId(prepared, res);
   if (clientId) rememberSentId(clientId);
@@ -273,6 +291,6 @@ export async function sendText(reader: LineReader, to: string, rawText: string, 
     match.sinceMs = Math.min(match.sinceMs, createdTime - VERIFY_SKEW_MS);
   }
   match.serverID = serverID;
-  plan.verified = coreConfirms ? res.verified === true : await verifySent(deps, match, before);
+  plan.verified = native ? res.verified === true : await verifySent(deps, match, before, opts.signal);
   return plan;
 }

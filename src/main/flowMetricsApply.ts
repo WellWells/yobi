@@ -16,7 +16,8 @@ import {
 } from '../shared/flowMetrics';
 import { compactPreview } from '../shared/textBudget';
 import { maskSecrets } from './flow/agent/secretMask';
-import type { FlowRunEvent, FlowStepEvent } from './flowMeter';
+import { MAX_MANUAL_PER_DAY, manualClock } from '../shared/flowHabits';
+import type { FlowManualEvent, FlowRunEvent, FlowStepEvent, FlowTokenEvent } from './flowMeter';
 
 const DAILY_ENTRY = 0;
 
@@ -95,6 +96,21 @@ export function applyRunEvent(data: FlowMetricsSnapshot, today: string, event: F
   }
 }
 
+export function applyManualEvent(data: FlowMetricsSnapshot, today: string, event: FlowManualEvent): void {
+  const [daily] = flowEntries(data, today, event.flowId);
+  if (!daily) return;
+  const manual = daily.manual ?? [];
+  if (manual.length >= MAX_MANUAL_PER_DAY) return;
+  daily.manual = [...manual, manualClock(event.at)];
+}
+
+export function applyTokenEvent(data: FlowMetricsSnapshot, today: string, event: FlowTokenEvent): void {
+  for (const flow of flowEntries(data, today, event.flowId)) {
+    const spent = flow.tokens ?? { input: 0, output: 0, runs: 0 };
+    flow.tokens = { input: spent.input + event.input, output: spent.output + event.output, runs: spent.runs + 1 };
+  }
+}
+
 export function pruneDailyBefore(daily: FlowMetricsSnapshot['daily'], cutoff: string): void {
   for (const date of Object.keys(daily)) {
     if (date < cutoff) delete daily[date];
@@ -125,5 +141,10 @@ export function pruneDeadEntries(
 
   sweep(data.flows);
   for (const day of Object.values(data.daily)) sweep(day);
+  const dismissed = data.habitDismissed?.filter((flowId) => activeFlowIds.has(flowId));
+  if (dismissed && dismissed.length !== data.habitDismissed?.length) {
+    data.habitDismissed = dismissed;
+    changed = true;
+  }
   return changed;
 }

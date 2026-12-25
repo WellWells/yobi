@@ -1,5 +1,6 @@
 import type { RssFeedItem } from '../../feedParse';
 import { feedItemTitle } from './rssRead';
+import { isModelUrlMissing, type SavedKeys } from '../../../shared/byok';
 import { fenceUntrusted } from '../../../shared/promptFencing';
 import { responseLanguage } from '../../../shared/promptLanguage';
 import { extractJsonFromLlmResponse } from '../../../shared/llmJsonExtract';
@@ -19,6 +20,11 @@ const SKIP_REASON_MAX_CHARS = 120;
 
 export function parseSkipRules(text: string | undefined): string[] {
   return (text ?? '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean).slice(0, SKIP_RULES_MAX);
+}
+
+export function judgeProvider(named: string | undefined, saved: SavedKeys): string {
+  const url = (named ?? '').trim();
+  return isModelUrlMissing(url, saved) ? '' : url;
 }
 
 function cut(text: string, max: number): string {

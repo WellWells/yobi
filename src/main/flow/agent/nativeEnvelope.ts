@@ -1,19 +1,19 @@
+import { actionDef } from '../../../shared/actions';
 import { extractJsonFromLlmResponse } from '../../../shared/llmJsonExtract';
+import { parseWholeObject } from '../../../shared/llmJsonWhole';
 import type { ByokToolCall } from '../../providers/byokClient';
+import { RUN_LEVEL_FIELDS, asFields, toolWrittenAsAction } from './looseCalls';
 
 export const ALONE_CALLS_ERROR = 'finish, ask_user and deliver must be the only call in a reply.';
 
 const ALONE = new Set(['finish', 'ask_user', 'deliver']);
 const BATCHABLE = new Set(['call_tool', 'call_mcp']);
 
-const RUN_LEVEL_FIELDS = ['thought', 'plan', 'plan_done', 'planDone', 'steps_needed', 'stepsNeeded', 'intent'] as const;
-
 export type NativeEnvelope = { ok: true; raw: string } | { ok: false; raw: string; error: string };
 
 function argumentsOf(call: ByokToolCall): Record<string, unknown> | null {
   if (call.invalidArguments === undefined) return call.input;
-  const repaired = extractJsonFromLlmResponse(call.invalidArguments);
-  return repaired && typeof repaired === 'object' && !Array.isArray(repaired) ? repaired as Record<string, unknown> : null;
+  return ALONE.has(call.name) ? asFields(extractJsonFromLlmResponse(call.invalidArguments)) : parseWholeObject(call.invalidArguments);
 }
 
 function withoutAction(input: Record<string, unknown>): Record<string, unknown> {
@@ -47,6 +47,12 @@ function runLevelFields(inputs: readonly Record<string, unknown>[]): Record<stri
   return fields;
 }
 
+function asEnvelopeCall(name: string, input: Record<string, unknown>): { name: string; input: Record<string, unknown> } {
+  const written = toolWrittenAsAction({ ...input, action: name });
+  if (!written) return { name, input };
+  return { name: 'call_tool', input: { ...withoutAction(written), ...(actionDef(name) ? { typed: true } : {}) } };
+}
+
 function callsAsWritten(calls: readonly ByokToolCall[], text: string): string {
   return JSON.stringify({
     ...(text.trim() ? { text: text.trim() } : {}),
@@ -59,29 +65,30 @@ export function envelopeFromCalls(calls: readonly ByokToolCall[], text: string):
   for (const call of calls) {
     const input = argumentsOf(call);
     if (!input) {
-      return { ok: false, raw: callsAsWritten(calls, text), error: `The arguments of "${call.name}" are not a JSON object.` };
+      return { ok: false, raw: callsAsWritten(calls, text), error: `The arguments of "${call.name}" are not one whole JSON object: cut off, broken, more than one, or one field with two values. Nothing was run. Send the whole call again.` };
     }
     inputs.push(input);
   }
-  if (calls.length === 1) {
-    const fields = mcpNamed(calls[0].name, withoutAction(inputs[0]));
-    return { ok: true, raw: JSON.stringify({ action: calls[0].name, ...thoughtFrom(text, fields), ...fields }) };
+  const read = calls.map((call, index) => asEnvelopeCall(call.name, inputs[index]));
+  if (read.length === 1) {
+    const fields = mcpNamed(read[0].name, withoutAction(read[0].input));
+    return { ok: true, raw: JSON.stringify({ action: read[0].name, ...thoughtFrom(text, fields), ...fields }) };
   }
   if (calls.some((call) => ALONE.has(call.name))) {
     return { ok: false, raw: callsAsWritten(calls, text), error: ALONE_CALLS_ERROR };
   }
-  const unknown = calls.find((call) => !BATCHABLE.has(call.name));
+  const unknown = calls.find((_call, index) => !BATCHABLE.has(read[index].name));
   if (unknown) {
     return { ok: false, raw: callsAsWritten(calls, text), error: `"${unknown.name}" is not one of the functions provided.` };
   }
-  const shared = runLevelFields(inputs);
+  const shared = runLevelFields(read.map((call) => call.input));
   return {
     ok: true,
     raw: JSON.stringify({
       action: 'call_tools',
       ...thoughtFrom(text, shared),
       ...shared,
-      calls: calls.map((call, index) => batchItem(call.name, inputs[index])),
+      calls: read.map((call) => batchItem(call.name, call.input)),
     }),
   };
 }

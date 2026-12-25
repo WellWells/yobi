@@ -6,7 +6,7 @@ import type { StoredCalendar } from './calendarFile';
 import {
   clearAllDavAccounts, clearDavPassword, davAccountUsable, davCalendarEntries, isDavAccountId, probeDavAccounts, reEncryptDavAccounts,
 } from './calDavStore';
-import { CALENDAR_NAME_MAX, calendarNameKey, normalizeCalendarUrl } from '../../shared/calendars';
+import { CALENDAR_NAME_MAX, calendarHost, calendarNameKey, normalizeCalendarUrl } from '../../shared/calendars';
 import type { CalendarSaveRequest, CalendarSaveResult, CalendarSummary } from '../../shared/calendars';
 
 function stored(): StoredCalendar[] {
@@ -27,17 +27,9 @@ function decryptUrl(entry: StoredCalendar): { url: string; failed: boolean } {
   return { url: result.value, failed: result.failed };
 }
 
-function hostOf(url: string): string {
-  try {
-    return new URL(url).hostname;
-  } catch {
-    return '';
-  }
-}
-
 function summaryOf(entry: StoredCalendar): CalendarSummary {
   const { url, failed } = decryptUrl(entry);
-  return { id: entry.id, name: entry.name, host: hostOf(url), unreadable: failed || !url, kind: 'ics', account: '', writable: false };
+  return { id: entry.id, name: entry.name, host: calendarHost(url), unreadable: failed || !url, kind: 'ics', account: '', writable: false };
 }
 
 export function listCalendars(): CalendarSummary[] {
@@ -46,7 +38,7 @@ export function listCalendars(): CalendarSummary[] {
     ...davCalendarEntries().map(({ account, calendar }): CalendarSummary => ({
       id: calendar.id,
       name: calendar.name,
-      host: hostOf(calendar.url),
+      host: calendarHost(calendar.url),
       unreadable: !davAccountUsable(account),
       kind: 'caldav',
       account: account.username,

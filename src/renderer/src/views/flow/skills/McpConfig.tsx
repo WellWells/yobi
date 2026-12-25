@@ -9,6 +9,7 @@ import { ToggleSwitch } from '../../../components/ToggleSwitch';
 import { mcpApi } from '../../../api/electronApi';
 import { useAppStore } from '../../../store/appStore';
 import { useMcpStore } from '../../../store/useMcpStore';
+import { connectorTitle } from '../../../../../shared/builtinConnectors';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
 import { reachableOnSend } from '../../../../../shared/mcpConnectOnUse';
 import {
@@ -40,9 +41,10 @@ export function argumentsForTool(current: string, tool: Pick<McpFlowTool, 'field
 }
 
 function serverLabel(server: McpServerView, t: Translate): string {
-  if (reachableOnSend(server)) return server.name;
+  const title = connectorTitle(server, t);
+  if (reachableOnSend(server)) return title;
   const state = server.status === 'error' ? 'unavailable' : 'needsSignIn';
-  return `${server.name} · ${t(`flow.skill.mcp.server.${state}`)}`;
+  return `${title} · ${t(`flow.skill.mcp.server.${state}`)}`;
 }
 
 function fieldLine(field: McpFlowToolField): string {
@@ -101,11 +103,12 @@ export const McpConfig: React.FC<SkillConfigProps> = ({ step, onChange, t }) => 
   const tools: McpFlowTool[] = useMemo(() => result?.tools ?? [], [result]);
   const picked = tools.find((tool) => tool.name === toolName);
 
+  const serverName = connectorTitle(server ?? { id: serverRef, name: serverRef }, t);
   const serverOptions = useMemo(() => {
     const options = servers.map((entry) => ({ value: entry.id, label: serverLabel(entry, t) }));
-    if (serverRef && !server) options.push({ value: serverRef, label: fillTemplate(t('flow.skill.mcp.server.missing'), { server: serverRef }) });
+    if (serverRef && !server) options.push({ value: serverRef, label: fillTemplate(t('flow.skill.mcp.server.missing'), { server: serverName }) });
     return options;
-  }, [servers, serverRef, server, t]);
+  }, [servers, serverRef, serverName, server, t]);
 
   const toolOptions = useMemo(() => {
     const groups = ACCESS_ORDER
@@ -124,12 +127,11 @@ export const McpConfig: React.FC<SkillConfigProps> = ({ step, onChange, t }) => 
   const unknown = parsed.ok && picked ? unknownArguments(parsed.value, picked.fields) : [];
   const argsError = !parsed.ok
     ? t(parsed.reason === 'notObject' ? 'flow.skill.mcp.arguments.notObject' : 'flow.skill.mcp.arguments.invalid')
-    : missing.length > 0 ? fillTemplate(t('flow.skill.mcp.arguments.missing'), { fields: missing.join(', ') }) : undefined;
+    : missing.length > 0 ? fillTemplate(t('flow.skill.mcp.arguments.missing'), { fields: missing.join(t('common.listSeparator')) }) : undefined;
 
   const storedAccess = storedMcpAccess(step.config.access);
   const access = liveAccess ? effectiveMcpAccess(storedAccess, liveAccess) : storedAccess;
   const status = result?.status;
-  const serverName = server?.name ?? serverRef;
   const toolGone = Boolean(toolName) && status === 'connected' && !loading && !picked;
   const unconfirmedDelete = liveAccess === 'delete' && storedAccess !== 'delete';
 
@@ -240,10 +242,10 @@ export const McpConfig: React.FC<SkillConfigProps> = ({ step, onChange, t }) => 
         </Text>
       )}
       {unknown.length > 0 && (
-        <StatusLine tone="warning">{fillTemplate(t('flow.skill.mcp.arguments.unknown'), { fields: unknown.join('、') })}</StatusLine>
+        <StatusLine tone="warning">{fillTemplate(t('flow.skill.mcp.arguments.unknown'), { fields: unknown.join(t('common.listSeparator')) })}</StatusLine>
       )}
       {blank.length > 0 && (
-        <StatusLine tone="warning">{fillTemplate(t('flow.skill.mcp.arguments.blank'), { fields: blank.join('、') })}</StatusLine>
+        <StatusLine tone="warning">{fillTemplate(t('flow.skill.mcp.arguments.blank'), { fields: blank.join(t('common.listSeparator')) })}</StatusLine>
       )}
       {picked && picked.fields.length > 0 && (
         <Text fz="xs" c="var(--text-muted)">

@@ -18,6 +18,7 @@ export function useSystemSettings() {
 
   const [notifyOnComplete, setNotifyOnComplete] = useState(true);
   const [notifyEvents, setNotifyEvents] = useState<NotifyEventPrefs>(DEFAULT_NOTIFY_EVENTS);
+  const [notifyRefused, setNotifyRefused] = useState(false);
   const [closeToTray, setCloseToTray] = useState(false);
   const [launchAtStartup, setLaunchAtStartup] = useState(false);
   const [responseTimeoutSec, setResponseTimeoutSec] = useState(DEFAULT_RESPONSE_TIMEOUT_SEC);
@@ -26,6 +27,7 @@ export function useSystemSettings() {
   useEffect(() => {
     void settingsApi.getNotifyOnComplete().then(setNotifyOnComplete);
     void settingsApi.getNotifyEvents().then(setNotifyEvents);
+    void settingsApi.getNotifyRefused().then(setNotifyRefused);
     void settingsApi.getCloseToTray().then(setCloseToTray);
     void settingsApi.getLaunchAtStartup().then(setLaunchAtStartup);
     void settingsApi.getResponseTimeout().then((ms) => {
@@ -39,6 +41,7 @@ export function useSystemSettings() {
 
     const unsubs = [
       ipcEvents.onNotifyOnCompleteChanged(setNotifyOnComplete),
+      ipcEvents.onNotifyRefusedChanged(setNotifyRefused),
       ipcEvents.onLaunchAtStartupChanged(setLaunchAtStartup),
       ipcEvents.onCloseToTrayChanged(setCloseToTray),
     ];
@@ -52,9 +55,7 @@ export function useSystemSettings() {
   }, [notifyOnComplete]);
 
   const handleToggleNotifyEvent = useCallback(async (key: keyof NotifyEventPrefs) => {
-    const next = { ...notifyEvents, [key]: !notifyEvents[key] };
-    await settingsApi.updateNotifyEvents(next);
-    setNotifyEvents(next);
+    setNotifyEvents(await settingsApi.updateNotifyEvents({ [key]: !notifyEvents[key] }));
   }, [notifyEvents]);
 
   const handleToggleCloseToTray = useCallback(async () => {
@@ -115,6 +116,7 @@ export function useSystemSettings() {
   return {
     notifyOnComplete,
     notifyEvents,
+    notifyRefused,
     closeToTray,
     launchAtStartup,
     responseTimeoutSec,

@@ -30,17 +30,18 @@ interface EngineAnswer {
   name: string;
   hits: SerpHit[];
   unavailable: boolean;
+  silent: boolean;
   note: string;
 }
 
 async function ask(engine: Engine, query: string, temporal: TemporalFilter, locale: string): Promise<EngineAnswer> {
   try {
     const hits = await engine.search(query, temporal, locale);
-    return { name: engine.name, hits, unavailable: false, note: String(hits.length) };
+    return { name: engine.name, hits, unavailable: false, silent: false, note: String(hits.length) };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     const unavailable = err instanceof SerpChallengeError || err instanceof EngineBusyError;
-    return { name: engine.name, hits: [], unavailable, note: unavailable ? message : `failed (${message})` };
+    return { name: engine.name, hits: [], unavailable, silent: true, note: unavailable ? message : `failed (${message})` };
   }
 }
 
@@ -84,5 +85,6 @@ export async function searchWeb(query: string, temporal: TemporalFilter, locale:
   if (all.every((answer) => answer.unavailable)) {
     throw new SerpChallengeError('Every search engine', all.map((answer) => answer.note).join('; '));
   }
+  if (all.every((answer) => answer.silent)) throw new Error(`No search engine answered: ${describe(all)}`);
   return [];
 }

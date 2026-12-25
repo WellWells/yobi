@@ -7,9 +7,9 @@ const BARE_OPTIONS = new Set([
   'json', 'force', 'header', 'browser', 'minimal', 'stdin', 'page-count', 'stop-on-error', 'best-effort', 'help', 'compact', 'h', '?',
 ]);
 const REFUSED_OPTIONS = new Set(['browser']);
-const OUT_OPTIONS = new Set(['o', 'out']);
+const OUT_OPTIONS = new Set(['o', 'out', 'save']);
 const DOCUMENT_EXT = /\.(docx|xlsx|pptx)$/i;
-const WRITABLE_EXT = /\.(docx|xlsx|pptx|html?|svg|png|pdf|json|txt|md|csv|tsv)$/i;
+const WRITABLE_EXT = /\.(docx|xlsx|pptx|html?|svg|png|jpe?g|gif|bmp|webp|tiff?|emf|wmf|mp3|m4a|wav|mp4|mov|pdf|json|txt|md|csv|tsv)$/i;
 const FILE_EXT = /\.(docx|xlsx|pptx|docm|xlsm|pptm|dotx|xltx|potx|csv|tsv|json|png|jpe?g|gif|bmp|svg|webp|emf|wmf|tiff?|html?|pdf|txt|md|mmd|xml|zip)$/i;
 const MAX_ARGS = 400;
 const MAX_ARG_CHARS = 200_000;
@@ -27,6 +27,9 @@ const MALFORMED_OPTION = (word: string): string =>
 const BATCH_INPUT_DENIAL = 'access denied: batch --input is not available here. Pass the commands inline with --commands \'[...]\'.';
 const MERGE_DATA_DENIAL = 'access denied: merge --data takes inline JSON here, not a file. Pass the data as --data \'{...}\'.';
 const INVALID_COMMAND ='invalid command: pass one officecli command line as a string, or its words as an array of strings.';
+const READ_VERB_FILE_TYPES = '.pdf, .html, .svg, .json, .txt, .md, .csv, .tsv, a picture (.png, .jpg, .gif, .bmp, .webp, .tiff, .emf, .wmf) or a recording (.mp3, .m4a, .wav, .mp4, .mov)';
+const READ_VERB_DOCUMENT_DENIAL = (verb: string, file: string): string =>
+  `access denied: "${file}" is a document, and ${verb} only reads one: what it writes (--out, --save) is a rendering or a picture (${READ_VERB_FILE_TYPES}), never a .docx, .xlsx or .pptx. To change a document use set, add or batch.`;
 
 export type OfficeAccess = 'read' | 'write';
 
@@ -264,8 +267,10 @@ export async function checkOfficeCommand(raw: unknown, policy: OfficePathPolicy)
   ];
   for (const word of writeWords) {
     const isDocument = word === documentWord;
+    if (access === 'read' && DOCUMENT_EXT.test(word.value)) return { denied: READ_VERB_DOCUMENT_DENIAL(verb, word.value) };
     if (isDocument ? !DOCUMENT_EXT.test(word.value) : !WRITABLE_EXT.test(word.value)) {
-      return { denied: `access denied: "${word.value}" is not a file type this tool may write here (${isDocument ? '.docx, .xlsx or .pptx' : 'a document, or what view and dump render'}).` };
+      const types = isDocument ? '.docx, .xlsx or .pptx' : access === 'read' ? READ_VERB_FILE_TYPES : 'a document, or what view and dump render';
+      return { denied: `access denied: "${word.value}" is not a file type this tool may write here (${types}).` };
     }
     const abs = await policy.resolve(word.value);
     const reason = await policy.checkWrite(abs, word.value);

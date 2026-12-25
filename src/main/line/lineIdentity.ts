@@ -69,6 +69,7 @@ export function pickChat<R extends ChatPickRow>(
   for (const row of rows) {
     if (row.summary.chat_id === needle) return row;
   }
+  if (exactOnly && isLineMid(needle)) throw chatNotFound(needle, isPerson(needle));
   const low = needle.toLowerCase();
   const tiers: ((name: string) => boolean)[] = [
     (name) => name === needle,

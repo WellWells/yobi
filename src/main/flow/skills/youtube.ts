@@ -16,13 +16,14 @@ import { readAccessOf } from './readAccess';
 import type { SignInUse } from './readAccess';
 import { VIDEO_SITES } from './videoSites';
 
-export function buildYoutubeEnvelope(result: YoutubeVideoResult, image = '', note = ''): string {
+export function buildYoutubeEnvelope(result: YoutubeVideoResult & { unread?: boolean }, image = '', note = ''): string {
   return JSON.stringify({
     transcript: result.transcript,
     title: result.title,
     isFailed: result.ok ? '0' : '1',
     image,
     ...(note ? { note: `\n\n${note}` } : {}),
+    ...(result.unread ? { unread: '1' } : {}),
   });
 }
 
@@ -86,7 +87,7 @@ export async function execYoutube(config: Record<string, string>, signal?: Abort
 async function youtubeTranscript(
   config: Record<string, string>,
   signal: AbortSignal | undefined,
-): Promise<{ result: YoutubeVideoResult; image: string }> {
+): Promise<{ result: YoutubeVideoResult & { unread?: boolean }; image: string }> {
   const url = ensureHttpScheme(config.url ?? '');
   if (!url) {
     sendLog('▶️ [Flow] YouTube: no URL provided (isFailed=1)');
@@ -108,15 +109,16 @@ async function youtubeTranscript(
     return { result, image };
   }
 
+  const unread = { ...result, unread: !result.hasNone };
   const titleNote = result.title ? ` — "${result.title}"` : '';
   const fallbackUrl = config.fallbackProvider?.trim() ?? '';
   const videoId = extractYoutubeVideoId(url);
   if (!fallbackUrl || !videoId) {
     sendLog(`▶️ [Flow] YouTube: no transcript available${titleNote} (isFailed=1)`);
-    return { result, image };
+    return { result: videoId ? unread : result, image };
   }
 
   sendLog(`▶️ [Flow] YouTube: no captions${titleNote}`);
   const fromVideo = await transcribeWithoutCaptions(fallbackUrl, videoId, result, signal);
-  return { result: fromVideo ?? result, image };
+  return { result: fromVideo ?? unread, image };
 }

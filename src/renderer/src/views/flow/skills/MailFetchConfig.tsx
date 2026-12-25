@@ -105,7 +105,7 @@ export const MailFetchConfig: React.FC<SkillConfigProps> = ({ step, onChange, t 
           leftSection={advancedOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
           onClick={() => setAdvancedOpen((open) => !open)}
           aria-expanded={advancedOpen}
-          px={0}
+          ml={-8}
         >
           {t('flow.skill.mail_fetch.group.advanced')}
         </AppButton>

@@ -6,13 +6,16 @@ import { GroupHeader } from '../../../components/GroupHeader';
 
 import type { ProgressState } from '../../../components/ProgressMark';
 import { useScrollEdgeFade } from '../../../hooks/useScrollEdgeFade';
+import { useStepServers } from '../connectorStep';
 import { deleteStepWithUndo } from '../deleteStep';
 import { useAgentSkillsStore } from '../../../store/agentSkillsStore';
 import { useFlowOutlineStore } from '../../../store/useFlowOutlineStore';
 import { useFlowStore } from '../../../store/useFlowStore';
 import { isComposingKey } from '../../../utils/imeKeys';
+import { listNames } from '../../../utils/listNames';
 import { scrollBehavior } from '../../../utils/motion';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
+import { missingRequiredVariables } from '../../../../../shared/flowVariables';
 import type { FlowDefinition, SkillInstance } from '../../../../../shared/types';
 import { SECTION_LABEL_KEY } from '../FlowHitLine';
 import { findInFlow, flowPlaces, type FindSection, type FindStop } from '../flowFind';
@@ -96,14 +99,14 @@ export const FlowOutline: React.FC<FlowOutlineProps> = ({ flow, flowId, t, issue
   useEffect(() => {
     if (namesSkill) useAgentSkillsStore.getState().initialize();
   }, [namesSkill]);
-  const ctx = useMemo(() => summaryContext(flow, t, models, locale, skills), [flow, t, models, locale, skills]);
+  const servers = useStepServers(flow.steps);
+  const ctx = useMemo(() => summaryContext(flow, t, models, locale, skills, servers), [flow, t, models, locale, skills, servers]);
   const texts = useMemo(() => new Map(rows.map((row) => [row.step.id, rowText(row, ctx)])), [rows, ctx]);
   const foldedSet = useMemo(() => new Set(folded ?? []), [folded]);
 
   const usedByText = useMemo(() => {
-    const list = new Intl.ListFormat(locale, { type: 'conjunction' });
     const texts = new Map<string, string>();
-    usedBy(flow.steps).forEach((numbers, id) => texts.set(id, fillTemplate(t('flow.outline.usedBy'), { steps: list.format(numbers.map((n) => `#${n}`)) })));
+    usedBy(flow.steps).forEach((numbers, id) => texts.set(id, fillTemplate(t('flow.outline.usedBy'), { steps: listNames(numbers.map((n) => `#${n}`), locale) })));
     return texts;
   }, [flow.steps, locale, t]);
 
@@ -198,7 +201,7 @@ export const FlowOutline: React.FC<FlowOutlineProps> = ({ flow, flowId, t, issue
       const copy = useFlowStore.getState().duplicateStep(flowId, id);
       if (copy) {
         select(flowId, copy);
-        locateStep(copy);
+        locateStep(copy, { mark: true });
       }
       return;
     }
@@ -208,7 +211,7 @@ export const FlowOutline: React.FC<FlowOutlineProps> = ({ flow, flowId, t, issue
 
   const onListClick = (event: React.MouseEvent): void => {
     const target = event.target as HTMLElement;
-    if (target.closest('[data-outline-more]') || target.closest('.mantine-Menu-dropdown')) return;
+    if (target.closest('[data-outline-more]') || target.closest('.mantine-Menu-dropdown, [data-menu-dropdown]')) return;
     const rowEl = target.closest<HTMLElement>('[data-outline-id]');
     const id = rowEl?.dataset.outlineId;
     if (!id || rowEl.dataset.context) return;
@@ -290,7 +293,7 @@ export const FlowOutline: React.FC<FlowOutlineProps> = ({ flow, flowId, t, issue
   };
 
   const variableCount = flow.variables?.length ?? 0;
-  const missingSetting = (flow.variables ?? []).some((v) => v.required && !(v.value ?? '').trim());
+  const missingSetting = missingRequiredVariables(flow).length > 0;
 
   return (
     <Stack gap={6} h="100%" miw={0} style={{ overflow: 'hidden' }}>

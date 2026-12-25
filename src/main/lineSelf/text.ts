@@ -43,8 +43,16 @@ export function numberedMenu(text: string, labels: readonly string[]): string {
   return [text.trim(), lines.join('\n')].filter(Boolean).join('\n\n');
 }
 
+export function hasNumberedList(text: string): boolean {
+  return isYobiReply(text) && /^(?:\s*\[Yobi\])?\s*1[.)、](?!\d) ?\S/mu.test(text.normalize('NFKC'));
+}
+
+export function typedNumber(text: string): number | null {
+  const typed = /^(\d{1,2})\s*[.)。]?$/u.exec(text.normalize('NFKC').trim());
+  return typed ? Number(typed[1]) : null;
+}
+
 export function menuPick(text: string, lines: readonly string[]): string | null {
-  const digits = text.trim().normalize('NFKC');
-  if (!/^\d{1,2}$/u.test(digits)) return null;
-  return lines[Number(digits) - 1] ?? null;
+  const picked = typedNumber(text);
+  return picked === null ? null : lines[picked - 1] ?? null;
 }

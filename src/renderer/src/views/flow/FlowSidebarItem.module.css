@@ -28,12 +28,13 @@
   transition: background 0.15s ease;
 }
 
-.row:hover {
-  background: var(--mantine-color-default-hover);
+@media (hover: hover) {
+  .row:hover {
+    background: var(--mantine-color-default-hover);
+  }
 }
 
-.row[data-selected='true'],
-.row[data-selected='true']:hover {
+.row[data-selected='true'] {
   background: var(--mantine-color-accent-dim);
 }
 
@@ -56,9 +57,21 @@
   transition: opacity 0.1s ease;
 }
 
-.row:hover .rowMore,
 .row[data-menu-open='true'] .rowMore,
 .rowMore:focus-visible {
   opacity: 1;
   pointer-events: auto;
+}
+
+@media (hover: hover) {
+  .row:hover .rowMore {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+:global([data-pushes]) .row {
+  padding: 0.625rem 0.75rem;
+  border-radius: 0.875rem;
+  --font-size-sm: var(--reading-size);
 }

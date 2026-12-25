@@ -1,5 +1,6 @@
 import { fillTemplate } from '../../../../shared/fillTemplate';
 import { parseKbNote } from '../../../../shared/kbNote';
+import { searchForm } from '../../../../shared/kbTokens';
 import type { KnowledgeAnalysisEvent, KnowledgeAnalysisState, KnowledgeFile } from '../../../../shared/knowledgeStatus';
 
 export type KnowledgeSummaryStatus = 'running' | 'queued' | 'failed' | 'stale' | 'ready' | 'none';
@@ -52,10 +53,10 @@ export function summaryPreview(ai: string): string {
 }
 
 export function filterKnowledgeFiles(files: readonly KnowledgeFile[], filter: string): KnowledgeFile[] {
-  const words = filter.normalize('NFKC').toLowerCase().split(/\s+/).filter(Boolean);
+  const words = searchForm(filter.normalize('NFKC')).split(/\s+/).filter(Boolean);
   if (words.length === 0) return [...files];
   return files.filter((file) => {
-    const name = file.path.normalize('NFKC').toLowerCase();
+    const name = searchForm(file.path.normalize('NFKC'));
     return words.every((word) => name.includes(word));
   });
 }

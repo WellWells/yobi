@@ -9,7 +9,7 @@ const TABBABLE = [
 ].join(', ');
 
 function drawn(el: Element): boolean {
-  return el.getClientRects().length > 0;
+  return el.getClientRects().length > 0 && !el.closest('[inert]');
 }
 
 export function regionsIn(root: ParentNode): HTMLElement[] {

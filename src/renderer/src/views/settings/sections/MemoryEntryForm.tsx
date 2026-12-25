@@ -6,6 +6,7 @@ import { StatusLine } from '../../../components/StatusLine';
 import { AppTextarea } from '../../../components/AppTextarea';
 import type { MemoryEditFailure } from '../../../../../shared/userMemory';
 import { isComposingKey } from '../../../utils/imeKeys';
+import { isSendKey } from '../../../utils/touch';
 
 interface Props {
   initial: string;
@@ -49,7 +50,7 @@ export const MemoryEntryForm: React.FC<Props> = ({
             event.preventDefault();
             onCancel();
           }
-          if (event.key === 'Enter' && !event.shiftKey) {
+          if (isSendKey(event)) {
             event.preventDefault();
             submit();
           }

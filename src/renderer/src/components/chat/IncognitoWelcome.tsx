@@ -1,6 +1,6 @@
 import React from 'react';
 import { Box, Group, Stack, Text } from '@mantine/core';
-import { MessageSquareDashed } from 'lucide-react';
+import { Ghost } from 'lucide-react';
 import { useI18nStore } from '../../store/i18nStore';
 import { useResolvedCombo } from '../../store/shortcutStore';
 import { ShortcutRow } from './WelcomeScreen';
@@ -24,7 +24,7 @@ export const IncognitoWelcome: React.FC = () => {
           flexShrink: 0,
         }}
       >
-        <MessageSquareDashed size={26} />
+        <Ghost size={26} />
       </Box>
       <Text fw={500} fz="var(--font-size-display)" lts="-0.01em" c="var(--mantine-color-text)" ta="center">
         {t('chat.tempMode.welcome.title')}

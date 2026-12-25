@@ -85,6 +85,8 @@ export class OnlineServer {
   readonly report: OnlineReport = emptyOnlineReport();
   readonly session: Session;
   readonly notify: (line: string) => void;
+  readonly removed = new Map<string, string>();
+  readonly replies: SquareMessage[] = [];
   private readonly deadline: number;
   private readonly now: () => number;
 
@@ -155,10 +157,15 @@ export class OnlineServer {
     const seen = new Set<string>();
     let oldest = 0;
     const add = (rep: FetchReply): void => {
+      for (const id of rep.unsent ?? []) this.removed.set(id, t.id);
       for (const m of rep.messages) {
-        if ((m.threadMid !== '' && m.threadMid !== t.id) || seen.has(m.id)) continue;
+        if (m.threadRoot || m.id === t.rootId || (m.chatMid !== '' && m.chatMid !== t.chat) || (m.threadMid !== '' && m.threadMid !== t.id)) continue;
+        if (m.row._attribute === 1) this.removed.set(m.id, t.id);
+        if (seen.has(m.id)) continue;
         seen.add(m.id);
-        out.push(m);
+        const reply = { ...m, threadMid: t.id, chatMid: t.chat };
+        out.push(reply);
+        if (this.opt.savedHistory) this.replies.push(reply);
         const created = m.row._createdTime ?? 0;
         if (oldest === 0 || created < oldest) oldest = created;
       }

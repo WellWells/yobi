@@ -8,6 +8,7 @@ import { restoreBlockReason, sameConversationText } from '../../../../shared/con
 import type { ConversationRestoreResult, ConversationVersionEntry } from '../../../../shared/conversationHistory';
 import { formatCardTime } from '../../../../shared/captureCard';
 import { conversationHistoryApi } from '../../api/electronApi';
+import { showSavedContent } from '../../hooks/openConversationFile';
 import { showAppNotice } from '../../hooks/useUiNotifications';
 import { useAppStore } from '../../store/appStore';
 import { useAnswerEditStore } from '../../store/answerEditStore';
@@ -18,7 +19,6 @@ import { AppButton } from '../AppButton';
 import { AppSegmentedControl } from '../AppSegmentedControl';
 import { TextDiffView } from '../history/TextDiffView';
 import { VersionHistoryModal } from '../history/VersionHistoryModal';
-import { showSavedContent } from './answerEditActions';
 
 interface ConversationHistoryDialogProps {
   open: boolean;

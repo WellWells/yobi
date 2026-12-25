@@ -1,11 +1,11 @@
 import React from 'react';
 import {
-  BookOpen, Briefcase, CalendarDays, Code, CreditCard, FileSpreadsheet, FileText, FolderGit2, SlidersHorizontal, GraduationCap, Languages, Library, LibraryBig, Mail, MapPin, MessagesSquare, Music, Palette, Scale, Server, TrainFront, TrendingUp,
+  BookOpen, Bookmark, Briefcase, Building2, CalendarDays, ChartCandlestick, House, Code, CreditCard, FileSpreadsheet, FileText, FolderGit2, Highlighter, SlidersHorizontal, GraduationCap, Languages, Library, LibraryBig, Mail, MapPin, MessagesSquare, Music, Palette, ReceiptText, Scale, Server, TrainFront, TrendingUp,
 } from 'lucide-react';
 import {
-  AirtableIcon, AsanaIcon, AtlassianIcon, BilibiliIcon, CloudflareIcon, DropboxIcon, FacebookIcon, FigmaIcon, GithubIcon,
-  HuggingFaceIcon, InstagramIcon, IntercomIcon, LinearIcon, LineIcon, NeonIcon, NetflixIcon, NetlifyIcon, NotionIcon, PayPalIcon,
-  SentryIcon, SquareIcon, StripeIcon, SupabaseIcon, ThreadsIcon, ThunderbirdIcon, VercelIcon, WebflowIcon, WixIcon,
+  AirtableIcon, AsanaIcon, AtlassianIcon, BilibiliIcon, ClickUpIcon, CloudflareIcon, DropboxIcon, FacebookIcon, FigmaIcon, GithubIcon,
+  HuggingFaceIcon, InstagramIcon, IntercomIcon, LinearIcon, LineIcon, MiroIcon, NeonIcon, NetflixIcon, NetlifyIcon, NotionIcon, PayPalIcon,
+  SentryIcon, SquareIcon, StripeIcon, SupabaseIcon, ThreadsIcon, ThunderbirdIcon, TickTickIcon, TodoistIcon, VercelIcon, WebflowIcon, WixIcon,
   XIcon, YoutubeIcon, ZapierIcon, ZhihuIcon,
 } from './brandIcons';
 import type { BrandIcon } from './brandIcons';
@@ -14,7 +14,7 @@ import { findCatalogEntry } from '../../../shared/mcpCatalog';
 import type { McpCatalogCategory, McpCatalogEntry } from '../../../shared/mcpCatalog';
 import {
   BUILTIN_CALENDAR_SERVER_ID, BUILTIN_MAIL_SERVER_ID, BUILTIN_OFFICE_SERVER_ID, BUILTIN_PAGE_SERVER_ID, BUILTIN_PTT_SERVER_ID, BUILTIN_RAIL_SERVER_ID, BUILTIN_THUNDERBIRD_SERVER_ID,
-  BUILTIN_TRANSLATE_SERVER_ID, BUILTIN_TWLAW_SERVER_ID, BUILTIN_X_SERVER_ID, BUILTIN_YAHOO_REALTIME_SERVER_ID, BUILTIN_LYRICS_SERVER_ID, BUILTIN_MAPS_SERVER_ID, BUILTIN_YOBI_SERVER_ID, BUILTIN_YOUTUBE_SERVER_ID, findBuiltinConnectorByUrl,
+  BUILTIN_TRANSLATE_SERVER_ID, BUILTIN_TWCOMPANY_SERVER_ID, BUILTIN_TWLAW_SERVER_ID, BUILTIN_TWLIFE_SERVER_ID, BUILTIN_TWSTOCK_SERVER_ID, BUILTIN_X_SERVER_ID, BUILTIN_YAHOO_REALTIME_SERVER_ID, BUILTIN_LYRICS_SERVER_ID, BUILTIN_MAPS_SERVER_ID, BUILTIN_YOBI_SERVER_ID, BUILTIN_YOUTUBE_SERVER_ID, findBuiltinConnectorByUrl,
 } from '../../../shared/builtinConnectors';
 import { SITE_CONNECTOR_ROWS, siteConnectorServerId } from '../../../shared/siteConnectors';
 import type { SiteConnectorSite } from '../../../shared/siteConnectors';
@@ -25,6 +25,7 @@ export const BRAND_MARKS: Record<string, BrandIcon> = {
   airtable: AirtableIcon,
   asana: AsanaIcon,
   atlassian: AtlassianIcon,
+  clickup: ClickUpIcon,
   cloudflare: CloudflareIcon,
   'cloudflare-docs': CloudflareIcon,
   dropbox: DropboxIcon,
@@ -33,6 +34,7 @@ export const BRAND_MARKS: Record<string, BrandIcon> = {
   huggingface: HuggingFaceIcon,
   intercom: IntercomIcon,
   linear: LinearIcon,
+  miro: MiroIcon,
   neon: NeonIcon,
   netlify: NetlifyIcon,
   notion: NotionIcon,
@@ -41,6 +43,8 @@ export const BRAND_MARKS: Record<string, BrandIcon> = {
   square: SquareIcon,
   stripe: StripeIcon,
   supabase: SupabaseIcon,
+  ticktick: TickTickIcon,
+  todoist: TodoistIcon,
   vercel: VercelIcon,
   webflow: WebflowIcon,
   wix: WixIcon,
@@ -50,7 +54,10 @@ export const BRAND_MARKS: Record<string, BrandIcon> = {
 export const ENTRY_GLYPHS: Record<string, React.FC<{ size?: number }>> = {
   context7: LibraryBig,
   deepwiki: FolderGit2,
+  invos: ReceiptText,
   mslearn: GraduationCap,
+  raindrop: Bookmark,
+  readwise: Highlighter,
 };
 
 const CATEGORY_GLYPHS: Record<McpCatalogCategory, React.FC<{ size?: number }>> = {
@@ -95,6 +102,9 @@ export const BUILTIN_MARKS: Record<string, BuiltinMark> = {
   [BUILTIN_RAIL_SERVER_ID]: { icon: TrainFront, hex: '#E3651D' },
   [BUILTIN_PTT_SERVER_ID]: { icon: MessagesSquare, hex: '#2563EB' },
   [BUILTIN_TWLAW_SERVER_ID]: { icon: Scale, hex: '#A16207' },
+  [BUILTIN_TWSTOCK_SERVER_ID]: { icon: ChartCandlestick, hex: '#B91C1C' },
+  [BUILTIN_TWLIFE_SERVER_ID]: { icon: House, hex: '#0284C7' },
+  [BUILTIN_TWCOMPANY_SERVER_ID]: { icon: Building2, hex: '#4338CA' },
   [BUILTIN_YAHOO_REALTIME_SERVER_ID]: { icon: TrendingUp, hex: '#FF0033' },
   [BUILTIN_LYRICS_SERVER_ID]: { icon: Music, hex: '#0F9488' },
   [BUILTIN_MAPS_SERVER_ID]: { icon: MapPin, hex: '#188038' },

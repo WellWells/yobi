@@ -1,5 +1,6 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
+import { renameWhenUnlocked } from '../managedTools/rename';
 import { PROGRAM_EXTENSIONS, PROGRAM_SNIFF_BYTES, declaredExtension, looksLikeProgram } from '../executableFiles';
 import {
   SKILL_FILE, SKILL_MAX_BYTES, SKILL_MAX_FILES, SKILL_MD_MAX_BYTES, parseSkillMarkdown, runtimeOf,
@@ -13,6 +14,12 @@ const ARCHIVE_EXTENSIONS = new Set(['zip', 'tar', 'gz', 'tgz', 'bz2', 'xz', 'zst
 export function isSkippedName(name: string): boolean {
   const lower = name.toLowerCase();
   return SKIPPED_NAMES.has(lower) || lower.endsWith('.pyc');
+}
+
+const MOVE_RETRY_DELAYS_MS = [10, 20, 50, 100, 200, 400] as const;
+
+export function moveSkillFolder(from: string, to: string): Promise<void> {
+  return renameWhenUnlocked(from, to, undefined, MOVE_RETRY_DELAYS_MS);
 }
 
 export interface SkillFile {

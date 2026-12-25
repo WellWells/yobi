@@ -1,9 +1,12 @@
+import { fillTemplate } from '../../../shared/fillTemplate';
 import { sendLog } from '../../helpers';
+import { getLangCache, t } from '../../i18n';
 import { makeCheckpointStore, type CheckpointStore } from '../checkpoint';
 import { cacheWindowMs, dedupeLinks, DEFAULT_CACHE_DAYS, readSeenEntries, type SeenCheckpoint, type SeenEntry } from '../seenCache';
 import { FlowUserError } from '../userError';
 import { clampIntField } from './numberField';
 import { envelope } from './dataSources';
+import { loadNewsMemory, saveNewsMemory } from './newsMemory';
 import { LEGACY_MAIL_ACCOUNT_ID, splitMailId } from '../../mail/mailIds';
 import type { MailService } from '../../mail/mailService';
 import type { MailSummary } from '../../mail/mailMessage';
@@ -36,6 +39,7 @@ export interface MailRecord {
 export interface MailFetchDeps {
   service: () => Promise<MailService>;
   checkpoints: CheckpointStore<MailFetchCheckpoint>;
+  moreNote: string;
   log: (line: string) => void;
 }
 
@@ -50,6 +54,11 @@ export function mailFetchQueries(config: Record<string, string>): string[] {
     ...(config.unreadOnly === 'true' ? ['is:unread'] : []),
     ...(config.attachmentsOnly === 'true' ? ['has:attachment'] : []),
   ];
+  for (const written of [config.from, config.keywords]) {
+    if ((written ?? '').trim() && splitTerms(written).length === 0) {
+      throw new FlowUserError('flow.error.listOnlySeparators', { value: (written ?? '').trim() }, `mail_fetch: "${(written ?? '').trim()}" names nothing to look for`);
+    }
+  }
   const senders = splitTerms(config.from);
   const keywords = splitTerms(config.keywords);
   const queries: string[] = [];
@@ -108,7 +117,7 @@ export async function runMailFetch(config: Record<string, string>, stepId: strin
   const days = clampIntField(config.days, MAIL_FETCH_DEFAULT_DAYS, 1, MAIL_FETCH_MAX_DAYS);
   const nowIso = new Date().toISOString();
   const windowMs = cacheWindowMs(String(Math.max(DEFAULT_CACHE_DAYS, days + 1)));
-  const checkpoint = onlyNew || attachmentsOnly ? await deps.checkpoints.load(stepId) : null;
+  const checkpoint = onlyNew || attachmentsOnly ? await loadNewsMemory(deps.checkpoints, stepId) : null;
   const previous = readSeenEntries(checkpoint, nowIso);
   const seen = new Set(onlyNew ? previous.map((entry) => entry.link) : []);
   const wasSeen = (id: string): boolean => {
@@ -128,7 +137,7 @@ export async function runMailFetch(config: Record<string, string>, stepId: strin
     const failed = new Map<string, string>();
     const notes = new Set<string>();
     for (const query of queries) {
-      const result = await service.search({ query, folder, limit, ...(account ? { account } : {}) }, options);
+      const result = await service.search({ query, folder, limit: onlyNew ? limit + 1 : limit, ...(account ? { account } : {}) }, options);
       for (const message of result.messages) byId.set(message.id, message);
       for (const failure of result.failed ?? []) failed.set(failure.account, failure.error);
       if (result.note) notes.add(result.note);
@@ -140,7 +149,8 @@ export async function runMailFetch(config: Record<string, string>, stepId: strin
     throw setupError(err, account) ?? new FlowUserError('flow.error.mailReadFailed', { error: err instanceof Error ? err.message : String(err) }, `mail_fetch: ${err instanceof Error ? err.message : String(err)}`);
   }
 
-  const picked = found.filter((message) => !wasSeen(message.id)).slice(0, limit);
+  const wanted = found.filter((message) => !wasSeen(message.id));
+  const picked = wanted.slice(0, limit);
 
   const records: MailRecord[] = [];
   for (const message of picked) {
@@ -165,10 +175,12 @@ export async function runMailFetch(config: Record<string, string>, stepId: strin
   if (onlyNew || attachmentsOnly) {
     const entries = onlyNew ? dedupeLinks(records.map((record) => record.id), previous, nowIso, windowMs).entries : previous;
     const remembered = [...noAttachment].slice(-MAIL_FETCH_NO_ATTACHMENT_MAX).map(([link, seenAt]) => ({ link, seenAt }));
-    await deps.checkpoints.save(stepId, { seen: entries, ...(remembered.length > 0 ? { noAttachment: remembered } : {}), updatedAt: nowIso });
+    const next = { seen: entries, ...(remembered.length > 0 ? { noAttachment: remembered } : {}), updatedAt: nowIso };
+    await saveNewsMemory(deps.checkpoints, stepId, checkpoint, next, { news: onlyNew ? records.map((record) => record.id).join() : '' });
   }
   deps.log(`📬 [Flow] Mail: ${found.length} found${onlyNew ? ' not yet handed on' : ''}, ${records.length} returned`);
-  return envelope(JSON.stringify(records), { text: textOf(records), count: String(records.length) });
+  const note = onlyNew && records.length > 0 && wanted.length > limit ? fillTemplate(deps.moreNote, { count: String(records.length) }) : '';
+  return envelope(JSON.stringify(records), { text: textOf(records), count: String(records.length), note });
 }
 
 const mailCheckpoints = makeCheckpointStore<MailFetchCheckpoint>('mail_fetch');
@@ -177,6 +189,7 @@ export function execMailFetch(config: Record<string, string>, stepId: string): P
   return runMailFetch(config, stepId, {
     service: async () => (await import('../../mail/mailConnection')).sharedMailService(),
     checkpoints: mailCheckpoints,
+    moreNote: t(getLangCache(), 'mailFetch.note.more'),
     log: sendLog,
   });
 }

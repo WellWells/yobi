@@ -1,9 +1,13 @@
-import React, { createContext, useContext } from 'react';
+import React, { createContext, useContext, useRef, useState } from 'react';
 import { Group, HoverCard, Stack, Text } from '@mantine/core';
 import type { ExtraProps } from 'react-markdown';
 import { citationHost, citationSite, parseCitationSources } from '../../../../shared/citations';
 import { ExternalLink } from '../../utils/markdownConfig';
 import { CITATION_RUN_CLASS } from '../../utils/citationChips';
+import { useHandheld } from '../../hooks/useHandheld';
+import { useI18nStore } from '../../store/i18nStore';
+import { BottomSheet } from '../BottomSheet';
+import { ListCard } from '../ListCard';
 import { SiteMonogram } from '../SiteMonogram';
 
 export const CitationTitlesContext = createContext<ReadonlyMap<string, string>>(new Map());
@@ -44,27 +48,46 @@ function chipLabel(sources: ChipSource[]): string {
 function CitationChip({ sources, text }: { sources: ChipSource[]; text: string }) {
   const [first] = sources;
   const label = chipLabel(sources);
+  const chip = useRef<HTMLAnchorElement>(null);
+  const fromChip = (): void => {
+    setListed(false);
+    chip.current?.focus({ preventScroll: true });
+  };
+  const t = useI18nStore((s) => s.t);
+  const handheld = useHandheld();
+  const [listed, setListed] = useState(false);
+  const listSources = handheld && sources.length > 1
+    ? (event: React.MouseEvent): void => {
+      event.preventDefault();
+      setListed(true);
+    }
+    : undefined;
+  const link = (
+    <ExternalLink ref={chip} href={first.url} className="md-cite" data-label={label} aria-label={sources.map((source) => `${source.site}: ${source.title}`).join(' · ')} {...(listSources ? { onClick: listSources } : {})}>
+      <Text span inherit className="md-cite-text">{text}</Text>
+    </ExternalLink>
+  );
+  const rows = sources.map((source) => (
+    <ExternalLink key={source.url} href={source.url} className="md-cite-row" title={source.url} onClick={fromChip}>
+      <Text fz={handheld ? 'var(--reading-size)' : 'var(--font-size-sm)'} c="var(--text-primary)" lineClamp={2}>{source.title}</Text>
+      <Group gap={6} wrap="nowrap" mt={4}>
+        <SiteMonogram url={source.url} />
+        <Text fz={handheld ? 'var(--font-size-sm)' : 'var(--font-size-xs)'} c="var(--text-muted)" truncate>{source.site}</Text>
+      </Group>
+    </ExternalLink>
+  ));
+  if (handheld) {
+    return (
+      <>
+        {link}
+        {sources.length > 1 && <BottomSheet opened={listed} onClose={() => setListed(false)} title={t('chat.selection.sources')}><ListCard>{rows}</ListCard></BottomSheet>}
+      </>
+    );
+  }
   return (
     <HoverCard openDelay={OPEN_DELAY_MS} closeDelay={CLOSE_DELAY_MS} position="top" width={CARD_WIDTH} shadow="md">
-      <HoverCard.Target>
-        {}
-        <ExternalLink href={first.url} className="md-cite" data-label={label} aria-label={sources.map((source) => `${source.site}: ${source.title}`).join(' · ')}>
-          <Text span inherit className="md-cite-text">{text}</Text>
-        </ExternalLink>
-      </HoverCard.Target>
-      <HoverCard.Dropdown p={4}>
-        <Stack gap={0}>
-          {sources.map((source) => (
-            <ExternalLink key={source.url} href={source.url} className="md-cite-row" title={source.url}>
-              <Text fz="var(--font-size-sm)" c="var(--text-primary)" lineClamp={2}>{source.title}</Text>
-              <Group gap={6} wrap="nowrap" mt={4}>
-                <SiteMonogram url={source.url} />
-                <Text fz="var(--font-size-xs)" c="var(--text-muted)" truncate>{source.site}</Text>
-              </Group>
-            </ExternalLink>
-          ))}
-        </Stack>
-      </HoverCard.Dropdown>
+      <HoverCard.Target>{link}</HoverCard.Target>
+      <HoverCard.Dropdown p={4}><Stack gap={0}>{rows}</Stack></HoverCard.Dropdown>
     </HoverCard>
   );
 }

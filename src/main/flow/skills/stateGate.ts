@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto';
 import { sendLog } from '../../helpers';
-import { makeCheckpointStore } from '../checkpoint';
+import { makeCheckpointStore, type CheckpointStore } from '../checkpoint';
 import { compactLineDiff, normalizeWatchedText, sameDiffLines } from './changeDiff';
 import { envelope } from './dataSources';
+import { hasKeyedItems, keyedStore } from './keyedCheckpoint';
+import { loadNewsMemory, saveNewsMemory } from './newsMemory';
 
 interface OnChangeCheckpoint {
   hash: string;
@@ -13,7 +15,13 @@ interface OnChangeCheckpoint {
 
 export const ON_CHANGE_TEXT_MAX_CHARS = 200_000;
 
-const store = makeCheckpointStore<unknown>('on_change');
+const stepStore = makeCheckpointStore<unknown>('on_change');
+
+interface Memory {
+  store: CheckpointStore<unknown>;
+  stepId: string;
+  saved: unknown;
+}
 
 function hashValue(value: string): string {
   return createHash('sha256').update(value, 'utf-8').digest('hex');
@@ -24,6 +32,7 @@ function readCheckpoint(raw: unknown): Partial<OnChangeCheckpoint> | null {
   const record = raw as Record<string, unknown>;
   const field = (key: keyof OnChangeCheckpoint): string | undefined =>
     typeof record[key] === 'string' ? record[key] as string : undefined;
+  if (field('hash') === undefined && record.attempts !== undefined) return null;
   return { hash: field('hash'), updatedAt: field('updatedAt'), normHash: field('normHash'), text: field('text') };
 }
 
@@ -42,7 +51,13 @@ function logUnchanged(): void {
   sendLog('🔁 [Flow] on_change: unchanged since last run — passing "" (a following stop will halt the flow)');
 }
 
-async function plainGate(value: string, stepId: string, previous: Partial<OnChangeCheckpoint> | null): Promise<string> {
+function saveChange({ store, stepId, saved }: Memory, next: OnChangeCheckpoint): Promise<void> {
+  return saveNewsMemory(store, stepId, saved, next, { news: next.hash, untilFinished: true });
+}
+
+async function plainGate(value: string, memory: Memory): Promise<string> {
+  const { store, stepId, saved } = memory;
+  const previous = readCheckpoint(saved);
   const hash = hashValue(value);
   if (previous?.hash === hash) {
     if (previous.text !== undefined || previous.normHash !== undefined) {
@@ -52,7 +67,7 @@ async function plainGate(value: string, stepId: string, previous: Partial<OnChan
     return envelope('', {});
   }
 
-  await store.save(stepId, { hash, updatedAt: new Date().toISOString() });
+  await saveChange(memory, { hash, updatedAt: new Date().toISOString() });
   sendLog(previous
     ? '🔔 [Flow] on_change: value changed since last run — passing it through'
     : '🔔 [Flow] on_change: first run for this step — passing the value through');
@@ -65,7 +80,9 @@ function storedText(norm: string): { text?: string } {
   return {};
 }
 
-async function diffGate(value: string, stepId: string, previous: Partial<OnChangeCheckpoint> | null): Promise<string> {
+async function diffGate(value: string, memory: Memory): Promise<string> {
+  const { store, stepId, saved } = memory;
+  const previous = readCheckpoint(saved);
   const now = new Date();
   const rawHash = hashValue(value);
   const norm = normalizeWatchedText(value);
@@ -96,7 +113,7 @@ async function diffGate(value: string, stepId: string, previous: Partial<OnChang
   if (previous?.text !== undefined && sameDiffLines(previous.text, norm)) return unchanged(true);
   const diff = previous?.text !== undefined ? compactLineDiff(previous.text, norm) : null;
 
-  await store.save(stepId, { hash: rawHash, normHash, ...storedText(norm), updatedAt: now.toISOString() });
+  await saveChange(memory, { hash: rawHash, normHash, ...storedText(norm), updatedAt: now.toISOString() });
   if (!previous) {
     sendLog('🔔 [Flow] on_change: first run for this step — passing the value through');
     return envelope(value, {
@@ -129,8 +146,9 @@ async function diffGate(value: string, stepId: string, previous: Partial<OnChang
 
 export async function execOnChange(config: Record<string, string>, stepId: string): Promise<string> {
   const value = (config.value ?? '').trim();
-  const previous = readCheckpoint(await store.load(stepId));
-  return config.withDiff === 'true'
-    ? diffGate(value, stepId, previous)
-    : plainGate(value, stepId, previous);
+  const key = (config.key ?? '').trim();
+  const whole = await stepStore.load(stepId);
+  const store = key || hasKeyedItems(whole) ? keyedStore(stepStore, key) : stepStore;
+  const memory: Memory = { store, stepId, saved: await loadNewsMemory(store, stepId) };
+  return config.withDiff === 'true' ? diffGate(value, memory) : plainGate(value, memory);
 }

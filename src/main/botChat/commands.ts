@@ -1,7 +1,10 @@
+import { BUILTIN_STOP_COMMAND } from '../../shared/types';
+import { PAIRING_CODE_LENGTH } from '../pairingCodes';
 import { PROVIDER_ALIASES } from '../providerCommands';
 import type { ResolvedProviderCommand } from '../providerCommands';
 
 export const BOT_PAIR_COMMAND = 'pair';
+const BARE_PAIR_PATTERN = new RegExp(`^${BOT_PAIR_COMMAND}\\s+([a-z0-9]{${PAIRING_CODE_LENGTH}})$`, 'i');
 export const BOT_HELP_COMMAND = 'help';
 
 const COMMAND_PATTERN = /^\/([a-z][a-z0-9_]{0,31})(?:\s+([\s\S]*))?$/i;
@@ -35,10 +38,20 @@ export function looksLikePath(text: string): boolean {
   return PATH_ROOTS.has(head.toLowerCase());
 }
 
-export function parsePairCommand(text: string): string | null {
+export function parsePairCommand(text: string, { bare = false }: { bare?: boolean } = {}): string | null {
+  const shown = bare ? BARE_PAIR_PATTERN.exec(text.trim()) : null;
+  if (shown) return shown[1].toUpperCase();
   const command = parseBotCommand(text);
   if (!command || command.name !== BOT_PAIR_COMMAND) return null;
   return /^\S+$/.test(command.argument) ? command.argument : '';
+}
+
+export function isStopLine(text: string): boolean {
+  return parseBotCommand(text, (name) => name === BUILTIN_STOP_COMMAND)?.name === BUILTIN_STOP_COMMAND;
+}
+
+export function stopReaches({ redelivered, sentAt }: { redelivered?: true; sentAt?: number }): number {
+  return redelivered ? sentAt ?? Infinity : Infinity;
 }
 
 export function isHelpCommand(command: BotCommand): boolean {

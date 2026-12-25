@@ -1,12 +1,14 @@
 import { ipcMain } from 'electron';
 import { IPC } from '../../shared/types';
-import { config, saveConfig, markTelegramTokenResolved } from '../config';
+import { clearStoredSecret, config, saveConfig } from '../config';
 import { normalizeLlmDirect } from '../configNormalizers';
 import { sendLog } from '../helpers';
 import { buildTelegramSettingsSnapshot } from '../telegramBridge';
 import { forgetChannel } from '../telegram';
 import { forgetBotChat } from '../botDirectory';
 import { issueTelegramPairingCode, revokeTelegramPairingCode, unpairTelegramAccount } from '../telegramAccounts';
+import { applyBotEnabled } from './botSwitch';
+import { applyTelegramReplaceLink } from './settingsApply';
 import { registerTelegramLargeUploadHandlers } from './telegramLargeUpload';
 import type { IpcContext } from './context';
 
@@ -14,17 +16,16 @@ function registerSyncSetting(
   ctx: IpcContext,
   channel: string,
   mutate: (value: unknown) => void,
-  messages: { success?: (value: unknown) => string; failure: string },
+  failure: string,
 ): void {
   ipcMain.handle(channel, async (_event, value: unknown) => {
     mutate(value);
     saveConfig({ telegram: config.telegram });
     try {
       await ctx.telegramRuntime.syncWithConfig();
-      if (messages.success) sendLog(messages.success(value));
       return true;
     } catch (err: unknown) {
-      sendLog(`⚠️ ${messages.failure}: ${(err as Error).message}`);
+      sendLog(`⚠️ ${failure}: ${(err as Error).message}`);
       return false;
     }
   });
@@ -34,19 +35,11 @@ export function registerTelegramHandlers(ctx: IpcContext): void {
   ipcMain.handle(IPC.GET_TELEGRAM_SETTINGS, () => buildTelegramSettingsSnapshot());
   registerTelegramLargeUploadHandlers();
 
-  registerSyncSetting(
-    ctx,
-    IPC.UPDATE_TELEGRAM_ENABLED,
-    (value) => { config.telegram.enabled = Boolean(value); },
-    {
-      success: () => `Telegram bot ${config.telegram.enabled ? 'enabled' : 'disabled'}`,
-      failure: 'Failed to update Telegram runtime',
-    },
-  );
+  ipcMain.handle(IPC.UPDATE_TELEGRAM_ENABLED, async (_event, value: unknown) => (await applyBotEnabled('telegram', value, ctx.telegramRuntime)).ok);
 
   ipcMain.handle(IPC.UPDATE_TELEGRAM_BOT_TOKEN, async (_event, token: string) => {
     const nextToken = (token ?? '').trim();
-    markTelegramTokenResolved();
+    if (!nextToken) clearStoredSecret('telegram', '', 'botToken');
     config.telegram.botToken = nextToken;
     saveConfig({ telegram: config.telegram });
     if (!config.telegram.enabled) {
@@ -68,12 +61,11 @@ export function registerTelegramHandlers(ctx: IpcContext): void {
     ctx,
     IPC.UPDATE_TELEGRAM_ALLOW_GROUP_COMMANDS,
     (value) => { config.telegram.allowGroupCommands = Boolean(value); },
-    { failure: 'Failed to update Telegram group setting' },
+    'Failed to update Telegram group setting',
   );
 
   ipcMain.handle(IPC.UPDATE_TELEGRAM_REPLACE_LINK_MESSAGE, (_event, value: unknown) => {
-    config.telegram.replaceLinkMessage = value === true;
-    saveConfig({ telegram: config.telegram });
+    applyTelegramReplaceLink(value);
     return true;
   });
 

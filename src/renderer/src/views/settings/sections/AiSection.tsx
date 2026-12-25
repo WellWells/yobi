@@ -1,15 +1,15 @@
 import React from 'react';
-import { Box, Group, Stack, Text } from '@mantine/core';
+import { Box, Group, Text } from '@mantine/core';
 import { SearchSection } from '../FreezeWhileHidden';
-import { Eye, RotateCcw, SlidersHorizontal, Timer, MonitorPlay } from 'lucide-react';
+import { PROMPT_INPUT_STYLES, PersonaCard } from './PersonaCard';
+import { Eye, RotateCcw, Timer, MonitorPlay } from 'lucide-react';
 import { NumberStepper } from '../NumberStepper';
 import { AppButton } from '../../../components/AppButton';
 import { AppTextarea } from '../../../components/AppTextarea';
-import { AppTextInput } from '../../../components/AppTextInput';
 import { PromptAuthorButton } from '../../../components/PromptAuthorButton';
 import { StatusLine } from '../../../components/StatusLine';
 import {
-  SectionCard, SettingRow, SettingField, SegmentedControl, ToggleSwitch, SectionTitle,
+  SectionCard, SectionNote, SettingRow, SectionTitle,
 } from '../components';
 import { TAG_SETS } from '../hooks/useSettingsNav';
 import {
@@ -18,24 +18,14 @@ import {
 import type { useSystemSettings } from '../hooks/useSystemSettings';
 import { buildPromptPreview } from '../hooks/usePromptPrefs';
 import type { usePromptPrefs } from '../hooks/usePromptPrefs';
-import { fillTemplate } from '../../../../../shared/fillTemplate';
 import { PROMPT_TEMPLATE_MAX_CHARS } from '../../../../../shared/promptAuthor';
 import { STORY_STYLES } from '../../../../../shared/storyPrompts';
+import { joinSentences } from '../../../utils/joinSentences';
 import { FitSelectDropdown } from '../FitSelectDropdown';
 import { replacePromptWithUndo } from '../replacePromptWithUndo';
 
 type SystemSettings = ReturnType<typeof useSystemSettings>;
 type PromptPrefs = ReturnType<typeof usePromptPrefs>;
-
-const PROMPT_INPUT_STYLES = {
-  input: {
-    background: 'var(--mantine-color-body)',
-    borderWidth: '1.5px',
-    borderRadius: 'var(--radius-sm)',
-    color: 'var(--mantine-color-default-color)',
-    fontSize: 'var(--font-size-base)',
-  },
-} as const;
 
 interface Props {
   system: SystemSettings;
@@ -60,6 +50,7 @@ const PromptPreviewCard: React.FC<{
       {preview ? (
         <Box
           component="pre"
+          data-setting-box=""
           bg="var(--mantine-color-bg-tertiary)"
           style={{
             border: '1px solid var(--mantine-color-default-border)',
@@ -78,6 +69,7 @@ const PromptPreviewCard: React.FC<{
         </Box>
       ) : (
         <Text
+          data-setting-box=""
           fz="var(--font-size-sm)"
           c="dimmed"
           bg="var(--mantine-color-bg-tertiary)"
@@ -100,93 +92,22 @@ export const AiSection: React.FC<Props> = ({
 }) => (
   <Box>
     <SearchSection shown={showSection(TAG_SETS.prompt, 'ai')}>
-      <SectionCard style={{ marginBottom: sectionGap }}>
-
-        <SectionTitle icon={<SlidersHorizontal size={15} />} label={t('settings.prompt.persona.title')} />
-
-        <Stack gap={12}>
-          <SettingRow
-            label={t('settings.prompt.localeSync.title')}
-            hint={fillTemplate(t('settings.prompt.localeSync.hint'), { locale: localeLabel })}
-            alignStart
-            control={
-              <ToggleSwitch
-                aria-label={t('settings.prompt.localeSync.title')}
-                checked={prefs.syncSystemLanguageToModel}
-                onChange={() => { void prefs.handleToggleSyncSystemLanguageToModel(); }}
-              />
-            }
+      <PersonaCard
+        prefs={prefs}
+        t={t}
+        localeLabel={localeLabel}
+        sectionGap={sectionGap}
+        customAction={(
+          <PromptAuthorButton
+            kind="instructions"
+            currentPrompt={prefs.promptPrefs.customInstructions}
+            t={t}
+            fieldLabel={t('settings.prompt.custom.label')}
+            context={{ tone: prefs.promptPrefs.tone, length: prefs.promptPrefs.length }}
+            onApply={prefs.commitCustomInstructions}
           />
-
-          <SettingField label={t('settings.prompt.nickname.label')}>
-            <AppTextInput
-              value={prefs.promptPrefs.nickname ?? ''}
-              tone="body"
-              onChange={(e) => prefs.setPromptPrefs({ ...prefs.promptPrefs, nickname: e.target.value })}
-              onBlur={(e) => {
-                const next = { ...prefs.promptPrefs, nickname: e.target.value };
-                prefs.setPromptPrefs(next);
-                void prefs.savePromptPrefs(next);
-              }}
-              placeholder={t('settings.prompt.nickname.placeholder')}
-            />
-          </SettingField>
-
-          <SettingField label={t('settings.prompt.tone.label')}>
-            <SegmentedControl
-              value={prefs.promptPrefs.tone}
-              options={[
-                { value: 'default', label: t('settings.prompt.tone.default') },
-                { value: 'professional', label: t('settings.prompt.tone.professional') },
-                { value: 'casual', label: t('settings.prompt.tone.casual') },
-                { value: 'direct', label: t('settings.prompt.tone.direct') },
-              ]}
-              onChange={prefs.handleToneChange}
-            />
-          </SettingField>
-
-          <SettingField label={t('settings.prompt.length.label')}>
-            <SegmentedControl
-              value={prefs.promptPrefs.length}
-              options={[
-                { value: 'auto', label: t('settings.prompt.length.auto') },
-                { value: 'concise', label: t('settings.prompt.length.concise') },
-                { value: 'detailed', label: t('settings.prompt.length.detailed') },
-              ]}
-              onChange={prefs.handleLengthChange}
-            />
-          </SettingField>
-
-          <SettingField
-            label={t('settings.prompt.custom.label')}
-            action={(
-              <PromptAuthorButton
-                kind="instructions"
-                currentPrompt={prefs.promptPrefs.customInstructions}
-                t={t}
-                fieldLabel={t('settings.prompt.custom.label')}
-                context={{ tone: prefs.promptPrefs.tone, length: prefs.promptPrefs.length }}
-                onApply={prefs.commitCustomInstructions}
-              />
-            )}
-          >
-            <AppTextarea
-              value={prefs.promptPrefs.customInstructions}
-              onChange={(e) => prefs.setPromptPrefs({ ...prefs.promptPrefs, customInstructions: e.target.value })}
-              onBlur={(e) => {
-                const next = { ...prefs.promptPrefs, customInstructions: e.target.value };
-                prefs.setPromptPrefs(next);
-                void prefs.savePromptPrefs(next);
-              }}
-              placeholder={t('settings.prompt.custom.placeholder')}
-              autosize
-              minRows={3}
-              maxRows={10}
-              styles={PROMPT_INPUT_STYLES}
-            />
-          </SettingField>
-        </Stack>
-      </SectionCard>
+        )}
+      />
 
       <PromptPreviewCard prefs={prefs} localeLabel={localeLabel} t={t} sectionGap={sectionGap} />
 
@@ -234,14 +155,14 @@ export const AiSection: React.FC<Props> = ({
           maxRows={12}
           styles={PROMPT_INPUT_STYLES}
         />
-        <Text fz="var(--font-size-sm)" mt={6} c="dimmed">{t('settings.youtube.prompt.hint')}</Text>
+        <SectionNote foot={6}>{t('settings.youtube.prompt.hint')}</SectionNote>
         {prefs.youtubeSaveFailed && <StatusLine tone="error">{t('settings.youtube.prompt.saveFailed')}</StatusLine>}
       </SectionCard>
 
       <SectionCard style={{ marginBottom: sectionGap }}>
         <SettingRow
           label={t('settings.storyStyle.label')}
-          hint={`${t('settings.storyStyle.hint')} ${t(`settings.storyStyle.desc.${prefs.storyStyle}`)}`}
+          hint={joinSentences(t('settings.storyStyle.hint'), t(`settings.storyStyle.desc.${prefs.storyStyle}`))}
           alignStart
           control={(
             <FitSelectDropdown
@@ -273,16 +194,11 @@ export const AiSection: React.FC<Props> = ({
         increaseLabel={t('settings.responseTimeout.increase')}
         error={system.timeoutInvalid}
       />
-      <Text
-        fz="var(--font-size-sm)"
-        mt={8}
-        lh={1.6}
-        c={system.timeoutInvalid ? 'var(--error-text)' : 'dimmed'}
-      >
+      <SectionNote foot={8} c={system.timeoutInvalid ? 'var(--error-text)' : undefined}>
         {system.timeoutInvalid
           ? t('settings.responseTimeout.invalid')
           : t('settings.responseTimeout.hint')}
-      </Text>
+      </SectionNote>
     </SectionCard>
   </Box>
 );

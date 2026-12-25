@@ -59,7 +59,7 @@ export function accountByVariable(summary: StepSummary, ctx: StepSummaryContext,
   return account.includes('{{') ? flagged(summary, 'error', t(ctx, 'flow.error.lineAccountVariable')) : summary;
 }
 
-const LINE_RANGES = new Set(['today', 'yesterday', 'last7d', 'last30d']);
+const LINE_RANGES = new Set(['unread', 'today', 'yesterday', 'last7d', 'weekly', 'last30d']);
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 const lineRead: Summarizer = (step, ctx) => {

@@ -1,4 +1,5 @@
 import { instructionLines, intentView, negatedRightBefore, splitInstructionHead } from './intentText';
+import { asksAboutAnyShare, asksAboutTaiwanLife, inAnySentence } from './taiwanIntent';
 
 const ASKING = '[^。\\n]{0,10}?(?:如何|怎麼樣|怎么样|怎樣|怎样|好嗎|好吗|嗎|吗|呢|多少|幾度|几度|幾點|几点|預報|预报|會不會|会不会|\\?|？)';
 
@@ -106,6 +107,7 @@ function readableScope(text: string): string {
 export function looksLikeToolRequest(text: string): boolean {
   const scope = readableScope(text);
   if (!scope) return false;
+  if (inAnySentence(scope, asksAboutAnyShare) || inAnySentence(scope, asksAboutTaiwanLife)) return true;
   return scope
     .split(/(?<=[。！!？?\n])/)
     .some((clause) => LEGAL_PHRASES_ALL.some((pattern) => asksLive(pattern, clause))

@@ -1,5 +1,6 @@
-import { ANALYSIS_TARGET_FIELDS } from '../../shared/types';
-import type { CaptureSettings, HotkeyBindResult, LinkAnalysisPreferences } from '../../shared/types';
+import { ANALYSIS_TARGET_FIELDS, IPC } from '../../shared/types';
+import { setImageSkillControl } from '../agentSkills/skillStore';
+import type { BotPlatform, BotRuntimeStatus, CaptureSettings, HotkeyBindResult, LinkAnalysisPreferences } from '../../shared/types';
 import { isThemePreference } from '../../shared/themes';
 import { mergeReadingPrefs, readingPrefsFromConfig, readingPrefsToConfig } from '../../shared/readingPrefs';
 import type { ReadingPrefs } from '../../shared/readingPrefs';
@@ -19,19 +20,28 @@ import {
 } from '../config';
 import type { Config } from '../config';
 import { normalizeBotByokCommands, normalizeBuiltinCommands, normalizeLinkAnalysisPreferences, normalizeProviderCommands } from '../configNormalizers';
-import { sendLog, applyLaunchAtStartup, setNotifyEnabled } from '../helpers';
+import { sendLog, sendToRenderer, applyLaunchAtStartup, setNotifyEnabled } from '../helpers';
 import { wouldCollide } from '../hotkey';
 import { loadLanguageData, setLangCache } from '../i18n';
 import { isSelectableAnalysisTarget } from '../linkAnalysis';
 import { broadcastLinkRecognition, currentLinkRecognition } from '../linkRecognition';
 import { rebroadcastFlowMetrics } from '../flowMetrics';
 import { announceSkills } from './skills';
+import { applyBotEnabled } from './botSwitch';
+import type { BotSwitchResult } from './botSwitch';
 import type { IpcContext } from './context';
 
 let ctx: IpcContext | null = null;
 
 export function setSettingsContext(next: IpcContext): void {
   ctx = next;
+  setImageSkillControl({
+    read: () => config.builtinCommands.imageToolsEnabled !== false,
+    write: async (enabled) => {
+      await applyBuiltinCommands({ ...config.builtinCommands, imageToolsEnabled: enabled });
+      sendToRenderer(IPC.SETTINGS_CHANGED);
+    },
+  });
 }
 
 export type PlainFlag = 'syncSystemLanguageToModel' | 'oneShotTemporaryChat' | 'providerFallback' | 'showTokenUsage' | 'showRecap' | 'backdropMotion';
@@ -109,6 +119,7 @@ export function applyHiddenSources(raw: unknown): void {
     hiddenByokIds: config.hiddenByokIds,
     hiddenByokGroupIds: config.hiddenByokGroupIds,
   });
+  sendToRenderer(IPC.BYOK_CHANGED);
   void ctx?.telegramRuntime.refreshBotCommands();
 }
 
@@ -119,9 +130,8 @@ export function applyPromptPreferences(raw: unknown): void {
 
 export function applyLinkAnalysis(raw: unknown): LinkAnalysisPreferences {
   const next = normalizeLinkAnalysisPreferences(raw);
-  const current = config.linkAnalysis;
   if (next.mapsPrompt.length > PROMPT_TEMPLATE_MAX_CHARS) throw new Error('Maps prompt is too long');
-  if (ANALYSIS_TARGET_FIELDS.some((field) => !isSelectableAnalysisTarget(next[field], current?.[field]))) {
+  if (ANALYSIS_TARGET_FIELDS.some((field) => !isSelectableAnalysisTarget(next[field]))) {
     throw new Error('Unknown analysis model');
   }
   saveConfig({ linkAnalysis: next });
@@ -206,7 +216,7 @@ export function applyCaptureSettings(settings: unknown): void {
 
 export function applyLinkRecognition(target: unknown, on: unknown): LinkRecognitionState {
   const current = currentLinkRecognition();
-  const shown = target === 'maps' || current.sites.some((entry) => entry.site === target);
+  const shown = target === 'maps' || target === 'sites' || current.sites.some((entry) => entry.site === target);
   if (!isLinkRecognitionTarget(target) || typeof on !== 'boolean' || !shown) return current;
   config.linkRecognition = withLinkRecognition(config.linkRecognition ?? {}, target, on);
   saveConfig({ linkRecognition: config.linkRecognition });
@@ -236,6 +246,25 @@ export async function applyBuiltinCommands(value: unknown): Promise<boolean> {
   config.builtinCommands = normalizeBuiltinCommands(value);
   saveConfig({ builtinCommands: config.builtinCommands });
   return refreshBotCommandMenu();
+}
+
+function botRuntimeOf(platform: BotPlatform) {
+  if (!ctx) return null;
+  if (platform === 'telegram') return ctx.telegramRuntime;
+  return platform === 'line' ? ctx.lineRuntime : ctx.socketBots[platform];
+}
+
+export function setBotEnabled(platform: BotPlatform, enabled: boolean): Promise<BotSwitchResult> {
+  return applyBotEnabled(platform, enabled, botRuntimeOf(platform));
+}
+
+export function botRuntimeStatus(platform: BotPlatform): BotRuntimeStatus | 'stopping' | null {
+  return botRuntimeOf(platform)?.getSnapshot().status ?? null;
+}
+
+export function applyTelegramReplaceLink(enabled: unknown): void {
+  config.telegram.replaceLinkMessage = enabled === true;
+  saveConfig({ telegram: config.telegram });
 }
 
 export async function applyProviderCommands(value: unknown): Promise<boolean> {

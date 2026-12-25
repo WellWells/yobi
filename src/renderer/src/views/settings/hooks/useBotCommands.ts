@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { botApi } from '../../../api/electronApi';
 
-import { useAppStore } from '../../../store/appStore';
+import { selectSavedKeys, useAppStore } from '../../../store/appStore';
 
 import type {
   BotBuiltinCommand,
@@ -33,12 +33,11 @@ export function useBotCommands() {
     setByokCommands(byok);
   }, []);
 
-  const byokSignature = useAppStore((s) =>
-    [...s.byokModels, ...s.byokGroupModels].map((m) => m.url + '=' + m.label).join('|'));
+  const savedKeys = useAppStore(selectSavedKeys);
 
   useEffect(() => {
     void loadBotCommands();
-  }, [loadBotCommands, byokSignature]);
+  }, [loadBotCommands, savedKeys]);
 
   const handleUpdateProviderCommand = useCallback(async (provider: Provider, patch: Partial<BotProviderCommand>) => {
     const current = providerCommandsRef.current;
@@ -97,6 +96,10 @@ export function useBotCommands() {
     handleUpdateProviderCommand,
     handleUpdateBuiltinCommand,
     handleUpdateAskTtl,
+    handleImageOptions: async (patch: Pick<BotBuiltinCommands, 'imageCompression'>) => {
+      const current = builtinCommandsRef.current;
+      if (current) await saveBuiltinCommands({ ...current, ...patch });
+    },
     handleToggleByokCommand,
   };
 }

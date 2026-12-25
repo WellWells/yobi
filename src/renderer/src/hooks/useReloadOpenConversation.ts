@@ -2,30 +2,32 @@ import { startTransition, useEffect } from 'react';
 import { useAppStore } from '../store/appStore';
 import { conversationHistoryApi, fileApi, ipcEvents } from '../api/electronApi';
 import { shouldKeepBeforeReload } from '../../../shared/conversationHistory';
+import { beginRead, isCurrentRead, showText } from './openConversationFile';
 
 export async function reloadOpenConversation(): Promise<void> {
   const path = useAppStore.getState().selectedFile?.path;
-  if (!path || useAppStore.getState().pendingTurns[path]?.length) return;
-  const latest = await fileApi.getContent(path);
-  const store = useAppStore.getState();
-  if (latest === null || store.selectedFile?.path !== path || latest === store.fileContent) return;
-  if (store.pendingTurns[path]?.length) return;
-  const files = await fileApi.getList();
-  const current = useAppStore.getState();
-  current.setFiles(files);
+  if (!path) return;
+  const read = beginRead();
+  const wanted = (): boolean => isCurrentRead(path, read) && !useAppStore.getState().pendingTurns[path]?.length;
+  if (!wanted()) return;
+  const latest = await fileApi.getContent(path).catch(() => null);
+  if (latest === null || latest === useAppStore.getState().fileContent || !wanted()) return;
+  const files = await fileApi.getList().catch(() => null);
+  if (!files) return;
+  useAppStore.getState().setFiles(files);
   const file = files.find((candidate) => candidate.path === path);
-  if (!file || current.selectedFile?.path !== path) return;
-  const previous = current.fileContent;
+  if (!file || !wanted()) return;
+  const previous = useAppStore.getState().fileContent;
   if (previous && shouldKeepBeforeReload(previous, latest)) {
     void conversationHistoryApi.keepBeforeReload(path, previous).catch(() => false);
   }
-  current.selectFile(file);
-  startTransition(() => useAppStore.getState().setFileContent(latest));
+  useAppStore.getState().selectFile(file);
+  startTransition(() => showText(path, latest, read));
 }
 
 export async function refreshAfterOutputChange(): Promise<void> {
-  const files = await fileApi.getList();
-  useAppStore.getState().setFiles(files, { markUnread: true });
+  const files = await fileApi.getList().catch(() => null);
+  if (files) useAppStore.getState().setFiles(files, { markUnread: true });
   await reloadOpenConversation();
 }
 

@@ -2,6 +2,7 @@ import { t } from '../i18n';
 import { accountActorOf, applyAccountPress } from '../botPermissions/accountAdminPlan';
 import type { AccountWrites } from '../botPermissions/accountAdminPlan';
 import { accountCardView, accountListView, parseAccountAdminCallback, unpairConfirmView } from './accountAdminViews';
+import { answerPress } from './callbackRouter';
 import type { AccountCardEnv, ManagedAccount } from './accountAdminViews';
 import type { GroupAdminView } from './groupAdmin';
 import type { PairingUserProfile } from './dmPolicy';
@@ -74,19 +75,19 @@ export async function handleAccountAdminCallback(ctx: TelegramContext, options: 
     return true;
   }
   if (action.op === 'list') {
-    await ctx.answerCallbackQuery();
+    await answerPress(ctx, options.onLog);
     await showInPlace(ctx, accountListView(await deps.listAccounts(), s), options);
     return true;
   }
   const env = await actorEnv(ctx.from.id, deps, s);
   const target = await deps.getAccount(action.userId);
   if (!target) {
-    await ctx.answerCallbackQuery({ text: t(s, 'telegram.users.toast.gone'), show_alert: true });
+    await answerPress(ctx, options.onLog, { text: t(s, 'telegram.users.toast.gone'), show_alert: true });
     await showInPlace(ctx, accountListView(await deps.listAccounts(), s), options);
     return true;
   }
   const outcome = await applyAccountPress(action, target, env.actor, deps, (message) => options.onLog(`[telegram] ${message}`));
-  await ctx.answerCallbackQuery(outcome.toast ? { text: t(s, outcome.toast), ...(outcome.alert ? { show_alert: true } : {}) } : undefined);
+  await answerPress(ctx, options.onLog, outcome.toast ? { text: t(s, outcome.toast), ...(outcome.alert ? { show_alert: true } : {}) } : undefined);
   if (outcome.view === 'list') {
     await showInPlace(ctx, accountListView(await deps.listAccounts(), s), options);
     return true;

@@ -81,7 +81,7 @@ function scanBlocks(steps: ReadonlyArray<StructureStep>): { errors: BlockIssue[]
       }
       continue;
     }
-    if (type === 'on_change' && open.some((block) => block.type === 'loop')) {
+    if (type === 'on_change' && !steps[i].config?.key?.trim() && open.some((block) => block.type === 'loop')) {
       warnings.push({ kind: 'onChangeInLoop', index: i });
     }
   }

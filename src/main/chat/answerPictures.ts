@@ -3,6 +3,7 @@ import { sendLog } from '../helpers';
 import { t } from '../i18n';
 import type { GeneratedImage } from '../providers/generatedImages';
 import type { TelegramReplyTarget } from '../../shared/types';
+import type { MemoryNote } from '../../shared/userMemory';
 
 type Strings = Record<string, string>;
 
@@ -11,6 +12,10 @@ export interface PictureSender {
   sendDocumentReply(target: TelegramReplyTarget, file: string, caption: string): Promise<boolean>;
   sendProactiveFile(chatId: number, filePath: string, sendAs: 'auto' | 'document', caption?: string, authorizedPaths?: string[]): Promise<void>;
   sendProactiveAlbum(chatId: number, filePaths: string[], caption?: string, authorizedPaths?: string[], replyTo?: number): Promise<void>;
+}
+
+export interface AnswerSender extends PictureSender {
+  sendTaskSuccess(target: TelegramReplyTarget, response: string, memoryNotes?: readonly MemoryNote[]): Promise<void>;
 }
 
 export async function sendLeadPhotos(

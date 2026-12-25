@@ -43,16 +43,25 @@ function parseDay(value: string, field: string): Date {
   return at;
 }
 
-export function resolveLineRange(config: LineRangeConfig, now: Date): ResolvedRange {
+function daysBefore(now: Date, days: number): number {
+  const at = new Date(now);
+  at.setDate(at.getDate() - days);
+  return at.getTime();
+}
+
+export function resolveLineRange(config: LineRangeConfig, now: Date, lastRunMs: number | null = null): ResolvedRange {
   const preset = (config.range ?? '').trim() || 'all';
   if (!isLineRangePreset(preset)) {
     throw new Error(`unknown LINE date range "${preset}" — use one of: ${LINE_RANGE_PRESETS.join(', ')}`);
   }
-  if (preset === 'all') return { sinceMs: null, untilMs: null };
+  if (preset === 'all' || preset === 'unread') return { sinceMs: null, untilMs: null };
   if (preset === 'today') return { sinceMs: startOfDay(now), untilMs: null };
   if (preset === 'yesterday') return { sinceMs: startOfDay(now, -1), untilMs: endOfDay(now, -1) };
-  if (preset === 'last7d') return { sinceMs: startOfDay(now, -6), untilMs: null };
-  if (preset === 'last30d') return { sinceMs: startOfDay(now, -29), untilMs: null };
+  if (preset === 'last7d') return { sinceMs: daysBefore(now, 7), untilMs: null };
+  if (preset === 'last30d') return { sinceMs: daysBefore(now, 30), untilMs: null };
+  if (preset === 'weekly') {
+    return { sinceMs: Math.min(daysBefore(now, 7), Math.max(lastRunMs ?? Infinity, daysBefore(now, 30))), untilMs: null };
+  }
 
   const since = (config.since ?? '').trim();
   const until = (config.until ?? '').trim();

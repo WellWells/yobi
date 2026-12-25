@@ -6,6 +6,19 @@ export interface Person {
 export interface Reactions {
   total: number;
   by_type: Record<string, number>;
+  by?: Reactor[];
+}
+
+export interface Reactor {
+  id: string;
+  name?: string;
+  type: string;
+}
+
+export interface Sticker {
+  id: string;
+  package_id?: string;
+  package?: string;
 }
 
 export interface GeoLocation {
@@ -37,11 +50,11 @@ type JsonObject = Record<string, unknown>;
 
 class TypeMismatch extends Error {}
 
-function isObject(value: unknown): value is JsonObject {
+export function isObject(value: unknown): value is JsonObject {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function parseJson(raw: string): unknown {
+export function parseJson(raw: string): unknown {
   try {
     return JSON.parse(raw) as unknown;
   } catch {
@@ -270,7 +283,7 @@ function reactionName(code: number): string {
 interface ReactionStatus {
   totalCount: number;
   countByType: [string, number][];
-  list: { type: number; predefined: number; cancel: unknown }[];
+  list: { reactor: string; type: number; predefined: number; cancel: unknown; at: unknown }[];
 }
 
 function decodeStatus(top: JsonObject): ReactionStatus {
@@ -279,30 +292,35 @@ function decodeStatus(top: JsonObject): ReactionStatus {
     totalCount: strictInt(goField(top, 'totalCount')),
     countByType: Object.entries(counts).map(([k, n]) => [k, strictInt(n)]),
     list: strictObjects(goField(top, 'reactionList')).map((e) => ({
+      reactor: strictString(goField(e, 'reactor')),
       type: strictInt(goField(e, 'type')),
       predefined: strictInt(goField(e, 'PredefinedType')),
       cancel: goField(e, 'cancel'),
+      at: goField(e, 'createdAt'),
     })),
   };
 }
 
 interface LegacyReaction {
+  from: string;
+  at: unknown;
   predefined: number | null;
   paid: boolean;
 }
 
 function decodeLegacy(top: JsonObject): LegacyReaction[] {
   return Object.values(top).map((entry) => {
-    const rt = strictObject(goField(strictObject(entry), 'reactionType'));
+    const one = strictObject(entry);
+    const rt = strictObject(goField(one, 'reactionType'));
     const predefined = goField(rt, 'predefinedReactionType');
     if (predefined !== undefined && predefined !== null && (typeof predefined !== 'number' || !Number.isInteger(predefined))) {
       throw new TypeMismatch();
     }
-    return { predefined: typeof predefined === 'number' ? predefined : null, paid: goField(rt, 'paidReactionType') !== undefined };
+    return { from: strictString(goField(one, 'fromUserMid')), at: goField(one, 'atMillis'), predefined: typeof predefined === 'number' ? predefined : null, paid: goField(rt, 'paidReactionType') !== undefined };
   });
 }
 
-export function parseReactions(status: string, legacy: string): Reactions | undefined {
+export function parseReactions(status: string, legacy: string, name: (mid: string) => string = () => ''): Reactions | undefined {
   const by: Record<string, number> = {};
   let total = 0;
   const add = (key: string, n: number): void => {
@@ -310,6 +328,13 @@ export function parseReactions(status: string, legacy: string): Reactions | unde
       by[key] = (by[key] ?? 0) + n;
       total += n;
     }
+  };
+  const people: { at: number; who: Reactor }[] = [];
+  const one = (mid: string, kind: string, at: unknown): void => {
+    add(kind, 1);
+    if (!mid) return;
+    const known = name(mid);
+    people.push({ at: anyInt(at) ?? 0, who: { id: mid, ...(known ? { name: known } : {}), type: kind } });
   };
   const rs = status ? strictDecode(status, decodeStatus) : null;
   if (rs) {
@@ -321,23 +346,22 @@ export function parseReactions(status: string, legacy: string): Reactions | unde
         if (e.cancel === true) continue;
         const cancel = anyInt(e.cancel);
         if (cancel !== null && cancel !== 0) continue;
-        if (e.type === 1) add(reactionName(e.predefined), 1);
-        else if (e.type === 2) add('paid', 1);
-        else add(`kind_${e.type}`, 1);
+        one(e.reactor, e.type === 1 ? reactionName(e.predefined) : e.type === 2 ? 'paid' : `kind_${e.type}`, e.at);
       }
     }
-    if (rs.totalCount > total && total > 0) total = rs.totalCount;
   }
   if (total === 0 && legacy) {
     for (const e of strictDecode(legacy, decodeLegacy) ?? []) {
-      if (e.predefined !== null) add(reactionName(e.predefined), 1);
-      else if (e.paid) add('paid', 1);
+      if (e.predefined !== null) one(e.from, reactionName(e.predefined), e.at);
+      else if (e.paid) one(e.from, 'paid', e.at);
     }
   }
+  if (rs && (rs.list.length === 0 || total > 0)) total = Math.max(total, rs.totalCount);
   if (total === 0) return undefined;
   const sorted: Record<string, number> = {};
   for (const key of Object.keys(by).sort()) sorted[key] = by[key];
-  return { total, by_type: sorted };
+  people.sort((a, b) => a.at - b.at || (a.who.id < b.who.id ? -1 : a.who.id > b.who.id ? 1 : 0));
+  return { total, by_type: sorted, ...(people.length > 0 ? { by: people.map((p) => p.who) } : {}) };
 }
 
 const CALL_KINDS: Readonly<Record<string, string>> = { A: 'audio', V: 'video', G: 'group' };

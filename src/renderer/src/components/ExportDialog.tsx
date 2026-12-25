@@ -1,11 +1,15 @@
 import React, { useMemo, useState } from 'react';
-import { Modal, Button, Box, Flex, Group, Text, Tooltip } from '@mantine/core';
+import { Button, Flex, Group, Tooltip } from '@mantine/core';
 import type { MarkdownCaptureRequest } from '../../../shared/types';
 import { Clipboard, Download, Image as ImageIcon, ImageDown, Save } from 'lucide-react';
 import { ExportSettingsPanel } from './exportDialog/ExportSettingsPanel';
 import type { ExportSettingsPanelProps } from './exportDialog/ExportSettingsPanel';
 import { ExportPreviewPanel } from './exportDialog/ExportPreviewPanel';
 import { AppButton } from './AppButton';
+import { AppModal } from './AppModal';
+import { useHandheld } from '../hooks/useHandheld';
+import { Z_MODAL } from '../config/zLayers';
+import { SheetHeader } from './SheetHeader';
 import { captureBackgroundCss, paletteCardTheme } from '../../../shared/capturePalettes';
 import type { CaptureDirection } from '../../../shared/capturePalettes';
 
@@ -29,6 +33,7 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
   onCancel,
   ...settings
 }) => {
+  const handheld = useHandheld();
   const { palettes, backgroundStyle, direction, format, t } = settings;
   const [hoveredPalette, setHoveredPalette] = useState<string | null>(null);
   const previewRequest = useMemo(() => {
@@ -51,34 +56,24 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
     : t('capture.saveImage');
 
   return (
-    <Modal
+    <AppModal
       opened={open}
       onClose={onCancel}
-      title={
-        <Group gap={8}>
-          <Box c="var(--accent)"><ImageDown size={16} /></Box>
-          <Text component="span" fz="var(--font-size-xl)" fw={700} c="var(--text-primary)">
-            {t('capture.dialog.title')}
-          </Text>
-        </Group>
-      }
+      icon={<ImageDown size={16} />}
+      title={t('capture.dialog.title')}
+      sheetHeader={(header) => <SheetHeader ref={header} tall title={t('capture.dialog.title')} onClose={onCancel} />}
       size="xl"
       centered
-      zIndex={80}
+      zIndex={Z_MODAL}
       styles={{
         content: {
-          background: 'var(--bg-secondary)',
-          border: '1px solid var(--border)',
           display: 'flex',
           flexDirection: 'column',
           maxHeight: 'min(680px, 85vh)',
         },
-        header: {
-          background: 'var(--bg-secondary)',
-          borderBottom: '1px solid var(--border)',
-        },
         body: {
           padding: 0,
+          paddingTop: 0,
           flex: 1,
           minHeight: 0,
           display: 'flex',
@@ -87,7 +82,8 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
       }}
     >
 
-      <Flex flex={1} style={{ minHeight: 0, overflow: 'hidden' }}>
+      {}
+      <Flex flex={1} direction={handheld ? 'column-reverse' : 'row'} style={{ minHeight: 0, overflow: 'hidden' }}>
         <ExportSettingsPanel {...settings} onHoverPalette={setHoveredPalette} />
 
         <ExportPreviewPanel request={previewRequest} t={t} />
@@ -126,6 +122,6 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
           {busyMode === 'save' ? t('capture.exporting') : saveLabel}
         </AppButton>
       </Group>
-    </Modal>
+    </AppModal>
   );
 };

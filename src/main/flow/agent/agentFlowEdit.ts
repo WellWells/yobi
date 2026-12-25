@@ -1,3 +1,4 @@
+import { checkFlowSave } from './agentAccessLog';
 import type { AgentFlowRecipient, AgentPendingFlowHold, AgentStageLabel, FlowDefinition } from '../../../shared/types';
 import type { RecipientDirectory } from '../../../shared/botRecipients';
 import { resolveEditTarget, runFlowEdit } from '../flowEdit';
@@ -7,6 +8,7 @@ import type { FlowExecutorDeps } from '../types';
 import { sendLog } from '../../helpers';
 import { describeSavedEdit, fileStepsOutsideSandbox, holdingSave, ownerOnlyReason, sensitiveTypesOf } from './agentFlowShared';
 import { sameStep } from '../flowRevision';
+import { normalizeFlowName } from '../flowQuery';
 import { REDIRECTED_CHANGE, wentRedirected } from './confirmUnanswered';
 import type { FlowHold, FlowSaveRequest, FlowWriteConfirmRequest } from './agentFlowShared';
 
@@ -31,9 +33,6 @@ export interface FlowToolOutcome {
 
 const PHASE_STAGE = { understand: 'analyzing', build: 'building', verify: 'verifying' } as const;
 
-function quoted(names: readonly string[]): string {
-  return names.map((name) => `"${name}"`).join(', ');
-}
 
 export function targetError(query: string, target: Exclude<EditTarget, { kind: 'found' }>, tool = 'edit_flow'): string {
   if (target.candidates.length === 0) {
@@ -42,7 +41,20 @@ export function targetError(query: string, target: Exclude<EditTarget, { kind: '
   const lead = target.kind === 'ambiguous'
     ? `"${query}" fits more than one flow.`
     : query ? `No flow is called "${query}".` : 'No flow was made or changed earlier in this conversation, so which one is meant is unclear.';
-  return `ERROR: ${lead} Ask the user which one with "ask_user", offering these as choices: ${quoted(target.candidates.map((flow) => flow.name))}. Then call "${tool}" again with its name in "flow".`;
+  const listed = choiceLabels(target.candidates).map(({ label, id }) => `"${label}" = ${id}`).join(', ');
+  return `ERROR: ${lead} Ask the user which one with "ask_user", offering these labels as choices (never the ids): ${listed}. Then call "${tool}" again with the chosen flow's id in "flow": a name can be another flow's id, or shared.`;
+}
+
+function choiceLabels(candidates: readonly FlowDefinition[]): Array<{ label: string; id: string }> {
+  const sameName = (flow: FlowDefinition) => candidates.filter((other) => normalizeFlowName(other.name) === normalizeFlowName(flow.name)).length > 1;
+  const labels = candidates.map((flow) => ({
+    id: flow.id,
+    label: sameName(flow) ? `${flow.name} (${flow.enabled ? 'on' : 'off'}, changed ${(flow.updatedAt ?? '').slice(0, 10)})` : flow.name,
+  }));
+  return labels.map((entry, index) => {
+    const same = labels.filter((other) => other.label === entry.label);
+    return same.length > 1 ? { ...entry, label: `${entry.label} #${same.indexOf(labels[index]!) + 1}` } : entry;
+  });
 }
 
 function heldEdit(original: FlowDefinition, outcome: Extract<FlowEditOutcome, { status: 'saved' }>, hold: FlowHold, recipients: AgentFlowRecipient[]): FlowSaveRequest {
@@ -99,7 +111,7 @@ export async function runEditFlowTool(config: Record<string, string>, ctx: FlowE
         heldRecipients = recipients;
         return true;
       }
-      if (!ctx.confirm) return false;
+      if (!ctx.confirm) return checkFlowSave('edit_flow');
       ctx.onStage?.('confirming');
       asked = {
         kind: 'flow',
@@ -117,7 +129,7 @@ export async function runEditFlowTool(config: Record<string, string>, ctx: FlowE
           ...(paused ? { paused } : {}),
         },
       };
-      return ctx.confirm(asked);
+      return checkFlowSave('edit_flow', asked, await ctx.confirm(asked));
     },
   });
 

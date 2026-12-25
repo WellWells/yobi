@@ -1,0 +1,31 @@
+.slider {
+  --slider-size: 0.25rem !important;
+  --slider-thumb-size: 1.625rem !important;
+
+  flex: 1;
+  min-width: 0;
+  height: 2.5rem;
+}
+
+.slider :global(.mantine-Slider-trackContainer) {
+  height: 100%;
+}
+
+.slider :global(.mantine-Slider-thumb) {
+  border: 0;
+  background: #fff;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 30%), 0 0 0 0.5px rgb(0 0 0 / 8%);
+}
+
+.slider :global(.mantine-Slider-markWrapper) {
+  display: none;
+}
+
+.value {
+  flex: none;
+  min-width: 3.25rem;
+  color: var(--text-muted);
+  font-size: var(--font-size-base);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}

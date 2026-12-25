@@ -10,6 +10,10 @@ export const LOCALE_LANGUAGE_NAMES: Readonly<Record<string, string>> = {
   'zh-TW': 'Traditional Chinese (Taiwan)',
 };
 
+export function isValidLocaleTag(tag: string): boolean {
+  return /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/.test(tag);
+}
+
 export function languageForLocale(locale: string): string {
   return LOCALE_LANGUAGE_NAMES[locale] ?? 'English';
 }

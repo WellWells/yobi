@@ -5,6 +5,7 @@ import { AppTextInput } from '../../../components/AppTextInput';
 import { SelectDropdown } from '../../../components/SelectDropdown';
 import { SettingRow } from '../../../components/SettingRow';
 import { ToggleSwitch } from '../../../components/ToggleSwitch';
+import { pickerUrl } from '../../../../../shared/types';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
 import { useGeminiChoices } from './useGeminiChoices';
 import type { SkillConfigProps } from './types';
@@ -14,17 +15,15 @@ export function isVariableDestination(destination: string | undefined): boolean 
 }
 
 export const XMediaConfig: React.FC<SkillConfigProps> = ({ step, onChange, t }) => {
-  const reader = step.config.reader ?? '';
+  const reader = pickerUrl(step.config.reader ?? '');
   const destination = step.config.destination ?? '';
-  const { groups, keys, loaded } = useGeminiChoices(reader);
-  const noKey = loaded && groups.length === 0 && keys.length === 0;
+  const { options, noKey, problem } = useGeminiChoices(reader, t);
   const output = `{{${step.outputKey}}}`;
 
   const readerOptions = [
     { value: '', label: t('flow.skill.x_media.reader.none') },
     { value: 'auto', label: t('flow.skill.x_media.reader.auto') },
-    ...(groups.length > 0 ? [{ group: t('settings.byok.group.title'), items: groups }] : []),
-    ...(keys.length > 0 ? [{ group: t('settings.byok.title'), items: keys }] : []),
+    ...options,
   ];
 
   return (
@@ -83,6 +82,7 @@ export const XMediaConfig: React.FC<SkillConfigProps> = ({ step, onChange, t }) 
         options={readerOptions}
         value={reader}
         onChange={(value) => onChange({ ...step.config, reader: value })}
+        error={problem ? t(problem === 'removed' ? 'flow.skill.x_media.reader.missing' : 'flow.skill.x_media.reader.noGemini') : undefined}
         disabled={noKey && !reader}
         size="sm"
       />

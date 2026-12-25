@@ -2,7 +2,7 @@ import { Bot } from 'grammy';
 import { conversations, createConversation } from '@grammyjs/conversations';
 import { t } from '../i18n';
 import { wholeCharsWithin } from '../../shared/textBudget';
-import { BUILTIN_NEW_COMMAND } from '../../shared/types';
+import { BOT_OWN_COMMANDS, BUILTIN_NEW_COMMAND, BUILTIN_STOP_COMMAND } from '../../shared/types';
 import type { BotBuiltinCommandKey } from '../../shared/types';
 import { isBotCommandAllowed, isBotCommandRestricted, normalizeAllowedUserIds } from '../../shared/botCommandAccess';
 import type { BotCommandAccessMode } from '../../shared/botCommandAccess';
@@ -16,6 +16,7 @@ import {
   handleProviderCommand,
   handleRestartCommand,
   handleStatusCommand,
+  groupRequest,
   requestLineKey,
   startRequestLines,
   type TelegramCommandOptions,
@@ -24,8 +25,11 @@ import {
 } from './commandHandlers';
 import { handleInitCommand, handleStartCommand, pairingConversation } from './pairing';
 import { handleHelpCommand } from './helpCommand';
+import { handleStopCommand } from './stopCommand';
+import { untilWorkBegins } from './requestTurns';
 import {
   BOT_HELP_COMMAND,
+  isStopLine,
   looksLikePath,
   parseBotCommand,
   resolveProviderAlias,
@@ -35,6 +39,7 @@ import { createMediaIntake, type MediaIntake } from './mediaIntake';
 import { createMessageBurst } from '../botChat/messageBurst';
 import { activeBotRun, botBusyOutcome, botRunBusyReply, botRunKey, repeatsRunningRequest } from '../botChat/activeRuns';
 import { getErrorMessage } from './errors';
+import { classifySendFailure } from '../botDirectory/state';
 import { offerTelegramMessage } from './messageSource';
 import { FLOW_BUTTON_CB_PREFIX, parseFlowButtonCallback } from './flowButtons';
 import { GROUP_ADMIN_CB_PREFIX, handleGroupAdminCallback, handleGroupsCommand } from './groupAdmin';
@@ -57,6 +62,7 @@ export function attachTelegramHandlers(
   options: TelegramCommandOptions,
 ): MediaIntake {
   const pendingSeen = new Set<number>();
+  let menusRefreshing = false;
   bot.use(async (ctx, next) => {
     if (ctx.from && options.isBlocked?.(ctx.from.id)) {
       options.onLog(`[telegram] update from blocked user ${ctx.from.id} — ignored`);
@@ -72,6 +78,10 @@ export function attachTelegramHandlers(
       return;
     }
     if (chat) pendingSeen.delete(chat.id);
+    if (chat?.type === 'private' && unopenedChats.has(chat.id) && !menusRefreshing) {
+      menusRefreshing = true;
+      void options.onPrivateChatOpened?.().finally(() => { menusRefreshing = false; });
+    }
     const said = ctx.message ?? ctx.editedMessage;
     if (said && options.allowGroupCommands()) options.groupChat?.record(said);
     offerTelegramMessage(ctx, () => options.getBotToken?.() ?? '', options.onLog);
@@ -83,33 +93,41 @@ export function attachTelegramHandlers(
   });
   bot.use(conversations());
   bot.use(createConversation((conversation, ctx) => pairingConversation(conversation, ctx, options), 'pairing-init'));
+  bot.use((ctx, next) => untilWorkBegins(ctx, next, (err) => {
+    options.onLog(`[telegram] request failed: ${getErrorMessage(err)}`);
+  }));
 
-  bot.command('start', async (ctx) => {
-    await handleStartCommand(ctx, options);
+  const burst = createMessageBurst<TelegramRequestLine>((_key, lines) => startRequestLines(options, lines)
+    .catch((err: unknown) => options.onLog(`[telegram] request failed: ${getErrorMessage(err)}`)));
+  const media = createMediaIntake(options);
+  bot.on('message:text', async (ctx, next) => {
+    if (!asksToStop(ctx, options)) return next();
+    await handleStopCommand(ctx, options, () => {
+      const lines = burst.drop(requestLineKey({ ctx }));
+      return media.stop(ctx) || lines;
+    });
+  });
+  bot.on('message:text', async (ctx, next) => {
+    if (!await media.handleImageText(ctx)) return next();
   });
 
-  bot.command('init', async (ctx) => {
-    await handleInitCommand(ctx, options);
-  });
-
-  bot.command('status', async (ctx) => {
-    await handleStatusCommand(ctx, options);
-  });
-  bot.command('restart', async (ctx) => {
-    await handleRestartCommand(ctx, options);
-  });
-  bot.command('groups', async (ctx) => {
-    await handleGroupsCommand(ctx, options);
-  });
-  bot.command('users', async (ctx) => {
-    await handleUsersCommand(ctx, options);
-  });
-  bot.command('invite', async (ctx) => {
-    await handleInviteCommand(ctx, options);
-  });
-  bot.command(BUILTIN_NEW_COMMAND, async (ctx) => {
-    if (ctx.chat && ctx.from) options.onDropAgentAsk?.(ctx.chat.id, ctx.from.id);
-    await handleNewCommand(ctx, options);
+  const command = (name: string, handle: (ctx: TelegramContext, opts: TelegramCommandOptions) => Promise<void>): void => {
+    bot.command(name, async (ctx) => {
+      leaveQuestion(ctx, options);
+      await handle(ctx, options);
+    });
+  };
+  command('start', handleStartCommand);
+  command('init', handleInitCommand);
+  command('status', handleStatusCommand);
+  command('restart', handleRestartCommand);
+  command('groups', handleGroupsCommand);
+  command('users', handleUsersCommand);
+  command('invite', handleInviteCommand);
+  const cutLines = (ctx: TelegramContext): void => burst.cut(requestLineKey({ ctx }));
+  command(BUILTIN_NEW_COMMAND, (ctx, opts) => {
+    cutLines(ctx);
+    return handleNewCommand(ctx, opts);
   });
 
   bot.command(BOT_HELP_COMMAND, async (ctx) => {
@@ -150,9 +168,6 @@ export function attachTelegramHandlers(
     bot.on('callback_query:data', (ctx) => callbacks.dispatch(ctx));
   }
 
-  const media = createMediaIntake(options);
-  const burst = createMessageBurst<TelegramRequestLine>((_key, lines) => startRequestLines(options, lines)
-    .catch((err: unknown) => options.onLog(`[telegram] request failed: ${getErrorMessage(err)}`)));
   const hold = (line: TelegramRequestLine): void => {
     if (tellStillWorking(line, options)) return;
     if (!burst.add(requestLineKey(line), line)) options.onLog(`[telegram] line from ${line.ctx.from?.id ?? '?'} dropped — too many waiting`);
@@ -173,6 +188,7 @@ export function attachTelegramHandlers(
     }
     if (!hasLeadingCommand) {
       const typed = parseBotCommand(text, (name) => knowsChatCommand(options, name));
+      if (typed?.name === BUILTIN_NEW_COMMAND) cutLines(ctx);
       if (typed && await runChatCommand(ctx, options, typed.name)) return;
     }
     if (await media.handleReply(ctx)) return;
@@ -227,6 +243,21 @@ function tellStillWorking(line: TelegramRequestLine, options: TelegramCommandOpt
   return outcome !== 'queued';
 }
 
+function asksToStop(ctx: TelegramContext, options: TelegramCommandOptions): boolean {
+  const text = ctx.message?.text ?? '';
+  const entities = ctx.message?.entities;
+  const botUsername = options.getBotUsername?.() ?? '';
+  if (entities?.some((e) => e.type === 'bot_command' && e.offset === 0)) {
+    return readLeadingCommand(ctx, botUsername) === BUILTIN_STOP_COMMAND;
+  }
+  const asked = groupRequest(text, entities, botUsername);
+  return isStopLine(asked.mentioned ? asked.prompt : text);
+}
+
+function leaveQuestion(ctx: TelegramContext, options: TelegramCommandOptions): void {
+  if (ctx.chat && ctx.from) options.onDropAgentAsk?.(ctx.chat.id, ctx.from.id);
+}
+
 function readLeadingCommand(ctx: TelegramContext, botUsername: string): string | null {
   const text = ctx.message?.text;
   const entity = ctx.message?.entities?.find((e) => e.type === 'bot_command' && e.offset === 0);
@@ -237,7 +268,7 @@ function readLeadingCommand(ctx: TelegramContext, botUsername: string): string |
 }
 
 const TELEGRAM_RESERVED: ReadonlySet<string> = new Set([
-  'start', 'init', 'status', 'restart', 'groups', 'users', 'invite', BUILTIN_NEW_COMMAND,
+  'start', 'init', 'status', 'restart', 'groups', 'users', 'invite', BUILTIN_NEW_COMMAND, BUILTIN_STOP_COMMAND,
 ]);
 
 function providerTargetFor(options: TelegramCommandOptions, name: string): ResolvedProviderCommand | null {
@@ -264,7 +295,7 @@ async function runChatCommand(ctx: TelegramContext, options: TelegramCommandOpti
     await handleHelpCommand(ctx, options);
     return true;
   }
-  if (ctx.chat && ctx.from) options.onDropAgentAsk?.(ctx.chat.id, ctx.from.id);
+  leaveQuestion(ctx, options);
   if (name === BUILTIN_NEW_COMMAND) {
     await handleNewCommand(ctx, options);
     return true;
@@ -306,6 +337,7 @@ export interface MenuAccountAccess {
 }
 
 export interface CommandMenuOptions {
+  imageToolsEnabled?: boolean;
   pairedUserIds?: readonly number[];
   accounts?: readonly MenuAccountAccess[];
   onLog?: (message: string) => void;
@@ -318,6 +350,7 @@ const ADMIN_MENU_COMMANDS = ['status', 'restart'] as const;
 const MANAGER_MENU_COMMANDS = ['groups', 'users', 'invite'] as const;
 
 const chatScopedMenus = new Set<number>();
+const unopenedChats = new Set<number>();
 
 export async function syncPrivateCommands(
   bot: Bot<TelegramContext>,
@@ -342,12 +375,14 @@ export async function syncPrivateCommands(
   }));
   const common: MenuEntry[] = [
     { command: BUILTIN_NEW_COMMAND, description: t(strings, 'telegram.commands.new') },
+    { command: BUILTIN_STOP_COMMAND, description: t(strings, 'telegram.commands.stop') },
+    ...(menuOptions.imageToolsEnabled !== false ? [{ command: 'image', description: t(strings, 'bot.chat.image.command') }] : []),
     ...providerCommands.map((pc) => ({
       command: pc.command,
       description: clampDescription(pc.descriptionKey ? t(strings, pc.descriptionKey) : (pc.description || pc.command)),
     })),
   ];
-  const listed = flowCommands.filter((fc) => /^[a-z0-9_]+$/.test(fc.command));
+  const listed = flowCommands.filter((fc) => /^[a-z0-9_]+$/.test(fc.command) && !BOT_OWN_COMMANDS.includes(fc.command));
   const restricted = listed.filter((fc) => isBotCommandRestricted(fc));
   const toMenu = (fc: MenuFlowCommand): MenuEntry => ({ command: fc.command, description: clampDescription(fc.description || fc.command) });
   const openFlows = listed.filter((fc) => !restricted.includes(fc)).map(toMenu);
@@ -404,18 +439,26 @@ async function syncChatMenus(
     try {
       await bot.api.setMyCommands(menu, { scope: { type: 'chat', chat_id: chatId } });
       chatScopedMenus.add(chatId);
+      unopenedChats.delete(chatId);
     } catch (err: unknown) {
-      failed(chatId, err);
+      if (classifySendFailure(err) !== 'not_found') {
+        failed(chatId, err);
+      } else if (!unopenedChats.has(chatId)) {
+        unopenedChats.add(chatId);
+        options.onLog?.(`[telegram] user ${chatId} has not opened a private chat with the bot yet; its command menu is set when it does`);
+      }
     }
   }
   const stale = new Set<number>([...chatScopedMenus, ...(options.pairedUserIds ?? [])]);
   for (const chatId of stale) {
     if (scoped.has(chatId)) continue;
+    unopenedChats.delete(chatId);
     try {
       await bot.api.deleteMyCommands({ scope: { type: 'chat', chat_id: chatId } });
       chatScopedMenus.delete(chatId);
     } catch (err: unknown) {
-      failed(chatId, err);
+      if (classifySendFailure(err) === 'not_found') chatScopedMenus.delete(chatId);
+      else failed(chatId, err);
     }
   }
 }

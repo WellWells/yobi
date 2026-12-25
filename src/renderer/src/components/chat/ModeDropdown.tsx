@@ -1,15 +1,17 @@
 import React, { useMemo, useState } from 'react';
-import { Divider, Group, Menu, Text } from '@mantine/core';
+import { Divider, Group, Text } from '@mantine/core';
+import { Menu } from '../AppMenu';
 import { BookLock, Check, ChevronRight, Files, Globe, Library, MessageSquare, Plug, Waypoints, X } from 'lucide-react';
 import type { ChatMode } from '../../config/chatModes';
 import { renderCandidateIcon } from '../../config/connectorIcons';
+import { connectorTitle } from '../../../../shared/builtinConnectors';
 import type { KeywordCandidate } from '../../../../shared/connectorKeywords';
 import { ComposerPill } from './ComposerPill';
 import { MenuChoiceItem } from './MenuChoiceItem';
 import { composerMenuPosition, type MenuDirection } from './composerMenuDirection';
 import { fillTemplate } from '../../../../shared/fillTemplate';
 
-interface ModeDropdownProps {
+export interface ModeChoices {
   value: ChatMode;
   onChangeMode: (mode: ChatMode) => void;
   web: boolean;
@@ -21,6 +23,9 @@ interface ModeDropdownProps {
   onSetKnowledgeOnly?: (on: boolean) => void;
   knowledgeFileCount?: number;
   onWholeKnowledge?: () => void;
+}
+
+interface ModeDropdownProps extends ModeChoices {
   t: (key: string) => string;
   menuDirection: MenuDirection;
 }
@@ -32,12 +37,35 @@ const NAMES_IN_PILL = 2;
 function pillLabel(
   base: string,
   names: string[],
+  separator: string,
   overflowLabel: (count: number) => string,
 ): string {
   if (names.length === 0) return base;
-  const shown = names.slice(0, NAMES_IN_PILL).join(', ');
+  const shown = names.slice(0, NAMES_IN_PILL).join(separator);
   const rest = names.length - NAMES_IN_PILL;
   return `${base} · ${shown}${rest > 0 ? ` ${overflowLabel(rest)}` : ''}`;
+}
+
+export function modeSummary(
+  { value, web, connectors, activeConnectorIds, knowledgeOnly = false, knowledgeFileCount = 0 }: ModeChoices,
+  t: (key: string) => string,
+): { icon: typeof MessageSquare; label: string } {
+  const active = connectors.filter((connector) => activeConnectorIds.includes(connector.id));
+  const names = knowledgeOnly
+    ? [
+      ...active.filter((connector) => connector.knowledge).map((connector) => connectorTitle(connector, t)),
+      ...(knowledgeFileCount > 0 ? [fillTemplate(t('chat.mode.knowledgeFiles.count'), { count: String(knowledgeFileCount) })] : []),
+    ]
+    : [...(web ? [t('chat.capability.web.label')] : []), ...active.map((connector) => connectorTitle(connector, t))];
+  return {
+    icon: knowledgeOnly ? Library : value === 'agent' ? Waypoints : MessageSquare,
+    label: pillLabel(
+      t(knowledgeOnly ? 'chat.mode.knowledgeOnly.label' : value === 'agent' ? 'chat.mode.agent.label' : 'chat.mode.chat.label'),
+      names,
+      t('common.listSeparator'),
+      (count) => fillTemplate(t('chat.mode.connectors.more'), { count: String(count) }),
+    ),
+  };
 }
 
 interface CandidateSubmenuProps {
@@ -49,9 +77,10 @@ interface CandidateSubmenuProps {
   onToggle: (id: string) => void;
   menuDirection: MenuDirection;
   extra?: React.ReactNode;
+  t: (key: string) => string;
 }
 
-const CandidateSubmenu: React.FC<CandidateSubmenuProps> = ({ icon, title, clearLabel, items, activeIds, onToggle, menuDirection, extra }) => {
+const CandidateSubmenu: React.FC<CandidateSubmenuProps> = ({ icon, title, clearLabel, items, activeIds, onToggle, menuDirection, extra, t }) => {
   if (items.length === 0) return null;
   const active = items.filter((item) => activeIds.includes(item.id));
   return (
@@ -90,7 +119,7 @@ const CandidateSubmenu: React.FC<CandidateSubmenuProps> = ({ icon, title, clearL
               rightSection={isActive ? <Check size={13} color="var(--mantine-color-accent-text)" /> : null}
             >
               <Text fz="var(--font-size-md)" fw={isActive ? 600 : 400} lh={1.3}>
-                {item.name}
+                {connectorTitle(item, t)}
               </Text>
             </MenuChoiceItem>
           );
@@ -127,26 +156,11 @@ export const ModeDropdown: React.FC<ModeDropdownProps> = ({
   menuDirection,
 }) => {
   const [open, setOpen] = useState(false);
-  const active = useMemo(
-    () => connectors.filter((connector) => activeConnectorIds.includes(connector.id)),
-    [connectors, activeConnectorIds],
-  );
   const servers = useMemo(() => connectors.filter((connector) => !connector.knowledge), [connectors]);
   const bases = useMemo(() => connectors.filter((connector) => connector.knowledge), [connectors]);
-  const activeNames = useMemo(
-    () => (knowledgeOnly
-      ? [
-        ...active.filter((connector) => connector.knowledge).map((connector) => connector.name),
-        ...(knowledgeFileCount > 0 ? [fillTemplate(t('chat.mode.knowledgeFiles.count'), { count: String(knowledgeFileCount) })] : []),
-      ]
-      : [...(web ? [t('chat.capability.web.label')] : []), ...active.map((connector) => connector.name)]),
-    [knowledgeOnly, knowledgeFileCount, web, active, t],
-  );
-  const CurrentIcon = knowledgeOnly ? Library : value === 'agent' ? Waypoints : MessageSquare;
-  const label = pillLabel(
-    t(knowledgeOnly ? 'chat.mode.knowledgeOnly.label' : value === 'agent' ? 'chat.mode.agent.label' : 'chat.mode.chat.label'),
-    activeNames,
-    (count) => fillTemplate(t('chat.mode.connectors.more'), { count: String(count) }),
+  const { label } = modeSummary(
+    { value, onChangeMode, web, onToggleWeb, connectors, activeConnectorIds, onToggleConnector, knowledgeOnly, knowledgeFileCount },
+    t,
   );
   const onlyRow = onSetKnowledgeOnly ? (
     <MenuChoiceItem
@@ -199,11 +213,8 @@ export const ModeDropdown: React.FC<ModeDropdownProps> = ({
     >
       <Menu.Target>
         <ComposerPill
-          icon={<CurrentIcon size={14} />}
           label={label}
           open={open}
-          accent={agentOn}
-          collapsible
           onClick={() => setOpen((prev) => !prev)}
         />
       </Menu.Target>
@@ -250,6 +261,7 @@ export const ModeDropdown: React.FC<ModeDropdownProps> = ({
           activeIds={activeConnectorIds}
           onToggle={onToggleConnector}
           menuDirection={menuDirection}
+          t={t}
         />
         <CandidateSubmenu
           icon={<Library size={15} />}
@@ -260,6 +272,7 @@ export const ModeDropdown: React.FC<ModeDropdownProps> = ({
           onToggle={onToggleConnector}
           menuDirection={menuDirection}
           extra={onlyRow || wholeRow ? <>{onlyRow}{wholeRow}</> : null}
+          t={t}
         />
       </Menu.Dropdown>
     </Menu>

@@ -3,6 +3,8 @@ import * as fs from 'node:fs/promises';
 import { DEFAULT_CAPTURE_WIDTH, IPC } from '../../shared/types';
 import { SYSTEM_FOLDERS } from '../../shared/conversationFolders';
 import { config } from '../config';
+import { currentWebCaller } from '../webClient/webCaller';
+import { switchedOnHereOnly } from '../webClient/webGuards';
 import { sendToRenderer } from '../helpers';
 import { getWorkerWin, ensureWorkerWindow } from '../windows';
 import { captureMarkdownDocument } from '../capture';
@@ -23,8 +25,11 @@ import { loadRecipientDirectory } from '../flow/botRecipientDirectory';
 import type { TelegramSenders } from '../flow/types';
 import { appQueueState, type QueueManager } from '../queueManager';
 import type { TelegramRuntime } from '../telegram';
+import { imageRelayId, sendImageRelay } from '../line/imageRelay';
+import { flowsStillKept } from '../backup';
 import type { LineRuntime } from '../line';
 import type { SocketBotRuntimes } from './socketBotSetup';
+import { sendTextAsWritten } from '../yobiControl/botTextSend';
 import type { YobiControlHost } from '../yobiControl/yobiControlHost';
 
 export function broadcastMergedQueueState(queue: QueueManager, flowManager: FlowManager | null): void {
@@ -33,17 +38,28 @@ export function broadcastMergedQueueState(queue: QueueManager, flowManager: Flow
   sendToRenderer(IPC.STATUS, state.status);
 }
 
-export function yobiControlHostFor(flowManager: FlowManager, queue: QueueManager): YobiControlHost {
+export function yobiControlHostFor(
+  flowManager: FlowManager,
+  queue: QueueManager,
+  bots: { telegram: TelegramRuntime; line: LineRuntime; socket: SocketBotRuntimes },
+): YobiControlHost {
   return {
     listFlows: () => flowManager.getAll(),
     setFlowsEnabled: async (ids, enabled) => {
+      if (enabled && currentWebCaller()) {
+        for (const flow of flowManager.getAll()) {
+          if (ids.includes(flow.id) && await switchedOnHereOnly(flow)) throw new Error(`"${flow.name}" acts on the computer or writes files outside Yobi's folder, so it can only be switched on in Yobi on the computer. Nothing was changed.`);
+        }
+      }
       const before = new Map(flowManager.getAll().map((flow) => [flow.id, flow.enabled]));
       const flows = await flowManager.setEnabledMany([...ids], enabled);
       const changed = flows.filter((flow) => ids.includes(flow.id) && before.get(flow.id) !== flow.enabled);
-      for (const flow of changed) sendToRenderer(IPC.FLOW_UPDATED, flow);
+      if (changed.length > 0) sendToRenderer(IPC.FLOWS_CHANGED);
       return changed.map((flow) => flow.id);
     },
     queueSize: () => appQueueState(queue, flowManager).total,
+    botReady: (platform) => (platform === 'telegram' || platform === 'line' ? bots[platform] : bots.socket[platform]).ready(),
+    sendToChat: (platform, chatId, text, signal) => sendTextAsWritten(flowManager.getExecutorDeps(), platform, chatId, text, signal),
   };
 }
 
@@ -64,8 +80,8 @@ export function initFlowManager(deps: {
       telegramRuntime.editProactiveVideo(chatId, messageId, filePath, caption, authorizedPaths, extras, signal)
     ),
     editTelegramText: (chatId, messageId, text, extras) => telegramRuntime.editProactiveText(chatId, messageId, text, extras, signal),
-    sendTelegramAlbum: (chatId, filePaths, caption, authorizedPaths, replyTo) => (
-      telegramRuntime.sendProactiveAlbum(chatId, filePaths, caption, authorizedPaths, replyTo, signal)
+    sendTelegramAlbum: (chatId, filePaths, caption, authorizedPaths, replyTo, imageCompression, asFiles) => (
+      telegramRuntime.sendProactiveAlbum(chatId, filePaths, caption, authorizedPaths, replyTo, signal, imageCompression, asFiles)
     ),
   });
 
@@ -78,6 +94,8 @@ export function initFlowManager(deps: {
     telegramSendersUntil: telegramSenders,
     deleteTelegramMessage: (chatId, messageId) => telegramRuntime.deleteMessage(chatId, messageId),
     telegramStickers: () => telegramRuntime.stickerApi(),
+    sendImageRelay,
+    imageRelayId,
     sendLineMessage: async (userId, text) => {
       await lineRuntime.sendProactive(userId, text);
     },
@@ -161,7 +179,7 @@ export function initFlowManager(deps: {
       const files = await listOutputFiles();
       sendToRenderer(IPC.FILE_LIST, files);
     },
-  });
+  }, flowsStillKept);
 
   flowManager.setQueueChangeCallback(() => {
     broadcastMergedQueueState(queue, flowManager);

@@ -12,6 +12,7 @@ import {
   Check,
   CircleDot,
 } from 'lucide-react';
+import { useHandheld } from '../../hooks/useHandheld';
 import type { LucideIcon } from 'lucide-react';
 import { AppSegmentedControl } from '../AppSegmentedControl';
 import { GroupHeader } from '../GroupHeader';
@@ -115,32 +116,36 @@ export const PaletteSwatchGrid: React.FC<PaletteSwatchGridProps> = ({
   direction,
   onHover,
   t,
-}) => (
-  <Stack gap={12}>
-    {CAPTURE_PALETTE_GROUPS.map((group) => {
-      const items = palettes.filter((p) => p.group === group);
-      if (items.length === 0) return null;
-      return (
-        <Box key={group}>
-          <GroupHeader variant="plain" label={t(`capture.palette.${group}`)} mb={6} />
-          <Group gap={6} wrap="wrap">
-            {items.map((item) => (
-              <PaletteSwatch
-                key={item.key}
-                palette={item}
-                active={value === item.key}
-                style={style}
-                direction={direction}
-                onSelect={onChange}
-                onHover={onHover}
-              />
-            ))}
-          </Group>
-        </Box>
-      );
-    })}
-  </Stack>
-);
+}) => {
+  const handheld = useHandheld();
+  return (
+    <Stack gap={12}>
+      {CAPTURE_PALETTE_GROUPS.map((group) => {
+        const items = palettes.filter((p) => p.group === group);
+        if (items.length === 0) return null;
+        return (
+          <Box key={group}>
+            <GroupHeader variant="plain" label={t(`capture.palette.${group}`)} mb={6} />
+            <Group gap={handheld ? 10 : 6} wrap="wrap">
+              {items.map((item) => (
+                <PaletteSwatch
+                  key={item.key}
+                  palette={item}
+                  active={value === item.key}
+                  style={style}
+                  direction={direction}
+                  size={handheld ? 44 : undefined}
+                  onSelect={onChange}
+                  onHover={onHover}
+                />
+              ))}
+            </Group>
+          </Box>
+        );
+      })}
+    </Stack>
+  );
+};
 
 const DIRECTION_ICONS: Record<CaptureDirection, LucideIcon> = {
   nw: ArrowUpLeft, n: ArrowUp, ne: ArrowUpRight,
@@ -154,26 +159,29 @@ export interface DirectionGridProps {
   t: (key: string) => string;
 }
 
-export const DirectionGrid: React.FC<DirectionGridProps> = ({ value, onChange, t }) => (
-  <Box style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 32px)', gap: 4 }}>
-    {CAPTURE_DIRECTIONS.map((key) => {
-      const Icon = DIRECTION_ICONS[key];
-      const label = t(`capture.direction.${key}`);
-      return (
-        <Tooltip key={key} label={label}>
-          <ActionIcon
-            onClick={() => onChange(key)}
-            aria-label={label}
-            aria-pressed={value === key}
-            variant={value === key ? 'light' : 'default'}
-            radius="sm"
-            size={32}
-            style={{ color: value === key ? 'var(--accent-text)' : 'var(--text-secondary)' }}
-          >
-            <Icon size={14} />
-          </ActionIcon>
-        </Tooltip>
-      );
-    })}
-  </Box>
-);
+export const DirectionGrid: React.FC<DirectionGridProps> = ({ value, onChange, t }) => {
+  const size = useHandheld() ? 44 : 32;
+  return (
+    <Box style={{ display: 'grid', gridTemplateColumns: `repeat(3, ${size}px)`, gap: 4 }}>
+      {CAPTURE_DIRECTIONS.map((key) => {
+        const Icon = DIRECTION_ICONS[key];
+        const label = t(`capture.direction.${key}`);
+        return (
+          <Tooltip key={key} label={label}>
+            <ActionIcon
+              onClick={() => onChange(key)}
+              aria-label={label}
+              aria-pressed={value === key}
+              variant={value === key ? 'light' : 'default'}
+              radius="sm"
+              size={size}
+              style={{ color: value === key ? 'var(--accent-text)' : 'var(--text-secondary)' }}
+            >
+              <Icon size={14} />
+            </ActionIcon>
+          </Tooltip>
+        );
+      })}
+    </Box>
+  );
+};

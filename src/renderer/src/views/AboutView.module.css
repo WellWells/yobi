@@ -43,3 +43,18 @@
 .spinning {
   animation: spin 1s linear infinite;
 }
+
+@media (pointer: coarse) and (max-width: 899px) {
+  .hero {
+    margin-bottom: 0;
+    padding: 1rem 1rem 1.25rem;
+  }
+
+  .heroIconWrapper {
+    margin-bottom: 0.75rem;
+  }
+
+  .heroVersion {
+    margin-bottom: 0;
+  }
+}

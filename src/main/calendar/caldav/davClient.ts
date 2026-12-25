@@ -4,7 +4,7 @@ export type DavErrorKind =
   | 'auth' | 'forbidden' | 'notFound' | 'conflict' | 'unreachable' | 'tls' | 'notCalDav' | 'insecure' | 'tooLarge' | 'http';
 
 export class DavError extends Error {
-  constructor(readonly kind: DavErrorKind, readonly status: number, message: string) {
+  constructor(readonly kind: DavErrorKind, readonly status: number, message: string, readonly answerLost = false) {
     super(message);
     this.name = 'DavError';
   }
@@ -47,12 +47,22 @@ const MAX_REDIRECTS = 5;
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 30_000;
 const TLS_CODES = /CERT|SELF_SIGNED|UNABLE_TO_VERIFY|ERR_TLS|SSL/i;
+const CUT_CODES = new Set(['ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'ECONNABORTED', 'UND_ERR_SOCKET', 'UND_ERR_HEADERS_TIMEOUT']);
+
 const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
 
 function errorCode(err: unknown): string {
   const cause = (err as { cause?: { code?: unknown } } | null)?.cause;
   const code = cause?.code ?? (err as { code?: unknown } | null)?.code;
   return typeof code === 'string' ? code : '';
+}
+
+function isWrite(method: string | undefined): boolean {
+  return method === 'PUT' || method === 'DELETE';
+}
+
+function answerLostError(err: unknown): DavError {
+  return new DavError('unreachable', 0, `The calendar server's answer was not read to the end (${errorCode(err) || (err instanceof Error ? err.name : 'error')})`, true);
 }
 
 export function assertSafeUrl(url: string): URL {
@@ -113,6 +123,7 @@ export function createDavFetch(options: DavClientOptions, signal?: AbortSignal):
     const callerHeaders = headerRecord(init.headers);
     delete callerHeaders.authorization;
     for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+      const writeSent = isWrite(init.method) && !signal?.aborted;
       const timeout = AbortSignal.timeout(timeoutMs);
       const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
       let response: Response;
@@ -124,10 +135,11 @@ export function createDavFetch(options: DavClientOptions, signal?: AbortSignal):
           headers: { ...callerHeaders, ...(signedIn ? { authorization } : {}), 'accept-language': 'en', 'user-agent': 'Yobi' },
         });
       } catch (err) {
-        if (signal?.aborted) throw err;
+        if (signal?.aborted) throw writeSent ? answerLostError(err) : err;
         const code = errorCode(err);
         if (TLS_CODES.test(code)) throw new DavError('tls', 0, `The calendar server's certificate was not accepted (${code})`);
-        throw new DavError('unreachable', 0, `The calendar server did not answer (${code || (err instanceof Error ? err.name : 'error')})`);
+        const answerLost = timeout.aborted || CUT_CODES.has(code) || code.startsWith('HPE_');
+        throw new DavError('unreachable', 0, `The calendar server did not answer (${code || (err instanceof Error ? err.name : 'error')})`, answerLost);
       }
       const location = response.headers.get('location');
       if (!manual && response.status >= 300 && response.status < 400 && location) {
@@ -138,7 +150,9 @@ export function createDavFetch(options: DavClientOptions, signal?: AbortSignal):
         target = next.toString();
         continue;
       }
-      const text = await readCapped(response);
+      const text = await readCapped(response).catch((err: unknown) => {
+        throw writeSent ? answerLostError(err) : err;
+      });
       const copy = new Response(NULL_BODY_STATUSES.has(response.status) ? null : text, {
         status: response.status, statusText: response.statusText, headers: response.headers,
       });

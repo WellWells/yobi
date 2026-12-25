@@ -1,0 +1,70 @@
+.card {
+  flex-shrink: 0;
+  overflow: hidden;
+  border-radius: 1.5rem;
+  background: var(--mantine-color-default);
+}
+
+.row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.875rem;
+  width: 100%;
+  min-height: 3.125rem;
+  padding: 0.5rem 1rem;
+  color: var(--mantine-color-text);
+  font-size: var(--reading-size);
+  line-height: 1.35;
+  text-align: start;
+}
+
+.row > svg {
+  flex-shrink: 0;
+}
+
+.row:active {
+  background: var(--mantine-color-default-hover);
+}
+
+.row[aria-disabled] {
+  color: var(--text-disabled);
+}
+
+.row:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.row + .row::before {
+  @mixin hairline;
+
+  top: 0;
+  right: 0;
+  left: var(--rule-from, 1rem);
+}
+
+.row[data-icon] {
+  --rule-from: 3.25rem;
+}
+
+.words {
+  flex: 1;
+  min-width: 0;
+}
+
+.note {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+  line-height: 1.4;
+}
+
+.end {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-shrink: 0;
+  color: var(--text-muted);
+}

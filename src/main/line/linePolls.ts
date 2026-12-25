@@ -1,3 +1,4 @@
+import type { ChangeGate } from './approvedSend';
 import { isLineError, LineError } from './errors';
 import { goQuote } from './lineGoText';
 import { argOf, boolArg, invalid, limitArg, stringArg } from './lineArgs';
@@ -29,6 +30,7 @@ export interface PollHost {
   storeDir(): Promise<string>;
   now(): number;
   pause(ms: number): Promise<void>;
+  mayGo?: ChangeGate;
 }
 
 type Args = Record<string, unknown>;
@@ -77,6 +79,7 @@ async function runPoll(host: PollHost, call: PollCall): Promise<PollReply> {
     op: call.op, chatId: chat.chat_id, chatName: chat.name, chatType: chat.type, ownMid,
     ...(native ? {} : { tokens }), ...(names ? { names } : {}), clientEnv: host.clientEnv(), params: call.params, ...source,
   };
+  if (write && call.params.dryRun !== true) host.mayGo?.(source.account ?? ownMid, chat.chat_id);
   try {
     const reply = await host.poll(req);
     return { chat, result: reply.result, notes: (reply.notes ?? []).map(adaptTimelineMessage) };
@@ -276,8 +279,8 @@ const CALLS: Readonly<Record<string, (host: PollHost, args: Args) => Promise<Tim
   [TOOL_WORDS.pollsDelete]: deletePoll,
 };
 
-export async function callLinePollTool(host: PollHost, name: string, args: Args): Promise<TimelineAnswer> {
+export async function callLinePollTool(host: PollHost, name: string, args: Args, mayGo?: ChangeGate): Promise<TimelineAnswer> {
   const call = Object.hasOwn(CALLS, name) ? CALLS[name] : undefined;
   if (!call) throw invalid(`unknown LINE poll tool: ${name}`);
-  return call(host, args);
+  return call(mayGo ? { ...host, mayGo } : host, args);
 }

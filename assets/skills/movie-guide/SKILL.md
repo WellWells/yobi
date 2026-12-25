@@ -3,7 +3,7 @@ name: movie-guide
 description: Decide whether a film is worth watching, talk through it after watching, or pick the next film. Use for requests such as "值得看嗎", "好看嗎", "不要暴雷", "我看完了", "有人跟我一樣嗎", "結局是什麼意思", "推薦類似的電影", "worth watching?" or "movies like this". Confirms the exact film, checks IMDb, Rotten Tomatoes, Metacritic and real reviews, and keeps spoilers out unless invited.
 metadata:
   author: Yobi
-  version: "1.1.0"
+  version: "1"
 ---
 
 # Movie Guide

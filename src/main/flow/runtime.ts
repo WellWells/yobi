@@ -1,16 +1,18 @@
-import type { FlowExecutionLog, FlowStepNote, SkillInstance, SkillType } from '../../shared/types';
+import type {
+  FlowExecutionLog, FlowStepNote, FlowStepProgress, FlowStepRead, SkillInstance, SkillType,
+} from '../../shared/types';
 import type { FlowExecutorDeps, LogCallback } from './types';
 import { FlowUserError } from './userError';
 import { findMatchingMarker } from '../../shared/flowBlockStructure';
 import { raceAbort } from '../promiseRace';
 import { automationHardTimeoutMs } from '../providers/automationExecutor';
 import { ifOperatorOf, plainNumber } from '../../shared/ifCondition';
-import { clampIntField } from './skills/numberField';
+import { paramOf, readInteger } from '../../shared/actions';
+import { isRecordingFile } from '../../shared/attachmentFormats';
 import { DEFAULT_STEP_TIMEOUT_MS } from '../../shared/flowStepTimeout';
 
 export const BROWSER_STEP_TIMEOUT_MS = 300_000;
 const DEFAULT_LLM_TIMEOUT_MS = 120_000;
-const MAX_DELAY_MS = 3_600_000;
 export const YTDL_STEP_TIMEOUT_MS = 1_800_000;
 
 function normalizeTimeoutMs(value: number | undefined, fallbackMs: number): number {
@@ -19,7 +21,7 @@ function normalizeTimeoutMs(value: number | undefined, fallbackMs: number): numb
 }
 
 export function resolveDelayMs(config: Record<string, string> | undefined): number {
-  return clampIntField(config?.delayMs, 1_000, 0, MAX_DELAY_MS);
+  return readInteger(paramOf('delay', 'delayMs'), config?.delayMs).value;
 }
 
 export function llmIdleTimeoutMs(deps: FlowExecutorDeps): number {
@@ -39,6 +41,7 @@ export function resolveStepTimeoutMs(
   }
   if (type === 'youtube_download' || type === 'x_media' || type === 'sticker_store') return YTDL_STEP_TIMEOUT_MS;
   if ((type === 'bot' || type === 'line_send') && (config?.attachment ?? '').trim()) return YTDL_STEP_TIMEOUT_MS;
+  if (type === 'file_read' && isRecordingFile(config?.path)) return YTDL_STEP_TIMEOUT_MS;
   if (type === 'line_send') return BROWSER_STEP_TIMEOUT_MS;
   if (type === 'browser' || type === 'rss' || type === 'scraper' || type === 'research' || type === 'gmap_reviews' || type === 'youtube' || type === 'youtube_subs' || type === 'youtube_info' || type === 'x_posts' || type === 'ptt_board' || type === 'x_thread' || type === 'x_trends' || type === 'browser_js' || type === 'file_download' || type === 'share'
     || type === 'mcp') {
@@ -125,6 +128,35 @@ export function emitLog(
     output,
     error,
     ...(displayError ? { displayError } : {}),
+    timestamp: new Date().toISOString(),
+  });
+}
+
+export function emitProgress(
+  onLog: LogCallback | undefined,
+  flowId: string,
+  stepId: string,
+  stepIndex: number,
+  progress: FlowStepProgress,
+): void {
+  onLog?.({ flowId, stepId, stepIndex, status: 'running', progress, timestamp: new Date().toISOString() });
+}
+
+export function emitDone(
+  onLog: LogCallback | undefined,
+  flowId: string,
+  stepId: string,
+  stepIndex: number,
+  output: string,
+  read: FlowStepRead | undefined,
+): void {
+  onLog?.({
+    flowId,
+    stepId,
+    stepIndex,
+    status: 'completed',
+    output,
+    ...(read ? { read } : {}),
     timestamp: new Date().toISOString(),
   });
 }
@@ -217,8 +249,14 @@ export function execIf(config: Record<string, string>): string {
     case 'greater_than':
       result = compareNumbers(left, right) > 0;
       break;
+    case 'at_least':
+      result = compareNumbers(left, right) >= 0;
+      break;
     case 'less_than':
       result = compareNumbers(left, right) < 0;
+      break;
+    case 'at_most':
+      result = compareNumbers(left, right) <= 0;
       break;
     case 'contains':
       result = right !== '' && left.includes(right);

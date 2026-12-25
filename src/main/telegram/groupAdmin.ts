@@ -1,9 +1,9 @@
 import { t } from '../i18n';
-import { telegramCallbackData } from './callbackRouter';
-import { BUILTIN_CONNECTOR_TITLES } from '../../shared/builtinConnectors';
+import { answerPress, telegramCallbackData } from './callbackRouter';
 import { CONNECTOR_GRANT_PREFIX } from '../../shared/botPermissions';
 import { clipLine } from '../../shared/textBudget';
 import type { BotGroupGrant } from '../../shared/botPermissions';
+import { groupGrantLabel } from '../botPermissions/accountAdminLabels';
 import { groupCardToggles, planGroupChange } from '../botPermissions/groupAdminPlan';
 import type { GroupCardAction, ManagedGroup } from '../botPermissions/groupAdminPlan';
 import type { TelegramCommandOptions, TelegramContext } from './commandHandlers';
@@ -74,13 +74,6 @@ function groupName(group: Pick<ManagedGroup, 'id' | 'title'>): string {
   return clipLine(title, MAX_TITLE_CHARS);
 }
 
-function grantLabel(grant: BotGroupGrant, strings: Record<string, string>): string {
-  if (!grant.startsWith(CONNECTOR_GRANT_PREFIX)) return t(strings, `telegram.groups.grant.${grant}`);
-  const id = grant.slice(CONNECTOR_GRANT_PREFIX.length);
-  const key = BUILTIN_CONNECTOR_TITLES[id];
-  return key ? t(strings, key) : id;
-}
-
 export function groupListView(groups: readonly ManagedGroup[], strings: Record<string, string>): GroupAdminView {
   if (groups.length === 0) return { text: t(strings, 'telegram.groups.list.none'), keyboard: { inline_keyboard: [] } };
   const rows = groups.slice(0, MAX_LISTED_GROUPS).map((group) => [{
@@ -120,7 +113,7 @@ export function groupCardView(group: ManagedGroup, env: GroupCardEnv, options: {
       const connector = grant.startsWith(CONNECTOR_GRANT_PREFIX) ? grant.slice(CONNECTOR_GRANT_PREFIX.length) : '';
       if (connector && !has.has(grant) && !env.isConnectorOn(connector)) return;
       rows.push([{
-        text: `${has.has(grant) ? CHECKED : UNCHECKED} ${grantLabel(grant, strings)}`,
+        text: `${has.has(grant) ? CHECKED : UNCHECKED} ${groupGrantLabel(grant, strings)}`,
         callback_data: groupAdminCallbackData({ op: 'toggle', chatId: group.id, index }),
       }]);
     });
@@ -186,29 +179,29 @@ export async function handleGroupAdminCallback(ctx: TelegramContext, options: Gr
   }
   const groups = await deps.listGroups();
   if (action.op === 'list') {
-    await ctx.answerCallbackQuery();
+    await answerPress(ctx, options.onLog);
     await showInPlace(ctx, groupListView(groups, s), options);
     return true;
   }
   const group = groups.find((entry) => entry.id === action.chatId);
   if (!group) {
-    await ctx.answerCallbackQuery({ text: t(s, 'telegram.groups.toast.gone'), show_alert: true });
+    await answerPress(ctx, options.onLog, { text: t(s, 'telegram.groups.toast.gone'), show_alert: true });
     await showInPlace(ctx, groupListView(groups, s), options);
     return true;
   }
 
   const change = planGroupChange(action, group);
   if (change.refusal) {
-    await ctx.answerCallbackQuery({ text: t(s, change.refusal) });
+    await answerPress(ctx, options.onLog, { text: t(s, change.refusal) });
   } else if (change.grants !== undefined) {
     if (!deps.setGrants(group.id, change.grants)) {
       await ctx.answerCallbackQuery({ text: t(s, 'telegram.groups.toast.failed'), show_alert: true });
       return true;
     }
     options.onLog(`[telegram] group ${group.id} ${change.grants === null ? 'put back to pending' : `allowed (${change.grants.length} grant(s))`} from Telegram`);
-    await ctx.answerCallbackQuery({ text: t(s, change.done ?? 'telegram.groups.toast.saved') });
+    await answerPress(ctx, options.onLog, { text: t(s, change.done ?? 'telegram.groups.toast.saved') });
   } else {
-    await ctx.answerCallbackQuery();
+    await answerPress(ctx, options.onLog);
   }
   const fresh = (await deps.listGroups()).find((entry) => entry.id === group.id) ?? group;
   await showInPlace(ctx, groupCardView(fresh, cardEnv(options, deps)), options);

@@ -1,11 +1,11 @@
 import * as os from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
-import si from 'systeminformation';
 import { withTimeout } from '../promiseRace';
 import {
-  describeDeviceBatteries, lowBatteryNames, mergeDeviceBatteries, type BatteryNode, type DeviceBattery, type LaptopBattery,
+  describeDeviceBatteries, deviceBatteryRows, lowBatteryNames, mergeDeviceBatteries, type BatteryNode, type DeviceBattery, type LaptopBattery,
 } from './deviceBattery';
 import { USAGE_SAMPLE_MS, type GpuNeed, type GpuStatus } from './gpuStatus';
+import { systemInfo } from './systemInfo';
 import { readWindowsBatteryNodes, readWindowsLaptopBattery } from './windowsBattery';
 import { readWindowsGpus } from './windowsGpu';
 
@@ -52,7 +52,7 @@ async function readCpuUsage(): Promise<number | null> {
 }
 
 async function readSiBattery(): Promise<LaptopBattery> {
-  const battery = await si.battery();
+  const battery = await (await systemInfo()).battery();
   return { present: battery.hasBattery, percent: battery.hasBattery ? battery.percent : null, charging: battery.isCharging };
 }
 
@@ -134,6 +134,10 @@ export async function readLiveFields(
       lowBatteryDevices: (devices) => {
         const names = lowBatteryNames(devices, options.lowBatteryPercent);
         return listValue(names.join('; '), names);
+      },
+      deviceBatteryList: (devices) => {
+        const rows = deviceBatteryRows(devices, options.lowBatteryPercent);
+        return listValue(rows.length > 0 ? JSON.stringify(rows) : '', rows);
       },
     }, async () => {
       const nodes = await source.batteryNodes();

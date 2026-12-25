@@ -5,9 +5,12 @@ import { extractLineKey } from './keyExtractor';
 import { LINE_DIR_NAME } from './lineDataDir';
 import { forgetStoredLineKey, loadStoredLineKey, rememberLineKey } from './lineKeyStore';
 import { lineRunning } from './lineProcess';
-import { buildStatus, statDbFiles, stoppedNote, type LineStatusReport } from './lineStatus';
+import { buildStatus, lastWriteMs, quietNote, signedOutNote, staleSince, statDbFiles, stoppedNote, type LineStatusReport } from './lineStatus';
 import { locateLinePaths } from './locator';
 import type { NativeSourceFields } from './nativeAccountsContract';
+import type { NativeCommandSource } from './nativeCommandContract';
+import type { NativeOutcome } from './nativeContract';
+import { PcSignIn } from './pcSignIn';
 import type { LineReader } from './reader';
 import { extractAccessTokens } from './tokenExtractor';
 
@@ -15,6 +18,7 @@ export interface OpenedDb {
   handle: EncryptedHandle;
   dbPath: string;
   dataDir: string | null;
+  core: NativeCommandSource;
   reopen(): EncryptedHandle;
   release(): Promise<void>;
 }
@@ -31,6 +35,7 @@ export interface LineBacking {
   sendStoreDir(): Promise<string>;
   databasePath(): string | null;
   fetchOpenChat?(chatId: string): Promise<string[]>;
+  answered?(outcome: NativeOutcome): Promise<void>;
 }
 
 const RUNNING_TTL_MS = 10_000;
@@ -49,7 +54,18 @@ export class PcBacking implements LineBacking {
   private runningAt = 0;
   private runningValue: boolean | null = null;
 
-  constructor(private readonly inUse: () => Promise<boolean> = async () => true) {}
+  constructor(
+    private readonly inUse: () => Promise<boolean> = async () => true,
+    private readonly signIn: PcSignIn = new PcSignIn(lineUserDataDir),
+  ) {}
+
+  answered(outcome: NativeOutcome): Promise<void> {
+    return this.signIn.answered(outcome);
+  }
+
+  async signedOut(): Promise<boolean> {
+    return this.signIn.signedOut(lastWriteMs(statDbFiles(await this.locateDb())));
+  }
 
   async open(opts: { scan: boolean }): Promise<OpenedDb> {
     const mainEdb = await this.locateDb();
@@ -67,6 +83,7 @@ export class PcBacking implements LineBacking {
       handle,
       dbPath: mainEdb,
       dataDir: this.dataDir,
+      core: { dbPath: mainEdb, dbKey: kept },
       reopen: () => openEncryptedQueryable(mainEdb, kept),
       release: async () => handle.close(),
     };
@@ -90,11 +107,19 @@ export class PcBacking implements LineBacking {
     const files = statDbFiles(mainEdb);
     const running = await this.running();
     const reader = await cached();
-    return buildStatus({ dbPath: mainEdb, files, running, span: reader ? reader.status() : null });
+    const signedOut = await this.signIn.signedOut(lastWriteMs(files));
+    return buildStatus({ dbPath: mainEdb, files, running, span: reader ? reader.status() : null, signedOut, nowMs: Date.now() });
   }
 
   async stoppedNotes(): Promise<string[]> {
-    return stoppedNote(await this.running(), () => (this.dbPath ? statDbFiles(this.dbPath) : null));
+    const files = this.dbPath ? statDbFiles(this.dbPath) : null;
+    if (files && await this.signIn.signedOut(lastWriteMs(files))) return signedOutNote(files);
+    const running = await this.running();
+    return running && files ? quietNote(files, Date.now()) : stoppedNote(running, () => files);
+  }
+
+  async staleSince(): Promise<number | null> {
+    return this.dbPath ? staleSince(statDbFiles(this.dbPath), await this.running(), Date.now()) : null;
   }
 
   sendStoreDir(): Promise<string> {

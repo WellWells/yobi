@@ -74,6 +74,18 @@ export const YoutubeSubsConfig: React.FC<SkillConfigProps> = ({ step, onChange, 
         }
       />
 
+      <SettingRow
+        label={t('flow.skill.youtube_subs.waitCaptions')}
+        hint={t('flow.skill.youtube_subs.waitCaptions.hint')}
+        control={
+          <ToggleSwitch
+            aria-label={t('flow.skill.youtube_subs.waitCaptions')}
+            checked={step.config.waitCaptions === 'true'}
+            onChange={(e) => onChange({ ...step.config, waitCaptions: e.currentTarget.checked ? 'true' : 'false' })}
+          />
+        }
+      />
+
       <CheckpointRow
         label={t('flow.skill.youtube_subs.checkpoint')}
         status={hasCheckpoint ? t('flow.skill.youtube_subs.stateActive') : t('flow.skill.youtube_subs.stateEmpty')}

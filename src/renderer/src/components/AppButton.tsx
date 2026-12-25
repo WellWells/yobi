@@ -9,10 +9,12 @@ export const AppButton = React.forwardRef<HTMLButtonElement, AppButtonProps>(({
   disabled,
   ...props
 }, ref) => {
+  const danger = props.color === 'red' ? '' : undefined;
   if (loading) {
     return (
       <Button
         ref={ref}
+        data-danger={danger}
         {...props}
         leftSection={<Loader size={14} color="var(--button-color)" />}
         disabled
@@ -23,6 +25,7 @@ export const AppButton = React.forwardRef<HTMLButtonElement, AppButtonProps>(({
   return (
     <Button
       ref={ref}
+      data-danger={danger}
       {...props}
       leftSection={leftSection}
       disabled={disabled}

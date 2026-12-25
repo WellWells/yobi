@@ -6,16 +6,10 @@ import { IPC } from '../../shared/types';
 import type { ComposerEditorEventPayload, ExternalEditorSettings } from '../../shared/types';
 import { config, saveConfig } from '../config';
 import { getMainWindow, sendLog, sendToRenderer } from '../helpers';
-import { openEditorSession, type EditorSession } from '../externalEditor';
+import { EDITOR_CODE_FILE_NAME, EDITOR_FILE_NAME, openEditorSession, type EditorSession } from '../externalEditor';
 import { editorChoiceFor, editorSettingsSnapshot, normalizeEditorChoice } from '../editorPresets';
 
-let active: { id: string; session: EditorSession } | null = null;
-
-async function dropActive(): Promise<void> {
-  const previous = active;
-  active = null;
-  await previous?.session.finish();
-}
+const sessions = new Map<string, EditorSession>();
 
 function returnToComposer(): void {
   const win = getMainWindow();
@@ -33,9 +27,8 @@ export function applyEditorSettings(update: unknown): ExternalEditorSettings {
 }
 
 export function registerComposerEditorHandlers(): void {
-  ipcMain.handle(IPC.COMPOSER_EDITOR_OPEN, async (_event, text: unknown): Promise<string | null> => {
+  ipcMain.handle(IPC.COMPOSER_EDITOR_OPEN, async (_event, text: unknown, kind: unknown): Promise<string | null> => {
     if (typeof text !== 'string') return null;
-    await dropActive();
     const id = randomUUID();
     const choice = editorChoiceFor(config.externalEditor, config.externalEditorCommand);
     if (config.externalEditor && config.externalEditor !== 'custom' && choice.kind === 'auto') {
@@ -43,14 +36,14 @@ export function registerComposerEditorHandlers(): void {
     }
     try {
       const session = await openEditorSession(text, (event) => {
-        if (event.kind !== 'saved' && active?.id === id) active = null;
+        if (event.kind !== 'saved') sessions.delete(id);
         if (event.kind === 'failed') sendLog(`⚠️ External editor failed: ${event.detail}`);
         if (event.kind === 'closed') returnToComposer();
         const payload: ComposerEditorEventPayload = { id, ...event };
         sendToRenderer(IPC.COMPOSER_EDITOR_EVENT, payload);
-      }, { choice });
+      }, { choice, fileName: kind === 'code' ? EDITOR_CODE_FILE_NAME : EDITOR_FILE_NAME });
       if (!session.isOpen()) return null;
-      active = { id, session };
+      sessions.set(id, session);
       return id;
     } catch (err: unknown) {
       sendLog(`⚠️ External editor failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -59,10 +52,10 @@ export function registerComposerEditorHandlers(): void {
   });
 
   ipcMain.handle(IPC.COMPOSER_EDITOR_FINISH, async (_event, id: unknown): Promise<string | null> => {
-    if (!active || active.id !== id) return null;
-    const { session } = active;
-    active = null;
-    return session.finish();
+    if (typeof id !== 'string') return null;
+    const text = await sessions.get(id)?.finish() ?? null;
+    sessions.delete(id);
+    return text;
   });
 
   ipcMain.handle(IPC.COMPOSER_EDITOR_SETTINGS_GET, (): ExternalEditorSettings =>
@@ -71,8 +64,7 @@ export function registerComposerEditorHandlers(): void {
   ipcMain.handle(IPC.COMPOSER_EDITOR_SETTINGS_SET, (_event, update: unknown): ExternalEditorSettings => applyEditorSettings(update));
 
   app.on('will-quit', () => {
-    if (!active) return;
-    rmSync(path.dirname(active.session.file), { recursive: true, force: true });
-    active = null;
+    for (const session of sessions.values()) rmSync(path.dirname(session.file), { recursive: true, force: true });
+    sessions.clear();
   });
 }

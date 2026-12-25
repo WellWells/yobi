@@ -15,6 +15,7 @@ export interface LineAccountToolHost {
   setScope?(arg: string): Promise<string>;
   follows?(): Promise<NativeFollowState[]>;
   sync?(req: NativeSyncRequest): Promise<NativeSyncReply>;
+  pcSignedOut?(): Promise<boolean>;
 }
 
 const ACCOUNT_ARG = 'its number, pc, id, email, label or name from line_accounts';
@@ -26,7 +27,7 @@ export const LINE_ACCOUNT_TOOLS: Tool[] = [
       + 'LINE for PC comes first when its data is on this computer, then the accounts signed in from Yobi. account is what the other tools take as account (so is a row\'s number, from 1). '
       + 'scope = the accounts a request covers when it names none: all (every account) or one; line_switch_account changes it. '
       + 'sync (accounts signed in from Yobi): running = following LINE live; ended = LINE ended the sign-in (sign in again in Settings); last_error = why the last try failed. '
-      + 'signed_out = only its kept history can be read. same_as = the same LINE user as that row: LINE keeps one computer signed in per user, so use the one that is signed in; the other has nothing more.',
+      + 'signed_out = only its kept history can be read (pc: LINE for PC is open but signed out, so nothing new arrives there). same_as = the same LINE user as that row: LINE keeps one computer signed in per user, so use the one that is signed in; the other has nothing more.',
     inputSchema: { type: 'object', properties: {} },
     annotations: { readOnlyHint: true },
   },
@@ -69,7 +70,7 @@ function syncState(state: NativeFollowState | undefined, ended: boolean): Record
   };
 }
 
-function accountRow(a: LineAccountInfo, list: readonly LineAccountInfo[], follows: readonly NativeFollowState[]): Record<string, unknown> {
+function accountRow(a: LineAccountInfo, list: readonly LineAccountInfo[], follows: readonly NativeFollowState[], pcSignedOut: boolean): Record<string, unknown> {
   const same = sameUserAs(a, list);
   return {
     account: a.handle,
@@ -77,7 +78,7 @@ function accountRow(a: LineAccountInfo, list: readonly LineAccountInfo[], follow
     kind: a.kind,
     ...(a.name ? { name: a.name } : {}),
     ...(a.email ? { email: a.email } : {}),
-    ...(a.signedOut ? { signed_out: true } : {}),
+    ...(a.signedOut || (a.kind === 'pc' && pcSignedOut) ? { signed_out: true } : {}),
     ...(same ? { same_as: same.handle } : {}),
     ...(a.kind === 'native' ? { sync: syncState(follows.find((f) => f.account === a.id), a.ended === true) } : {}),
   };
@@ -93,8 +94,8 @@ function scopeName(scope: string, list: readonly LineAccountInfo[]): string {
 }
 
 async function listAccounts(host: Host): Promise<unknown> {
-  const [list, scope, follows] = await Promise.all([listOf(host), host.scope?.() ?? LINE_SCOPE_ALL, host.follows?.() ?? []]);
-  return { scope: scopeName(scope, list), accounts: list.map((a) => accountRow(a, list, follows)) };
+  const [list, scope, follows, pcSignedOut] = await Promise.all([listOf(host), host.scope?.() ?? LINE_SCOPE_ALL, host.follows?.() ?? [], host.pcSignedOut?.() ?? false]);
+  return { scope: scopeName(scope, list), accounts: list.map((a) => accountRow(a, list, follows, pcSignedOut)) };
 }
 
 async function switchAccount(host: Host, args: Record<string, unknown>): Promise<unknown> {
@@ -120,7 +121,7 @@ async function syncAccounts(host: Host, args: Record<string, unknown>): Promise<
   const request = (a: LineAccountInfo): NativeSyncRequest => ({ account: a.id, ...(full ? { full: true } : {}), ...(messages > 0 ? { messages } : {}) });
   if (natives.length === 1) {
     const reply = await host.sync(request(natives[0]));
-    return withNotes(reply.result ?? {}, reply.notes ?? []);
+    return withNotes(reply.result ?? {}, [...(reply.notes ?? []), ...leftOut(accounts, natives)]);
   }
   const rows: unknown[] = [];
   const notes: string[] = [];
@@ -133,7 +134,18 @@ async function syncAccounts(host: Host, args: Record<string, unknown>): Promise<
       rows.push({ account: a.handle, error: isLineError(err) ? err.code : 'ERROR', message: err instanceof Error ? err.message : String(err) });
     }
   }
-  return withNotes(rows, notes);
+  return withNotes(rows, [...notes, ...leftOut(accounts, natives)]);
+}
+
+function leftOut(accounts: readonly LineAccountInfo[], synced: readonly LineAccountInfo[]): string[] {
+  const left = accounts.filter((a) => !synced.includes(a));
+  if (left.length === 0) return [];
+  return [
+    `note: only ${synced.map((a) => a.handle).join(', ')} was synced`,
+    ...left.map((a) => `note: not synced: ${a.handle} (${a.kind === 'pc'
+      ? 'LINE for PC syncs itself, only while it is open and signed in; line_status says how old its data is'
+      : 'signed out: the user signs in again under Settings, LINE connector'})`),
+  ];
 }
 
 function withNotes(value: unknown, notes: readonly string[]): unknown {

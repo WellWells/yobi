@@ -1,9 +1,10 @@
 import { randomBytes } from 'node:crypto';
 import { LineError, isLineError } from './errors';
 import { checkFileTypes } from './lineFileTypes';
-import { claimSend, findSent, freshReader, isNativeSource, nativeOutcomeError, sendText, sourceOf, verifySent, VERIFY_SKEW_MS, type SendDeps, type SentMatch } from './lineSend';
+import type { SendGate } from './approvedSend';
+import { assertMayGo, claimSend, findSent, freshReader, isNativeSource, nativeOutcomeError, sendText, sourceOf, verifySent, VERIFY_SKEW_MS, type SendDeps, type SentMatch } from './lineSend';
 import type { FileSend, PreparedFile } from './lineSendFilePrep';
-import { ACTION_FILE, appendSendOutcome, dryRunDuplicate, outcome, recentDuplicate, type SendLogEntry } from './lineSendLog';
+import { ACTION_FILE, appendSendOutcome, dryRunDuplicate, outcome, recentDuplicate, REFUSED_AS_DUPLICATE, type SendLogEntry } from './lineSendLog';
 import { buildNativeFileRequest, nativeFileProbe } from './lineSendNative';
 import { replyTarget, type ReplyTarget } from './lineSendReply';
 import { CONTENT_FILE, CONTENT_IMAGE, readySendKeys, resolveSendTarget, type SendPlan } from './lineSendText';
@@ -18,6 +19,8 @@ export type SendFilesDeps = SendDeps;
 
 export interface SendFilesOptions {
   files: PreparedFile[];
+  authorize?: SendGate;
+  signal?: AbortSignal;
   dryRun: boolean;
   allowDuplicate?: boolean;
   text?: string;
@@ -101,6 +104,7 @@ export async function sendFiles(reader: LineReader, to: string, opts: SendFilesO
   const jobs = opts.files;
   if (jobs.length === 0) throw new LineError('INVALID_ARGUMENT', 'no files to send');
   const { chatId, toName, chatType, from, contactWarning } = resolveSendTarget(reader, to, 'line_send with file');
+  for (const [at, j] of jobs.entries()) await opts.authorize?.(from, chatId, { tags: [], file: { path: j.file.path, at } });
   if (contactWarning) notify(`note: ${contactWarning}`);
   let replyTo = opts.replyTo ?? '';
   const reply = replyTo ? replyTarget(freshReader(deps) ?? reader, chatId, replyTo) : undefined;
@@ -134,21 +138,23 @@ export async function sendFiles(reader: LineReader, to: string, opts: SendFilesO
     if (first !== undefined) {
       const msg = `${j.file.name} is the same file as ${first} in this send`;
       if (!opts.dryRun) throw new LineError('DUPLICATE_SEND', `${msg}; add allow_duplicate only if you really mean to send it twice`);
-      notify(`note: ${msg}; a real send will be refused with DUPLICATE_SEND unless allow_duplicate`);
+      notify(`note: ${msg}; ${REFUSED_AS_DUPLICATE}`);
     }
     inBatch.set(j.file.sha256, j.file.name);
     const key = { account: from, to: chatId, action: ACTION_FILE, sha256: j.file.sha256 };
     const dup = opts.dryRun ? await dryRunDuplicate(deps.storeDir, key, deps.now()) : await recentDuplicate(deps.storeDir, key, deps.now());
     if (!dup) continue;
     if (opts.dryRun) {
-      notify(`note: ${j.file.name} went to this chat at ${dup.time} (${outcome(dup)}); a real send will be refused with DUPLICATE_SEND unless allow_duplicate`);
+      notify(`note: ${j.file.name} went to this chat at ${dup.time} (${outcome(dup)}); ${REFUSED_AS_DUPLICATE}`);
     } else {
       throw new LineError('DUPLICATE_SEND', `the same file (${j.file.name}) was already sent, or possibly sent, to ${dup.to} at ${dup.time} (${outcome(dup)}); check with line_get_history with chat_id ${dup.to} and add allow_duplicate only if you really mean to send it again`);
     }
   }
+  const own = new Set([from, ...reader.ownIds()]);
   if (opts.text) {
     plan.text_message = await sendText(reader, chatId, opts.text, {
       dryRun: opts.dryRun, allowDuplicate: opts.allowDuplicate, ...(replyTo ? { replyTo } : {}), notify,
+      authorize: opts.authorize, signal: opts.signal,
     }, deps);
     delete plan.reply_to;
     replyTo = '';
@@ -178,17 +184,26 @@ export async function sendFiles(reader: LineReader, to: string, opts: SendFilesO
     plan.sender_key_id = res.senderKeyId;
     plan.receiver_key_id = res.receiverKeyId;
   };
-  const own = new Set([from, ...reader.ownIds()]);
   const photos = opts.album ? jobs.filter((j) => j.contentType === CONTENT_IMAGE) : [];
   const albumId = photos.length > 1 ? newAlbumId(deps.now(), random) : '';
   let softError: unknown;
   for (const [i, j] of jobs.entries()) {
+    let refused = false;
+    const mayGo = async (): Promise<void> => {
+      try {
+        await assertMayGo(opts, deps, { from, chatId }, { tags: [], file: { path: j.file.path, at: i } });
+      } catch (err) {
+        refused = true;
+        throw err;
+      }
+    };
     const seq = albumId ? photos.indexOf(j) + 1 : 0;
     const album = seq > 0 ? { gid: albumId, seq, total: photos.length } : undefined;
     try {
-      plan.files.push(await sendOneFile({ reader, deps, j, chatId, from, relatedId: i === 0 ? replyTo : '', album, own, tokens, allowDuplicate: opts.allowDuplicate === true, notify, source: native ? source : undefined, sealed }));
+      plan.files.push(await sendOneFile({ reader, deps, j, chatId, from, relatedId: i === 0 ? replyTo : '', album, own, tokens, allowDuplicate: opts.allowDuplicate === true, notify, mayGo, signal: opts.signal, source: native ? source : undefined, sealed }));
       plan.sent_count++;
     } catch (err) {
+      if (refused) return stop(i, err);
       const { code, message } = errorParts(err);
       plan.files.push({ ...j.file, status: code === 'SEND_UNCERTAIN' ? 'uncertain' : 'failed', error: message });
       if (!isNotSent(err)) return stop(i + 1, err);
@@ -221,6 +236,8 @@ interface OneFile {
   tokens: string[];
   allowDuplicate: boolean;
   notify: (note: string) => void;
+  mayGo: () => Promise<void>;
+  signal?: AbortSignal;
   source?: { source?: 'native'; account?: string };
   sealed?: (res: NativeSendResult, resealed: boolean) => void;
 }
@@ -234,7 +251,7 @@ async function sendOneFile(a: OneFile): Promise<FileSend> {
   const match: SentMatch = { chatId, own: a.own, sinceMs: createdTime - VERIFY_SKEW_MS, serverID: '', text: '', relatedId, oid: '' };
   const before = a.source ? new Set<string>() : findSent(freshReader(deps) ?? reader, match);
   const entry: SendLogEntry = { account: from, to: chatId, action: ACTION_FILE, sha256: j.file.sha256, length: Math.min(j.file.bytes, 2 ** 31 - 1), result: '', client_message_id: id };
-  await claimSend(deps, entry, a.allowDuplicate);
+  await claimSend(deps, entry, a.allowDuplicate, a.mayGo);
 
   let res: NativeSendResult | undefined;
   let error: LineError | undefined;
@@ -279,7 +296,7 @@ async function sendOneFile(a: OneFile): Promise<FileSend> {
   match.serverID = serverID;
   match.oid = res.oid ?? '';
   a.sealed?.(res, sentId !== id);
-  out.verified = a.source ? res.verified === true : await verifySent(deps, match, before);
+  out.verified = a.source ? res.verified === true : await verifySent(deps, match, before, a.signal);
   if (out.verified && j.contentType === CONTENT_FILE) {
     const expires = storedExpire(deps, chatId, res.oid ?? '');
     if (expires > 0) out.expires_at = tsToIso(expires) ?? undefined;

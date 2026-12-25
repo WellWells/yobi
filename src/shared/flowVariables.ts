@@ -1,5 +1,7 @@
 import type { BotPlatform, FlowDefinition, FlowVariable, FlowVariableOption, FlowVariableType } from './types';
 import { FLOW_VARIABLE_TYPES, parseBotPlatform } from './types';
+import { splitSymbols } from './flowListTerms';
+import { plainNumber } from './ifCondition';
 
 export const FLOW_VAR_PREFIX = 'var';
 
@@ -76,6 +78,8 @@ function sanitizeVariable(raw: unknown): FlowVariable | null {
     if (obj.multiline === true) variable.multiline = true;
     const placeholder = coerceString(obj.placeholder);
     if (placeholder) variable.placeholder = placeholder;
+    const maxItems = coerceString(obj.maxItems).trim();
+    if (type === 'text' && /^[1-9]\d*$/.test(maxItems)) variable.maxItems = maxItems;
   }
 
   if (type === 'select') {
@@ -134,8 +138,34 @@ export function sanitizeFlowVariables(raw: unknown): FlowVariable[] {
   return variables;
 }
 
-export function missingRequiredVariables(flow: FlowDefinition): FlowVariable[] {
-  return (flow.variables ?? []).filter((v) => v.required && !v.value.trim());
+export function isUnreadableNumber(variable: FlowVariable, value: string): boolean {
+  return variable.type === 'number' && value.trim() !== '' && plainNumber(value) === null;
+}
+
+export function numberBound(raw: string | undefined): number | undefined {
+  const bound = raw?.trim() ? Number(raw) : Number.NaN;
+  return Number.isFinite(bound) ? bound : undefined;
+}
+
+export function isOutOfRange({ min, max }: Pick<FlowVariable, 'min' | 'max'>, number: number): boolean {
+  return number < (numberBound(min) ?? -Infinity) || number > (numberBound(max) ?? Infinity);
+}
+
+export type SettingProblem = 'blank' | 'notNumber' | 'outOfRange' | 'tooMany';
+
+export function settingProblem(variable: FlowVariable, value = variable.value): SettingProblem | null {
+  if (!value.trim()) return variable.required ? 'blank' : null;
+  if (isUnreadableNumber(variable, value)) return 'notNumber';
+  if (variable.type === 'number' && isOutOfRange(variable, plainNumber(value) ?? 0)) return 'outOfRange';
+  if (variable.maxItems && splitSymbols(value.replace(/[;；]/g, ',')).length > Number(variable.maxItems)) return 'tooMany';
+  return null;
+}
+
+export function missingRequiredVariables(flow: FlowDefinition, runContext?: Readonly<Record<string, string>>): FlowVariable[] {
+  return (flow.variables ?? []).filter((v) => {
+    if (!v.required) return false;
+    return settingProblem(v, runContext?.[`${FLOW_VAR_PREFIX}.${v.key}`] ?? v.value) !== null;
+  });
 }
 
 export function cloneFlowVariables(variables: FlowVariable[] | undefined): FlowVariable[] | undefined {

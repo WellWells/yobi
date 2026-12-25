@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Menu as MMenu, Text } from '@mantine/core';
-import { Search } from 'lucide-react';
+import { Text } from '@mantine/core';
+import { Menu as MMenu } from '../../AppMenu';
+import { Info, Search } from 'lucide-react';
 import type { ConversationDoc } from '../../../../../shared/conversationDoc';
+import { useHandheld } from '../../../hooks/useHandheld';
 import { buildInputStyles } from '../../inputStyles';
 import { menuDropdownOf, menuItemsOf, setMenuActive } from '../translate/menuSearchNav';
 import { HeaderMenuActions } from './HeaderMenuActions';
@@ -36,6 +38,7 @@ export const HeaderMenuDropdown: React.FC<HeaderMenuDropdownProps> = ({
   t, filePath, fileContent, conversation, captureBusy, onOpenCaptureDialog, onOpenShareDialog,
   onStartRewrite, leadingAction, showLayout: layoutWanted, onOpenInfo, onOpenHistory, onSaveAsSkill, translateMenu, translateMenuLabel, onClose,
 }) => {
+  const handheld = useHandheld();
   const [query, setQuery] = useState('');
   const showLayout = (layoutWanted ?? true) && Boolean(fileContent);
 
@@ -63,6 +66,35 @@ export const HeaderMenuDropdown: React.FC<HeaderMenuDropdownProps> = ({
     const dropdown = menuDropdownOf(searchRef.current);
     setMenuActive(dropdown, firstSearchMatch(menuItemsOf(dropdown)));
   }, [plan]);
+
+  if (handheld) {
+    return (
+      <>
+        <HeaderMenuActions
+          t={t}
+          filePath={filePath}
+          fileContent={fileContent}
+          conversation={conversation}
+          captureBusy={captureBusy}
+          onOpenCaptureDialog={onOpenCaptureDialog}
+          onOpenShareDialog={onOpenShareDialog}
+          onStartRewrite={onStartRewrite}
+          leadingAction={leadingAction?.node}
+          onOpenHistory={onOpenHistory}
+          onSaveAsSkill={onSaveAsSkill}
+          translateMenu={translateMenu}
+          searching={false}
+          show={show}
+          onClose={onClose}
+        />
+        {onOpenInfo && conversation && conversation.turns.length > 0 && (
+          <MMenu.Item leftSection={<Info size={14} />} data-header-info onClick={() => { onOpenInfo(); onClose(); }}>
+            {t('chat.info.title')}
+          </MMenu.Item>
+        )}
+      </>
+    );
+  }
 
   return (
     <>

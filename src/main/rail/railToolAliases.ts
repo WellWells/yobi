@@ -21,7 +21,10 @@ export function enumAliases(groups: Readonly<Record<string, readonly string[]>>)
 }
 
 export const FROM_NAMES = alsoNamed('origin', 'source', 'start', 'start_station', 'departure', 'departure_station', 'from_station');
-export const TO_NAMES = alsoNamed('destination', 'dest', 'end', 'end_station', 'arrival', 'arrival_station', 'to_station');
+export const TO_NAMES = alsoNamed('destination', 'dest', 'target', 'end', 'end_station', 'arrival', 'arrival_station', 'to_station');
+
+export const DATE_NAMES = alsoNamed('search_date', 'query_date', 'departure_date', 'depart_date', 'travel_date', 'day');
+export const TIME_NAMES = alsoNamed('search_time', 'query_time', 'departure_time', 'depart_time', 'start_time', 'time_after', 'depart_after');
 
 export const TIME_IS_ALIASES = enumAliases({
   depart: ['after', 'departure', 'depart_after', 'leave', 'leave_at', 'leave_after', '出發'],

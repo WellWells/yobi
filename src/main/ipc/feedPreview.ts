@@ -1,7 +1,7 @@
 import { ipcMain } from 'electron';
 import { IPC } from '../../shared/types';
 import type { FeedPreviewResult } from '../../shared/feedPreview';
-import { previewFeed } from '../feedPreview';
+import { findSiteFeeds, previewFeed } from '../feedPreview';
 import { getLangCache } from '../i18n';
 import { createPreviewSlots } from './previewSlots';
 import type { FeedKindsResult, FeedSkipTryResult } from '../../shared/feedSkip';
@@ -44,6 +44,7 @@ export async function handleTrySkip(event: unknown, raw: unknown, ask: SetupAsk 
 }
 
 export function registerFeedPreviewHandlers(): void {
+  ipcMain.handle(IPC.RSS_DISCOVER_FEED, (_event, siteUrl: unknown) => findSiteFeeds(text(siteUrl), getLangCache()));
   ipcMain.handle(IPC.RSS_PREVIEW_FEED, (event, request: unknown) => handleFeedPreview(event, request));
   ipcMain.handle(IPC.RSS_CANCEL_PREVIEW, (event, slot: unknown) => {
     slots.cancel(event, slot);

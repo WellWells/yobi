@@ -1,15 +1,18 @@
 import React from 'react';
-import { Group, Text } from '@mantine/core';
+import { Flex, Group, Text } from '@mantine/core';
 import { useShallow } from 'zustand/react/shallow';
 import { useAppStore } from '../../store/appStore';
 import { useI18nStore } from '../../store/i18nStore';
 import { YobiMark } from '../../config/brandIcons';
 import { readLastActivity } from '../../utils/lastActivity';
+import { isWebClient } from '../../utils/webClient';
+import { useHandheld } from '../../hooks/useHandheld';
 import { ShortcutHint } from '../ShortcutHint';
 import type { ShortcutId } from '../../../../shared/shortcuts';
 import { resolveGreeting } from './greeting';
 
 export const WelcomeScreen: React.FC = () => {
+  const handheld = useHandheld();
   const userNickname = useAppStore((s) => s.userNickname);
   const { t, translations, enTranslations } = useI18nStore(
     useShallow((s) => ({ t: s.t, translations: s.translations, enTranslations: s.enTranslations })),
@@ -22,12 +25,22 @@ export const WelcomeScreen: React.FC = () => {
   }, readLastActivity());
 
   return (
-    <Group justify="center" gap={12} wrap="nowrap" px={20} pb={12}>
-      {greeting && <YobiMark size={32} />}
-      <Text fw={500} fz="var(--font-size-display)" lts="-0.01em" c="var(--mantine-color-text)" miw={0} truncate>
+    <Flex direction={handheld ? 'column' : 'row'} align="center" justify="center" gap={handheld ? 16 : 12} px={20} pb={12}>
+      {greeting && <YobiMark size={handheld ? 40 : 32} />}
+      {}
+      <Text
+        fw={500}
+        fz="var(--font-size-display)"
+        lh={1.35}
+        lts="-0.01em"
+        c="var(--mantine-color-text)"
+        ta={handheld ? 'center' : undefined}
+        miw={0}
+        style={{ textWrap: 'balance', overflowWrap: 'anywhere' }}
+      >
         {greeting}
       </Text>
-    </Group>
+    </Flex>
   );
 };
 
@@ -45,7 +58,7 @@ export const ShortcutRow: React.FC<{ id: ShortcutId; combo: string }> = ({ id, c
 export const WelcomeHints: React.FC = () => {
   const hotkey = useAppStore((s) => s.hotkey);
 
-  if (!hotkey) return null;
+  if (!hotkey || isWebClient()) return null;
   return (
     <Group justify="center" px={20} pt={10}>
       <ShortcutRow id="global.ask" combo={hotkey} />

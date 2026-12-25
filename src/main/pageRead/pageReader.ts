@@ -3,12 +3,12 @@ import { matchLink, postReadsAsPage, siteLabel } from '../../shared/linkSites/ro
 import { findPageSite, googleNewsArticleId, isWebLink, type PageSite } from '../../shared/pageSites';
 import { PrivateAddressRefusedError } from '../net/publicWebScope';
 import { isVerificationWall, verificationWallMessage } from '../net/verificationWall';
-import { MIN_ARTICLE_CHARS } from '../search/pageText';
+import { MIN_ARTICLE_CHARS } from '../search/discussionPage';
 import { GoogleNewsLinkError } from './googleNewsLink';
 import { readBySite } from './readers';
 import { readThroughLinkedApi } from './readers/linkedApi';
 import { apiReaderFor, attachmentAddress, isApiFailure, isUsableMore, moreAddresses, pageOfApiAnswer, pageOfAttachment, pageOfMoreAnswers, type PageApiReader } from './readers/api';
-import { MIN_COMPLETE_CHARS, extractPageText, extractPlainText, type PageText } from './pageExtract';
+import { MIN_COMPLETE_CHARS, MIN_SITE_COMPLETE_CHARS, extractPageText, extractPlainText, type PageText } from './pageExtract';
 import { readPdfText } from '../flow/skills/pdfText';
 import { FlowUserError } from '../flow/userError';
 import { MAX_CONTENT_CHARS } from '../urlParser';
@@ -54,7 +54,6 @@ export interface PageReaderDeps {
 const NAME_NOT_FOUND = /\bENOTFOUND\b|ERR_NAME_NOT_RESOLVED|could not resolve host/i;
 const HTML_TYPE = /^(?:text\/html|application\/xhtml\+xml)\b/i;
 const TEXT_TYPE = /^text\/(?:plain|markdown)\b/i;
-const MIN_SITE_COMPLETE_CHARS = 200;
 
 function reasonText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);

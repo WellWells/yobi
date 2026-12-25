@@ -10,6 +10,7 @@ export interface LineWatermark {
 
 export interface LineWatermarkFile {
   chats: Record<string, LineWatermark>;
+  readAt?: string;
 }
 
 export const GLOBAL_WATERMARK_KEY = '*';
@@ -18,7 +19,8 @@ export function readWatermarkFile(raw: unknown): LineWatermarkFile {
   if (!raw || typeof raw !== 'object') return { chats: {} };
   const chats = (raw as LineWatermarkFile).chats;
   if (!chats || typeof chats !== 'object') return { chats: {} };
-  return { chats };
+  const { readAt } = raw as LineWatermarkFile;
+  return { chats, ...(typeof readAt === 'string' && !Number.isNaN(Date.parse(readAt)) ? { readAt } : {}) };
 }
 
 export const WATERMARK_OVERLAP_MS = 600_000;
@@ -30,6 +32,8 @@ export interface TranscriptLabels {
   file: string;
   location: string;
   contact: string;
+  unsent: string;
+  event: string;
   other: string;
   me: string;
 }
@@ -40,6 +44,8 @@ const PLACEHOLDER_BY_TYPE: Record<string, keyof TranscriptLabels> = {
   audio: 'audio',
   location: 'location',
   contact: 'contact',
+  unsent: 'unsent',
+  event: 'event',
 };
 
 const DATE_CHARS = 10;

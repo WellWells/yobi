@@ -71,8 +71,9 @@ export const NetflixBrowserRow: React.FC<Props> = ({ t }) => {
 
   return (
     <Stack gap={6}>
-      <Group justify="space-between" align="center" wrap="nowrap" gap={10}>
-        <Text fz="var(--font-size-sm)" c="dimmed" lh={1.5} miw={0}>
+      {}
+      <Group justify="space-between" align="center" wrap="wrap" gap={10}>
+        <Text fz="var(--font-size-sm)" c="dimmed" lh={1.5} flex="1 1 240px">
           {t('settings.mcp.netflix.browser.hint')}
         </Text>
         <FitSelectDropdown

@@ -39,6 +39,32 @@ async function pageText(page: PDFPageProxy): Promise<string> {
     .join('');
 }
 
+export interface PdfLayout {
+  texts: { text: string; x: number; y: number }[];
+  rules: { x: number; y: number; width: number }[];
+}
+
+const RULE = { maxHeight: 2, minWidth: 4, maxWidth: 30 } as const;
+
+export async function readPdfLayout(bytes: Uint8Array): Promise<PdfLayout> {
+  const { getDocumentProxy, getResolvedPDFJS } = await import('unpdf');
+  const pdf = await getDocumentProxy(new Uint8Array(bytes), { verbosity: 0, disableFontFace: true });
+  try {
+    const page = await pdf.getPage(1);
+    const [{ items }, drawn, { OPS }] = [await page.getTextContent(), await page.getOperatorList(), await getResolvedPDFJS()];
+    const texts = items.flatMap((item) => ('str' in item && item.str.trim() ? [{ text: item.str.trim(), x: item.transform[4] as number, y: item.transform[5] as number }] : []));
+    const rules = drawn.fnArray.flatMap((fn, i) => {
+      const box = fn === OPS.constructPath ? (drawn.argsArray[i] as [unknown, unknown, ArrayLike<number> | null])[2] : null;
+      if (!box) return [];
+      const [x, y, width, height] = [box[0], box[1], box[2] - box[0], box[3] - box[1]];
+      return height < RULE.maxHeight && width > RULE.minWidth && width < RULE.maxWidth ? [{ x, y, width }] : [];
+    });
+    return { texts, rules };
+  } finally {
+    await pdf.loadingTask.destroy();
+  }
+}
+
 async function showsText(page: PDFPageProxy, textOps: ReadonlySet<number>): Promise<boolean> {
   const list = await page.getOperatorList();
   return list.fnArray.some((fn) => textOps.has(fn));
@@ -55,7 +81,7 @@ function pdfError(err: unknown, name: string): FlowUserError {
   return new FlowUserError('flow.error.pdfInvalid', { name }, `file_read: "${name}" is not a readable PDF (${detail}).`);
 }
 
-export async function readPdfText(bytes: Uint8Array, name: string, limits: PdfLimits = PDF_LIMITS): Promise<string> {
+export async function readPdfText(bytes: Uint8Array, name: string, limits: PdfLimits = PDF_LIMITS, signal?: AbortSignal): Promise<string> {
   const { getDocumentProxy, getResolvedPDFJS } = await import('unpdf');
   let pdf: PDFDocumentProxy;
   try {
@@ -84,6 +110,7 @@ export async function readPdfText(bytes: Uint8Array, name: string, limits: PdfLi
       sections.push(text ? `${pdfPageMarker(n)}\n${text}` : pdfPageMarker(n));
       if (cut) break;
       await new Promise((resolve) => setImmediate(resolve));
+      signal?.throwIfAborted();
     }
     if (chars === 0) {
       const { OPS } = await getResolvedPDFJS();
@@ -98,6 +125,7 @@ export async function readPdfText(bytes: Uint8Array, name: string, limits: PdfLi
     if (cut || lastPage < total) sections.push(`--- truncated: text ends at page ${lastPage} of ${total} ---`);
     return sections.join('\n\n');
   } catch (err) {
+    signal?.throwIfAborted();
     throw err instanceof FlowUserError ? err : pdfError(err, name);
   } finally {
     await pdf.loadingTask.destroy();

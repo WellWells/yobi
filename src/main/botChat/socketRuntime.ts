@@ -5,20 +5,19 @@ import { t } from '../i18n';
 import { createBotRequestPace } from '../botRequestPace';
 import { getErrorMessage } from '../telegram/errors';
 import { BotConnectError, BotRetry, isFatalConnectError, type BotRetryTiming } from './botRetry';
+import type { ChoicePress } from './buttons';
 import { BotChatRouter } from './router';
 import type { BotChatEvent, BotChatOutput, BotChatRouterDeps, BotPairingProfileInput } from './types';
 
 export interface SocketBotOutgoing {
   text: string;
   files?: readonly string[];
+  imageCompression?: string;
+  required?: true;
+  signal?: AbortSignal;
   pictures?: readonly string[];
   buttons?: ReadonlyArray<{ label: string; line: string; rowStart?: boolean }>;
   replyTo?: string;
-}
-
-export function withPictureLinks(message: SocketBotOutgoing): SocketBotOutgoing {
-  const pictures = message.pictures ?? [];
-  return pictures.length === 0 ? message : { ...message, text: [message.text, ...pictures].filter(Boolean).join('\n') };
 }
 
 type RouterOwned = 'platform' | 'output' | 'pace' | 'ownerCommands';
@@ -44,6 +43,7 @@ export abstract class SocketBotRuntime<E extends BotChatEvent> {
   private loggedFailure = '';
   private readonly retry: BotRetry;
   private readonly addressedPending = new Set<string>();
+  private connection = new AbortController();
 
   protected constructor(readonly platform: SocketBotPlatform, protected readonly deps: SocketBotRuntimeDeps<E>) {
     const {
@@ -94,6 +94,11 @@ export abstract class SocketBotRuntime<E extends BotChatEvent> {
 
   protected abstract connect(secrets: Record<string, string>, automatic: boolean): Promise<SocketBotAccountInfo>;
   protected abstract disconnect(): Promise<void>;
+
+  protected get connectionSignal(): AbortSignal {
+    return this.connection.signal;
+  }
+
   abstract sendToChat(chatId: string, message: SocketBotOutgoing): Promise<void>;
 
   getSnapshot(): SocketBotRuntimeSnapshot {
@@ -110,16 +115,24 @@ export abstract class SocketBotRuntime<E extends BotChatEvent> {
     return this.status === 'running';
   }
 
+  ready(): Promise<void> {
+    return this.retry.ready();
+  }
+
   async sendWhenReady(chatId: string, message: SocketBotOutgoing): Promise<void> {
-    await this.retry.ready();
+    await this.ready();
     await this.sendToChat(chatId, message);
+  }
+
+  protected connectsSettled(): Promise<void> {
+    return this.lock.runExclusive(async () => undefined);
   }
 
   async syncWithConfig(): Promise<void> {
     await this.sync(false);
   }
 
-  private sync(automatic: boolean): Promise<void> {
+  private sync(automatic: boolean, anew = false): Promise<void> {
     return this.retry.track(this.lock.runExclusive(async () => {
       const secrets = this.deps.getSecrets();
       const complete = Object.values(secrets).every((value) => value.trim());
@@ -132,12 +145,13 @@ export abstract class SocketBotRuntime<E extends BotChatEvent> {
         return;
       }
       const fingerprint = JSON.stringify(secrets);
-      if (this.status === 'running' && this.currentSecrets === fingerprint) return;
+      if (!anew && this.status === 'running' && this.currentSecrets === fingerprint) return;
       await this.stopInternal();
       if (!automatic) {
         this.errorMessage = '';
         this.setStatus('starting');
       }
+      this.connection = new AbortController();
       try {
         this.account = await this.connect(secrets, automatic);
         this.currentSecrets = fingerprint;
@@ -147,16 +161,15 @@ export abstract class SocketBotRuntime<E extends BotChatEvent> {
         this.setStatus('running');
         this.deps.onLog(`[${this.platform}] connected as ${this.account.name} (${this.account.id})`);
       } catch (err: unknown) {
-        await this.disconnect().catch(() => undefined);
+        await this.endConnection().catch(() => undefined);
         this.wentDown(err);
       }
     }));
   }
 
   async reconnect(): Promise<void> {
-    this.currentSecrets = '';
     this.retry.stop();
-    await this.sync(false);
+    await this.sync(false, true);
   }
 
   async shutdown(): Promise<void> {
@@ -168,6 +181,7 @@ export abstract class SocketBotRuntime<E extends BotChatEvent> {
   }
 
   protected fail(message: string): void {
+    void this.endConnection().catch(() => undefined);
     this.wentDown(new BotConnectError(message, { fatal: true }));
   }
 
@@ -192,9 +206,15 @@ export abstract class SocketBotRuntime<E extends BotChatEvent> {
     this.currentSecrets = '';
     this.account = undefined;
     this.addressedPending.clear();
-    await this.disconnect().catch((err: unknown) => {
+    this.router.images.clear();
+    await this.endConnection().catch((err: unknown) => {
       this.deps.onLog(`[${this.platform}] disconnect failed: ${err instanceof Error ? err.message : String(err)}`);
     });
+  }
+
+  private async endConnection(): Promise<void> {
+    this.connection.abort(new Error(`${BOT_PLATFORM_NAMES[this.platform]} bot is not running`));
+    await this.disconnect();
   }
 
   private setStatus(next: SocketBotRuntimeStatus): void {
@@ -220,6 +240,14 @@ export abstract class SocketBotRuntime<E extends BotChatEvent> {
 
   protected dispatchButtonLine(event: E): Promise<void> {
     return this.router.dispatchButtonLine(event);
+  }
+
+  protected dispatchAnswer(event: E, { text, waits }: Extract<ChoicePress, { kind: 'answer' }>): Promise<void> {
+    return this.router.dispatchAnswer({ ...event, text }, () => waits(this.pendingRunId(event)));
+  }
+
+  protected pendingRunId(event: E): string | null {
+    return this.deps.pendingAgentAskRunId?.(event.chatId, event.userId) ?? null;
   }
 
   async pairWithoutCode(user: BotPairingProfileInput): Promise<'paired' | 'alreadyPaired' | 'failed'> {

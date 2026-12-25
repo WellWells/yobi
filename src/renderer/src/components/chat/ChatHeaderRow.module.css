@@ -1,0 +1,9 @@
+.named > :nth-child(2) {
+  min-width: 50%;
+}
+
+@media (max-width: 359px) {
+  .named > :nth-child(2) {
+    min-width: 35%;
+  }
+}

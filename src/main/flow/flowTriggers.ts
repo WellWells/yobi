@@ -1,3 +1,4 @@
+import { AsyncResource } from 'node:async_hooks';
 import { globalShortcut } from 'electron';
 import cron from 'node-cron';
 import type { ScheduledTask } from 'node-cron';
@@ -39,6 +40,14 @@ function referencesMessageFiles(flow: FlowDefinition): boolean {
   return extractTemplateVariables(JSON.stringify(flow.steps)).some((name) => name.trim() === MESSAGE_FILES_VAR);
 }
 
+export function recipientsOf(flow: FlowDefinition): string {
+  const values = new Map((flow.variables ?? []).map(({ key, value }) => [`var.${key}`, value]));
+  const filled = (text: string): string => text.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (whole, name: string) => values.get(name) ?? whole).trim();
+  return JSON.stringify(flow.steps
+    .filter(({ type }) => type === 'bot' || type === 'line_send' || type === 'email_send')
+    .map(({ type, config }) => [type, ...['platform', 'account', 'chatId', 'chatIds', 'to'].map((field) => filled(config[field] ?? ''))]));
+}
+
 const CATCH_UP_WINDOW_MS = 7 * 24 * 60 * 60 * 1_000;
 
 const CATCH_UP_DELAY_MS = 5_000;
@@ -46,10 +55,12 @@ const CATCH_UP_DELAY_MS = 5_000;
 export interface TriggerFire {
   oneTimeSchedule?: boolean;
   onceKey?: string;
+  scheduledFlow?: FlowDefinition;
+  onceDue?: number;
   schedule?: boolean;
   systemEvent?: SystemEvent;
-  file?: boolean;
-  message?: boolean;
+  file?: () => boolean;
+  message?: () => boolean;
 }
 
 export type TriggerHandler = (
@@ -73,27 +84,20 @@ export class FlowTriggerRegistry {
     onWatchMissing?: (flowIds: string[]) => void,
     fileWatchFs: FileWatchFs = nodeFileWatchFs,
   ) {
-    this.onTrigger = onTrigger;
+    const own = new AsyncResource('FlowTriggers');
+    this.onTrigger = (...fired) => own.runInAsyncScope(() => onTrigger(...fired));
     this.system = new SystemTriggers((flowId, systemEvent) => this.onTrigger(flowId, undefined, { systemEvent }));
     this.files = new FileTriggers(
-      (flowId, filePath) => Promise.resolve(this.onTrigger(flowId, fileRunContext(filePath), { file: true })),
+      (flowId, filePath, stillWanted) => Promise.resolve(this.onTrigger(flowId, fileRunContext(filePath), { file: stillWanted })),
       onWatchMissing,
       fileWatchFs,
     );
-    this.messages = new MessageTriggers((flowId, context) => Promise.resolve(this.onTrigger(flowId, context, { message: true })));
+    this.messages = new MessageTriggers((flowId, context, stillHeard) => Promise.resolve(this.onTrigger(flowId, context, { message: stillHeard })));
     setActiveMessageTriggers(this.messages);
-  }
-
-  hearsMessages(flowId: string): boolean {
-    return this.messages.hears(flowId);
   }
 
   watchMissingFlowIds(): string[] {
     return this.files.missingFlowIds();
-  }
-
-  watchesFiles(flowId: string): boolean {
-    return this.files.watchesFiles(flowId);
   }
 
   fireStartup(): void {
@@ -121,7 +125,7 @@ export class FlowTriggerRegistry {
       } else if (trigger.type === 'file') {
         this.files.add(flow.id, flow.name, trigger, index);
       } else if (trigger.type === 'message') {
-        this.messages.add(flow.id, flow.name, trigger, referencesMessageFiles(flow));
+        this.messages.add(flow.id, flow.name, trigger, referencesMessageFiles(flow), recipientsOf(flow));
       }
     });
   }
@@ -192,7 +196,7 @@ export class FlowTriggerRegistry {
     let task: ScheduledTask | null = null;
     const run = (): void => {
       if (shouldExecuteCronTriggerNow(trigger)) {
-        this.fireSchedule(flow.id, mode === 'once' ? key : null);
+        this.fireSchedule(flow, trigger, mode === 'once' ? key : null);
         const firedAt = new Date().toISOString();
         patchTriggerState(key, mode === 'once' ? { lastRunAt: firedAt, onceFiredAt: firedAt, onceUnfinished: true } : { lastRunAt: firedAt });
         if (mode === 'once') void task?.stop();
@@ -233,7 +237,7 @@ export class FlowTriggerRegistry {
     const dueAt = saved?.nextRunAt ? Date.parse(saved.nextRunAt) : Number.NaN;
     const missedRecently = dueAt === due && Date.now() - dueAt <= CATCH_UP_WINDOW_MS;
     if (allowCatchUp && trigger.catchUpMissed && missedRecently) {
-      this.scheduleCatchUp(flow, key, true);
+      this.scheduleCatchUp(flow, trigger, key, true);
     } else {
       sendLog(`⏰ [Flow] One-time schedule for "${flow.name}" is in the past — skipped`);
     }
@@ -254,13 +258,13 @@ export class FlowTriggerRegistry {
     if (recorded > now || now - recorded > CATCH_UP_WINDOW_MS) return;
     const dueAt = firstAllowedRunBetween(task, trigger, recorded, now);
     if (dueAt === null || dueAt >= now) return;
-    this.scheduleCatchUp(flow, key, false);
+    this.scheduleCatchUp(flow, trigger, key, false);
   }
 
-  private scheduleCatchUp(flow: FlowDefinition, key: string, isOnce: boolean): void {
+  private scheduleCatchUp(flow: FlowDefinition, trigger: TriggerConfig, key: string, isOnce: boolean): void {
     const timer = setTimeout(() => {
       sendLog(`⏰ [Flow] Catching up a missed run for "${flow.name}"`);
-      this.fireSchedule(flow.id, isOnce ? key : null);
+      this.fireSchedule(flow, trigger, isOnce ? key : null);
       const firedAt = new Date().toISOString();
       patchTriggerState(key, isOnce ? { lastRunAt: firedAt, onceFiredAt: firedAt, onceUnfinished: true } : { lastRunAt: firedAt });
     }, CATCH_UP_DELAY_MS);
@@ -268,8 +272,10 @@ export class FlowTriggerRegistry {
     this.appendEntry(this.catchUpTimers, flow.id, timer);
   }
 
-  private fireSchedule(flowId: string, onceKey: string | null): void {
-    this.onTrigger(flowId, undefined, onceKey ? { oneTimeSchedule: true, onceKey } : { schedule: true });
+  private fireSchedule(flow: FlowDefinition, trigger: TriggerConfig, onceKey: string | null): void {
+    this.onTrigger(flow.id, undefined, onceKey
+      ? { oneTimeSchedule: true, onceKey, scheduledFlow: flow, onceDue: onceDueAt(trigger)?.getTime() }
+      : { schedule: true });
   }
 
   takeInterruptedOnce(): FlowDefinition[] {

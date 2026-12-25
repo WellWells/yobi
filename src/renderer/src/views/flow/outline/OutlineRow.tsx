@@ -1,9 +1,11 @@
 import React from 'react';
-import { ActionIcon, Box, Menu, Text, Tooltip } from '@mantine/core';
+import { ActionIcon, Box, Text, Tooltip } from '@mantine/core';
+import { Menu } from '../../../components/AppMenu';
 import { ChevronDown, ChevronRight, Copy, CornerLeftUp, EllipsisVertical, Trash, TriangleExclamationPoint } from 'lucide-react';
 import { DangerMenuItem } from '../../../components/DangerMenuItem';
 import { ProgressMark, type ProgressState } from '../../../components/ProgressMark';
 import { SKILL_ICON } from '../skills';
+import { fillTemplate } from '../../../../../shared/fillTemplate';
 import type { SkillType } from '../../../../../shared/types';
 import { readFlowStepColor } from '../../../../../shared/flowStepColor';
 import type { FlowStepColor } from '../../../../../shared/flowStepColor';
@@ -69,7 +71,7 @@ export const OutlineRow: React.FC<OutlineRowProps> = React.memo((props) => {
   const indent = levels * INDENT_PX;
   const corner = end && depth < MAX_INDENT_LEVEL && !context;
   const color = readFlowStepColor(props.color);
-  const colorLabel = color ? ` · ${t('flow.step.color')}: ${t(`flow.step.color.${color}`)}` : '';
+  const colorLabel = color ? ` · ${fillTemplate(t('common.labelValue'), { label: t('flow.step.color'), value: t(`flow.step.color.${color}`) })}` : '';
   const ids = React.useId();
   const numberId = `${ids}-number`;
   const nameId = `${ids}-name`;

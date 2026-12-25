@@ -34,6 +34,8 @@ export function brandFill(def: ThemeDef): string {
 
 export { BACKDROP_OPACITY };
 
+const BACKDROP = { defaultProps: { overlayProps: { backgroundOpacity: BACKDROP_OPACITY } } };
+
 export const KBD_SECONDARY = 'secondary';
 
 export const TOOLTIP_MAX_WIDTH = '20rem';
@@ -73,11 +75,8 @@ const baseTheme: MantineThemeOverride = {
         ? { tooltip: { width: 'max-content', maxWidth: TOOLTIP_MAX_WIDTH, overflowWrap: 'anywhere' } }
         : {}),
     },
-    Modal: {
-      defaultProps: {
-        overlayProps: { backgroundOpacity: BACKDROP_OPACITY },
-      },
-    },
+    Modal: BACKDROP,
+    Drawer: BACKDROP,
     Badge: {
       defaultProps: {
         radius: 'sm',

@@ -39,7 +39,6 @@ import { sharedGroupChatLog } from './groupChatArchive';
 import { createBotRequestPace } from '../botRequestPace';
 import type { ResolvedBuiltinCommand, ResolvedProviderCommand } from '../providerCommands';
 import type { BotBuiltinCommandKey, BotRunKind } from '../../shared/types';
-import type { MemoryNote } from '../../shared/userMemory';
 import type { BotCommandAccessMode } from '../../shared/botCommandAccess';
 import type { AgentAskShown, BotBuiltinRunResult, BotMessageSent } from '../botBuiltinCommands';
 import { t } from '../i18n';
@@ -63,9 +62,10 @@ import type { InviteDeps } from './inviteAdmin';
 import { InviteIssuers, tellInviteIssuer } from './inviteIssuers';
 import type { TelegramMessagingContext } from './messaging';
 import { telegramFetchCompat } from './fetchCompat';
-import { sendAnswerToTelegram, sendLeadPhotos } from '../chat/answerPictures';
+import { sendAnswerToTelegram, sendLeadPhotos, type AnswerSender } from '../chat/answerPictures';
 import { createTelegramRunStatus, type TelegramRunStatus } from './runStatus';
 import { beginBotRun, botRunKey } from '../botChat/activeRuns';
+import { isStillTold, type BotWork } from '../botChat/botWork';
 import { BotRetry, connectWithin } from '../botChat/botRetry';
 import { answerBeforeList } from '../botChat/videoList';
 import type { AgentRunWatch } from '../chat/agentCommand';
@@ -97,12 +97,13 @@ export interface TelegramRuntimeDeps {
   invites?: Omit<InviteDeps, 'rememberIssuer'>;
   onUse?: (user: PairingUserProfile, chatId: number) => void;
   getMenuAccess?: () => Promise<MenuAccountAccess[]>;
-  onTaskRequest: (request: TelegramTaskRequest) => Promise<{ taskId: string }>;
+  onTaskRequest: (request: TelegramTaskRequest) => Promise<{ taskId: string } | null>;
   onStatusRequest: () => string;
   onRestartApp?: () => void;
   onLog: (message: string) => void;
   onRuntime: (snapshot: TelegramRuntimeSnapshot) => void;
   getStrings: () => Record<string, string>;
+  imageToolsEnabled?: () => boolean;
   getProviderCommands: () => ResolvedProviderCommand[];
   getBuiltinCommands: () => ResolvedBuiltinCommand[];
   onBuiltinCommand: (
@@ -112,7 +113,7 @@ export interface TelegramRuntimeDeps {
     chatId: number,
     userId: number,
     onProgressText: (text: string) => void,
-    chat?: Pick<TelegramBuiltinRequest, 'replyTo' | 'recentChat' | 'chatRecap' | 'modelNamed' | 'attachments'> & { watch?: AgentRunWatch },
+    chat?: Pick<TelegramBuiltinRequest, 'replyTo' | 'recentChat' | 'chatRecap' | 'modelNamed' | 'attachments'> & { conversation?: number; watch?: AgentRunWatch },
   ) => Promise<BotBuiltinRunResult>;
   onAgentAnswer: (
     answer: string,
@@ -148,6 +149,7 @@ export interface TelegramRuntimeDeps {
   ) => Promise<{ taskId: string; result: Promise<FlowExecutionResult> }>;
   getEffectiveTargetUrl: () => string;
   getUploadFallbackUrl?: () => string;
+  transcribe?: (file: string, signal: AbortSignal) => Promise<string>;
   getByokContextBudgetChars: () => number;
 }
 
@@ -254,8 +256,12 @@ export class TelegramRuntime {
     return signal ? stoppableContext(this.msgCtx, signal) : this.msgCtx;
   }
 
+  ready(): Promise<void> {
+    return this.retry.ready();
+  }
+
   async sendProactive(chatId: number, text: string, extras?: BotSendExtras, signal?: AbortSignal): Promise<void> {
-    await this.retry.ready();
+    await this.ready();
     await this.tracked(chatId, () => messaging.sendProactive(this.sendContext(signal), chatId, text, extras));
   }
 
@@ -284,9 +290,9 @@ export class TelegramRuntime {
     await this.tracked(chatId, () => editProactiveText(this.sendContext(signal), chatId, messageId, text, extras));
   }
 
-  async sendProactiveAlbum(chatId: number, filePaths: string[], caption?: string, authorizedPaths?: string[], replyTo?: number, signal?: AbortSignal): Promise<void> {
+  async sendProactiveAlbum(chatId: number, filePaths: string[], caption?: string, authorizedPaths?: string[], replyTo?: number, signal?: AbortSignal, imageCompression?: string, asFiles?: boolean): Promise<void> {
     await this.retry.ready();
-    await this.tracked(chatId, () => messaging.sendProactiveAlbum(this.sendContext(signal), chatId, filePaths, caption, authorizedPaths, replyTo));
+    await this.tracked(chatId, () => messaging.sendProactiveAlbum(this.sendContext(signal), chatId, filePaths, caption, authorizedPaths, replyTo, imageCompression, asFiles));
   }
 
   stickerApi(): TelegramStickerApi {
@@ -299,12 +305,24 @@ export class TelegramRuntime {
     return api.deleteMessage(chatId, messageId).then(() => true, () => false);
   }
 
-  async sendPictureReply(target: TelegramReplyTarget, files: readonly string[], caption: string): Promise<boolean> {
-    return this.tracked(target.chatId, () => messaging.sendPictureReply(this.msgCtx, target, files, caption));
+  answering(signal: AbortSignal): AnswerSender {
+    return this.answerSender(this.sendContext(signal));
   }
 
-  async sendDocumentReply(target: TelegramReplyTarget, file: string, caption: string): Promise<boolean> {
-    return this.tracked(target.chatId, () => messaging.sendDocumentReply(this.msgCtx, target, file, caption));
+  private answerSender(mctx: TelegramMessagingContext): AnswerSender {
+    return {
+      sendTaskSuccess: (target, response, notes) => this.tracked(target.chatId, () => messaging.sendTaskSuccess(mctx, target, response, notes)),
+      sendPictureReply: (target, files, caption) => this.tracked(target.chatId, () => messaging.sendPictureReply(mctx, target, files, caption)),
+      sendDocumentReply: (target, file, caption) => this.tracked(target.chatId, () => messaging.sendDocumentReply(mctx, target, file, caption)),
+      sendProactiveFile: async (chatId, file, sendAs, caption, authorized) => {
+        await this.ready();
+        await this.tracked(chatId, () => messaging.sendProactiveFile(mctx, chatId, file, sendAs, caption, authorized));
+      },
+      sendProactiveAlbum: async (chatId, files, caption, authorized, replyTo) => {
+        await this.ready();
+        await this.tracked(chatId, () => messaging.sendProactiveAlbum(mctx, chatId, files, caption, authorized, replyTo));
+      },
+    };
   }
 
   private async tracked<T>(chatId: number, send: () => Promise<T>): Promise<T> {
@@ -378,6 +396,7 @@ export class TelegramRuntime {
       this.deps.onLog(`[telegram] could not read per-account command access: ${getErrorMessage(err)}`);
     }
     return {
+      imageToolsEnabled: this.deps.imageToolsEnabled?.() !== false,
       pairedUserIds: this.deps.getPairing().pairedUsers.map((user) => user.userId),
       accounts,
       onLog: this.deps.onLog,
@@ -404,10 +423,6 @@ export class TelegramRuntime {
     });
   }
 
-  async sendTaskSuccess(target: TelegramReplyTarget, response: string, memoryNotes?: readonly MemoryNote[]): Promise<void> {
-    await this.tracked(target.chatId, () => messaging.sendTaskSuccess(this.msgCtx, target, response, memoryNotes));
-  }
-
   async sendTaskError(
     target: TelegramReplyTarget,
     payload: { providerLabel: string; message: string },
@@ -426,24 +441,76 @@ export class TelegramRuntime {
     return { status, end };
   }
 
-  private async deliverBuiltinResult(target: TelegramReplyTarget, result: BotBuiltinRunResult): Promise<void> {
-    if (result.ok && result.videoList) {
-      const before = answerBeforeList(result);
-      if (before) await this.deliverBuiltinResult(target, before);
-      else await messaging.clearStaleAskButtons(this.msgCtx, target);
-      await messaging.sendVideoList(this.msgCtx, target, result.videoList, before !== null);
+  private async runRequest(
+    { work, replyTarget }: Pick<TelegramBuiltinRequest, 'work' | 'replyTarget'>,
+    input: string,
+    run: (status: TelegramRunStatus) => Promise<BotBuiltinRunResult | null>,
+  ): Promise<void> {
+    const { status, end } = this.startRunStatus(replyTarget, input);
+    const over = (): void => {
+      void status.close();
+      end();
+    };
+    work.signal.addEventListener('abort', over, { once: true });
+    let result: BotBuiltinRunResult | null = null;
+    try {
+      result = await run(status);
+    } catch (err: unknown) {
+      if (isStillTold(work)) throw err;
+      this.deps.onLog(`[telegram] a run already ${work.ended()} failed: ${getErrorMessage(err)}`);
+      return;
+    } finally {
+      over();
+    }
+    if (!isStillTold(work, result?.ended?.changed)) {
+      this.deps.onLog(`[telegram] a request of ${replyTarget.userId} was ${work.ended()} — its result is not sent`);
       return;
     }
-    await messaging.clearStaleAskButtons(this.msgCtx, target);
+    if (work.ended()) {
+      const told = { ...replyTarget, queuedMessageId: undefined };
+      if (result) await this.deliverBuiltinResult(this.msgCtx, told, result);
+      return;
+    }
+    await this.deliverWhileWanted(work, replyTarget, result);
+  }
+
+  private async deliverWhileWanted(work: BotWork, target: TelegramReplyTarget, result: BotBuiltinRunResult | null): Promise<void> {
+    let cut = false;
+    const mctx = stoppableContext(this.msgCtx, work.signal, () => { cut = true; });
+    try {
+      if (result) await this.deliverBuiltinResult(mctx, target, result);
+      else await messaging.sendTaskError(mctx, target, { providerLabel: '', message: t(this.deps.getStrings(), 'bot.builtin.notResumable') });
+    } catch (err: unknown) {
+      if (!cut) throw err;
+    }
+    if (!cut) return;
+    this.deps.onLog(`[telegram] a request of ${target.userId} was ${work.ended()} — the rest of its answer is not sent`);
+    if (!result?.changes || !isStillTold(work, true)) return;
+    await this.answerSender(this.msgCtx).sendTaskSuccess({ ...target, queuedMessageId: undefined }, result.changes);
+  }
+
+  private async deliverBuiltinResult(mctx: TelegramMessagingContext, target: TelegramReplyTarget, result: BotBuiltinRunResult): Promise<void> {
+    if (result.ok && result.videoList) {
+      const before = answerBeforeList(result);
+      if (before) await this.deliverBuiltinResult(mctx, target, before);
+      else await messaging.clearStaleAskButtons(mctx, target);
+      await messaging.sendVideoList(mctx, target, result.videoList, before !== null);
+      return;
+    }
+    const sender = this.answerSender(mctx);
+    await messaging.clearStaleAskButtons(mctx, target);
     const answered = result.ok && !result.question && !result.verbatim;
-    const replyTarget = await sendLeadPhotos(this, target, answered ? result.leadPhotos ?? [] : []);
+    const replyTarget = await sendLeadPhotos(sender, target, answered ? result.leadPhotos ?? [] : []);
+    const waiting = (): string | null => this.deps.pendingAgentAskRunId(target.chatId, target.userId);
     const sendText = async (): Promise<void> => {
-      const shown = await messaging.sendBuiltinReply(this.msgCtx, replyTarget, result);
-      if (!shown) this.dropAgentAsk(target.chatId, target.userId);
+      const asked = waiting();
+      if (await messaging.sendBuiltinReply(mctx, replyTarget, result)) return;
+      if (waiting() === asked) this.dropAgentAsk(target.chatId, target.userId);
+      await messaging.sendQuestionLost(mctx, replyTarget, result.providerLabel);
     };
     const files = answered && !result.placeCard ? result.files ?? [] : [];
     const documents = answered ? result.documents ?? [] : [];
-    await sendAnswerToTelegram(this, replyTarget, result.text, files, this.deps.getStrings(), sendText, documents);
+    await sendAnswerToTelegram(sender, replyTarget, result.text, files, this.deps.getStrings(), sendText, documents);
   }
 
   private dropAgentAsk(chatId: number, userId: number): void {
@@ -635,6 +702,7 @@ export class TelegramRuntime {
     const callbacks = new TelegramCallbackRouter(this.deps.onLog);
     const intake = attachTelegramHandlers(bot, {
       groupChat: this.groupChat,
+      imageToolsEnabled: this.deps.imageToolsEnabled,
       pace: this.pace,
       isPairedUser: pairingBridge.isPairedUser,
       consumePairingCode: (code, user) => {
@@ -650,6 +718,7 @@ export class TelegramRuntime {
       getBotToken: () => this.deps.getToken().trim(),
       getEffectiveTargetUrl: () => this.deps.getEffectiveTargetUrl(),
       getUploadFallbackUrl: () => this.deps.getUploadFallbackUrl?.() ?? '',
+      ...(this.deps.transcribe ? { transcribe: this.deps.transcribe } : {}),
       getByokContextBudgetChars: () => this.deps.getByokContextBudgetChars(),
       isAdminUser: (userId) => this.deps.isAdminUser(userId),
       ...(this.deps.canUseBuiltin ? { canUseBuiltin: this.deps.canUseBuiltin } : {}),
@@ -659,6 +728,7 @@ export class TelegramRuntime {
       ...(this.deps.canChat ? { canChat: this.deps.canChat } : {}),
       ...(this.deps.isFlowAdmin ? { isFlowAdmin: this.deps.isFlowAdmin } : {}),
       ...(this.deps.isBlocked ? { isBlocked: this.deps.isBlocked } : {}),
+      onPrivateChatOpened: () => this.refreshBotCommands(),
       ...(this.deps.isGroupPending ? { isGroupPending: this.deps.isGroupPending } : {}),
       ...(this.deps.groupAdmin ? { groupAdmin: this.groupAdminDeps(this.deps.groupAdmin) } : {}),
       onPendingGroupSeen: (group) => {
@@ -677,60 +747,35 @@ export class TelegramRuntime {
       getBotUsername: () => this.botUsername,
       getProviderCommands: this.deps.getProviderCommands,
       getBuiltinCommands: this.deps.getBuiltinCommands,
-      onBuiltinCommand: async (request) => {
-        const { status, end } = this.startRunStatus(request.replyTarget, request.input);
-        let result: BotBuiltinRunResult;
-        try {
-          result = await this.deps.onBuiltinCommand(
-            request.key,
-            request.input,
-            request.targetUrl,
-            request.replyTarget.chatId,
-            request.replyTarget.userId,
-            status.text,
-            {
-              ...(request.replyTo ? { replyTo: request.replyTo } : {}),
-              ...(request.recentChat?.length ? { recentChat: request.recentChat } : {}),
-              ...(request.chatRecap ? { chatRecap: request.chatRecap } : {}),
-              ...(request.modelNamed ? { modelNamed: request.modelNamed } : {}),
-              ...(request.attachments?.length ? { attachments: request.attachments } : {}),
-              watch: status.watch,
-            },
-          );
-        } finally {
-          void status.close();
-          end();
-        }
-        await this.deliverBuiltinResult(request.replyTarget, result);
-      },
+      onBuiltinCommand: (request) => this.runRequest(request, request.input, (status) => this.deps.onBuiltinCommand(
+        request.key,
+        request.input,
+        request.targetUrl,
+        request.replyTarget.chatId,
+        request.replyTarget.userId,
+        status.text,
+        {
+          ...(request.replyTo ? { replyTo: request.replyTo } : {}),
+          ...(request.recentChat?.length ? { recentChat: request.recentChat } : {}),
+          ...(request.chatRecap ? { chatRecap: request.chatRecap } : {}),
+          ...(request.modelNamed ? { modelNamed: request.modelNamed } : {}),
+          ...(request.attachments?.length ? { attachments: request.attachments } : {}),
+          conversation: request.work.conversation,
+          watch: status.watch,
+        },
+      )),
       hasPendingAgentAsk: (chatId, userId, sent) => this.deps.hasPendingAgentAsk(chatId, userId, sent),
       pendingAgentAskRunId: (chatId, userId) => this.deps.pendingAgentAskRunId(chatId, userId),
       callbacks,
       onDropAgentAsk: (chatId, userId) => this.dropAgentAsk(chatId, userId),
       onNewConversation: (chatId, userId) => this.deps.onNewConversation(chatId, userId),
-      onAgentAnswer: async (request) => {
-        const { status, end } = this.startRunStatus(request.replyTarget, request.answer);
-        let result: BotBuiltinRunResult | null;
-        try {
-          result = await this.deps.onAgentAnswer(
-            request.answer,
-            request.replyTarget.chatId,
-            request.replyTarget.userId,
-            status.text,
-            status.watch,
-          );
-        } finally {
-          void status.close();
-          end();
-        }
-        if (!result) {
-          await messaging.sendTaskError(this.msgCtx, request.replyTarget, {
-            providerLabel: '',
-            message: t(this.deps.getStrings(), 'bot.builtin.notResumable'),
-          });
-          return;
-        }
-        await this.deliverBuiltinResult(request.replyTarget, result);
+      onAgentAnswer: (request) => {
+        const { chatId, userId } = request.replyTarget;
+        return this.runRequest(request, request.answer, async (status) => (
+          this.deps.hasPendingAgentAsk(chatId, userId, request.sent)
+            ? this.deps.onAgentAnswer(request.answer, chatId, userId, status.text, status.watch)
+            : null
+        ));
       },
       getFlowCommands: this.deps.getFlowCommands,
       onFlowCommand: this.deps.onFlowCommand,

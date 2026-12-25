@@ -1,5 +1,6 @@
 import * as path from 'node:path';
-import { existsSync } from 'node:fs';
+import { statSync } from 'node:fs';
+import * as fs from 'node:fs/promises';
 import { fdir } from 'fdir';
 import type { CategoryDef } from './manifest';
 
@@ -17,9 +18,30 @@ export interface WalkedFile {
   rel: string;
 }
 
-export function walkDirFiles(dir: string, filter?: (relativePath: string) => boolean): WalkedFile[] {
-  if (!existsSync(dir)) return [];
-  const rels = new fdir().withRelativePaths().crawl(dir).sync();
+export function isMissing(err: unknown): boolean {
+  const code = (err as NodeJS.ErrnoException | null)?.code;
+  return code === 'ENOENT' || code === 'ENOTDIR';
+}
+
+export async function isThere(target: string): Promise<boolean> {
+  try {
+    await fs.stat(target);
+    return true;
+  } catch (err: unknown) {
+    if (isMissing(err)) return false;
+    throw err;
+  }
+}
+
+function walk(dir: string, filter: ((relativePath: string) => boolean) | undefined, strict: boolean): WalkedFile[] {
+  try {
+    statSync(dir);
+  } catch (err: unknown) {
+    if (!strict || isMissing(err)) return [];
+    throw err;
+  }
+  const crawler = new fdir().withRelativePaths();
+  const rels = (strict ? crawler.withErrors() : crawler).crawl(dir).sync();
   const out: WalkedFile[] = [];
   for (const rawRel of rels) {
     const rel = rawRel.replace(/\\/g, '/');
@@ -29,10 +51,25 @@ export function walkDirFiles(dir: string, filter?: (relativePath: string) => boo
   return out;
 }
 
+export function walkDirFiles(dir: string, filter?: (relativePath: string) => boolean): WalkedFile[] {
+  return walk(dir, filter, true);
+}
+
+export function itemsInFile(def: CategoryDef, text: string): number {
+  if (!def.list) return 1;
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return Array.isArray(parsed) ? parsed.length : 1;
+  } catch {
+    return 1;
+  }
+}
+
 export async function countCategoryItems(def: CategoryDef): Promise<number> {
   const source = await def.resolveSource();
-  if (def.kind === 'file') return existsSync(source) ? 1 : 0;
-  return walkDirFiles(source, def.fileFilter).length;
+  if (def.kind === 'dir') return walk(source, def.fileFilter, false).length;
+  if (!(await isThere(source).catch(() => false))) return 0;
+  return itemsInFile(def, def.list ? await fs.readFile(source, 'utf-8').catch(() => '') : '');
 }
 
 export function safeResolveWithin(rootDir: string, rel: string): string | null {

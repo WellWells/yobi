@@ -1,15 +1,11 @@
-import { NEW_CONVERSATION_KEY, useAppStore, type PendingTurn } from '../store/appStore';
+import { useAppStore, type PendingTurn } from '../store/appStore';
 import { useAgentRunStore } from '../store/useAgentRunStore';
 import { agentApi } from '../api/electronApi';
+import { conversationOf, heldFor, sendHeld, sendOrigin, type SendOrigin } from './sendOrigin';
 
 export function interjectTarget(turn: PendingTurn | undefined, hasAttachments: boolean): string | null {
   if (hasAttachments || !turn?.runId || turn.shell) return null;
   return turn.runId;
-}
-
-export function openConversationRun(hasAttachments: boolean): string | null {
-  const state = useAppStore.getState();
-  return interjectTarget(state.pendingTurns[state.selectedFile?.path ?? NEW_CONVERSATION_KEY]?.at(-1), hasAttachments);
 }
 
 export async function interject(runId: string, text: string): Promise<boolean> {
@@ -18,13 +14,19 @@ export async function interject(runId: string, text: string): Promise<boolean> {
   return taken;
 }
 
-export function sendOrInterject(text: string, hasAttachments: boolean, send: () => void): void {
-  const runId = openConversationRun(hasAttachments);
+export function sendOrInterject(
+  text: string,
+  hasAttachments: boolean,
+  send: (from: SendOrigin) => void,
+  from: SendOrigin = sendOrigin(),
+): void {
+  const newest = useAppStore.getState().pendingTurns[conversationOf(from)]?.at(-1);
+  const runId = interjectTarget(newest, hasAttachments);
   if (!runId || !text.trim()) {
-    send();
+    send(from);
     return;
   }
-  void interject(runId, text).then((taken) => {
-    if (!taken) send();
+  void heldFor(from, interject(runId, text)).then((taken) => {
+    if (!taken) sendHeld(from, { text, files: [] }, () => { send(from); return true; });
   });
 }

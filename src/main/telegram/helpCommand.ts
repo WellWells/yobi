@@ -1,5 +1,5 @@
 import { t } from '../i18n';
-import { BUILTIN_NEW_COMMAND } from '../../shared/types';
+import { BOT_OWN_COMMANDS, BUILTIN_NEW_COMMAND, BUILTIN_STOP_COMMAND } from '../../shared/types';
 import { listProviderCommands } from '../botChat/commands';
 import { accessOf, isProviderChatAllowed } from './commandHandlers';
 import type { TelegramCommandOptions, TelegramContext } from './commandHandlers';
@@ -20,12 +20,15 @@ export async function telegramCommandList(options: TelegramCommandOptions, userI
   const flows: string[] = [];
   if (options.onFlowCommand) {
     for (const fc of options.getFlowCommands?.() ?? []) {
+      if (BOT_OWN_COMMANDS.includes(fc.command)) continue;
       if (await access.mayRunFlowCommand(fc, id, id)) flows.push(`/${fc.command}`);
     }
   }
   return [
     listProviderCommands(options.getProviderCommands()),
     `/${BUILTIN_NEW_COMMAND}`,
+    `/${BUILTIN_STOP_COMMAND}`,
+    ...(options.imageToolsEnabled?.() !== false ? ['/image', '/compress', '/resize', '/convert'] : []),
     ...builtins,
     ...admin,
     ...manage,

@@ -54,7 +54,7 @@ export async function reportSecretHealth(): Promise<void> {
   if (failures.length === 0) return;
 
   const strings = getLangCache();
-  const scopes = [...new Set(failures.map((failure) => t(strings, SECRET_SCOPE_META[failure.scope].labelKey)))].join('、');
+  const scopes = [...new Set(failures.map((failure) => t(strings, SECRET_SCOPE_META[failure.scope].labelKey)))].join(t(strings, 'common.listSeparator'));
   sendLog(`⚠️ ${failures.length} stored secret(s) could not be decrypted (${scopes}) — they must be re-entered`);
   sendSecurityNotification(
     t(strings, 'secret.notify.title'),

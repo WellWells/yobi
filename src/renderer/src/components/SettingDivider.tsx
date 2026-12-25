@@ -8,6 +8,7 @@ export interface SettingDividerProps {
 
 export const SettingDivider: React.FC<SettingDividerProps> = ({ danger, my }) => (
   <Box
+    data-setting="rule"
     h={1}
     my={my}
     bg={danger

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { RefObject } from 'react';
+import { noteReadingZoom } from '../components/widgets/widgetZoom';
 import { useShortcutAction } from '../shortcuts/useShortcutAction';
 
 function getScrollableHostWithin(container: HTMLElement, target: EventTarget | null): HTMLElement | null {
@@ -70,6 +71,7 @@ export function useGlobalHotkeys({
       if (!(target instanceof Node) || !contentArea.contains(target)) return;
       if (isPointerOverVerticalScrollbar(contentArea, event)) return;
 
+      noteReadingZoom(event);
       const now = Date.now();
       if (now - wheelZoomTickRef.current < 70) return;
       wheelZoomTickRef.current = now;

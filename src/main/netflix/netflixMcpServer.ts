@@ -91,6 +91,21 @@ function titleRef(args: Record<string, unknown>): VideoRef {
   return ref;
 }
 
+const ORDINAL = new Intl.PluralRules('en', { type: 'ordinal' });
+const ORDINAL_ENDS: Record<string, string> = { one: 'st', two: 'nd', few: 'rd' };
+
+type Season = NetflixSeriesRead['seasons'][number];
+
+const numberOf = (episode: Season['episodes'][number] | undefined): number => Number(/E(\d+)$/.exec(episode?.place ?? '')?.[1]);
+
+function countedOn(season: Season, seasons: readonly Season[]): { numbering?: string } {
+  const count = season.episodes.length;
+  const next = numberOf(seasons[seasons.indexOf(season) - 1]?.episodes.at(-1)) + 1;
+  if (count === 0 || !season.episodes.every((episode, i) => numberOf(episode) === next + i)) return {};
+  const last = next + count - 1;
+  return { numbering: `Netflix counts on across the seasons: number ${last} is the ${count}${ORDINAL_ENDS[ORDINAL.select(count)] ?? 'th'} of the ${count} episodes in ${season.name || `season ${season.season}`}` };
+}
+
 function seriesAnswer(read: NetflixSeriesRead, wanted: unknown): Record<string, unknown> {
   if (read.film) throw new Error(`"${read.name}" is a film on Netflix: it has no episodes.`);
   const asked = wanted === undefined || wanted === null || wanted === '' ? null : Number(wanted);
@@ -98,10 +113,11 @@ function seriesAnswer(read: NetflixSeriesRead, wanted: unknown): Record<string, 
   if (asked !== null && !season) {
     throw new Error(`"${read.name}" has no season ${String(wanted)} on Netflix (it has: ${read.seasons.map((s) => s.season).join(', ') || 'none yet'}).`);
   }
-  const latest = read.seasons.at(-1)?.episodes.at(-1) ?? null;
+  const newest = read.seasons.at(-1);
+  const latest = newest?.episodes.at(-1) ?? null;
   return {
     title: { name: read.name, synopsis: read.synopsis, link: read.link },
-    latest,
+    latest: latest && newest ? { ...latest, ...countedOn(newest, read.seasons) } : null,
     ...(latest ? {} : { latest_note: 'Netflix lists no episode of this series yet.' }),
     total_episodes: read.seasons.reduce((sum, s) => sum + s.episodes.length, 0),
     seasons: read.seasons.map((s) => ({ season: s.season, name: s.name, ...(s.year ? { year: s.year } : {}), episodes: s.episodes.length })),

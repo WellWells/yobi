@@ -160,9 +160,10 @@ export const FlowPreviewConfirm: React.FC<FlowPreviewConfirmProps> = ({
                   <Stack gap={4}>
                     {caps.risks.map((risk) => (
                       <Text key={risk.kind} fz="xs">
-                        {`• ${t(`flow.import.confirm.risk.${risk.kind}`)} — ${
-                          fillTemplate(t('flow.import.confirm.risk.steps'), { steps: risk.steps.join(', ') })
-                        }`}
+                        {`• ${fillTemplate(t('common.labelValue'), {
+                          label: t(`flow.import.confirm.risk.${risk.kind}`),
+                          value: fillTemplate(t('flow.import.confirm.risk.steps'), { steps: risk.steps.join(t('common.listSeparator')) }),
+                        })}`}
                       </Text>
                     ))}
                   </Stack>

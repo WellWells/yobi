@@ -5,6 +5,7 @@ import { hasFatalIssue, isValidSkillName } from '../../shared/agentSkills';
 import { readSkillFolder } from './skillFiles';
 import type { ReadSkill, SkillFileScan } from './skillFiles';
 import { bundledSkillsRoot } from './bundledSkillPaths';
+import { isBundledSkillVersion } from './bundledSkillNumber';
 import { sendLog } from '../helpers';
 
 export interface BundledSkill {
@@ -18,10 +19,13 @@ export interface BundledSkill {
   read: ReadSkill;
 }
 
-export async function skillHash(scan: SkillFileScan): Promise<string> {
+export async function skillHash(scan: SkillFileScan, legacyVersion?: string): Promise<string> {
   const hash = createHash('sha256');
   for (const file of [...scan.files].sort((a, b) => a.rel.localeCompare(b.rel))) {
-    const data = await fs.readFile(file.abs);
+    let data = await fs.readFile(file.abs);
+    if (legacyVersion && file.rel === 'SKILL.md') {
+      data = Buffer.from(data.toString('utf8').replace(/^  version: "[1-9]\d*"$/m, `  version: "${legacyVersion}"`));
+    }
     hash.update(JSON.stringify([file.rel, data.length]));
     hash.update(data);
   }
@@ -41,8 +45,9 @@ interface HostMetadata {
 
 async function readBundle(dir: string, name: string): Promise<BundledSkill> {
   const read = await readSkillFolder(dir, name);
-  if (!read || hasFatalIssue(read.view.issues) || !/^\d+\.\d+\.\d+$/.test(read.parsed.version ?? '')) {
-    throw new Error('needs a valid document and semantic version');
+  const version = read?.parsed.version;
+  if (!read || hasFatalIssue(read.view.issues) || !version || !isBundledSkillVersion(version)) {
+    throw new Error('needs a valid document and positive integer version');
   }
   const config = JSON.parse(await fs.readFile(path.join(dir, 'agents/yobi.json'), 'utf8')) as HostMetadata | null;
   const interfaceId = config?.interface?.id;
@@ -52,7 +57,7 @@ async function readBundle(dir: string, name: string): Promise<BundledSkill> {
   if (!Array.isArray(locales) || !locales.every((locale) => typeof locale === 'string' && locale)) {
     throw new Error('has an unreadable locale list');
   }
-  return { name, version: read.parsed.version!, interfaceId, defaultEnabled: config?.defaultEnabled !== false, inFlows: config?.flows !== false, locales: locales as string[], hash: await skillHash(read.scan), read };
+  return { name, version, interfaceId, defaultEnabled: config?.defaultEnabled !== false, inFlows: config?.flows !== false, locales: locales as string[], hash: await skillHash(read.scan), read };
 }
 
 export async function bundledSkillCatalog(source = bundledSkillsRoot()): Promise<BundledSkill[]> {

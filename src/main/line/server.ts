@@ -1,5 +1,6 @@
 import * as http from 'node:http';
 import type { webhook } from '@line/bot-sdk';
+import { createDeliveredOnce } from '../botChat/deliveredOnce';
 import { verifyLineSignature } from './signature';
 import { parseChatEvents, parsePostbackEvents, parseTextEvents } from './events';
 import type { LineChatEvent, LinePostbackEvent, LineTextEvent } from './events';
@@ -38,6 +39,7 @@ function readRawBody(req: http.IncomingMessage, limit: number): Promise<Buffer> 
 export class LineWebhookServer {
   private server: http.Server | null = null;
   private port = 0;
+  private readonly delivered = createDeliveredOnce();
 
   constructor(private readonly deps: LineWebhookServerDeps) {}
 
@@ -105,7 +107,10 @@ export class LineWebhookServer {
     }
     res.writeHead(200).end();
     try {
-      const body = JSON.parse(rawBody.toString('utf8')) as webhook.CallbackRequest;
+      const received = JSON.parse(rawBody.toString('utf8')) as webhook.CallbackRequest;
+      const sent = received.events ?? [];
+      const body = { ...received, events: sent.filter((event) => !this.delivered(event.webhookEventId)) };
+      if (body.events.length < sent.length) this.deps.onLog(`[line] ${sent.length - body.events.length} event(s) delivered again — already done`);
       const events = parseTextEvents(body);
       if (events.length > 0) this.deps.onEvents(events);
       const chatEvents = parseChatEvents(body);

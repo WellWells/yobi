@@ -1,5 +1,5 @@
-const HOSTS = new Set(['matters.town', 'www.matters.town', 'matters.news', 'www.matters.news']);
-const ORIGIN = 'https://matters.town';
+const HOSTS = new Set(['matters.icu', 'matters.town', 'matters.news'].flatMap((host) => [host, `www.${host}`]));
+export const MATTERS_ORIGIN = 'https://matters.news';
 const SHORT_PATH = /^\/a\/([0-9a-z]{8,16})\/?$/;
 const USER_PATH = /^\/@([A-Za-z0-9_.-]{1,40})\/([^/]+)\/?$/;
 const MEDIA_HASH = /(?:^|-)(bafy[a-z0-9]{55}|zdpu[a-zA-Z0-9]{45})$/;
@@ -16,7 +16,7 @@ export interface MattersLink {
 
 export function parseMattersUrl(raw: string): MattersLink | null {
   const trimmed = raw.trim();
-  if (!/matters\.(?:town|news)\//i.test(trimmed)) return null;
+  if (!/matters\.(?:icu|town|news)\//i.test(trimmed)) return null;
   const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
   let url: URL;
   try {
@@ -27,11 +27,11 @@ export function parseMattersUrl(raw: string): MattersLink | null {
   if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
   if (url.username || url.password || url.port || !HOSTS.has(url.hostname)) return null;
   const short = SHORT_PATH.exec(url.pathname);
-  if (short) return { id: short[1], author: '', url: `${ORIGIN}/a/${short[1]}`, lookup: { shortHash: short[1] } };
+  if (short) return { id: short[1], author: '', url: `${MATTERS_ORIGIN}/a/${short[1]}`, lookup: { shortHash: short[1] } };
   const user = USER_PATH.exec(url.pathname);
   if (!user) return null;
   const [, name, segment] = user;
-  const rebuilt = `${ORIGIN}/@${name}/${segment}`;
+  const rebuilt = `${MATTERS_ORIGIN}/@${name}/${segment}`;
   const hash = MEDIA_HASH.exec(segment)?.[1];
   if (hash) return { id: hash, author: name, url: rebuilt, lookup: { mediaHash: hash } };
   const number = ARTICLE_NUMBER.exec(segment)?.[1];
@@ -40,5 +40,5 @@ export function parseMattersUrl(raw: string): MattersLink | null {
 }
 
 export function mattersArticleUrl(shortHash: string): string {
-  return `${ORIGIN}/a/${shortHash}`;
+  return `${MATTERS_ORIGIN}/a/${shortHash}`;
 }

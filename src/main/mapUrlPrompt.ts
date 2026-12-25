@@ -7,7 +7,6 @@ import {
 import { measureFor, promptCapFor } from './chat/conversationContext';
 import { config } from './config';
 import { sendLog } from './helpers';
-import { getLangCache } from './i18n';
 import { appleListingLines, isAppleMapsUrl, type ApplePlace } from './appleMaps';
 import { lookUpApplePlace } from './appleMapsLookup';
 import { loadPlaceData, type PlaceData } from './mapPlaceCache';
@@ -16,6 +15,7 @@ import { localizedVerdict } from './mapPlaceStats';
 import { fitReviews } from './mapReviewsFit';
 import { fillTemplate } from '../shared/fillTemplate';
 import { resolveAnalysisTarget } from './linkAnalysis';
+import { askerLocale, askerStrings } from './askerLanguage';
 
 const INSTRUCTION_SLACK = 2_000;
 
@@ -30,6 +30,7 @@ export interface MapsPromptContext {
   onLog: (message: string) => void;
   preserveTarget?: boolean;
   withPhotos?: boolean;
+  signal?: AbortSignal;
 }
 
 export interface MapsPrompt {
@@ -112,7 +113,7 @@ function appleListingOnly(apple: ApplePlace, question: string, ctx: MapsPromptCo
     ? fillTemplate(ctx.langData['mapReviews.displayQuestion'] ?? '{{place}}: {{question}}', { place, question })
     : fillTemplate(ctx.langData['mapReviews.displayApple'] ?? 'Apple Maps place: {{place}}', { place });
   return {
-    prompt: appleListingPrompt(place, appleListingLines(apple), config.locale, question),
+    prompt: appleListingPrompt(place, appleListingLines(apple), askerLocale(), question),
     displayPrompt,
     title: place,
   };
@@ -128,13 +129,13 @@ export async function resolveMapsPrompt(url: string, question: string, ctx: Maps
     let placeUrl = url;
     if (isAppleMapsUrl(url)) {
       ctx.onLog(langData['mapReviews.log.apple'] ?? '🗺️ Apple Maps place detected — finding it on Google Maps...');
-      const lookup = await lookUpApplePlace(url, config.locale, onLog);
+      const lookup = await lookUpApplePlace(url, askerLocale(), onLog, ctx.signal);
       apple = lookup.apple;
       if (!lookup.google) return appleListingOnly(apple, question, ctx);
       placeUrl = lookup.google.url;
     }
     ctx.onLog(langData['mapReviews.log.fetching'] ?? '🗺️ Google Maps place detected — fetching reviews...');
-    const data = await loadPlaceData(placeUrl, { hl: config.locale, onLog });
+    const data = await loadPlaceData(placeUrl, { hl: askerLocale(), onLog, signal: ctx.signal });
     if (data.reviews.length === 0) return apple ? appleListingOnly(apple, question, ctx) : null;
 
     const place = data.place || placeUrl;
@@ -143,7 +144,7 @@ export async function resolveMapsPrompt(url: string, question: string, ctx: Maps
       data,
       place,
       langData,
-      (refs) => mapReviewsPrompt(refs, config.locale, question, config.linkAnalysis?.mapsPrompt),
+      (refs) => mapReviewsPrompt(refs, askerLocale(), question, config.linkAnalysis?.mapsPrompt),
       firstTurnLimit(targetUrl, measure),
       measure,
       apple,
@@ -171,6 +172,7 @@ export async function resolveMapsPrompt(url: string, question: string, ctx: Maps
       ...(photos.length > 0 ? { placePhotos: photos } : {}),
     };
   } catch (err) {
+    ctx.signal?.throwIfAborted();
     if (err instanceof Error && err.message === MAP_REPORT_PROMPT_TOO_LONG) throw err;
     const errMsg = err instanceof Error ? err.message : String(err);
     if (apple) {
@@ -187,16 +189,18 @@ export async function buildPlaceContext(
   ref: MapPlaceRef,
   limit: number,
   measure: (text: string) => number,
+  signal?: AbortSignal,
 ): Promise<string> {
   try {
-    const data = await loadPlaceData(ref.url, { hl: config.locale, onLog: (message) => sendLog(`🗺️ ${message}`) });
+    const data = await loadPlaceData(ref.url, { hl: askerLocale(), onLog: (message) => sendLog(`🗺️ ${message}`), signal });
     const place = data.place || ref.place || ref.url;
     if (data.reviews.length === 0) return '';
-    const { text, kept } = fitPlacePrompt(data, place, getLangCache(), mapPlaceReference, limit, measure);
+    const { text, kept } = fitPlacePrompt(data, place, askerStrings(), mapPlaceReference, limit, measure);
     if (kept === 0) return '';
     sendLog(`🗺️ Re-attached ${kept} review(s) of "${place}" to this follow-up`);
     return text;
   } catch (err) {
+    if (signal?.aborted) return '';
     const errMsg = err instanceof Error ? err.message : String(err);
     sendLog(`🗺️ Could not re-attach the reviews of "${ref.place || ref.url}": ${errMsg} — sending the message without them`);
     return '';

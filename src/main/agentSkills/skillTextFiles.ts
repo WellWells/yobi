@@ -9,7 +9,7 @@ import {
 import type { SkillSaveResult } from '../../shared/agentSkills';
 import type { SkillFilesView, SkillTextFiles } from '../../shared/skillAuthoring';
 import { skillStagingRoot, skillsRoot } from './skillPaths';
-import { copySkillFiles, findSkillFile, scanSkillFiles } from './skillFiles';
+import { copySkillFiles, findSkillFile, moveSkillFolder, scanSkillFiles } from './skillFiles';
 import { installedSkillDir, markSkillEdited, saveSkillDoc, updateState } from './skillStore';
 import { isBundledSkill } from './bundledSkills';
 
@@ -75,7 +75,7 @@ export async function createSkillFromFiles(files: SkillTextFiles): Promise<Skill
     await fs.mkdir(aside, { recursive: true });
     await writeFileAtomic(path.join(aside, SKILL_FILE), withSkillIdentity(files[SKILL_FILE], parsed.name, null));
     await writeChanged(aside, files);
-    await fs.rename(aside, dest);
+    await moveSkillFolder(aside, dest);
   } catch (err) {
     await fs.rm(aside, { recursive: true, force: true }).catch(() => undefined);
     throw err;

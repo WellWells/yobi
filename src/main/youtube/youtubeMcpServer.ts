@@ -157,6 +157,8 @@ async function search(service: YoutubeService, args: Args, signal: AbortSignal):
   return list ? new ToolResultWithVideoList(result, list) : result;
 }
 
+const ROUGH_LIST = 'YouTube gave only approximate times and views just now; youtube_video has a video\'s exact date.';
+
 async function channel(service: YoutubeService, args: Args, signal: AbortSignal): Promise<unknown> {
   const show = YOUTUBE_CHANNEL_ORDERS.find((option) => option === args.show) ?? 'latest';
   const found = await service.channel(requireString(args.channel, 'channel'), show, signal);
@@ -166,12 +168,13 @@ async function channel(service: YoutubeService, args: Args, signal: AbortSignal)
     show,
     videos: fitted(found.videos.map((video) => ({
       title: video.title,
-      published: video.published,
+      ...(video.published ? { published: video.published } : {}),
       ...(video.views === null ? {} : { views: video.views }),
+      ...(video.viewsLabel ? { views: video.viewsLabel } : {}),
       ...(video.description ? { description: clip(video.description, FEED_DESCRIPTION_MAX_CHARS) } : {}),
       link: video.url,
     }))),
-    ...(found.videos.length === 0 ? { note: 'The channel has no videos of this kind.' } : {}),
+    ...(found.videos.length === 0 ? { note: 'The channel has no videos of this kind.' } : found.rough ? { note: ROUGH_LIST } : {}),
     ...(found.others.length > 0 ? { other_matches: found.others.map(({ name, handle, subscribers, url }) => ({ name, handle, subscribers, link: url })) } : {}),
   };
 }

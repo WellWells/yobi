@@ -1,8 +1,8 @@
 import { extractTemplateVariables } from './templateVariables';
 
-export type PromptAuthorKind = 'youtube' | 'maps' | 'flowPrompt' | 'botMessage' | 'emailBody' | 'instructions';
+export type PromptAuthorKind = 'youtube' | 'maps' | 'flowPrompt' | 'botMessage' | 'emailBody' | 'instructions' | 'chatMessage';
 
-export const PROMPT_AUTHOR_KINDS: readonly PromptAuthorKind[] = ['youtube', 'maps', 'flowPrompt', 'botMessage', 'emailBody', 'instructions'];
+export const PROMPT_AUTHOR_KINDS: readonly PromptAuthorKind[] = ['youtube', 'maps', 'flowPrompt', 'botMessage', 'emailBody', 'instructions', 'chatMessage'];
 
 export const FLOW_DRAFT_KINDS: ReadonlySet<PromptAuthorKind> = new Set<PromptAuthorKind>(['flowPrompt', 'botMessage', 'emailBody']);
 

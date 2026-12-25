@@ -23,6 +23,7 @@ import { isBotPlatform } from '../../shared/types';
 import type { BotPlatform } from '../../shared/types';
 import { isBotUserPaired } from './rights';
 import { telegramAdminMirror } from './normalize';
+import { endWithdrawnBotWork } from './withdraw';
 
 function isPlatform(value: unknown): value is BotPlatform {
   return typeof value === 'string' && isBotPlatform(value);
@@ -72,6 +73,7 @@ export function setBotPermissions(request: unknown): BotSetPermissionsResult {
   if (grants.length > 0) permissions[userId] = grants;
   else delete permissions[userId];
   writePermissions(platform, permissions);
+  void endWithdrawnBotWork(platform);
   return { ok: true, grants };
 }
 
@@ -122,6 +124,7 @@ export function setBotGroupPermissions(request: unknown): BotSetGroupPermissions
   }
   target.groupPermissions = map;
   savePlatform(platform);
+  void endWithdrawnBotWork(platform);
   const grants = botGroupGrantsOf(platform, map, chatId);
   return { ok: true, grants: grants ?? [], pending: grants === null };
 }
@@ -136,6 +139,7 @@ export function setBotUserBlocked(request: unknown): BotSetBlockedResult {
   const rest = target.blockedUsers.filter((id) => id !== userId);
   target.blockedUsers = normalizeBlockedUsers(body.blocked ? [...rest, userId] : rest);
   savePlatform(platform);
+  void endWithdrawnBotWork(platform);
   return { ok: true, blocked: body.blocked };
 }
 
@@ -147,4 +151,5 @@ export function dropBotPermissions(platform: BotPlatform, userId: string): void 
   if (platform === 'telegram') {
     config.telegram.adminUserIds = config.telegram.adminUserIds.filter((adminId) => String(adminId) !== id);
   }
+  void endWithdrawnBotWork(platform);
 }

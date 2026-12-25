@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import type { ChangeGate, SendGate } from './approvedSend';
 import type { EncryptedHandle } from './cipherDb';
 import { LineError, isLineError } from './errors';
 import { PcBacking, type LineBacking, type OpenedDb } from './lineBacking';
@@ -15,13 +16,16 @@ import { nativeAction, nativeDownloadFile, nativeSend, nativeSendFile, nativeSen
 import { runTimeline, timelineChat, type TimelineCall, type TimelineReply } from './lineTimeline';
 import type { TimelineHost } from './lineTimelineRun';
 import { pollChat, type PollHost } from './linePolls';
-import { nativePoll } from './nativeAccountCalls';
-import type { NativeClientEnv } from './nativeContract';
+import { nativeCommand, nativePoll } from './nativeAccountCalls';
+import { isCommunityChat, type CommandHost } from './lineCommandHost';
+import { reactInCommunity, sendCommunityFiles, sendCommunityText, unsendInCommunity } from './lineOpenChat';
+import type { NativeClientEnv, NativeOutcome } from './nativeContract';
 import { reactToMessage, unsendMessage, type ActionPlan, type ReactOptions, type UnsendOptions } from './lineAction';
 import { runDownload } from './lineDownload';
 import { downloadChatMessage, type MessageDownloadRequest } from './lineMessageDownload';
 import type { DownloadQuery, DownloadResult, PreviewQuery, PreviewResult } from './lineMediaRows';
 import { runPreview } from './linePreview';
+import type { SquareMessage } from './lineSquare';
 import { connectSquare, type SquareCaller } from './lineSquareServer';
 import { adaptMessage } from './nativeMessageAdapt';
 import type { LineStatusReport } from './lineStatus';
@@ -34,6 +38,8 @@ export interface SendRequest {
   replyTo?: string;
   mention?: readonly string[];
   mentionAll?: boolean;
+  authorize?: SendGate;
+  signal?: AbortSignal;
   notify?: (note: string) => void;
   tokens?: () => Promise<string[]>;
 }
@@ -41,6 +47,8 @@ export interface SendRequest {
 export interface SendFilesRequest {
   to: string;
   files: readonly string[];
+  authorize?: SendGate;
+  signal?: AbortSignal;
   text?: string;
   asFile?: boolean;
   asVoice?: boolean;
@@ -65,10 +73,12 @@ export interface LineServiceLike {
   connectSquare?(): Promise<SquareCaller>;
   readonly nativeLogin?: boolean;
   fetchOpenChat?(chatId: string): Promise<string[]>;
+  saveReplies?(replies: SquareMessage[], removed: Record<string, string>): void;
   status(): Promise<LineStatusReport>;
   stoppedNotes?(): Promise<string[]>;
   timelineHost?(): TimelineHost;
   pollHost?(): PollHost;
+  commandHost?(): CommandHost;
   beginCall?(): void;
   endCall?(): void;
 }
@@ -83,6 +93,8 @@ export class LineService implements LineServiceLike {
   private reader: LineReader | null = null;
   private opening: Promise<LineReader> | null = null;
   private users = 0;
+  private unsaved: { replies: SquareMessage[]; removed: Record<string, string> } | null = null;
+  private saving: Promise<void> = Promise.resolve();
 
   readonly connectSquare: () => Promise<SquareCaller>;
 
@@ -99,7 +111,7 @@ export class LineService implements LineServiceLike {
   async fetchOpenChat(chatId: string): Promise<string[]> {
     if (!this.backing.fetchOpenChat) return [];
     if (this.users > 1) return [openChatNotRead('another tool call is reading this account\'s history')];
-    this.release();
+    await this.release();
     try {
       return await this.backing.fetchOpenChat(chatId);
     } catch (err) {
@@ -134,11 +146,12 @@ export class LineService implements LineServiceLike {
   }
 
   private async openReader(options: { scan?: boolean }): Promise<LineReader> {
+    await this.saving;
     const opened = await this.backing.open({ scan: options.scan !== false });
     this.opened = opened;
     this.reader = new LineReader(opened.handle.queryable, () => {
       if (this.opened !== opened) return;
-      this.release();
+      void this.release();
       this.backing.forget();
     });
     return this.reader;
@@ -168,16 +181,30 @@ export class LineService implements LineServiceLike {
   endCall(): void {
     if (this.backing.kind !== 'native') return;
     this.users = Math.max(0, this.users - 1);
-    if (this.users === 0) this.release();
+    if (this.users > 0) return;
+    const freed = this.release();
+    const kept = this.unsaved;
+    this.unsaved = null;
+    if (kept) this.saving = freed.then(() => this.keepReplies(kept)).catch((err: unknown) => console.warn(`[line] could not keep thread replies: ${isLineError(err) ? err.code : 'ERROR'}`));
+  }
+
+  saveReplies(replies: SquareMessage[], removed: Record<string, string>): void {
+    if (this.backing.kind !== 'native') return;
+    this.unsaved = { replies: [...(this.unsaved?.replies ?? []), ...replies], removed: { ...this.unsaved?.removed, ...removed } };
+  }
+
+  private async keepReplies(kept: { replies: SquareMessage[]; removed: Record<string, string> }): Promise<void> {
+    await nativeCommand({ op: 'save_replies', ...this.backing.coreSource(), params: {}, ...kept });
   }
 
   async send(req: SendRequest): Promise<SendPlan> {
     checkSendInput(req.text, req.replyTo);
     const reader = await this.getReader();
+    if (inCommunity(reader, req.to)) return trackLineSend(() => sendCommunityText(this.commandHost(req.tokens), req));
     const { deps, close } = await this.sendDeps(req.tokens);
     try {
       return await trackLineSend(() => sendText(reader, req.to, req.text, {
-        dryRun: req.dryRun, allowDuplicate: req.allowDuplicate, replyTo: req.replyTo, mention: req.mention, mentionAll: req.mentionAll, notify: req.notify,
+        dryRun: req.dryRun, allowDuplicate: req.allowDuplicate, replyTo: req.replyTo, mention: req.mention, mentionAll: req.mentionAll, notify: req.notify, authorize: req.authorize, signal: req.signal,
       }, deps));
     } finally {
       close();
@@ -186,9 +213,10 @@ export class LineService implements LineServiceLike {
 
   async react(req: ReactOptions): Promise<ActionPlan> {
     const reader = await this.getReader();
+    if (inCommunity(reader, req.to)) return reactInCommunity(this.commandHost(), req);
     const { deps, close } = await this.sendDeps();
     try {
-      return await reactToMessage(reader, req, { ...deps, nativeAction });
+      return await reactToMessage(reader, req, { ...deps, nativeAction: (action) => this.heard(nativeAction(action)) });
     } finally {
       close();
     }
@@ -196,9 +224,10 @@ export class LineService implements LineServiceLike {
 
   async unsend(req: UnsendOptions): Promise<ActionPlan> {
     const reader = await this.getReader();
+    if (inCommunity(reader, req.to)) return unsendInCommunity(this.commandHost(), req);
     const { deps, close } = await this.sendDeps();
     try {
-      return await unsendMessage(reader, req, { ...deps, nativeAction });
+      return await unsendMessage(reader, req, { ...deps, nativeAction: (action) => this.heard(nativeAction(action)) });
     } finally {
       close();
     }
@@ -212,17 +241,33 @@ export class LineService implements LineServiceLike {
   async sendFiles(req: SendFilesRequest): Promise<SendFilesPlan> {
     if (req.text) checkSendInput(req.text, req.replyTo);
     else if (req.replyTo !== undefined) checkReplyId(req.replyTo);
+    const reader = await this.getReader();
+    if (inCommunity(reader, req.to)) return trackLineSend(() => sendCommunityFiles(this.commandHost(req.tokens), req));
     const files = req.asVoice === true
       ? await prepareVoiceFiles(req.files, req.allowDuplicate === true)
       : await prepareFiles(req.files, req.asFile === true, req.allowDuplicate === true, (await import('./lineImageCodec')).electronImageCodec, req.notify);
-    const reader = await this.getReader();
     const { deps, close } = await this.sendDeps(req.tokens);
     try {
       return await trackLineSend(() => sendFiles(reader, req.to, {
-        files, dryRun: req.dryRun, allowDuplicate: req.allowDuplicate, text: req.text, replyTo: req.replyTo, album: req.album, notify: req.notify,
+        files, dryRun: req.dryRun, allowDuplicate: req.allowDuplicate, text: req.text, replyTo: req.replyTo, album: req.album, notify: req.notify, authorize: req.authorize, signal: req.signal,
       }, deps));
     } finally {
       close();
+    }
+  }
+
+  private async heard<T extends { outcome: NativeOutcome }>(answer: Promise<T>): Promise<T> {
+    const result = await answer;
+    await this.backing.answered?.(result.outcome);
+    return result;
+  }
+
+  private async candidates(scan: () => Promise<string[]>): Promise<string[]> {
+    try {
+      return await scan();
+    } catch (err) {
+      if (isLineError(err) && err.code === 'TOKEN_NOT_FOUND') await this.backing.answered?.('auth');
+      throw err;
     }
   }
 
@@ -233,11 +278,11 @@ export class LineService implements LineServiceLike {
     const verifyHandles: EncryptedHandle[] = [];
     const native = this.backing.kind === 'native';
     const deps: SendDeps = {
-      tokens: tokens ?? (() => this.backing.tokens()),
+      tokens: () => this.candidates(tokens ?? (() => this.backing.tokens())),
       nativeKeys: native ? sourceKeyPicker : withStoredKeyColumns(nativeSendKeys),
       nativeDryRun: nativeSend,
-      nativeSend,
-      nativeSendFile,
+      nativeSend: (req) => this.heard(nativeSend(req)),
+      nativeSendFile: (req) => this.heard(nativeSendFile(req)),
       now: () => Date.now(),
       storeDir,
       clientEnv: () => this.clientEnv(),
@@ -255,6 +300,7 @@ export class LineService implements LineServiceLike {
 
   async openFresh(options: { scan?: boolean } = {}): Promise<{ reader: LineReader; close: () => void }> {
     if (this.backing.kind === 'native') {
+      await this.saving;
       const lend = await this.backing.open({ scan: options.scan !== false });
       return { reader: new LineReader(lend.handle.queryable), close: () => giveBack(lend) };
     }
@@ -265,14 +311,14 @@ export class LineService implements LineServiceLike {
     return { reader: new LineReader(handle.queryable), close: () => handle.close() };
   }
 
-  async timeline(call: TimelineCall): Promise<TimelineReply> {
+  async timeline(call: TimelineCall, mayGo?: ChangeGate): Promise<TimelineReply> {
     const reader = await this.getReader();
-    return runTimeline(reader, call, { nativeTimeline, clientEnv: () => this.clientEnv(), fresh: () => this.openFresh(), coreSource: () => this.backing.coreSource() });
+    return runTimeline(reader, call, { nativeTimeline, clientEnv: () => this.clientEnv(), fresh: () => this.openFresh(), coreSource: () => this.backing.coreSource(), mayGo });
   }
 
   timelineHost(): TimelineHost {
     return {
-      run: (call) => this.timeline(call),
+      run: (call, mayGo) => this.timeline(call, mayGo),
       chat: async (arg, write, tool) => timelineChat(await this.getReader(), arg, write, tool),
       storeDir: () => this.backing.sendStoreDir(),
       downloads: () => downloadsFolder(),
@@ -302,6 +348,28 @@ export class LineService implements LineServiceLike {
       storeDir: () => this.backing.sendStoreDir(),
       now: () => Date.now(),
       pause: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    };
+  }
+
+  commandHost(tokens?: () => Promise<string[]>): CommandHost {
+    return {
+      source: async () => {
+        await this.getReader();
+        if (!this.opened) throw new LineError('DB_UNREADABLE', 'the LINE database is not open');
+        return this.opened.core;
+      },
+      tokens: () => this.candidates(tokens ?? (() => this.backing.tokens())),
+      ownId: async () => {
+        const { account } = this.backing.coreSource();
+        if (account) return account;
+        const { reader, close } = await this.openFresh();
+        try {
+          return reader.myMid();
+        } finally {
+          close();
+        }
+      },
+      command: nativeCommand,
     };
   }
 
@@ -357,23 +425,27 @@ export class LineService implements LineServiceLike {
     });
   }
 
-  private release(): void {
+  private release(): Promise<void> {
     const opened = this.opened;
     this.opened = null;
     this.reader = null;
-    if (opened) giveBack(opened);
+    return opened ? giveBack(opened) : Promise.resolve();
   }
 
   reset(): void {
-    if (this.backing.kind !== 'native' || this.users === 0) this.release();
+    if (this.backing.kind !== 'native' || this.users === 0) void this.release();
     this.backing.forget();
   }
+}
+
+function inCommunity(reader: LineReader, to: string): boolean {
+  return isCommunityChat(reader.resolveChatInfo(to, true).type);
 }
 
 function openChatNotRead(why: string): string {
   return `note: could not read this open chat from LINE (${why}); showing what was read before`;
 }
 
-function giveBack(opened: OpenedDb): void {
-  void opened.release().catch(() => undefined);
+function giveBack(opened: OpenedDb): Promise<void> {
+  return opened.release().catch(() => undefined);
 }

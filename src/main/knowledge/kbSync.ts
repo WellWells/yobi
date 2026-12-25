@@ -3,6 +3,7 @@ import * as path from 'node:path';
 import { chunkDocument } from './kbChunk';
 import { extractKbDocument, isKbFile, KB_MAX_FILE_BYTES, retryWithOcr } from './kbExtract';
 import type { KbIndex } from './kbIndex';
+import { carryMovedSummaries, rememberContent, restoreCarriedSummary } from './kbMoved';
 
 export const KB_MAX_FILES = 20_000;
 const SKIPPED_DIRS = new Set(['node_modules', '$recycle.bin', 'system volume information', '__pycache__']);
@@ -42,6 +43,19 @@ export interface KbFolderListing {
   partial: boolean;
 }
 
+export async function statKbFile(abs: string, rel: string): Promise<KbFolderFile> {
+  const stat = await fs.stat(abs);
+  const skip = stat.size > KB_MAX_FILE_BYTES ? 'tooLarge' : stat.size === 0 ? 'empty' : undefined;
+  return {
+    rel,
+    abs,
+    mtime: Math.floor(stat.mtimeMs),
+    size: stat.size,
+    ...(stat.birthtimeMs > 0 ? { created: Math.floor(stat.birthtimeMs) } : {}),
+    ...(skip ? { skip } : {}),
+  };
+}
+
 export async function listKbFolder(folder: string, max = KB_MAX_FILES): Promise<KbFolderListing> {
   const files: KbFolderFile[] = [];
   const pending = [''];
@@ -64,18 +78,8 @@ export async function listKbFolder(folder: string, max = KB_MAX_FILES): Promise<
         continue;
       }
       if (!entry.isFile() || !isKbFile(entry.name)) continue;
-      const abs = path.join(folder, rel);
       try {
-        const stat = await fs.stat(abs);
-        const skip = stat.size > KB_MAX_FILE_BYTES ? 'tooLarge' : stat.size === 0 ? 'empty' : undefined;
-        files.push({
-          rel,
-          abs,
-          mtime: Math.floor(stat.mtimeMs),
-          size: stat.size,
-          ...(stat.birthtimeMs > 0 ? { created: Math.floor(stat.birthtimeMs) } : {}),
-          ...(skip ? { skip } : {}),
-        });
+        files.push(await statKbFile(path.join(folder, rel), rel));
       } catch {
         partial = true;
         continue;
@@ -86,7 +90,7 @@ export async function listKbFolder(folder: string, max = KB_MAX_FILES): Promise<
   return { files, capped: false, partial };
 }
 
-async function gone(folder: string, rel: string): Promise<boolean> {
+async function isGone(folder: string, rel: string): Promise<boolean> {
   try {
     await fs.stat(path.join(folder, ...rel.split('/')));
     return false;
@@ -105,16 +109,14 @@ function readError(err: unknown): string {
   return text.replace(/^file_read:\s*/, '').slice(0, 300) || 'unreadable';
 }
 
+function notOpened(error: string): boolean {
+  return /^(?:EBUSY|EPERM|EACCES|EAGAIN|EMFILE|ENFILE|EIO|UNKNOWN)\b/.test(error);
+}
+
 export interface KbSyncOptions {
   uiLanguage: string;
   signal?: AbortSignal;
   onProgress?: (progress: KbSyncProgress) => void;
-}
-
-export function restoreCarriedSummary(index: KbIndex, rel: string, title: string): void {
-  const carried = index.takeCarriedSummary(rel);
-  if (!carried) return;
-  index.setAi(rel, carried.text, chunkDocument(`${title} › Summary`, carried.text), carried.model, carried.at, carried.sourceMtime, carried.cut);
 }
 
 export async function syncKbFolder(folder: string, index: KbIndex, opts: KbSyncOptions): Promise<KbSyncResult> {
@@ -122,16 +124,25 @@ export async function syncKbFolder(folder: string, index: KbIndex, opts: KbSyncO
   const known = new Map(index.files().map((row) => [row.path, row]));
   const result: KbSyncResult = { added: 0, updated: 0, removed: 0, failed: 0, capped };
   const present = new Set(files.map((file) => file.rel));
+  const gone = new Set<string>();
   for (const rel of known.keys()) {
     if (present.has(rel)) continue;
-    if ((partial || capped) && !(await gone(folder, rel))) continue;
-    index.removeFile(rel);
-    result.removed += 1;
+    if ((partial || capped) && !(await isGone(folder, rel))) continue;
+    gone.add(rel);
   }
   const changed = files.filter((file) => {
     const row = known.get(file.rel);
-    return !row || row.mtime !== file.mtime || row.size !== file.size || retryWithOcr(file.rel, row.error);
+    return !row || row.mtime !== file.mtime || row.size !== file.size
+      || retryWithOcr(file.rel, row.error) || notOpened(row.error);
   });
+  const undecided = await carryMovedSummaries(index, files, {
+    gone, changed: new Set(changed.map((file) => file.rel)), ...(opts.signal ? { signal: opts.signal } : {}),
+  });
+  if (opts.signal?.aborted) return result;
+  index.carrySummaries(index.summariesToCarry().filter(({ path: rel }) => undecided.has(rel) && !gone.has(rel)));
+  for (const rel of undecided) gone.delete(rel);
+  for (const rel of gone) index.removeFile(rel);
+  result.removed = gone.size;
   opts.onProgress?.({ done: 0, total: changed.length });
   for (const [i, file] of changed.entries()) {
     if (opts.signal?.aborted) break;
@@ -142,10 +153,15 @@ export async function syncKbFolder(folder: string, index: KbIndex, opts: KbSyncO
       if (!text.trim()) throw new Error(KB_EMPTY_ERROR);
       index.putFile(file.rel, file.mtime, file.size, chunkDocument(title, text), '', ocr, cut);
     } catch (err) {
-      index.putFile(file.rel, file.mtime, file.size, [], readError(err));
+      if (opts.signal?.aborted) break;
+      const error = readError(err);
+      const row = known.get(file.rel);
+      if (row && notOpened(error) && row.error === error && row.mtime === file.mtime && row.size === file.size) continue;
+      index.putFile(file.rel, file.mtime, file.size, [], error);
       result.failed += 1;
     }
-    restoreCarriedSummary(index, file.rel, title);
+    restoreCarriedSummary(index, file.rel, undecided.has(file.rel));
+    await rememberContent(index, folder, file.rel, opts.signal);
     if (known.has(file.rel)) result.updated += 1;
     else result.added += 1;
     opts.onProgress?.({ done: i + 1, total: changed.length });

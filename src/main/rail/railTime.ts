@@ -5,7 +5,7 @@ const TAIPEI = 'Asia/Taipei';
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 
 export function clockMinutes(text: string): number {
-  const match = /^(\d{1,2}):(\d{2})(?::\d{2})?$/u.exec(text.trim());
+  const match = /^(\d{1,2}):([0-5]\d)(?::\d{2})?$/u.exec(text.trim());
   if (!match) return Number.NaN;
   return Number(match[1]) * 60 + Number(match[2]);
 }
@@ -92,6 +92,14 @@ export function dateArg(text: string | undefined, today: string): string {
 export function timeArg(text: string | undefined): string | undefined {
   const word = text?.trim() ?? '';
   return !word || /^(now|current|現在|目前|此刻|即時)$/iu.test(word) ? undefined : word;
+}
+
+export function dayAndTime(date: string | undefined, time: string | undefined): { date?: string; time?: string } {
+  const both = /^(\d{4}-\d{2}-\d{2})(?:\s+|T)(\d{1,2}:[0-5]\d)(?::\d{2})?$/u;
+  const inTime = both.exec(time?.trim() ?? '');
+  if (inTime && (!date?.trim() || date.trim() === inTime[1])) return { date: inTime[1], time: inTime[2] };
+  const inDate = time?.trim() ? null : both.exec(date?.trim() ?? '');
+  return inDate ? { date: inDate[1], time: inDate[2] } : { date, time };
 }
 
 export function addDays(date: string, days: number): string {

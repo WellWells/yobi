@@ -1,0 +1,76 @@
+.card {
+  border: 1px solid var(--border);
+  border-radius: var(--mantine-radius-md);
+  background: var(--bg-secondary);
+  margin-bottom: 14px;
+  padding: 12px 14px;
+}
+
+.numbers {
+  font-variant-numeric: tabular-nums;
+}
+
+.plot {
+  position: relative;
+  border-radius: var(--mantine-radius-sm);
+  cursor: crosshair;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.plot:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.readout {
+  position: absolute;
+  top: 4px;
+  min-width: 150px;
+  padding: 8px 10px;
+  pointer-events: none;
+  background: var(--bg-popup);
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-sm);
+  box-shadow: var(--shadow-popup);
+  z-index: 1;
+}
+
+.key,
+.toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  padding: 0 8px;
+  border-radius: var(--mantine-radius-sm);
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+}
+
+.toggle[aria-pressed='false'] {
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+
+.toggle[aria-pressed='false'] :global(.stock-key) {
+  opacity: 0.35;
+}
+
+@media (hover: hover) {
+  .toggle:hover {
+    background: var(--bg-hover);
+  }
+}
+
+.toggle:focus-visible {
+  outline: 2px solid var(--focus-ring);
+}
+
+@media (pointer: coarse) and (max-width: 899px) {
+  .key,
+  .toggle {
+    min-height: 40px;
+  }
+}

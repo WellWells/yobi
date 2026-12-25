@@ -15,6 +15,7 @@ import type {
   NativeSyncReply,
   NativeSyncRequest,
 } from './nativeAccountsContract';
+import { isCommandWrite, type NativeCommandReply, type NativeCommandRequest } from './nativeCommandContract';
 import { NATIVE_CORE_UNAVAILABLE, NATIVE_CORE_UNAVAILABLE_TEXT } from './nativeContract';
 import { callNativeCore } from './nativeLineCore';
 
@@ -75,4 +76,14 @@ export async function nativePoll(req: NativePollRequest): Promise<NativePollRepl
   if (write && reply.outcome === 'uncertain') throw new LineError('SEND_UNCERTAIN', reply.reason || 'the outcome is unknown');
   if (reply.code) throw replyError(reply.code, reply.reason, write);
   return reply;
+}
+
+export async function nativeCommand(req: NativeCommandRequest): Promise<NativeCommandReply> {
+  const write = isCommandWrite(req.op) && req.params.dryRun !== true;
+  const reply = parse<NativeCommandReply>(await callNativeCore('command', JSON.stringify(req), { write }), 'command', write);
+  if (write && reply.outcome === 'uncertain') throw new LineError('SEND_UNCERTAIN', reply.reason || 'the outcome is unknown');
+  if (!reply.code) return reply;
+  const candidates = reply.candidates ?? reply.people;
+  if (candidates?.length && isLineErrorCode(reply.code)) throw new LineError(reply.code, reply.reason || reply.code, candidates);
+  throw replyError(reply.code, reply.reason, write);
 }

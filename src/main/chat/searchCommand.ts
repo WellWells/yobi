@@ -17,6 +17,7 @@ import { busyUntilSettled } from '../conversationBusy';
 import { formatSourcesSection } from '../../shared/citations';
 import type { SearchProgress } from '../search';
 import type { TokenUsage } from '../../shared/tokenEstimate';
+import { throwIfStopped, withStopSignal } from '../flow/stopSignal';
 import type { CommandOrigin } from './commandOrigin';
 import type { FlowManager } from '../flow';
 
@@ -37,6 +38,7 @@ export interface SearchRunRequest {
   origin?: CommandOrigin;
   onProgressText?: (text: string) => void;
   fileLabel?: string;
+  signal?: AbortSignal;
 }
 
 function summarizeQuery(query: string): string {
@@ -89,6 +91,7 @@ export function runSearchCommand(
     usage: TokenUsage,
     sourcesSection?: string,
   ): Promise<SearchRunOutcome> => {
+    throwIfStopped();
     const response = sourcesSection ? `${answer}\n\n${sourcesSection}` : answer;
     const markdownOptions = {
       prompt: query,
@@ -133,6 +136,7 @@ export function runSearchCommand(
   const run = async (taskId?: string): Promise<SearchRunOutcome> => {
     startedAt = Date.now();
     try {
+      throwIfStopped();
       const report = (progress: SearchProgress): void => {
         const text = progressText(progress, strings);
         if (text === null) return;
@@ -145,7 +149,7 @@ export function runSearchCommand(
       if (deps) {
         onProgress?.({ stage: 'analyzing' });
         const { result: shortcut, usage: shortcutUsage } = await measureTokens(
-          () => runUrlShortcut(query, resolvedTarget, deps, strings),
+          () => runUrlShortcut(query, resolvedTarget, deps, strings, request.signal),
         );
         const shortcutAnswer = shortcut?.answer.trim() ?? '';
         if (shortcut && shortcutAnswer) {
@@ -181,7 +185,9 @@ export function runSearchCommand(
     }
   };
 
-  const scoped = (taskId?: string): Promise<SearchRunOutcome> => publicWebOnlyIf(origin === 'bot', () => run(taskId));
+  const scoped = (taskId?: string): Promise<SearchRunOutcome> => withStopSignal(request.signal, () => (
+    publicWebOnlyIf(origin === 'bot', () => run(taskId))
+  ));
   if (!flowManager) return busyUntilSettled(conversationPath, 'search', scoped());
   return busyUntilSettled(conversationPath, 'search', flowManager.enqueueExternalTask(
     `/${commandName} ${summarizeQuery(query)}`,

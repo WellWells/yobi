@@ -2,11 +2,14 @@ import React, { useEffect, useState } from 'react';
 import { Box, Group, Highlight, Loader, Stack, Text, UnstyledButton } from '@mantine/core';
 import { FileText } from 'lucide-react';
 import { knowledgeApi } from '../../api/electronApi';
+import { useHandheld } from '../../hooks/useHandheld';
 import { fillTemplate } from '../../../../shared/fillTemplate';
 import type { KnowledgeSearchResult } from '../../../../shared/knowledgeStatus';
 import classes from './KnowledgeContentSearch.module.css';
 
 export const KB_CONTENT_SEARCH_DEBOUNCE_MS = 250;
+
+const WRAP: React.CSSProperties = { overflowWrap: 'anywhere' };
 
 interface KnowledgeContentSearchProps {
   kbId: string;
@@ -20,6 +23,8 @@ export const KnowledgeContentSearch: React.FC<KnowledgeContentSearchProps> = ({ 
   const [result, setResult] = useState<KnowledgeSearchResult | null>(null);
   const [busy, setBusy] = useState(false);
   const words = query.trim();
+  const handheld = useHandheld();
+  const indent = handheld ? 0 : 22;
 
   useEffect(() => {
     if (!words) {
@@ -61,23 +66,32 @@ export const KnowledgeContentSearch: React.FC<KnowledgeContentSearchProps> = ({ 
           <UnstyledButton
             key={hit.path}
             onClick={() => onOpen(hit.path)}
-            px={10}
-            py={8}
+            px={handheld ? 0 : 10}
+            py={handheld ? 12 : 8}
             data-open={open || undefined}
             className={classes.row}
           >
-            <Group gap={8} wrap="nowrap" miw={0}>
-              <FileText size={14} style={{ flexShrink: 0 }} color="var(--text-muted)" />
-              <Text fz="var(--font-size-md)" fw={600} truncate="end" miw={0}>{name}</Text>
-              {folder && <Text fz="var(--font-size-sm)" c="var(--text-muted)" truncate="start" miw={0}>{folder}</Text>}
-              <Box flex={1} />
-              {hit.location && <Text fz="var(--font-size-sm)" c="var(--text-muted)" truncate="end" maw="40%" style={{ flexShrink: 0 }}>{hit.location}</Text>}
-            </Group>
-            <Highlight highlight={result.terms} fz="var(--font-size-sm)" c="var(--text-secondary)" mt={4} lineClamp={2} pl={22}>
+            {handheld ? (
+              <>
+                <Text fz="var(--reading-size)" fw={600} style={WRAP}>{name}</Text>
+                {(folder || hit.location) && (
+                  <Text fz="var(--font-size-sm)" c="var(--text-muted)" style={WRAP}>{[folder, hit.location].filter(Boolean).join(' · ')}</Text>
+                )}
+              </>
+            ) : (
+              <Group gap={8} wrap="nowrap" miw={0}>
+                <FileText size={14} style={{ flexShrink: 0 }} color="var(--text-muted)" />
+                <Text fz="var(--font-size-md)" fw={600} truncate="end" miw={0}>{name}</Text>
+                {folder && <Text fz="var(--font-size-sm)" c="var(--text-muted)" truncate="start" miw={0}>{folder}</Text>}
+                <Box flex={1} />
+                {hit.location && <Text fz="var(--font-size-sm)" c="var(--text-muted)" truncate="end" maw="40%" style={{ flexShrink: 0 }}>{hit.location}</Text>}
+              </Group>
+            )}
+            <Highlight highlight={result.terms} fz="var(--font-size-sm)" c="var(--text-secondary)" mt={4} lineClamp={handheld ? 3 : 2} pl={indent}>
               {hit.snippet}
             </Highlight>
             {(hit.summary || hit.matches > 1) && (
-              <Text fz="var(--font-size-xs)" c="var(--text-muted)" mt={2} pl={22} className="tabular-nums">
+              <Text fz="var(--font-size-xs)" c="var(--text-muted)" mt={2} pl={indent} className="tabular-nums">
                 {[
                   hit.summary ? t('kb.search.fromSummary') : '',
                   hit.matches > 1 ? fillTemplate(t('kb.search.matches'), { count: String(hit.matches) }) : '',

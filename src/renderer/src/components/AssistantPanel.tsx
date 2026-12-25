@@ -6,6 +6,7 @@ import { AppTextarea } from './AppTextarea';
 import { ModelDropdown } from './chat/ModelDropdown';
 import { Z_POPOVER } from '../config/zLayers';
 import { isComposingKey } from '../utils/imeKeys';
+import { isSendKey } from '../utils/touch';
 
 export const ASSISTANT_TEXT = {
   body: 'var(--font-size-base)',
@@ -66,7 +67,7 @@ export function AssistantComposer({
         maxRows={8}
         size="sm"
         onKeyDown={(event) => {
-          if (event.key !== 'Enter' || event.shiftKey || isComposingKey(event.nativeEvent)) return;
+          if (isComposingKey(event.nativeEvent) || !isSendKey(event)) return;
           event.preventDefault();
           if (canSend) onSend();
         }}

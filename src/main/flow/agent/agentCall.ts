@@ -1,10 +1,15 @@
+import { permitsTool } from './agentAccess';
+import { approvalVia, checkToolAccess, disabledReason, logAccess, refusal, withPermissionCall } from './agentAccessLog';
 import * as path from 'node:path';
 import type { AgentTraceEvent, SkillType } from '../../../shared/types';
+import { isRecordingFile } from '../../../shared/attachmentFormats';
+import { BUILTIN_TRANSLATE_SERVER_ID } from '../../../shared/builtinConnectors';
 import type { ResearchProgress } from '../../../shared/researchProgress';
 import type { FlowExecutorDeps } from '../types';
 import { executeSkill, execTrustedCalls } from '../skills';
+import { commandRan } from '../skills/shellProcess';
 import { unwrapStepOutput } from '../executor';
-import { appStoreAgentRules } from '../skills/appStore';
+import { agentResultRules } from './agentResultRules';
 import { FlowAbortError, resolveStepTimeoutMs, withStepTimeout } from '../runtime';
 import { sendLog } from '../../helpers';
 import { SearchBlockedError } from '../../search/blocked';
@@ -15,7 +20,7 @@ import type { McpRegistry } from '../../mcp';
 import type { McpCallAccess } from '../../mcp/mcpTypes';
 import { officeViaConnector, shellRunsOfficecli } from '../../office/officeCommand';
 import { WORKSPACE_FOLDER, agentReadPathFor, denyReasonForFileTool, resolveAgentReadPath, withAgentReadPath, withAgentWritePath } from './agentSandbox';
-import { fileReadSizeReason } from './readScope';
+import { fileReadRefusal } from './readScope';
 import { sensitiveCommandReason } from './sensitivePaths';
 import { isElevated } from './elevation';
 import { maskSecrets } from './secretMask';
@@ -25,13 +30,15 @@ import { runUseSkill, skillDirForShell } from './agentSkillTool';
 import { PRICE_SKILL } from './agentPrice';
 import type { AgentBuiltinTool, BuiltinDeps, FlowSaveRequest, FlowWriteConfirmRequest } from './agentBuiltins';
 import { FILES_NOT_DELIVERED, executeMcpProposal } from './mcpAction';
-import { NO_POST_MEDIA, planAgentDownload } from './agentDownload';
+import { NO_POST_MEDIA, planAgentDownload, subtitlesNext } from './agentDownload';
 import type { McpConfirmRequest } from './mcpAction';
 import { findMcpServer } from './mcpTools';
 import type { McpAction, McpRuntimeIndex } from './mcpTools';
+import type { ToolCaller } from './toolContracts';
 import { refusedAddressObservation } from './addressRule';
 import type { AddressRule, RuledCall } from './addressRule';
-import { CONFIRM_REQUIRED_TOOLS } from './agentTools';
+import { isPassingFailure } from './passingFailure';
+import { CONFIRM_REQUIRED_TOOLS, SUBAGENT_EXCLUDED_SKILLS } from './agentTools';
 import type { AgentAction } from './agentTools';
 import type { EvidenceLedger } from './evidenceLedger';
 import type { GoalIntent } from './actionGate';
@@ -60,6 +67,27 @@ export type AgentConfirmRequest = McpConfirmRequest | FlowWriteConfirmRequest | 
 
 export const WRITE_TOOLS = new Set<SkillType>(['shell', 'file_write', 'youtube_download']);
 
+function builtinEffect(tool: string, status: 'ok' | 'error'): { landed?: true; touched?: true } {
+  if (tool === 'run_flow') return { touched: true };
+  if (status !== 'ok') return {};
+  if (tool === 'build_flow' || tool === 'edit_flow') return { landed: true };
+  return tool === 'export_file' || tool === 'draw_image' ? { touched: true } : {};
+}
+
+function asksAModel(tool: SkillType, config: Record<string, string>): boolean {
+  return tool === 'llm' || tool === 'research' || (tool === 'file_read' && isRecordingFile(config.path));
+}
+
+export const COMMAND_RAN_NOTE = 'The command did run before it failed, so part of what it does may already be done. Look at the current state before running anything that repeats it, and never say that nothing was changed.';
+
+const COMMAND_ERROR_HEAD = 4_000;
+const COMMAND_ERROR_TAIL = 8_000;
+
+function clipCommandError(text: string): string {
+  const cut = text.length - COMMAND_ERROR_HEAD - COMMAND_ERROR_TAIL;
+  return cut <= 0 ? text : `${text.slice(0, COMMAND_ERROR_HEAD)}\n…[${cut} chars left out]\n${text.slice(-COMMAND_ERROR_TAIL)}`;
+}
+
 const LOCAL_SOURCE_TOOLS = new Set<SkillType>(['file_read', 'clipboard', 'sysinfo', 'shell']);
 
 const AGENT_STEP_ID = 'agent';
@@ -78,15 +106,27 @@ export function notFoundHint(tool: SkillType, err: unknown): string {
 
 async function shellDenyReason(config: Record<string, string>): Promise<string | null> {
   const textReason = shellTextDenyReason(config, process.platform);
-  if (textReason) return textReason;
+  if (textReason) {
+    logAccess('shell', 'command_text');
+    return textReason;
+  }
   const waitReason = shellWaitDenyReason(config.command ?? '');
-  if (waitReason) return waitReason;
+  if (waitReason) {
+    logAccess('shell', 'command_wait');
+    return waitReason;
+  }
   const lengthReason = shellLengthDenyReason(config.command ?? '');
-  if (lengthReason) return lengthReason;
+  if (lengthReason) {
+    logAccess('shell', 'too_long');
+    return lengthReason;
+  }
   if (await isElevated()) {
+    logAccess('shell', 'elevated');
     return 'refused: this app is running with administrator rights, and a command started from here would inherit them. The agent will not run shell commands as administrator. Do not retry it — tell the user to restart the app normally if they want you to run commands.';
   }
-  return sensitiveCommandReason(config.command ?? '');
+  const sensitive = sensitiveCommandReason(config.command ?? '');
+  if (sensitive) logAccess('shell', 'protected');
+  return sensitive;
 }
 
 function grantFacts(trust: ShellTrust | null): Pick<ShellConfirmRequest, 'trust' | 'oneTimeAction'> {
@@ -105,6 +145,20 @@ export function shellInterpreter(config: Record<string, string>): string {
   const selected = (config.shell ?? '').trim();
   if (selected && selected !== 'auto') return selected;
   return process.env.SHELL ?? (process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash');
+}
+
+function holdCharts(deps: FlowExecutorDeps): { deps: FlowExecutorDeps; keep: () => void } {
+  const { onStockChart, onWeatherChart, onWidget } = deps;
+  const held: (() => void)[] = [];
+  return {
+    deps: {
+      ...deps,
+      ...(onStockChart ? { onStockChart: (chart) => { held.push(() => onStockChart(chart)); } } : {}),
+      ...(onWeatherChart ? { onWeatherChart: (chart) => { held.push(() => onWeatherChart(chart)); } } : {}),
+      ...(onWidget ? { onWidget: (widget) => { held.push(() => onWidget(widget)); } } : {}),
+    },
+    keep: () => held.forEach((add) => add()),
+  };
 }
 
 export async function runTool(
@@ -128,24 +182,18 @@ export async function runTool(
   if (tool === 'llm' || tool === 'shell') {
     return executeSkill(tool, AGENT_STEP_ID, config, deps, timeoutMs, signal);
   }
-  if (tool === 'youtube_download' || tool === 'x_media' || tool === 'research') {
-    const own = new AbortController();
-    const stop = (): void => own.abort();
-    if (signal?.aborted) stop();
-    signal?.addEventListener('abort', stop, { once: true });
-    try {
-      return await withStepTimeout(executeSkill(tool, AGENT_STEP_ID, config, deps, timeoutMs, own.signal), timeoutMs, tool, stop, signal);
-    } finally {
-      signal?.removeEventListener('abort', stop);
-    }
+  const own = new AbortController();
+  const stop = (): void => own.abort();
+  if (signal?.aborted) stop();
+  signal?.addEventListener('abort', stop, { once: true });
+  const charts = holdCharts(deps);
+  try {
+    const output = await withStepTimeout(executeSkill(tool, AGENT_STEP_ID, config, charts.deps, timeoutMs, own.signal), timeoutMs, tool, stop, signal);
+    charts.keep();
+    return output;
+  } finally {
+    signal?.removeEventListener('abort', stop);
   }
-  return withStepTimeout(
-    executeSkill(tool, AGENT_STEP_ID, config, deps, timeoutMs),
-    timeoutMs,
-    tool,
-    undefined,
-    signal,
-  );
 }
 
 function buildObservation(output: string, subVars: Record<string, string>): string {
@@ -166,10 +214,12 @@ export interface CallContext {
   askPickedFirst?: boolean;
   gate: { blocked: number; autoContext: number };
   unattended: boolean;
+  caller: ToolCaller;
   askUser: (request: AgentConfirmRequest) => Promise<boolean>;
   deferShell?: (request: ShellConfirmRequest) => ShellApprovalText;
   trustedShell?: () => readonly TrustKey[];
   deferChanges?: boolean | readonly string[];
+  approvedStandsFor?: string;
   builtins: BuiltinDeps;
   fileRoots: string[];
   readAnywhere?: boolean;
@@ -181,6 +231,7 @@ export interface CallContext {
   keepDocuments?: (files: readonly string[]) => Promise<void>;
   deliversFiles?: boolean;
   callAccess?: () => McpCallAccess;
+  saveActions?: () => Promise<void>;
   officeServer?: string;
   onTrace?: (event: AgentTraceEvent) => void;
   signal?: AbortSignal;
@@ -195,6 +246,12 @@ export interface CallOutcome {
   write: boolean;
   landed: boolean;
   transientBlock: boolean;
+  unsure?: true;
+  touched?: true;
+  passing?: true;
+  unsent?: true;
+  handedOver?: string;
+  ran?: Record<string, string>;
   research?: ResearchProgress;
   deferred?: ShellConfirmRequest | McpConfirmRequest | FlowSaveRequest;
   answer?: string;
@@ -268,8 +325,16 @@ export async function runCall(
   recordConfig: Record<string, string>,
   step: number,
   signature: string,
+  pendingStep?: number,
 ): Promise<CallOutcome> {
   const name = action.action === 'call_mcp' ? `mcp:${action.name}` : action.tool ?? '';
+  return withPermissionCall(name, step, () => dispatchCall(ctx, action, recordConfig, step, signature, name), pendingStep);
+}
+
+async function dispatchCall(
+  ctx: CallContext, action: AgentAction | McpAction, recordConfig: Record<string, string>,
+  step: number, signature: string, name: string,
+): Promise<CallOutcome> {
   const ruled: RuledCall = {
     tool: name,
     config: recordConfig,
@@ -277,6 +342,7 @@ export async function runCall(
   };
   const address = ctx.addresses?.refused(ruled);
   if (address) {
+    logAccess('address', 'untrusted_address');
     sendLog(`🔒 [Agent] ${name}: not opened — an address the run was never given, after reading private data`);
     const observation = refusedAddressObservation(address);
     ctx.addresses?.settled(ruled, observation);
@@ -284,7 +350,7 @@ export async function runCall(
   }
   try {
     const result = await runCallUnguarded(ctx, action, recordConfig, step, signature);
-    if (!result.deferred) ctx.addresses?.settled(ruled, result.observation);
+    if (!result.deferred) ctx.addresses?.settled(result.ran ? { ...ruled, config: result.ran } : ruled, result.observation);
     return result;
   } catch (err) {
     if (err instanceof FlowAbortError) throw err;
@@ -316,14 +382,19 @@ async function runCallUnguarded(
       ...(ctx.askPickedFirst ? { latestPickedFirst: true } : {}),
       gate: ctx.gate,
       unattended: ctx.unattended,
+      caller: ctx.caller,
       confirm: (request: McpConfirmRequest) => ctx.askUser(request),
       ...(ctx.deferChanges ? { deferChanges: ctx.deferChanges } : {}),
+      ...(ctx.approvedStandsFor ? { approvedStandsFor: ctx.approvedStandsFor } : {}),
       onStage: (label) => stage(label),
       ...(ctx.keepPictures ? { keepPictures: ctx.keepPictures } : {}),
       ...(ctx.keepDisplayText ? { keepDisplayText: ctx.keepDisplayText } : {}),
       ...(ctx.keepVideoList ? { keepVideoList: ctx.keepVideoList } : {}),
+      ...(ctx.deps.onWidget ? { keepWidget: ctx.deps.onWidget } : {}),
+      ...(ctx.deps.drawsWidgets ? { drawsWidgets: true } : {}),
       ...(ctx.keepDocuments ? { keepDocuments: ctx.keepDocuments } : {}),
       ...(ctx.callAccess ? { callAccess: ctx.callAccess } : {}),
+      ...(ctx.saveActions ? { saveActions: ctx.saveActions } : {}),
       ...(ctx.deliversFiles === false ? { deliversFiles: false } : {}),
       log: sendLog,
       ...(ctx.signal ? { signal: ctx.signal } : {}),
@@ -336,22 +407,36 @@ async function runCallUnguarded(
       write: result.write,
       landed: result.write && result.landed,
       transientBlock: result.transientBlock,
+      ...(result.unsure ? { unsure: true as const } : {}),
+      ...(result.ran ? { ran: { ...recordConfig, arguments: JSON.stringify(result.ran) } } : {}),
+      ...(result.touched ? { touched: true } : {}),
+      ...(result.passing ? { passing: true as const } : {}),
+      ...(result.write && !result.record?.outcome ? { unsent: true as const } : {}),
+      ...(result.handedOver ? { handedOver: result.handedOver } : {}),
     };
   }
 
   const toolName = action.tool ?? '';
+  if (!checkToolAccess(toolName, recordConfig.action)) {
+    return outcome('ERROR: This tool is disabled in Agent permissions. Do not retry or use another tool to bypass it.', 'error', WRITE_TOOLS.has(toolName as SkillType));
+  }
   if (toolName === 'shell' && ctx.officeServer && shellRunsOfficecli(recordConfig.command)) {
+    logAccess('shell', 'connector_only');
     sendLog('↪️ [Agent] shell officecli refused — the office connector runs it');
     return outcome(`ERROR: ${officeViaConnector(ctx.officeServer)}`, 'error');
   }
   if (toolName === 'shell' && ctx.builtins.skills?.namedTools?.ai_usage && isAiUsageStatusCommand(recordConfig)) {
+    logAccess('ai_usage', 'allowed', { via: 'alias' });
     const result = await runAiUsage({}, ctx.builtins);
     sendLog('🔎 [Agent] fixed AI status query: using the background usage operation');
     return outcome(result.observation, result.status);
   }
   if (isBuiltinTool(toolName)) {
     const result = await runBuiltinTool(toolName as AgentBuiltinTool, recordConfig, ctx.builtins, step);
-    if (result.deferred) return { ...outcome('', 'ok'), deferred: result.deferred };
+    if (result.deferred) {
+      logAccess('flow', 'pending', { via: 'chat', operation: 'save' });
+      return { ...outcome('', 'ok'), deferred: result.deferred };
+    }
     if (result.status === 'error') sendLog(`⚠️ [Agent] ${toolName}: ${result.observation.slice(0, 160)}`);
     if (result.sources?.length && ctx.citations) {
       for (const source of result.sources) ctx.addresses?.seen(source.link);
@@ -365,7 +450,7 @@ async function runCallUnguarded(
       const guide = await runUseSkill({ skill: PRICE_SKILL }, skills, ctx.signal);
       if (guide.status === 'ok') return outcome(`${observation}\n\n${PRICE_GUIDE_HEADING}\n${guide.observation}`, 'ok');
     }
-    return outcome(observation, result.status);
+    return { ...outcome(observation, result.status), ...builtinEffect(toolName, result.status) };
   }
 
   const tool = toolName as SkillType;
@@ -374,16 +459,20 @@ async function runCallUnguarded(
     ? await shellDenyReason(recordConfig)
     : await denyReasonForFileTool(tool, recordConfig, ctx.fileRoots, ctx.readAnywhere === true)
       ?? (tool === 'file_read' && recordConfig.path?.trim()
-        ? await fileReadSizeReason(await resolveAgentReadPath(recordConfig.path), recordConfig.path.trim())
+        ? await fileReadRefusal(await resolveAgentReadPath(recordConfig.path), recordConfig.path.trim(), recordConfig.listen)
         : null);
   if (denyReason) {
-    sendLog(`🔒 [Agent] blocked ${tool}: ${denyReason}`);
+    sendLog(`🔒 [Agent] blocked ${tool}`);
     return outcome(`ERROR: ${denyReason}`, 'error', isWrite);
   }
-  const download = tool === 'youtube_download' ? planAgentDownload(recordConfig) : null;
-  if (download && 'error' in download) return outcome(`ERROR: ${download.error}`, 'error', isWrite);
+  const download = tool === 'youtube_download' ? planAgentDownload(recordConfig, ctx.deliversFiles !== false) : null;
+  if (download && 'error' in download) return outcome(`ERROR: ${download.error}`, 'error', isWrite && !download.fileHere);
   const skill = tool === 'shell' ? await skillDirForShell(ctx.builtins.skills, recordConfig.skill) : null;
-  if (skill && 'error' in skill) return outcome(`ERROR: ${skill.error}`, 'error', isWrite);
+  if (skill && 'error' in skill) {
+    logAccess('shell', 'invalid_skill');
+    return outcome(`ERROR: ${skill.error}`, 'error', isWrite);
+  }
+  let shellVia: ReturnType<typeof approvalVia> = 'confirmed';
   let trust: ShellTrust | null = null;
   if (CONFIRM_REQUIRED_TOOLS.has(tool)) {
     const request: ShellConfirmRequest = {
@@ -395,14 +484,17 @@ async function runCallUnguarded(
     };
     trust = ctx.trustedShell ? await shellTrustFor(request.command, request.interpreter, shellTrustContext(ctx)) : null;
     if (trust && ctx.trustedShell && isTrustedBy(trust, ctx.trustedShell())) {
+      shellVia = 'always_allow';
       sendLog(`🔓 [Agent] shell: ${trust.keys.map(trustedCommandLabel).join(', ')} is on the user's always-allow list — running without asking`);
     } else if (ctx.deferShell) {
       const deferred: ShellConfirmRequest = { ...request, ...grantFacts(trust) };
-      const tooLong = chatQuestionRefusal(request.command, ctx.deferShell(deferred));
+      const tooLong = chatQuestionRefusal(request.command, ctx.deferShell(deferred), ctx.caller?.bot);
       if (tooLong) {
+        logAccess('shell', 'too_long');
         sendLog(`🔒 [Agent] shell: refused a ${request.command.length}-character command — the chat question could not show it whole`);
         return outcome(`ERROR: ${tooLong}`, 'error', isWrite);
       }
+      logAccess('shell', 'pending', { via: 'chat' });
       return { ...outcome('', 'ok'), deferred };
     } else {
       const segments = splitPlainCommandFor(request.command, request.interpreter, process.platform);
@@ -413,6 +505,8 @@ async function runCallUnguarded(
         ...grantFacts(trust),
       };
       const approved = await ctx.askUser(asked);
+      if (!approved) logAccess('shell', refusal(asked), { via: 'confirmation' });
+      else shellVia = approvalVia(asked);
       if (!approved && wentRedirected(asked)) {
         sendLog(`🔒 [Agent] the user wrote instead of answering a ${tool} call — not run`);
         return outcome(REDIRECTED_CHANGE, 'error');
@@ -445,8 +539,11 @@ async function runCallUnguarded(
           ? { ...(await withAgentReadPath(tool, recordConfig)), detail: 'true' }
           : await withAgentReadPath(tool, recordConfig);
   let research: ResearchProgress | undefined;
+  const { onWeatherChart } = ctx.deps;
+  let weatherDrawn = false;
   const progressDeps: FlowExecutorDeps = {
     ...ctx.deps,
+    ...(onWeatherChart ? { onWeatherChart: (chart) => { weatherDrawn = true; onWeatherChart(chart); } } : {}),
     ...(tool === 'research' && ctx.asker ? { researchAsker: ctx.asker } : {}),
     onResearchProgress: (progress) => {
       research = progress;
@@ -455,7 +552,16 @@ async function runCallUnguarded(
   };
   const withResearch = (result: CallOutcome): CallOutcome => (research ? { ...result, research } : result);
   try {
+    const permitted = permitsTool(tool);
+    if (tool === 'shell') {
+      logAccess('shell', permitted ? 'allowed' : disabledReason('shell'), { via: shellVia });
+    } else if (!permitted) {
+      checkToolAccess(tool, recordConfig.action);
+    }
+    if (!permitted) return outcome('ERROR: This tool is now disabled in Agent permissions.', 'error', isWrite);
+    if (download) logAccess('write', 'allowed', { target: ctx.workspaceDir, operation: 'download' });
     const ran = download ? download.tool : tool;
+    if (ctx.signal?.aborted) throw new FlowAbortError();
     const raw = await runTool(ran, execConfig, progressDeps, ctx.remainingMs(), ctx.signal, trust ?? undefined);
     const unwrapped = unwrapStepOutput(ran, raw);
     if (tool === 'research' && ctx.citations) {
@@ -467,18 +573,21 @@ async function runCallUnguarded(
     if (tool === 'file_write' || tool === 'youtube_download') {
       const facts = [unwrapped.subVars.title, unwrapped.subVars.quality, unwrapped.subVars.sizeMb ? `${unwrapped.subVars.sizeMb} MB` : '']
         .map((fact) => (fact ?? '').trim()).filter(Boolean).join(', ');
-      const extra = tool === 'youtube_download' && facts ? ` Saved: ${maskSecrets(facts, false)}.` : '';
+      const translator = ctx.mcpIndex.handles.find((server) => server.serverId === BUILTIN_TRANSLATE_SERVER_ID)?.handle;
+      const extra = tool !== 'youtube_download' ? ''
+        : `${facts ? ` Saved: ${maskSecrets(facts, false)}.` : ''}${subtitlesNext(recordConfig.url ?? '', unwrapped.subVars.kind, ctx.deliversFiles !== false, translator)}`;
       const files = String(unwrapped.output).split('\n').map((line) => line.trim()).filter(Boolean);
       if (files.length === 0) return outcome(NO_POST_MEDIA, 'error', isWrite);
       const observation = await savedFilesObservation(files, ctx.keepDocuments, extra, ctx.deliversFiles !== false);
       ctx.ledger.addObservation(observation);
       return outcome(observation, 'ok', isWrite, isWrite);
     }
-    const rules = tool === 'app_store' ? appStoreAgentRules(unwrapped.subVars) : '';
+    const rules = agentResultRules(tool, execConfig, unwrapped.subVars, { weatherDrawn, now: new Date() });
     const built = buildObservation(unwrapped.output, unwrapped.subVars);
     const observation = maskSecrets(rules ? `${built}\n${rules}` : built, LOCAL_SOURCE_TOOLS.has(tool));
     ctx.ledger.addObservation(observation);
-    return withResearch(outcome(observation, 'ok', isWrite, isWrite));
+    const touched = tool === 'clipboard' && recordConfig.action === 'write';
+    return withResearch({ ...outcome(observation, 'ok', isWrite, isWrite), ...(touched ? { touched: true } : {}) });
   } catch (err) {
     if (err instanceof FlowAbortError) throw err;
     if (err instanceof SearchBlockedError) {
@@ -487,7 +596,11 @@ async function runCallUnguarded(
     }
     const message = err instanceof Error ? err.message : String(err);
     sendLog(`⚠️ [Agent] ${tool} failed: ${maskSecrets(message, true)}`);
-    return withResearch(outcome(`ERROR: ${maskSecrets(message, LOCAL_SOURCE_TOOLS.has(tool))}${notFoundHint(tool, err)}${signInHint(err, ctx.mcpIndex)}`, 'error', isWrite));
+    const ran = tool === 'shell' && commandRan(err);
+    const failed = `ERROR: ${maskSecrets(message, LOCAL_SOURCE_TOOLS.has(tool))}${notFoundHint(tool, err)}${signInHint(err, ctx.mcpIndex)}`;
+    if (ran) return { ...outcome(`${clipCommandError(failed)}\n${COMMAND_RAN_NOTE}`, 'error', isWrite), unsure: true };
+    const passing = !SUBAGENT_EXCLUDED_SKILLS.has(tool) && !asksAModel(tool, recordConfig) && isPassingFailure(message);
+    return withResearch({ ...outcome(failed, 'error', isWrite), ...(passing ? { passing: true } : {}) });
   }
 }
 

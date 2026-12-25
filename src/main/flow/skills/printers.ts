@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import si from 'systeminformation';
+import { systemInfo } from '../../hardware/systemInfo';
 
 const execFileAsync = promisify(execFile);
 
@@ -85,7 +85,7 @@ async function readWindowsPrinters(): Promise<PrinterEntry[]> {
 }
 
 async function readSiPrinters(): Promise<PrinterEntry[]> {
-  const list = await si.printer();
+  const list = await (await systemInfo()).printer();
   return list
     .filter((printer) => printer.name)
     .map((printer) => ({ name: printer.name, port: printer.uri ?? '', isDefault: printer.default === true }));

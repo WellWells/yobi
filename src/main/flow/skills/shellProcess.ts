@@ -14,6 +14,11 @@ export interface ShellProcessOptions {
   platform?: NodeJS.Platform;
 }
 
+export function commandRan(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  return 'killed' in err || (err as { code?: unknown }).code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER';
+}
+
 export function runShellProcess(file: string, args: readonly string[], options: ShellProcessOptions): Promise<{ stdout: Buffer; stderr: Buffer }> {
   const { timeoutMs, cwd, env, signal, shell, platform = process.platform } = options;
   return new Promise((resolve, reject) => {

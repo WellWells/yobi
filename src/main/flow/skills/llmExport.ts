@@ -1,4 +1,5 @@
 import * as fs from 'node:fs/promises';
+import { prepareImageOutput } from '../../convert/imageTools';
 import type { CaptureFormat, MarkdownCapturePayload } from '../../../shared/types';
 import { CAPTURE_WIDTHS } from '../../../shared/types';
 import { cardStyleFromSettings, formatCardTime } from '../../../shared/captureCard';
@@ -63,9 +64,11 @@ export async function exportLlmAnswer(
           }
           throw err;
         });
-        files[format] = generated;
-        sendLog(`🖼️ [Flow] LLM export generated: ${generated}`);
-        return generated;
+        const output = format !== 'pdf' && config.imageCompression
+          ? await prepareImageOutput(generated, config.imageCompression, signal) : generated;
+        files[format] = output;
+        sendLog(`🖼️ [Flow] LLM export generated: ${output}`);
+        return output;
       },
       '[Flow] LLM export',
     );

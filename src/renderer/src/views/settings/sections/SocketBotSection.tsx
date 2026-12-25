@@ -3,7 +3,8 @@ import { Box, Group, Stack, Text, Button as MButton } from '@mantine/core';
 import { SearchSection } from '../FreezeWhileHidden';
 import { KeyRound, MessageSquare, Plug, Users, UsersRound } from 'lucide-react';
 import { AppPasswordInput } from '../../../components/AppPasswordInput';
-import { SectionCard, SettingRow, SettingField, SettingDivider, ToggleSwitch, SectionTitle } from '../components';
+import { isWebClient } from '../../../utils/webClient';
+import { AtComputer, SectionCard, SettingRow, SettingField, SettingDivider, ToggleSwitch, SectionTitle } from '../components';
 import { BotConnectionNotice, BotStatusLight } from './BotConnection';
 import { BotDefaultModelSetting } from './BotDefaultModelSetting';
 import { fillTemplate } from '../../../../../shared/fillTemplate';
@@ -49,7 +50,7 @@ export const SocketBotSection: React.FC<Props> = ({ bot, access, t, showSection,
   const name = BOT_PLATFORM_NAMES[platform];
   const runtime = settings?.runtime;
   const account = runtime?.account;
-  const expanded = (settings?.enabled ?? false) || isSearching;
+  const expanded = !isWebClient() && ((settings?.enabled ?? false) || isSearching);
   const fields = SOCKET_BOT_SECRET_FIELDS[platform];
   const typed = fields.some((field) => bot.secretInputs[field]?.trim());
   const copy = PLATFORM_COPY[platform];
@@ -57,13 +58,13 @@ export const SocketBotSection: React.FC<Props> = ({ bot, access, t, showSection,
   return (
     <SearchSection shown={showSection(TAG_SETS[platform], 'bots')}>
       <SectionCard style={{ marginBottom: sectionGap }}>
-        <Group justify="space-between" align="center">
-          <Group gap={8} align="center">
-            <MessageSquare size={18} color="var(--mantine-color-accent)" style={{ flexShrink: 0 }} />
-            <Text fz="var(--font-size-xl)" fw={700} c="var(--mantine-color-default-color)">{name}</Text>
-          </Group>
-          <BotStatusLight status={runtime?.status} enabled={settings?.enabled ?? false} t={t} />
-        </Group>
+        <SectionTitle
+          lead
+          mb={0}
+          icon={<MessageSquare size={18} color="var(--mantine-color-accent)" style={{ flexShrink: 0 }} />}
+          label={name}
+          rightSection={<BotStatusLight status={runtime?.status} enabled={settings?.enabled ?? false} t={t} />}
+        />
 
         <SettingDivider my={16} />
 
@@ -85,8 +86,8 @@ export const SocketBotSection: React.FC<Props> = ({ bot, access, t, showSection,
 
         <SettingRow
           label={fillTemplate(t('settings.socketBot.enabled'), { platform: name })}
-          hint={expanded ? undefined : t('settings.socketBot.enabled.offHint')}
-          control={<ToggleSwitch aria-label={fillTemplate(t('settings.socketBot.enabled'), { platform: name })} checked={settings?.enabled ?? false} onChange={() => { void bot.toggleEnabled(); }} />}
+          hint={expanded || isWebClient() ? undefined : t('settings.socketBot.enabled.offHint')}
+          control={<AtComputer><ToggleSwitch aria-label={fillTemplate(t('settings.socketBot.enabled'), { platform: name })} checked={settings?.enabled ?? false} onChange={() => { void bot.toggleEnabled(); }} /></AtComputer>}
         />
 
         {expanded && (

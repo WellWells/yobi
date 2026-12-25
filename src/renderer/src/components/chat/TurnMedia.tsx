@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Box, Group, Image, Stack, Text, UnstyledButton } from '@mantine/core';
 import { Play } from 'lucide-react';
-import { turnMediaKind, turnMediaUrl } from '../../../../shared/turnMedia';
+import { turnMediaKind } from '../../../../shared/turnMedia';
+import { mediaSrc } from '../../utils/mediaSrc';
 import { formatDuration } from '../../../../shared/ytdl';
 import { MediaViewer } from './mediaViewer/MediaViewer';
 import { TurnAudio } from './TurnAudio';
@@ -20,7 +21,7 @@ export function stripFit(count: number, width: number): number {
 }
 
 function posterUrl(file: string): string {
-  return `${turnMediaUrl(file)}#t=0.1`;
+  return `${mediaSrc(file)}#t=0.1`;
 }
 
 const MediaTile: React.FC<{
@@ -59,7 +60,7 @@ const MediaTile: React.FC<{
           style={{ ...fill, pointerEvents: 'none', background: 'var(--bg-secondary)' }}
         />
       ) : (
-        <Image src={turnMediaUrl(file)} onError={onError} draggable={false} style={fill} />
+        <Image src={mediaSrc(file)} onError={onError} draggable={false} style={fill} />
       )}
       {video && more === 0 && (
         <>

@@ -7,6 +7,7 @@ import { extractTurnMetas } from '../shared/conversationDoc';
 import { isConversationId } from '../shared/conversationHistory';
 import { conversationPathKey } from './conversationPaths';
 import { conversationIdAt, resolveConversationPath } from './conversationIndex';
+import { currentConversation, isCurrentConversation, leaveConversation } from './botChat/botWork';
 import type { BotPlatform } from '../shared/types';
 
 export interface BotSession {
@@ -94,7 +95,7 @@ export async function getBotConversation(chatKey: string, now = Date.now()): Pro
     await persist();
     return null;
   }
-  if (conversationPath !== session.path) {
+  if (conversationPath !== session.path && sessions[chatKey] === session) {
     sessions[chatKey] = { ...session, path: conversationPath };
     await persist();
   }
@@ -105,9 +106,11 @@ export async function getBotConversation(chatKey: string, now = Date.now()): Pro
 
 export async function setBotConversation(chatKey: string, conversationPath: string, othersText = false): Promise<void> {
   if (!chatKey || !conversationPath) return;
+  const asked = currentConversation(chatKey);
   const sessions = await load();
-  const current = sessions[chatKey];
   const id = (await conversationIdAt(conversationPath)) ?? undefined;
+  if (!isCurrentConversation(chatKey, asked)) return;
+  const current = sessions[chatKey];
   const sameFile = current?.path === conversationPath;
   const marked = othersText || (sameFile && current?.othersText === true);
   if (sameFile && current?.id === id && (current?.othersText === true) === marked) return;
@@ -148,6 +151,7 @@ export async function repointBotConversations(
 }
 
 export async function clearBotConversation(chatKey: string): Promise<boolean> {
+  leaveConversation(chatKey);
   const sessions = await load();
   if (!sessions[chatKey]) return false;
   delete sessions[chatKey];
@@ -182,6 +186,7 @@ export function collectPairedUserIdsFromKeys(keys: string[], platform: BotPlatfo
 }
 
 export async function clearBotConversationsForUser(platform: BotPlatform, userId: number): Promise<number> {
+  leaveConversation(`${platform}:${userId}:${userId}`);
   const sessions = await load();
   const doomed = Object.keys(sessions).filter((key) => {
     const parsed = parseBotChatKey(key);

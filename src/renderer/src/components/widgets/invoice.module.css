@@ -1,0 +1,128 @@
+.claim {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0 10px;
+  margin-top: 4px;
+  color: var(--text-muted);
+}
+
+.claim [data-state='open'] {
+  color: var(--success-text);
+  font-weight: 600;
+}
+
+.claim [data-state='over'] {
+  color: var(--warning-text);
+  font-weight: 600;
+}
+
+.checker {
+  margin: 12px 0 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.inputs {
+  display: grid;
+  grid-template-columns: minmax(96px, 1fr) minmax(0, 2fr);
+  gap: 10px;
+  max-width: 420px;
+  margin: 8px 0 6px;
+}
+
+.receipts {
+  list-style: none;
+  margin: 4px 0;
+  padding: 0;
+}
+
+.receipt {
+  display: grid;
+  grid-template-columns: 18px 10ch minmax(0, 1fr);
+  gap: 2px 8px;
+  padding: 6px 0;
+  line-height: 1.55;
+  color: var(--text-muted);
+}
+
+.receipt + .receipt {
+  border-top: 1px solid var(--border);
+}
+
+.receipt[data-tone='won'],
+.receipt[data-tone='check'] {
+  color: var(--text-primary);
+}
+
+.receiptMark {
+  display: flex;
+  align-items: center;
+  height: 1.55em;
+}
+
+.receiptNumber {
+  font-size: var(--font-size-base);
+  font-weight: 600;
+  line-height: inherit;
+  color: var(--text-primary);
+}
+
+.table tr > * {
+  vertical-align: baseline;
+}
+
+.table .prize {
+  width: 1%;
+  padding-right: 14px;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.table .amount {
+  width: 1%;
+  padding-left: 12px;
+  text-align: right;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+
+.drawn {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 18px;
+}
+
+.number {
+  font-size: var(--font-size-xl);
+  line-height: 1.4;
+  color: var(--text-primary);
+}
+
+.tail {
+  font-weight: 700;
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+@container widget (max-width: 400px) {
+  .receipt {
+    grid-template-columns: 18px minmax(0, 1fr);
+  }
+
+  .receiptWords {
+    grid-column: 2;
+  }
+}
+
+@media (pointer: coarse) and (max-width: 899px) {
+  .small {
+    min-height: 40px;
+  }
+
+  .inputs input {
+    min-height: 44px;
+  }
+}

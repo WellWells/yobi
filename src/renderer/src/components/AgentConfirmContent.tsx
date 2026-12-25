@@ -81,7 +81,7 @@ export function AgentConfirmContent({ request: current, onRespond: respond }: Ag
     : 'agent.flow.confirm.detail';
   const detailKey = flowEdit
     ? (flowEdit.paused ? 'agent.flow.edit.detailPaused' : flowEdit.enabled ? 'agent.flow.edit.detailEnabled' : 'agent.flow.edit.detail')
-    : isFlow ? flowNewDetail : isShell ? 'agent.shell.confirm.detail' : 'agent.mcp.confirm.detail';
+    : isFlow ? flowNewDetail : isShell ? 'agent.shell.confirm.detail' : undefined;
   const denyKey = isFlow ? 'agent.flow.confirm.discard' : isShell ? 'agent.shell.confirm.deny' : 'agent.mcp.confirm.deny';
   const allowKey = isFlow ? flowSaveKey : isShell ? 'agent.shell.confirm.allow' : 'agent.mcp.confirm.allow';
 
@@ -92,7 +92,7 @@ export function AgentConfirmContent({ request: current, onRespond: respond }: Ag
           ? fillTemplate(t(flowMessageKey), { name: current.flowName, count: String(current.stepTypes.length) })
           : isShell
             ? fillTemplate(t('agent.shell.confirm.message'), { shell: current.interpreter })
-            : fillTemplate(t('agent.mcp.confirm.message'), { tool: current.toolName, server: current.serverName })}
+            : fillTemplate(t('agent.mcp.confirm.message'), { tool: current.action, server: current.serverName })}
       </Text>
 
       {summary ? (
@@ -138,7 +138,7 @@ export function AgentConfirmContent({ request: current, onRespond: respond }: Ag
             </Group>
           </ScrollArea.Autosize>
         </Stack>
-      ) : (rows.length > 0 || summary) && !isShell ? (
+      ) : (rows.some(({ key }) => key !== 'sensitive') || summary) && !isShell ? (
         <Stack gap={10}>
           {rows.length > 0 && <ConfirmRows rows={rows} shell={false} t={t} />}
           <AppButton
@@ -161,7 +161,8 @@ export function AgentConfirmContent({ request: current, onRespond: respond }: Ag
       ) : (
         <Stack gap={6}>
           {}
-          {isShell && rows.length > 0 && <ConfirmRows rows={rows} shell t={t} />}
+          {}
+          {rows.length > 0 && <ConfirmRows rows={rows} shell={isShell} t={t} />}
           <ScrollArea.Autosize mah={220}>
             <Code
               block
@@ -181,13 +182,15 @@ export function AgentConfirmContent({ request: current, onRespond: respond }: Ag
 
       {isFlow && dangerous && (
         <Text fz="var(--font-size-sm)" c="var(--error-text)" style={{ lineHeight: 1.6 }}>
-          {fillTemplate(t('agent.flow.confirm.warning'), { types: current.sensitiveTypes.map((type) => t(`flow.skill.${type}`)).join('、') })}
+          {fillTemplate(t('agent.flow.confirm.warning'), { types: current.sensitiveTypes.map((type) => t(`flow.skill.${type}`)).join(t('common.listSeparator')) })}
         </Text>
       )}
 
-      <Text fz="var(--font-size-sm)" c="dimmed" style={{ lineHeight: 1.6 }}>
-        {t(detailKey)}
-      </Text>
+      {detailKey && (
+        <Text fz="var(--font-size-sm)" c="dimmed" style={{ lineHeight: 1.6 }}>
+          {t(detailKey)}
+        </Text>
+      )}
 
       {alwaysFor.length > 0 && (
         <Text fz="var(--font-size-xs)" c="dimmed" style={{ lineHeight: 1.6 }}>

@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { Stack, Text } from '@mantine/core';
+import { Stack } from '@mantine/core';
 import { Cpu } from 'lucide-react';
-import { SectionCard, SectionTitle, SettingRow } from '../components';
+import { SectionCard, SectionNote, SectionTitle, SettingRow } from '../components';
 import { FitSelectDropdown } from '../FitSelectDropdown';
 import { StatusLine } from '../../../components/StatusLine';
 import { PROVIDER_DROPDOWN_MAX_HEIGHT, providerSectionsToSelectData } from '../../../config/models';
@@ -66,7 +66,7 @@ export function AnalysisModelSettings({ analysis, t, visible, sectionGap }: Prop
   const takesPictures = (url: string): boolean => (isByokTargetUrl(url)
     ? [...byokModels, ...byokGroupModels].some((model) => model.url === url && model.imageInput === true)
     : PROVIDER_ATTACHMENT_POLICIES[providerFromUrl(url)].maxFiles > 0);
-  const aiUrl = useAppStore((s) => s.aiUrl);
+  const savedAiUrl = useAppStore((s) => s.savedAiUrl);
   const aiUrlLoaded = useAppStore((s) => s.aiUrlLoaded);
   const [savingDefault, setSavingDefault] = useState(false);
   const [defaultFailed, setDefaultFailed] = useState(false);
@@ -79,7 +79,7 @@ export function AnalysisModelSettings({ analysis, t, visible, sectionGap }: Prop
         setDefaultFailed(true);
         return;
       }
-      useAppStore.getState().setAiUrl(url);
+      useAppStore.getState().pickAiUrl(url);
     } catch {
       setDefaultFailed(true);
     } finally {
@@ -92,7 +92,7 @@ export function AnalysisModelSettings({ analysis, t, visible, sectionGap }: Prop
       <SectionTitle icon={<Cpu size={15} />} label={t('settings.modelDefaults.title')} />
       <Stack gap={14}>
         <ModelSetting
-          value={aiUrl}
+          value={savedAiUrl}
           label={t('settings.modelDefaults.default.label')}
           hint={t('settings.modelDefaults.default.hint')}
           disabled={!aiUrlLoaded || savingDefault}
@@ -123,11 +123,11 @@ export function AnalysisModelSettings({ analysis, t, visible, sectionGap }: Prop
           disabled={!analysis.ready || analysis.busy}
           onChange={(value) => { void analysis.update({ stickerEmojiTargetUrl: value }); }}
         />
-        <Text fz="var(--font-size-sm)" c="dimmed">{t('settings.modelDefaults.inheritHint')}</Text>
         {(analysis.saveFailed || defaultFailed) && (
           <StatusLine tone="error">{t('settings.modelDefaults.saveFailed')}</StatusLine>
         )}
       </Stack>
+      <SectionNote foot={14}>{t('settings.modelDefaults.inheritHint')}</SectionNote>
     </SectionCard>
   );
 }

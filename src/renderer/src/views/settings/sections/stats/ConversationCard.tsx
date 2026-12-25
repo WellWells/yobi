@@ -1,11 +1,10 @@
 import React from 'react';
 import { Group, Stack, Text } from '@mantine/core';
 import { MessagesSquare } from 'lucide-react';
-import { SectionCard, SectionTitle } from '../../components';
 import { formatTokenCount, meanTokens } from '../../../../../../shared/tokenEstimate';
 import type { ConversationTokenStats } from '../../../../../../shared/tokenEstimate';
 import { fillTemplate } from '../../../../../../shared/fillTemplate';
-import { HelpDot, InlineStat } from './parts';
+import { InlineStat, StatCard } from './parts';
 
 interface Props {
   stats: ConversationTokenStats | null;
@@ -22,11 +21,7 @@ export const ConversationCard: React.FC<Props> = ({ stats, t }) => {
     }));
 
   return (
-    <SectionCard>
-      <Group gap={7} align="center" mb={10} wrap="nowrap">
-        <SectionTitle icon={<MessagesSquare size={15} />} label={t('settings.stats.tokens.average')} mb={0} />
-        <HelpDot hint={t('settings.stats.tokens.average.hint')} />
-      </Group>
+    <StatCard icon={<MessagesSquare size={15} />} title={t('settings.stats.tokens.average')} hint={t('settings.stats.tokens.average.hint')}>
       <Stack gap={8}>
         <Group gap={20} wrap="wrap">
           <InlineStat
@@ -46,6 +41,6 @@ export const ConversationCard: React.FC<Props> = ({ stats, t }) => {
           {t('settings.stats.tokens.average.scope')}
         </Text>
       </Stack>
-    </SectionCard>
+    </StatCard>
   );
 };

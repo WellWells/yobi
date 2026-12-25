@@ -1,5 +1,6 @@
 import { NETWORK_INFO, NTMETRO_TRANSFER_DISCOUNT_NTD, TRANSFER_ALLOWANCE_MIN } from './metroNetworks';
 import type { TransferLink } from './metroNetworks';
+import { clockMinutes, DAY_MINUTES } from '../rail/railTime';
 import { stationNode } from './metroTypes';
 import type { LegQuote, MetroDeps, MetroNetwork, MetroStation, NetworkSource, QuoteWhen } from './metroTypes';
 
@@ -106,17 +107,47 @@ function sum(values: readonly (number | undefined)[]): number | undefined {
   return values.every((value): value is number => typeof value === 'number') ? values.reduce((a, b) => a + b, 0) : undefined;
 }
 
+const UNTIMED_CHANGE = 'No departures are listed for this leg: the ride time or the next train of the leg before it is not known, so neither is when the rider gets here.';
+const UNWAITED_CHANGE = 'These departures are counted without the wait for the leg before, whose trains at that time are not known: the first of them may leave before the rider is here.';
+const ROUGH_CHANGE = 'These departures are counted with the ride time of the quickest way on the leg before; its direct trains may take longer, and the first of these may then be missed.';
+
+interface Arrival {
+  minutes: number;
+  waited: boolean;
+}
+
+function arrivalOf({ departures, minutes, headway }: LegQuote, at: QuoteWhen): Arrival | null {
+  const [next] = departures ?? [];
+  const arrives = next?.arrive !== undefined ? clockMinutes(next.arrive) : next && minutes !== undefined ? clockMinutes(next.time) + minutes : Number.NaN;
+  if (Number.isFinite(arrives)) return { minutes: arrives < at.minutes ? arrives + DAY_MINUTES : arrives, waited: true };
+  if (minutes === undefined) return null;
+  if (headway) return { minutes: at.minutes + Math.max(headway.offPeak, headway.peak ?? 0, headway.late ?? 0) + minutes, waited: true };
+  return at.isNow ? null : { minutes: at.minutes + minutes, waited: false };
+}
+
 async function quotePlan(plan: readonly LegPlan[], when: QuoteWhen, deps: PlanDeps): Promise<PlannedOption> {
   const legs: PlannedLeg[] = [];
   let at: QuoteWhen = when;
+  let timed = true;
+  let waited = true;
+  let rough = false;
   for (const leg of plan) {
     try {
-      const quote = await deps.sources[leg.network].quote(leg.from, leg.to, at, deps);
-      legs.push({ ...leg, quote });
-      const ride = quote.minutes ?? 0;
-      at = { date: at.date, minutes: at.minutes + ride + TRANSFER_ALLOWANCE_MIN, isNow: false };
+      const asked = await deps.sources[leg.network].quote(leg.from, leg.to, at, deps);
+      const { departures, ...quote } = asked;
+      const unsure = !departures?.length ? undefined : !timed ? UNTIMED_CHANGE : !waited ? UNWAITED_CHANGE : rough ? ROUGH_CHANGE : undefined;
+      legs.push({
+        ...leg,
+        quote: { ...quote, ...(departures && timed ? { departures } : {}), ...(unsure ? { caution: unsure } : {}) },
+      });
+      const arrival: Arrival | null = timed ? arrivalOf(asked, at) : null;
+      timed = arrival !== null;
+      waited &&= arrival?.waited ?? true;
+      rough ||= asked.quickest !== undefined && asked.departures?.[0]?.arrive === undefined;
+      at = { date: at.date, minutes: (arrival?.minutes ?? at.minutes) + TRANSFER_ALLOWANCE_MIN, isNow: false };
     } catch (err) {
       legs.push({ ...leg, error: err instanceof Error ? err.message : String(err) });
+      timed = false;
       at = { ...at, isNow: false };
     }
   }

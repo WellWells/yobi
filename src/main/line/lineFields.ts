@@ -3,7 +3,7 @@ import { goQuote } from './lineGoText';
 import { goTrimSpace } from './lineMessageParts';
 import { keepRowMs, MESSAGE_KEY_ORDER } from './schema';
 
-const CHAT_FIELDS = ['account', 'chat_id', 'name', 'type', 'last_message_at', 'parent_chat_id', 'member_count', 'hidden', 'muted', 'pinned'];
+const CHAT_FIELDS = ['account', 'chat_id', 'name', 'type', 'last_message_at', 'parent_chat_id', 'member_count', 'hidden', 'muted', 'pinned', 'folder'];
 const CONTACT_FIELDS = ['account', 'contact_id', 'display_name', 'is_me', 'profile_name', 'nickname', 'chat_id', 'type', 'source', 'community'];
 const MEMBER_FIELDS = ['id', 'name', 'is_me', 'role', 'state', 'invited', 'joined_at', 'chat_id', 'message_count', 'last_sent_at'];
 const SEARCH_FIELDS = ['account', 'chat_id', 'chat_name', 'chat_type', ...MESSAGE_KEY_ORDER];

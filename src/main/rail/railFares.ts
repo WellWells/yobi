@@ -1,6 +1,7 @@
 import type { Cached } from './railCache';
+import { DAY_MINUTES } from './railTime';
 import { nodeMode } from './railTypes';
-import type { Journey, Leg, RailNode } from './railTypes';
+import type { Journey, Leg, RailNode, RailTrain } from './railTypes';
 import type { TraFare, TraFares } from './traFareSource';
 import type { TraTrainOffers } from './traTrainOfferSource';
 
@@ -49,6 +50,24 @@ export interface TraPricing {
   tables: (Pair & { fares: TraFares })[];
 }
 
+function offersFor(direct: readonly Journey[], load: TraLoaders['offers']): Promise<Map<string, TraTrainOffers>> {
+  const premium = new Set(direct.filter((j) => j.legs[0].train.type === PREMIUM_CLASS).map((j) => pairKey(ends(j))));
+  return byPair(direct.map(ends), (from, to) => load(from, to, premium.has(pairKey({ from, to }))), MAX_OFFER_PAIRS);
+}
+
+function missingFrom(offers: TraTrainOffers | undefined, journey: Journey): boolean {
+  if (!offers || Object.keys(offers).length === 0) return false;
+  const { train } = journey.legs[0];
+  return offers[train.no] === undefined && train.serviceDay === undefined && journey.dep < DAY_MINUTES;
+}
+
+export async function chartersAmong(journeys: readonly Journey[], load: TraLoaders['offers']): Promise<Set<RailTrain>> {
+  const direct = journeys.filter((j) => j.legs.length === 1 && isTraOnly(j));
+  const offers = await offersFor(direct, load);
+  const missing = direct.filter((j) => missingFrom(offers.get(pairKey(ends(j))), j));
+  return new Set(missing.length * 10 <= direct.length ? missing.map((j) => j.legs[0].train) : []);
+}
+
 export function isTraOnly(journey: Journey): boolean {
   return journey.legs.every((leg) => nodeMode(leg.from) === 'tra');
 }
@@ -62,10 +81,9 @@ export async function priceTra(journeys: readonly Journey[], loaders: TraLoaders
   const direct = traOnly.filter((j) => j.legs.length === 1);
   const mixedLegs = journeys.filter((j) => !isTraOnly(j)).flatMap((j) => j.legs.filter((leg) => nodeMode(leg.from) === 'tra'));
   const tablePairs = traOnly.length > 0 ? [...(asked ? [asked] : []), ...traOnly.map(ends)] : [];
-  const premium = new Set(direct.filter((j) => j.legs[0].train.type === PREMIUM_CLASS).map((j) => pairKey(ends(j))));
   const [found, offers] = await Promise.all([
     byPair<TraFares>([...tablePairs, ...mixedLegs], loaders.fares),
-    byPair<TraTrainOffers>(direct.map(ends), (from, to) => loaders.offers(from, to, premium.has(pairKey({ from, to }))), MAX_OFFER_PAIRS),
+    offersFor(direct, loaders.offers),
   ]);
 
   const tickets = new Map<Journey, TraTicket>();

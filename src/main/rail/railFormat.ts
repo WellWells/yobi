@@ -24,6 +24,7 @@ export function officialLinks(modes: Iterable<RailMode>, opts: { train?: boolean
 
 export interface LegLive {
   delay?: TraDelay;
+  delayReadAt?: number;
   seats?: SeatInfo;
   fares?: ThsrFares;
   discounts?: string[];

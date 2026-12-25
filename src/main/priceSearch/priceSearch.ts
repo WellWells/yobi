@@ -120,14 +120,18 @@ function bandCeiling(from: number): number {
   return (lead === 1 ? 2 : lead === 2 ? 5 : 10) * decade;
 }
 
-function unitStatsOf(offers: readonly PriceOffer[]): UnitStats | null {
+function pricesByUnit(offers: readonly PriceOffer[]): [MeasureUnit, number[]][] {
   const byUnit = new Map<MeasureUnit, number[]>();
   for (const offer of offers) {
     if (offer.unit === undefined || offer.unitPrice === undefined) continue;
     const unit = offer.unit as MeasureUnit;
     byUnit.set(unit, [...(byUnit.get(unit) ?? []), offer.unitPrice]);
   }
-  const [per, prices] = [...byUnit.entries()].sort((a, b) => b[1].length - a[1].length)[0] ?? [];
+  return [...byUnit.entries()].sort((a, b) => b[1].length - a[1].length);
+}
+
+function unitStatsOf(offers: readonly PriceOffer[]): UnitStats | null {
+  const [per, prices] = pricesByUnit(offers)[0] ?? [];
   const stats = per && prices && prices.length >= 2 ? statsOf(prices) : null;
   return stats && per ? { per, ...stats } : null;
 }
@@ -232,8 +236,10 @@ function sorted(candidates: Candidate[], sort: PriceSort): Candidate[] {
   const buyable = (offer: Candidate): number => (offer.inStock === false ? 1 : 0);
   if (sort === 'relevance') return [...candidates].sort((a, b) => buyable(a) - buyable(b) || b.score - a.score || a.rank - b.rank || a.price - b.price);
   if (sort === 'unit') {
+    const units = pricesByUnit(candidates).map(([per]) => per);
+    const group = (offer: Candidate): number => (offer.unit === undefined ? units.length : units.indexOf(offer.unit as MeasureUnit));
     const unit = (offer: Candidate): number => offer.unitPrice ?? Number.POSITIVE_INFINITY;
-    return [...candidates].sort((a, b) => buyable(a) - buyable(b) || unit(a) - unit(b) || a.price - b.price);
+    return [...candidates].sort((a, b) => buyable(a) - buyable(b) || group(a) - group(b) || unit(a) - unit(b) || a.price - b.price);
   }
   return [...candidates].sort((a, b) => buyable(a) - buyable(b) || a.price - b.price || b.score - a.score || a.rank - b.rank);
 }

@@ -1,7 +1,7 @@
 import { fillTemplate } from '../../../../../shared/fillTemplate';
 import { MAX_HISTORY_YEARS, readForecastWindow, readHistoryWindow } from '../../../../../shared/lookupDateWindows';
 
-const HAS_VAR = /\{\{[^}]*\}\}/;
+const HAS_VAR = /\{\{[^}]+\}\}/;
 
 function knownOnly(config: Record<string, string>, keys: readonly string[]): Record<string, string> {
   const known = { ...config };
@@ -38,16 +38,6 @@ export function forecastRefusal(config: Record<string, string>, now: Date = new 
   return window.reason === 'hours'
     ? { field: 'hours', key: 'flow.error.weatherHours', value: window.value }
     : { field: 'date', key: 'flow.error.weatherDate', value: window.value };
-}
-
-export function badCurrencyCode(raw: string | undefined): boolean {
-  const text = (raw ?? '').trim();
-  return text !== '' && !HAS_VAR.test(text) && !/^[A-Za-z]{3}$/.test(text);
-}
-
-export function badForexAmount(raw: string | undefined): boolean {
-  const text = (raw ?? '').trim();
-  return text !== '' && !HAS_VAR.test(text) && !Number.isFinite(Number(text));
 }
 
 export function sameCurrency(base: string | undefined, target: string | undefined): boolean {

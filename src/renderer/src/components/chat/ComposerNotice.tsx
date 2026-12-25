@@ -1,5 +1,9 @@
 import React from 'react';
 import { Anchor, Box, Flex, Group, Text } from '@mantine/core';
+import { useHandheld } from '../../hooks/useHandheld';
+import { ADD_BUTTON_SIZE, HANDHELD_ADD_BUTTON_SIZE, ROW_GAP, ROW_PADDING } from './composerOneRow';
+
+const TEXT_INSET = `calc(${ROW_PADDING}px + 0.5rem)`;
 
 interface ComposerNoticeProps {
   icon?: React.ReactNode;
@@ -13,41 +17,48 @@ export const ComposerNotice: React.FC<ComposerNoticeProps> = ({
   message,
   actionLabel,
   onAction,
-}) => (
-  <Flex
-    align="center"
-    justify="space-between"
-    gap={8}
-    p="7px 12px"
-    style={{ borderBottom: '1px solid var(--mantine-color-default-border)' }}
-  >
-    <Group gap={6} wrap="nowrap" style={{ minWidth: 0 }}>
-      {icon && (
-        <Box c="var(--mantine-color-dimmed)" style={{ display: 'flex', flexShrink: 0 }}>
-          {icon}
-        </Box>
+}) => {
+  const handheld = useHandheld();
+  return (
+    <Flex
+      align="center"
+      justify="space-between"
+      gap={8}
+      pt={10}
+      style={{ paddingLeft: !icon ? TEXT_INSET : handheld ? '0.4375rem' : ROW_PADDING, paddingRight: TEXT_INSET }}
+    >
+      <Group wrap="nowrap" style={{ minWidth: 0, gap: ROW_GAP }}>
+        {icon && (
+          <Box
+            c="var(--mantine-color-dimmed)"
+            w={handheld ? HANDHELD_ADD_BUTTON_SIZE : ADD_BUTTON_SIZE}
+            style={{ display: 'flex', justifyContent: 'center', flexShrink: 0 }}
+          >
+            {icon}
+          </Box>
+        )}
+        {}
+        <Text
+          fz="var(--font-size-sm)"
+          c="var(--mantine-color-dimmed)"
+          truncate="end"
+          style={{ minWidth: 0 }}
+        >
+          {message}
+        </Text>
+      </Group>
+      {actionLabel && onAction && (
+        <Anchor
+          component="button"
+          type="button"
+          onClick={onAction}
+          fz="var(--font-size-sm)"
+          c="var(--mantine-color-accent-text)"
+          style={{ flexShrink: 0 }}
+        >
+          {actionLabel}
+        </Anchor>
       )}
-      {}
-      <Text
-        fz="var(--font-size-sm)"
-        c="var(--mantine-color-dimmed)"
-        truncate="end"
-        style={{ minWidth: 0 }}
-      >
-        {message}
-      </Text>
-    </Group>
-    {actionLabel && onAction && (
-      <Anchor
-        component="button"
-        type="button"
-        onClick={onAction}
-        fz="var(--font-size-sm)"
-        c="var(--mantine-color-accent-text)"
-        style={{ flexShrink: 0 }}
-      >
-        {actionLabel}
-      </Anchor>
-    )}
-  </Flex>
-);
+    </Flex>
+  );
+};

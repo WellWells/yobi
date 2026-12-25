@@ -8,11 +8,21 @@ export function stepDisplayName(step: SkillInstance, translate: (key: string) =>
   return label || skill;
 }
 
-const FORMER_NAMES: Partial<Record<SkillType, readonly string[]>> = { llm: ['LLM 提示', 'LLM Prompt'] };
+export const FORMER_STEP_NAMES: Partial<Record<SkillType, readonly string[]>> = {
+  llm: ['LLM 提示', 'LLM Prompt'],
+  almanac: ["Farmer's Almanac", '农民历'],
+  app_store: ['App Store／Google Play'],
+  browser_js: ['Operate Page'],
+  email_send: ['发送 Email'],
+  gmap_reviews: ['Maps Reviews'],
+  mail_fetch: ['读新邮件'],
+  rss: ['RSS Feed'],
+};
 
 export function isNamed(step: SkillInstance, translate: (key: string) => string): boolean {
-  const label = step.label.trim();
-  return label !== '' && label !== translate(`flow.skill.${step.type}`) && !FORMER_NAMES[step.type]?.includes(label);
+  const label = step.label.trim().toLowerCase();
+  const same = (name: string): boolean => name.trim().toLowerCase() === label;
+  return label !== '' && !same(translate(`flow.skill.${step.type}`)) && !(FORMER_STEP_NAMES[step.type] ?? []).some(same);
 }
 
 export function t(ctx: StepSummaryContext, key: string, vars?: Readonly<Record<string, string | number>>): string {

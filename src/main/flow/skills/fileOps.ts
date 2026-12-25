@@ -1,12 +1,16 @@
+import { logAccess } from '../agent/agentAccessLog';
+import { limitsAgentFiles } from '../../../shared/agentAccess';
+import { isRecordingFile } from '../../../shared/attachmentFormats';
+import { agentAccess, readFilter } from '../agent/agentAccess';
 import * as fs from 'node:fs/promises';
-import { createWriteStream } from 'node:fs';
-import { once } from 'node:events';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { recordDownloads, yobiDownloadsDir } from '../../downloadsCache';
 import { getOutputDir } from '../../files';
 import { sendLog } from '../../helpers';
+import { saveStream } from '../../saveStream';
 import { ensureHttpScheme } from '../../urlParser';
+import { yieldRunSlot } from '../flowQueue';
 import { FlowUserError } from '../userError';
 import { PROGRAM_SNIFF_BYTES, isRunnableName, looksLikeProgram } from '../../executableFiles';
 import { parseNumberField } from './numberField';
@@ -57,6 +61,14 @@ export async function resolveUserPath(raw: string): Promise<string> {
 
 export { yobiDownloadsDir };
 
+export function workspacePath(): string {
+  try {
+    return yobiDownloadsDir();
+  } catch {
+    return '';
+  }
+}
+
 export function downloadsFolder(raw: string | undefined): string {
   const given = expandHome((raw ?? '').trim());
   return path.isAbsolute(given) ? given : path.join(yobiDownloadsDir(), given);
@@ -78,16 +90,17 @@ export async function resolveWritePath(folderRaw: string, filenameRaw: string): 
   return path.join(dir, relative);
 }
 
-async function freeSiblingPath(resolved: string): Promise<string> {
+async function writeUnderFreeName(resolved: string, content: string): Promise<string> {
   const dir = path.dirname(resolved);
   const ext = path.extname(resolved);
   const stem = path.basename(resolved, ext);
-  for (let n = 2; n <= 1_000; n++) {
-    const candidate = path.join(dir, `${stem}-${n}${ext}`);
+  for (let n = 1; n <= 1_000; n++) {
+    const candidate = n === 1 ? resolved : path.join(dir, `${stem}-${n}${ext}`);
     try {
-      await fs.access(candidate);
-    } catch {
+      await fs.writeFile(candidate, content, { encoding: 'utf-8', flag: 'wx' });
       return candidate;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
     }
   }
   throw new Error(`too many files named like ${path.basename(resolved)}`);
@@ -99,14 +112,8 @@ export async function execFileWrite(config: Record<string, string>): Promise<str
   try {
     resolved = await resolveWritePath((config.folder ?? '').trim(), (config.filename ?? '').trim());
     await fs.mkdir(path.dirname(resolved), { recursive: true });
-    if (config.noClobber === 'true') {
-      try {
-        await fs.access(resolved);
-        resolved = await freeSiblingPath(resolved);
-      } catch {
-      }
-    }
-    await fs.writeFile(resolved, content, 'utf-8');
+    if (config.noClobber === 'true') resolved = await writeUnderFreeName(resolved, content);
+    else await fs.writeFile(resolved, content, 'utf-8');
     sendLog(`📝 [Flow] File written: ${resolved}`);
     return resolved;
   } catch (err) {
@@ -140,27 +147,34 @@ function requiredFilePath(skill: 'file_read' | 'file_delete'): FlowUserError {
   return new FlowUserError('flow.error.requiredFilePath', {}, `${skill}: no file path`);
 }
 
-export async function execFileRead(config: Record<string, string>): Promise<string> {
+async function readFileText(file: string): Promise<string> {
+  const office = await import('../../office/officeDocumentText');
+  if (office.isOfficeTextFile(file)) {
+    const text = await office.readOfficeText(file);
+    sendLog(`📖 [Flow] File read: ${file} (Office, ${text.length} chars)`);
+    return text;
+  }
+  const bytes = await fs.readFile(file);
+  const pdf = isPdfFile(file, bytes);
+  const content = pdf ? await readPdfText(bytes, path.basename(file)) : bytes.toString('utf-8');
+  sendLog(`📖 [Flow] File read: ${file} (${pdf ? 'PDF, ' : ''}${content.length} chars)`);
+  return content;
+}
+
+export async function execFileRead(config: Record<string, string>, signal?: AbortSignal): Promise<string> {
   const filePath = (config.path ?? '').trim();
   if (!filePath) throw requiredFilePath('file_read');
   let resolved = filePath;
   try {
     resolved = await resolveUserPath(filePath);
-    const office = await import('../../office/officeDocumentText');
-    if (office.isOfficeTextFile(resolved)) {
-      const text = await office.readOfficeText(resolved);
-      sendLog(`📖 [Flow] File read: ${resolved} (Office, ${text.length} chars)`);
-      return text;
-    }
-    const bytes = await fs.readFile(resolved);
-    const pdf = isPdfFile(resolved, bytes);
-    const content = pdf ? await readPdfText(bytes, path.basename(resolved)) : bytes.toString('utf-8');
-    sendLog(`📖 [Flow] File read: ${resolved} (${pdf ? 'PDF, ' : ''}${content.length} chars)`);
-    return content;
+    const recording = isRecordingFile(resolved) && (await fs.stat(resolved)).isFile();
+    if (!recording) return await readFileText(resolved);
   } catch (err) {
     if (err instanceof FlowUserError) throw err;
     throw fileStepError('file_read', 'read', err, resolved);
   }
+  const { transcribeRecording } = await import('../../recordings/transcribe');
+  return yieldRunSlot(() => transcribeRecording(resolved, signal, path.basename(resolved)));
 }
 
 export const FILE_LIST_DETAIL_CHARS = 12_000;
@@ -193,9 +207,15 @@ function localMinute(d: Date): string {
 
 async function listDetailed(resolved: string): Promise<string> {
   const names = (await fs.readdir(resolved)).filter((name) => !name.startsWith('.') && name.toLowerCase() !== 'desktop.ini');
+  const filter = limitsAgentFiles(agentAccess()) ? await readFilter(workspacePath() || await getOutputDir(), agentAccess(), resolved) : undefined;
+  let hidden = 0;
   const stated = await Promise.all(names.map(async (name): Promise<DetailedEntry | null> => {
     const link = path.join(resolved, name);
     try {
+      if (filter && await filter(link) !== 'allowed') {
+        hidden++;
+        return null;
+      }
       const stat = await fs.stat(link);
       const modified = localMinute(stat.mtime);
       if (!stat.isDirectory()) return { title: name, link, type: 'file', size: stat.size, modified };
@@ -206,12 +226,13 @@ async function listDetailed(resolved: string): Promise<string> {
       return null;
     }
   }));
+  if (hidden) logAccess('filter', 'restricted', { target: resolved, count: hidden });
   const entries = stated.filter((entry): entry is DetailedEntry => entry !== null);
   const byName = (a: DetailedEntry, b: DetailedEntry): number => a.title.localeCompare(b.title);
   const folders = entries.filter((entry) => entry.type === 'folder').sort(byName);
   const files = entries.filter((entry) => entry.type === 'file').sort(byName);
   const ordered = [...folders, ...files];
-  const repository = await enclosingRepository(resolved);
+  const repository = filter ? null : await enclosingRepository(resolved);
   const shown: (DetailedEntry | { omitted: number } | { insideProject: string })[] = repository ? [{ insideProject: repository }] : [];
   let chars = 2 + shown.reduce((sum, item) => sum + JSON.stringify(item).length + 1, 0);
   for (const entry of ordered) {
@@ -353,7 +374,7 @@ export async function execFileDownload(config: Record<string, string>, timeoutMs
     const resolved = path.join(dir, baseName);
     partPath = `${resolved}.part`;
 
-    const out = createWriteStream(partPath);
+    const body = res.body as unknown as AsyncIterable<Uint8Array>;
     let bytes = 0;
     const head: Uint8Array[] = [];
     let sniffed = false;
@@ -361,22 +382,19 @@ export async function execFileDownload(config: Record<string, string>, timeoutMs
       sniffed = true;
       if (looksLikeProgram(Buffer.concat(head))) throw refuseRunnable(baseName);
     };
-    try {
-      for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+    const checked = async function* (): AsyncGenerator<Uint8Array> {
+      for await (const chunk of body) {
         bytes += chunk.length;
         if (!unlimited && bytes > maxBytes) throw downloadTooLarge(maxSizeMb);
         if (!sniffed) {
           head.push(chunk);
           if (bytes >= PROGRAM_SNIFF_BYTES) sniff();
         }
-        if (!out.write(chunk)) await once(out, 'drain');
+        yield chunk;
       }
       if (!sniffed) sniff();
-      await new Promise<void>((resolve, reject) => out.end((err?: Error | null) => (err ? reject(err) : resolve())));
-    } catch (streamErr) {
-      if (!out.closed) await new Promise<void>((resolve) => { out.once('close', () => resolve()); out.destroy(); });
-      throw streamErr;
-    }
+    };
+    await saveStream(checked(), partPath);
 
     await fs.rename(partPath, resolved);
     partPath = '';

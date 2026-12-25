@@ -1,6 +1,7 @@
 import React, { useRef } from 'react';
 import { ActionIcon, FileButton, Tooltip } from '@mantine/core';
 import { Plus } from 'lucide-react';
+import { ADD_BUTTON_SIZE } from './composerOneRow';
 import styles from './ComposerAddButton.module.css';
 
 interface ComposerAddButtonProps {
@@ -30,7 +31,7 @@ export const ComposerAddButton: React.FC<ComposerAddButtonProps> = ({
           {...props}
           variant="subtle"
           className={styles.button}
-          size={30}
+          size={ADD_BUTTON_SIZE}
           radius="xl"
           aria-label={t('attach.add')}
           aria-disabled={disabledReason ? true : undefined}

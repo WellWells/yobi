@@ -4,6 +4,7 @@ import { flattenFootnotes } from '../../shared/markdownFootnotes';
 import { htmlAsPlainText } from '../../shared/markdownHtmlWhitelist';
 import { unfoldExpandableQuotes } from '../../shared/expandableQuote';
 import { labelledCell } from '../../shared/tableCellText';
+import { cjkStrong } from '../markdownCjkStrong';
 import { mathTokenExtensions } from '../markdownMathTokens';
 import { readableTex } from '../readableTex';
 
@@ -28,7 +29,7 @@ function chatMarked(dialect: ChatDialect): Marked {
   const cached = dialectMarked.get(dialect);
   if (cached) return cached;
   const instance = new Marked({
-    extensions: mathTokenExtensions({
+    extensions: [...mathTokenExtensions({
       display: (tex) => {
         const text = readableTex(tex);
         return text === null ? codeBlock(tex.trim(), '', dialect) : `${dialect.escape(text)}\n\n`;
@@ -37,7 +38,7 @@ function chatMarked(dialect: ChatDialect): Marked {
         const text = readableTex(tex);
         return text === null ? dialect.code(tex) : dialect.escape(text);
       },
-    }),
+    }), cjkStrong],
   });
   dialectMarked.set(dialect, instance);
   return instance;

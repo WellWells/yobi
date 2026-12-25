@@ -15,6 +15,7 @@ export interface RawPage {
   text: string;
   title: string;
   publishedAt: string;
+  whole: boolean;
   scripted: boolean;
   walled: boolean;
 }
@@ -42,7 +43,7 @@ function markdownPage(markdown: string): Pick<RawPage, 'text' | 'title' | 'publi
 
 async function toPage(raw: RawFetchResponse, url: string): Promise<RawPage> {
   if (/^text\/markdown\b/i.test(raw.headers?.['content-type'] ?? '')) {
-    return { status: raw.status, scripted: false, walled: false, ...markdownPage(raw.text) };
+    return { status: raw.status, whole: false, scripted: false, walled: false, ...markdownPage(raw.text) };
   }
   const parsed = await readPageText(raw.text, url);
   return {
@@ -50,6 +51,7 @@ async function toPage(raw: RawFetchResponse, url: string): Promise<RawPage> {
     text: parsed.cleanedText,
     title: parsed.title && parsed.title !== url ? parsed.title : '',
     publishedAt: extractPublishedAt(raw.text),
+    whole: parsed.whole,
     scripted: /<script\b/i.test(raw.text),
     walled: isVerificationWall(raw.text, parsed.cleanedText.length),
   };

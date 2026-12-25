@@ -7,10 +7,12 @@ import {
   SKILL_FILE, hasFatalIssue, isValidSkillName, parseSkillMarkdown, skillTriggerText, withSkillIdentity,
 } from '../../shared/agentSkills';
 import { skillOriginUrl } from '../../shared/agentSkills';
+import { IMAGE_OPTIMIZATION_SKILL } from '../../shared/imageTools';
 import type { AgentSkillView, SkillOrigin, SkillSaveResult } from '../../shared/agentSkills';
 import { SKILL_STATE_FILE, skillsRoot } from './skillPaths';
-import { copySkillFiles, findSkillFile, readSkillFolder } from './skillFiles';
+import { copySkillFiles, findSkillFile, moveSkillFolder, readSkillFolder } from './skillFiles';
 import type { SkillFileScan } from './skillFiles';
+import { skillTokenCost } from './skillTokens';
 import {
   bundledSkillStatuses, bundledSkillsOutsideFlows, defaultDisabledBundledSkills, ensureBundledSkills, hiddenBundledSkills, isBundledSkill,
 } from './bundledSkills';
@@ -27,6 +29,17 @@ export interface SkillState {
 export type StateFile = Record<string, SkillState>;
 
 let stateQueue: Promise<unknown> = Promise.resolve();
+
+interface ImageSkillControl {
+  read: () => boolean;
+  write: (enabled: boolean) => Promise<void>;
+}
+
+let imageControl: ImageSkillControl | null = null;
+
+export function setImageSkillControl(control: ImageSkillControl | null): void {
+  imageControl = control;
+}
 
 function readOrigin(raw: unknown): SkillOrigin | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -102,11 +115,13 @@ export async function listSkills(): Promise<AgentSkillView[]> {
     views.push({
       ...read.view,
       name: folder,
-      enabled: entry?.enabled ?? bundle?.bundle.defaultEnabled ?? true,
+      enabled: folder === IMAGE_OPTIMIZATION_SKILL && bundle && imageControl
+        ? imageControl.read() : entry?.enabled ?? bundle?.bundle.defaultEnabled ?? true,
       source: entry?.source ?? '',
       installedAt: entry?.installedAt ?? '',
       ...(entry?.origin && entry.tree && entry.latest && entry.tree !== entry.latest ? { update: skillOriginUrl(entry.origin) } : {}),
-      ...(bundle ? { bundled: bundle.view } : {}),
+      ...(bundle ? { bundled: bundle.view, version: bundle.view.currentVersion } : {}),
+      tokens: skillTokenCost(folder, read),
     });
   }
   for (const { bundle, view } of bundles) {
@@ -138,8 +153,8 @@ async function readSkillEntries(): Promise<(AgentSkillEntry & { enabled: boolean
   const hidden = await hiddenBundledSkills();
   const defaultDisabled = await defaultDisabledBundledSkills();
   for (const folder of await skillFolders()) {
+    if (hidden.has(folder) || folder === IMAGE_OPTIMIZATION_SKILL) continue;
     const enabled = state[folder]?.enabled ?? !defaultDisabled.has(folder);
-    if (hidden.has(folder)) continue;
     const file = await findSkillFile(path.join(skillsRoot(), folder));
     if (!file) continue;
     try {
@@ -154,6 +169,10 @@ async function readSkillEntries(): Promise<(AgentSkillEntry & { enabled: boolean
 
 export async function setSkillEnabled(name: string, enabled: boolean): Promise<boolean> {
   if (!(await installedSkillDir(name))) return false;
+  if (name === IMAGE_OPTIMIZATION_SKILL && imageControl && await isBundledSkill(name)) {
+    await imageControl.write(enabled);
+    return true;
+  }
   await updateState((state) => {
     state[name] = { ...(state[name] ?? {}), enabled };
   });
@@ -182,7 +201,7 @@ export async function saveSkillDoc(name: string, text: string): Promise<SkillSav
   if (target === name && before === next) return { ok: true, name };
   if (file && path.basename(file) !== SKILL_FILE) await fs.rename(file, path.join(dir, SKILL_FILE));
   await writeFileAtomic(path.join(dir, SKILL_FILE), next);
-  if (target !== name) await fs.rename(dir, path.join(skillsRoot(), target));
+  if (target !== name) await moveSkillFolder(dir, path.join(skillsRoot(), target));
   const enabled = !(await defaultDisabledBundledSkills()).has(name);
   await updateState((state) => {
     const { origin: _origin, tree: _tree, latest: _latest, ...kept } = state[name] ?? { enabled };
@@ -206,7 +225,7 @@ export async function deleteSkill(name: string): Promise<boolean> {
   const dir = await installedSkillDir(name);
   if (!dir) return false;
   const aside = asideName(name);
-  await fs.rename(dir, aside);
+  await moveSkillFolder(dir, aside);
   await fs.rm(aside, { recursive: true, force: true });
   await updateState((state) => {
     delete state[name];
@@ -232,11 +251,11 @@ export async function installSkillFiles(
     await writeFileAtomic(path.join(incoming, SKILL_FILE), withSkillIdentity(text, name, options.description));
     const dest = path.join(root, name);
     const old = await fs.stat(dest).then(() => asideName(`old-${name}`), () => null);
-    if (old) await fs.rename(dest, old);
+    if (old) await moveSkillFolder(dest, old);
     try {
-      await fs.rename(incoming, dest);
+      await moveSkillFolder(incoming, dest);
     } catch (err) {
-      if (old) await fs.rename(old, dest).catch(() => undefined);
+      if (old) await moveSkillFolder(old, dest).catch(() => undefined);
       throw err;
     }
     if (old) await fs.rm(old, { recursive: true, force: true }).catch(() => undefined);

@@ -1,32 +1,30 @@
-import { startTransition, useCallback } from 'react';
+import { useCallback } from 'react';
 import type { AgentCommandResult, AgentRunSummary } from '../../../shared/types';
 import { useAppStore } from '../store/appStore';
-import { agentApi, fileApi } from '../api/electronApi';
+import { agentApi } from '../api/electronApi';
 import { answeringRun, choiceAnswer, pendingQuestionFrom, useAgentRunStore } from '../store/useAgentRunStore';
 import type { AgentChoicePick } from '../store/useAgentRunStore';
 import type { KnowledgeFileScope } from '../../../shared/knowledgeBase';
 import { conversationForSend } from './conversationForSend';
+import { showConversation } from './openConversationFile';
 import { useCommandTurn } from './useCommandTurn';
-import { giveBackStoppedPrompt } from '../utils/stoppedSends';
+import { conversationOf, sameTempChat, sendOrigin, type SendOrigin } from '../utils/sendOrigin';
 
-async function openRunConversation(conversationPath: string | undefined): Promise<void> {
-  if (!conversationPath) return;
-  const store = useAppStore.getState();
-  if (store.selectedFile?.path === conversationPath) return;
-  const file = store.files.find((candidate) => candidate.path === conversationPath);
-  if (!file) return;
-  store.selectFile(file);
-  const content = await fileApi.getContent(file.path);
-  if (useAppStore.getState().selectedFile?.path !== file.path) return;
-  startTransition(() => useAppStore.getState().setFileContent(content));
+async function openRunConversation(conversationPath: string | undefined): Promise<string> {
+  const { files, selectedFile } = useAppStore.getState();
+  const open = selectedFile?.path ?? '';
+  const file = conversationPath === open ? undefined : files.find((candidate) => candidate.path === conversationPath);
+  if (!file) return open;
+  await showConversation(file);
+  return file.path;
 }
 
 export function useAgentRunner(
   onError?: (message: string) => void,
-  onUsedWeb?: () => void,
+  onUsedWeb?: (conversationPath: string) => void,
 ) {
   const setResumable = useAgentRunStore((s) => s.setResumable);
-  const { begin, finish, fail } = useCommandTurn();
+  const { begin, finish, fail, refuse, originOf } = useCommandTurn();
 
   const refreshResumable = useCallback(async (): Promise<void> => {
     setResumable(await agentApi.listResumable());
@@ -47,21 +45,23 @@ export function useAgentRunner(
     attachments: string[],
     call: () => Promise<AgentCommandResult>,
     mcpServerIds?: readonly string[],
+    from: SendOrigin = sendOrigin(),
   ): Promise<void> => {
     const sendId = begin({ conversationPath, prompt: goal, runId, attachments });
     try {
       const res = await call();
-      if (res.usedWeb) onUsedWeb?.();
-      if (res.unreadNotes?.length) giveBackStoppedPrompt(res.unreadNotes.join('\n\n'));
-      trackQuestion(res, runId, mcpServerIds);
+      const origin = originOf(sendId);
+      if (res.usedWeb) onUsedWeb?.(origin);
+      if (res.unreadNotes?.length) useAppStore.getState().giveBack(origin, { text: res.unreadNotes.join('\n\n'), files: [] });
+      if (conversationPath || sameTempChat(from)) trackQuestion(res, runId, mcpServerIds);
       if (res.success) await finish(sendId, res.filePath);
       else if (!fail(sendId, res.filePath) && res.error) onError?.(res.error);
     } catch (err: unknown) {
-      if (!fail(sendId)) onError?.(err instanceof Error ? err.message : String(err));
+      if (!refuse(sendId)) onError?.(err instanceof Error ? err.message : String(err));
     } finally {
       await refreshResumable();
     }
-  }, [begin, finish, fail, onError, onUsedWeb, refreshResumable, trackQuestion]);
+  }, [begin, finish, fail, refuse, originOf, onError, onUsedWeb, refreshResumable, trackQuestion]);
 
   const run = useCallback(async (
     goal: string,
@@ -72,25 +72,23 @@ export function useAgentRunner(
     knowledgeOnly = false,
     knowledgeFiles?: KnowledgeFileScope,
     handedOver?: string,
+    from: SendOrigin = sendOrigin(),
   ): Promise<void> => {
-    const open = useAppStore.getState().selectedFile?.path ?? '';
     const answering = handedOver === undefined
-      ? answeringRun(useAgentRunStore.getState().pendingQuestion, open, mcpServerIds)
+      ? answeringRun(useAgentRunStore.getState().pendingQuestion, conversationOf(from), mcpServerIds)
       : null;
-    const conversationPath = answering ? open : handedOver ?? await conversationForSend(goal);
+    const conversationPath = answering ? conversationOf(from) : handedOver ?? await conversationForSend(goal, from);
     const runId = answering?.runId ?? crypto.randomUUID();
-    const sending = answering ? [] : attachments;
     const scope = mcpServerIds.length > 0 ? [...mcpServerIds] : undefined;
-    return track(conversationPath, goal, runId, sending, () => (answering
-      ? agentApi.resume(runId, goal, targetUrl)
-      : agentApi.run(goal, targetUrl, runId, conversationPath || undefined, sending, scope, web, knowledgeOnly || undefined, knowledgeOnly ? knowledgeFiles : undefined)), mcpServerIds);
+    return track(conversationPath, goal, runId, attachments, () => (answering
+      ? agentApi.resume(runId, goal, targetUrl, attachments)
+      : agentApi.run(goal, targetUrl, runId, conversationPath || undefined, attachments, scope, web, knowledgeOnly || undefined, knowledgeOnly ? knowledgeFiles : undefined)), mcpServerIds, from);
   }, [track]);
 
-  const resume = useCallback(async (entry: AgentRunSummary, providerUrl?: string, shown?: string): Promise<void> => {
+  const resume = useCallback(async (entry: AgentRunSummary, providerUrl?: string, shown?: string, files: string[] = []): Promise<void> => {
     const target = providerUrl ?? entry.providerUrl;
-    await openRunConversation(entry.conversationPath);
-    const open = useAppStore.getState().selectedFile?.path ?? '';
-    return track(open, shown ?? entry.goal, entry.runId, [], () => agentApi.resume(entry.runId, undefined, target));
+    const conversationPath = await openRunConversation(entry.conversationPath);
+    return track(conversationPath, shown ?? entry.goal, entry.runId, files, () => agentApi.resume(entry.runId, undefined, target));
   }, [track]);
 
   const answer = useCallback(async (pick: AgentChoicePick): Promise<void> => {

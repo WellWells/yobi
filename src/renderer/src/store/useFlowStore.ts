@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { useI18nStore } from './i18nStore';
 import type {
   FlowDefinition,
+  FlowExecutionEvent,
   FlowExecutionLog,
   FlowExecutionResult,
   FlowBuildOutcome,
@@ -15,7 +16,7 @@ import type { FlowSaveSource } from '../../../shared/flowVersions';
 import { useFlowBuildStore } from './useFlowBuildStore';
 import {
   cloneFlow, copyStepBlock, createDefaultFlow, createDefaultStep, createId, findLoopSource, findMatchingMarker, freeLoopVarName, mergeSaveReply,
-  nextFreeOutputKey, stepInsertIndex, stepRunKey, DEFAULT_OUTPUT_BASE,
+  nextFreeOutputKey, stepInsertIndex, DEFAULT_OUTPUT_BASE,
 } from './flowHelpers';
 import { SKILLS_WITHOUT_OUTPUT_KEY } from '../../../shared/flowSkillSchema';
 import { checkBlockStructure } from '../../../shared/flowBlockStructure';
@@ -29,18 +30,25 @@ export const MOVE_BLOCKED_MESSAGE = {
   outsideLoop: 'flow.editor.moveBlocked.outsideLoop',
 } as const;
 
+type RanFlow = Pick<FlowDefinition, 'name' | 'steps'>;
+
 interface ActionState {
   flows: FlowDefinition[];
   savedFlows: Record<string, FlowDefinition>;
   selectedFlowId: string | null;
+  newFlowOpen: boolean;
+  newFlowAsked: number;
   executionLogs: FlowExecutionLog[];
   executionResult: FlowExecutionResult | null;
   isExecuting: boolean;
   runningFlowIds: string[];
-  runSnapshots: Record<string, Record<string, string>>;
+  runs: Record<string, { id?: string; underWay: boolean }>;
+  runSnapshots: Record<string, RanFlow | undefined>;
 
   loadFlows: () => Promise<void>;
+  refreshFlows: () => Promise<void>;
   selectFlow: (flowId: string | null) => void;
+  openNewFlow: () => void;
   createFlow: () => Promise<void>;
   updateFlow: (flow: FlowDefinition) => void;
   saveFlow: (flow: FlowDefinition, source?: FlowSaveSource, reviewed?: boolean) => Promise<void>;
@@ -74,22 +82,81 @@ interface ActionState {
   updateExtraTrigger: (flowId: string, index: number, trigger: TriggerConfig) => void;
   removeExtraTrigger: (flowId: string, index: number) => void;
   appendExecutionLog: (log: FlowExecutionLog) => void;
-  markFlowRunning: (flowId: string) => void;
-  markFlowDone: (flowId: string) => void;
+  markFlowRunning: (flowId: string, runId?: string, told?: Pick<FlowExecutionEvent, 'name' | 'steps'>) => void;
+  markFlowDone: (flowId: string, runId?: string, outcome?: FlowExecutionEvent['outcome']) => void;
   importFlows: (flows: FlowDefinition[]) => Promise<void>;
 }
 
+const lastSave = new Map<string, Promise<unknown>>();
 let saveRequestSeq = 0;
-const appliedSaveSeq = new Map<string, number>();
+let savesUnderWay = 0;
+let refreshSeq = 0;
+let refreshMissed = false;
+
+const LOG_LINES = 500;
+
+function withinLimit(logs: FlowExecutionLog[]): FlowExecutionLog[] {
+  if (logs.length <= LOG_LINES) return logs;
+  const old = logs.findIndex((log, at) => logs.some((later, i) => i > at && later.stepId === log.stepId && (!log.error || later.error)));
+  return old < 0 ? logs : logs.filter((_, at) => at !== old);
+}
+
+function overSaved(state: Pick<ActionState, 'flows' | 'savedFlows' | 'selectedFlowId'>, saved: FlowDefinition[]): Partial<ActionState> {
+  const open = new Map(state.flows.map((flow) => [flow.id, flow]));
+  const sameAsSaved = (flow: FlowDefinition | undefined, id: string): boolean => (
+    flow !== undefined && JSON.stringify(flow) === JSON.stringify(state.savedFlows[id])
+  );
+  const flows = saved.map((flow) => {
+    const here = open.get(flow.id);
+    const before = state.savedFlows[flow.id];
+    if (!here) return cloneFlow(flow);
+    if (!before || sameAsSaved(flow, flow.id)) return here;
+    return mergeSaveReply(here, before, flow);
+  });
+  const there = new Set(saved.map((flow) => flow.id));
+  const kept = state.flows.filter((flow) => !there.has(flow.id)
+    && (!state.savedFlows[flow.id] || (state.selectedFlowId === flow.id && !sameAsSaved(flow, flow.id))));
+  const all = [...flows, ...kept];
+  const savedFlows = Object.fromEntries(saved.map((flow) => [flow.id, sameAsSaved(flow, flow.id) ? state.savedFlows[flow.id] : cloneFlow(flow)]));
+  const unchanged = all.length === state.flows.length && all.every((flow, index) => flow === state.flows[index])
+    && Object.keys(state.savedFlows).length === saved.length && saved.every(({ id }) => savedFlows[id] === state.savedFlows[id]);
+  if (unchanged) return {};
+  return {
+    flows: all,
+    savedFlows,
+    selectedFlowId: all.some((flow) => flow.id === state.selectedFlowId) ? state.selectedFlowId : null,
+  };
+}
+
+function resultFromOutcome(
+  { flows, runSnapshots, executionLogs }: Pick<ActionState, 'flows' | 'runSnapshots' | 'executionLogs'>,
+  flowId: string,
+  runId: string | undefined,
+  outcome: NonNullable<FlowExecutionEvent['outcome']>,
+): FlowExecutionResult {
+  return {
+    flowId,
+    runId,
+    success: outcome === 'succeeded',
+    ...(outcome === 'stopped' ? { aborted: true } : {}),
+    outputs: {},
+    completedSteps: new Set(executionLogs.filter((log) => log.status === 'completed').map((log) => log.stepId)).size,
+    totalSteps: (runSnapshots[flowId] ?? flows.find((flow) => flow.id === flowId))?.steps.length ?? 0,
+    completedAt: new Date().toISOString(),
+  };
+}
 
 export const useFlowStore = create<ActionState>((set, get) => ({
   flows: [],
   savedFlows: {},
   selectedFlowId: null,
+  newFlowOpen: false,
+  newFlowAsked: 0,
   executionLogs: [],
   executionResult: null,
   isExecuting: false,
   runningFlowIds: [],
+  runs: {},
   runSnapshots: {},
 
   loadFlows: async () => {
@@ -98,8 +165,27 @@ export const useFlowStore = create<ActionState>((set, get) => ({
     set({ flows, savedFlows });
   },
 
+  refreshFlows: async () => {
+    const mine = ++refreshSeq;
+    const savesBefore = saveRequestSeq;
+    const saved = await flowApi.getAll();
+    if (mine !== refreshSeq) return;
+    if (savesBefore !== saveRequestSeq || savesUnderWay > 0) {
+      refreshMissed = true;
+      if (savesUnderWay === 0) await get().refreshFlows();
+      return;
+    }
+    refreshMissed = false;
+    const next = overSaved(get(), saved);
+    if (next.flows) set(next);
+  },
+
   selectFlow: (flowId) => {
-    set({ selectedFlowId: flowId, executionLogs: [], executionResult: null });
+    set({ selectedFlowId: flowId, newFlowOpen: false, executionLogs: [], executionResult: null });
+  },
+
+  openNewFlow: () => {
+    set((state) => ({ selectedFlowId: null, newFlowOpen: true, newFlowAsked: state.newFlowAsked + 1, executionLogs: [], executionResult: null }));
   },
 
   createFlow: async () => {
@@ -108,6 +194,7 @@ export const useFlowStore = create<ActionState>((set, get) => ({
     set((state) => ({
       flows: [...state.flows, flow],
       selectedFlowId: flow.id,
+      newFlowOpen: false,
       executionLogs: [],
       executionResult: null,
     }));
@@ -121,19 +208,42 @@ export const useFlowStore = create<ActionState>((set, get) => ({
   },
 
   saveFlow: async (flow, source, reviewed) => {
-    const seq = ++saveRequestSeq;
-    const sent = cloneFlow(flow);
-    const saved = await (reviewed ? flowApi.save(flow, source ?? 'user', true) : source ? flowApi.save(flow, source) : flowApi.save(flow));
-    if (!saved) return;
-    if ((appliedSaveSeq.get(saved.id) ?? 0) > seq) return;
-    appliedSaveSeq.set(saved.id, seq);
-    set((state) => ({
-      flows: state.flows.map((f) => (f.id === saved.id ? mergeSaveReply(f, sent, saved) : f)),
-      savedFlows: {
-        ...state.savedFlows,
-        [saved.id]: cloneFlow(saved),
-      },
+    const { id } = flow;
+    const adopt = (saved: FlowDefinition, from: FlowDefinition | undefined): void => set((state) => ({
+      flows: from ? state.flows.map((f) => (f.id === id ? mergeSaveReply(f, from, saved) : f)) : state.flows,
+      savedFlows: { ...state.savedFlows, [id]: cloneFlow(saved) },
     }));
+    const save = async (now: FlowDefinition): Promise<void> => {
+      saveRequestSeq += 1;
+      let sent = cloneFlow(now);
+      let seen = reviewed;
+      for (;;) {
+        const base = get().savedFlows[id];
+        const reply = await (seen ? flowApi.save(sent, source ?? 'user', true) : source ? flowApi.save(sent, source) : flowApi.save(sent));
+        if (!reply) return;
+        if (!('savedSince' in reply)) return adopt(reply, sent);
+        const theirs = reply.savedSince;
+        seen = false;
+        adopt(theirs, base);
+        sent = cloneFlow(base ? mergeSaveReply(sent, base, theirs) : { ...sent, updatedAt: theirs.updatedAt });
+      }
+    };
+    const before = lastSave.get(id);
+    savesUnderWay += 1;
+    const mine = before
+      ? before.catch(() => undefined).then(() => {
+        const now = get().flows.find((f) => f.id === id);
+        return now && save(now);
+      })
+      : save(flow);
+    lastSave.set(id, mine);
+    try {
+      await mine;
+    } finally {
+      savesUnderWay -= 1;
+      if (lastSave.get(id) === mine) lastSave.delete(id);
+      if (savesUnderWay === 0 && refreshMissed) void get().refreshFlows().catch(() => undefined);
+    }
   },
 
   deleteFlow: async (flowId) => {
@@ -184,13 +294,14 @@ export const useFlowStore = create<ActionState>((set, get) => ({
     const duplicated = await flowApi.duplicateFlow(flowId);
     if (!duplicated) return null;
     set((state) => {
-      const sourceIndex = state.flows.findIndex((f) => f.id === flowId);
-      const nextFlows = [...state.flows];
+      const nextFlows = state.flows.filter((f) => f.id !== duplicated.id);
+      const sourceIndex = nextFlows.findIndex((f) => f.id === flowId);
       const insertAt = sourceIndex >= 0 ? sourceIndex + 1 : nextFlows.length;
       nextFlows.splice(insertAt, 0, duplicated);
       return {
         flows: nextFlows,
         selectedFlowId: duplicated.id,
+        newFlowOpen: false,
         savedFlows: {
           ...state.savedFlows,
           [duplicated.id]: cloneFlow(duplicated),
@@ -218,22 +329,30 @@ export const useFlowStore = create<ActionState>((set, get) => ({
   },
 
   adoptSavedOrder: (saved) => {
-    if (saved.length === 0) return;
-    const savedFlows = Object.fromEntries(saved.map((f) => [f.id, cloneFlow(f)]));
-    set((state) => ({
-      flows: saved.map((f) => state.flows.find((cur) => cur.id === f.id) ?? f),
-      savedFlows,
-    }));
+    const places = new Map(saved.map(({ id }, index) => [id, index]));
+    const placeOf = ({ id }: FlowDefinition): number => places.get(id) ?? places.size;
+    set((state) => ({ flows: [...state.flows].sort((a, b) => placeOf(a) - placeOf(b)) }));
   },
 
   executeFlow: async (flowId) => {
-    set((state) => ({ isExecuting: true, executionLogs: [], executionResult: null, runningFlowIds: [...state.runningFlowIds.filter((id) => id !== flowId), flowId] }));
+    set((state) => ({
+      isExecuting: true,
+      runningFlowIds: [...state.runningFlowIds.filter((id) => id !== flowId), flowId],
+      ...(state.selectedFlowId === flowId && !state.runs[flowId]?.underWay ? { executionLogs: [], executionResult: null } : {}),
+    }));
     try {
       const result = await flowApi.execute(flowId);
-      set((state) => (state.selectedFlowId === flowId ? { executionResult: result } : state));
+      set((state) => {
+        const last = state.runs[flowId];
+        const ofLastRun = result.runId ? result.runId === last?.id : !last?.underWay;
+        return state.selectedFlowId === flowId && ofLastRun ? { executionResult: result } : state;
+      });
       return result;
     } finally {
-      set((state) => ({ isExecuting: false, runningFlowIds: state.runningFlowIds.filter((id) => id !== flowId) }));
+      set((state) => ({
+        isExecuting: false,
+        runningFlowIds: state.runs[flowId]?.underWay ? state.runningFlowIds : state.runningFlowIds.filter((id) => id !== flowId),
+      }));
     }
   },
 
@@ -253,10 +372,7 @@ export const useFlowStore = create<ActionState>((set, get) => ({
       const { flow } = result;
       set((state) => ({
         flows: [...state.flows.filter((existing) => existing.id !== flow.id), flow],
-        selectedFlowId: flow.id,
         savedFlows: { ...state.savedFlows, [flow.id]: cloneFlow(flow) },
-        executionLogs: [],
-        executionResult: null,
       }));
     }
     return result;
@@ -477,28 +593,32 @@ export const useFlowStore = create<ActionState>((set, get) => ({
   },
 
   appendExecutionLog: (log) => {
-    set((state) => (log.flowId === state.selectedFlowId
-      ? { executionLogs: [...state.executionLogs.slice(-499), log] }
-      : state));
-  },
-
-  markFlowRunning: (flowId) => {
     set((state) => {
-      const ran = state.savedFlows[flowId];
-      return {
-        runningFlowIds: state.runningFlowIds.includes(flowId)
-          ? state.runningFlowIds
-          : [...state.runningFlowIds, flowId],
-        runSnapshots: ran
-          ? { ...state.runSnapshots, [flowId]: Object.fromEntries(ran.steps.map((step) => [step.id, stepRunKey(step)])) }
-          : state.runSnapshots,
-      };
+      if (log.flowId !== state.selectedFlowId) return state;
+      const last = state.executionLogs.at(-1);
+      const replaces = log.progress && last?.status === 'running' && last.stepId === log.stepId;
+      return { executionLogs: withinLimit([...(replaces ? state.executionLogs.slice(0, -1) : state.executionLogs), log]) };
     });
   },
 
-  markFlowDone: (flowId) => {
+  markFlowRunning: (flowId, runId, told) => {
     set((state) => ({
+      ...(state.selectedFlowId === flowId ? { executionLogs: [], executionResult: null } : {}),
+      runs: { ...state.runs, [flowId]: { id: runId, underWay: true } },
+      runningFlowIds: state.runningFlowIds.includes(flowId)
+        ? state.runningFlowIds
+        : [...state.runningFlowIds, flowId],
+      runSnapshots: { ...state.runSnapshots, [flowId]: told?.steps ? { name: told.name, steps: told.steps } : state.savedFlows[flowId] },
+    }));
+  },
+
+  markFlowDone: (flowId, runId, outcome) => {
+    set((state) => ({
+      runs: { ...state.runs, [flowId]: { id: runId, underWay: false } },
       runningFlowIds: state.runningFlowIds.filter((id) => id !== flowId),
+      ...(outcome && state.selectedFlowId === flowId && !(runId && state.executionResult?.runId === runId)
+        ? { executionResult: resultFromOutcome(state, flowId, runId, outcome) }
+        : {}),
     }));
   },
 
@@ -527,6 +647,7 @@ export const useFlowStore = create<ActionState>((set, get) => ({
     set((state) => ({
       flows: [...state.flows, ...preparedFlows],
       selectedFlowId: lastFlow?.id ?? state.selectedFlowId,
+      newFlowOpen: lastFlow ? false : state.newFlowOpen,
       executionLogs: [],
       executionResult: null,
     }));

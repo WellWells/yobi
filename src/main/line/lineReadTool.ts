@@ -5,11 +5,14 @@ import { chatFreshness, historyHint, historyNote, isThreadChat, MAX_READ_THREADS
 import { limitNote, pageNote, resolvedNote, TOOL_WORDS } from './lineNotes';
 import { effectiveReadLimit } from './lineReadRange';
 import { readChat, readContext } from './lineOnline';
+import type { SquareMessage } from './lineSquare';
 import { OnlineServer, type SquareCaller } from './lineSquareServer';
 import { DEFAULT_UNREAD_CHATS, DEFAULT_UNREAD_PER_CHAT, readUnread, type LineUnreadChat } from './lineUnread';
 
 export interface OnlineDeps {
   connect?: () => Promise<SquareCaller>;
+  names?: (chatId: string, ids: string[]) => Promise<Record<string, unknown>>;
+  saveReplies?: (replies: SquareMessage[], removed: Record<string, string>) => void;
   signal?: AbortSignal;
   now?: () => number;
   notify?: (line: string) => void;
@@ -44,6 +47,21 @@ function push(notes: string[], note: string): void {
   if (note) notes.push(note);
 }
 
+const MAX_NAMES = 100;
+
+const isCommunity = (type: string): boolean => type === 'open' || type === 'thread';
+
+async function nameSenders(chatId: string, messages: ParsedMessage[], known: ReadonlyMap<string, string>, deps: OnlineDeps): Promise<void> {
+  const nameless = messages.filter((m) => m.sender_id?.startsWith('p') && m.sender === m.sender_id && !known.has(m.sender_id));
+  const ids = [...new Set(nameless.map((m) => m.sender_id ?? ''))].slice(0, MAX_NAMES);
+  if (ids.length === 0 || !deps.names) return;
+  const names = await deps.names(chatId, ids).catch(() => ({}) as Record<string, unknown>);
+  for (const m of nameless) {
+    const name = names[m.sender_id ?? ''];
+    if (typeof name === 'string' && name) m.sender = name;
+  }
+}
+
 export async function readHistory(reader: LineReader, args: HistoryArgs, deps: OnlineDeps = {}): Promise<ToolOutput<ParsedMessage[]>> {
   const { sinceSec: st, untilSec: ut } = args;
   if (st !== 0 && ut !== 0 && st > ut) throw new LineError('INVALID_ARGUMENT', `${TOOL_WORDS.since} is later than ${TOOL_WORDS.until}`);
@@ -52,6 +70,10 @@ export async function readHistory(reader: LineReader, args: HistoryArgs, deps: O
   const server = new OnlineServer({ ...deps, enabled: !args.offline, maxThreads: args.maxThreads, savedHistory: args.savedHistory });
   const opt = { sinceSec: st, untilSec: ut, limit: args.limit };
   const res = await readChat(readContext(acc), resolved, opt, server);
+  if (!args.offline && isCommunity(resolved.type)) {
+    if (!server.isDown()) await nameSenders(resolved.chat_id, res.messages, acc.contacts(), deps);
+    if (server.replies.length + server.removed.size > 0) deps.saveReplies?.(server.replies, Object.fromEntries(server.removed));
+  }
   const fr = chatFreshness(acc.all, resolved.chat_id);
   const notes: string[] = [];
   push(notes, resolvedNote(args.chat, resolved));
