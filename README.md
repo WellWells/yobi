@@ -303,7 +303,7 @@ npm run dev
 
 Yobi on this computer handles the work; it cannot respond while the computer is off or asleep, or Yobi is closed.
 
-**In a browser:** open the same Yobi on your phone, tablet or another computer. In **Settings → Devices & apps**, click **Connect a device** and scan the QR code. On the same network it works right away, but the connection is not encrypted, so use it only on a network you trust; turn on Tailscale on both devices before you connect and it is encrypted and works away from home. Your own devices can open everything in Yobi. You can also let someone else in to chat only, with their own conversations.
+**In a browser:** open the same Yobi on your phone, tablet or another computer. In **Settings → Devices & apps**, click **Connect a device** and scan the QR code. On the same network it works right away, but a direct connection is not encrypted, so use it only on a network you trust. For encrypted access that also works away from home, turn on Tailscale on both devices before you connect, or set up your own HTTPS reverse proxy. Your own devices can open everything in Yobi. You can also let someone else in to chat only, with their own conversations.
 
 **Through a bot:** connect a Telegram, LINE, Discord or Slack bot to use your AI and flows from your phone. To set up Telegram:
 
